@@ -287,8 +287,16 @@ describe('Desktop BYOLLM v3 — API client, validation & dual-run contracts', ()
         model: 'google/gemini-3.8-flash:exacto',
         reasoning_effort: 'auto',
       },
-      fast_model: null,
-      reasoning_model: null,
+      fast_model: {
+        provider: '',
+        model: '',
+        reasoning_effort: 'auto',
+      },
+      reasoning_model: {
+        provider: '',
+        model: '',
+        reasoning_effort: 'auto',
+      },
       answer_checker: { mode: 'platform' },
     });
 

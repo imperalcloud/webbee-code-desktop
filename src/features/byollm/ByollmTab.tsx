@@ -97,6 +97,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
     ok: boolean;
     message: string;
   } | null>(null);
+  const [confirmResetCloud, setConfirmResetCloud] = useState(false);
 
   const refreshNativeTray = useCallback(() => {
     if (isTauriEnvironment()) {
@@ -484,6 +485,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
   };
 
   const handleResetAllCloud = async () => {
+    setConfirmResetCloud(false);
     setSaving(true);
     setErrorMsg(null);
     setErrorHint(null);
@@ -571,6 +573,18 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
         )}
       </button>
     );
+  };
+
+  const resolveEffortForModel = (
+    slot: ByollmModelSlot,
+    prov: string,
+    modelId: string,
+    currentEffort: ReasoningEffort
+  ): ReasoningEffort => {
+    if (!prov || !modelId) return 'auto';
+    const modelObj = findModel(slot, prov, modelId);
+    if (!modelObj?.capabilities?.reasoning) return 'auto';
+    return currentEffort || 'auto';
   };
 
   const renderReasoningSelector = (
@@ -749,7 +763,10 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
             <button
               key={id}
               type="button"
-              onClick={() => setSubTab(id)}
+              onClick={() => {
+                setConfirmResetCloud(false);
+                setSubTab(id);
+              }}
               className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs transition-colors ${
                 subTab === id
                   ? 'bg-card text-body font-semibold shadow-sm'
@@ -968,7 +985,17 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
                           ...prev,
                           models: {
                             ...prev.models,
-                            main_model: { ...prev.models.main_model, provider: prov, model: modelId },
+                            main_model: {
+                              ...prev.models.main_model,
+                              provider: prov,
+                              model: modelId,
+                              reasoning_effort: resolveEffortForModel(
+                                'main_model',
+                                prov,
+                                modelId,
+                                prev.models.main_model.reasoning_effort
+                              ),
+                            },
                           },
                         }));
                       }}
@@ -1019,7 +1046,17 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
                           ...prev,
                           models: {
                             ...prev.models,
-                            fast_model: { ...prev.models.fast_model, provider: prov, model: modelId },
+                            fast_model: {
+                              ...prev.models.fast_model,
+                              provider: prov,
+                              model: modelId,
+                              reasoning_effort: resolveEffortForModel(
+                                'fast_model',
+                                prov,
+                                modelId,
+                                prev.models.fast_model.reasoning_effort
+                              ),
+                            },
                           },
                         }));
                       }}
@@ -1074,6 +1111,12 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
                               ...prev.models.reasoning_model,
                               provider: prov,
                               model: modelId,
+                              reasoning_effort: resolveEffortForModel(
+                                'reasoning_model',
+                                prov,
+                                modelId,
+                                prev.models.reasoning_model.reasoning_effort
+                              ),
                             },
                           },
                         }));
@@ -1189,6 +1232,12 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
                                   ...prev.models.answer_checker,
                                   provider: prov,
                                   model: modelId,
+                                  reasoning_effort: resolveEffortForModel(
+                                    'answer_checker',
+                                    prov,
+                                    modelId,
+                                    prev.models.answer_checker.reasoning_effort
+                                  ),
                                 },
                               },
                             }));
@@ -1342,15 +1391,40 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleResetAllCloud}
-                  disabled={saving}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--imp-color-danger)]/40 px-3 py-2 text-xs font-medium text-[var(--imp-color-danger)] hover:bg-[var(--imp-color-danger)]/10 disabled:opacity-50"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>{isRu ? 'Удалить все облачные ключи' : 'Remove all cloud keys'}</span>
-                </button>
+                {confirmResetCloud ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-medium text-[var(--imp-color-danger)]">
+                      {isRu ? 'Удалить все ключи из Vault?' : 'Delete all keys from Vault?'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmResetCloud(false)}
+                      disabled={saving}
+                      className="inline-flex items-center rounded-lg border border-hair bg-app px-3 py-1.5 text-xs font-medium text-muted hover:text-body disabled:opacity-50"
+                    >
+                      {isRu ? 'Отмена' : 'Cancel'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleResetAllCloud()}
+                      disabled={saving}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--imp-color-danger)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>{isRu ? 'Да, удалить' : 'Confirm delete'}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetCloud(true)}
+                    disabled={saving}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--imp-color-danger)]/40 px-3 py-2 text-xs font-medium text-[var(--imp-color-danger)] hover:bg-[var(--imp-color-danger)]/10 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>{isRu ? 'Удалить все облачные ключи' : 'Remove all cloud keys'}</span>
+                  </button>
+                )}
               </div>
             </div>
           )}

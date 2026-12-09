@@ -98,6 +98,7 @@ fn is_main_provider_connected(snap: &TrayByollmSnapshot) -> bool {
 
 pub struct TrayState {
     pub snapshot: Arc<Mutex<TrayByollmSnapshot>>,
+    pub generation: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Default for TrayState {
@@ -107,8 +108,29 @@ impl Default for TrayState {
                 fallback_mode: "platform".to_string(),
                 ..Default::default()
             })),
+            generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
     }
+}
+
+fn current_generation(app: &AppHandle) -> u64 {
+    app.try_state::<TrayState>()
+        .map(|s| s.generation.load(std::sync::atomic::Ordering::SeqCst))
+        .unwrap_or(0)
+}
+
+fn bump_generation(app: &AppHandle) -> u64 {
+    app.try_state::<TrayState>()
+        .map(|s| {
+            s.generation
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1
+        })
+        .unwrap_or(0)
+}
+
+fn should_apply_poll(started_gen: u64, latest_gen: u64) -> bool {
+    started_gen == latest_gen
 }
 
 fn provider_label(id: &str) -> &str {
@@ -504,12 +526,16 @@ fn format_checker_line(checker: &TrayCheckerInfo) -> String {
     }
 }
 
-fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<Menu<tauri::Wry>> {
+fn format_status_text(snap: &TrayByollmSnapshot) -> String {
     let offline_suffix = if snap.offline { " (offline)" } else { "" };
     let main_ready = is_main_provider_connected(snap) && !snap.main_model.is_empty();
 
-    let status_text = if !snap.signed_in {
-        "AI Routing: Sign in to Webbee".to_string()
+    if !snap.signed_in {
+        if snap.last_error.is_some() {
+            "AI Routing: Session expired — Sign in".to_string()
+        } else {
+            "AI Routing: Sign in to Webbee".to_string()
+        }
     } else if snap.enabled {
         format!(
             "AI Routing: BYOLLM Active ({}){}",
@@ -520,10 +546,16 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
         format!("AI Routing: Platform AI (BYOLLM ready){}", offline_suffix)
     } else {
         format!("AI Routing: Platform AI{}", offline_suffix)
-    };
+    }
+}
 
-    let model_text = if !snap.signed_in {
-        "Model: —".to_string()
+fn format_model_text(snap: &TrayByollmSnapshot) -> String {
+    if !snap.signed_in {
+        if let Some(ref err) = snap.last_error {
+            format!("Sign in required ({})", truncate_menu_text(err, 44))
+        } else {
+            "Model: —".to_string()
+        }
     } else if let Some(ref err) = snap.last_error {
         format!("Error: {}", truncate_menu_text(err, 64))
     } else if let Some(ref st) = snap.last_status {
@@ -534,7 +566,14 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
         format!("Saved BYOLLM: {}", truncate_menu_text(&snap.main_model, 48))
     } else {
         "Model: Imperal Managed".to_string()
-    };
+    }
+}
+
+fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<Menu<tauri::Wry>> {
+    let main_ready = is_main_provider_connected(snap) && !snap.main_model.is_empty();
+
+    let status_text = format_status_text(snap);
+    let model_text = format_model_text(snap);
 
     let providers_text = if !snap.signed_in {
         "Providers: Sign in to sync".to_string()
@@ -780,10 +819,13 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                 let target_effort = effort_code.to_string();
                 let app_clone = app.clone();
                 tauri::async_runtime::spawn(async move {
+                    let my_gen = bump_generation(&app_clone);
                     let prev = get_cached_snapshot(&app_clone);
                     let current = fetch_byollm_snapshot(prev).await;
                     if !current.signed_in || current.offline || current.main_model.is_empty() {
-                        apply_snapshot_to_tray(&app_clone, current);
+                        if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                            apply_snapshot_to_tray(&app_clone, current);
+                        }
                         return;
                     }
                     let payload = serde_json::json!({
@@ -802,13 +844,17 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                                 "Main effort: {}",
                                 effort_short_label(&snap.main_slot.reasoning_effort)
                             ));
-                            apply_snapshot_to_tray(&app_clone, snap);
+                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                apply_snapshot_to_tray(&app_clone, snap);
+                            }
                             let _ = app_clone.emit("byollm-config-changed", val);
                         }
                         Err(err) => {
                             let mut failed = current;
                             failed.last_error = Some(truncate_menu_text(&err, 72));
-                            apply_snapshot_to_tray(&app_clone, failed);
+                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                apply_snapshot_to_tray(&app_clone, failed);
+                            }
                         }
                     }
                 });
@@ -832,21 +878,27 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                 MENU_REFRESH => {
                     let app_clone = app.clone();
                     tauri::async_runtime::spawn(async move {
+                        let started_gen = current_generation(&app_clone);
                         let prev = get_cached_snapshot(&app_clone);
                         let mut snap = fetch_byollm_snapshot(prev).await;
                         if snap.signed_in && !snap.offline && snap.last_error.is_none() {
                             snap.last_status = Some("Synced with Imperal Cloud".to_string());
                         }
-                        apply_snapshot_to_tray(&app_clone, snap);
+                        if should_apply_poll(started_gen, current_generation(&app_clone)) {
+                            apply_snapshot_to_tray(&app_clone, snap);
+                        }
                     });
                 }
                 MENU_TEST_ACTIVE => {
                     let app_clone = app.clone();
                     tauri::async_runtime::spawn(async move {
+                        let my_gen = bump_generation(&app_clone);
                         let prev = get_cached_snapshot(&app_clone);
                         let mut current = fetch_byollm_snapshot(prev).await;
                         if !current.signed_in || current.offline || current.main_provider.is_empty() {
-                            apply_snapshot_to_tray(&app_clone, current);
+                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                apply_snapshot_to_tray(&app_clone, current);
+                            }
                             return;
                         }
                         current.last_error = None;
@@ -854,7 +906,9 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                             "Testing {}…",
                             provider_label(&current.main_provider)
                         ));
-                        apply_snapshot_to_tray(&app_clone, current.clone());
+                        if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                            apply_snapshot_to_tray(&app_clone, current.clone());
+                        }
                         match test_active_byollm_connection(
                             &current.main_provider,
                             &current.main_model,
@@ -864,12 +918,16 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                             Ok(msg) => {
                                 current.last_error = None;
                                 current.last_status = Some(msg);
-                                apply_snapshot_to_tray(&app_clone, current);
+                                if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                    apply_snapshot_to_tray(&app_clone, current);
+                                }
                             }
                             Err(err) => {
                                 current.last_status = None;
                                 current.last_error = Some(err);
-                                apply_snapshot_to_tray(&app_clone, current);
+                                if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                    apply_snapshot_to_tray(&app_clone, current);
+                                }
                             }
                         }
                     });
@@ -877,11 +935,14 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                 MENU_TOGGLE_CHECKER => {
                     let app_clone = app.clone();
                     tauri::async_runtime::spawn(async move {
+                        let my_gen = bump_generation(&app_clone);
                         let prev = get_cached_snapshot(&app_clone);
                         let current = fetch_byollm_snapshot(prev).await;
                         let signed_in = current.signed_in;
                         if !signed_in || current.offline {
-                            apply_snapshot_to_tray(&app_clone, current);
+                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                apply_snapshot_to_tray(&app_clone, current);
+                            }
                             if !signed_in {
                                 open_byollm_in_app(&app_clone);
                             }
@@ -911,7 +972,9 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                                 }
                             })
                         } else {
-                            apply_snapshot_to_tray(&app_clone, current);
+                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                apply_snapshot_to_tray(&app_clone, current);
+                            }
                             open_byollm_in_app(&app_clone);
                             return;
                         };
@@ -926,13 +989,17 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                                         "Platform AI"
                                     }
                                 ));
-                                apply_snapshot_to_tray(&app_clone, snap);
+                                if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                    apply_snapshot_to_tray(&app_clone, snap);
+                                }
                                 let _ = app_clone.emit("byollm-config-changed", val);
                             }
                             Err(err) => {
                                 let mut failed = current;
                                 failed.last_error = Some(truncate_menu_text(&err, 72));
-                                apply_snapshot_to_tray(&app_clone, failed);
+                                if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                    apply_snapshot_to_tray(&app_clone, failed);
+                                }
                             }
                         }
                     });
@@ -940,22 +1007,29 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                 MENU_TOGGLE_BYOLLM => {
                     let app_clone = app.clone();
                     tauri::async_runtime::spawn(async move {
+                        let my_gen = bump_generation(&app_clone);
                         let prev = get_cached_snapshot(&app_clone);
                         let current = fetch_byollm_snapshot(prev).await;
                         if !current.signed_in {
-                            apply_snapshot_to_tray(&app_clone, current);
+                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                apply_snapshot_to_tray(&app_clone, current);
+                            }
                             open_byollm_in_app(&app_clone);
                             return;
                         }
                         if current.offline {
-                            apply_snapshot_to_tray(&app_clone, current);
+                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                apply_snapshot_to_tray(&app_clone, current);
+                            }
                             return;
                         }
                         let next_enabled = !current.enabled;
                         if next_enabled
                             && (!is_main_provider_connected(&current) || current.main_model.is_empty())
                         {
-                            apply_snapshot_to_tray(&app_clone, current);
+                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                apply_snapshot_to_tray(&app_clone, current);
+                            }
                             open_byollm_in_app(&app_clone);
                             return;
                         }
@@ -964,13 +1038,17 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                         {
                             Ok(val) => {
                                 let snap = parse_snapshot(&val);
-                                apply_snapshot_to_tray(&app_clone, snap);
+                                if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                    apply_snapshot_to_tray(&app_clone, snap);
+                                }
                                 let _ = app_clone.emit("byollm-config-changed", val);
                             }
                             Err(err) => {
                                 let mut failed = current;
                                 failed.last_error = Some(truncate_menu_text(&err, 72));
-                                apply_snapshot_to_tray(&app_clone, failed);
+                                if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                    apply_snapshot_to_tray(&app_clone, failed);
+                                }
                                 open_byollm_in_app(&app_clone);
                             }
                         }
@@ -979,15 +1057,20 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                 MENU_TOGGLE_FALLBACK => {
                     let app_clone = app.clone();
                     tauri::async_runtime::spawn(async move {
+                        let my_gen = bump_generation(&app_clone);
                         let prev = get_cached_snapshot(&app_clone);
                         let current = fetch_byollm_snapshot(prev).await;
                         if !current.signed_in {
-                            apply_snapshot_to_tray(&app_clone, current);
+                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                apply_snapshot_to_tray(&app_clone, current);
+                            }
                             open_byollm_in_app(&app_clone);
                             return;
                         }
                         if current.offline {
-                            apply_snapshot_to_tray(&app_clone, current);
+                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                apply_snapshot_to_tray(&app_clone, current);
+                            }
                             return;
                         }
                         let next_mode = if current.fallback_mode == "error" {
@@ -1002,13 +1085,17 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                         {
                             Ok(val) => {
                                 let snap = parse_snapshot(&val);
-                                apply_snapshot_to_tray(&app_clone, snap);
+                                if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                    apply_snapshot_to_tray(&app_clone, snap);
+                                }
                                 let _ = app_clone.emit("byollm-config-changed", val);
                             }
                             Err(err) => {
                                 let mut failed = current;
                                 failed.last_error = Some(truncate_menu_text(&err, 72));
-                                apply_snapshot_to_tray(&app_clone, failed);
+                                if should_apply_poll(my_gen, current_generation(&app_clone)) {
+                                    apply_snapshot_to_tray(&app_clone, failed);
+                                }
                             }
                         }
                     });
@@ -1034,9 +1121,12 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
             {
                 let app_clone = tray.app_handle().clone();
                 tauri::async_runtime::spawn(async move {
+                    let started_gen = current_generation(&app_clone);
                     let prev = get_cached_snapshot(&app_clone);
                     let snap = fetch_byollm_snapshot(prev).await;
-                    apply_snapshot_to_tray(&app_clone, snap);
+                    if should_apply_poll(started_gen, current_generation(&app_clone)) {
+                        apply_snapshot_to_tray(&app_clone, snap);
+                    }
                 });
             }
         });
@@ -1053,9 +1143,12 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
         loop {
             interval.tick().await;
+            let started_gen = current_generation(&poll_handle);
             let prev = get_cached_snapshot(&poll_handle);
             let snap = fetch_byollm_snapshot(prev).await;
-            apply_snapshot_to_tray(&poll_handle, snap);
+            if should_apply_poll(started_gen, current_generation(&poll_handle)) {
+                apply_snapshot_to_tray(&poll_handle, snap);
+            }
         }
     });
 
@@ -1064,9 +1157,12 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
 
 #[tauri::command]
 pub async fn tray_refresh_byollm(app: AppHandle) -> Result<TrayByollmSnapshot, String> {
+    let started_gen = current_generation(&app);
     let prev = get_cached_snapshot(&app);
     let snap = fetch_byollm_snapshot(prev).await;
-    apply_snapshot_to_tray(&app, snap.clone());
+    if should_apply_poll(started_gen, current_generation(&app)) {
+        apply_snapshot_to_tray(&app, snap.clone());
+    }
     Ok(snap)
 }
 
@@ -1131,5 +1227,29 @@ mod tests {
         assert_eq!(provider_label("kimi"), "Kimi");
         assert_eq!(provider_label("ollama"), "Ollama (Local)");
         assert_eq!(provider_label("lmstudio"), "LM Studio (Local)");
+    }
+
+    #[test]
+    fn test_session_expired_shown_when_signed_out() {
+        let mut snap = TrayByollmSnapshot::default();
+        snap.signed_in = false;
+        snap.last_error = Some("Session expired".to_string());
+        let status = format_status_text(&snap);
+        assert!(
+            status.contains("Session expired"),
+            "expected Session expired in status line, got: {status}"
+        );
+        let model_line = format_model_text(&snap);
+        assert!(
+            model_line.contains("Sign in"),
+            "expected Sign in hint in model line, got: {model_line}"
+        );
+    }
+
+    #[test]
+    fn test_should_apply_poll_rejects_stale_generation() {
+        assert!(should_apply_poll(0, 0));
+        assert!(should_apply_poll(4, 4));
+        assert!(!should_apply_poll(4, 5));
     }
 }

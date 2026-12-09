@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ExternalLink,
@@ -72,6 +72,9 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
 
   const [busyAction, setBusyAction] = useState<'none' | 'oauth' | 'test' | 'save' | 'disconnect'>('none');
   const [oauthSessionId, setOauthSessionId] = useState<string | null>(null);
+  const oauthSessionIdRef = useRef<string | null>(null);
+  const oauthCancelledRef = useRef(false);
+  const activeProviderRef = useRef(meta.id);
   const [progressStep, setProgressStep] = useState<string>('');
   const [testResult, setTestResult] = useState<CloudByollmTestResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -90,14 +93,44 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
   } | null>(null);
 
   useEffect(() => {
+    activeProviderRef.current = meta.id;
+    oauthCancelledRef.current = true;
+    const pendingOAuth = oauthSessionIdRef.current;
+    if (pendingOAuth) {
+      oauthSessionIdRef.current = null;
+      setOauthSessionId(null);
+      void invokeCommand('cancel_openrouter_oauth_loopback', { sessionId: pendingOAuth }).catch(
+        () => {}
+      );
+    }
+    setBusyAction('none');
+    setProgressStep('');
     setApiKeyInput('');
     setBaseUrlInput(existing?.base_url || '');
     setTestResult(null);
+    setLocalTestRes(null);
     setErrorMsg(null);
     setErrorHint(null);
     setSuccessMsg(null);
     setShowManualForOAuth(false);
-  }, [meta.id, existing?.base_url]);
+  }, [meta.id]);
+
+  useEffect(() => {
+    setBaseUrlInput(existing?.base_url || '');
+  }, [existing?.base_url]);
+
+  useEffect(() => {
+    return () => {
+      oauthCancelledRef.current = true;
+      const pendingOAuth = oauthSessionIdRef.current;
+      if (pendingOAuth) {
+        oauthSessionIdRef.current = null;
+        void invokeCommand('cancel_openrouter_oauth_loopback', { sessionId: pendingOAuth }).catch(
+          () => {}
+        );
+      }
+    };
+  }, []);
 
   const runLocalDetect = async () => {
     setDetectingLocal(true);
@@ -119,7 +152,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
     }
   }, [isLocal]);
 
-    const handleOpenRouterOAuth = async () => {
+  const handleOpenRouterOAuth = async () => {
     setErrorMsg(null);
     setErrorHint(null);
     setSuccessMsg(null);
@@ -135,20 +168,38 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       return;
     }
 
+    const startedProvider = meta.id;
+    oauthCancelledRef.current = false;
     setBusyAction('oauth');
     setProgressStep(
       isRu ? 'Запуск локального OAuth-приёмника...' : 'Starting local OAuth callback listener...'
     );
 
     let session: OAuthLoopbackSession | null = null;
+    const isAborted = () =>
+      oauthCancelledRef.current || activeProviderRef.current !== startedProvider;
+
     try {
       session = await invokeCommand<OAuthLoopbackSession>('start_openrouter_oauth_loopback');
+      if (isAborted()) {
+        void invokeCommand('cancel_openrouter_oauth_loopback', { sessionId: session.session_id }).catch(
+          () => {}
+        );
+        return;
+      }
+      oauthSessionIdRef.current = session.session_id;
       setOauthSessionId(session.session_id);
 
       setProgressStep(
         isRu ? 'Подготовка PKCE-сессии OpenRouter...' : 'Creating OpenRouter PKCE session...'
       );
       const start = await api.startOpenRouterOAuth(session.callback_url);
+      if (isAborted()) {
+        void invokeCommand('cancel_openrouter_oauth_loopback', { sessionId: session.session_id }).catch(
+          () => {}
+        );
+        return;
+      }
       const authUrl = (start.authorize_url || start.auth_url || '').trim();
       if (!authUrl) {
         throw new Error(
@@ -164,12 +215,23 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
           : 'Waiting for authorization in your browser...'
       );
       await openExternalBrowser(authUrl);
+      if (isAborted()) {
+        void invokeCommand('cancel_openrouter_oauth_loopback', { sessionId: session.session_id }).catch(
+          () => {}
+        );
+        return;
+      }
 
       const cb = await invokeCommand<OAuthLoopbackResult>('wait_openrouter_oauth_loopback', {
         sessionId: session.session_id,
         timeoutSecs: 180,
       });
+      oauthSessionIdRef.current = null;
       setOauthSessionId(null);
+
+      if (isAborted()) {
+        return;
+      }
 
       if (!cb.ok || !cb.code) {
         setErrorMsg(
@@ -188,38 +250,49 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       const updatedRaw = exchanged.config || (await api.getMyLlmConfig());
       const updated = normalizeCloudByollmConfig(updatedRaw);
       onCloudUpdated(updated, exchanged.models);
-      setSuccessMsg(
-        isRu
-          ? `OpenRouter подключён (${exchanged.key_hint}) - найдено ${exchanged.models_count} совместимых моделей.`
-          : `OpenRouter connected (${exchanged.key_hint}) - ${exchanged.models_count} compatible models ready.`
-      );
+      if (!isAborted()) {
+        setSuccessMsg(
+          isRu
+            ? `OpenRouter подключён (${exchanged.key_hint}) - найдено ${exchanged.models_count} совместимых моделей.`
+            : `OpenRouter connected (${exchanged.key_hint}) - ${exchanged.models_count} compatible models ready.`
+        );
+      }
     } catch (e: unknown) {
       if (session?.session_id) {
         void invokeCommand('cancel_openrouter_oauth_loopback', { sessionId: session.session_id }).catch(
           () => {}
         );
       }
+      oauthSessionIdRef.current = null;
       setOauthSessionId(null);
-      if (e instanceof ApiRequestError) {
-        setErrorMsg(e.detail);
-        setErrorHint(e.hint || null);
-      } else {
-        setErrorMsg(String(e));
+      if (!isAborted()) {
+        if (e instanceof ApiRequestError) {
+          setErrorMsg(e.detail);
+          setErrorHint(e.hint || null);
+        } else {
+          setErrorMsg(String(e));
+        }
       }
     } finally {
-      setBusyAction('none');
-      setProgressStep('');
+      if (activeProviderRef.current === startedProvider) {
+        setBusyAction('none');
+        setProgressStep('');
+      }
     }
   };
 
   const handleCancelOAuth = async () => {
-    if (!oauthSessionId) return;
-    await invokeCommand('cancel_openrouter_oauth_loopback', { sessionId: oauthSessionId }).catch(
-      () => {}
-    );
+    oauthCancelledRef.current = true;
+    const activeId = oauthSessionIdRef.current || oauthSessionId;
+    oauthSessionIdRef.current = null;
     setOauthSessionId(null);
     setBusyAction('none');
     setProgressStep('');
+    if (activeId) {
+      await invokeCommand('cancel_openrouter_oauth_loopback', { sessionId: activeId }).catch(
+        () => {}
+      );
+    }
   };
 
   const handleTestCloud = async () => {

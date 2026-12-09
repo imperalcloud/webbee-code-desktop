@@ -296,7 +296,9 @@ export function normalizeCloudByollmConfig(
 
 /**
  * Build a clean `models` payload for `PUT /v1/me/llm`:
- * unset optional slots become `null`, and platform answer_checker sends only `{ mode: 'platform' }`.
+ * unset optional slots send `{ provider: '', model: '', reasoning_effort: 'auto' }`
+ * (the gateway skips `null` as "keep existing", so explicit empty strings are required to clear a slot),
+ * and platform answer_checker sends only `{ mode: 'platform' }`.
  */
 export function buildCloudByollmModelsPayload(
   models: CloudByollmModelsConfig
@@ -309,7 +311,11 @@ export function buildCloudByollmModelsPayload(
             model: models.fast_model.model,
             reasoning_effort: models.fast_model.reasoning_effort || 'off',
           }
-        : null,
+        : {
+            provider: '',
+            model: '',
+            reasoning_effort: 'auto',
+          },
     reasoning_model:
       models.reasoning_model?.provider && models.reasoning_model?.model
         ? {
@@ -317,7 +323,11 @@ export function buildCloudByollmModelsPayload(
             model: models.reasoning_model.model,
             reasoning_effort: models.reasoning_model.reasoning_effort || 'high',
           }
-        : null,
+        : {
+            provider: '',
+            model: '',
+            reasoning_effort: 'auto',
+          },
     answer_checker:
       models.answer_checker?.mode === 'custom'
         ? {
