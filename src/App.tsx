@@ -1,0 +1,1107 @@
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  Cpu,
+  Database,
+  RefreshCw,
+  Settings,
+  ShoppingBag,
+  Sparkles,
+  Terminal as TerminalIcon,
+} from 'lucide-react';
+import {
+  DWorkspaceShell,
+  ImperalUIProvider,
+  type AppIconRenderProps,
+  type UIAction,
+  type WorkspaceViewDef,
+  type WorkspaceViewId,
+} from '@imperal/ui-kit';
+import { LoginScreen } from './features/auth/LoginScreen';
+import { SettingsTab, type SettingsSection } from './features/settings/SettingsTab';
+import { ConversationsView } from './features/conversations/ConversationsView';
+import { AppsView } from './features/apps/AppsView';
+import { ExtAppView } from './features/apps/ExtAppView';
+import { MobileUltraShell } from './features/mobile/MobileUltraShell';
+import { usePlatformCapabilities } from './features/mobile/platform';
+import { TerminalTab } from './features/terminal/TerminalTab';
+import { ByollmTab } from './features/byollm/ByollmTab';
+import { normalizeCloudByollmConfig } from './features/byollm/byollmMeta';
+import { McpTab } from './features/mcp/McpTab';
+import { MarketplaceTab } from './features/marketplace/MarketplaceTab';
+import {
+  DEFAULT_ENABLED_MODULES,
+  OnboardingWizard,
+} from './features/onboarding/OnboardingWizard';
+import {
+  DesktopShellProvider,
+  type DesktopWalletSummary,
+} from './components/DesktopShellContext';
+import { registerDesktopShellComponents } from './components/DesktopShellSlots';
+import { OrchestraRoomFooter } from './components/OrchestraRoomFooter';
+import { useSectionHints } from './components/SectionHintBar';
+import { api } from './lib/api';
+import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from './lib/bridge';
+import { resolveDesktopOrchestraSessionId } from './lib/orchestraRooms';
+import { I18nProvider, resolveLocale } from './lib/ui-helpers';
+import {
+  applyDocumentTheme,
+  useMacosIntegration,
+  type MacosNavView,
+} from './lib/macosIntegration';
+import type {
+  ByollmConfig,
+  CloudByollmConfig,
+  DesktopEnabledModules,
+  DesktopSettings,
+  ExtensionApp,
+  McpServerConfig,
+  NavSection,
+  UserAccount,
+  WorkspaceProject,
+} from './types';
+
+registerDesktopShellComponents();
+
+const DEFAULT_SETTINGS: DesktopSettings = {
+  gateway_url: 'https://auth.imperal.io',
+  panel_url: 'https://panel.imperal.io',
+  theme: 'system',
+  language: 'en',
+  default_agent_mode: 'default',
+  default_model_tier: '',
+  marathon_mode: true,
+  show_thinking: true,
+  show_kernel_notes: false,
+  auto_approve_reads: true,
+  terminal_shell: '',
+  terminal_font_size: 13,
+  terminal_scrollback: 5000,
+  memory_limit_mb: 0,
+  notify_mirror: 'off',
+  editor_font_size: 13,
+  editor_word_wrap: false,
+  editor_show_hidden: false,
+  notifications_desktop: true,
+  notifications_sound: false,
+  coding_remote_sync: true,
+  compact_sidebar: true,
+  onboarding_completed: false,
+  enabled_modules: { ...DEFAULT_ENABLED_MODULES },
+};
+
+function normalizeNavSection(raw?: string | null): NavSection {
+  switch ((raw || '').trim().toLowerCase()) {
+    case 'conversation':
+    case 'conversations':
+    case 'rooms':
+    case 'code':
+    case 'webbee-code':
+    case 'webbee_code':
+    case 'ops':
+    case 'coworking':
+    case 'dev':
+    case 'machine':
+    case 'workspace':
+      return 'conversation';
+    case 'agents':
+      return 'agents';
+    case 'verify':
+    case 'verification':
+    case 'approvals':
+      return 'verify';
+    case 'apps':
+    case 'ecosystem':
+    case 'marketplace':
+    case 'mcp':
+      return 'apps';
+    case 'automations':
+      return 'automations';
+    case 'billing':
+      return 'billing';
+    case 'ext_app':
+      return 'ext_app';
+    case 'settings':
+    case 'byollm':
+      return 'settings';
+    default:
+      return 'conversation';
+  }
+}
+
+function resolveEnabledModules(raw?: Partial<DesktopEnabledModules>): DesktopEnabledModules {
+  return {
+    ...DEFAULT_ENABLED_MODULES,
+    ...(raw || {}),
+    conversations: true,
+    code: false,
+    dev: false,
+    ops: false,
+    coworking: false,
+  };
+}
+
+function isNavSectionEnabled(nav: NavSection, modules: DesktopEnabledModules): boolean {
+  switch (nav) {
+    case 'conversation':
+      return true;
+    case 'code':
+    case 'dev':
+    case 'machine':
+    case 'ops':
+    case 'coworking':
+      return false;
+    case 'agents':
+      return modules.agents;
+    case 'verify':
+      return true;
+    case 'apps':
+    case 'ext_app':
+      return modules.apps;
+    case 'automations':
+      return modules.automations;
+    case 'billing':
+    case 'settings':
+      return true;
+    default:
+      return true;
+  }
+}
+
+function mapMacosViewToNav(view: MacosNavView): NavSection {
+  return view === 'conversations' ? 'conversation' : view;
+}
+
+function mapNavToWorkspaceView(nav: NavSection): WorkspaceViewId {
+  switch (nav) {
+    case 'agents':
+      return 'canvas';
+    case 'ops':
+      return 'timeline';
+    case 'dev':
+    case 'machine':
+      return 'files';
+    default:
+      return 'talk';
+  }
+}
+
+function mapWorkspaceViewToNav(view: string): NavSection {
+  switch (view) {
+    case 'canvas':
+      return 'agents';
+    case 'timeline':
+      return 'ops';
+    case 'files':
+      return 'dev';
+    default:
+      return 'conversation';
+  }
+}
+
+function isLoopbackPreviewAllowed(): boolean {
+  if (typeof window === 'undefined' || isTauriEnvironment()) return false;
+  const host = (window.location.hostname || '').toLowerCase();
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+}
+
+function getInitialQueryParams(): {
+  mode: string;
+  tab: string;
+  nav: NavSection;
+  preview: string;
+  themeOverride: 'dark' | 'light' | null;
+} {
+  if (typeof window === 'undefined') {
+    return { mode: 'native', tab: 'terminal', nav: 'conversation', preview: '', themeOverride: null };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const rawPreview = isLoopbackPreviewAllowed() ? (params.get('preview') || '').trim().toLowerCase() : '';
+  const rawTheme = rawPreview ? (params.get('theme') || '').trim().toLowerCase() : '';
+  const themeOverride = rawTheme === 'dark' || rawTheme === 'light' ? rawTheme : null;
+  const rawTab = params.get('tab') || 'terminal';
+  const rawNav = params.get('nav') || (rawPreview ? rawTab : null);
+  return {
+    mode: params.get('mode') || 'native',
+    tab: rawTab,
+    nav: normalizeNavSection(rawNav),
+    preview: rawPreview,
+    themeOverride,
+  };
+}
+
+function MarketplaceAppIcon({ appId, displayName, className }: AppIconRenderProps) {
+  const [failed, setFailed] = useState(false);
+  const src = appId ? api.getMarketplaceAppIconUrl(appId) : '';
+
+  if (!src || failed) {
+    const initials =
+      (displayName || appId || '?')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((part) => part[0]?.toUpperCase() ?? '')
+        .join('') || '?';
+    return (
+      <span className="text-xs font-semibold text-primary" aria-hidden="true">
+        {initials}
+      </span>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={displayName || appId}
+      className={className || 'w-6 h-6 rounded-lg object-contain'}
+      loading="lazy"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+interface ShellWorkspaceProps {
+  activeNav: NavSection;
+  setActiveNav: (nav: NavSection) => void;
+  enabledModules: DesktopEnabledModules;
+  onToggleTheme: () => void;
+  triggerNewChat: () => void;
+  openBilling: () => void;
+  openWizard: () => void;
+}
+
+function DesktopWorkspaceFrame({
+  activeNav,
+  setActiveNav,
+  enabledModules,
+  onToggleTheme,
+  triggerNewChat,
+  openBilling,
+  openWizard,
+}: ShellWorkspaceProps) {
+  const workspaceViews: WorkspaceViewDef[] = useMemo(() => [], []);
+
+  const handleShellAction = useCallback(
+    (action: UIAction) => {
+      const fn = action.function;
+      const params = action.params || {};
+
+      if (fn === 'switch_workspace_view' && typeof params.view === 'string') {
+        const next = mapWorkspaceViewToNav(params.view);
+        setActiveNav(isNavSectionEnabled(next, enabledModules) ? next : 'conversation');
+        return;
+      }
+      if (fn === 'new_conversation') {
+        setActiveNav('conversation');
+        triggerNewChat();
+        return;
+      }
+      if (fn === 'open_billing') {
+        openBilling();
+        return;
+      }
+      if (fn === 'open_wizard') {
+        openWizard();
+        return;
+      }
+      if (fn === 'toggle_theme') {
+        onToggleTheme();
+        return;
+      }
+      if (action.action === 'navigate' && typeof params.nav === 'string') {
+        const next = normalizeNavSection(params.nav);
+        setActiveNav(isNavSectionEnabled(next, enabledModules) ? next : 'conversation');
+      }
+    },
+    [setActiveNav, enabledModules, triggerNewChat, openBilling, openWizard, onToggleTheme]
+  );
+
+  return (
+    <div
+      className="desktop-window-frame bg-app text-body select-none"
+      data-shell-compact="true"
+    >
+      <DWorkspaceShell
+        node={{
+          id: 'webbee-desktop-shell',
+          type: 'workspace_shell',
+          props: {
+            active_view: mapNavToWorkspaceView(activeNav),
+            views: workspaceViews,
+            header: {
+              id: 'desktop-header-bar',
+              type: 'desktop.header_bar',
+              props: {},
+            },
+            left_rail: {
+              id: 'desktop-nav-rail',
+              type: 'desktop.nav_rail',
+              props: {},
+            },
+            center: {
+              id: 'desktop-main-surface',
+              type: 'desktop.main_surface',
+              props: {},
+            },
+            on_view_change: {
+              action: 'navigate',
+              function: 'switch_workspace_view',
+              params: {},
+            },
+          },
+        }}
+        onAction={handleShellAction}
+      />
+    </div>
+  );
+}
+
+export function App() {
+  const initialQuery = useMemo(() => getInitialQueryParams(), []);
+  const isToolsWindow = initialQuery.mode === 'tools';
+  const isPreviewAuthenticated = initialQuery.preview !== '' && initialQuery.preview !== 'login';
+  const isPreviewLogin = initialQuery.preview === 'login';
+
+  const [user, setUser] = useState<UserAccount | null>(() =>
+    isPreviewAuthenticated
+      ? {
+          signed_in: true,
+          user_id: 'imp_u_preview',
+          imperal_id: 'imp_u_preview',
+          email: 'preview@imperal.io',
+          nickname: 'Webbee Preview',
+          plan: 'pro',
+          plan_status: 'active',
+          balance_tokens: 1250000,
+        }
+      : null
+  );
+  const [authChecking, setAuthChecking] = useState(!isPreviewAuthenticated && !isPreviewLogin);
+
+  const [settings, setSettings] = useState<DesktopSettings>(() =>
+    initialQuery.themeOverride
+      ? { ...DEFAULT_SETTINGS, theme: initialQuery.themeOverride }
+      : DEFAULT_SETTINGS
+  );
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : true
+  );
+
+  const [activeNav, setActiveNav] = useState<NavSection>(initialQuery.nav);
+  const [activeExtAppId, setActiveExtAppId] = useState<string | null>(
+    initialQuery.nav === 'billing' ? 'billing' : null
+  );
+  const [settingsLoaded, setSettingsLoaded] = useState(
+    isPreviewAuthenticated || isPreviewLogin
+  );
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [startLauncherOpen, setStartLauncherOpen] = useState(false);
+  const platformCaps = usePlatformCapabilities();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [newChatSignal, setNewChatSignal] = useState(0);
+  const [toolsTab, setToolsTab] = useState<string>(initialQuery.tab || 'terminal');
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>(() => {
+    const tab = (initialQuery.tab || '').toLowerCase();
+    if (tab === 'byollm' || tab === 'ai') return 'ai';
+    if (tab === 'devices' || tab === 'sessions') return 'devices';
+    if (tab === 'voice') return 'voice';
+    if (tab === 'appearance') return 'appearance';
+    if (tab === 'machine' || tab === 'ram' || tab === 'terminal') return 'machine';
+    if (tab === 'connection') return 'connection';
+    return 'account';
+  });
+  const [wallet, setWallet] = useState<DesktopWalletSummary | null>(null);
+  const [cloudByollm, setCloudByollm] = useState<CloudByollmConfig | null>(null);
+  const hints = useSectionHints();
+
+  const enabledModules = useMemo(
+    () => resolveEnabledModules(settings.enabled_modules),
+    [settings.enabled_modules]
+  );
+
+  const [activeProject, setActiveProject] = useState<WorkspaceProject | null>(null);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [agentStatus, setAgentStatus] = useState<{ running: boolean; waiting: boolean }>({
+    running: false,
+    waiting: false,
+  });
+
+  const [byollm, setByollm] = useState<ByollmConfig>({
+    provider: 'imperal_cloud',
+    model: '',
+    status: 'ready',
+    is_local: false,
+  });
+  const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
+  const [apps, setApps] = useState<ExtensionApp[]>([]);
+
+  const resolvedLocale = useMemo(
+    () => resolveLocale(settings.language),
+    [settings.language]
+  );
+
+  const resolvedTheme: 'dark' | 'light' =
+    settings.theme === 'system'
+      ? systemPrefersDark
+        ? 'dark'
+        : 'light'
+      : settings.theme === 'light'
+        ? 'light'
+        : 'dark';
+
+  useEffect(() => {
+    applyDocumentTheme(resolvedTheme);
+  }, [resolvedTheme]);
+
+  // Listen for desktop-tools tab switches and native system tray BYOLLM events
+  useEffect(() => {
+    let unlistenTools: (() => void) | undefined;
+    let unlistenTrayOpen: (() => void) | undefined;
+    let unlistenTrayConfig: (() => void) | undefined;
+    listenEvent<string>('desktop-tools-select-tab', (tab) => {
+      if (tab) setToolsTab(tab);
+    }).then((fn) => {
+      unlistenTools = fn;
+    });
+    listenEvent<void>('tray-open-byollm', () => {
+      setSettingsSection('ai');
+      setActiveNav('settings');
+    }).then((fn) => {
+      unlistenTrayOpen = fn;
+    });
+    listenEvent<unknown>('byollm-config-changed', (payload) => {
+      if (payload && typeof payload === 'object') {
+        setCloudByollm(normalizeCloudByollmConfig(payload as Partial<CloudByollmConfig>));
+      }
+    }).then((fn) => {
+      unlistenTrayConfig = fn;
+    });
+    return () => {
+      unlistenTools?.();
+      unlistenTrayOpen?.();
+      unlistenTrayConfig?.();
+    };
+  }, []);
+
+  // Load persisted desktop settings on boot
+  useEffect(() => {
+    invokeCommand<DesktopSettings>('get_desktop_settings')
+      .then((loaded) => {
+        if (loaded && typeof loaded === 'object') {
+          setSettings({
+            ...DEFAULT_SETTINGS,
+            ...loaded,
+            enabled_modules: resolveEnabledModules(loaded.enabled_modules),
+            ...(initialQuery.themeOverride ? { theme: initialQuery.themeOverride } : {}),
+          });
+          if (loaded.gateway_url) {
+            api.setBaseUrl(loaded.gateway_url);
+          }
+        }
+      })
+      .catch(() => {
+        const storedGw = localStorage.getItem('imp_gateway_url');
+        if (storedGw) api.setBaseUrl(storedGw);
+      })
+      .finally(() => {
+        setSettingsLoaded(true);
+      });
+  }, [initialQuery.themeOverride]);
+
+  // Check stored credentials on startup
+  useEffect(() => {
+    if (isPreviewAuthenticated || isPreviewLogin) {
+      setAuthChecking(false);
+      return;
+    }
+    let cancelled = false;
+    async function checkAuth() {
+      try {
+        const creds = await api.getStoredCredentials();
+        if (cancelled) return;
+        if (creds && creds.token) {
+          try {
+            const me = await api.getMe();
+            let balance: number | undefined;
+            try {
+              const w = await api.getWallet();
+              balance = w.balance_tokens ?? w.balance;
+              if (!cancelled) {
+                setWallet({
+                  balance: w.balance,
+                  plan: w.plan,
+                  status: w.status,
+                  cap: w.cap,
+                  included_tokens: w.included_tokens,
+                });
+              }
+            } catch {
+              // optional
+            }
+            if (!cancelled) {
+              setUser({ ...me, balance, balance_tokens: balance });
+            }
+          } catch {
+            if (!cancelled) {
+              setUser({
+                signed_in: true,
+                user_id: creds.user_id || 'imp_u_local',
+                email: creds.email || 'user@imperal.io',
+                nickname: creds.nickname || creds.email?.split('@')[0] || 'User',
+                plan: creds.plan || 'pro',
+                plan_status: creds.plan_status || 'active',
+              });
+            }
+          }
+        }
+      } catch {
+        // Not signed in
+      } finally {
+        if (!cancelled) setAuthChecking(false);
+      }
+    }
+    checkAuth();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Load ecosystem configs once signed in (skip disabled apps module until enabled)
+  useEffect(() => {
+    if (!user) return;
+    invokeCommand<ByollmConfig>('get_byollm_config')
+      .then((cfg) => {
+        if (cfg) setByollm((prev) => ({ ...prev, ...cfg }));
+      })
+      .catch(() => {});
+
+    if (!isPreviewAuthenticated) {
+      api
+        .getMyLlmConfig()
+        .then((cfg) => {
+          if (cfg) setCloudByollm(normalizeCloudByollmConfig(cfg));
+        })
+        .catch(() => {});
+    }
+
+    if (!enabledModules.apps) return;
+
+    invokeCommand<McpServerConfig[]>('get_mcp_servers')
+      .then((list) => {
+        if (Array.isArray(list)) setMcpServers(list);
+      })
+      .catch(() => {});
+
+    api
+      .getMarketplaceApps()
+      .then((list) => {
+        if (Array.isArray(list)) setApps(list);
+      })
+      .catch(() => {});
+  }, [user, enabledModules.apps]);
+
+  // Redirect away from a module if it gets disabled in onboarding or settings
+  useEffect(() => {
+    if (!isNavSectionEnabled(activeNav, enabledModules)) {
+      setActiveNav('conversation');
+    }
+  }, [activeNav, enabledModules]);
+
+  const handleSaveSettings = useCallback(async (next: DesktopSettings) => {
+    const saved = await invokeCommand<DesktopSettings>('save_desktop_settings', {
+      settings: next,
+    });
+    setSettings(saved || next);
+  }, []);
+
+  const handlePatchSettings = useCallback((patch: Partial<DesktopSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      invokeCommand<DesktopSettings>('save_desktop_settings', { settings: next }).catch(
+        () => {}
+      );
+      return next;
+    });
+  }, []);
+
+  const handleResetSettings = useCallback(async () => {
+    const defaults = await invokeCommand<DesktopSettings>('reset_desktop_settings');
+    setSettings(defaults || DEFAULT_SETTINGS);
+  }, []);
+
+  const handleToggleTheme = useCallback(() => {
+    const nextTheme = resolvedTheme === 'dark' ? 'light' : 'dark';
+    handlePatchSettings({ theme: nextTheme });
+  }, [resolvedTheme, handlePatchSettings]);
+
+  const handleToggleSidebar = useCallback(() => {
+    // Left desktop rail stays permanently narrow with hover tooltips.
+  }, []);
+
+  const toggleStartLauncher = useCallback(() => {
+    setStartLauncherOpen((prev) => !prev);
+  }, []);
+
+  const triggerNewChat = useCallback(() => {
+    setNewChatSignal((s) => s + 1);
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    await api.logout();
+    setActiveSessionId(null);
+    setActiveProject(null);
+    setAgentStatus({ running: false, waiting: false });
+    setActiveExtAppId(null);
+    setActiveNav('conversation');
+    setApps([]);
+    setMcpServers([]);
+    setWallet(null);
+    setCloudByollm(null);
+    setNewChatSignal(0);
+    setUser(null);
+  }, []);
+
+  const handleOpenCloudPanel = useCallback(() => {
+    invokeCommand('open_cloud_panel').catch(() => {
+      window.open(settings.panel_url || 'https://panel.imperal.io', '_blank');
+    });
+  }, [settings.panel_url]);
+
+  const openExtApp = useCallback((appId: string) => {
+    setActiveExtAppId(appId);
+    setActiveNav(appId === 'billing' ? 'billing' : 'ext_app');
+  }, []);
+
+  const openBilling = useCallback(() => {
+    setActiveExtAppId('billing');
+    setActiveNav('billing');
+  }, []);
+
+  const openWizard = useCallback(() => {
+    setWizardOpen(true);
+  }, []);
+
+  const openSettingsSection = useCallback((sec: SettingsSection) => {
+    setSettingsSection(sec);
+    setActiveNav('settings');
+  }, []);
+
+  const handleCompleteOnboarding = useCallback(
+    async (nextModules: DesktopEnabledModules, patch?: Partial<DesktopSettings>) => {
+      const normalized = resolveEnabledModules(nextModules);
+      const nextSettings: DesktopSettings = {
+        ...settings,
+        ...(patch || {}),
+        onboarding_completed: true,
+        enabled_modules: normalized,
+      };
+      await handleSaveSettings(nextSettings);
+      setWizardOpen(false);
+    },
+    [settings, handleSaveSettings]
+  );
+
+  // Native macOS menu events, traffic-light safe attributes, live theme & shortcut integration
+  useMacosIntegration(
+    {
+      onOpenSettings: () => setActiveNav('settings'),
+      onNewConversation: () => {
+        setActiveNav('conversation');
+        triggerNewChat();
+      },
+      onToggleSidebar: handleToggleSidebar,
+      onOpenCommandPalette: toggleStartLauncher,
+      onSwitchView: (view) => {
+        const next = mapMacosViewToNav(view);
+        setActiveNav(isNavSectionEnabled(next, enabledModules) ? next : 'conversation');
+      },
+      onSystemThemeChange: (theme) => setSystemPrefersDark(theme === 'dark'),
+    },
+    { themeMode: settings.theme }
+  );
+
+  // Legacy Alt+1..5 quick navigation compatibility
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey) return;
+      const map: Record<string, NavSection> = {
+        '1': 'conversation',
+        '2': 'agents',
+        '3': 'apps',
+        '4': 'automations',
+        '5': 'settings',
+      };
+      const target = map[e.key];
+      if (target && isNavSectionEnabled(target, enabledModules)) {
+        e.preventDefault();
+        setActiveNav(target);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [enabledModules]);
+
+  const mobileActiveModelLabel = useMemo(() => {
+    if (cloudByollm?.enabled) {
+      const m = (cloudByollm.models?.main_model?.model || '').split('/').pop()?.trim();
+      if (m) return m;
+      const p = cloudByollm.models?.main_model?.provider;
+      if (p) return p;
+    }
+    return 'Imperal LLM';
+  }, [cloudByollm]);
+
+  const handleMobileVoiceTurn = useCallback(async (transcript: string): Promise<string> => {
+    const clean = transcript.trim();
+    if (!clean) return '';
+
+    const sendRes = isTauriEnvironment()
+      ? await invokeCommand<{
+          ok?: boolean;
+          conversation_id?: string;
+          assistant_message_id?: string;
+          error?: string;
+        }>('chat_send_message', {
+          text: clean,
+          conversation_id: activeSessionId || undefined,
+        })
+      : await api.sendChatMessage({
+          text: clean,
+          conversation_id: activeSessionId || undefined,
+        });
+
+    if (!sendRes?.ok || !sendRes.assistant_message_id) {
+      throw new Error(('error' in sendRes && sendRes.error) || 'Failed to reach Webbee');
+    }
+
+    const nextConvId =
+      'conversation_id' in sendRes && typeof sendRes.conversation_id === 'string'
+        ? sendRes.conversation_id
+        : undefined;
+    if (nextConvId && nextConvId !== activeSessionId) {
+      setActiveSessionId(nextConvId);
+    }
+
+    const assistantId = sendRes.assistant_message_id;
+    let cursor = '0-0';
+    let accumulated = '';
+    const deadline = Date.now() + 90_000;
+
+    while (Date.now() < deadline) {
+      const poll = isTauriEnvironment()
+        ? await invokeCommand<{
+            text?: string;
+            content?: string;
+            delta?: string;
+            done?: boolean;
+            error?: string | null;
+            cursor?: string;
+          }>('chat_poll_turn_live', {
+            assistant_message_id: assistantId,
+            after: cursor,
+          })
+        : await api.pollChatTurnLive(assistantId, cursor);
+
+      if (poll?.cursor) cursor = poll.cursor;
+      const full = poll?.text || (poll as { content?: string })?.content;
+      if (typeof full === 'string' && full.length > 0) {
+        accumulated = full;
+      } else if (typeof poll?.delta === 'string' && poll.delta.length > 0) {
+        accumulated += poll.delta;
+      }
+      if (poll?.error) {
+        throw new Error(String(poll.error));
+      }
+      if (poll?.done) {
+        return accumulated.trim();
+      }
+      await new Promise((r) => setTimeout(r, 450));
+    }
+
+    return accumulated.trim();
+  }, [activeSessionId]);
+
+  // Loading Splash
+  if (authChecking) {
+    return (
+      <I18nProvider language={settings.language}>
+        <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
+          <div className="h-screen w-screen flex flex-col bg-app text-body">
+            <div data-macos-titlebar data-tauri-drag-region className="h-11 w-full shrink-0" />
+            <div className="flex-1 flex flex-col items-center justify-center gap-3 pb-11">
+              <div className="h-12 w-12 rounded-2xl bg-[var(--imp-color-primary)]/15 border border-[var(--imp-color-primary)]/35 flex items-center justify-center text-primary">
+                <Sparkles className="h-6 w-6 animate-pulse" />
+              </div>
+              <div className="text-sm font-semibold">
+                {platformCaps.isMobile ? 'Webbee Mobile' : 'Webbee Desktop'}
+              </div>
+              <div className="text-xs text-muted flex items-center gap-2">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
+                <span>
+                  {resolvedLocale === 'ru'
+                    ? 'Подключение к Imperal Cloud OS...'
+                    : 'Connecting to Imperal Cloud OS...'}
+                </span>
+              </div>
+            </div>
+          </div>
+        </ImperalUIProvider>
+      </I18nProvider>
+    );
+  }
+
+  // Secondary Desktop Tools Window Mode (?mode=tools)
+  if (isToolsWindow) {
+    return (
+      <I18nProvider language={settings.language}>
+        <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
+          <div className="h-screen w-screen flex flex-col bg-app text-body overflow-hidden">
+            <header
+              data-macos-titlebar
+              className="h-12 px-4 border-b border-hair bg-panel flex items-center justify-between gap-3 shrink-0"
+            >
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-primary" />
+                <span className="text-xs font-semibold">Webbee Desktop Tools</span>
+              </div>
+              <div className="flex items-center gap-1 rounded-lg bg-app p-1 border border-hair">
+                {(
+                  [
+                    ['terminal', resolvedLocale === 'ru' ? 'Терминал' : 'Terminal', TerminalIcon],
+                    ['byollm', 'BYOLLM', Cpu],
+                    ['mcp', 'MCP', Database],
+                    ['marketplace', 'Marketplace', ShoppingBag],
+                    ['settings', resolvedLocale === 'ru' ? 'Настройки' : 'Settings', Settings],
+                  ] as const
+                ).map(([id, label, Icon]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setToolsTab(id)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors ${
+                      toolsTab === id
+                        ? 'bg-card text-body font-semibold'
+                        : 'text-muted hover:text-body'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 text-primary" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            </header>
+            <div className="flex-1 overflow-auto p-4">
+              {toolsTab === 'terminal' && (
+                <TerminalTab
+                  cwd={activeProject?.path}
+                  fontSize={settings.terminal_font_size}
+                  theme={resolvedTheme}
+                />
+              )}
+              {toolsTab === 'byollm' && <ByollmTab byollm={byollm} setByollm={setByollm} />}
+              {toolsTab === 'mcp' && <McpTab servers={mcpServers} setServers={setMcpServers} />}
+              {toolsTab === 'marketplace' && (
+                <MarketplaceTab apps={apps} setApps={setApps} userId={user?.user_id} />
+              )}
+              {toolsTab === 'settings' && (
+                <SettingsTab
+                  user={user}
+                  settings={settings}
+                  resolvedTheme={resolvedTheme}
+                  byollm={byollm}
+                  setByollm={setByollm}
+                  onSaveSettings={handleSaveSettings}
+                  onResetSettings={handleResetSettings}
+                  onLogout={handleLogout}
+                  onOpenCloudPanel={handleOpenCloudPanel}
+                />
+              )}
+            </div>
+          </div>
+        </ImperalUIProvider>
+      </I18nProvider>
+    );
+  }
+
+  // Authentication Screen
+  if (!user) {
+    return (
+      <I18nProvider language={settings.language}>
+        <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
+          <LoginScreen onSuccess={(account) => setUser(account)} />
+        </ImperalUIProvider>
+      </I18nProvider>
+    );
+  }
+
+  const orchestraFooterNode = (
+    <OrchestraRoomFooter
+      variant="slot"
+      compact
+      sessionId={resolveDesktopOrchestraSessionId(
+        activeSessionId,
+        user.user_id || user.imperal_id || user.id
+      )}
+      language={settings.language}
+      modelTier={settings.default_model_tier}
+      agentMode={settings.default_agent_mode}
+      projectName={activeProject?.name ?? null}
+      disableAutoLoad={isPreviewAuthenticated}
+      onOpenModels={() => setActiveNav('settings')}
+    />
+  );
+
+  const showFirstRunWizard =
+    !platformCaps.isMobile &&
+    !isPreviewAuthenticated &&
+    !isPreviewLogin &&
+    settingsLoaded &&
+    settings.onboarding_completed === false;
+
+  return (
+    <I18nProvider language={settings.language}>
+      <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
+        <DesktopShellProvider
+          key={user.user_id || user.imperal_id || user.id || 'anon'}
+          value={{
+            user,
+            wallet,
+            settings,
+            resolvedTheme,
+            activeNav,
+            setActiveNav,
+            activeExtAppId,
+            openExtApp,
+            startLauncherOpen,
+            setStartLauncherOpen,
+            toggleStartLauncher,
+            openBilling,
+            openWizard,
+            openSettingsSection,
+            settingsSection,
+            hintVisible: !hints.isDismissed(activeNav),
+            onToggleHint: () => hints.toggle(activeNav),
+            onDismissHint: () => hints.dismiss(activeNav),
+            mobileNavOpen,
+            setMobileNavOpen,
+            activeProject,
+            setActiveProject,
+            activeSessionId,
+            setActiveSessionId,
+            agentStatus,
+            setAgentStatus,
+            newChatSignal,
+            triggerNewChat,
+            onToggleTheme: handleToggleTheme,
+            onToggleSidebar: handleToggleSidebar,
+            onOpenCloudPanel: handleOpenCloudPanel,
+            onSaveSettings: handleSaveSettings,
+            onPatchSettings: handlePatchSettings,
+            onResetSettings: handleResetSettings,
+            onLogout: handleLogout,
+            byollm,
+            setByollm,
+            cloudByollm,
+            setCloudByollm,
+            mcpServers,
+            setMcpServers,
+            apps,
+            setApps,
+            orchestraFooter: orchestraFooterNode,
+          }}
+        >
+          {platformCaps.isMobile ? (
+            <MobileUltraShell
+              token={api.getToken()}
+              gatewayUrl={settings.gateway_url}
+              panelUrl={settings.panel_url}
+              locale={resolvedLocale}
+              resolvedTheme={resolvedTheme}
+              onToggleTheme={handleToggleTheme}
+              onOpenExternalUrl={(url) => {
+                void openExternalUrl(url);
+              }}
+              onLogout={handleLogout}
+              activeModelLabel={mobileActiveModelLabel}
+              userLabel={user.email || user.nickname || undefined}
+              onVoiceTurn={handleMobileVoiceTurn}
+              renderByollm={() => (
+                <ByollmTab byollm={byollm} setByollm={setByollm} cloudOnly />
+              )}
+              renderApps={() =>
+                (activeNav === 'ext_app' || activeNav === 'billing') &&
+                (activeExtAppId || activeNav === 'billing') ? (
+                  <ExtAppView
+                    appId={activeExtAppId || 'billing'}
+                    apps={apps}
+                    userId={user.user_id || user.imperal_id}
+                    onBack={() => setActiveNav('apps')}
+                    onSelectApp={(nextId) => openExtApp(nextId)}
+                    onOpenCloudPanel={handleOpenCloudPanel}
+                  />
+                ) : (
+                  <AppsView
+                    apps={apps}
+                    setApps={setApps}
+                    mcpServers={mcpServers}
+                    setMcpServers={setMcpServers}
+                    userId={user.user_id || user.imperal_id}
+                    onOpenCloudPanel={handleOpenCloudPanel}
+                  />
+                )
+              }
+              renderSettings={() => (
+                <SettingsTab
+                  user={user}
+                  settings={settings}
+                  resolvedTheme={resolvedTheme}
+                  byollm={byollm}
+                  setByollm={setByollm}
+                  initialSection={settingsSection === 'machine' ? 'account' : settingsSection}
+                  mobileCompact
+                  onSaveSettings={handleSaveSettings}
+                  onResetSettings={handleResetSettings}
+                  onLogout={handleLogout}
+                  onOpenCloudPanel={handleOpenCloudPanel}
+                />
+              )}
+            >
+              <ConversationsView
+                userBalance={user.balance_tokens ?? user.balance}
+                settings={settings}
+                resolvedTheme={resolvedTheme}
+                onUpdateSettings={handlePatchSettings}
+                onStatusChange={setAgentStatus}
+                onActiveSessionChange={setActiveSessionId}
+                newChatSignal={newChatSignal}
+                enableLocalCoding={false}
+              />
+            </MobileUltraShell>
+          ) : (
+            <DesktopWorkspaceFrame
+              activeNav={activeNav}
+              setActiveNav={setActiveNav}
+              enabledModules={enabledModules}
+              onToggleTheme={handleToggleTheme}
+              triggerNewChat={triggerNewChat}
+              openBilling={openBilling}
+              openWizard={openWizard}
+            />
+          )}
+          {(showFirstRunWizard || wizardOpen) && (
+            <OnboardingWizard
+              settings={settings}
+              isFirstRun={showFirstRunWizard}
+              onComplete={handleCompleteOnboarding}
+              onClose={showFirstRunWizard ? undefined : () => setWizardOpen(false)}
+            />
+          )}
+        </DesktopShellProvider>
+      </ImperalUIProvider>
+    </I18nProvider>
+  );
+}
+
+export default App;

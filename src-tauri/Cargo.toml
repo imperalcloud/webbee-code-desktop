@@ -1,0 +1,43 @@
+[package]
+name = "webbee-code-desktop"
+version = "0.2.0"
+description = "Webbee — Imperal Cloud AI OS Unified Desktop & Mobile App"
+authors = ["Imperal, Inc."]
+edition = "2021"
+
+[lib]
+name = "webbee_code_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# Production asset bundling (used by tauri build / iOS release builds).
+# Keep off by default so desktop `pnpm tauri dev` loads Vite devUrl.
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2.0", features = [] }
+
+[dependencies]
+tauri = { version = "2.0", features = [] }
+tauri-plugin-opener = "2.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+dirs = "5"
+uuid = { version = "1.10", features = ["v4"] }
+libc = "0.2"
+url = "2"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri = { version = "2.0", features = ["tray-icon"] }
+tauri-plugin-shell = "2.0"
+portable-pty = "0.8"
+keyring = "2"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

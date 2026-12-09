@@ -1,0 +1,53 @@
+# Dependencies
+node_modules
+.pnpm-store
+
+# Build outputs
+dist
+dist-ssr
+*.local
+
+# Tauri & Rust build artifacts
+src-tauri/target
+target
+
+# Logs
+*.log
+*.log.*
+desktop-gateway-live-check*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Local release staging
+dist-release/
+release-notes.md
+
+# Environment & credentials
+.env
+.env.*
+!.env.example
+credentials.json
+*.pem
+
+# Editor directories
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.DS_Store
+
+# Local visual verification screenshots (never commit or ship in releases)
+screenshots/
+_debug_*.png
+
+# Internal planning / briefing docs (never commit or ship in public repo/releases)
+ARCHITECTURE-CONSENSUS.md
+OWNER_BRIEF.md
+TANDEM_SYNC.md
+docs/MOBILE_AND_VERIFICATION_ARCHITECTURE.md

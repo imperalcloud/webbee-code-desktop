@@ -1,0 +1,859 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		061F3EA2F42BA3E7566BE008 /* WatchConnectivity.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 84D443A2E8A53B67F5E5CE6D /* WatchConnectivity.framework */; };
+		145FB003C9A0857A96FC5B3E /* WatchKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D200647371E7E306C540FB19 /* WatchKit.framework */; };
+		1B80C8646EA022EBA3428367 /* WebbeeIOSBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB6348DF02135DC16A29826F /* WebbeeIOSBridge.swift */; };
+		24644BFE25A7830BFB9DB484 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 805BD9660E6C43E307964EE5 /* QuartzCore.framework */; };
+		2545AF21F2DF7B0DAAFA5ED3 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = 6824A1C551DD6CA98CD3A355 /* assets */; };
+		281B9BC3FA4463066870C12A /* WebbeeLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDD48E74425B7925060429E6 /* WebbeeLiveActivityAttributes.swift */; };
+		40D936280153002E00AB88B1 /* WebbeeWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = B94AAFD4DFBECD4ADAAD2823 /* WebbeeWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		40F1DE640CE1FABB7389D6AC /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F010158D8A5A9F72D2BB305C /* Assets.xcassets */; };
+		42234AB4291FB7EC2B130633 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 338A8323D2941F7932A7D5AD /* Security.framework */; };
+		45A77A3764B8B76AA4A23908 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 01B481C714A3DB234C0AD7FA /* MetalKit.framework */; };
+		4708BA5974AE4BAC2AA6D91F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BBAA5DC5BA288B076D0F1A79 /* Assets.xcassets */; };
+		58FCC58EA439C95B7B07D973 /* WatchAuthStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A73E944DE160198772C5C216 /* WatchAuthStore.swift */; };
+		59867D005D8E2ADC89935551 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 79E0A9A17D3967950CC270B5 /* WidgetKit.framework */; };
+		59ADB0274C565CE3C5BAD65A /* WebbeeIslandBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 342A0DE94586332665FF1FDF /* WebbeeIslandBundle.swift */; };
+		5F5BA0B075EFA3951573CB1A /* WatchGatewayClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AB877BB1E0E6D79D94F1FDE /* WatchGatewayClient.swift */; };
+		70886389DD5DCA8CDF69D8D2 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = 09E68B2AD687EFE0699F5970 /* main.mm */; };
+		79671503A95727141B0911B8 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 37262E6D81C02E975E70F31B /* SwiftUI.framework */; };
+		7FDE9324754BF9878D515B52 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D534173BE18A89F5E30B01F8 /* UIKit.framework */; };
+		A13C5DAC791FCC17C983B2E4 /* ActivityKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 086AF841E9809439A5CC55CD /* ActivityKit.framework */; settings = {ATTRIBUTES = (Weak, ); }; };
+		A83B9CF794A144D5706F8037 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3DCC763F40E54AB2B3F2E0F1 /* AVFoundation.framework */; };
+		AC445F95C26F495CCB681423 /* ActivityKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 086AF841E9809439A5CC55CD /* ActivityKit.framework */; };
+		AD3C8DABF2C967E7F3DB6B93 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3DCC763F40E54AB2B3F2E0F1 /* AVFoundation.framework */; };
+		BD49CC3850E9FA57EF6A9790 /* WebbeeWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ECBB21F1FAE032BEDCA65FC /* WebbeeWatchApp.swift */; };
+		C1345052CACC4D0F9B8467B3 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 24E43F56B82C91ED379D4F2B /* WebKit.framework */; };
+		C1D3E10DEAF5D644C6A5A1B3 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 572156D403B262C7775E0159 /* LaunchScreen.storyboard */; };
+		C7E4AB393B03656F026C5044 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EEE67D5AD4FE59ECC6AB4066 /* CoreGraphics.framework */; };
+		D8F785D97A8E0B10EFB59975 /* WebbeeIsland.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = E8DAE5F69F9894FA05447F9E /* WebbeeIsland.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		D983C4F186D0C0DB492770E9 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7F3E0A2CA51BEDA66B8D13C3 /* Metal.framework */; };
+		E6CB094B74EB497C30F45BCD /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = B6D3A09DC73F98E91C25438D /* libapp.a */; };
+		F061ED5A5AB2A0D9E39A9ABF /* WebbeeLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDD48E74425B7925060429E6 /* WebbeeLiveActivityAttributes.swift */; };
+		F2E9A2425F1074885253EF2D /* WatchVoiceSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF644314FAFC6FDE84A1836B /* WatchVoiceSession.swift */; };
+		F350FC622B358A9686AFC7A5 /* WatchConnectivity.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 84D443A2E8A53B67F5E5CE6D /* WatchConnectivity.framework */; };
+		F784B315225FE17B5A86863C /* WebbeeLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 107E3C0B9BC3004328D147A2 /* WebbeeLiveActivityWidget.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		4FB48369ADDDC598FE1ADCAD /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 2F51015864748BD57F199EB8 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D792E1FF041452FCAC9F96A7;
+			remoteInfo = WebbeeIsland;
+		};
+		6573280598D118B753018352 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 2F51015864748BD57F199EB8 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 96BFE11BEE83E9BA8F7CBD01;
+			remoteInfo = WebbeeWatch;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		5197DC5496DA33067ACABC4A /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				D8F785D97A8E0B10EFB59975 /* WebbeeIsland.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D02BD0E18A039A84F12D8A74 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				40D936280153002E00AB88B1 /* WebbeeWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		01B481C714A3DB234C0AD7FA /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
+		086AF841E9809439A5CC55CD /* ActivityKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ActivityKit.framework; path = System/Library/Frameworks/ActivityKit.framework; sourceTree = SDKROOT; };
+		09E68B2AD687EFE0699F5970 /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
+		0B235B95356FA45B76E09695 /* desktop.rs */ = {isa = PBXFileReference; path = desktop.rs; sourceTree = "<group>"; };
+		0BB7DA34783EF604AFA57204 /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
+		107E3C0B9BC3004328D147A2 /* WebbeeLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebbeeLiveActivityWidget.swift; sourceTree = "<group>"; };
+		24E43F56B82C91ED379D4F2B /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
+		2AB877BB1E0E6D79D94F1FDE /* WatchGatewayClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchGatewayClient.swift; sourceTree = "<group>"; };
+		30BE84AB90D20095FB81A619 /* webbee-code-desktop_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "webbee-code-desktop_iOS.entitlements"; sourceTree = "<group>"; };
+		3253DCFAA38754155AB2B059 /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
+		338A8323D2941F7932A7D5AD /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		342A0DE94586332665FF1FDF /* WebbeeIslandBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebbeeIslandBundle.swift; sourceTree = "<group>"; };
+		37262E6D81C02E975E70F31B /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+		3DCC763F40E54AB2B3F2E0F1 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
+		41A626386B577AA623DA98A3 /* keychain.rs */ = {isa = PBXFileReference; path = keychain.rs; sourceTree = "<group>"; };
+		44CB1D5A1E941D7148100FF6 /* mobile_bridge.rs */ = {isa = PBXFileReference; path = mobile_bridge.rs; sourceTree = "<group>"; };
+		4D55F9284BE4091866DE484C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		52CD90B99F02F9059665699D /* updater.rs */ = {isa = PBXFileReference; path = updater.rs; sourceTree = "<group>"; };
+		572156D403B262C7775E0159 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
+		599D98A84CC08617E6D458E9 /* auth.rs */ = {isa = PBXFileReference; path = auth.rs; sourceTree = "<group>"; };
+		5A6510732A8D22E95EE3D028 /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
+		6824A1C551DD6CA98CD3A355 /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = SOURCE_ROOT; };
+		6A2FBA178EF70091DD2496DA /* workspace.rs */ = {isa = PBXFileReference; path = workspace.rs; sourceTree = "<group>"; };
+		6E486AFF987A6E10F918356F /* chat_files.rs */ = {isa = PBXFileReference; path = chat_files.rs; sourceTree = "<group>"; };
+		738A9007A1CAB2513602EA6C /* rooms.rs */ = {isa = PBXFileReference; path = rooms.rs; sourceTree = "<group>"; };
+		768594FF029F0CC5CECCCC37 /* settings_store.rs */ = {isa = PBXFileReference; path = settings_store.rs; sourceTree = "<group>"; };
+		79E0A9A17D3967950CC270B5 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
+		7F3E0A2CA51BEDA66B8D13C3 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
+		805BD9660E6C43E307964EE5 /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
+		84D443A2E8A53B67F5E5CE6D /* WatchConnectivity.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WatchConnectivity.framework; path = System/Library/Frameworks/WatchConnectivity.framework; sourceTree = SDKROOT; };
+		8862851C0CCCBCD9E05BA14B /* pty.rs */ = {isa = PBXFileReference; path = pty.rs; sourceTree = "<group>"; };
+		8ECBB21F1FAE032BEDCA65FC /* WebbeeWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebbeeWatchApp.swift; sourceTree = "<group>"; };
+		A73E944DE160198772C5C216 /* WatchAuthStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchAuthStore.swift; sourceTree = "<group>"; };
+		AE89AAFD5B526E948C7A3D53 /* http_proxy.rs */ = {isa = PBXFileReference; path = http_proxy.rs; sourceTree = "<group>"; };
+		AF644314FAFC6FDE84A1836B /* WatchVoiceSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchVoiceSession.swift; sourceTree = "<group>"; };
+		B5E2A59AC72C2363319DAA3A /* agent.rs */ = {isa = PBXFileReference; path = agent.rs; sourceTree = "<group>"; };
+		B6D3A09DC73F98E91C25438D /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
+		B94AAFD4DFBECD4ADAAD2823 /* WebbeeWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WebbeeWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BBAA5DC5BA288B076D0F1A79 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		CB6348DF02135DC16A29826F /* WebbeeIOSBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebbeeIOSBridge.swift; sourceTree = "<group>"; };
+		D200647371E7E306C540FB19 /* WatchKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WatchKit.framework; path = System/Library/Frameworks/WatchKit.framework; sourceTree = SDKROOT; };
+		D33AC7D317D7C78ED20CA5BE /* byollm.rs */ = {isa = PBXFileReference; path = byollm.rs; sourceTree = "<group>"; };
+		D534173BE18A89F5E30B01F8 /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
+		DDD48E74425B7925060429E6 /* WebbeeLiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebbeeLiveActivityAttributes.swift; sourceTree = "<group>"; };
+		E4A076809A1E2257F7D80166 /* tray.rs */ = {isa = PBXFileReference; path = tray.rs; sourceTree = "<group>"; };
+		E8DAE5F69F9894FA05447F9E /* WebbeeIsland.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = WebbeeIsland.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		EEE67D5AD4FE59ECC6AB4066 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
+		F010158D8A5A9F72D2BB305C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F61853E31DDA5E99137A742D /* webbee-code-desktop_iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "webbee-code-desktop_iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		FB0753E4D694B0E4B1329FF9 /* macos_window.rs */ = {isa = PBXFileReference; path = macos_window.rs; sourceTree = "<group>"; };
+		FE309FE0E947A67D68EF6F0F /* mcp.rs */ = {isa = PBXFileReference; path = mcp.rs; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		05CB26BD76E2A8F63461EEB1 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A83B9CF794A144D5706F8037 /* AVFoundation.framework in Frameworks */,
+				F350FC622B358A9686AFC7A5 /* WatchConnectivity.framework in Frameworks */,
+				145FB003C9A0857A96FC5B3E /* WatchKit.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		70086114365B7DF43DA8A198 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E6CB094B74EB497C30F45BCD /* libapp.a in Frameworks */,
+				A13C5DAC791FCC17C983B2E4 /* ActivityKit.framework in Frameworks */,
+				AD3C8DABF2C967E7F3DB6B93 /* AVFoundation.framework in Frameworks */,
+				C7E4AB393B03656F026C5044 /* CoreGraphics.framework in Frameworks */,
+				D983C4F186D0C0DB492770E9 /* Metal.framework in Frameworks */,
+				45A77A3764B8B76AA4A23908 /* MetalKit.framework in Frameworks */,
+				24644BFE25A7830BFB9DB484 /* QuartzCore.framework in Frameworks */,
+				42234AB4291FB7EC2B130633 /* Security.framework in Frameworks */,
+				7FDE9324754BF9878D515B52 /* UIKit.framework in Frameworks */,
+				061F3EA2F42BA3E7566BE008 /* WatchConnectivity.framework in Frameworks */,
+				C1345052CACC4D0F9B8467B3 /* WebKit.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C4CED2560442C8C382A69B5C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AC445F95C26F495CCB681423 /* ActivityKit.framework in Frameworks */,
+				79671503A95727141B0911B8 /* SwiftUI.framework in Frameworks */,
+				59867D005D8E2ADC89935551 /* WidgetKit.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		057BB56F865F95D4FD0F0896 /* WebbeeWatch */ = {
+			isa = PBXGroup;
+			children = (
+				BBAA5DC5BA288B076D0F1A79 /* Assets.xcassets */,
+				A73E944DE160198772C5C216 /* WatchAuthStore.swift */,
+				2AB877BB1E0E6D79D94F1FDE /* WatchGatewayClient.swift */,
+				AF644314FAFC6FDE84A1836B /* WatchVoiceSession.swift */,
+				8ECBB21F1FAE032BEDCA65FC /* WebbeeWatchApp.swift */,
+			);
+			path = WebbeeWatch;
+			sourceTree = "<group>";
+		};
+		21305E4FBB6745336BEEFC3C /* Externals */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = Externals;
+			sourceTree = "<group>";
+		};
+		4F85FEBA90EE126C722D9E5C /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				EA09396E77EE88974D490432 /* webbee-code-desktop */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		6018B18D64A507537B3C4329 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				086AF841E9809439A5CC55CD /* ActivityKit.framework */,
+				3DCC763F40E54AB2B3F2E0F1 /* AVFoundation.framework */,
+				EEE67D5AD4FE59ECC6AB4066 /* CoreGraphics.framework */,
+				B6D3A09DC73F98E91C25438D /* libapp.a */,
+				7F3E0A2CA51BEDA66B8D13C3 /* Metal.framework */,
+				01B481C714A3DB234C0AD7FA /* MetalKit.framework */,
+				805BD9660E6C43E307964EE5 /* QuartzCore.framework */,
+				338A8323D2941F7932A7D5AD /* Security.framework */,
+				37262E6D81C02E975E70F31B /* SwiftUI.framework */,
+				D534173BE18A89F5E30B01F8 /* UIKit.framework */,
+				84D443A2E8A53B67F5E5CE6D /* WatchConnectivity.framework */,
+				D200647371E7E306C540FB19 /* WatchKit.framework */,
+				24E43F56B82C91ED379D4F2B /* WebKit.framework */,
+				79E0A9A17D3967950CC270B5 /* WidgetKit.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		6C62660CEB615EDC735D4092 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				DDD48E74425B7925060429E6 /* WebbeeLiveActivityAttributes.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		8B4B2FD17E15A8A56F1416E3 /* bindings */ = {
+			isa = PBXGroup;
+			children = (
+				5A6510732A8D22E95EE3D028 /* bindings.h */,
+			);
+			path = bindings;
+			sourceTree = "<group>";
+		};
+		9A82BC44B14D2E3B0160E071 = {
+			isa = PBXGroup;
+			children = (
+				6824A1C551DD6CA98CD3A355 /* assets */,
+				F010158D8A5A9F72D2BB305C /* Assets.xcassets */,
+				572156D403B262C7775E0159 /* LaunchScreen.storyboard */,
+				21305E4FBB6745336BEEFC3C /* Externals */,
+				6C62660CEB615EDC735D4092 /* Shared */,
+				4F85FEBA90EE126C722D9E5C /* Sources */,
+				B0AB77A39D18C5772C795C17 /* src */,
+				DAA2F42705DF6AE85960BBDC /* webbee-code-desktop_iOS */,
+				AE5C8AF665F9DA2F8E308EAB /* WebbeeIsland */,
+				057BB56F865F95D4FD0F0896 /* WebbeeWatch */,
+				6018B18D64A507537B3C4329 /* Frameworks */,
+				B120BDE14A8EE56FBEC4B511 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		AE5C8AF665F9DA2F8E308EAB /* WebbeeIsland */ = {
+			isa = PBXGroup;
+			children = (
+				342A0DE94586332665FF1FDF /* WebbeeIslandBundle.swift */,
+				107E3C0B9BC3004328D147A2 /* WebbeeLiveActivityWidget.swift */,
+			);
+			path = WebbeeIsland;
+			sourceTree = "<group>";
+		};
+		B0AB77A39D18C5772C795C17 /* src */ = {
+			isa = PBXGroup;
+			children = (
+				B5E2A59AC72C2363319DAA3A /* agent.rs */,
+				599D98A84CC08617E6D458E9 /* auth.rs */,
+				D33AC7D317D7C78ED20CA5BE /* byollm.rs */,
+				6E486AFF987A6E10F918356F /* chat_files.rs */,
+				0B235B95356FA45B76E09695 /* desktop.rs */,
+				AE89AAFD5B526E948C7A3D53 /* http_proxy.rs */,
+				41A626386B577AA623DA98A3 /* keychain.rs */,
+				0BB7DA34783EF604AFA57204 /* lib.rs */,
+				FB0753E4D694B0E4B1329FF9 /* macos_window.rs */,
+				3253DCFAA38754155AB2B059 /* main.rs */,
+				FE309FE0E947A67D68EF6F0F /* mcp.rs */,
+				44CB1D5A1E941D7148100FF6 /* mobile_bridge.rs */,
+				8862851C0CCCBCD9E05BA14B /* pty.rs */,
+				738A9007A1CAB2513602EA6C /* rooms.rs */,
+				768594FF029F0CC5CECCCC37 /* settings_store.rs */,
+				E4A076809A1E2257F7D80166 /* tray.rs */,
+				52CD90B99F02F9059665699D /* updater.rs */,
+				6A2FBA178EF70091DD2496DA /* workspace.rs */,
+			);
+			name = src;
+			path = ../../src;
+			sourceTree = "<group>";
+		};
+		B120BDE14A8EE56FBEC4B511 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F61853E31DDA5E99137A742D /* webbee-code-desktop_iOS.app */,
+				E8DAE5F69F9894FA05447F9E /* WebbeeIsland.appex */,
+				B94AAFD4DFBECD4ADAAD2823 /* WebbeeWatch.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		DAA2F42705DF6AE85960BBDC /* webbee-code-desktop_iOS */ = {
+			isa = PBXGroup;
+			children = (
+				4D55F9284BE4091866DE484C /* Info.plist */,
+				30BE84AB90D20095FB81A619 /* webbee-code-desktop_iOS.entitlements */,
+			);
+			path = "webbee-code-desktop_iOS";
+			sourceTree = "<group>";
+		};
+		EA09396E77EE88974D490432 /* webbee-code-desktop */ = {
+			isa = PBXGroup;
+			children = (
+				09E68B2AD687EFE0699F5970 /* main.mm */,
+				CB6348DF02135DC16A29826F /* WebbeeIOSBridge.swift */,
+				8B4B2FD17E15A8A56F1416E3 /* bindings */,
+			);
+			path = "webbee-code-desktop";
+			sourceTree = "<group>";
+		};
+		"TEMP_AB3A370D-3CA6-4F8B-98FD-A4A105CCD505" /* arm64 */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = arm64;
+			sourceTree = "<group>";
+		};
+		"TEMP_CA3E7B0C-35C4-4D02-ABE6-79824FF9A4D9" /* x86_64 */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = x86_64;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		7587F70CC428DF0A13B5DB5F /* webbee-code-desktop_iOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C822E1411AE0CDD4CD53E88D /* Build configuration list for PBXNativeTarget "webbee-code-desktop_iOS" */;
+			buildPhases = (
+				3DDE6650BDD5A69DEBB7FD31 /* Build Rust Code */,
+				F109B993A95ED0CB2786546D /* Sources */,
+				C759824A7F7E9AD53E0CB6C8 /* Resources */,
+				70086114365B7DF43DA8A198 /* Frameworks */,
+				5197DC5496DA33067ACABC4A /* Embed Foundation Extensions */,
+				D02BD0E18A039A84F12D8A74 /* Embed Watch Content */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				48F610D6E6EE4109EDC9D629 /* PBXTargetDependency */,
+				8F7A6B01C74F06EAE29F469B /* PBXTargetDependency */,
+			);
+			name = "webbee-code-desktop_iOS";
+			packageProductDependencies = (
+			);
+			productName = "webbee-code-desktop_iOS";
+			productReference = F61853E31DDA5E99137A742D /* webbee-code-desktop_iOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+		96BFE11BEE83E9BA8F7CBD01 /* WebbeeWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9749F0FD19F97425C98B8CAB /* Build configuration list for PBXNativeTarget "WebbeeWatch" */;
+			buildPhases = (
+				3453E2B6228A367B10C68651 /* Sources */,
+				AA61D6294A6DC9D752664C76 /* Resources */,
+				05CB26BD76E2A8F63461EEB1 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = WebbeeWatch;
+			packageProductDependencies = (
+			);
+			productName = WebbeeWatch;
+			productReference = B94AAFD4DFBECD4ADAAD2823 /* WebbeeWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+		D792E1FF041452FCAC9F96A7 /* WebbeeIsland */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F8E1EDE27E41B37A039BF211 /* Build configuration list for PBXNativeTarget "WebbeeIsland" */;
+			buildPhases = (
+				A451545D1F40CF9A935CF44D /* Sources */,
+				C4CED2560442C8C382A69B5C /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = WebbeeIsland;
+			packageProductDependencies = (
+			);
+			productName = WebbeeIsland;
+			productReference = E8DAE5F69F9894FA05447F9E /* WebbeeIsland.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		2F51015864748BD57F199EB8 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					7587F70CC428DF0A13B5DB5F = {
+						DevelopmentTeam = 936AM43HV2;
+						ProvisioningStyle = Automatic;
+					};
+					96BFE11BEE83E9BA8F7CBD01 = {
+						DevelopmentTeam = 936AM43HV2;
+						ProvisioningStyle = Automatic;
+					};
+					D792E1FF041452FCAC9F96A7 = {
+						DevelopmentTeam = 936AM43HV2;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 34A36ACED63874FBCC274BB0 /* Build configuration list for PBXProject "webbee-code-desktop" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 9A82BC44B14D2E3B0160E071;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = B120BDE14A8EE56FBEC4B511 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				7587F70CC428DF0A13B5DB5F /* webbee-code-desktop_iOS */,
+				D792E1FF041452FCAC9F96A7 /* WebbeeIsland */,
+				96BFE11BEE83E9BA8F7CBD01 /* WebbeeWatch */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		AA61D6294A6DC9D752664C76 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4708BA5974AE4BAC2AA6D91F /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C759824A7F7E9AD53E0CB6C8 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				40F1DE640CE1FABB7389D6AC /* Assets.xcassets in Resources */,
+				C1D3E10DEAF5D644C6A5A1B3 /* LaunchScreen.storyboard in Resources */,
+				2545AF21F2DF7B0DAAFA5ED3 /* assets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		3DDE6650BDD5A69DEBB7FD31 /* Build Rust Code */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build Rust Code";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a",
+				"$(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [ -f \"${SRCROOT}/.tauri/cli-options-server.json\" ]; then\n  pnpm tauri ios xcode-script -v --platform \"${PLATFORM_DISPLAY_NAME:?}\" --sdk-root \"${SDKROOT:?}\" --framework-search-paths \"${FRAMEWORK_SEARCH_PATHS:?}\" --header-search-paths \"${HEADER_SEARCH_PATHS:?}\" --gcc-preprocessor-definitions \"${GCC_PREPROCESSOR_DEFINITIONS:-}\" --configuration \"${CONFIGURATION:?}\" ${FORCE_COLOR} ${ARCHS:?}\nelif [ -f \"${SRCROOT}/Externals/arm64/${CONFIGURATION}/libapp.a\" ]; then\n  echo \"[Webbee iOS] Using prebuilt ${SRCROOT}/Externals/arm64/${CONFIGURATION}/libapp.a\"\nelse\n  echo \"error: Missing Externals/arm64/${CONFIGURATION}/libapp.a and .tauri/cli-options-server.json\" >&2\n  exit 1\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		3453E2B6228A367B10C68651 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				58FCC58EA439C95B7B07D973 /* WatchAuthStore.swift in Sources */,
+				5F5BA0B075EFA3951573CB1A /* WatchGatewayClient.swift in Sources */,
+				F2E9A2425F1074885253EF2D /* WatchVoiceSession.swift in Sources */,
+				BD49CC3850E9FA57EF6A9790 /* WebbeeWatchApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A451545D1F40CF9A935CF44D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				59ADB0274C565CE3C5BAD65A /* WebbeeIslandBundle.swift in Sources */,
+				281B9BC3FA4463066870C12A /* WebbeeLiveActivityAttributes.swift in Sources */,
+				F784B315225FE17B5A86863C /* WebbeeLiveActivityWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F109B993A95ED0CB2786546D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1B80C8646EA022EBA3428367 /* WebbeeIOSBridge.swift in Sources */,
+				F061ED5A5AB2A0D9E39A9ABF /* WebbeeLiveActivityAttributes.swift in Sources */,
+				70886389DD5DCA8CDF69D8D2 /* main.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		48F610D6E6EE4109EDC9D629 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D792E1FF041452FCAC9F96A7 /* WebbeeIsland */;
+			targetProxy = 4FB48369ADDDC598FE1ADCAD /* PBXContainerItemProxy */;
+		};
+		8F7A6B01C74F06EAE29F469B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 96BFE11BEE83E9BA8F7CBD01 /* WebbeeWatch */;
+			targetProxy = 6573280598D118B753018352 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		21E69D5DFE745E6831CB947B /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 936AM43HV2;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = WebbeeIsland/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.imperal.webbee.WebbeeIsland;
+				PRODUCT_NAME = WebbeeIsland;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = debug;
+		};
+		2CBF6A5497EE8F9F1E2772F3 /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 936AM43HV2;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = WebbeeWatch/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = io.imperal.webbee.watchkitapp;
+				PRODUCT_NAME = WebbeeWatch;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = debug;
+		};
+		477FF3625E19A34C4C070AD4 /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				ARCHS = (
+					arm64,
+				);
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "webbee-code-desktop_iOS/webbee-code-desktop_iOS.entitlements";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 936AM43HV2;
+				ENABLE_BITCODE = NO;
+				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\".\"",
+				);
+				INFOPLIST_FILE = "webbee-code-desktop_iOS/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
+				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = io.imperal.webbee;
+				PRODUCT_MODULE_NAME = WebbeeIOS;
+				PRODUCT_NAME = Webbee;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALID_ARCHS = arm64;
+			};
+			name = debug;
+		};
+		52907572C7EF3196209F8304 /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 936AM43HV2;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = WebbeeWatch/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = io.imperal.webbee.watchkitapp;
+				PRODUCT_NAME = WebbeeWatch;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = release;
+		};
+		79C4E6AC89979374A3C1F51F /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = release;
+		};
+		9BD0F12C5D4CC1FBD96790F1 /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				ARCHS = (
+					arm64,
+				);
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "webbee-code-desktop_iOS/webbee-code-desktop_iOS.entitlements";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 936AM43HV2;
+				ENABLE_BITCODE = NO;
+				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\".\"",
+				);
+				INFOPLIST_FILE = "webbee-code-desktop_iOS/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
+				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = io.imperal.webbee;
+				PRODUCT_MODULE_NAME = WebbeeIOS;
+				PRODUCT_NAME = Webbee;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALID_ARCHS = arm64;
+			};
+			name = release;
+		};
+		DA28C72EC86920259D4A9A44 /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 936AM43HV2;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = WebbeeIsland/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.imperal.webbee.WebbeeIsland;
+				PRODUCT_NAME = WebbeeIsland;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = release;
+		};
+		E247C5E719E28EB944017326 /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		34A36ACED63874FBCC274BB0 /* Build configuration list for PBXProject "webbee-code-desktop" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E247C5E719E28EB944017326 /* debug */,
+				79C4E6AC89979374A3C1F51F /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+		9749F0FD19F97425C98B8CAB /* Build configuration list for PBXNativeTarget "WebbeeWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2CBF6A5497EE8F9F1E2772F3 /* debug */,
+				52907572C7EF3196209F8304 /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+		C822E1411AE0CDD4CD53E88D /* Build configuration list for PBXNativeTarget "webbee-code-desktop_iOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				477FF3625E19A34C4C070AD4 /* debug */,
+				9BD0F12C5D4CC1FBD96790F1 /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+		F8E1EDE27E41B37A039BF211 /* Build configuration list for PBXNativeTarget "WebbeeIsland" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				21E69D5DFE745E6831CB947B /* debug */,
+				DA28C72EC86920259D4A9A44 /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 2F51015864748BD57F199EB8 /* Project object */;
+}

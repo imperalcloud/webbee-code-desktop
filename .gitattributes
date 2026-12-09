@@ -1,0 +1,10 @@
+# Exclude local screenshots, logs, internal docs, and debug artifacts from git archive / GitHub source releases
+screenshots export-ignore
+screenshots/ export-ignore
+_debug_*.png export-ignore
+*.log export-ignore
+desktop-gateway-live-check*.log export-ignore
+ARCHITECTURE-CONSENSUS.md export-ignore
+OWNER_BRIEF.md export-ignore
+TANDEM_SYNC.md export-ignore
+docs/MOBILE_AND_VERIFICATION_ARCHITECTURE.md export-ignore

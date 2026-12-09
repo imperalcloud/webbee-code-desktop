@@ -1,0 +1,1327 @@
+// Webbee Desktop — Mandatory Background Portable Self-Updater
+//
+// Variant A architecture (Telegram-style portable single-file/bundle self-update):
+// - Hosts latest.json manifest + release binaries on GitHub Releases (imperalcloud/webbee-code-desktop).
+// - Runs automatically in the background (cannot be disabled).
+// - Streams download with constant-memory SHA-256 verification before staging.
+// - Surfaces a single "Restart to update" action in the UI once verified and staged.
+// - Atomically swaps the running Windows portable .exe, macOS .app bundle, or Linux AppImage
+//   and relaunches immediately on user click.
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter};
+use url::Url;
+
+pub const DEFAULT_MANIFEST_URL: &str =
+    "https://github.com/imperalcloud/webbee-code-desktop/releases/latest/download/latest.json";
+pub const CURRENT_APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+const INITIAL_CHECK_DELAY_SECS: u64 = 8;
+const CHECK_INTERVAL_SECS: u64 = 30 * 60;
+const ALLOWED_GITHUB_PREFIX: &str =
+    "https://github.com/imperalcloud/webbee-code-desktop/releases/";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdatePhase {
+    Idle,
+    Checking,
+    Downloading,
+    Ready,
+    Applying,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UpdateStatus {
+    pub status: UpdatePhase,
+    pub current_version: String,
+    pub available_version: Option<String>,
+    pub notes: Option<String>,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub error: Option<String>,
+}
+
+impl Default for UpdateStatus {
+    fn default() -> Self {
+        Self {
+            status: UpdatePhase::Idle,
+            current_version: CURRENT_APP_VERSION.to_string(),
+            available_version: None,
+            notes: None,
+            downloaded_bytes: 0,
+            total_bytes: None,
+            error: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlatformAsset {
+    pub url: String,
+    pub sha256: String,
+    #[serde(default)]
+    pub size: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReleaseManifest {
+    pub version: String,
+    #[serde(default)]
+    pub pub_date: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub platforms: HashMap<String, PlatformAsset>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StagedUpdateRecord {
+    version: String,
+    platform_key: String,
+    sha256: String,
+    artifact_path: String,
+    notes: Option<String>,
+}
+
+struct UpdaterRuntimeState {
+    status: UpdateStatus,
+    staged: Option<StagedUpdateRecord>,
+    in_flight: bool,
+}
+
+fn runtime_state() -> &'static Mutex<UpdaterRuntimeState> {
+    static STATE: OnceLock<Mutex<UpdaterRuntimeState>> = OnceLock::new();
+    STATE.get_or_init(|| {
+        Mutex::new(UpdaterRuntimeState {
+            status: UpdateStatus::default(),
+            staged: None,
+            in_flight: false,
+        })
+    })
+}
+
+/// Canonical platform key matching the GitHub Actions release matrix & latest.json.
+pub fn current_platform_key() -> &'static str {
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        "windows-x86_64"
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        "windows-aarch64"
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        "darwin-aarch64"
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        "darwin-x86_64"
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        "linux-x86_64"
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        "linux-aarch64"
+    }
+    #[cfg(not(any(
+        all(target_os = "windows", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+    )))]
+    {
+        "unknown"
+    }
+}
+
+/// Parses a SemVer string (with optional leading `v` and optional pre-release suffix)
+/// into `(major, minor, patch)`.
+pub fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
+    let trimmed = raw.trim().trim_start_matches('v').trim_start_matches('V');
+    let core = trimmed.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+fn extract_prerelease(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim().trim_start_matches('v').trim_start_matches('V');
+    let no_build = trimmed.split('+').next().unwrap_or(trimmed);
+    no_build
+        .split_once('-')
+        .map(|(_, pre)| pre)
+        .filter(|s| !s.is_empty())
+}
+
+/// Returns true strictly when `candidate` is newer than `current` (SemVer 2.0.0 precedence).
+pub fn is_newer_version(current: &str, candidate: &str) -> bool {
+    let (Some(c), Some(n)) = (parse_semver(current), parse_semver(candidate)) else {
+        return false;
+    };
+    if n != c {
+        return n > c;
+    }
+    match (extract_prerelease(current), extract_prerelease(candidate)) {
+        (Some(_), None) => true,  // stable > pre-release of same version
+        (None, Some(_)) => false, // pre-release < stable of same version
+        (None, None) => false,
+        (Some(cp), Some(np)) => np > cp,
+    }
+}
+
+/// Strict release URL validation (no localhost).
+pub fn validate_release_url(raw_url: &str) -> Result<(), String> {
+    if is_allowed_download_url(raw_url, false) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Untrusted update URL (must be HTTPS under {}): {}",
+            ALLOWED_GITHUB_PREFIX, raw_url
+        ))
+    }
+}
+
+/// Validates that a download URL belongs to official Imperal GitHub Releases
+/// (or localhost only when an explicit local test manifest URL override is active).
+pub fn is_allowed_download_url(raw_url: &str, allow_localhost: bool) -> bool {
+    let Ok(parsed) = Url::parse(raw_url.trim()) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let host_lc = host.to_ascii_lowercase();
+    if allow_localhost
+        && matches!(parsed.scheme(), "http" | "https")
+        && matches!(host_lc.as_str(), "127.0.0.1" | "localhost")
+    {
+        return true;
+    }
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    if raw_url.trim().starts_with(ALLOWED_GITHUB_PREFIX) {
+        return true;
+    }
+    matches!(
+        host_lc.as_str(),
+        "objects.githubusercontent.com" | "release-assets.githubusercontent.com"
+    )
+}
+
+pub fn is_valid_sha256_hex(s: &str) -> bool {
+    let trimmed = s.trim();
+    trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Constant-memory streaming SHA-256 (FIPS 180-4) so 20-100 MB release artifacts
+/// are verified without buffering the entire file in RAM.
+pub struct StreamingSha256 {
+    h: [u32; 8],
+    buf: [u8; 64],
+    buf_len: usize,
+    total_len: u64,
+}
+
+impl StreamingSha256 {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+
+    pub fn new() -> Self {
+        Self {
+            h: [
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+                0x5be0cd19,
+            ],
+            buf: [0u8; 64],
+            buf_len: 0,
+            total_len: 0,
+        }
+    }
+
+    fn compress(&mut self, block: &[u8; 64]) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                block[i * 4],
+                block[i * 4 + 1],
+                block[i * 4 + 2],
+                block[i * 4 + 3],
+            ]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(Self::K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+
+        self.h[0] = self.h[0].wrapping_add(a);
+        self.h[1] = self.h[1].wrapping_add(b);
+        self.h[2] = self.h[2].wrapping_add(c);
+        self.h[3] = self.h[3].wrapping_add(d);
+        self.h[4] = self.h[4].wrapping_add(e);
+        self.h[5] = self.h[5].wrapping_add(f);
+        self.h[6] = self.h[6].wrapping_add(g);
+        self.h[7] = self.h[7].wrapping_add(h);
+    }
+
+    pub fn update(&mut self, mut data: &[u8]) {
+        self.total_len = self.total_len.wrapping_add(data.len() as u64);
+        if self.buf_len > 0 {
+            let take = (64 - self.buf_len).min(data.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
+            self.buf_len += take;
+            data = &data[take..];
+            if self.buf_len == 64 {
+                let block = self.buf;
+                self.compress(&block);
+                self.buf_len = 0;
+            }
+        }
+        while data.len() >= 64 {
+            let mut block = [0u8; 64];
+            block.copy_from_slice(&data[..64]);
+            self.compress(&block);
+            data = &data[64..];
+        }
+        if !data.is_empty() {
+            self.buf[..data.len()].copy_from_slice(data);
+            self.buf_len = data.len();
+        }
+    }
+
+    pub fn finalize_hex(mut self) -> String {
+        let bit_len = self.total_len.wrapping_mul(8);
+        self.buf[self.buf_len] = 0x80;
+        self.buf_len += 1;
+        if self.buf_len > 56 {
+            for b in &mut self.buf[self.buf_len..64] {
+                *b = 0;
+            }
+            let block = self.buf;
+            self.compress(&block);
+            self.buf_len = 0;
+        }
+        for b in &mut self.buf[self.buf_len..56] {
+            *b = 0;
+        }
+        self.buf[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        let block = self.buf;
+        self.compress(&block);
+
+        let mut out = String::with_capacity(64);
+        for word in self.h {
+            out.push_str(&format!("{:08x}", word));
+        }
+        out
+    }
+}
+
+pub fn sha256_file_hex(path: &Path) -> Result<String, String> {
+    let mut file = File::open(path).map_err(|e| format!("Failed to open file for SHA-256: {}", e))?;
+    let mut hasher = StreamingSha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("Failed to read file for SHA-256: {}", e))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize_hex())
+}
+
+pub fn updates_dir() -> Result<PathBuf, String> {
+    let base = dirs::home_dir()
+        .map(|h| h.join(".imperal").join("updates"))
+        .or_else(|| dirs::cache_dir().map(|c| c.join("imperal-webbee").join("updates")))
+        .ok_or_else(|| "Unable to resolve local updates directory".to_string())?;
+    fs::create_dir_all(&base).map_err(|e| format!("Failed to create updates directory: {}", e))?;
+    Ok(base)
+}
+
+fn staged_metadata_path() -> Result<PathBuf, String> {
+    Ok(updates_dir()?.join("staged.json"))
+}
+
+fn save_staged_record(record: &StagedUpdateRecord) -> Result<(), String> {
+    let path = staged_metadata_path()?;
+    let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    let json = serde_json::to_string_pretty(record)
+        .map_err(|e| format!("Failed to serialize staged update metadata: {}", e))?;
+    fs::write(&tmp, json).map_err(|e| format!("Failed to write staged metadata temp file: {}", e))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("Failed to commit staged metadata: {}", e))?;
+    Ok(())
+}
+
+fn load_staged_record() -> Option<StagedUpdateRecord> {
+    let path = staged_metadata_path().ok()?;
+    let raw = fs::read_to_string(&path).ok()?;
+    serde_json::from_str::<StagedUpdateRecord>(&raw).ok()
+}
+
+fn clear_staged_record() {
+    if let Ok(path) = staged_metadata_path() {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn staged_artifact_extension(platform_key: &str) -> &'static str {
+    if platform_key.starts_with("windows-") {
+        "exe"
+    } else if platform_key.starts_with("darwin-") {
+        "app.tar.gz"
+    } else {
+        "AppImage"
+    }
+}
+
+fn sanitize_version_for_filename(version: &str) -> String {
+    version
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn verify_staged_record_on_disk(record: &StagedUpdateRecord) -> Result<PathBuf, String> {
+    if record.platform_key != current_platform_key() {
+        return Err("Staged update platform mismatch".to_string());
+    }
+    if !is_newer_version(&record.version, CURRENT_APP_VERSION) {
+        return Err("Staged update is no longer newer than running version".to_string());
+    }
+    if !is_valid_sha256_hex(&record.sha256) {
+        return Err("Staged update has invalid SHA-256 digest".to_string());
+    }
+    let artifact_path = PathBuf::from(&record.artifact_path);
+    if !artifact_path.is_file() {
+        return Err("Staged update binary is missing on disk".to_string());
+    }
+    let actual = sha256_file_hex(&artifact_path)?;
+    if !actual.eq_ignore_ascii_case(record.sha256.trim()) {
+        return Err(format!(
+            "Staged update SHA-256 mismatch (expected {}, got {})",
+            record.sha256, actual
+        ));
+    }
+    Ok(artifact_path)
+}
+
+/// Cleans up leftover `.old` portable binary from a completed Windows update
+/// and removes any obsolete staged artifacts from older versions.
+pub fn cleanup_previous_update_artifacts() {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(exe) = std::env::current_exe() {
+            let old_exe = PathBuf::from(format!("{}.old", exe.to_string_lossy()));
+            if old_exe.exists() {
+                let _ = fs::remove_file(&old_exe);
+            }
+        }
+    }
+
+    if let Some(record) = load_staged_record() {
+        if !is_newer_version(&record.version, CURRENT_APP_VERSION)
+            || record.platform_key != current_platform_key()
+        {
+            let _ = fs::remove_file(&record.artifact_path);
+            clear_staged_record();
+        }
+    }
+}
+
+fn set_and_emit_status(app: &AppHandle, next: UpdateStatus) {
+    if let Ok(mut guard) = runtime_state().lock() {
+        guard.status = next.clone();
+    }
+    let _ = app.emit("app-update-status", &next);
+}
+
+fn current_status_snapshot() -> UpdateStatus {
+    runtime_state()
+        .lock()
+        .map(|g| g.status.clone())
+        .unwrap_or_default()
+}
+
+fn resolve_manifest_url() -> String {
+    if let Ok(override_url) = std::env::var("WEBBEE_UPDATE_MANIFEST_URL") {
+        let trimmed = override_url.trim();
+        if !trimmed.is_empty() && is_allowed_download_url(trimmed, true) {
+            return trimmed.to_string();
+        }
+    }
+    DEFAULT_MANIFEST_URL.to_string()
+}
+
+fn build_http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent(format!(
+            "WebbeeDesktop/{} ({})",
+            CURRENT_APP_VERSION,
+            current_platform_key()
+        ))
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(timeout_secs))
+        .build()
+        .map_err(|e| format!("Failed to initialize updater HTTP client: {}", e))
+}
+
+async fn download_and_verify_asset(
+    app: &AppHandle,
+    version: &str,
+    notes: Option<String>,
+    asset: &PlatformAsset,
+    allow_localhost: bool,
+) -> Result<StagedUpdateRecord, String> {
+    if !allow_localhost {
+        validate_release_url(&asset.url)?;
+    }
+    let expected_sha = asset.sha256.trim().to_ascii_lowercase();
+    if !is_valid_sha256_hex(&expected_sha) {
+        return Err("Manifest asset missing valid 64-char SHA-256 checksum".to_string());
+    }
+
+    let dir = updates_dir()?;
+    let platform = current_platform_key();
+    let safe_ver = sanitize_version_for_filename(version);
+    let ext = staged_artifact_extension(platform);
+    let final_path = dir.join(format!("webbee-desktop-{}-{}.{}", safe_ver, platform, ext));
+    let part_path = dir.join(format!(
+        "webbee-desktop-{}-{}.{}.part",
+        safe_ver, platform, ext
+    ));
+
+    // Reuse already-downloaded file if its SHA-256 already matches.
+    if final_path.is_file() {
+        if let Ok(existing_sha) = sha256_file_hex(&final_path) {
+            if existing_sha.eq_ignore_ascii_case(&expected_sha) {
+                let rec = StagedUpdateRecord {
+                    version: version.to_string(),
+                    platform_key: platform.to_string(),
+                    sha256: expected_sha,
+                    artifact_path: final_path.to_string_lossy().to_string(),
+                    notes,
+                };
+                save_staged_record(&rec)?;
+                return Ok(rec);
+            }
+        }
+        let _ = fs::remove_file(&final_path);
+    }
+
+    let _ = fs::remove_file(&part_path);
+    let client = build_http_client(300)?;
+    let mut resp = client
+        .get(&asset.url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to download update artifact: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Update download failed with HTTP {}",
+            resp.status().as_u16()
+        ));
+    }
+
+    let total_bytes = resp.content_length().or(asset.size);
+    let mut downloaded: u64 = 0;
+    let mut last_emitted: u64 = 0;
+
+    set_and_emit_status(
+        app,
+        UpdateStatus {
+            status: UpdatePhase::Downloading,
+            current_version: CURRENT_APP_VERSION.to_string(),
+            available_version: Some(version.to_string()),
+            notes: notes.clone(),
+            downloaded_bytes: 0,
+            total_bytes,
+            error: None,
+        },
+    );
+
+    let mut file = File::create(&part_path)
+        .map_err(|e| format!("Failed to create staging artifact file: {}", e))?;
+    let mut hasher = StreamingSha256::new();
+
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Update stream interrupted: {}", e))?
+    {
+        file.write_all(&chunk)
+            .map_err(|e| format!("Failed writing update chunk: {}", e))?;
+        hasher.update(&chunk);
+        downloaded = downloaded.saturating_add(chunk.len() as u64);
+
+        if downloaded.saturating_sub(last_emitted) >= 512 * 1024 {
+            last_emitted = downloaded;
+            set_and_emit_status(
+                app,
+                UpdateStatus {
+                    status: UpdatePhase::Downloading,
+                    current_version: CURRENT_APP_VERSION.to_string(),
+                    available_version: Some(version.to_string()),
+                    notes: notes.clone(),
+                    downloaded_bytes: downloaded,
+                    total_bytes,
+                    error: None,
+                },
+            );
+        }
+    }
+
+    file.sync_all()
+        .map_err(|e| format!("Failed to flush staged update file: {}", e))?;
+    drop(file);
+
+    let actual_sha = hasher.finalize_hex();
+    if !actual_sha.eq_ignore_ascii_case(&expected_sha) {
+        let _ = fs::remove_file(&part_path);
+        return Err(format!(
+            "Downloaded update failed SHA-256 verification (expected {}, got {})",
+            expected_sha, actual_sha
+        ));
+    }
+
+    #[cfg(unix)]
+    if !platform.starts_with("darwin-") {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&part_path, fs::Permissions::from_mode(0o755));
+    }
+
+    fs::rename(&part_path, &final_path)
+        .map_err(|e| format!("Failed to finalize staged update artifact: {}", e))?;
+
+    let rec = StagedUpdateRecord {
+        version: version.to_string(),
+        platform_key: platform.to_string(),
+        sha256: expected_sha,
+        artifact_path: final_path.to_string_lossy().to_string(),
+        notes,
+    };
+    save_staged_record(&rec)?;
+    Ok(rec)
+}
+
+/// Mandatory single-flight check + background download + SHA-256 verification.
+pub async fn check_and_stage_update(app: &AppHandle) -> UpdateStatus {
+    {
+        let mut guard = match runtime_state().lock() {
+            Ok(g) => g,
+            Err(_) => return current_status_snapshot(),
+        };
+        if guard.in_flight {
+            return guard.status.clone();
+        }
+        guard.in_flight = true;
+    }
+
+    let result = check_and_stage_inner(app).await;
+
+    if let Ok(mut guard) = runtime_state().lock() {
+        guard.in_flight = false;
+    }
+    result
+}
+
+async fn check_and_stage_inner(app: &AppHandle) -> UpdateStatus {
+    // 1. If a verified update is already staged on disk, promote to Ready right away.
+    if let Some(existing) = load_staged_record() {
+        if verify_staged_record_on_disk(&existing).is_ok() {
+            if let Ok(mut guard) = runtime_state().lock() {
+                guard.staged = Some(existing.clone());
+            }
+            let ready = UpdateStatus {
+                status: UpdatePhase::Ready,
+                current_version: CURRENT_APP_VERSION.to_string(),
+                available_version: Some(existing.version.clone()),
+                notes: existing.notes.clone(),
+                downloaded_bytes: fs::metadata(&existing.artifact_path)
+                    .map(|m| m.len())
+                    .unwrap_or(0),
+                total_bytes: fs::metadata(&existing.artifact_path).map(|m| m.len()).ok(),
+                error: None,
+            };
+            set_and_emit_status(app, ready);
+        } else {
+            let _ = fs::remove_file(&existing.artifact_path);
+            clear_staged_record();
+        }
+    }
+
+    let manifest_url = resolve_manifest_url();
+    let prev_staged = runtime_state()
+        .lock()
+        .ok()
+        .and_then(|g| g.staged.clone());
+
+    if prev_staged.is_none() {
+        set_and_emit_status(
+            app,
+            UpdateStatus {
+                status: UpdatePhase::Checking,
+                current_version: CURRENT_APP_VERSION.to_string(),
+                ..Default::default()
+            },
+        );
+    }
+
+    let client = match build_http_client(20) {
+        Ok(c) => c,
+        Err(err) => {
+            if prev_staged.is_some() {
+                return current_status_snapshot();
+            }
+            let status = UpdateStatus {
+                status: UpdatePhase::Error,
+                current_version: CURRENT_APP_VERSION.to_string(),
+                error: Some(err),
+                ..Default::default()
+            };
+            set_and_emit_status(app, status.clone());
+            return status;
+        }
+    };
+
+    let manifest: ReleaseManifest = match client.get(&manifest_url).send().await {
+        Ok(resp) if resp.status().is_success() => match resp.json::<ReleaseManifest>().await {
+            Ok(m) => m,
+            Err(e) => {
+                if prev_staged.is_some() {
+                    return current_status_snapshot();
+                }
+                let status = UpdateStatus {
+                    status: UpdatePhase::Error,
+                    current_version: CURRENT_APP_VERSION.to_string(),
+                    error: Some(format!("Invalid release manifest JSON: {}", e)),
+                    ..Default::default()
+                };
+                set_and_emit_status(app, status.clone());
+                return status;
+            }
+        },
+        Ok(resp) if resp.status().as_u16() == 404 => {
+            // No release published yet — stay silently Idle.
+            if prev_staged.is_some() {
+                return current_status_snapshot();
+            }
+            let idle = UpdateStatus::default();
+            set_and_emit_status(app, idle.clone());
+            return idle;
+        }
+        Ok(resp) => {
+            if prev_staged.is_some() {
+                return current_status_snapshot();
+            }
+            let status = UpdateStatus {
+                status: UpdatePhase::Error,
+                current_version: CURRENT_APP_VERSION.to_string(),
+                error: Some(format!(
+                    "Release manifest check returned HTTP {}",
+                    resp.status().as_u16()
+                )),
+                ..Default::default()
+            };
+            set_and_emit_status(app, status.clone());
+            return status;
+        }
+        Err(_) => {
+            // Offline or transient network error — keep Ready if already staged, else Idle quietly.
+            if prev_staged.is_some() {
+                return current_status_snapshot();
+            }
+            let idle = UpdateStatus::default();
+            set_and_emit_status(app, idle.clone());
+            return idle;
+        }
+    };
+
+    let clean_version = manifest.version.trim().trim_start_matches(['v', 'V']).to_string();
+    if !is_newer_version(&clean_version, CURRENT_APP_VERSION) {
+        if let Some(old) = prev_staged {
+            let _ = fs::remove_file(&old.artifact_path);
+            clear_staged_record();
+            if let Ok(mut guard) = runtime_state().lock() {
+                guard.staged = None;
+            }
+        }
+        let idle = UpdateStatus::default();
+        set_and_emit_status(app, idle.clone());
+        return idle;
+    }
+
+    let platform = current_platform_key();
+    let Some(asset) = manifest.platforms.get(platform) else {
+        // Release exists, but binary for this OS/arch is not uploaded yet.
+        if prev_staged.is_some() {
+            return current_status_snapshot();
+        }
+        let idle = UpdateStatus::default();
+        set_and_emit_status(app, idle.clone());
+        return idle;
+    };
+
+    // Already staged for this exact latest version & checksum?
+    if let Some(ref staged) = prev_staged {
+        if staged.version == clean_version
+            && staged.sha256.eq_ignore_ascii_case(asset.sha256.trim())
+            && verify_staged_record_on_disk(staged).is_ok()
+        {
+            return current_status_snapshot();
+        }
+    }
+
+    match download_and_verify_asset(app, &clean_version, manifest.notes.clone(), asset, false).await
+    {
+        Ok(record) => {
+            let size = fs::metadata(&record.artifact_path).map(|m| m.len()).unwrap_or(0);
+            if let Ok(mut guard) = runtime_state().lock() {
+                guard.staged = Some(record.clone());
+            }
+            let ready = UpdateStatus {
+                status: UpdatePhase::Ready,
+                current_version: CURRENT_APP_VERSION.to_string(),
+                available_version: Some(record.version),
+                notes: record.notes,
+                downloaded_bytes: size,
+                total_bytes: Some(size),
+                error: None,
+            };
+            set_and_emit_status(app, ready.clone());
+            ready
+        }
+        Err(err) => {
+            if prev_staged.is_some() {
+                return current_status_snapshot();
+            }
+            let status = UpdateStatus {
+                status: UpdatePhase::Error,
+                current_version: CURRENT_APP_VERSION.to_string(),
+                available_version: Some(clean_version),
+                notes: manifest.notes,
+                error: Some(err),
+                ..Default::default()
+            };
+            set_and_emit_status(app, status.clone());
+            status
+        }
+    }
+}
+
+pub fn resolve_macos_app_bundle(exe_path: &Path) -> Option<PathBuf> {
+    // Standard macOS layout: <App>.app/Contents/MacOS/<binary>
+    let macos_dir = exe_path.parent()?;
+    if macos_dir.file_name().and_then(|s| s.to_str()) != Some("MacOS") {
+        return None;
+    }
+    let contents_dir = macos_dir.parent()?;
+    if contents_dir.file_name().and_then(|s| s.to_str()) != Some("Contents") {
+        return None;
+    }
+    let app_bundle = contents_dir.parent()?;
+    if app_bundle.extension().and_then(|s| s.to_str()) == Some("app") {
+        Some(app_bundle.to_path_buf())
+    } else {
+        None
+    }
+}
+
+#[cfg(unix)]
+fn shell_quote(path: &Path) -> String {
+    let s = path.to_string_lossy();
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+#[cfg(target_os = "windows")]
+fn ps_single_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_platform_swap_and_relaunch(record: &StagedUpdateRecord) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    let current_exe =
+        std::env::current_exe().map_err(|e| format!("Cannot resolve current executable: {}", e))?;
+    let staged_exe = PathBuf::from(&record.artifact_path);
+    let updates_root = updates_dir()?;
+    let script_path = updates_root.join(format!("apply-update-{}.ps1", std::process::id()));
+    let meta_path = staged_metadata_path()?;
+    let pid = std::process::id();
+
+    let script = format!(
+        r#"$ErrorActionPreference = 'Stop'
+$targetPid = {pid}
+$src = {src}
+$dst = {dst}
+$meta = {meta}
+$selfScript = {self_script}
+
+for ($i = 0; $i -lt 120; $i++) {{
+    if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) {{ break }}
+    Start-Sleep -Milliseconds 250
+}}
+
+$backup = "$dst.old"
+$replaced = $false
+for ($attempt = 0; $attempt -lt 30; $attempt++) {{
+    try {{
+        if (Test-Path -LiteralPath $backup) {{ Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue }}
+        if (Test-Path -LiteralPath $dst) {{ Move-Item -LiteralPath $dst -Destination $backup -Force }}
+        Move-Item -LiteralPath $src -Destination $dst -Force
+        if (Test-Path -LiteralPath $backup) {{ Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue }}
+        $replaced = $true
+        break
+    }} catch {{
+        if ((Test-Path -LiteralPath $backup) -and (-not (Test-Path -LiteralPath $dst))) {{
+            Move-Item -LiteralPath $backup -Destination $dst -Force -ErrorAction SilentlyContinue
+        }}
+        Start-Sleep -Milliseconds 300
+    }}
+}}
+
+if ($replaced) {{
+    Remove-Item -LiteralPath $meta -Force -ErrorAction SilentlyContinue
+    Start-Process -FilePath $dst
+}} else {{
+    Start-Process -FilePath $dst
+}}
+Remove-Item -LiteralPath $selfScript -Force -ErrorAction SilentlyContinue
+"#,
+        pid = pid,
+        src = ps_single_quote(&staged_exe.to_string_lossy()),
+        dst = ps_single_quote(&current_exe.to_string_lossy()),
+        meta = ps_single_quote(&meta_path.to_string_lossy()),
+        self_script = ps_single_quote(&script_path.to_string_lossy()),
+    );
+
+    fs::write(&script_path, script)
+        .map_err(|e| format!("Failed to write Windows updater helper script: {}", e))?;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+    std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+        ])
+        .arg(&script_path)
+        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+        .spawn()
+        .map_err(|e| format!("Failed to launch Windows updater helper: {}", e))?;
+
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_platform_swap_and_relaunch(record: &StagedUpdateRecord) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let current_exe =
+        std::env::current_exe().map_err(|e| format!("Cannot resolve current executable: {}", e))?;
+    let target_app = resolve_macos_app_bundle(&current_exe).ok_or_else(|| {
+        "Self-update on macOS requires running from Webbee Desktop.app bundle".to_string()
+    })?;
+
+    let staged_archive = PathBuf::from(&record.artifact_path);
+    let updates_root = updates_dir()?;
+    let extract_dir = updates_root.join(format!("extract-{}", std::process::id()));
+    if extract_dir.exists() {
+        let _ = fs::remove_dir_all(&extract_dir);
+    }
+    fs::create_dir_all(&extract_dir)
+        .map_err(|e| format!("Failed to create macOS extract dir: {}", e))?;
+
+    let tar_status = std::process::Command::new("/usr/bin/tar")
+        .args(["-xzf"])
+        .arg(&staged_archive)
+        .arg("-C")
+        .arg(&extract_dir)
+        .status()
+        .map_err(|e| format!("Failed to run tar for macOS update archive: {}", e))?;
+    if !tar_status.success() {
+        let _ = fs::remove_dir_all(&extract_dir);
+        return Err("Failed to extract macOS update archive".to_string());
+    }
+
+    let extracted_app = fs::read_dir(&extract_dir)
+        .map_err(|e| format!("Failed to inspect extracted macOS update: {}", e))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| p.extension().and_then(|s| s.to_str()) == Some("app") && p.join("Contents/MacOS").is_dir())
+        .ok_or_else(|| {
+            let _ = fs::remove_dir_all(&extract_dir);
+            "Update archive does not contain a valid .app bundle".to_string()
+        })?;
+
+    let script_path = updates_root.join(format!("apply-update-{}.sh", std::process::id()));
+    let meta_path = staged_metadata_path()?;
+    let pid = std::process::id();
+
+    let script = format!(
+        r#"#!/bin/sh
+set -eu
+PID={pid}
+NEW_APP={new_app}
+TARGET_APP={target_app}
+BACKUP_APP="${{TARGET_APP}}.old"
+ARCHIVE={archive}
+EXTRACT_DIR={extract_dir}
+META={meta}
+SELF_SCRIPT={self_script}
+
+i=0
+while kill -0 "$PID" 2>/dev/null; do
+  i=$((i + 1))
+  if [ "$i" -ge 120 ]; then break; fi
+  sleep 0.25
+done
+
+rm -rf "$BACKUP_APP" 2>/dev/null || true
+if mv "$TARGET_APP" "$BACKUP_APP" 2>/dev/null; then
+  if mv "$NEW_APP" "$TARGET_APP" 2>/dev/null; then
+    rm -rf "$BACKUP_APP" 2>/dev/null || true
+  else
+    mv "$BACKUP_APP" "$TARGET_APP" 2>/dev/null || true
+    exit 1
+  fi
+else
+  /usr/bin/ditto "$NEW_APP" "$TARGET_APP"
+fi
+
+/usr/bin/xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
+rm -f "$META" "$ARCHIVE" "$SELF_SCRIPT" 2>/dev/null || true
+rm -rf "$EXTRACT_DIR" 2>/dev/null || true
+/usr/bin/open -n "$TARGET_APP"
+"#,
+        pid = pid,
+        new_app = shell_quote(&extracted_app),
+        target_app = shell_quote(&target_app),
+        archive = shell_quote(&staged_archive),
+        extract_dir = shell_quote(&extract_dir),
+        meta = shell_quote(&meta_path),
+        self_script = shell_quote(&script_path),
+    );
+
+    fs::write(&script_path, script)
+        .map_err(|e| format!("Failed to write macOS updater helper script: {}", e))?;
+    let _ = fs::set_permissions(&script_path, fs::Permissions::from_mode(0o700));
+
+    std::process::Command::new("/bin/sh")
+        .arg(&script_path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Failed to launch macOS updater helper: {}", e))?;
+
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn spawn_platform_swap_and_relaunch(record: &StagedUpdateRecord) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let target_path = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| std::env::current_exe().ok())
+        .ok_or_else(|| "Cannot resolve running Linux executable / AppImage path".to_string())?;
+
+    let staged_path = PathBuf::from(&record.artifact_path);
+    let _ = fs::set_permissions(&staged_path, fs::Permissions::from_mode(0o755));
+
+    let updates_root = updates_dir()?;
+    let script_path = updates_root.join(format!("apply-update-{}.sh", std::process::id()));
+    let meta_path = staged_metadata_path()?;
+    let pid = std::process::id();
+
+    let script = format!(
+        r#"#!/bin/sh
+set -eu
+PID={pid}
+SRC={src}
+DST={dst}
+TMP_DST="${{DST}}.new"
+META={meta}
+SELF_SCRIPT={self_script}
+
+i=0
+while kill -0 "$PID" 2>/dev/null; do
+  i=$((i + 1))
+  if [ "$i" -ge 120 ]; then break; fi
+  sleep 0.25
+done
+
+cp -f "$SRC" "$TMP_DST"
+chmod 0755 "$TMP_DST"
+mv -f "$TMP_DST" "$DST"
+rm -f "$SRC" "$META" "$SELF_SCRIPT" 2>/dev/null || true
+nohup "$DST" >/dev/null 2>&1 &
+"#,
+        pid = pid,
+        src = shell_quote(&staged_path),
+        dst = shell_quote(&target_path),
+        meta = shell_quote(&meta_path),
+        self_script = shell_quote(&script_path),
+    );
+
+    fs::write(&script_path, script)
+        .map_err(|e| format!("Failed to write Linux updater helper script: {}", e))?;
+    let _ = fs::set_permissions(&script_path, fs::Permissions::from_mode(0o700));
+
+    std::process::Command::new("/bin/sh")
+        .arg(&script_path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Failed to launch Linux updater helper: {}", e))?;
+
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+fn spawn_platform_swap_and_relaunch(_record: &StagedUpdateRecord) -> Result<(), String> {
+    Err("Self-update is only supported on desktop platforms".to_string())
+}
+
+fn restore_or_cleanup_staged_on_startup(app: &AppHandle) {
+    let Some(record) = load_staged_record() else {
+        return;
+    };
+    if record.platform_key != current_platform_key() || !is_newer_version(CURRENT_APP_VERSION, &record.version) {
+        let _ = fs::remove_file(&record.artifact_path);
+        clear_staged_record();
+        return;
+    }
+    if verify_staged_record_on_disk(&record).is_ok() {
+        let size = fs::metadata(&record.artifact_path).map(|m| m.len()).unwrap_or(0);
+        if let Ok(mut guard) = runtime_state().lock() {
+            guard.staged = Some(record.clone());
+        }
+        set_and_emit_status(
+            app,
+            UpdateStatus {
+                status: UpdatePhase::Ready,
+                current_version: CURRENT_APP_VERSION.to_string(),
+                available_version: Some(record.version),
+                notes: record.notes,
+                downloaded_bytes: size,
+                total_bytes: Some(size),
+                error: None,
+            },
+        );
+    } else {
+        let _ = fs::remove_file(&record.artifact_path);
+        clear_staged_record();
+    }
+}
+
+/// Starts the mandatory background update loop (cannot be disabled).
+pub fn start_mandatory_background_updater(app: AppHandle) {
+    restore_or_cleanup_staged_on_startup(&app);
+
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(INITIAL_CHECK_DELAY_SECS)).await;
+        loop {
+            let _ = check_and_stage_update(&app).await;
+            tokio::time::sleep(Duration::from_secs(CHECK_INTERVAL_SECS)).await;
+        }
+    });
+}
+
+#[tauri::command]
+pub async fn get_update_status() -> Result<UpdateStatus, String> {
+    Ok(current_status_snapshot())
+}
+
+#[tauri::command]
+pub async fn check_for_updates_now(app: AppHandle) -> Result<UpdateStatus, String> {
+    Ok(check_and_stage_update(&app).await)
+}
+
+#[tauri::command]
+pub async fn restart_to_update(app: AppHandle) -> Result<(), String> {
+    let record = runtime_state()
+        .lock()
+        .ok()
+        .and_then(|g| g.staged.clone())
+        .or_else(load_staged_record)
+        .ok_or_else(|| "No verified update is currently staged".to_string())?;
+
+    if !is_newer_version(CURRENT_APP_VERSION, &record.version) {
+        clear_staged_record();
+        return Err("Current version is already up to date".to_string());
+    }
+
+    verify_staged_record_on_disk(&record)?;
+
+    let applying = UpdateStatus {
+        status: UpdatePhase::Applying,
+        current_version: CURRENT_APP_VERSION.to_string(),
+        available_version: Some(record.version.clone()),
+        notes: record.notes.clone(),
+        downloaded_bytes: fs::metadata(&record.artifact_path).map(|m| m.len()).unwrap_or(0),
+        total_bytes: fs::metadata(&record.artifact_path).map(|m| m.len()).ok(),
+        error: None,
+    };
+    set_and_emit_status(&app, applying);
+
+    spawn_platform_swap_and_relaunch(&record)?;
+    app.exit(0);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_semver_comparison() {
+        assert!(is_newer_version("0.2.0", "0.2.1"));
+        assert!(is_newer_version("0.2.0", "v0.3.0"));
+        assert!(is_newer_version("0.2.0", "1.0.0"));
+        assert!(is_newer_version("0.2.0-beta.1", "0.2.0"));
+        assert!(!is_newer_version("0.2.0", "0.2.0"));
+        assert!(!is_newer_version("0.3.0", "0.2.9"));
+        assert!(!is_newer_version("0.2.0", "0.2.0-rc.1"));
+    }
+
+    #[test]
+    fn test_release_url_allowlist() {
+        assert!(validate_release_url(
+            "https://github.com/imperalcloud/webbee-code-desktop/releases/latest/download/latest.json"
+        )
+        .is_ok());
+        assert!(validate_release_url(
+            "https://github.com/imperalcloud/webbee-code-desktop/releases/download/v0.2.1/Webbee-Desktop-windows-x86_64.exe"
+        )
+        .is_ok());
+        assert!(validate_release_url(
+            "http://github.com/imperalcloud/webbee-code-desktop/releases/latest/download/latest.json"
+        )
+        .is_err());
+        assert!(validate_release_url(
+            "https://github.com/evil/webbee-code-desktop/releases/latest/download/latest.json"
+        )
+        .is_err());
+        assert!(validate_release_url("https://example.com/latest.json").is_err());
+    }
+
+    #[test]
+    fn test_streaming_sha256_matches_known_vectors() {
+        let empty = StreamingSha256::new();
+        assert_eq!(
+            empty.finalize_hex(),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+
+        let mut hello = StreamingSha256::new();
+        hello.update(b"hello ");
+        hello.update(b"world");
+        assert_eq!(
+            hello.finalize_hex(),
+            "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+        );
+
+        let big: Vec<u8> = (0..10_000).map(|i| (i % 251) as u8).collect();
+        let mut s = StreamingSha256::new();
+        for chunk in big.chunks(137) {
+            s.update(chunk);
+        }
+        assert_eq!(s.finalize_hex(), crate::workspace::sha256_hex(&big));
+    }
+
+    #[test]
+    fn test_resolve_macos_app_bundle_extracts_bundle_root() {
+        let exe = PathBuf::from("/Applications/Webbee Desktop.app/Contents/MacOS/webbee-code-desktop");
+        assert_eq!(
+            resolve_macos_app_bundle(&exe),
+            Some(PathBuf::from("/Applications/Webbee Desktop.app"))
+        );
+        let dev_exe = PathBuf::from("/Users/test/target/debug/webbee-code-desktop");
+        assert_eq!(resolve_macos_app_bundle(&dev_exe), None);
+    }
+
+    #[test]
+    fn test_is_valid_sha256_hex() {
+        assert!(is_valid_sha256_hex(
+            "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+        ));
+        assert!(!is_valid_sha256_hex("short"));
+        assert!(!is_valid_sha256_hex(
+            "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+        ));
+    }
+}

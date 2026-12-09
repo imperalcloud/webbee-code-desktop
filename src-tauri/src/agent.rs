@@ -1,0 +1,2150 @@
+// Webbee Code Desktop — Native Local Coding Agent Engine
+// Implements the Imperal Cloud coding-agent protocol (/v1/agent/sessions + SSE stream +
+// reverse-channel local tool execution + ICNLI confirm_request handshakes) natively in Rust.
+
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+use std::process::Command;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter};
+use tokio::sync::{oneshot, RwLock};
+use tokio::task::JoinHandle;
+
+use crate::keychain;
+use crate::settings_store;
+use crate::workspace;
+
+const RESULT_MAX_BYTES: usize = 900 * 1024;
+const CLIENT_VERSION: &str = "desktop-0.2.0";
+/// What this client draws (frame pipeline spec v1 §D, kernel contract K2): the Guide inside the turn, proof labels
+/// under the answer, late finals acked once.
+const CLIENT_CAPABILITIES: &[&str] = &["answer_delta", "kernel_notes_field", "guide_inline", "proof_labels", "late_final"];
+const LATE_FINAL_CAP: &str = "late_final";
+const READ_VERBS: &[&str] = &["intel_sync_remote", "intel_sync_local"];
+const IDLE_POLL_ACTIVE_MS: u64 = 3_000;
+const IDLE_POLL_QUIET_MS: u64 = 10_000;
+const IDLE_POLL_QUIET_AFTER_S: u64 = 60;
+const IDLE_POLL_ERROR_MAX_MS: u64 = 60_000;
+
+const PLAN_SAFE_TOOLS: &[&str] = &[
+    "read_file",
+    "list_dir",
+    "glob",
+    "grep_code",
+    "grep",
+    "repo_profile",
+    "orient",
+    "search_code",
+    "outline",
+    "read_symbol",
+    "checkpoint_diff",
+];
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ChatAttachment {
+    pub name: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    #[serde(default)]
+    pub content_preview: Option<String>,
+    #[serde(default)]
+    pub size_bytes: Option<u64>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct StartTurnRequest {
+    #[serde(default)]
+    pub workspace_root: String,
+    pub task: String,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub model_tier: Option<String>,
+    #[serde(default)]
+    pub marathon: Option<bool>,
+    #[serde(default)]
+    pub goal: Option<String>,
+    #[serde(default)]
+    pub slot_id: Option<String>,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
+    #[serde(default)]
+    pub attachments: Option<Vec<ChatAttachment>>,
+    #[serde(default)]
+    pub gateway_url: Option<String>,
+    #[serde(default)]
+    pub kernel_notes: Option<bool>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct StartTurnResponse {
+    pub run_id: String,
+    pub session_id: String,
+    pub task_id: String,
+    pub repo_key: String,
+    pub workspace_root: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ConfirmResponsePayload {
+    pub approved: bool,
+    pub consent_reply: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct AttachSessionRequest {
+    pub session_id: String,
+    #[serde(default)]
+    pub workspace_root: Option<String>,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub marathon: Option<bool>,
+    #[serde(default)]
+    pub gateway_url: Option<String>,
+    #[serde(default)]
+    pub last_id: Option<String>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+}
+
+struct ActiveRun {
+    handle: JoinHandle<()>,
+    gateway_url: String,
+    token: String,
+}
+
+fn active_runs() -> &'static Mutex<HashMap<String, ActiveRun>> {
+    static RUNS: OnceLock<Mutex<HashMap<String, ActiveRun>>> = OnceLock::new();
+    RUNS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn idle_pollers() -> &'static Mutex<HashMap<String, JoinHandle<()>>> {
+    static POLLERS: OnceLock<Mutex<HashMap<String, JoinHandle<()>>>> = OnceLock::new();
+    POLLERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn pending_confirms() -> &'static Mutex<HashMap<String, oneshot::Sender<ConfirmResponsePayload>>> {
+    static CONFIRMS: OnceLock<Mutex<HashMap<String, oneshot::Sender<ConfirmResponsePayload>>>> =
+        OnceLock::new();
+    CONFIRMS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct AbortTasksOnDrop {
+    handles: Vec<JoinHandle<()>>,
+}
+
+impl AbortTasksOnDrop {
+    fn new() -> Self {
+        Self { handles: Vec::new() }
+    }
+
+    fn push(&mut self, h: JoinHandle<()>) {
+        self.handles.retain(|t| !t.is_finished());
+        self.handles.push(h);
+    }
+}
+
+impl Drop for AbortTasksOnDrop {
+    fn drop(&mut self) {
+        for h in self.handles.drain(..) {
+            h.abort();
+        }
+    }
+}
+
+/// This window's id for `X-Webbee-Instance` (gateway: one executor per session; a second window supersedes the
+/// first). Stable for the process, so a reconnect is the same instance. Format `^[A-Za-z0-9._-]{3,64}$`.
+fn instance_id() -> &'static str {
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(|| format!("wd-{}-{}", std::process::id(), &uuid::Uuid::new_v4().simple().to_string()[..12]))
+}
+
+fn final_ends_run(marathon: bool, stopped: bool) -> bool {
+    !marathon || stopped
+}
+
+fn shown_late() -> &'static Mutex<std::collections::HashSet<String>> {
+    static SHOWN: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    SHOWN.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+}
+
+/// The inbox id of a late final read from the stream ("final.<its SSE id>"), "" when it is not a late one.
+fn late_iid(frame: &Value) -> String {
+    let late = frame.get("late").and_then(|v| v.as_bool()).unwrap_or(false);
+    match (late, frame.get("_sse_id").and_then(|v| v.as_str())) {
+        (true, Some(id)) if !id.is_empty() => format!("final.{}", id),
+        _ => String::new(),
+    }
+}
+
+/// True the first time a late answer is drawn in this process (from the stream or the inbox).
+fn first_showing(iid: &str) -> bool {
+    if iid.is_empty() {
+        return true;
+    }
+    shown_late().lock().map(|mut s| s.insert(iid.to_string())).unwrap_or(true)
+}
+
+fn late_reader() -> String {
+    format!("webbee-desktop:{}", std::process::id())
+}
+
+/// Pure helper (Gap #1, mirror of `webbee/src/webbee/consent.py`): read-only verbs without an app_id never ask.
+fn is_read_verb_confirm(frame: &Value) -> bool {
+    let app_id = frame.get("app_id").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let tool = frame.get("tool").and_then(|v| v.as_str()).unwrap_or("").trim();
+    app_id.is_empty() && READ_VERBS.contains(&tool)
+}
+
+/// Pure helper (Gap #1): true when a `confirm_request` requires explicit human approval even in autopilot mode
+/// (active strict proof mode, explicit strict/force_prompt/requires_human flags, a CONFIRM code, or level >= 2).
+fn confirm_needs_human(frame: &Value, active_proof_mode: &str) -> bool {
+    if active_proof_mode.eq_ignore_ascii_case("strict") {
+        return true;
+    }
+    if frame
+        .get("proof_mode")
+        .and_then(|v| v.as_str())
+        .map(|s| s.eq_ignore_ascii_case("strict"))
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    if frame.get("force_prompt").and_then(|v| v.as_bool()).unwrap_or(false)
+        || frame.get("requires_human").and_then(|v| v.as_bool()).unwrap_or(false)
+    {
+        return true;
+    }
+    if frame
+        .get("confirm_code")
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    frame.get("level").and_then(|v| v.as_i64()).unwrap_or(0) >= 2
+}
+
+/// Pure helper (Gap #1): returns an immediate result for `confirm_request`, or `None` when the person must answer.
+fn confirm_auto_decision(mode: &str, frame: &Value, active_proof_mode: &str) -> Option<Value> {
+    if is_read_verb_confirm(frame) {
+        return Some(json!({ "approved": true }));
+    }
+    if mode == "plan" {
+        return Some(json!({ "approved": false, "reason": "plan_mode" }));
+    }
+    if mode == "autopilot" && !confirm_needs_human(frame, active_proof_mode) {
+        return Some(json!({ "approved": true }));
+    }
+    None
+}
+
+/// Pure helper (Gap #1, mirror of `race_consent` in `webbee/src/webbee/consent.py`): an incoming own-turn frame
+/// dismisses a pending local consent prompt unless it is a presence re-publish of the SAME `req_id` or a
+/// queue/keepalive notification that does not resolve the park.
+fn should_dismiss_confirm(active_req_id: &str, ftype: &str, frame: &Value) -> bool {
+    if active_req_id.is_empty() {
+        return false;
+    }
+    if matches!(ftype, "task_queued" | "task_dequeued" | "heartbeat" | "ping") {
+        return false;
+    }
+    if ftype == "confirm_request" {
+        let same_id = frame.get("req_id").and_then(|v| v.as_str()).unwrap_or("");
+        return same_id != active_req_id;
+    }
+    true
+}
+
+/// Adaptive polling interval for the background idle inbox poller (Gap #3, mirror of `webbee/src/webbee/steer.py`).
+fn idle_poll_delay_ms(quiet_for_s: u64, consecutive_errors: u32) -> u64 {
+    if consecutive_errors > 0 {
+        let shift = (consecutive_errors - 1).min(5);
+        return IDLE_POLL_ACTIVE_MS
+            .saturating_mul(1u64 << shift)
+            .min(IDLE_POLL_ERROR_MAX_MS);
+    }
+    if quiet_for_s >= IDLE_POLL_QUIET_AFTER_S {
+        IDLE_POLL_QUIET_MS
+    } else {
+        IDLE_POLL_ACTIVE_MS
+    }
+}
+
+fn stop_idle_poller_internal(session_id: &str) -> bool {
+    if let Ok(mut map) = idle_pollers().lock() {
+        if let Some(handle) = map.remove(session_id) {
+            handle.abort();
+            return true;
+        }
+    }
+    false
+}
+
+fn is_session_running(session_id: &str) -> bool {
+    active_runs()
+        .lock()
+        .map(|runs| runs.contains_key(session_id))
+        .unwrap_or(false)
+}
+
+async fn ack_late_final(client: &Client, gateway_url: &str, token: &str, session_id: &str, iid: &str) {
+    let url = format!("{}/v1/agent/sessions/{}/pending-steer/ack", gateway_url.trim_end_matches('/'), session_id);
+    let body = json!({ "iid": iid, "reader": late_reader(), "shown": "context" });
+    let _ = post_gateway_json(client, &url, token, &body).await;
+}
+
+/// K2: a late answer of an earlier turn waiting in the session's inbox (kind "answered") is drawn once as a late
+/// answer and acked -- never started as a new task. Also returns `(had_activity, attach_hint, fatal_status)`.
+async fn poll_inbox_once(
+    app: &AppHandle,
+    client: &Client,
+    gateway_url: &str,
+    token: &str,
+    session_id: &str,
+) -> Result<(bool, Option<Value>, Option<u16>), String> {
+    let url = format!(
+        "{}/v1/agent/sessions/{}/pending-steer?ack=1&reader={}&caps={}",
+        gateway_url.trim_end_matches('/'),
+        session_id,
+        late_reader(),
+        LATE_FINAL_CAP
+    );
+    let resp = client
+        .get(&url)
+        .bearer_auth(token)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = resp.status().as_u16();
+    if status == 401 || status == 403 || status == 404 {
+        return Ok((false, None, Some(status)));
+    }
+    if status >= 400 {
+        return Err(format!("pending-steer HTTP {}", status));
+    }
+    let got = resp.json::<Value>().await.unwrap_or_else(|_| json!({}));
+    let mut activity = false;
+    for item in got.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
+        if item.get("kind").and_then(|v| v.as_str()) != Some("answered") {
+            continue;
+        }
+        activity = true;
+        let iid = item.get("iid").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if !iid.is_empty() {
+            ack_late_final(client, gateway_url, token, session_id, &iid).await;
+        }
+        if first_showing(&iid) {
+            let mut frame = item.clone();
+            if let Some(obj) = frame.as_object_mut() {
+                obj.insert("type".to_string(), Value::String("late_answer".to_string()));
+                obj.insert("kind".to_string(), Value::String("late_answer".to_string()));
+            }
+            emit_agent_frame(app, frame, session_id);
+        }
+    }
+    let attach = got.get("attach").filter(|v| !v.is_null()).cloned();
+    Ok((activity, attach, None))
+}
+
+async fn drain_late_answers(app: &AppHandle, client: &Client, gateway_url: &str, token: &str, session_id: &str) {
+    let _ = poll_inbox_once(app, client, gateway_url, token, session_id).await;
+}
+
+/// Gap #3: background idle poller per session. Runs while no active SSE turn is attached; delivers late finals
+/// (`late_answer`) and emits `attach_hint` when the gateway reports an in-flight turn waiting to be attached.
+fn spawn_idle_poller(
+    app: AppHandle,
+    client: Client,
+    gateway_url: String,
+    token: String,
+    session_id: String,
+) {
+    stop_idle_poller_internal(&session_id);
+    let sid = session_id.clone();
+    let handle = tokio::spawn(async move {
+        let mut last_activity = Instant::now();
+        let mut consecutive_errors: u32 = 0;
+        let mut last_attach_sig = String::new();
+        loop {
+            let delay = idle_poll_delay_ms(last_activity.elapsed().as_secs(), consecutive_errors);
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            if is_session_running(&sid) {
+                last_activity = Instant::now();
+                consecutive_errors = 0;
+                continue;
+            }
+            match poll_inbox_once(&app, &client, &gateway_url, &token, &sid).await {
+                Ok((activity, attach, fatal)) => {
+                    consecutive_errors = 0;
+                    if fatal.is_some() {
+                        break;
+                    }
+                    if activity {
+                        last_activity = Instant::now();
+                    }
+                    if let Some(hint) = attach {
+                        let sig = hint.to_string();
+                        if sig != last_attach_sig {
+                            last_attach_sig = sig;
+                            emit_agent_frame(
+                                &app,
+                                json!({
+                                    "session_id": sid,
+                                    "type": "attach_hint",
+                                    "attach": hint,
+                                }),
+                                &sid,
+                            );
+                        }
+                    } else {
+                        last_attach_sig.clear();
+                    }
+                }
+                Err(_) => {
+                    consecutive_errors = consecutive_errors.saturating_add(1);
+                }
+            }
+        }
+        if let Ok(mut map) = idle_pollers().lock() {
+            map.remove(&sid);
+        }
+    });
+    if let Ok(mut map) = idle_pollers().lock() {
+        map.insert(session_id, handle);
+    }
+}
+
+fn cap_result_payload(req_id: &str, mut result: Value) -> Value {
+    let wrapped = json!({ "req_id": req_id, "result": result });
+    if wrapped.to_string().len() <= RESULT_MAX_BYTES {
+        return wrapped;
+    }
+    if let Some(obj) = result.as_object_mut() {
+        if let Some(content) = obj.get("content").and_then(|v| v.as_str()) {
+            let max_chars = RESULT_MAX_BYTES.saturating_sub(2048);
+            let mut cut = String::new();
+            for ch in content.chars() {
+                if cut.len() + ch.len_utf8() > max_chars {
+                    break;
+                }
+                cut.push(ch);
+            }
+            cut.push_str("\n\n[truncated by Webbee Desktop to fit 900 KB gateway limit]");
+            obj.insert("content".to_string(), Value::String(cut));
+        }
+    }
+    json!({ "req_id": req_id, "result": result })
+}
+
+fn is_plan_safe_tool(tool: &str) -> bool {
+    PLAN_SAFE_TOOLS.contains(&tool)
+}
+
+fn simple_glob_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star_p, mut star_t) = (None::<usize>, 0usize);
+
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_p = Some(pi);
+            star_t = ti;
+            pi += 1;
+        } else if let Some(sp) = star_p {
+            pi = sp + 1;
+            star_t += 1;
+            ti = star_t;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+/// Closed catalog of local tools executable by the embedded coding agent.
+/// Every local tool executed by `execute_local_tool` MUST be a variant here;
+/// orchestra room mutations (open / join / leave / order) are human-only UI
+/// commands and must never be added to this enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalAgentTool {
+    ReadFile,
+    ListDir,
+    Glob,
+    GrepCode,
+    WriteFile,
+    AppendFile,
+    EditFile,
+    MultiEdit,
+    Bash,
+    RepoProfile,
+}
+
+pub const SUPPORTED_LOCAL_TOOLS: &[&str] = &[
+    "read_file",
+    "list_dir",
+    "glob",
+    "grep_code",
+    "grep",
+    "write_file",
+    "append_file",
+    "edit_file",
+    "multi_edit",
+    "bash",
+    "repo_profile",
+    "orient",
+];
+
+impl LocalAgentTool {
+    pub fn from_name(tool: &str) -> Option<Self> {
+        match tool {
+            "read_file" => Some(Self::ReadFile),
+            "list_dir" => Some(Self::ListDir),
+            "glob" => Some(Self::Glob),
+            "grep_code" | "grep" => Some(Self::GrepCode),
+            "write_file" => Some(Self::WriteFile),
+            "append_file" => Some(Self::AppendFile),
+            "edit_file" => Some(Self::EditFile),
+            "multi_edit" => Some(Self::MultiEdit),
+            "bash" => Some(Self::Bash),
+            "repo_profile" | "orient" => Some(Self::RepoProfile),
+            _ => None,
+        }
+    }
+}
+
+pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Value {
+    let Some(kind) = LocalAgentTool::from_name(tool) else {
+        return json!({
+            "ok": false,
+            "content": format!("unsupported local tool in desktop agent: {}", tool)
+        });
+    };
+    match kind {
+        LocalAgentTool::ReadFile => {
+            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            if path.is_empty() {
+                return json!({ "ok": false, "content": "missing required argument: path" });
+            }
+            let target = match workspace::resolve_within_workspace(workspace_root, path) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "content": e }),
+            };
+            let raw = match fs::read(&target) {
+                Ok(b) => b,
+                Err(e) => return json!({ "ok": false, "content": format!("read failed: {}", e) }),
+            };
+            let sample = raw.len().min(4096);
+            if raw[..sample].contains(&0) {
+                return json!({ "ok": false, "content": format!("binary file ({} bytes)", raw.len()) });
+            }
+            let text = String::from_utf8_lossy(&raw);
+            let lines: Vec<&str> = text.lines().collect();
+            let total = lines.len();
+            let offset = args
+                .get("offset")
+                .and_then(|v| v.as_u64())
+                .map(|n| n.saturating_sub(1) as usize)
+                .unwrap_or(0);
+            let limit = args
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .map(|n| n as usize)
+                .unwrap_or(400);
+            let start = offset.min(total);
+            let end = (start + limit).min(total);
+            let mut out = format!("File: {} ({} lines total, showing {}-{})\n", path, total, start + 1, end);
+            for (idx, line) in lines[start..end].iter().enumerate() {
+                out.push_str(&format!("{:>5}| {}\n", start + idx + 1, line));
+            }
+            json!({ "ok": true, "content": out })
+        }
+
+        LocalAgentTool::ListDir => {
+            let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let depth = args.get("depth").and_then(|v| v.as_u64()).unwrap_or(1).clamp(1, 3) as usize;
+            let target = match workspace::resolve_within_workspace(workspace_root, rel) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "content": e }),
+            };
+            let mut lines = Vec::new();
+            collect_dir_listing(&target, &target, depth, 0, &mut lines);
+            json!({ "ok": true, "content": lines.join("\n") })
+        }
+
+        LocalAgentTool::Glob => {
+            let pattern = args.get("pattern").and_then(|v| v.as_str()).unwrap_or("*");
+            let all = workspace::build_tree_snapshot(Path::new(workspace_root), 1500);
+            let norm_pat = pattern.replace("**/", "*");
+            let matched: Vec<String> = all
+                .into_iter()
+                .filter(|p| simple_glob_match(&norm_pat, p) || simple_glob_match(pattern, p))
+                .take(200)
+                .collect();
+            json!({
+                "ok": true,
+                "content": if matched.is_empty() { "(no matches)".to_string() } else { matched.join("\n") }
+            })
+        }
+
+        LocalAgentTool::GrepCode => {
+            let pattern = args.get("pattern").and_then(|v| v.as_str()).unwrap_or("");
+            if pattern.is_empty() {
+                return json!({ "ok": false, "content": "missing required argument: pattern" });
+            }
+            let max_results = args.get("k").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+            match workspace::search_in_workspace_sync(workspace_root, pattern, false, max_results) {
+                Ok(matches) => {
+                    if matches.is_empty() {
+                        json!({ "ok": true, "content": "(no matches)" })
+                    } else {
+                        let out: Vec<String> = matches
+                            .into_iter()
+                            .map(|m| format!("{}:{}: {}", m.rel_path, m.line, m.text))
+                            .collect();
+                        json!({ "ok": true, "content": out.join("\n") })
+                    }
+                }
+                Err(e) => json!({ "ok": false, "content": e }),
+            }
+        }
+
+        LocalAgentTool::WriteFile => {
+            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            if path.is_empty() {
+                return json!({ "ok": false, "content": "missing required argument: path" });
+            }
+            let target = match workspace::resolve_within_workspace(workspace_root, path) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "content": e }),
+            };
+            if let Some(parent) = target.parent() {
+                if let Err(e) = fs::create_dir_all(parent) {
+                    return json!({ "ok": false, "content": format!("mkdir failed: {}", e) });
+                }
+            }
+            match fs::write(&target, content) {
+                Ok(_) => json!({
+                    "ok": true,
+                    "content": format!("wrote {} ({} bytes)", path, content.len()),
+                    "diff": format!("+++ {}\n({} lines)", path, content.lines().count())
+                }),
+                Err(e) => json!({ "ok": false, "content": format!("write failed: {}", e) }),
+            }
+        }
+
+        LocalAgentTool::AppendFile => {
+            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            if path.is_empty() {
+                return json!({ "ok": false, "content": "missing required argument: path" });
+            }
+            let target = match workspace::resolve_within_workspace(workspace_root, path) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "content": e }),
+            };
+            if let Some(parent) = target.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let exists_nonempty = fs::metadata(&target).map(|m| m.len() > 0).unwrap_or(false);
+            match OpenOptions::new().create(true).append(true).open(&target) {
+                Ok(mut f) => {
+                    if exists_nonempty {
+                        let _ = f.write_all(b"\n");
+                    }
+                    match f.write_all(content.as_bytes()) {
+                        Ok(_) => json!({ "ok": true, "content": format!("appended {} bytes to {}", content.len(), path) }),
+                        Err(e) => json!({ "ok": false, "content": format!("append failed: {}", e) }),
+                    }
+                }
+                Err(e) => json!({ "ok": false, "content": format!("open failed: {}", e) }),
+            }
+        }
+
+        LocalAgentTool::EditFile => {
+            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let old = args.get("old").and_then(|v| v.as_str()).unwrap_or("");
+            let new = args.get("new").and_then(|v| v.as_str()).unwrap_or("");
+            let replace_all = args.get("replace_all").and_then(|v| v.as_bool()).unwrap_or(false);
+            if path.is_empty() || old.is_empty() {
+                return json!({ "ok": false, "content": "missing required arguments: path and old" });
+            }
+            let target = match workspace::resolve_within_workspace(workspace_root, path) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "content": e }),
+            };
+            let current = match fs::read_to_string(&target) {
+                Ok(s) => s,
+                Err(e) => return json!({ "ok": false, "content": format!("read failed: {}", e) }),
+            };
+            let count = current.matches(old).count();
+            if count == 0 {
+                return json!({ "ok": false, "content": format!("old text not found in {}", path) });
+            }
+            if count > 1 && !replace_all {
+                return json!({
+                    "ok": false,
+                    "content": format!("old text matched {} times in {} (provide more context or replace_all=true)", count, path)
+                });
+            }
+            let updated = if replace_all {
+                current.replace(old, new)
+            } else {
+                current.replacen(old, new, 1)
+            };
+            match fs::write(&target, &updated) {
+                Ok(_) => {
+                    let diff = format!(
+                        "--- a/{}\n+++ b/{}\n- {}\n+ {}",
+                        path,
+                        path,
+                        old.lines().take(6).collect::<Vec<_>>().join("\n- "),
+                        new.lines().take(6).collect::<Vec<_>>().join("\n+ ")
+                    );
+                    json!({
+                        "ok": true,
+                        "content": format!("edited {} ({} replacement(s))", path, if replace_all { count } else { 1 }),
+                        "diff": diff
+                    })
+                }
+                Err(e) => json!({ "ok": false, "content": format!("write failed: {}", e) }),
+            }
+        }
+
+        LocalAgentTool::MultiEdit => {
+            let edits = match args.get("edits").and_then(|v| v.as_array()) {
+                Some(arr) if !arr.is_empty() => arr,
+                _ => return json!({ "ok": false, "content": "missing non-empty edits array" }),
+            };
+            let mut validated = Vec::new();
+            for item in edits {
+                let path = item.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                let old = item.get("old").and_then(|v| v.as_str()).unwrap_or("");
+                let new = item.get("new").and_then(|v| v.as_str()).unwrap_or("");
+                let target = match workspace::resolve_within_workspace(workspace_root, path) {
+                    Ok(p) => p,
+                    Err(e) => return json!({ "ok": false, "content": e }),
+                };
+                let current = match fs::read_to_string(&target) {
+                    Ok(s) => s,
+                    Err(e) => return json!({ "ok": false, "content": format!("read {}: {}", path, e) }),
+                };
+                if current.matches(old).count() != 1 {
+                    return json!({
+                        "ok": false,
+                        "content": format!("edit for {} did not match exactly once", path)
+                    });
+                }
+                validated.push((path.to_string(), target, old.to_string(), new.to_string()));
+            }
+            let mut applied = 0usize;
+            for (path, target, old, new) in validated {
+                let current = match fs::read_to_string(&target) {
+                    Ok(s) => s,
+                    Err(e) => return json!({ "ok": false, "content": format!("re-read {}: {}", path, e) }),
+                };
+                let updated = current.replacen(&old, &new, 1);
+                if let Err(e) = fs::write(&target, updated) {
+                    return json!({ "ok": false, "content": format!("write {}: {}", path, e) });
+                }
+                applied += 1;
+            }
+            json!({ "ok": true, "content": format!("applied {} edits cleanly", applied) })
+        }
+
+        LocalAgentTool::Bash => {
+            let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("");
+            if command.trim().is_empty() {
+                return json!({ "ok": false, "content": "missing required argument: command" });
+            }
+            let (shell, flag) = if cfg!(target_os = "windows") {
+                ("cmd", "/C")
+            } else if Path::new("/bin/bash").exists() {
+                ("/bin/bash", "-lc")
+            } else {
+                ("/bin/sh", "-c")
+            };
+            let mut proc_cmd = Command::new(shell);
+            proc_cmd
+                .arg(flag)
+                .arg(command)
+                .current_dir(workspace_root)
+                .env("PYTHONUTF8", "1");
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                // CREATE_NO_WINDOW: prevents flashing console popups on Windows GUI builds
+                proc_cmd.creation_flags(0x0800_0000);
+            }
+            match proc_cmd.output()
+            {
+                Ok(out) => {
+                    let stdout = String::from_utf8_lossy(&out.stdout);
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    let code = out.status.code().unwrap_or(-1);
+                    let mut combined = String::new();
+                    if !stdout.is_empty() {
+                        combined.push_str(&stdout);
+                    }
+                    if !stderr.is_empty() {
+                        if !combined.is_empty() {
+                            combined.push('\n');
+                        }
+                        combined.push_str(&stderr);
+                    }
+                    if combined.trim().is_empty() {
+                        combined = format!("(exit {})", code);
+                    } else if code != 0 {
+                        combined.push_str(&format!("\n[exit {}]", code));
+                    }
+                    json!({ "ok": out.status.success(), "content": combined, "exit_code": code })
+                }
+                Err(e) => json!({ "ok": false, "content": format!("failed to spawn shell: {}", e) }),
+            }
+        }
+
+        LocalAgentTool::RepoProfile => {
+            let root = workspace::find_repo_root(Path::new(workspace_root));
+            let repo_key = workspace::compute_repo_key(&root);
+            let verify_cmd = workspace::detect_verify_cmd(&root);
+            let tree = workspace::build_tree_snapshot(Path::new(workspace_root), 120);
+            json!({
+                "ok": true,
+                "content": format!(
+                    "repo_root: {}\nrepo_key: {}\nverify_cmd: {}\nfiles ({}):\n{}",
+                    root.to_string_lossy(),
+                    repo_key,
+                    if verify_cmd.is_empty() { "(none detected)" } else { &verify_cmd },
+                    tree.len(),
+                    tree.join("\n")
+                )
+            })
+        }
+    }
+}
+
+fn collect_dir_listing(
+    root: &Path,
+    dir: &Path,
+    max_depth: usize,
+    depth: usize,
+    out: &mut Vec<String>,
+) {
+    if depth >= max_depth || out.len() >= 300 {
+        return;
+    }
+    let mut entries: Vec<_> = match fs::read_dir(dir) {
+        Ok(rd) => rd.filter_map(|e| e.ok()).collect(),
+        Err(_) => return,
+    };
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        if out.len() >= 300 {
+            break;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name == ".git" || name == "node_modules" || name == "target" {
+            continue;
+        }
+        let path = entry.path();
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .to_string();
+        let meta = entry.metadata().ok();
+        let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+        if is_dir {
+            out.push(format!("{}/", rel));
+            collect_dir_listing(root, &path, max_depth, depth + 1, out);
+        } else {
+            let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            out.push(format!("{} ({} B)", rel, size));
+        }
+    }
+}
+
+async fn post_gateway_json(
+    client: &Client,
+    url: &str,
+    token: &str,
+    body: &Value,
+) -> Result<(u16, Value), String> {
+    let resp = client
+        .post(url)
+        .bearer_auth(token)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json")
+        .header("X-Webbee-Instance", instance_id())
+        .json(body)
+        .send()
+        .await
+        .map_err(|e| format!("Network error: {}", e))?;
+    let status = resp.status().as_u16();
+    let val = resp.json::<Value>().await.unwrap_or_else(|_| json!({}));
+    Ok((status, val))
+}
+
+async fn resolve_imperal_id(
+    client: &Client,
+    gateway_url: &str,
+    token: &str,
+    cached_uid: Option<String>,
+) -> Result<String, String> {
+    if let Some(uid) = cached_uid {
+        if !uid.trim().is_empty() {
+            return Ok(uid);
+        }
+    }
+    let url = format!("{}/v1/auth/me", gateway_url.trim_end_matches('/'));
+    let resp = client
+        .get(&url)
+        .bearer_auth(token)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach /v1/auth/me: {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("Auth check failed with HTTP {}", resp.status()));
+    }
+    let me: Value = resp.json().await.map_err(|e| e.to_string())?;
+    let uid = me
+        .get("imperal_id")
+        .or_else(|| me.get("user_id"))
+        .or_else(|| me.get("id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if uid.is_empty() {
+        Err("Unable to resolve imperal_id from /v1/auth/me".to_string())
+    } else {
+        Ok(uid)
+    }
+}
+
+fn build_coding_context_json(
+    workspace_root: &str,
+    mode: &str,
+    model_tier: &str,
+    kernel_notes: bool,
+) -> Value {
+    let root_path = workspace::find_repo_root(Path::new(workspace_root));
+    let repo_key = workspace::compute_repo_key(&root_path);
+    let git_status = Command::new("git")
+        .args(["status", "-sb"])
+        .current_dir(workspace_root)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+    let tree = workspace::build_tree_snapshot(Path::new(workspace_root), 200);
+    let client_os = match std::env::consts::OS {
+        "macos" => "Darwin",
+        "windows" => "Windows",
+        _ => "Linux",
+    };
+
+    let mut ctx = json!({
+        "cwd": workspace_root,
+        "git": git_status,
+        "tree": tree.join("\n"),
+        "repo_key": repo_key,
+        "repo_root": root_path.to_string_lossy().to_string(),
+        "client_os": client_os,
+        "client_version": CLIENT_VERSION,
+        "client_capabilities": CLIENT_CAPABILITIES,
+        "mode": mode,
+    });
+
+    if let Some(obj) = ctx.as_object_mut() {
+        if !model_tier.trim().is_empty() {
+            obj.insert("model_tier".to_string(), Value::String(model_tier.to_string()));
+        }
+        if kernel_notes {
+            obj.insert("kernel_notes".to_string(), Value::Bool(true));
+        }
+        // spec v1 C5: the project's own check rides every turn (the Guide picks the turn's shape, not the client)
+        let verify_cmd = workspace::detect_verify_cmd(&root_path);
+        obj.insert("verify_cmd".to_string(), Value::String(verify_cmd));
+    }
+
+    ctx
+}
+
+async fn post_result_with_retry(
+    client: &Client,
+    gateway_url: &str,
+    token: &str,
+    session_id: &str,
+    payload: &Value,
+) -> bool {
+    let url = format!(
+        "{}/v1/agent/sessions/{}/result",
+        gateway_url.trim_end_matches('/'),
+        session_id
+    );
+    let delays = [0u64, 500, 2000, 4000];
+    for delay_ms in delays {
+        if delay_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        }
+        match post_gateway_json(client, &url, token, payload).await {
+            Ok((status, _)) if (200..300).contains(&status) => return true,
+            Ok((status, _)) if status >= 500 || status == 408 || status == 429 => continue,
+            Ok(_) => return false,
+            Err(_) => continue,
+        }
+    }
+    false
+}
+
+fn emit_agent_frame(app: &AppHandle, mut payload: Value, session_id: &str) {
+    if let Some(obj) = payload.as_object_mut() {
+        obj.entry("session_id".to_string())
+            .or_insert_with(|| Value::String(session_id.to_string()));
+        obj.entry("run_id".to_string())
+            .or_insert_with(|| Value::String(session_id.to_string()));
+        // Mirror "type" into "kind" so both protocol schemas work seamlessly in the frontend
+        if !obj.contains_key("kind") {
+            if let Some(t) = obj.get("type").cloned() {
+                obj.insert("kind".to_string(), t);
+            }
+        }
+    }
+    let _ = app.emit("agent_event", &payload);
+    let _ = app.emit("agent:frame", &payload);
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn start_agent_turn(
+    app: AppHandle,
+    req: Option<StartTurnRequest>,
+    request: Option<StartTurnRequest>,
+) -> Result<StartTurnResponse, String> {
+    let req = req
+        .or(request)
+        .ok_or_else(|| "Missing agent turn request payload".to_string())?;
+    let creds = keychain::get_credentials().await?;
+    if creds.access_token.trim().is_empty() {
+        return Err("Not signed in to Imperal Cloud. Please sign in first.".to_string());
+    }
+
+    let settings = settings_store::load_settings_sync();
+    let gateway_url = req
+        .gateway_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&settings.gateway_url)
+        .trim_end_matches('/')
+        .to_string();
+
+    let mode = req
+        .mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&settings.default_agent_mode)
+        .to_string();
+
+    let model_tier = req
+        .model_tier
+        .as_deref()
+        .unwrap_or(&settings.default_model_tier)
+        .trim()
+        .to_string();
+
+    let marathon = req.marathon.unwrap_or(settings.marathon_mode);
+    let kernel_notes = req.kernel_notes.unwrap_or(settings.show_kernel_notes);
+
+    let raw_ws = req.workspace_root.trim();
+    let effective_ws_path = if raw_ws.is_empty() {
+        dirs::home_dir()
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| Path::new(".").to_path_buf())
+    } else {
+        Path::new(raw_ws).to_path_buf()
+    };
+    let canonical_ws = fs::canonicalize(&effective_ws_path)
+        .unwrap_or(effective_ws_path);
+    let ws_str = canonical_ws.to_string_lossy().to_string();
+    let repo_root = workspace::find_repo_root(&canonical_ws);
+    let repo_key = workspace::compute_repo_key(&repo_root);
+
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let imperal_id = resolve_imperal_id(
+        &client,
+        &gateway_url,
+        &creds.access_token,
+        creds.user_id.clone(),
+    )
+    .await?;
+
+    let coding_context =
+        build_coding_context_json(&ws_str, &mode, &model_tier, kernel_notes);
+
+    // Enrich task with any user-attached files cleanly so Webbee can inspect them immediately
+    let mut composed_task = req.task.clone();
+    if let Some(ref attachments) = req.attachments {
+        if !attachments.is_empty() {
+            composed_task.push_str("\n\n[Attached files from Webbee Desktop]");
+            for att in attachments {
+                composed_task.push_str(&format!("\n- {}", att.name));
+                if let Some(ref p) = att.path {
+                    composed_task.push_str(&format!(" (path: {})", p));
+                }
+                if let Some(ref mime) = att.mime_type {
+                    composed_task.push_str(&format!(" [{}]", mime));
+                }
+                if let Some(ref preview) = att.content_preview {
+                    if !preview.is_empty() {
+                        let snippet: String = preview.chars().take(12000).collect();
+                        composed_task.push_str(&format!("\n```\n{}\n```", snippet));
+                    }
+                }
+            }
+        }
+    }
+
+    let steer_iid = uuid::Uuid::new_v4().simple().to_string();
+    let mut body = json!({
+        "user_id": imperal_id,
+        "task": composed_task,
+        "surface": "desktop",
+        "coding_context": coding_context,
+        "start_now": true,
+        "steer_iid": steer_iid,
+    });
+
+    if let Some(obj) = body.as_object_mut() {
+        if let Some(cid) = req
+            .conversation_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            obj.insert("conversation_id".to_string(), Value::String(cid.to_string()));
+        }
+        if let Some(slot) = req.slot_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            // Gateway validates slot as ^[0-9a-z]{1,8}$ (strips hyphens/uppercase from legacy desk-* ids).
+            let clean_slot: String = slot
+                .to_ascii_lowercase()
+                .chars()
+                .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                .take(8)
+                .collect();
+            if !clean_slot.is_empty() {
+                obj.insert("slot".to_string(), Value::String(clean_slot));
+            }
+        }
+        // spec v1 R/§D: no `marathon` flag and no separate goal -- the kernel names the turn's shape (the gateway
+        // has ignored the flag since K2); `marathon` stays only as this window's own end rule for the stream
+        if let Some(goal) = req.goal.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != req.task.trim()) {
+            obj.insert("goal".to_string(), Value::String(goal.to_string()));
+        }
+    }
+
+    let start_url = format!("{}/v1/agent/sessions", gateway_url);
+    let (status, resp_val) =
+        post_gateway_json(&client, &start_url, &creds.access_token, &body).await?;
+
+    if !(200..300).contains(&status) {
+        let detail = resp_val
+            .get("detail")
+            .or_else(|| resp_val.get("message"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("Failed to start agent session");
+        return Err(format!("Gateway HTTP {}: {}", status, detail));
+    }
+
+    let session_id = resp_val
+        .get("session_id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Gateway response missing session_id".to_string())?
+        .to_string();
+    let start_id = resp_val
+        .get("last_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("0-0")
+        .to_string();
+    let task_id = resp_val
+        .get("task_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    // Cancel any previous running handle or idle poller for the same session_id
+    stop_idle_poller_internal(&session_id);
+    if let Ok(mut runs) = active_runs().lock() {
+        if let Some(prev) = runs.remove(&session_id) {
+            prev.handle.abort();
+        }
+    }
+
+    let app_clone = app.clone();
+    let sid_clone = session_id.clone();
+    let tid_clone = task_id.clone();
+    let gw_clone = gateway_url.clone();
+    let tok_clone = creds.access_token.clone();
+    let ws_clone = ws_str.clone();
+    let mode_clone = mode.clone();
+
+    let handle = tokio::spawn(async move {
+        run_sse_loop(
+            app_clone.clone(),
+            client.clone(),
+            gw_clone.clone(),
+            tok_clone.clone(),
+            sid_clone.clone(),
+            start_id,
+            tid_clone,
+            ws_clone,
+            mode_clone,
+            marathon,
+        )
+        .await;
+
+        if let Ok(mut runs) = active_runs().lock() {
+            runs.remove(&sid_clone);
+        }
+        // Gap #3: keep polling pending-steer in the background for late finals and attach hints while idle
+        spawn_idle_poller(app_clone, client, gw_clone, tok_clone, sid_clone);
+    });
+
+    if let Ok(mut runs) = active_runs().lock() {
+        runs.insert(
+            session_id.clone(),
+            ActiveRun {
+                handle,
+                gateway_url,
+                token: creds.access_token,
+            },
+        );
+    }
+
+    Ok(StartTurnResponse {
+        run_id: session_id.clone(),
+        session_id,
+        task_id,
+        repo_key,
+        workspace_root: ws_str,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_sse_loop(
+    app: AppHandle,
+    client: Client,
+    gateway_url: String,
+    token: String,
+    session_id: String,
+    initial_last_id: String,
+    task_id: String,
+    workspace_root: String,
+    mode: String,
+    marathon: bool,
+) {
+    let mut last_id = initial_last_id;
+    let mut seen_reqs: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut active_proof_mode = String::new();
+    let active_confirm_req: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let io_lock = Arc::new(RwLock::new(()));
+    let mut child_tasks = AbortTasksOnDrop::new();
+    let mut backoff_ms = 1000u64;
+    let stream_url = format!("{}/v1/agent/sessions/{}/stream", gateway_url, session_id);
+
+    emit_agent_frame(
+        &app,
+        json!({
+            "session_id": session_id,
+            "type": "session_started",
+            "task_id": task_id,
+            "workspace_root": workspace_root,
+        }),
+        &session_id,
+    );
+
+    'outer: loop {
+        let resp_res = client
+            .get(&stream_url)
+            .bearer_auth(&token)
+            .header("Accept", "text/event-stream")
+            .header("Last-Event-ID", &last_id)
+            .header("X-Webbee-Instance", instance_id())
+            .send()
+            .await;
+
+        let mut resp = match resp_res {
+            Ok(r) => r,
+            Err(e) => {
+                emit_agent_frame(
+                    &app,
+                    json!({
+                        "session_id": session_id,
+                        "type": "reconnecting",
+                        "error": e.to_string(),
+                    }),
+                    &session_id,
+                );
+                tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                backoff_ms = (backoff_ms * 2).min(12_000);
+                continue;
+            }
+        };
+
+        let status = resp.status().as_u16();
+        if status >= 400 {
+            if (400..500).contains(&status) && status != 408 && status != 429 {
+                emit_agent_frame(
+                    &app,
+                    json!({
+                        "session_id": session_id,
+                        "type": "error",
+                        "message": format!("Agent stream stopped with HTTP {}", status),
+                    }),
+                    &session_id,
+                );
+                break 'outer;
+            }
+            tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+            backoff_ms = (backoff_ms * 2).min(12_000);
+            continue;
+        }
+
+        backoff_ms = 1000;
+        let mut buffer = String::new();
+        let mut current_id: Option<String> = None;
+        let mut data_lines: Vec<String> = Vec::new();
+
+        while let Ok(Some(chunk)) = resp.chunk().await {
+            let chunk_str = String::from_utf8_lossy(&chunk);
+            buffer.push_str(&chunk_str);
+
+            while let Some(pos) = buffer.find('\n') {
+                let line = buffer[..pos].trim_end_matches('\r').to_string();
+                buffer.drain(..=pos);
+
+                if line.is_empty() {
+                    let eid = current_id.take().unwrap_or_default();
+                    if !eid.is_empty() {
+                        last_id = eid.clone();
+                    }
+                    if !data_lines.is_empty() {
+                        let raw = data_lines.join("\n");
+                        data_lines.clear();
+                        if let Ok(mut frame) = serde_json::from_str::<Value>(&raw) {
+                            // K2: a late final is acked as "final.<its stream id>" -- the frame carries the id
+                            if let (false, Some(obj)) = (eid.is_empty(), frame.as_object_mut()) {
+                                obj.entry("_sse_id".to_string()).or_insert(Value::String(eid.clone()));
+                            }
+                            let should_stop = handle_stream_frame(
+                                &app,
+                                &client,
+                                &gateway_url,
+                                &token,
+                                &session_id,
+                                &task_id,
+                                &workspace_root,
+                                &mode,
+                                marathon,
+                                &mut seen_reqs,
+                                &mut active_proof_mode,
+                                &active_confirm_req,
+                                &io_lock,
+                                &mut child_tasks,
+                                frame,
+                            )
+                            .await;
+                            if should_stop {
+                                break 'outer;
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                if let Some(rest) = line.strip_prefix("id:") {
+                    current_id = Some(rest.trim().to_string());
+                } else if let Some(rest) = line.strip_prefix("data:") {
+                    data_lines.push(rest.trim_start().to_string());
+                }
+            }
+        }
+
+        tokio::time::sleep(Duration::from_millis(800)).await;
+    }
+
+    // a final that came after this window had stopped reading waits in the inbox: draw it once now
+    drain_late_answers(&app, &client, &gateway_url, &token, &session_id).await;
+
+    emit_agent_frame(
+        &app,
+        json!({
+            "session_id": session_id,
+            "type": "stream_ended",
+        }),
+        &session_id,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_stream_frame(
+    app: &AppHandle,
+    client: &Client,
+    gateway_url: &str,
+    token: &str,
+    session_id: &str,
+    task_id: &str,
+    workspace_root: &str,
+    mode: &str,
+    marathon: bool,
+    seen_reqs: &mut std::collections::HashSet<String>,
+    active_proof_mode: &mut String,
+    active_confirm_req: &Arc<Mutex<Option<String>>>,
+    io_lock: &Arc<RwLock<()>>,
+    child_tasks: &mut AbortTasksOnDrop,
+    frame: Value,
+) -> bool {
+    let ftype_owned = frame.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let ftype = ftype_owned.as_str();
+    let frame_tid = frame.get("task_id").and_then(|v| v.as_str()).unwrap_or("");
+    if !frame_tid.is_empty() && !task_id.is_empty() && frame_tid != task_id {
+        return false;
+    }
+
+    if ftype == "proof_mode" {
+        if let Some(m) = frame.get("mode").and_then(|v| v.as_str()) {
+            *active_proof_mode = m.trim().to_ascii_lowercase();
+        }
+    }
+
+    // Gap #1 (mirror of webbee/consent.py race_consent): any own-turn frame other than a re-publish of the
+    // same req_id proves the park was resolved on another surface -- cancel our local waiter and dismiss UI.
+    let dismissed_req = if let Ok(mut guard) = active_confirm_req.lock() {
+        if let Some(active_id) = guard.as_deref() {
+            if should_dismiss_confirm(active_id, ftype, &frame) {
+                guard.take()
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some(dismissed_id) = dismissed_req {
+        if let Ok(mut map) = pending_confirms().lock() {
+            map.remove(&dismissed_id);
+        }
+        emit_agent_frame(
+            app,
+            json!({
+                "session_id": session_id,
+                "type": "confirm_dismissed",
+                "req_id": dismissed_id,
+                "reason": "answered from another surface",
+            }),
+            session_id,
+        );
+    }
+
+    let mut frame = frame;
+    if ftype == "final" {
+        let stopped = frame.get("stopped").and_then(|v| v.as_bool()).unwrap_or(false);
+        let iid = late_iid(&frame);
+        if !iid.is_empty() {
+            // shown from the stream -> the inbox copy is acked; the same final read again is not drawn twice
+            ack_late_final(client, gateway_url, token, session_id, &iid).await;
+            if !first_showing(&iid) {
+                return !marathon || stopped;
+            }
+        }
+        if let Some(obj) = frame.as_object_mut() {
+            // the UI ends the run only on a final that ends it (a milestone final of a long run does not)
+            obj.insert("ends_run".to_string(), Value::Bool(final_ends_run(marathon, stopped)));
+        }
+    }
+
+    // Pre-check confirm_request auto-decision so auto-approved/auto-denied requests do not flash a stuck UI modal
+    let confirm_auto = if ftype == "confirm_request" {
+        confirm_auto_decision(mode, &frame, active_proof_mode)
+    } else {
+        None
+    };
+
+    // Forward frame to frontend on both canonical event channels (unless confirm_request is auto-resolved)
+    if !(ftype == "confirm_request" && confirm_auto.is_some()) {
+        emit_agent_frame(app, frame.clone(), session_id);
+    }
+
+    match ftype {
+        "tool_request" => {
+            let req_id = frame
+                .get("req_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let tool = frame
+                .get("tool")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let args = frame.get("args").cloned().unwrap_or_else(|| json!({}));
+            let needs_ack = frame.get("ack").and_then(|v| v.as_bool()).unwrap_or(false);
+
+            if req_id.is_empty() || seen_reqs.contains(&req_id) {
+                return false;
+            }
+            seen_reqs.insert(req_id.clone());
+
+            // Gap #2: execute tools off the SSE frame-read task; read-only tools run concurrently via RwLock::read,
+            // mutating tools serialize via RwLock::write (mirror of webbee/session.py).
+            let app_c = app.clone();
+            let client_c = client.clone();
+            let gw_c = gateway_url.to_string();
+            let tok_c = token.to_string();
+            let sid_c = session_id.to_string();
+            let ws_c = workspace_root.to_string();
+            let mode_c = mode.to_string();
+            let lock_c = Arc::clone(io_lock);
+
+            child_tasks.push(tokio::spawn(async move {
+                if needs_ack {
+                    let ack_url = format!("{}/v1/agent/sessions/{}/result", gw_c, sid_c);
+                    let _ = post_gateway_json(
+                        &client_c,
+                        &ack_url,
+                        &tok_c,
+                        &json!({ "req_id": req_id, "result": { "state": "ack" } }),
+                    )
+                    .await;
+                }
+
+                let is_read_only = is_plan_safe_tool(&tool);
+                let result_val = if mode_c == "plan" && !is_read_only {
+                    json!({
+                        "ok": false,
+                        "content": format!("plan mode: {} changes files/runs commands -- not run", tool)
+                    })
+                } else if is_read_only {
+                    let _read_guard = lock_c.read().await;
+                    let ws_owned = ws_c.clone();
+                    let tool_owned = tool.clone();
+                    let args_owned = args.clone();
+                    tokio::task::spawn_blocking(move || {
+                        execute_local_tool(&ws_owned, &tool_owned, &args_owned)
+                    })
+                    .await
+                    .unwrap_or_else(|e| {
+                        json!({
+                            "ok": false,
+                            "content": format!("local tool worker failed: {}", e)
+                        })
+                    })
+                } else {
+                    let _write_guard = lock_c.write().await;
+                    let ws_owned = ws_c.clone();
+                    let tool_owned = tool.clone();
+                    let args_owned = args.clone();
+                    tokio::task::spawn_blocking(move || {
+                        execute_local_tool(&ws_owned, &tool_owned, &args_owned)
+                    })
+                    .await
+                    .unwrap_or_else(|e| {
+                        json!({
+                            "ok": false,
+                            "content": format!("local tool worker failed: {}", e)
+                        })
+                    })
+                };
+
+                emit_agent_frame(
+                    &app_c,
+                    json!({
+                        "session_id": sid_c,
+                        "type": "local_tool_done",
+                        "req_id": req_id,
+                        "tool": tool,
+                        "args": args,
+                        "result": result_val,
+                    }),
+                    &sid_c,
+                );
+
+                let capped = cap_result_payload(&req_id, result_val);
+                let _ = post_result_with_retry(&client_c, &gw_c, &tok_c, &sid_c, &capped).await;
+            }));
+            false
+        }
+
+        "confirm_request" => {
+            let req_id = frame
+                .get("req_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if req_id.is_empty() || seen_reqs.contains(&req_id) {
+                return false;
+            }
+            seen_reqs.insert(req_id.clone());
+
+            let client_c = client.clone();
+            let gw_c = gateway_url.to_string();
+            let tok_c = token.to_string();
+            let sid_c = session_id.to_string();
+
+            if let Some(res_obj) = confirm_auto {
+                let out = json!({ "req_id": req_id, "result": res_obj });
+                child_tasks.push(tokio::spawn(async move {
+                    let _ = post_result_with_retry(&client_c, &gw_c, &tok_c, &sid_c, &out).await;
+                }));
+                return false;
+            }
+
+            // Gap #1 & #2: wait for human confirmation off the SSE read task so stream frames keep flowing
+            // and another surface answering the consent cancels this waiter cleanly.
+            let (tx, rx) = oneshot::channel::<ConfirmResponsePayload>();
+            if let Ok(mut map) = pending_confirms().lock() {
+                map.insert(req_id.clone(), tx);
+            }
+            if let Ok(mut guard) = active_confirm_req.lock() {
+                *guard = Some(req_id.clone());
+            }
+            let active_ref = Arc::clone(active_confirm_req);
+            child_tasks.push(tokio::spawn(async move {
+                let out_opt = match tokio::time::timeout(Duration::from_secs(600), rx).await {
+                    Ok(Ok(reply)) => {
+                        if let Ok(mut guard) = active_ref.lock() {
+                            if guard.as_deref() == Some(req_id.as_str()) {
+                                *guard = None;
+                            }
+                        }
+                        if let Some(raw) = reply.consent_reply {
+                            Some(json!({ "req_id": req_id, "result": { "consent_reply": raw } }))
+                        } else {
+                            Some(json!({ "req_id": req_id, "result": { "approved": reply.approved } }))
+                        }
+                    }
+                    Ok(Err(_)) => {
+                        // Dismissed because another surface answered first: POST NOTHING (mirror of webbee/consent.py).
+                        None
+                    }
+                    Err(_) => {
+                        if let Ok(mut map) = pending_confirms().lock() {
+                            map.remove(&req_id);
+                        }
+                        if let Ok(mut guard) = active_ref.lock() {
+                            if guard.as_deref() == Some(req_id.as_str()) {
+                                *guard = None;
+                            }
+                        }
+                        Some(json!({ "req_id": req_id, "result": { "approved": false, "reason": "consent_timeout" } }))
+                    }
+                };
+                if let Some(out) = out_opt {
+                    let _ = post_result_with_retry(&client_c, &gw_c, &tok_c, &sid_c, &out).await;
+                }
+            }));
+            false
+        }
+
+        "marathon_complete" | "marathon_paused" => true,
+        // another window took this session (gateway executor lease): this one stops reading, quietly
+        "superseded" => true,
+        "final" => {
+            let stopped = frame.get("stopped").and_then(|v| v.as_bool()).unwrap_or(false);
+            final_ends_run(marathon, stopped)
+        }
+        _ => false,
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn attach_agent_session(
+    app: AppHandle,
+    req: Option<AttachSessionRequest>,
+    request: Option<AttachSessionRequest>,
+) -> Result<StartTurnResponse, String> {
+    let req = req
+        .or(request)
+        .ok_or_else(|| "Missing attach session request payload".to_string())?;
+    let session_id = req.session_id.trim().to_string();
+    if session_id.is_empty() {
+        return Err("Missing session_id".to_string());
+    }
+    let creds = keychain::get_credentials().await?;
+    if creds.access_token.trim().is_empty() {
+        return Err("Not signed in to Imperal Cloud. Please sign in first.".to_string());
+    }
+
+    let settings = settings_store::load_settings_sync();
+    let gateway_url = req
+        .gateway_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&settings.gateway_url)
+        .trim_end_matches('/')
+        .to_string();
+    let mode = req
+        .mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&settings.default_agent_mode)
+        .to_string();
+    let marathon = req.marathon.unwrap_or(settings.marathon_mode);
+    let last_id = req
+        .last_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("0-0")
+        .to_string();
+    let task_id = req.task_id.unwrap_or_default().trim().to_string();
+
+    let raw_ws = req.workspace_root.as_deref().unwrap_or("").trim();
+    let effective_ws_path = if raw_ws.is_empty() {
+        dirs::home_dir()
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| Path::new(".").to_path_buf())
+    } else {
+        Path::new(raw_ws).to_path_buf()
+    };
+    let canonical_ws = fs::canonicalize(&effective_ws_path).unwrap_or(effective_ws_path);
+    let ws_str = canonical_ws.to_string_lossy().to_string();
+    let repo_root = workspace::find_repo_root(&canonical_ws);
+    let repo_key = workspace::compute_repo_key(&repo_root);
+
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    stop_idle_poller_internal(&session_id);
+    if let Ok(mut runs) = active_runs().lock() {
+        if let Some(prev) = runs.remove(&session_id) {
+            prev.handle.abort();
+        }
+    }
+
+    let app_clone = app.clone();
+    let sid_clone = session_id.clone();
+    let tid_clone = task_id.clone();
+    let gw_clone = gateway_url.clone();
+    let tok_clone = creds.access_token.clone();
+    let ws_clone = ws_str.clone();
+
+    let handle = tokio::spawn(async move {
+        run_sse_loop(
+            app_clone.clone(),
+            client.clone(),
+            gw_clone.clone(),
+            tok_clone.clone(),
+            sid_clone.clone(),
+            last_id,
+            tid_clone,
+            ws_clone,
+            mode,
+            marathon,
+        )
+        .await;
+
+        if let Ok(mut runs) = active_runs().lock() {
+            runs.remove(&sid_clone);
+        }
+        spawn_idle_poller(app_clone, client, gw_clone, tok_clone, sid_clone);
+    });
+
+    if let Ok(mut runs) = active_runs().lock() {
+        runs.insert(
+            session_id.clone(),
+            ActiveRun {
+                handle,
+                gateway_url,
+                token: creds.access_token,
+            },
+        );
+    }
+
+    Ok(StartTurnResponse {
+        run_id: session_id.clone(),
+        session_id,
+        task_id,
+        repo_key,
+        workspace_root: ws_str,
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn start_idle_poller(
+    app: AppHandle,
+    session_id: String,
+    gateway_url: Option<String>,
+) -> Result<bool, String> {
+    let sid = session_id.trim().to_string();
+    if sid.is_empty() {
+        return Err("Missing session_id".to_string());
+    }
+    let creds = keychain::get_credentials().await?;
+    if creds.access_token.trim().is_empty() {
+        return Ok(false);
+    }
+    let settings = settings_store::load_settings_sync();
+    let gw = gateway_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&settings.gateway_url)
+        .trim_end_matches('/')
+        .to_string();
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    spawn_idle_poller(app, client, gw, creds.access_token, sid);
+    Ok(true)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn stop_idle_poller(session_id: String) -> Result<bool, String> {
+    let sid = session_id.trim();
+    if sid.is_empty() {
+        return Ok(false);
+    }
+    Ok(stop_idle_poller_internal(sid))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn respond_agent_confirm(
+    req_id: String,
+    approved: Option<bool>,
+    consent_reply: Option<String>,
+    reply: Option<String>,
+    #[allow(unused_variables)]
+    run_id: Option<String>,
+) -> Result<bool, String> {
+    let raw_reply = consent_reply.or(reply);
+    let resolved_approved = approved.unwrap_or_else(|| {
+        matches!(
+            raw_reply.as_deref().map(str::trim).map(str::to_lowercase).as_deref(),
+            Some("yes") | Some("y") | Some("approve") | Some("allow") | Some("always") | Some("true")
+        )
+    });
+    let tx_opt = {
+        let mut map = pending_confirms().lock().map_err(|e| e.to_string())?;
+        map.remove(&req_id)
+    };
+    if let Some(tx) = tx_opt {
+        let _ = tx.send(ConfirmResponsePayload {
+            approved: resolved_approved,
+            consent_reply: raw_reply,
+        });
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn stop_agent_turn(
+    session_id: Option<String>,
+    run_id: Option<String>,
+) -> Result<bool, String> {
+    let sid = session_id
+        .or(run_id)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Missing session_id / run_id".to_string())?;
+    let run_opt = {
+        let mut runs = active_runs().lock().map_err(|e| e.to_string())?;
+        runs.remove(&sid)
+    };
+    if let Some(run) = run_opt {
+        run.handle.abort();
+        let client = Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let url = format!("{}/v1/agent/sessions/{}/cancel", run.gateway_url, sid);
+        let _ = client.post(&url).bearer_auth(&run.token).send().await;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_agent_mode(
+    session_id: Option<String>,
+    run_id: Option<String>,
+    mode: String,
+) -> Result<bool, String> {
+    let creds = keychain::get_credentials().await?;
+    let settings = settings_store::load_settings_sync();
+    let sid = session_id.or(run_id).unwrap_or_default();
+    if creds.access_token.is_empty() || sid.trim().is_empty() {
+        return Ok(false);
+    }
+    let client = Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let url = format!(
+        "{}/v1/agent/sessions/{}/mode",
+        settings.gateway_url.trim_end_matches('/'),
+        sid
+    );
+    let (status, _) = post_gateway_json(
+        &client,
+        &url,
+        &creds.access_token,
+        &json!({ "mode": mode }),
+    )
+    .await?;
+    Ok((200..300).contains(&status))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_agent_tier(
+    session_id: Option<String>,
+    run_id: Option<String>,
+    tier: String,
+) -> Result<bool, String> {
+    let creds = keychain::get_credentials().await?;
+    let settings = settings_store::load_settings_sync();
+    let sid = session_id.or(run_id).unwrap_or_default();
+    if creds.access_token.is_empty() || sid.trim().is_empty() {
+        return Ok(false);
+    }
+    let client = Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let url = format!(
+        "{}/v1/agent/sessions/{}/tier",
+        settings.gateway_url.trim_end_matches('/'),
+        sid
+    );
+    let (status, _) = post_gateway_json(
+        &client,
+        &url,
+        &creds.access_token,
+        &json!({ "tier": tier }),
+    )
+    .await?;
+    Ok((200..300).contains(&status))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_capabilities_name_proof_labels_and_late_final() {
+        assert!(CLIENT_CAPABILITIES.contains(&"proof_labels"));
+        assert!(CLIENT_CAPABILITIES.contains(&"late_final"));
+        assert!(CLIENT_CAPABILITIES.contains(&"guide_inline"));
+    }
+
+    #[test]
+    fn test_late_final_id_and_shown_once() {
+        let late = json!({"type": "final", "late": true, "_sse_id": "1796494134992-0"});
+        assert_eq!(late_iid(&late), "final.1796494134992-0");
+        assert_eq!(late_iid(&json!({"type": "final", "_sse_id": "1-0"})), "");
+        assert_eq!(late_iid(&json!({"type": "final", "late": true})), "");
+        assert!(first_showing("final.test-once-1"));
+        assert!(!first_showing("final.test-once-1"));
+    }
+
+    #[test]
+    fn test_instance_id_is_stable_and_in_the_gateway_format() {
+        let id = instance_id();
+        assert_eq!(id, instance_id());
+        assert!(id.len() >= 3 && id.len() <= 64);
+        assert!(id.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-'));
+    }
+
+    #[test]
+    fn test_a_milestone_final_does_not_end_a_long_run() {
+        assert!(!final_ends_run(true, false));
+        assert!(final_ends_run(true, true));
+        assert!(final_ends_run(false, false));
+    }
+
+    #[test]
+    fn test_confirm_auto_decision_respects_strict_and_read_verbs() {
+        let read_verb = json!({"tool": "intel_sync_remote", "app_id": ""});
+        assert_eq!(
+            confirm_auto_decision("default", &read_verb, "strict"),
+            Some(json!({"approved": true}))
+        );
+        assert_eq!(
+            confirm_auto_decision("plan", &read_verb, "strict"),
+            Some(json!({"approved": true}))
+        );
+
+        let normal_write = json!({"tool": "bash", "level": 1});
+        assert_eq!(
+            confirm_auto_decision("plan", &normal_write, "normal"),
+            Some(json!({"approved": false, "reason": "plan_mode"}))
+        );
+        assert_eq!(
+            confirm_auto_decision("autopilot", &normal_write, "normal"),
+            Some(json!({"approved": true}))
+        );
+        // Gap #1: autopilot must NOT auto-approve when proof_mode is strict or high-risk markers are present
+        assert_eq!(confirm_auto_decision("autopilot", &normal_write, "strict"), None);
+        assert_eq!(
+            confirm_auto_decision("autopilot", &json!({"tool": "bash", "proof_mode": "strict"}), "normal"),
+            None
+        );
+        assert_eq!(
+            confirm_auto_decision("autopilot", &json!({"tool": "bash", "level": 2}), "normal"),
+            None
+        );
+        assert_eq!(
+            confirm_auto_decision("autopilot", &json!({"tool": "bash", "confirm_code": "AB12CD"}), "normal"),
+            None
+        );
+        assert_eq!(
+            confirm_auto_decision("autopilot", &json!({"tool": "bash", "force_prompt": true}), "normal"),
+            None
+        );
+        assert_eq!(
+            confirm_auto_decision("autopilot", &json!({"tool": "bash", "requires_human": true}), "normal"),
+            None
+        );
+        assert_eq!(confirm_auto_decision("default", &normal_write, "normal"), None);
+    }
+
+    #[test]
+    fn test_should_dismiss_confirm_on_other_own_frame() {
+        assert!(!should_dismiss_confirm("", "thinking", &json!({})));
+        assert!(!should_dismiss_confirm("req-1", "confirm_request", &json!({"req_id": "req-1"})));
+        assert!(!should_dismiss_confirm("req-1", "task_queued", &json!({})));
+        assert!(!should_dismiss_confirm("req-1", "task_dequeued", &json!({})));
+        assert!(should_dismiss_confirm("req-1", "confirm_request", &json!({"req_id": "req-2"})));
+        assert!(should_dismiss_confirm("req-1", "thinking", &json!({})));
+        assert!(should_dismiss_confirm("req-1", "tool_request", &json!({})));
+        assert!(should_dismiss_confirm("req-1", "final", &json!({})));
+    }
+
+    #[test]
+    fn test_idle_poll_delay_adaptive_and_backoff() {
+        assert_eq!(idle_poll_delay_ms(0, 0), IDLE_POLL_ACTIVE_MS);
+        assert_eq!(idle_poll_delay_ms(IDLE_POLL_QUIET_AFTER_S - 1, 0), IDLE_POLL_ACTIVE_MS);
+        assert_eq!(idle_poll_delay_ms(IDLE_POLL_QUIET_AFTER_S, 0), IDLE_POLL_QUIET_MS);
+        assert_eq!(idle_poll_delay_ms(0, 1), IDLE_POLL_ACTIVE_MS);
+        assert_eq!(idle_poll_delay_ms(0, 2), IDLE_POLL_ACTIVE_MS * 2);
+        assert_eq!(idle_poll_delay_ms(0, 10), IDLE_POLL_ERROR_MAX_MS);
+    }
+
+    #[test]
+    fn test_plan_safe_tools() {
+        assert!(is_plan_safe_tool("read_file"));
+        assert!(is_plan_safe_tool("grep_code"));
+        assert!(!is_plan_safe_tool("bash"));
+        assert!(!is_plan_safe_tool("edit_file"));
+    }
+
+    #[test]
+    fn test_simple_glob_match() {
+        assert!(simple_glob_match("*.rs", "main.rs"));
+        assert!(simple_glob_match("src/*.tsx", "src/App.tsx"));
+        assert!(!simple_glob_match("*.ts", "main.rs"));
+    }
+
+    #[test]
+    fn test_cap_result_payload_truncates_oversized_content() {
+        let huge = "x".repeat(RESULT_MAX_BYTES + 50_000);
+        let capped = cap_result_payload("req-1", json!({ "ok": true, "content": huge }));
+        assert!(capped.to_string().len() <= RESULT_MAX_BYTES + 512);
+        let content = capped["result"]["content"].as_str().unwrap_or("");
+        assert!(content.contains("truncated by Webbee Desktop"));
+    }
+
+    #[test]
+    fn test_agent_local_tools_are_closed_coding_set_without_orchestra_mutations() {
+        // Security invariant (team-work-spec-v2 §12.13.1):
+        // Check the ENTIRE closed catalog of local tools executable by the embedded
+        // agent rather than guessing a list of forbidden names. Any newly added tool
+        // fails this exact allowlist check until explicitly reviewed.
+        let expected_local_tools = [
+            "read_file",
+            "list_dir",
+            "glob",
+            "grep_code",
+            "grep",
+            "write_file",
+            "append_file",
+            "edit_file",
+            "multi_edit",
+            "bash",
+            "repo_profile",
+            "orient",
+        ];
+        assert_eq!(SUPPORTED_LOCAL_TOOLS, expected_local_tools.as_slice());
+
+        // Every declared tool name must resolve through the single dispatch enum.
+        for &name in SUPPORTED_LOCAL_TOOLS {
+            assert!(
+                LocalAgentTool::from_name(name).is_some(),
+                "SUPPORTED_LOCAL_TOOLS entry '{}' is missing from LocalAgentTool::from_name",
+                name
+            );
+        }
+
+        // Every PLAN_SAFE_TOOLS entry must stay within the closed read-only coding set.
+        let expected_plan_safe = [
+            "read_file",
+            "list_dir",
+            "glob",
+            "grep_code",
+            "grep",
+            "repo_profile",
+            "orient",
+            "search_code",
+            "outline",
+            "read_symbol",
+            "checkpoint_diff",
+        ];
+        assert_eq!(PLAN_SAFE_TOOLS, expected_plan_safe.as_slice());
+
+        // Unknown tools are rejected at the single LocalAgentTool::from_name gate.
+        let unknown = execute_local_tool(".", "anything_not_in_closed_catalog", &json!({}));
+        assert_eq!(unknown.get("ok").and_then(|v| v.as_bool()), Some(false));
+        assert!(
+            unknown
+                .get("content")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .contains("unsupported local tool")
+        );
+    }
+}

@@ -1,0 +1,130 @@
+import type { AgentMode, ModelTier } from '../../types';
+
+export type CodeSlashCommand =
+  | { type: 'help' }
+  | { type: 'clear' }
+  | { type: 'status' }
+  | { type: 'cost' }
+  | { type: 'new' }
+  | { type: 'terminal' }
+  | { type: 'diff' }
+  | { type: 'mode'; value?: AgentMode; invalid?: string }
+  | { type: 'model'; value?: ModelTier; invalid?: string }
+  | { type: 'facts'; value?: boolean; invalid?: string }
+  | { type: 'marathon'; value?: boolean; invalid?: string }
+  | { type: 'rename'; name: string }
+  | { type: 'unknown'; raw: string };
+
+export interface SlashCommandSuggestion {
+  cmd: string;
+  usage: string;
+  descEn: string;
+  descRu: string;
+}
+
+export const CODE_SLASH_SUGGESTIONS: SlashCommandSuggestion[] = [
+  { cmd: '/help', usage: '/help', descEn: 'Show terminal commands & shortcuts', descRu: 'Показать команды и горячие клавиши' },
+  { cmd: '/mode', usage: '/mode [default|plan|autopilot]', descEn: 'Switch or view consent mode', descRu: 'Переключить режим (default/plan/autopilot)' },
+  { cmd: '/model', usage: '/model [auto|webbeesmart|supersmart|ultrasmart]', descEn: 'Switch or view coding brain tier', descRu: 'Выбрать уровень модели (Auto/Smart/Super/Ultra)' },
+  { cmd: '/terminal', usage: '/terminal', descEn: 'Toggle embedded local PTY shell (⌘J)', descRu: 'Открыть/скрыть встроенный PTY-терминал (⌘J)' },
+  { cmd: '/diff', usage: '/diff', descEn: 'Inspect git status & uncommitted diff', descRu: 'Показать git status и текущий diff проекта' },
+  { cmd: '/status', usage: '/status', descEn: 'Show cwd, git branch, mode, RAM & tokens', descRu: 'Показать папку, ветку, режим, RAM и токены' },
+  { cmd: '/facts', usage: '/facts [on|off]', descEn: 'Toggle kernel facts line under answers', descRu: 'Вкл/выкл строку фактов ядра под ответами' },
+  { cmd: '/marathon', usage: '/marathon [on|off]', descEn: 'Toggle autonomous Marathon Mode', descRu: 'Вкл/выкл автономный Marathon Mode' },
+  { cmd: '/cost', usage: '/cost', descEn: 'Show tokens & credits used in this tab', descRu: 'Показать расход токенов и кредитов в сессии' },
+  { cmd: '/new', usage: '/new', descEn: 'Open a new local session tab (Ctrl+T)', descRu: 'Открыть новую вкладку сессии (Ctrl+T)' },
+  { cmd: '/rename', usage: '/rename <title>', descEn: 'Rename the active session tab', descRu: 'Переименовать текущую вкладку сессии' },
+  { cmd: '/clear', usage: '/clear', descEn: 'Clear current timeline and counters', descRu: 'Очистить историю и счётчики текущей вкладки' },
+];
+
+export function parseCodeSlashCommand(input: string): CodeSlashCommand | null {
+  const trimmed = input.trim();
+  if (!trimmed.startsWith('/')) return null;
+
+  const spaceIdx = trimmed.indexOf(' ');
+  const cmd = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
+  const arg = (spaceIdx === -1 ? '' : trimmed.slice(spaceIdx + 1)).trim();
+  const argLower = arg.toLowerCase();
+
+  switch (cmd) {
+    case '/help':
+      return { type: 'help' };
+    case '/clear':
+      return { type: 'clear' };
+    case '/status':
+      return { type: 'status' };
+    case '/cost':
+    case '/usage':
+      return { type: 'cost' };
+    case '/new':
+      return { type: 'new' };
+    case '/terminal':
+    case '/pty':
+    case '/shell':
+      return { type: 'terminal' };
+    case '/diff':
+    case '/git':
+      return { type: 'diff' };
+    case '/mode': {
+      if (!argLower) return { type: 'mode' };
+      if (argLower === 'default' || argLower === 'plan' || argLower === 'autopilot') {
+        return { type: 'mode', value: argLower };
+      }
+      return { type: 'mode', invalid: arg };
+    }
+    case '/model':
+    case '/tier': {
+      if (!argLower) return { type: 'model' };
+      if (argLower === 'auto' || argLower === 'default') return { type: 'model', value: '' };
+      if (argLower === 'smart' || argLower === 'webbeesmart') return { type: 'model', value: 'webbeesmart' };
+      if (argLower === 'super' || argLower === 'supersmart') return { type: 'model', value: 'supersmart' };
+      if (argLower === 'ultra' || argLower === 'ultrasmart') return { type: 'model', value: 'ultrasmart' };
+      return { type: 'model', invalid: arg };
+    }
+    case '/facts': {
+      if (!argLower) return { type: 'facts' };
+      if (argLower === 'on' || argLower === 'true' || argLower === '1') return { type: 'facts', value: true };
+      if (argLower === 'off' || argLower === 'false' || argLower === '0') return { type: 'facts', value: false };
+      return { type: 'facts', invalid: arg };
+    }
+    case '/marathon': {
+      if (!argLower) return { type: 'marathon' };
+      if (argLower === 'on' || argLower === 'true' || argLower === '1') return { type: 'marathon', value: true };
+      if (argLower === 'off' || argLower === 'false' || argLower === '0') return { type: 'marathon', value: false };
+      return { type: 'marathon', invalid: arg };
+    }
+    case '/rename':
+      return { type: 'rename', name: arg };
+    default:
+      return { type: 'unknown', raw: cmd };
+  }
+}
+
+export function filterSlashSuggestions(input: string): SlashCommandSuggestion[] {
+  const trimmed = input.trim();
+  if (!trimmed.startsWith('/') || trimmed.includes(' ')) return [];
+  const lower = trimmed.toLowerCase();
+  return CODE_SLASH_SUGGESTIONS.filter((s) => s.cmd.startsWith(lower));
+}
+
+export function formatCodeHelpMarkdown(isRu: boolean): string {
+  const header = isRu ? '**Команды терминала Webbee Code:**' : '**Webbee Code Terminal Commands:**';
+  const lines = CODE_SLASH_SUGGESTIONS.map(
+    (item) => `- \`${item.usage}\` — ${isRu ? item.descRu : item.descEn}`
+  );
+  const keysHeader = isRu ? '\n**Горячие клавиши:**' : '\n**Keyboard Shortcuts:**';
+  const keys = isRu
+    ? [
+        '- `Shift+Tab` — переключить режим (`Default / Plan / Autopilot`)',
+        '- `Ctrl+B` — переключить уровень модели',
+        '- `Ctrl+T` — новая вкладка сессии',
+        '- `⌘J / Ctrl+J` — открыть или скрыть встроенный PTY-терминал',
+      ]
+    : [
+        '- `Shift+Tab` — cycle consent mode (`Default / Plan / Autopilot`)',
+        '- `Ctrl+B` — cycle model tier',
+        '- `Ctrl+T` — open a new session tab',
+        '- `⌘J / Ctrl+J` — toggle embedded local PTY terminal',
+      ];
+  return [header, ...lines, keysHeader, ...keys].join('\n');
+}

@@ -1,0 +1,410 @@
+import React from 'react';
+import {
+  Bot,
+  Clock,
+  CreditCard,
+  MessageSquare,
+  Settings,
+  ShoppingBag,
+  X,
+} from 'lucide-react';
+import {
+  hasComponent,
+  registerAllComponents,
+  registerComponent,
+  type UIComponent,
+} from '@imperal/ui-kit';
+import { ConversationsView } from '../features/conversations/ConversationsView';
+import { AgentsRoomView } from '../features/agents/AgentsRoomView';
+import { AppsView } from '../features/apps/AppsView';
+import { ExtAppView } from '../features/apps/ExtAppView';
+import { AutomationsView } from '../features/automations/AutomationsView';
+import { SettingsTab } from '../features/settings/SettingsTab';
+import { VerificationCenterView } from '../features/verification/VerificationCenterView';
+import { api } from '../lib/api';
+import { openExternalUrl } from '../lib/bridge';
+import { useI18n } from '../lib/ui-helpers';
+import type { NavSection } from '../types';
+import { ImperalLogo } from './BrandIcons';
+import { DesktopHeaderBar } from './DesktopHeaderBar';
+import { DESKTOP_NAV_ITEMS, useDesktopShell } from './DesktopShellContext';
+import { RailTooltip } from './RailTooltip';
+import { SectionHintBar } from './SectionHintBar';
+import { StartLauncher } from './StartLauncher';
+
+const NAV_ICON: Partial<Record<NavSection, React.ReactNode>> = {
+  conversation: <MessageSquare className="h-4 w-4 shrink-0" />,
+  agents: <Bot className="h-4 w-4 shrink-0" />,
+  apps: <ShoppingBag className="h-4 w-4 shrink-0" />,
+  automations: <Clock className="h-4 w-4 shrink-0" />,
+  billing: <CreditCard className="h-4 w-4 shrink-0" />,
+  settings: <Settings className="h-4 w-4 shrink-0" />,
+};
+
+export const DesktopHeaderSlot: UIComponent = () => {
+  return <DesktopHeaderBar />;
+};
+
+export const DesktopNavRailSlot: UIComponent = () => {
+  const { t, locale } = useI18n();
+  const isRu = locale === 'ru';
+  const {
+    activeNav,
+    setActiveNav,
+    settings,
+    startLauncherOpen,
+    toggleStartLauncher,
+  } = useDesktopShell();
+  const enabledModules = settings.enabled_modules;
+
+  const isItemEnabled = (item: (typeof DESKTOP_NAV_ITEMS)[number]) =>
+    !item.moduleKey || item.moduleKey === 'conversations' || enabledModules?.[item.moduleKey] !== false;
+
+  const spaceItems = DESKTOP_NAV_ITEMS.filter((i) => i.group === 'space' && isItemEnabled(i));
+  // Settings are accessible from the top App Menu and Account Tray — keep the left rail clean.
+  const ecosystemItems = DESKTOP_NAV_ITEMS.filter(
+    (i) => i.group === 'ecosystem' && i.id !== 'settings' && isItemEnabled(i)
+  );
+
+  const getTooltipDesc = (id: NavSection): string | undefined => {
+    switch (id) {
+      case 'conversation':
+        return isRu
+          ? 'Чаты, каналы, папки и локальные сессии Webbee Code'
+          : 'Chats, channels, folders & local Webbee Code sessions';
+      case 'agents':
+        return isRu ? 'Живой флот агентов и доски' : 'Live agent fleet & boards';
+      case 'apps':
+        return isRu ? 'Установленные расширения и Маркетплейс' : 'Installed apps & Marketplace';
+      case 'automations':
+        return isRu ? 'Фоновые сценарии и триггеры' : 'Background workflows & triggers';
+      case 'settings':
+        return isRu ? 'Аккаунт, BYOLLM, устройства и тема' : 'Account, BYOLLM, devices & theme';
+      default:
+        return undefined;
+    }
+  };
+
+  const renderNavBtn = (item: (typeof DESKTOP_NAV_ITEMS)[number]) => {
+    const active = activeNav === item.id;
+    const label = t(item.labelKey);
+    return (
+      <RailTooltip
+        key={item.id}
+        label={label}
+        shortcut={item.shortcut}
+        description={getTooltipDesc(item.id)}
+        side="right"
+      >
+        <button
+          type="button"
+          onClick={() => setActiveNav(item.id)}
+          aria-label={label}
+          aria-current={active ? 'page' : undefined}
+          data-testid={`rail-nav-${item.id}`}
+          className={`flex items-center h-10 w-10 justify-center mx-auto rounded-xl text-xs transition-colors ${
+            active
+              ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold border border-[var(--imp-color-primary)]/35 shadow-xs'
+              : 'text-muted hover:text-body hover:bg-card/80 border border-transparent'
+          }`}
+        >
+          <span className={active ? 'text-primary' : 'text-muted'}>{NAV_ICON[item.id]}</span>
+        </button>
+      </RailTooltip>
+    );
+  };
+
+  return (
+    <nav
+      aria-label={t('nav.section_space')}
+      data-compact-sidebar="true"
+      className="flex flex-col justify-between items-center h-full min-h-0 w-full gap-2 py-0.5"
+    >
+      <div className="flex flex-col items-center gap-2 w-full">
+        <div className="flex flex-col items-center gap-1.5 w-full">
+          {spaceItems.map(renderNavBtn)}
+        </div>
+
+        <div className="w-7 border-t border-hair my-0.5" />
+
+        <div className="flex flex-col items-center gap-1.5 w-full">
+          {ecosystemItems.map(renderNavBtn)}
+        </div>
+      </div>
+
+      <div className="flex flex-col items-center gap-2 pt-2 border-t border-hair w-full">
+        {/* Bottom-left START button (matches Imperal Panel with official Imperal logo; opens launcher on click or ⌘K / Ctrl+K) */}
+        <RailTooltip
+          label="Start"
+          shortcut="⌘K"
+          description={
+            isRu
+              ? 'Установленные приложения и Маркетплейс'
+              : 'Installed apps & Marketplace launcher'
+          }
+          side="right"
+        >
+          <button
+            type="button"
+            data-testid="sidebar-start-btn"
+            onClick={() => toggleStartLauncher?.()}
+            aria-expanded={Boolean(startLauncherOpen)}
+            aria-label={isRu ? 'Start — Приложения и Маркетплейс' : 'Start — Apps & Marketplace'}
+            className={`h-10 w-10 rounded-xl inline-flex items-center justify-center transition-all border ${
+              startLauncherOpen
+                ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] border-[var(--imp-color-primary)] shadow-md'
+                : 'bg-[var(--imp-color-primary)]/12 text-primary border-[var(--imp-color-primary)]/30 hover:bg-[var(--imp-color-primary)]/20 hover:border-[var(--imp-color-primary)]/60'
+            }`}
+          >
+            <ImperalLogo className="h-5 w-5 shrink-0" title="Imperal" />
+          </button>
+        </RailTooltip>
+      </div>
+    </nav>
+  );
+};
+
+export const DesktopMainSurfaceSlot: UIComponent = () => {
+  const { t } = useI18n();
+  const {
+    user,
+    settings,
+    resolvedTheme,
+    activeNav,
+    setActiveNav,
+    activeExtAppId,
+    openExtApp,
+    openWizard,
+    settingsSection,
+    hintVisible,
+    onDismissHint,
+    mobileNavOpen,
+    setMobileNavOpen,
+    setActiveProject,
+    activeProject,
+    setAgentStatus,
+    newChatSignal,
+    onSaveSettings,
+    onPatchSettings,
+    onResetSettings,
+    onLogout,
+    onOpenCloudPanel,
+    byollm,
+    setByollm,
+    mcpServers,
+    setMcpServers,
+    apps,
+    setApps,
+    setActiveSessionId,
+    orchestraFooter,
+  } = useDesktopShell();
+
+  const enabledModules = settings.enabled_modules;
+  const visibleNavItems = DESKTOP_NAV_ITEMS.filter(
+    (item) => !item.moduleKey || item.moduleKey === 'conversations' || enabledModules?.[item.moduleKey] !== false
+  );
+
+  return (
+    <div className="relative h-full w-full min-h-0 flex flex-col overflow-hidden bg-app">
+      {mobileNavOpen && (
+        <div className="md:hidden fixed inset-0 z-40 flex">
+          <div className="w-64 bg-panel border-r border-hair p-3 flex flex-col justify-between shadow-2xl">
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between pb-2 mb-2 border-b border-hair">
+                <span className="text-xs font-bold text-body">{t('app.name')}</span>
+                <button
+                  type="button"
+                  onClick={() => setMobileNavOpen(false)}
+                  className="p-1.5 rounded-lg text-muted hover:text-body"
+                  aria-label="Close"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              {visibleNavItems.map((item) => {
+                const active = activeNav === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveNav(item.id);
+                      setMobileNavOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs ${
+                      active
+                        ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold border border-[var(--imp-color-primary)]/30'
+                        : 'text-muted hover:text-body'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <span className={active ? 'text-primary' : 'text-muted'}>
+                        {NAV_ICON[item.id]}
+                      </span>
+                      <span>{t(item.labelKey)}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {orchestraFooter && (
+              <div className="pt-2 mt-2 border-t border-hair">{orchestraFooter}</div>
+            )}
+          </div>
+          <div
+            className="flex-1 bg-app/75 backdrop-blur-xs"
+            onClick={() => setMobileNavOpen(false)}
+            aria-hidden="true"
+          />
+        </div>
+      )}
+
+      <SectionHintBar
+        nav={activeNav}
+        visible={Boolean(hintVisible)}
+        onDismiss={() => onDismissHint?.()}
+      />
+
+      <div className="flex-1 min-h-0 w-full overflow-hidden">
+        {activeNav === 'conversation' && (
+          <ConversationsView
+            userBalance={user.balance_tokens ?? user.balance}
+            settings={settings}
+            resolvedTheme={resolvedTheme}
+            activeProject={activeProject}
+            onSelectProject={setActiveProject}
+            onUpdateSettings={onPatchSettings}
+            onStatusChange={setAgentStatus}
+            onActiveSessionChange={setActiveSessionId}
+            onNavigate={setActiveNav}
+            newChatSignal={newChatSignal}
+            enableLocalCoding={true}
+          />
+        )}
+
+        {activeNav === 'agents' && enabledModules?.agents !== false && <AgentsRoomView />}
+
+        {activeNav === 'verify' && (
+          <div className="h-full w-full overflow-y-auto p-4 sm:p-6">
+            <VerificationCenterView
+              token={api.getToken()}
+              gatewayUrl={settings.gateway_url}
+              panelUrl={settings.panel_url}
+              language={settings.language}
+              onOpenExternalUrl={(url) => {
+                void openExternalUrl(url);
+              }}
+            />
+          </div>
+        )}
+
+        {activeNav === 'apps' && enabledModules?.apps !== false && (
+          <AppsView
+            apps={apps}
+            setApps={setApps}
+            mcpServers={mcpServers}
+            setMcpServers={setMcpServers}
+            userId={user.user_id || user.imperal_id}
+            onOpenApp={openExtApp}
+            onOpenCloudPanel={onOpenCloudPanel}
+          />
+        )}
+
+        {(activeNav === 'ext_app' || activeNav === 'billing') && (activeExtAppId || activeNav === 'billing') && (
+          <ExtAppView
+            appId={activeExtAppId || 'billing'}
+            apps={apps}
+            userId={user.user_id || user.imperal_id}
+            onBack={() => setActiveNav(enabledModules?.apps !== false ? 'apps' : 'conversation')}
+            onSelectApp={(nextId) => openExtApp?.(nextId)}
+            onOpenCloudPanel={onOpenCloudPanel}
+          />
+        )}
+
+        {activeNav === 'automations' && enabledModules?.automations !== false && (
+          <AutomationsView onOpenConversation={() => setActiveNav('conversation')} />
+        )}
+
+        {activeNav === 'settings' && (
+          <SettingsTab
+            user={user}
+            settings={settings}
+            resolvedTheme={resolvedTheme}
+            byollm={byollm}
+            setByollm={setByollm}
+            initialSection={settingsSection}
+            onSaveSettings={onSaveSettings}
+            onResetSettings={onResetSettings}
+            onLogout={onLogout}
+            onOpenCloudPanel={onOpenCloudPanel}
+            onOpenWizard={openWizard}
+          />
+        )}
+      </div>
+      <StartLauncher />
+    </div>
+  );
+};
+
+export const DesktopRightDockSlot: UIComponent = () => {
+  const { t } = useI18n();
+  const { activeNav, activeProject, agentStatus, user, byollm, setActiveNav } = useDesktopShell();
+
+  return (
+    <div className="flex flex-col gap-3 text-xs">
+      <div className="rounded-xl border border-hair bg-app p-3 flex flex-col gap-1.5">
+        <div className="text-[11px] font-semibold text-body">{t(`nav.${activeNav}`)}</div>
+        <div className="text-[11px] text-muted">
+          {agentStatus.waiting
+            ? t('app.status_waiting')
+            : agentStatus.running
+              ? t('app.status_working')
+              : t('app.status_ready')}
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-hair bg-app p-3 flex flex-col gap-1.5">
+        <div className="text-[11px] font-semibold text-body">{t('chat.context_folder')}</div>
+        <div className="text-[11px] text-muted truncate">
+          {activeProject ? activeProject.path : t('chat.no_folder')}
+        </div>
+        <button
+          type="button"
+          onClick={() => setActiveNav('conversation')}
+          className="mt-1 text-left text-[11px] text-primary hover:underline"
+        >
+          {t('nav.conversation')} →
+        </button>
+      </div>
+
+      <div className="rounded-xl border border-hair bg-app p-3 flex flex-col gap-1">
+        <div className="text-[11px] font-semibold text-body">AI / BYOLLM</div>
+        <div className="text-[11px] text-muted font-mono truncate">
+          {byollm.provider} {byollm.model ? `· ${byollm.model}` : ''}
+        </div>
+        <div className="text-[10px] text-subtle truncate">{user.email}</div>
+      </div>
+    </div>
+  );
+};
+
+let desktopSlotsRegistered = false;
+
+export function registerDesktopShellComponents(): void {
+  if (desktopSlotsRegistered) return;
+  registerAllComponents();
+
+  const entries: Array<[string, UIComponent]> = [
+    ['desktop.header_bar', DesktopHeaderSlot],
+    ['desktop.nav_rail', DesktopNavRailSlot],
+    ['desktop.main_surface', DesktopMainSurfaceSlot],
+    ['desktop.right_dock', DesktopRightDockSlot],
+  ];
+
+  for (const [name, component] of entries) {
+    if (!hasComponent(name)) {
+      registerComponent(name, component);
+    }
+  }
+  desktopSlotsRegistered = true;
+}

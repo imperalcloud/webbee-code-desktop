@@ -1,0 +1,222 @@
+import type {
+  AgentMode,
+  AgentTimelineItem,
+  DesktopSettings,
+  LiveTodoItem,
+  ModelTier,
+  PendingConfirm,
+  WorkspaceProject,
+} from '../../types';
+
+export const AGENT_SESSIONS_STORAGE_KEY = 'webbee_desktop_agent_sessions_v1';
+const MAX_PERSISTED_SESSIONS = 24;
+const MAX_PERSISTED_TIMELINE_ITEMS = 200;
+
+export interface PersistedAgentSession {
+  id: string;
+  /** Stable slot identifier sent to /v1/agent/sessions so parallel sessions stay isolated even in the same folder. */
+  slotId: string;
+  title: string;
+  kind: 'local' | 'remote';
+  remoteSessionId?: string;
+  repoKey?: string;
+  /** Bound local project folder where this session runs exclusively. */
+  project: WorkspaceProject | null;
+  mode: AgentMode;
+  modelTier: ModelTier;
+  marathon: boolean;
+  timeline: AgentTimelineItem[];
+  todos: LiveTodoItem[];
+  usage: { tokens: number; credits: number };
+  /** Last active gateway session/run id for stream routing and session continuity. */
+  activeRunId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface QueuedMessageItem {
+  id: string;
+  text: string;
+  createdAt: number;
+}
+
+export interface AgentSessionRuntimeState extends PersistedAgentSession {
+  running: boolean;
+  pendingConfirm: PendingConfirm | null;
+  /** Current turn's proof mode as set by the Guide (strict notice emitted once per turn). */
+  proofMode?: string;
+  /** Follow-up messages queued by the user while the agent is busy; auto-dispatched FIFO on turn end. */
+  queuedMessages: QueuedMessageItem[];
+}
+
+function normalizeAgentSlotId(raw?: string | null): string {
+  const cleaned = (raw || '')
+    .toLowerCase()
+    .replace(/^desk[-_]?/, '')
+    .replace(/[^0-9a-z]/g, '')
+    .slice(0, 8);
+  if (cleaned.length >= 4) return cleaned;
+  const rand = Math.random().toString(36).slice(2, 8).replace(/[^0-9a-z]/g, '');
+  return (rand || 'a1b2c3').padEnd(6, '0').slice(0, 6);
+}
+
+export function createLocalAgentSession(
+  index: number,
+  settings?: Partial<DesktopSettings> | null,
+  project: WorkspaceProject | null = null,
+  customTitle?: string
+): AgentSessionRuntimeState {
+  const rand = Math.random().toString(36).slice(2, 8).replace(/[^0-9a-z]/g, '');
+  const nowIso = new Date().toISOString();
+  const id = `agent_${Date.now()}_${rand}`;
+  const slotId = normalizeAgentSlotId(rand);
+  return {
+    id,
+    slotId,
+    title: customTitle?.trim() || (project ? project.name : `Agent #${index}`),
+    kind: 'local',
+    project,
+    mode: settings?.default_agent_mode || 'default',
+    modelTier: settings?.default_model_tier || '',
+    marathon: settings?.marathon_mode ?? true,
+    timeline: [],
+    todos: [],
+    usage: { tokens: 0, credits: 0 },
+    activeRunId: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    running: false,
+    pendingConfirm: null,
+    proofMode: '',
+    queuedMessages: [],
+  };
+}
+
+export function createRemoteAgentSession(
+  remote: { id: string; title?: string; repo_key?: string; slot_id?: string },
+  settings?: Partial<DesktopSettings> | null,
+  project: WorkspaceProject | null = null,
+  attachedNote?: string
+): AgentSessionRuntimeState {
+  const nowIso = new Date().toISOString();
+  return {
+    id: `remote_${remote.id}`,
+    slotId: normalizeAgentSlotId(remote.slot_id || remote.id.slice(-6)),
+    title: remote.title || remote.repo_key || remote.id,
+    kind: 'remote',
+    remoteSessionId: remote.id,
+    repoKey: remote.repo_key,
+    project,
+    mode: settings?.default_agent_mode || 'default',
+    modelTier: settings?.default_model_tier || '',
+    marathon: settings?.marathon_mode ?? true,
+    timeline: attachedNote
+      ? [
+          {
+            id: `note_${Date.now()}`,
+            kind: 'note',
+            text: attachedNote,
+            timestamp: Date.now(),
+          },
+        ]
+      : [],
+    todos: [],
+    usage: { tokens: 0, credits: 0 },
+    activeRunId: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    running: false,
+    pendingConfirm: null,
+    proofMode: '',
+    queuedMessages: [],
+  };
+}
+
+function sanitizeTimeline(items: unknown): AgentTimelineItem[] {
+  if (!Array.isArray(items)) return [];
+  return items
+    .filter((item): item is AgentTimelineItem => Boolean(item && typeof item === 'object' && 'id' in item && 'kind' in item))
+    .slice(-MAX_PERSISTED_TIMELINE_ITEMS)
+    .map((item) => ({
+      ...item,
+      streaming: false,
+    }));
+}
+
+export function loadPersistedAgentSessions(): AgentSessionRuntimeState[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(AGENT_SESSIONS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((s): s is PersistedAgentSession => Boolean(s && typeof s === 'object' && typeof s.id === 'string'))
+      .slice(0, MAX_PERSISTED_SESSIONS)
+      .map((s) => ({
+        id: s.id,
+        slotId: normalizeAgentSlotId(typeof s.slotId === 'string' && s.slotId.trim() ? s.slotId : s.id.slice(-6)),
+        title: typeof s.title === 'string' && s.title.trim() ? s.title : 'Agent Session',
+        kind: s.kind === 'remote' ? 'remote' : 'local',
+        remoteSessionId: typeof s.remoteSessionId === 'string' ? s.remoteSessionId : undefined,
+        repoKey: typeof s.repoKey === 'string' ? s.repoKey : undefined,
+        project:
+          s.project && typeof s.project === 'object' && typeof s.project.path === 'string'
+            ? s.project
+            : null,
+        mode: s.mode === 'plan' || s.mode === 'autopilot' ? s.mode : 'default',
+        modelTier:
+          s.modelTier === 'webbeesmart' || s.modelTier === 'supersmart' || s.modelTier === 'ultrasmart'
+            ? s.modelTier
+            : '',
+        marathon: typeof s.marathon === 'boolean' ? s.marathon : true,
+        timeline: sanitizeTimeline(s.timeline),
+        todos: Array.isArray(s.todos) ? s.todos : [],
+        usage:
+          s.usage && typeof s.usage === 'object'
+            ? {
+                tokens: Number(s.usage.tokens) || 0,
+                credits: Number(s.usage.credits) || 0,
+              }
+            : { tokens: 0, credits: 0 },
+        activeRunId: typeof s.activeRunId === 'string' && s.activeRunId.trim() ? s.activeRunId : null,
+        createdAt: typeof s.createdAt === 'string' ? s.createdAt : new Date().toISOString(),
+        updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : new Date().toISOString(),
+        running: false,
+        pendingConfirm: null,
+        proofMode: '',
+        queuedMessages: [],
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function savePersistedAgentSessions(sessions: AgentSessionRuntimeState[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const payload: PersistedAgentSession[] = sessions
+      .slice(0, MAX_PERSISTED_SESSIONS)
+      .map((s) => ({
+        id: s.id,
+        slotId: s.slotId,
+        title: s.title,
+        kind: s.kind,
+        remoteSessionId: s.remoteSessionId,
+        repoKey: s.repoKey,
+        project: s.project,
+        mode: s.mode,
+        modelTier: s.modelTier,
+        marathon: s.marathon,
+        timeline: sanitizeTimeline(s.timeline),
+        todos: s.todos,
+        usage: s.usage,
+        activeRunId: s.activeRunId,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+      }));
+    window.localStorage.setItem(AGENT_SESSIONS_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore quota / storage errors
+  }
+}

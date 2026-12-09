@@ -1,0 +1,233 @@
+// Webbee — Tauri v2 Unified Core Library (Desktop + iOS + Android)
+
+pub mod auth;
+pub mod chat_files;
+pub mod http_proxy;
+pub mod keychain;
+pub mod mobile_bridge;
+pub mod rooms;
+pub mod settings_store;
+
+#[cfg(desktop)]
+pub mod agent;
+#[cfg(desktop)]
+pub mod byollm;
+#[cfg(desktop)]
+pub mod desktop;
+#[cfg(desktop)]
+pub mod macos_window;
+#[cfg(desktop)]
+pub mod mcp;
+#[cfg(desktop)]
+pub mod pty;
+#[cfg(desktop)]
+pub mod tray;
+#[cfg(desktop)]
+pub mod updater;
+#[cfg(desktop)]
+pub mod workspace;
+
+#[tauri::command]
+fn greet(name: &str) -> String {
+    format!("Hello, {}! Welcome to Webbee 🐝", name)
+}
+
+#[cfg(desktop)]
+pub fn run() {
+    desktop::apply_linux_runtime_optimizations();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_shell::init())
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            http_proxy::gateway_http_request,
+            mobile_bridge::open_external_url,
+            mobile_bridge::update_live_activity,
+            mobile_bridge::end_live_activity,
+            desktop::get_desktop_info,
+            desktop::get_system_resources,
+            desktop::open_desktop_tools,
+            desktop::toggle_desktop_tools,
+            desktop::focus_panel_window,
+            desktop::reload_panel,
+            desktop::open_offline_fallback,
+            desktop::open_cloud_panel,
+            macos_window::get_macos_window_chrome,
+            auth::check_auth_status,
+            keychain::get_credentials,
+            keychain::save_credentials,
+            keychain::clear_credentials,
+            keychain::refresh_stored_credentials,
+            byollm::get_byollm_config,
+            byollm::save_byollm_config,
+            byollm::test_local_llm_proxy,
+            byollm::detect_local_llm_servers,
+            byollm::start_openrouter_oauth_loopback,
+            byollm::wait_openrouter_oauth_loopback,
+            byollm::cancel_openrouter_oauth_loopback,
+            tray::tray_refresh_byollm,
+            updater::get_update_status,
+            updater::check_for_updates_now,
+            updater::restart_to_update,
+            mcp::get_mcp_servers,
+            mcp::save_mcp_servers,
+            mcp::test_mcp_server,
+            pty::pty_spawn,
+            pty::pty_write,
+            pty::pty_resize,
+            pty::pty_kill,
+            settings_store::get_desktop_settings,
+            settings_store::save_desktop_settings,
+            settings_store::reset_desktop_settings,
+            workspace::workspace_list_projects,
+            workspace::workspace_open_project,
+            workspace::workspace_remove_project,
+            workspace::workspace_pick_folder,
+            workspace::fs_list_dir,
+            workspace::fs_read_file,
+            workspace::fs_write_file,
+            workspace::fs_search,
+            workspace::git_status,
+            workspace::git_diff,
+            workspace::git_log,
+            rooms::list_rooms_and_conversations,
+            rooms::get_conversation_messages,
+            rooms::create_conversation,
+            rooms::chat_send_message,
+            rooms::chat_upload_file,
+            chat_files::chat_upload_local_file,
+            rooms::chat_poll_turn_live,
+            rooms::chat_stop_turn,
+            rooms::chat_get_messages,
+            rooms::chat_start_turn_stream,
+            rooms::chat_stop_turn_stream,
+            rooms::activate_conversation,
+            rooms::rename_conversation,
+            rooms::delete_conversation,
+            rooms::get_cloud_user_settings,
+            rooms::update_cloud_user_settings,
+            rooms::get_agents_room,
+            rooms::get_agents_boards,
+            rooms::save_agents_boards,
+            rooms::voice_list_voices,
+            rooms::voice_get_reply_pref,
+            rooms::voice_set_reply_pref,
+            rooms::voice_transcribe_audio,
+            rooms::voice_speak,
+            rooms::telegram_connector_status,
+            rooms::telegram_connector_link,
+            rooms::telegram_connector_unlink,
+            rooms::list_automations,
+            rooms::pause_automation,
+            rooms::resume_automation,
+            rooms::delete_automation,
+            rooms::list_installed_extensions,
+            rooms::toggle_extension_enabled,
+            rooms::list_marketplace_apps,
+            rooms::install_marketplace_app,
+            rooms::uninstall_marketplace_app,
+            rooms::call_extension_action,
+            rooms::get_orchestra_rooms,
+            rooms::get_orchestra_session_rooms,
+            rooms::act_orchestra_room,
+            agent::start_agent_turn,
+            agent::attach_agent_session,
+            agent::start_idle_poller,
+            agent::stop_idle_poller,
+            agent::respond_agent_confirm,
+            agent::stop_agent_turn,
+            agent::set_agent_mode,
+            agent::set_agent_tier,
+        ])
+        .setup(|app| {
+            desktop::create_main_panel_window(app)?;
+            if let Err(err) = tray::setup_tray(app) {
+                eprintln!("[tray] setup failed (non-fatal): {}", err);
+            }
+            updater::start_mandatory_background_updater(app.handle().clone());
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running webbee-code-desktop");
+}
+
+#[cfg(mobile)]
+#[tauri::mobile_entry_point]
+pub fn run() {
+    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            http_proxy::gateway_http_request,
+            mobile_bridge::open_external_url,
+            mobile_bridge::get_desktop_info,
+            mobile_bridge::open_cloud_panel,
+            mobile_bridge::update_live_activity,
+            mobile_bridge::end_live_activity,
+            auth::check_auth_status,
+            keychain::get_credentials,
+            keychain::save_credentials,
+            keychain::clear_credentials,
+            keychain::refresh_stored_credentials,
+            settings_store::get_desktop_settings,
+            settings_store::save_desktop_settings,
+            settings_store::reset_desktop_settings,
+            rooms::list_rooms_and_conversations,
+            rooms::get_conversation_messages,
+            rooms::create_conversation,
+            rooms::chat_send_message,
+            rooms::chat_upload_file,
+            chat_files::chat_upload_local_file,
+            rooms::chat_poll_turn_live,
+            rooms::chat_stop_turn,
+            rooms::chat_get_messages,
+            rooms::chat_start_turn_stream,
+            rooms::chat_stop_turn_stream,
+            rooms::activate_conversation,
+            rooms::rename_conversation,
+            rooms::delete_conversation,
+            rooms::get_cloud_user_settings,
+            rooms::update_cloud_user_settings,
+            rooms::get_agents_room,
+            rooms::get_agents_boards,
+            rooms::save_agents_boards,
+            rooms::voice_list_voices,
+            rooms::voice_get_reply_pref,
+            rooms::voice_set_reply_pref,
+            rooms::voice_transcribe_audio,
+            rooms::voice_speak,
+            rooms::telegram_connector_status,
+            rooms::telegram_connector_link,
+            rooms::telegram_connector_unlink,
+            rooms::list_automations,
+            rooms::pause_automation,
+            rooms::resume_automation,
+            rooms::delete_automation,
+            rooms::list_installed_extensions,
+            rooms::toggle_extension_enabled,
+            rooms::list_marketplace_apps,
+            rooms::install_marketplace_app,
+            rooms::uninstall_marketplace_app,
+            rooms::call_extension_action,
+            rooms::get_orchestra_rooms,
+            rooms::get_orchestra_session_rooms,
+            rooms::act_orchestra_room,
+        ])
+        .setup(|app| {
+            if let Ok(data_dir) = app.path().app_data_dir() {
+                let _ = std::fs::create_dir_all(&data_dir);
+                keychain::set_app_data_dir(data_dir.clone());
+                settings_store::set_app_data_dir(data_dir);
+            }
+            if app.get_webview_window("main").is_none() {
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .build()?;
+            }
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running webbee mobile");
+}

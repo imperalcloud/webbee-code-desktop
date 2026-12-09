@@ -1,0 +1,1135 @@
+// Webbee Desktop — Native System Tray (Tauri v2)
+// Provides one-click BYOLLM status, master toggle, fallback policy toggle,
+// quick jump to BYOLLM settings / Desktop Tools, and live sync with WebView UI.
+
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
+use tauri::{
+    menu::{CheckMenuItem, Menu, MenuBuilder, MenuItem, PredefinedMenuItem, SubmenuBuilder},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    App, AppHandle, Emitter, Manager,
+};
+
+pub const TRAY_ID: &str = "webbee-main-tray";
+const DEFAULT_GATEWAY_URL: &str = "https://auth.imperal.io";
+
+const MENU_STATUS: &str = "tray-byollm-status";
+const MENU_MODEL: &str = "tray-byollm-model";
+const MENU_PROVIDERS_INFO: &str = "tray-byollm-providers-info";
+const MENU_TOGGLE_BYOLLM: &str = "tray-byollm-toggle";
+const MENU_TOGGLE_FALLBACK: &str = "tray-byollm-fallback";
+const MENU_TOGGLE_CHECKER: &str = "tray-byollm-checker-mode";
+const MENU_TEST_ACTIVE: &str = "tray-byollm-test";
+const MENU_SLOT_MAIN: &str = "tray-byollm-slot-main";
+const MENU_SLOT_FAST: &str = "tray-byollm-slot-fast";
+const MENU_SLOT_REASONING: &str = "tray-byollm-slot-reasoning";
+const MENU_SLOT_CHECKER: &str = "tray-byollm-slot-checker";
+const MENU_EFFORT_PREFIX: &str = "tray-byollm-effort:";
+const MENU_OPEN_BYOLLM: &str = "tray-open-byollm";
+const MENU_OPEN_MAIN: &str = "tray-open-main";
+const MENU_OPEN_TOOLS: &str = "tray-open-tools";
+const MENU_REFRESH: &str = "tray-byollm-refresh";
+const MENU_QUIT: &str = "tray-quit";
+
+const VALID_EFFORTS: &[(&str, &str)] = &[
+    ("auto", "Auto (Recommended)"),
+    ("off", "Off (Fastest)"),
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High (Deepest)"),
+];
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TraySlotInfo {
+    pub provider: String,
+    pub model: String,
+    pub reasoning_effort: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TrayCheckerInfo {
+    pub mode: String,
+    pub provider: String,
+    pub model: String,
+    pub reasoning_effort: String,
+    pub verified_structured_output: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TrayByollmSnapshot {
+    pub signed_in: bool,
+    pub enabled: bool,
+    pub fallback_mode: String,
+    pub main_provider: String,
+    pub main_model: String,
+    pub main_slot: TraySlotInfo,
+    pub fast_slot: TraySlotInfo,
+    pub reasoning_slot: TraySlotInfo,
+    pub answer_checker: TrayCheckerInfo,
+    pub connected_providers: usize,
+    pub connected_provider_ids: Vec<String>,
+    pub offline: bool,
+    pub last_status: Option<String>,
+    pub last_error: Option<String>,
+}
+
+fn truncate_menu_text(s: &str, max_chars: usize) -> String {
+    let single_line: String = s
+        .chars()
+        .map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c })
+        .collect();
+    let trimmed = single_line.trim();
+    if trimmed.chars().count() <= max_chars {
+        trimmed.to_string()
+    } else {
+        let cut: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{}…", cut.trim_end())
+    }
+}
+
+fn is_main_provider_connected(snap: &TrayByollmSnapshot) -> bool {
+    if snap.main_provider.is_empty() {
+        return false;
+    }
+    snap.connected_provider_ids
+        .iter()
+        .any(|id| id == &snap.main_provider)
+}
+
+pub struct TrayState {
+    pub snapshot: Arc<Mutex<TrayByollmSnapshot>>,
+}
+
+impl Default for TrayState {
+    fn default() -> Self {
+        Self {
+            snapshot: Arc::new(Mutex::new(TrayByollmSnapshot {
+                fallback_mode: "platform".to_string(),
+                ..Default::default()
+            })),
+        }
+    }
+}
+
+fn provider_label(id: &str) -> &str {
+    match id {
+        "openrouter" => "OpenRouter",
+        "anthropic" => "Anthropic",
+        "openai" => "OpenAI",
+        "google" => "Google Gemini",
+        "groq" => "Groq",
+        "deepseek" => "DeepSeek",
+        "mistral" => "Mistral",
+        "xai" => "xAI",
+        "qwen" => "Qwen",
+        "kimi" => "Kimi",
+        "openai_compatible" => "Custom / Local",
+        "ollama" => "Ollama (Local)",
+        "lmstudio" => "LM Studio (Local)",
+        "" => "None",
+        other => other,
+    }
+}
+
+fn effort_short_label(effort: &str) -> &str {
+    match effort {
+        "off" => "off",
+        "low" => "low",
+        "medium" => "med",
+        "high" => "high",
+        _ => "auto",
+    }
+}
+
+fn parse_slot(models: Option<&serde_json::Map<String, serde_json::Value>>, key: &str) -> TraySlotInfo {
+    let slot = models.and_then(|m| m.get(key)).and_then(|v| v.as_object());
+    let provider = slot
+        .and_then(|s| s.get("provider"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let model = slot
+        .and_then(|s| s.get("model"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let reasoning_effort = slot
+        .and_then(|s| s.get("reasoning_effort"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| matches!(*s, "auto" | "off" | "low" | "medium" | "high"))
+        .unwrap_or("auto")
+        .to_string();
+    TraySlotInfo {
+        provider,
+        model,
+        reasoning_effort,
+    }
+}
+
+fn parse_checker(models: Option<&serde_json::Map<String, serde_json::Value>>) -> TrayCheckerInfo {
+    let slot = models
+        .and_then(|m| m.get("answer_checker"))
+        .and_then(|v| v.as_object());
+    let mode = slot
+        .and_then(|s| s.get("mode"))
+        .and_then(|v| v.as_str())
+        .map(|s| if s == "custom" { "custom" } else { "platform" })
+        .unwrap_or("platform")
+        .to_string();
+    let provider = slot
+        .and_then(|s| s.get("provider"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let model = slot
+        .and_then(|s| s.get("model"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let reasoning_effort = slot
+        .and_then(|s| s.get("reasoning_effort"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| matches!(*s, "auto" | "off" | "low" | "medium" | "high"))
+        .unwrap_or("auto")
+        .to_string();
+    let verified_structured_output = slot
+        .and_then(|s| s.get("verified_structured_output"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    TrayCheckerInfo {
+        mode,
+        provider,
+        model,
+        reasoning_effort,
+        verified_structured_output,
+    }
+}
+
+fn parse_snapshot(val: &serde_json::Value) -> TrayByollmSnapshot {
+    let enabled = val
+        .get("enabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let fallback_mode = val
+        .get("fallback_mode")
+        .and_then(|v| v.as_str())
+        .map(|s| if s == "error" { "error" } else { "platform" })
+        .unwrap_or("platform")
+        .to_string();
+
+    let models = val.get("models").and_then(|v| v.as_object());
+    let main_slot = parse_slot(models, "main_model");
+    let fast_slot = parse_slot(models, "fast_model");
+    let reasoning_slot = parse_slot(models, "reasoning_model");
+    let answer_checker = parse_checker(models);
+    let main_provider = main_slot.provider.clone();
+    let main_model = main_slot.model.clone();
+
+    let connected_provider_ids: Vec<String> = val
+        .get("providers")
+        .and_then(|v| v.as_object())
+        .map(|map| {
+            map.iter()
+                .filter_map(|(k, v)| {
+                    let connected = v
+                        .get("connected")
+                        .and_then(|b| b.as_bool())
+                        .unwrap_or(false);
+                    let has_key = v
+                        .get("has_key")
+                        .and_then(|b| b.as_bool())
+                        .unwrap_or(false);
+                    let has_url = v
+                        .get("base_url")
+                        .and_then(|s| s.as_str())
+                        .map(|s| !s.trim().is_empty())
+                        .unwrap_or(false);
+                    let is_local_provider =
+                        matches!(k.as_str(), "openai_compatible" | "ollama" | "lmstudio");
+                    if connected || has_key || (is_local_provider && has_url) {
+                        Some(k.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let connected_providers = connected_provider_ids.len();
+
+    TrayByollmSnapshot {
+        signed_in: true,
+        enabled,
+        fallback_mode,
+        main_provider,
+        main_model,
+        main_slot,
+        fast_slot,
+        reasoning_slot,
+        answer_checker,
+        connected_providers,
+        connected_provider_ids,
+        offline: false,
+        last_status: None,
+        last_error: None,
+    }
+}
+
+async fn resolve_gateway_auth() -> Option<(String, String)> {
+    let creds = crate::keychain::get_credentials().await.ok()?;
+    let token = creds.access_token.trim().to_string();
+    if token.is_empty() {
+        return None;
+    }
+    let base = creds
+        .api_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .unwrap_or(DEFAULT_GATEWAY_URL)
+        .trim_end_matches('/')
+        .to_string();
+    Some((base, token))
+}
+
+fn get_cached_snapshot(app: &AppHandle) -> Option<TrayByollmSnapshot> {
+    app.try_state::<TrayState>()
+        .and_then(|s| s.snapshot.lock().ok().map(|g| g.clone()))
+}
+
+fn offline_fallback_snapshot(prev: Option<TrayByollmSnapshot>, err: String) -> TrayByollmSnapshot {
+    let short_err = truncate_menu_text(&err, 72);
+    if let Some(mut known) = prev {
+        if known.signed_in {
+            known.offline = true;
+            known.last_error = Some(short_err);
+            return known;
+        }
+    }
+    TrayByollmSnapshot {
+        signed_in: true,
+        fallback_mode: "platform".to_string(),
+        offline: true,
+        last_error: Some(short_err),
+        ..Default::default()
+    }
+}
+
+async fn fetch_byollm_snapshot(prev: Option<TrayByollmSnapshot>) -> TrayByollmSnapshot {
+    let Some((base, token)) = resolve_gateway_auth().await else {
+        return TrayByollmSnapshot {
+            signed_in: false,
+            fallback_mode: "platform".to_string(),
+            ..Default::default()
+        };
+    };
+
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => return offline_fallback_snapshot(prev, format!("HTTP init failed: {}", e)),
+    };
+
+    let url = format!("{}/v1/me/llm", base);
+    match client
+        .get(&url)
+        .header("Authorization", format!("Bearer {}", token))
+        .send()
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => match resp.json::<serde_json::Value>().await {
+            Ok(val) => parse_snapshot(&val),
+            Err(e) => offline_fallback_snapshot(prev, format!("Invalid response: {}", e)),
+        },
+        Ok(resp) if resp.status().as_u16() == 401 => TrayByollmSnapshot {
+            signed_in: false,
+            fallback_mode: "platform".to_string(),
+            last_error: Some("Session expired".to_string()),
+            ..Default::default()
+        },
+        Ok(resp) => {
+            offline_fallback_snapshot(prev, format!("Gateway HTTP {}", resp.status().as_u16()))
+        }
+        Err(_) => offline_fallback_snapshot(prev, "Offline — gateway unreachable".to_string()),
+    }
+}
+
+async fn update_byollm_config(body: serde_json::Value) -> Result<serde_json::Value, String> {
+    let (base, token) = resolve_gateway_auth()
+        .await
+        .ok_or_else(|| "Not signed in".to_string())?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .map_err(|e| truncate_menu_text(&format!("HTTP init failed: {}", e), 72))?;
+    let url = format!("{}/v1/me/llm", base);
+    let resp = client
+        .put(&url)
+        .header("Authorization", format!("Bearer {}", token))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| "Gateway unreachable (offline)".to_string())?;
+    if !resp.status().is_success() {
+        let code = resp.status().as_u16();
+        let detail = resp
+            .json::<serde_json::Value>()
+            .await
+            .ok()
+            .and_then(|v| v.get("detail").and_then(|d| d.as_str()).map(str::to_string));
+        return Err(match detail {
+            Some(msg) if !msg.trim().is_empty() => {
+                truncate_menu_text(&format!("HTTP {}: {}", code, msg), 72)
+            }
+            _ => format!("Gateway HTTP {}", code),
+        });
+    }
+    resp.json::<serde_json::Value>()
+        .await
+        .map_err(|e| truncate_menu_text(&format!("Invalid JSON: {}", e), 72))
+}
+
+async fn test_active_byollm_connection(provider: &str, model: &str) -> Result<String, String> {
+    let (base, token) = resolve_gateway_auth()
+        .await
+        .ok_or_else(|| "Not signed in".to_string())?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| truncate_menu_text(&format!("HTTP init failed: {}", e), 72))?;
+    let url = format!("{}/v1/me/llm/test", base);
+    let mut payload = serde_json::json!({ "provider": provider });
+    if !model.trim().is_empty() {
+        payload["model"] = serde_json::Value::String(model.trim().to_string());
+    }
+    let resp = client
+        .post(&url)
+        .header("Authorization", format!("Bearer {}", token))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|_| "Gateway unreachable (offline)".to_string())?;
+    let code = resp.status().as_u16();
+    let val = resp
+        .json::<serde_json::Value>()
+        .await
+        .unwrap_or_else(|_| serde_json::json!({}));
+    if code >= 400 {
+        let detail = val
+            .get("detail")
+            .and_then(|d| d.as_str())
+            .or_else(|| val.get("message").and_then(|d| d.as_str()))
+            .unwrap_or("");
+        return Err(if detail.is_empty() {
+            format!("Test failed (HTTP {})", code)
+        } else {
+            truncate_menu_text(&format!("HTTP {}: {}", code, detail), 72)
+        });
+    }
+    let ok = val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+    if ok {
+        let ms = val.get("latency_ms").and_then(|v| v.as_u64());
+        let tools = val
+            .get("tools_supported")
+            .and_then(|v| v.as_bool())
+            .map(|t| if t { " · tools OK" } else { "" })
+            .unwrap_or("");
+        Ok(match ms {
+            Some(ms) => format!("Test OK ({}ms{})", ms, tools),
+            None => format!("Test OK{}", tools),
+        })
+    } else {
+        let msg = val
+            .get("message")
+            .and_then(|v| v.as_str())
+            .or_else(|| val.get("error_code").and_then(|v| v.as_str()))
+            .unwrap_or("Provider test failed");
+        Err(truncate_menu_text(msg, 72))
+    }
+}
+
+fn format_slot_line(label: &str, slot: &TraySlotInfo, fallback_desc: &str) -> String {
+    if slot.model.is_empty() {
+        format!("{}: {}", label, fallback_desc)
+    } else {
+        let prov = if slot.provider.is_empty() {
+            String::new()
+        } else {
+            format!("{} · ", provider_label(&slot.provider))
+        };
+        let eff = effort_short_label(&slot.reasoning_effort);
+        let eff_tag = if eff.is_empty() || eff == "auto" {
+            String::new()
+        } else {
+            format!(" [{}]", eff)
+        };
+        format!(
+            "{}: {}{}{}",
+            label,
+            prov,
+            truncate_menu_text(&slot.model, 36),
+            eff_tag
+        )
+    }
+}
+
+fn format_checker_line(checker: &TrayCheckerInfo) -> String {
+    if checker.mode == "custom" && !checker.model.is_empty() {
+        let prov = if checker.provider.is_empty() {
+            String::new()
+        } else {
+            format!("{} · ", provider_label(&checker.provider))
+        };
+        let ok_mark = if checker.verified_structured_output {
+            " ✓"
+        } else {
+            ""
+        };
+        format!(
+            "Checker: {}{}{}",
+            prov,
+            truncate_menu_text(&checker.model, 34),
+            ok_mark
+        )
+    } else {
+        "Checker: Imperal Platform AI".to_string()
+    }
+}
+
+fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<Menu<tauri::Wry>> {
+    let offline_suffix = if snap.offline { " (offline)" } else { "" };
+    let main_ready = is_main_provider_connected(snap) && !snap.main_model.is_empty();
+
+    let status_text = if !snap.signed_in {
+        "AI Routing: Sign in to Webbee".to_string()
+    } else if snap.enabled {
+        format!(
+            "AI Routing: BYOLLM Active ({}){}",
+            provider_label(&snap.main_provider),
+            offline_suffix
+        )
+    } else if main_ready {
+        format!("AI Routing: Platform AI (BYOLLM ready){}", offline_suffix)
+    } else {
+        format!("AI Routing: Platform AI{}", offline_suffix)
+    };
+
+    let model_text = if !snap.signed_in {
+        "Model: —".to_string()
+    } else if let Some(ref err) = snap.last_error {
+        format!("Error: {}", truncate_menu_text(err, 64))
+    } else if let Some(ref st) = snap.last_status {
+        format!("Status: {}", truncate_menu_text(st, 64))
+    } else if snap.enabled && !snap.main_model.is_empty() {
+        format_slot_line("Main", &snap.main_slot, "Imperal Managed")
+    } else if !snap.main_model.is_empty() {
+        format!("Saved BYOLLM: {}", truncate_menu_text(&snap.main_model, 48))
+    } else {
+        "Model: Imperal Managed".to_string()
+    };
+
+    let providers_text = if !snap.signed_in {
+        "Providers: Sign in to sync".to_string()
+    } else if snap.connected_providers == 0 {
+        "Providers: None connected".to_string()
+    } else {
+        let names: Vec<&str> = snap
+            .connected_provider_ids
+            .iter()
+            .take(3)
+            .map(|id| provider_label(id))
+            .collect();
+        let extra = snap.connected_providers.saturating_sub(names.len());
+        if extra > 0 {
+            format!("Providers ({}): {} +{}", snap.connected_providers, names.join(", "), extra)
+        } else {
+            format!("Providers ({}): {}", snap.connected_providers, names.join(", "))
+        }
+    };
+
+    let can_toggle = snap.signed_in && (snap.enabled || main_ready);
+    let toggle_label = if snap.enabled {
+        "Switch to Platform AI (Disable BYOLLM)"
+    } else if can_toggle {
+        "Enable BYOLLM"
+    } else {
+        "Configure BYOLLM to Enable…"
+    };
+
+    let fallback_label = if snap.fallback_mode == "error" {
+        "Fallback: Strict Error (Switch to Platform)"
+    } else {
+        "Fallback: Imperal Platform (Switch to Strict)"
+    };
+
+    let checker_toggle_label = if snap.answer_checker.mode == "custom" {
+        "Answer Checker: Custom → Switch to Platform"
+    } else if !snap.answer_checker.model.is_empty() {
+        "Answer Checker: Platform → Switch to Custom"
+    } else {
+        "Answer Checker: Platform (Configure Custom…)"
+    };
+
+    let status_item = MenuItem::with_id(app, MENU_STATUS, status_text, false, None::<&str>)?;
+    let model_item = MenuItem::with_id(app, MENU_MODEL, model_text, false, None::<&str>)?;
+    let providers_item = MenuItem::with_id(
+        app,
+        MENU_PROVIDERS_INFO,
+        providers_text,
+        snap.signed_in,
+        None::<&str>,
+    )?;
+    let toggle_item =
+        MenuItem::with_id(app, MENU_TOGGLE_BYOLLM, toggle_label, snap.signed_in, None::<&str>)?;
+    let fallback_item = MenuItem::with_id(
+        app,
+        MENU_TOGGLE_FALLBACK,
+        fallback_label,
+        snap.signed_in,
+        None::<&str>,
+    )?;
+
+    // Models & Categories submenu (all 4 BYOLLM slots + Answer Checker + Reasoning Effort)
+    let slot_main_item = MenuItem::with_id(
+        app,
+        MENU_SLOT_MAIN,
+        format_slot_line("Main", &snap.main_slot, "Not set…"),
+        true,
+        None::<&str>,
+    )?;
+    let slot_fast_item = MenuItem::with_id(
+        app,
+        MENU_SLOT_FAST,
+        format_slot_line("Fast", &snap.fast_slot, "Inherits Main"),
+        true,
+        None::<&str>,
+    )?;
+    let slot_reasoning_item = MenuItem::with_id(
+        app,
+        MENU_SLOT_REASONING,
+        format_slot_line("Reasoning", &snap.reasoning_slot, "Inherits Main"),
+        true,
+        None::<&str>,
+    )?;
+    let slot_checker_item = MenuItem::with_id(
+        app,
+        MENU_SLOT_CHECKER,
+        format_checker_line(&snap.answer_checker),
+        true,
+        None::<&str>,
+    )?;
+    let checker_toggle_item = MenuItem::with_id(
+        app,
+        MENU_TOGGLE_CHECKER,
+        checker_toggle_label,
+        snap.signed_in,
+        None::<&str>,
+    )?;
+
+    let active_effort = if snap.main_slot.reasoning_effort.is_empty() {
+        "auto"
+    } else {
+        snap.main_slot.reasoning_effort.as_str()
+    };
+    let can_set_effort = snap.signed_in && !snap.main_model.is_empty();
+    let mut effort_builder = SubmenuBuilder::new(app, "Main Reasoning Effort");
+    for (code, label) in VALID_EFFORTS {
+        let item_id = format!("{}{}", MENU_EFFORT_PREFIX, code);
+        let checked = active_effort == *code;
+        let check_item = CheckMenuItem::with_id(
+            app,
+            item_id,
+            *label,
+            can_set_effort,
+            checked,
+            None::<&str>,
+        )?;
+        effort_builder = effort_builder.item(&check_item);
+    }
+    let effort_submenu = effort_builder.build()?;
+
+    let categories_submenu = SubmenuBuilder::new(app, "BYOLLM Categories & Effort")
+        .item(&slot_main_item)
+        .item(&slot_fast_item)
+        .item(&slot_reasoning_item)
+        .item(&slot_checker_item)
+        .separator()
+        .item(&checker_toggle_item)
+        .item(&effort_submenu)
+        .build()?;
+
+    let test_enabled = snap.signed_in && main_ready && !snap.offline;
+    let test_label = if test_enabled {
+        format!("Test Active ({})", provider_label(&snap.main_provider))
+    } else {
+        "Test Active Provider (Configure first)".to_string()
+    };
+    let test_item = MenuItem::with_id(app, MENU_TEST_ACTIVE, test_label, test_enabled, None::<&str>)?;
+
+    let open_byollm_item = MenuItem::with_id(
+        app,
+        MENU_OPEN_BYOLLM,
+        "BYOLLM Settings…",
+        true,
+        None::<&str>,
+    )?;
+    let open_main_item =
+        MenuItem::with_id(app, MENU_OPEN_MAIN, "Open Webbee", true, None::<&str>)?;
+    let open_tools_item = MenuItem::with_id(
+        app,
+        MENU_OPEN_TOOLS,
+        "Desktop Tools (Terminal / Local)",
+        true,
+        None::<&str>,
+    )?;
+    let refresh_item =
+        MenuItem::with_id(app, MENU_REFRESH, "Refresh BYOLLM Status", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, MENU_QUIT, "Quit Webbee", true, None::<&str>)?;
+
+    MenuBuilder::new(app)
+        .item(&status_item)
+        .item(&model_item)
+        .item(&providers_item)
+        .item(&PredefinedMenuItem::separator(app)?)
+        .item(&toggle_item)
+        .item(&fallback_item)
+        .item(&categories_submenu)
+        .item(&test_item)
+        .item(&open_byollm_item)
+        .item(&PredefinedMenuItem::separator(app)?)
+        .item(&open_main_item)
+        .item(&open_tools_item)
+        .item(&refresh_item)
+        .item(&PredefinedMenuItem::separator(app)?)
+        .item(&quit_item)
+        .build()
+}
+
+fn apply_snapshot_to_tray(app: &AppHandle, snap: TrayByollmSnapshot) {
+    if let Some(state) = app.try_state::<TrayState>() {
+        if let Ok(mut guard) = state.snapshot.lock() {
+            *guard = snap.clone();
+        }
+    }
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        if let Ok(menu) = build_tray_menu(app, &snap) {
+            let _ = tray.set_menu(Some(menu));
+        }
+        let offline_tag = if snap.offline { " (offline)" } else { "" };
+        let tip = if !snap.signed_in {
+            "Webbee — Sign in".to_string()
+        } else if snap.enabled {
+            let eff = effort_short_label(&snap.main_slot.reasoning_effort);
+            let eff_part = if eff.is_empty() || eff == "auto" {
+                String::new()
+            } else {
+                format!(" [{}]", eff)
+            };
+            format!(
+                "Webbee · BYOLLM ({} · {}{}){}",
+                provider_label(&snap.main_provider),
+                if snap.main_model.is_empty() {
+                    "configured"
+                } else {
+                    &snap.main_model
+                },
+                eff_part,
+                offline_tag
+            )
+        } else {
+            format!("Webbee · Platform AI{}", offline_tag)
+        };
+        let _ = tray.set_tooltip(Some(tip));
+    }
+}
+
+fn open_byollm_in_app(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window(crate::desktop::MAIN_WINDOW_LABEL) {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = win.emit("tray-open-byollm", ());
+        let _ = win.emit("navigate-section", "byollm");
+    } else {
+        let _ = crate::desktop::open_desktop_tools(app.clone(), Some("byollm".to_string()));
+    }
+}
+
+pub fn setup_tray(app: &App) -> tauri::Result<()> {
+    app.manage(TrayState::default());
+
+    let handle = app.handle().clone();
+    let initial = TrayByollmSnapshot::default();
+    let menu = build_tray_menu(&handle, &initial)?;
+
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+        .menu(&menu)
+        .tooltip("Webbee — Imperal AI")
+        .show_menu_on_left_click(true)
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            if let Some(effort_code) = id.strip_prefix(MENU_EFFORT_PREFIX) {
+                let target_effort = effort_code.to_string();
+                let app_clone = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let prev = get_cached_snapshot(&app_clone);
+                    let current = fetch_byollm_snapshot(prev).await;
+                    if !current.signed_in || current.offline || current.main_model.is_empty() {
+                        apply_snapshot_to_tray(&app_clone, current);
+                        return;
+                    }
+                    let payload = serde_json::json!({
+                        "models": {
+                            "main_model": {
+                                "provider": current.main_slot.provider,
+                                "model": current.main_slot.model,
+                                "reasoning_effort": target_effort,
+                            }
+                        }
+                    });
+                    match update_byollm_config(payload).await {
+                        Ok(val) => {
+                            let mut snap = parse_snapshot(&val);
+                            snap.last_status = Some(format!(
+                                "Main effort: {}",
+                                effort_short_label(&snap.main_slot.reasoning_effort)
+                            ));
+                            apply_snapshot_to_tray(&app_clone, snap);
+                            let _ = app_clone.emit("byollm-config-changed", val);
+                        }
+                        Err(err) => {
+                            let mut failed = current;
+                            failed.last_error = Some(truncate_menu_text(&err, 72));
+                            apply_snapshot_to_tray(&app_clone, failed);
+                        }
+                    }
+                });
+                return;
+            }
+            match id {
+                MENU_OPEN_MAIN => {
+                    let _ = crate::desktop::focus_panel_window(app.clone());
+                }
+                MENU_OPEN_BYOLLM
+                | MENU_PROVIDERS_INFO
+                | MENU_SLOT_MAIN
+                | MENU_SLOT_FAST
+                | MENU_SLOT_REASONING
+                | MENU_SLOT_CHECKER => {
+                    open_byollm_in_app(app);
+                }
+                MENU_OPEN_TOOLS => {
+                    let _ = crate::desktop::open_desktop_tools(app.clone(), Some("terminal".to_string()));
+                }
+                MENU_REFRESH => {
+                    let app_clone = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let prev = get_cached_snapshot(&app_clone);
+                        let mut snap = fetch_byollm_snapshot(prev).await;
+                        if snap.signed_in && !snap.offline && snap.last_error.is_none() {
+                            snap.last_status = Some("Synced with Imperal Cloud".to_string());
+                        }
+                        apply_snapshot_to_tray(&app_clone, snap);
+                    });
+                }
+                MENU_TEST_ACTIVE => {
+                    let app_clone = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let prev = get_cached_snapshot(&app_clone);
+                        let mut current = fetch_byollm_snapshot(prev).await;
+                        if !current.signed_in || current.offline || current.main_provider.is_empty() {
+                            apply_snapshot_to_tray(&app_clone, current);
+                            return;
+                        }
+                        current.last_error = None;
+                        current.last_status = Some(format!(
+                            "Testing {}…",
+                            provider_label(&current.main_provider)
+                        ));
+                        apply_snapshot_to_tray(&app_clone, current.clone());
+                        match test_active_byollm_connection(
+                            &current.main_provider,
+                            &current.main_model,
+                        )
+                        .await
+                        {
+                            Ok(msg) => {
+                                current.last_error = None;
+                                current.last_status = Some(msg);
+                                apply_snapshot_to_tray(&app_clone, current);
+                            }
+                            Err(err) => {
+                                current.last_status = None;
+                                current.last_error = Some(err);
+                                apply_snapshot_to_tray(&app_clone, current);
+                            }
+                        }
+                    });
+                }
+                MENU_TOGGLE_CHECKER => {
+                    let app_clone = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let prev = get_cached_snapshot(&app_clone);
+                        let current = fetch_byollm_snapshot(prev).await;
+                        let signed_in = current.signed_in;
+                        if !signed_in || current.offline {
+                            apply_snapshot_to_tray(&app_clone, current);
+                            if !signed_in {
+                                open_byollm_in_app(&app_clone);
+                            }
+                            return;
+                        }
+                        let payload = if current.answer_checker.mode == "custom" {
+                            serde_json::json!({
+                                "models": {
+                                    "answer_checker": { "mode": "platform" }
+                                }
+                            })
+                        } else if !current.answer_checker.model.is_empty()
+                            && !current.answer_checker.provider.is_empty()
+                        {
+                            serde_json::json!({
+                                "models": {
+                                    "answer_checker": {
+                                        "mode": "custom",
+                                        "provider": current.answer_checker.provider,
+                                        "model": current.answer_checker.model,
+                                        "reasoning_effort": if current.answer_checker.reasoning_effort.is_empty() {
+                                            "auto"
+                                        } else {
+                                            current.answer_checker.reasoning_effort.as_str()
+                                        }
+                                    }
+                                }
+                            })
+                        } else {
+                            apply_snapshot_to_tray(&app_clone, current);
+                            open_byollm_in_app(&app_clone);
+                            return;
+                        };
+                        match update_byollm_config(payload).await {
+                            Ok(val) => {
+                                let mut snap = parse_snapshot(&val);
+                                snap.last_status = Some(format!(
+                                    "Checker: {}",
+                                    if snap.answer_checker.mode == "custom" {
+                                        "Custom"
+                                    } else {
+                                        "Platform AI"
+                                    }
+                                ));
+                                apply_snapshot_to_tray(&app_clone, snap);
+                                let _ = app_clone.emit("byollm-config-changed", val);
+                            }
+                            Err(err) => {
+                                let mut failed = current;
+                                failed.last_error = Some(truncate_menu_text(&err, 72));
+                                apply_snapshot_to_tray(&app_clone, failed);
+                            }
+                        }
+                    });
+                }
+                MENU_TOGGLE_BYOLLM => {
+                    let app_clone = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let prev = get_cached_snapshot(&app_clone);
+                        let current = fetch_byollm_snapshot(prev).await;
+                        if !current.signed_in {
+                            apply_snapshot_to_tray(&app_clone, current);
+                            open_byollm_in_app(&app_clone);
+                            return;
+                        }
+                        if current.offline {
+                            apply_snapshot_to_tray(&app_clone, current);
+                            return;
+                        }
+                        let next_enabled = !current.enabled;
+                        if next_enabled
+                            && (!is_main_provider_connected(&current) || current.main_model.is_empty())
+                        {
+                            apply_snapshot_to_tray(&app_clone, current);
+                            open_byollm_in_app(&app_clone);
+                            return;
+                        }
+                        match update_byollm_config(serde_json::json!({ "enabled": next_enabled }))
+                            .await
+                        {
+                            Ok(val) => {
+                                let snap = parse_snapshot(&val);
+                                apply_snapshot_to_tray(&app_clone, snap);
+                                let _ = app_clone.emit("byollm-config-changed", val);
+                            }
+                            Err(err) => {
+                                let mut failed = current;
+                                failed.last_error = Some(truncate_menu_text(&err, 72));
+                                apply_snapshot_to_tray(&app_clone, failed);
+                                open_byollm_in_app(&app_clone);
+                            }
+                        }
+                    });
+                }
+                MENU_TOGGLE_FALLBACK => {
+                    let app_clone = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let prev = get_cached_snapshot(&app_clone);
+                        let current = fetch_byollm_snapshot(prev).await;
+                        if !current.signed_in {
+                            apply_snapshot_to_tray(&app_clone, current);
+                            open_byollm_in_app(&app_clone);
+                            return;
+                        }
+                        if current.offline {
+                            apply_snapshot_to_tray(&app_clone, current);
+                            return;
+                        }
+                        let next_mode = if current.fallback_mode == "error" {
+                            "platform"
+                        } else {
+                            "error"
+                        };
+                        match update_byollm_config(
+                            serde_json::json!({ "fallback_mode": next_mode }),
+                        )
+                        .await
+                        {
+                            Ok(val) => {
+                                let snap = parse_snapshot(&val);
+                                apply_snapshot_to_tray(&app_clone, snap);
+                                let _ = app_clone.emit("byollm-config-changed", val);
+                            }
+                            Err(err) => {
+                                let mut failed = current;
+                                failed.last_error = Some(truncate_menu_text(&err, 72));
+                                apply_snapshot_to_tray(&app_clone, failed);
+                            }
+                        }
+                    });
+                }
+                MENU_QUIT => {
+                    app.exit(0);
+                }
+                _ => {}
+            }
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            } = event
+            {
+                let _ = crate::desktop::focus_panel_window(tray.app_handle().clone());
+            } else if let TrayIconEvent::Click {
+                button: MouseButton::Right,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app_clone = tray.app_handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let prev = get_cached_snapshot(&app_clone);
+                    let snap = fetch_byollm_snapshot(prev).await;
+                    apply_snapshot_to_tray(&app_clone, snap);
+                });
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
+    }
+
+    builder.build(app)?;
+
+    // Background initial fetch + 60s periodic refresh so left-click tray menu stays fresh
+    let poll_handle = app.handle().clone();
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            let prev = get_cached_snapshot(&poll_handle);
+            let snap = fetch_byollm_snapshot(prev).await;
+            apply_snapshot_to_tray(&poll_handle, snap);
+        }
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn tray_refresh_byollm(app: AppHandle) -> Result<TrayByollmSnapshot, String> {
+    let prev = get_cached_snapshot(&app);
+    let snap = fetch_byollm_snapshot(prev).await;
+    apply_snapshot_to_tray(&app, snap.clone());
+    Ok(snap)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_snapshot_all_four_categories_and_providers() {
+        let payload = serde_json::json!({
+            "enabled": true,
+            "fallback_mode": "error",
+            "providers": {
+                "openrouter": { "connected": true },
+                "kimi": { "connected": true },
+                "anthropic": { "connected": false }
+            },
+            "models": {
+                "main_model": {
+                    "provider": "openrouter",
+                    "model": "anthropic/claude-sonnet-4",
+                    "reasoning_effort": "high"
+                },
+                "fast_model": {
+                    "provider": "openrouter",
+                    "model": "openai/gpt-4o-mini",
+                    "reasoning_effort": "off"
+                },
+                "reasoning_model": {
+                    "provider": "kimi",
+                    "model": "kimi-k2-thinking",
+                    "reasoning_effort": "medium"
+                },
+                "answer_checker": {
+                    "mode": "custom",
+                    "provider": "openrouter",
+                    "model": "openai/gpt-4o",
+                    "reasoning_effort": "low",
+                    "verified_structured_output": true
+                }
+            }
+        });
+        let snap = parse_snapshot(&payload);
+        assert!(snap.signed_in);
+        assert!(snap.enabled);
+        assert_eq!(snap.fallback_mode, "error");
+        assert_eq!(snap.main_provider, "openrouter");
+        assert_eq!(snap.main_model, "anthropic/claude-sonnet-4");
+        assert_eq!(snap.main_slot.reasoning_effort, "high");
+        assert_eq!(snap.fast_slot.model, "openai/gpt-4o-mini");
+        assert_eq!(snap.reasoning_slot.provider, "kimi");
+        assert_eq!(snap.answer_checker.mode, "custom");
+        assert!(snap.answer_checker.verified_structured_output);
+        assert_eq!(snap.connected_providers, 2);
+        assert!(is_main_provider_connected(&snap));
+        assert!(format_slot_line("Main", &snap.main_slot, "None").contains("OpenRouter"));
+        assert!(format_checker_line(&snap.answer_checker).contains("✓"));
+    }
+
+    #[test]
+    fn test_provider_labels_include_kimi_and_local() {
+        assert_eq!(provider_label("kimi"), "Kimi");
+        assert_eq!(provider_label("ollama"), "Ollama (Local)");
+        assert_eq!(provider_label("lmstudio"), "LM Studio (Local)");
+    }
+}

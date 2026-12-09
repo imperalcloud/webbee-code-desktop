@@ -1,0 +1,62 @@
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import { registerAllComponents } from '@imperal/ui-kit';
+import App from './App';
+import './styles/index.css';
+
+// Ensure all Imperal UI Kit declarative components are registered
+registerAllComponents();
+
+interface RootBoundaryState {
+  error: Error | null;
+}
+
+class RootErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  RootBoundaryState
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error: Error): RootBoundaryState {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    console.error('[Webbee Desktop] Uncaught render error:', error, info.componentStack);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="h-screen w-screen flex flex-col bg-app text-body select-text">
+          <div data-macos-titlebar data-tauri-drag-region className="h-11 w-full shrink-0 border-b border-hair bg-panel" />
+          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
+            <div className="text-sm font-semibold text-body">Webbee Desktop encountered a render error</div>
+            <pre className="max-w-xl w-full overflow-auto rounded-xl border border-hair bg-panel p-3 text-left text-xs font-mono text-muted">
+              {this.state.error.message}
+            </pre>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-4 py-2 rounded-lg bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] text-xs font-semibold"
+            >
+              Reload
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
+  <React.StrictMode>
+    <RootErrorBoundary>
+      <App />
+    </RootErrorBoundary>
+  </React.StrictMode>
+);
