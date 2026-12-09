@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   Activity,
-  AudioLines,
   ChevronDown,
   ChevronRight,
   Cpu,
@@ -19,7 +18,6 @@ import { VerificationCenterView } from '../verification/VerificationCenterView';
 import { useVerificationCenter } from '../verification/useVerificationCenter';
 import { MobileSheet } from './MobileSheet';
 import { MobileVoiceOverlay } from './MobileVoiceOverlay';
-import { mobileAudioPlayer } from './mobileVoice';
 import './mobile.css';
 
 export type MobileSheetKind =
@@ -47,6 +45,9 @@ export interface MobileUltraShellProps {
   userLabel?: string;
   /** Voice turn callback for MobileVoiceOverlay (returns assistant reply text). */
   onVoiceTurn?: (transcript: string) => Promise<string>;
+  /** Optional controlled open state for the Live Voice overlay (triggered from composer). */
+  voiceOpen?: boolean;
+  onVoiceOpenChange?: (open: boolean) => void;
   /** Optional preferred TTS voice id. */
   voiceName?: string;
   /** Primary full-screen canvas — Conversations (1-to-1 with Panel). */
@@ -124,6 +125,8 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
   activeModelLabel,
   userLabel,
   onVoiceTurn,
+  voiceOpen: controlledVoiceOpen,
+  onVoiceOpenChange,
   voiceName,
   children,
   renderByollm,
@@ -132,7 +135,9 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
 }) => {
   const c = COPY[locale] ?? COPY.en;
   const [activeSheet, setActiveSheet] = useState<MobileSheetKind>(null);
-  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [internalVoiceOpen, setInternalVoiceOpen] = useState(false);
+  const voiceOpen = controlledVoiceOpen ?? internalVoiceOpen;
+  const setVoiceOpen = onVoiceOpenChange ?? setInternalVoiceOpen;
 
   const vc = useVerificationCenter({
     token,
@@ -190,22 +195,6 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
           )}
 
           <div className="flex shrink-0 items-center gap-1">
-            {onVoiceTurn && (
-              <button
-                type="button"
-                onClick={() => {
-                  mobileAudioPlayer.unlock();
-                  setVoiceOpen(true);
-                }}
-                aria-label={c.voice}
-                title={c.voice}
-                data-testid="mobile-header-voice-btn"
-                className="imp-mobile-icon-btn imp-mobile-icon-btn--accent"
-              >
-                <AudioLines className="h-[18px] w-[18px]" />
-              </button>
-            )}
-
             <button
               type="button"
               onClick={() => setActiveSheet('security')}

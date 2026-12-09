@@ -172,9 +172,13 @@ targets:
         NSMicrophoneUsageDescription: "Webbee uses the Apple Watch microphone for live voice conversations."
         WKApplication: true
         WKCompanionAppBundleIdentifier: io.imperal.webbee
+        WKRunsIndependentlyOfCompanionApp: true
+        UIBackgroundModes:
+          - audio
     settings:
       base:
         PRODUCT_NAME: WebbeeWatch
+        SKIP_INSTALL: true
         PRODUCT_BUNDLE_IDENTIFIER: io.imperal.webbee.watchkitapp
         DEVELOPMENT_TEAM: 936AM43HV2
         CODE_SIGN_STYLE: Automatic

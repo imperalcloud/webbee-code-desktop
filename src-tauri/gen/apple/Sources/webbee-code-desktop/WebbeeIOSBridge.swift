@@ -79,20 +79,28 @@ public final class WebbeeIOSBridge: NSObject, WCSessionDelegate {
         #if canImport(ActivityKit)
         if #available(iOS 16.2, *) {
             Task { @MainActor in
-                guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+                let auth = ActivityAuthorizationInfo()
+                guard auth.areActivitiesEnabled else {
+                    NSLog("[WebbeeIOSBridge] Live Activities are disabled for Webbee Mobile in iOS Settings")
+                    return
+                }
+                let normalizedPhase = phase.isEmpty ? "idle" : phase
                 let state = WebbeeLiveActivityAttributes.ContentState(
-                    phase: phase.isEmpty ? "idle" : phase,
+                    phase: normalizedPhase,
                     mode: mode.isEmpty ? "live" : mode,
                     subtitle: String(subtitle.prefix(120)),
                     transcript: String(transcript.prefix(180)),
                     reply: String(reply.prefix(180)),
                     updatedAt: Date()
                 )
-                let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(180))
+                let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(300))
 
-                if let existing = Activity<WebbeeLiveActivityAttributes>.activities.first(where: {
+                let activeActivities = Activity<WebbeeLiveActivityAttributes>.activities.filter {
+                    $0.activityState == .active
+                }
+                if let existing = activeActivities.first(where: {
                     $0.id == self.currentLiveActivityId
-                }) ?? Activity<WebbeeLiveActivityAttributes>.activities.first {
+                }) ?? activeActivities.first {
                     self.currentLiveActivityId = existing.id
                     await existing.update(content)
                     return
@@ -106,6 +114,7 @@ public final class WebbeeIOSBridge: NSObject, WCSessionDelegate {
                         pushType: nil
                     )
                     self.currentLiveActivityId = created.id
+                    NSLog("[WebbeeIOSBridge] LiveActivity started id=%@ phase=%@", created.id, normalizedPhase)
                 } catch {
                     NSLog("[WebbeeIOSBridge] LiveActivity request failed: %@", error.localizedDescription)
                 }

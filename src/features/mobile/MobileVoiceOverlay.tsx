@@ -113,27 +113,37 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
   // Sync Live Conversation state to iOS Dynamic Island (ActivityKit) via native Tauri bridge
   useEffect(() => {
     if (!open || !isTauriEnvironment()) return;
-    if (phase === 'idle' && !lastUserText && !lastReplyText) return;
-    const statusMap: Record<MobileVoicePhase, string> = {
-      idle: 'ready',
-      listening: 'listening',
-      transcribing: 'thinking',
-      thinking: 'thinking',
-      speaking: 'speaking',
-      error: 'error',
+    const subtitleMap: Record<MobileVoicePhase, string> = {
+      idle: c.idle,
+      listening: mode === 'live' ? c.listeningLive : c.listeningPush,
+      transcribing: c.transcribing,
+      thinking: c.thinking,
+      speaking: c.speaking,
+      error: errorMsg || c.noSpeech,
     };
-    const snippet =
-      phase === 'speaking'
-        ? lastReplyText
-        : phase === 'thinking' || phase === 'transcribing'
-        ? lastUserText
-        : lastReplyText || lastUserText;
     void invokeCommand('update_live_activity', {
-      status: statusMap[phase],
-      title: c.title,
-      snippet: snippet ? snippet.slice(0, 140) : '',
+      phase,
+      mode,
+      subtitle: (subtitleMap[phase] || c.title).slice(0, 120),
+      transcript: lastUserText ? lastUserText.slice(0, 180) : '',
+      reply: lastReplyText ? lastReplyText.slice(0, 180) : '',
     }).catch(() => {});
-  }, [c.title, lastReplyText, lastUserText, open, phase]);
+  }, [
+    c.idle,
+    c.listeningLive,
+    c.listeningPush,
+    c.noSpeech,
+    c.speaking,
+    c.thinking,
+    c.title,
+    c.transcribing,
+    errorMsg,
+    lastReplyText,
+    lastUserText,
+    mode,
+    open,
+    phase,
+  ]);
 
   useEffect(() => {
     if (!open) {

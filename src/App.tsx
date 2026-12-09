@@ -753,6 +753,8 @@ export function App() {
     return 'Imperal LLM';
   }, [cloudByollm]);
 
+  const [mobileVoiceOpen, setMobileVoiceOpen] = useState(false);
+
   const handleMobileVoiceTurn = useCallback(async (transcript: string): Promise<string> => {
     const clean = transcript.trim();
     if (!clean) return '';
@@ -1027,6 +1029,8 @@ export function App() {
               activeModelLabel={mobileActiveModelLabel}
               userLabel={user.email || user.nickname || undefined}
               onVoiceTurn={handleMobileVoiceTurn}
+              voiceOpen={mobileVoiceOpen}
+              onVoiceOpenChange={setMobileVoiceOpen}
               renderByollm={() => (
                 <ByollmTab byollm={byollm} setByollm={setByollm} cloudOnly />
               )}
@@ -1077,6 +1081,7 @@ export function App() {
                 onActiveSessionChange={setActiveSessionId}
                 newChatSignal={newChatSignal}
                 enableLocalCoding={false}
+                onOpenLiveVoice={() => setMobileVoiceOpen(true)}
               />
             </MobileUltraShell>
           ) : (

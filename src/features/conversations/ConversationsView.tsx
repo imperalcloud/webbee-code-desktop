@@ -41,6 +41,7 @@ import {
   Smartphone,
   Clock,
   Folder,
+  AudioLines,
 } from 'lucide-react';
 import { invokeCommand, listenEvent, isTauriEnvironment, openExternalUrl } from '../../lib/bridge';
 import { api } from '../../lib/api';
@@ -121,6 +122,8 @@ export interface ConversationsViewProps {
   newChatSignal?: number;
   /** Enable integrated local Webbee Code agent sessions (true on Desktop, false on Mobile). */
   enableLocalCoding?: boolean;
+  /** Opens full-screen Live Conversation voice overlay (mobile). */
+  onOpenLiveVoice?: () => void;
 }
 
 interface TurnActionItem {
@@ -480,6 +483,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   onNavigate,
   newChatSignal = 0,
   enableLocalCoding = true,
+  onOpenLiveVoice,
 }) => {
   const { t, locale } = useI18n();
   const isRu = locale === 'ru';
@@ -583,7 +587,26 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [draftText, setDraftText] = useState('');
   const [dragOver, setDragOver] = useState(false);
   const clientSurface = useMemo(() => getClientSurface(), []);
+  const isMobileSurface = clientSurface === 'ios' || clientSurface === 'android-phone';
   const [voiceBands, setVoiceBands] = useState<number[]>(() => new Array(12).fill(0.08));
+  const [voiceAutoSend, setVoiceAutoSend] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('webbee.voiceDictationAutoSend') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleVoiceAutoSend = useCallback(() => {
+    setVoiceAutoSend((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('webbee.voiceDictationAutoSend', next ? '1' : '0');
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
   const [composerMenuOpen, setComposerMenuOpen] = useState(false);
   const [telegramModalOpen, setTelegramModalOpen] = useState(false);
   const [telegramLinked, setTelegramLinked] = useState<boolean | null>(null);
@@ -1302,7 +1325,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         if (prev) {
           return sorted.find((c) => c.id === prev.id) || sorted[0] || null;
         }
-        return sorted.find((c) => classifyConversationChannel(c as Partial<ConversationSummary> & Record<string, unknown>).kind === 'desktop') || sorted[0] || null;
+        const preferredKind = clientSurface === 'ios' ? 'ios' : clientSurface === 'android-phone' ? 'mobile' : 'desktop';
+        return sorted.find((c) => classifyConversationChannel(c as Partial<ConversationSummary> & Record<string, unknown>).kind === preferredKind) || sorted[0] || null;
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1413,7 +1437,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   const handleCreateNewChat = useCallback(
     async (initialTitle?: string): Promise<ConversationSummary | null> => {
-      const title = (initialTitle || '').trim() || `Webbee Desktop · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      const brandTitle = isMobileSurface ? 'Webbee Mobile' : 'Webbee Desktop';
+      const title = (initialTitle || '').trim() || `${brandTitle} · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
       if (isTauriEnvironment()) {
         const created = await invokeCommand<ConversationSummary>('create_conversation', { title });
         await loadConversations(created.id);
@@ -1601,7 +1626,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       try {
         let conv = selectedConv;
         if (!conv) {
-          conv = await handleCreateNewChat(text.slice(0, 48) || fallbackAttachNames.slice(0, 48) || 'Webbee Desktop Chat');
+          conv = await handleCreateNewChat(text.slice(0, 48) || fallbackAttachNames.slice(0, 48) || (isMobileSurface ? 'Webbee Mobile Chat' : 'Webbee Desktop Chat'));
         }
         if (!conv?.id) {
           throw new Error('Could not resolve active conversation');
@@ -1901,6 +1926,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
     setRecording(false);
     setVoiceBands(new Array(12).fill(0.08));
+    if (isTauriEnvironment()) {
+      void invokeCommand('end_live_activity').catch(() => {});
+    }
   }, []);
 
   const handleToggleVoiceRecord = async () => {
@@ -1912,6 +1940,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       setRecording(false);
       setVoiceBands(new Array(12).fill(0.08));
       setTranscribing(true);
+      if (isTauriEnvironment()) {
+        void invokeCommand('update_live_activity', {
+          phase: 'transcribing',
+          mode: 'push',
+          subtitle: isRu ? 'Распознаю голос…' : 'Transcribing…',
+          transcript: '',
+          reply: '',
+        }).catch(() => {});
+      }
       try {
         const clip = await rec.stop();
         if (!isValidRecordedClip(clip)) {
@@ -1941,7 +1978,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         }
         const spoken = (stt?.text || stt?.transcript || '').trim();
         if (spoken) {
-          await handleSendText(spoken, undefined, true);
+          if (voiceAutoSend) {
+            await handleSendText(spoken, undefined, true);
+          } else {
+            setDraftText((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
+            window.requestAnimationFrame(() => {
+              resizeComposer();
+              composerTextareaRef.current?.focus();
+            });
+          }
         } else {
           setError(
             isRu
@@ -1953,6 +1998,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         setError(err instanceof Error ? err.message : String(err));
       } finally {
         setTranscribing(false);
+        if (isTauriEnvironment()) {
+          void invokeCommand('end_live_activity').catch(() => {});
+        }
       }
       return;
     }
@@ -1976,9 +2024,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         },
       });
       setRecording(true);
+      if (isTauriEnvironment()) {
+        void invokeCommand('update_live_activity', {
+          phase: 'listening',
+          mode: 'push',
+          subtitle: isRu ? 'Диктовка голосом…' : 'Voice dictation…',
+          transcript: '',
+          reply: '',
+        }).catch(() => {});
+      }
     } catch (err) {
       voiceRecorderRef.current = null;
       setRecording(false);
+      if (isTauriEnvironment()) {
+        void invokeCommand('end_live_activity').catch(() => {});
+      }
       setError(err instanceof Error ? err.message : String(err));
     }
   };
@@ -3422,7 +3482,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               </div>
             )}
 
-            {/* Raised Pill Composer matching Panel Hub ChatInput */}
+            {/* Raised Pill Composer matching Panel Hub ChatInput (+ bottom-right Live Voice button on mobile) */}
+            <div className="flex items-end gap-2 min-w-0 max-w-full">
             <div
               data-testid="hub-composer-field"
               onDragOver={(e) => {
@@ -3437,7 +3498,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   void handleUploadBrowserFiles(e.dataTransfer.files);
                 }
               }}
-              className={`composer-field relative flex flex-col gap-2 rounded-[1.25rem] border px-3 sm:px-4 py-2.5 min-w-0 max-w-full ${
+              className={`composer-field relative flex-1 flex flex-col gap-2 rounded-[1.25rem] border px-3 sm:px-4 py-2.5 min-w-0 max-w-full ${
                 dragOver ? 'is-drop-target' : ''
               }`}
             >
@@ -3472,6 +3533,29 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       className="ml-1 shrink-0"
                     />
                   </div>
+                  <button
+                    type="button"
+                    data-testid="composer-voice-autosend-toggle"
+                    onClick={toggleVoiceAutoSend}
+                    className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                      voiceAutoSend
+                        ? 'border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/15 text-[var(--imp-color-primary)]'
+                        : 'border-hair bg-app text-muted hover:text-body'
+                    }`}
+                    title={
+                      isRu
+                        ? voiceAutoSend
+                          ? 'Режим: сразу отправлять после записи'
+                          : 'Режим: вставлять текст в поле ввода'
+                        : voiceAutoSend
+                          ? 'Mode: auto-send after recording'
+                          : 'Mode: insert transcript into input'
+                    }
+                  >
+                    {voiceAutoSend
+                      ? isRu ? 'Сразу' : 'Auto-send'
+                      : isRu ? 'В текст' : 'To input'}
+                  </button>
                   <button
                     type="button"
                     data-testid="composer-voice-cancel"
@@ -3641,30 +3725,48 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   <Square className="h-3.5 w-3.5 fill-current" />
                 </button>
               )}
+              {(!onOpenLiveVoice || draftText.trim().length > 0 || uploadedAttachments.length > 0 || sending) && (
+                <button
+                  type="button"
+                  data-testid="composer-send"
+                  onClick={() => void submitDraft()}
+                  disabled={!draftText.trim() && uploadedAttachments.length === 0}
+                  aria-label={
+                    sending
+                      ? isRu
+                        ? 'Добавить в очередь'
+                        : 'Queue message'
+                      : t('chat.send')
+                  }
+                  title={
+                    sending
+                      ? isRu
+                        ? 'Добавить в очередь (Enter)'
+                        : 'Queue follow-up (Enter)'
+                      : t('chat.send')
+                  }
+                  className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center bg-blue-600 hover:bg-blue-500 active:scale-95 text-white transition-all disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <ArrowUp className="h-4 w-4" />
+                </button>
+              )}
+              </div>
+            </div>
+            {onOpenLiveVoice && (
               <button
                 type="button"
-                data-testid="composer-send"
-                onClick={() => void submitDraft()}
-                disabled={!draftText.trim() && uploadedAttachments.length === 0}
-                aria-label={
-                  sending
-                    ? isRu
-                      ? 'Добавить в очередь'
-                      : 'Queue message'
-                    : t('chat.send')
-                }
-                title={
-                  sending
-                    ? isRu
-                      ? 'Добавить в очередь (Enter)'
-                      : 'Queue follow-up (Enter)'
-                    : t('chat.send')
-                }
-                className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center bg-blue-600 hover:bg-blue-500 active:scale-95 text-white transition-all disabled:opacity-45 disabled:cursor-not-allowed"
+                data-testid="composer-live-voice"
+                onClick={() => {
+                  mobileAudioPlayer.unlock();
+                  onOpenLiveVoice();
+                }}
+                aria-label={isRu ? 'Живой разговор' : 'Live Voice'}
+                title={isRu ? 'Живой разговор' : 'Live Voice'}
+                className="shrink-0 h-[44px] w-[44px] rounded-full flex items-center justify-center bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] shadow-sm active:scale-95 transition-transform"
               >
-                <ArrowUp className="h-4 w-4" />
+                <AudioLines className="h-5 w-5" />
               </button>
-              </div>
+            )}
             </div>
           </div>
         </div>

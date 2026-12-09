@@ -29,8 +29,8 @@ export interface VadConfig {
 
 export const DEFAULT_VAD_CONFIG: VadConfig = {
   speechThreshold: 0.022,
-  silenceCommitMs: 1550,
-  minSpeechMs: 320,
+  silenceCommitMs: 1050,
+  minSpeechMs: 280,
   maxUtteranceMs: 45_000,
 };
 
