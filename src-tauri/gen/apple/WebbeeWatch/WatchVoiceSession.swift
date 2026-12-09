@@ -50,8 +50,8 @@ final class WatchVoiceSession: NSObject, ObservableObject, AVAudioRecorderDelega
 
     // Thresholds tuned for Apple Watch mic
     private let speechPowerThresholdDb: Float = -34.0
-    private let silenceCommitSeconds: TimeInterval = 1.45
-    private let minSpeechSeconds: TimeInterval = 0.30
+    private let silenceCommitSeconds: TimeInterval = 0.85
+    private let minSpeechSeconds: TimeInterval = 0.22
     private let maxUtteranceSeconds: TimeInterval = 35.0
 
     init(authStore: WatchAuthStore) {
@@ -313,6 +313,9 @@ final class WatchVoiceSession: NSObject, ObservableObject, AVAudioRecorderDelega
                     text: reply.text,
                     token: ttsToken,
                     gatewayUrl: gatewayUrl,
+                    mode: "live",
+                    stream: true,
+                    turnId: reply.assistantMessageId,
                     onRefreshToken: refreshCallback
                 )
                 try Task.checkCancellation()

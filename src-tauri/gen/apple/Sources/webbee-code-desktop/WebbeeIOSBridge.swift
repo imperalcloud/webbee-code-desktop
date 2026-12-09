@@ -19,6 +19,7 @@ public final class WebbeeIOSBridge: NSObject, WCSessionDelegate {
     private var syncTimer: Timer?
     private var started = false
     private var currentLiveActivityId: String?
+    private var isVoiceChatAudioMode = false
 
     private override init() {
         super.init()
@@ -53,7 +54,7 @@ public final class WebbeeIOSBridge: NSObject, WCSessionDelegate {
     }
 
     @objc private func handleAppDidBecomeActive() {
-        configureAudioSession()
+        configureAudioSession(voiceChat: isVoiceChatAudioMode)
         syncAuthToWatch(force: false)
     }
 
@@ -76,6 +77,11 @@ public final class WebbeeIOSBridge: NSObject, WCSessionDelegate {
         transcript: String,
         reply: String
     ) {
+        let normalizedPhase = phase.isEmpty ? "idle" : phase
+        let normalizedMode = mode.isEmpty ? "live" : mode
+        let wantVoiceChat = normalizedMode == "live" && normalizedPhase != "idle" && normalizedPhase != "error"
+        setVoiceChatAudioMode(active: wantVoiceChat)
+
         #if canImport(ActivityKit)
         if #available(iOS 16.2, *) {
             Task { @MainActor in
@@ -124,6 +130,7 @@ public final class WebbeeIOSBridge: NSObject, WCSessionDelegate {
     }
 
     public func endLiveActivity() {
+        setVoiceChatAudioMode(active: false)
         #if canImport(ActivityKit)
         if #available(iOS 16.2, *) {
             Task { @MainActor in
@@ -149,10 +156,13 @@ public final class WebbeeIOSBridge: NSObject, WCSessionDelegate {
 
     /// Ensures WKWebView voice recording and TTS audio route to the main speaker (not earpiece)
     /// and cleanly support AirPods / Bluetooth headsets.
-    private func configureAudioSession() {
+    private func configureAudioSession(voiceChat: Bool = false) {
         let session = AVAudioSession.sharedInstance()
         do {
-            var opts: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetoothA2DP, .mixWithOthers]
+            var opts: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetoothA2DP]
+            if !voiceChat {
+                opts.insert(.mixWithOthers)
+            }
             if #available(iOS 26.0, *) {
                 opts.insert(.allowBluetoothHFP)
             } else {
@@ -160,12 +170,28 @@ public final class WebbeeIOSBridge: NSObject, WCSessionDelegate {
             }
             try session.setCategory(
                 .playAndRecord,
-                mode: .default,
+                mode: voiceChat ? .voiceChat : .default,
                 options: opts
             )
+            if voiceChat {
+                try? session.setPreferredIOBufferDuration(0.01)
+                try? session.setPreferredSampleRate(48000)
+            }
             try session.setActive(true, options: [])
+            isVoiceChatAudioMode = voiceChat
+            NSLog("[WebbeeIOSBridge] AVAudioSession configured mode=%@", voiceChat ? "voiceChat(AEC)" : "default")
         } catch {
             NSLog("[WebbeeIOSBridge] AVAudioSession configuration warning: %@", error.localizedDescription)
+        }
+    }
+
+    /// Toggles hardware echo cancellation (.voiceChat) once on Live Conversation start/end
+    /// without re-configuring AVAudioSession mid-turn (prevents WKWebView mic glitches).
+    public func setVoiceChatAudioMode(active: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            guard self.isVoiceChatAudioMode != active else { return }
+            self.configureAudioSession(voiceChat: active)
         }
     }
 

@@ -28,9 +28,9 @@ export interface VadConfig {
 }
 
 export const DEFAULT_VAD_CONFIG: VadConfig = {
-  speechThreshold: 0.022,
-  silenceCommitMs: 1050,
-  minSpeechMs: 280,
+  speechThreshold: 0.020,
+  silenceCommitMs: 720,
+  minSpeechMs: 220,
   maxUtteranceMs: 45_000,
 };
 
@@ -97,6 +97,67 @@ export function stepVadState(
   }
 
   return { next, shouldCommit: false, isSpeakingNow };
+}
+
+// ── Full-Duplex Voice Barge-In Detector (with Hardware AEC) ──────────────────
+
+export interface BargeInConfig {
+  /** Higher RMS threshold than normal VAD to ignore residual AEC speaker bleed. */
+  speechThreshold: number;
+  /** Sustained speech duration (ms) required before interrupting Webbee. */
+  sustainMs: number;
+  /** Initial grace window (ms) after entering monitor mode to skip tap/turn transients. */
+  graceAfterMonitorMs: number;
+}
+
+export const DEFAULT_BARGE_IN_CONFIG: BargeInConfig = {
+  speechThreshold: 0.042,
+  sustainMs: 180,
+  graceAfterMonitorMs: 240,
+};
+
+export interface BargeInState {
+  monitorStartedAt: number;
+  loudStartedAt: number | null;
+}
+
+export function createInitialBargeInState(now = Date.now()): BargeInState {
+  return {
+    monitorStartedAt: now,
+    loudStartedAt: null,
+  };
+}
+
+export interface BargeInTickResult {
+  next: BargeInState;
+  shouldInterrupt: boolean;
+}
+
+/**
+ * Pure deterministic barge-in detector: triggers only when human speech stays above
+ * `speechThreshold` for `sustainMs` after `graceAfterMonitorMs`.
+ */
+export function stepBargeInState(
+  state: BargeInState,
+  rms: number,
+  now: number,
+  config: BargeInConfig = DEFAULT_BARGE_IN_CONFIG
+): BargeInTickResult {
+  if (now - state.monitorStartedAt < config.graceAfterMonitorMs) {
+    return { next: { ...state, loudStartedAt: null }, shouldInterrupt: false };
+  }
+  if (rms >= config.speechThreshold) {
+    const loudStartedAt = state.loudStartedAt ?? now;
+    const sustained = now - loudStartedAt;
+    return {
+      next: { ...state, loudStartedAt },
+      shouldInterrupt: sustained >= config.sustainMs,
+    };
+  }
+  return {
+    next: { ...state, loudStartedAt: null },
+    shouldInterrupt: false,
+  };
 }
 
 /**
@@ -270,6 +331,8 @@ function getAudioContextCtor(): AudioContextCtor | null {
 class MobileAudioPlayer {
   private ctx: AudioContext | null = null;
   private activeSource: AudioBufferSourceNode | null = null;
+  private scheduledSources: Set<AudioBufferSourceNode> = new Set();
+  private nextStartTime = 0;
   private activeHtmlAudio: HTMLAudioElement | null = null;
   private activeObjectUrl: string | null = null;
 
@@ -299,6 +362,17 @@ class MobileAudioPlayer {
   }
 
   stop(): void {
+    this.nextStartTime = 0;
+    for (const src of this.scheduledSources) {
+      try {
+        src.onended = null;
+        src.stop();
+        src.disconnect();
+      } catch {
+        // ignore already stopped
+      }
+    }
+    this.scheduledSources.clear();
     if (this.activeSource) {
       try {
         this.activeSource.onended = null;
@@ -404,6 +478,87 @@ class MobileAudioPlayer {
         reject(err);
       });
     });
+  }
+
+  private async ensureContext(): Promise<AudioContext | null> {
+    const Ctor = getAudioContextCtor();
+    if (!Ctor) return null;
+    if (!this.ctx || this.ctx.state === 'closed') {
+      this.ctx = new Ctor();
+    }
+    if (this.ctx.state === 'suspended') {
+      await this.ctx.resume();
+    }
+    return this.ctx;
+  }
+
+  /** Pre-decodes a base64 audio chunk into an AudioBuffer while the previous chunk plays. */
+  async decodeBase64(audioBase64: string): Promise<AudioBuffer | null> {
+    try {
+      const ctx = await this.ensureContext();
+      if (!ctx) return null;
+      const arrayBuf = base64ToArrayBuffer(audioBase64);
+      return await ctx.decodeAudioData(arrayBuf.slice(0));
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Plays a pre-decoded AudioBuffer scheduled back-to-back on the Web Audio clock
+   * for zero inter-sentence gap. Resolves when playback finishes (or is stopped).
+   */
+  async playDecodedBuffer(decoded: AudioBuffer): Promise<void> {
+    const ctx = await this.ensureContext();
+    if (!ctx) return;
+    await new Promise<void>((resolve) => {
+      const src = ctx.createBufferSource();
+      src.buffer = decoded;
+      src.connect(ctx.destination);
+      const startAt = Math.max(ctx.currentTime + 0.005, this.nextStartTime);
+      this.nextStartTime = startAt + decoded.duration;
+      this.activeSource = src;
+      this.scheduledSources.add(src);
+      src.onended = () => {
+        this.scheduledSources.delete(src);
+        if (this.activeSource === src) {
+          this.activeSource = null;
+        }
+        resolve();
+      };
+      src.start(startAt);
+    });
+  }
+
+  /**
+   * Schedules a raw signed 16-bit little-endian mono PCM chunk (Stage 2 WS 24kHz)
+   * seamlessly onto the Web Audio timeline with zero click or inter-frame gap.
+   */
+  async enqueuePcm16(pcmBytes: Uint8Array, sampleRate = 24_000): Promise<void> {
+    if (pcmBytes.byteLength < 2) return;
+    const ctx = await this.ensureContext();
+    if (!ctx) return;
+    const sampleCount = Math.floor(pcmBytes.byteLength / 2);
+    const buffer = ctx.createBuffer(1, sampleCount, sampleRate);
+    const channel = buffer.getChannelData(0);
+    const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, sampleCount * 2);
+    for (let i = 0; i < sampleCount; i += 1) {
+      channel[i] = view.getInt16(i * 2, true) / 32768;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+    const startAt = Math.max(ctx.currentTime + 0.01, this.nextStartTime);
+    this.nextStartTime = startAt + buffer.duration;
+    this.activeSource = src;
+    this.scheduledSources.add(src);
+    src.onended = () => {
+      this.scheduledSources.delete(src);
+      if (this.activeSource === src) {
+        this.activeSource = null;
+      }
+    };
+    src.start(startAt);
   }
 }
 
@@ -757,5 +912,274 @@ export class MobileVoiceRecorder {
     this.recorder = null;
     this.mediaChunks = [];
     this.pcmChunks = [];
+  }
+}
+
+// ── Full-Duplex Continuous Live Microphone (Hardware AEC + Pre-Roll + Barge-In) ─
+
+export type LiveMicMode = 'capture' | 'monitor';
+
+export interface FullDuplexLiveMicCallbacks {
+  onLevel?: (rms: number) => void;
+  onBands?: (bands: number[]) => void;
+  /** Fires in capture mode once VAD detects end of utterance (or commitNow is called). */
+  onUtteranceReady?: (clip: RecordedAudioClip) => void;
+  /** Fires in monitor mode when sustained human voice interrupts Webbee. */
+  onBargeIn?: () => void;
+}
+
+export interface FullDuplexLiveMicOptions {
+  vadConfig?: VadConfig;
+  bargeInConfig?: BargeInConfig;
+  /** Pre-roll audio (ms) retained before barge-in so the first syllable is never clipped. */
+  preRollMs?: number;
+  callbacks?: FullDuplexLiveMicCallbacks;
+}
+
+/**
+ * Keeps the microphone stream open continuously across an entire Live Conversation
+ * session so Webbee can listen and speak simultaneously (full-duplex):
+ * - In `capture` mode: buffers PCM and commits a compact 16kHz WAV clip on VAD silence.
+ * - In `monitor` mode (while Webbee thinks/speaks): watches live mic energy with
+ *   hardware AEC active; sustained human speech triggers `onBargeIn()` and flips
+ *   straight into `capture` mode pre-seeded with the last 600ms of PCM pre-roll.
+ */
+export class FullDuplexLiveMic {
+  private stream: MediaStream | null = null;
+  private audioCtx: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private scriptNode: ScriptProcessorNode | null = null;
+  private silentGain: GainNode | null = null;
+  private rafId: number | null = null;
+  private mode: LiveMicMode = 'capture';
+  private active = false;
+
+  private sampleRate = 48_000;
+  private preRollMs = 600;
+  private preRollChunks: Float32Array[] = [];
+  private preRollSamples = 0;
+  private utteranceChunks: Float32Array[] = [];
+  private utteranceStartedAt = 0;
+
+  private vadConfig: VadConfig = {
+    speechThreshold: 0.018,
+    silenceCommitMs: 520,
+    minSpeechMs: 180,
+    maxUtteranceMs: 45_000,
+  };
+  private vadState: VadState = createInitialVadState();
+  private bargeInConfig: BargeInConfig = DEFAULT_BARGE_IN_CONFIG;
+  private bargeInState: BargeInState = createInitialBargeInState();
+  private callbacks: FullDuplexLiveMicCallbacks = {};
+
+  get currentMode(): LiveMicMode {
+    return this.mode;
+  }
+
+  get isRunning(): boolean {
+    return this.active;
+  }
+
+  async start(options?: FullDuplexLiveMicOptions): Promise<void> {
+    this.stop();
+    if (options?.vadConfig) this.vadConfig = options.vadConfig;
+    if (options?.bargeInConfig) this.bargeInConfig = options.bargeInConfig;
+    if (typeof options?.preRollMs === 'number') this.preRollMs = Math.max(100, options.preRollMs);
+    this.callbacks = options?.callbacks ?? {};
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      throw new Error('Microphone API unavailable on this device');
+    }
+
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
+    this.stream = stream;
+
+    const Ctor = getAudioContextCtor();
+    if (!Ctor) {
+      this.stop();
+      throw new Error('Web Audio API unavailable for full-duplex capture');
+    }
+
+    const ctx = new Ctor();
+    this.audioCtx = ctx;
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(() => {});
+    }
+    this.sampleRate = ctx.sampleRate || 48_000;
+
+    const src = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.72;
+    src.connect(analyser);
+    this.analyser = analyser;
+
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    const silentGain = ctx.createGain();
+    silentGain.gain.value = 0;
+    this.scriptNode = proc;
+    this.silentGain = silentGain;
+
+    proc.onaudioprocess = (ev) => {
+      if (!this.active) return;
+      const copy = new Float32Array(ev.inputBuffer.getChannelData(0));
+      // Always maintain rolling pre-roll ring buffer
+      this.preRollChunks.push(copy);
+      this.preRollSamples += copy.length;
+      const maxPreRollSamples = Math.ceil((this.sampleRate * this.preRollMs) / 1000);
+      while (this.preRollSamples > maxPreRollSamples && this.preRollChunks.length > 1) {
+        const dropped = this.preRollChunks.shift();
+        if (dropped) this.preRollSamples -= dropped.length;
+      }
+      if (this.mode === 'capture') {
+        this.utteranceChunks.push(copy);
+      }
+    };
+
+    src.connect(proc);
+    proc.connect(silentGain);
+    silentGain.connect(ctx.destination);
+
+    this.active = true;
+    this.enterCaptureMode(false);
+
+    const timeBuf = new Float32Array(analyser.fftSize);
+    const freqBuf = new Uint8Array(analyser.frequencyBinCount);
+    const tick = () => {
+      if (!this.active || !this.analyser) return;
+      this.analyser.getFloatTimeDomainData(timeBuf);
+      const rms = computeRms(timeBuf);
+      this.callbacks.onLevel?.(rms);
+
+      if (this.callbacks.onBands) {
+        this.analyser.getByteFrequencyData(freqBuf);
+        const bandCount = 12;
+        const maxBin = Math.min(freqBuf.length, Math.max(24, Math.floor(freqBuf.length * 0.45)));
+        const step = Math.max(1, Math.floor(maxBin / bandCount));
+        const bands: number[] = [];
+        for (let b = 0; b < bandCount; b += 1) {
+          let sum = 0;
+          const start = b * step;
+          const end = Math.min(maxBin, start + step);
+          for (let i = start; i < end; i += 1) sum += freqBuf[i];
+          const avg = end > start ? sum / ((end - start) * 255) : 0;
+          bands.push(Math.min(1, Math.max(0.06, avg * 1.45)));
+        }
+        this.callbacks.onBands(bands);
+      }
+
+      const now = Date.now();
+      if (this.mode === 'capture') {
+        const res = stepVadState(this.vadState, rms, now, this.vadConfig);
+        this.vadState = res.next;
+        if (res.shouldCommit) {
+          this.commitNow();
+        }
+      } else if (this.mode === 'monitor') {
+        const bRes = stepBargeInState(this.bargeInState, rms, now, this.bargeInConfig);
+        this.bargeInState = bRes.next;
+        if (bRes.shouldInterrupt) {
+          // Flip straight into capture pre-seeded with the 600ms pre-roll buffer
+          this.enterCaptureMode(true);
+          this.callbacks.onBargeIn?.();
+        }
+      }
+
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  /** Switches into active utterance capture (optionally seeding with the pre-roll buffer). */
+  enterCaptureMode(withPreRoll = false): void {
+    const now = Date.now();
+    this.mode = 'capture';
+    this.utteranceStartedAt = now;
+    this.utteranceChunks = withPreRoll ? [...this.preRollChunks] : [];
+    this.vadState = createInitialVadState(now);
+    if (withPreRoll) {
+      // User is already speaking (triggered via barge-in)
+      this.vadState.speechDetected = true;
+      this.vadState.speechStartedAt = now - Math.min(this.preRollMs, 200);
+      this.vadState.lastSpeechAt = now;
+    }
+  }
+
+  /** Switches into AEC barge-in monitoring while Webbee thinks/speaks (mic stays live). */
+  enterMonitorMode(): void {
+    this.mode = 'monitor';
+    this.utteranceChunks = [];
+    this.bargeInState = createInitialBargeInState(Date.now());
+  }
+
+  /** Immediately commits the currently buffered utterance as a 16kHz mono WAV clip. */
+  commitNow(): RecordedAudioClip | null {
+    if (!this.active || this.mode !== 'capture') return null;
+    const durationMs = Math.max(0, Date.now() - this.utteranceStartedAt);
+    const chunks = this.utteranceChunks;
+    this.enterMonitorMode();
+    if (chunks.length === 0) return null;
+    const wav = encodePcmToWav(chunks, this.sampleRate, 16_000);
+    const clip: RecordedAudioClip = {
+      base64: arrayBufferToBase64(wav),
+      mimeType: 'audio/wav',
+      filename: 'voice.wav',
+      durationMs,
+      byteLength: wav.byteLength,
+    };
+    this.callbacks.onUtteranceReady?.(clip);
+    return clip;
+  }
+
+  stop(): void {
+    this.active = false;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.scriptNode) {
+      try {
+        this.scriptNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.scriptNode = null;
+    }
+    if (this.silentGain) {
+      try {
+        this.silentGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.silentGain = null;
+    }
+    if (this.audioCtx) {
+      try {
+        void this.audioCtx.close();
+      } catch {
+        // ignore
+      }
+      this.audioCtx = null;
+    }
+    this.analyser = null;
+    if (this.stream) {
+      this.stream.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // ignore
+        }
+      });
+      this.stream = null;
+    }
+    this.preRollChunks = [];
+    this.preRollSamples = 0;
+    this.utteranceChunks = [];
   }
 }

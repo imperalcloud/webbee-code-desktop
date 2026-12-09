@@ -18,6 +18,7 @@ import { VerificationCenterView } from '../verification/VerificationCenterView';
 import { useVerificationCenter } from '../verification/useVerificationCenter';
 import { MobileSheet } from './MobileSheet';
 import { MobileVoiceOverlay } from './MobileVoiceOverlay';
+import type { LiveVoiceTurnHooks } from './liveVoicePipeline';
 import './mobile.css';
 
 export type MobileSheetKind =
@@ -44,7 +45,7 @@ export interface MobileUltraShellProps {
   /** User display email or name shown subtly in the menu sheet. */
   userLabel?: string;
   /** Voice turn callback for MobileVoiceOverlay (returns assistant reply text). */
-  onVoiceTurn?: (transcript: string) => Promise<string>;
+  onVoiceTurn?: (transcript: string, hooks?: LiveVoiceTurnHooks) => Promise<string>;
   /** Optional controlled open state for the Live Voice overlay (triggered from composer). */
   voiceOpen?: boolean;
   onVoiceOpenChange?: (open: boolean) => void;

@@ -340,6 +340,7 @@ class ApiClient {
     conversation_id?: string;
     ext_id?: string;
     attachments?: unknown[];
+    voice_mode?: 'off' | 'live';
   }): Promise<{
     ok: boolean;
     message_id?: string;
@@ -372,6 +373,9 @@ class ApiClient {
       if (validAtt.length > 0) {
         body.attachments = validAtt;
       }
+    }
+    if (params.voice_mode === 'live' || params.voice_mode === 'off') {
+      body.voice_mode = params.voice_mode;
     }
 
     try {
@@ -1233,15 +1237,50 @@ class ApiClient {
     text?: string;
     message_id?: string;
     voice?: string;
+    mode?: 'live' | 'standard';
+    stream?: boolean;
+    turn_id?: string;
   }): Promise<{ audio_blob: Blob; content_type: string }> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Imperal-Surface': getClientSurface(),
+    };
     if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
-    const response = await gatewayFetch(`${this.baseUrl}/v1/voice/speak`, {
+
+    const isLive = params.mode === 'live';
+    const basePayload: Record<string, unknown> = {};
+    if (params.text !== undefined) basePayload.text = params.text;
+    if (params.message_id !== undefined) basePayload.message_id = params.message_id;
+    if (params.voice !== undefined) basePayload.voice = params.voice;
+
+    const livePayload: Record<string, unknown> = { ...basePayload };
+    if (isLive) {
+      livePayload.mode = 'live';
+      livePayload.stream = params.stream ?? true;
+      const tid = typeof params.turn_id === 'string' ? params.turn_id.trim() : '';
+      if (tid) livePayload.turn_id = tid;
+    }
+
+    const primaryUrl = isLive
+      ? `${this.baseUrl}/v1/voice/speak/live`
+      : `${this.baseUrl}/v1/voice/speak`;
+
+    let response = await gatewayFetch(primaryUrl, {
       method: 'POST',
       headers,
-      body: JSON.stringify(params),
+      body: JSON.stringify(isLive ? livePayload : basePayload),
       responseBase64: true,
     });
+
+    if (isLive && (response.status === 404 || response.status === 405)) {
+      response = await gatewayFetch(`${this.baseUrl}/v1/voice/speak`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(basePayload),
+        responseBase64: true,
+      });
+    }
+
     if (!response.ok) {
       const txt = await response.text().catch(() => '');
       throw new ApiRequestError(response.status, txt || `HTTP ${response.status}`);

@@ -4,6 +4,7 @@ import type { ResolvedLocale } from '../../lib/ui-helpers';
 import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
 import { api } from '../../lib/api';
 import {
+  FullDuplexLiveMic,
   MobileVoiceRecorder,
   base64ToArrayBuffer,
   isValidRecordedClip,
@@ -12,6 +13,13 @@ import {
   type RecordedAudioClip,
 } from './mobileVoice';
 import { VoiceEqualizer } from './VoiceEqualizer';
+import {
+  SentenceStreamChunker,
+  StreamingVoiceSpeaker,
+  type LiveVoiceTurnHooks,
+  type LiveVoiceTurnSignal,
+  type SynthesizedAudioChunk,
+} from './liveVoicePipeline';
 
 export type MobileVoicePhase =
   | 'idle'
@@ -28,7 +36,7 @@ export interface MobileVoiceOverlayProps {
   onClose: () => void;
   locale?: ResolvedLocale;
   /** Sends transcribed text to the active Webbee conversation and returns the assistant reply text. */
-  onSendVoiceMessage: (transcript: string) => Promise<string | null | void>;
+  onSendVoiceMessage: (transcript: string, hooks?: LiveVoiceTurnHooks) => Promise<string | null | void>;
   /** Optional voice id for TTS playback. */
   voiceId?: string;
   initialMode?: MobileVoiceMode;
@@ -87,6 +95,10 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const recorderRef = useRef<MobileVoiceRecorder | null>(null);
+  const fullDuplexMicRef = useRef<FullDuplexLiveMic | null>(null);
+  const speakerRef = useRef<StreamingVoiceSpeaker | null>(null);
+  const turnSignalRef = useRef<LiveVoiceTurnSignal | null>(null);
+  const turnIdRef = useRef<string | null>(null);
   const openRef = useRef(open);
   const modeRef = useRef(mode);
   const processingRef = useRef(false);
@@ -101,8 +113,15 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
 
   const stopAll = useCallback(() => {
     processingRef.current = false;
+    if (turnSignalRef.current) {
+      turnSignalRef.current.aborted = true;
+      turnSignalRef.current = null;
+    }
+    fullDuplexMicRef.current?.stop();
+    fullDuplexMicRef.current = null;
     recorderRef.current?.cancel();
     recorderRef.current = null;
+    speakerRef.current?.interrupt();
     mobileAudioPlayer.stop();
     setLevel(0);
     setBands(new Array(12).fill(0.08));
@@ -189,120 +208,282 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
     return (res?.text || res?.transcript || '').trim();
   }, []);
 
-  const speakReply = useCallback(
-    async (text: string): Promise<void> => {
+  const synthesizeChunk = useCallback(
+    async (text: string): Promise<SynthesizedAudioChunk | null> => {
       const clean = sanitizeSpeakText(text);
-      if (!clean) return;
+      if (!clean) return null;
       if (isTauriEnvironment()) {
         const res = await invokeCommand<{ audio_base64?: string; content_type?: string }>(
           'voice_speak',
           {
             text: clean,
             voice: voiceId,
+            mode: 'live',
+            stream: true,
+            turn_id: turnIdRef.current || undefined,
           }
         );
-        if (res?.audio_base64 && openRef.current) {
-          await mobileAudioPlayer.playBase64(
-            res.audio_base64,
-            res.content_type || 'audio/mpeg'
-          );
-        }
-        return;
+        if (!res?.audio_base64) return null;
+        return {
+          base64: res.audio_base64,
+          contentType: res.content_type || 'audio/mpeg',
+        };
       }
-      const res = await api.speakText({ text: clean, voice: voiceId });
+      const res = await api.speakText({
+        text: clean,
+        voice: voiceId,
+        mode: 'live',
+        stream: true,
+        turn_id: turnIdRef.current || undefined,
+      });
       const buf = await res.audio_blob.arrayBuffer();
       const bytes = new Uint8Array(buf);
       let bin = '';
       for (let i = 0; i < bytes.length; i += 0x8000) {
         bin += String.fromCharCode(...bytes.subarray(i, Math.min(i + 0x8000, bytes.length)));
       }
-      if (openRef.current) {
-        await mobileAudioPlayer.playBase64(btoa(bin), res.content_type || 'audio/mpeg');
-      }
+      return {
+        base64: btoa(bin),
+        contentType: res.content_type || 'audio/mpeg',
+      };
     },
     [voiceId]
   );
 
   const startListeningRef = useRef<() => Promise<void>>(async () => {});
 
-  const commitRecording = useCallback(async () => {
-    if (processingRef.current || !recorderRef.current) return;
-    processingRef.current = true;
-    setLevel(0);
-    setBands(new Array(12).fill(0.08));
-    setPhase('transcribing');
-    setErrorMsg(null);
+  const resumeLiveCapture = useCallback((delayMs = 0) => {
+    const resume = () => {
+      if (!openRef.current || modeRef.current !== 'live' || processingRef.current) return;
+      const duplex = fullDuplexMicRef.current;
+      if (duplex && duplex.isRunning) {
+        duplex.enterCaptureMode(false);
+        setPhase('listening');
+      } else {
+        void startListeningRef.current();
+      }
+    };
+    if (delayMs > 0) {
+      window.setTimeout(resume, delayMs);
+    } else {
+      resume();
+    }
+  }, []);
 
-    try {
-      const clip = await recorderRef.current.stop();
-      recorderRef.current = null;
+  const processRecordedClip = useCallback(
+    async (clip: RecordedAudioClip) => {
+      if (processingRef.current || !openRef.current) return;
+      processingRef.current = true;
+      setLevel(0);
+      setBands(new Array(12).fill(0.08));
+      setPhase('transcribing');
+      setErrorMsg(null);
 
-      const transcript = await transcribeClip(clip);
-      if (!openRef.current) return;
+      const signal: LiveVoiceTurnSignal = { aborted: false };
+      turnSignalRef.current = signal;
+      turnIdRef.current = null;
 
-      if (!transcript) {
-        setErrorMsg(c.noSpeech);
-        processingRef.current = false;
-        if (modeRef.current === 'live' && openRef.current) {
-          setTimeout(() => {
-            if (openRef.current && modeRef.current === 'live') {
-              void startListeningRef.current();
+      try {
+        const transcript = await transcribeClip(clip);
+        if (!openRef.current || signal.aborted) return;
+
+        if (!transcript) {
+          setErrorMsg(c.noSpeech);
+          processingRef.current = false;
+          if (modeRef.current === 'live' && openRef.current && !signal.aborted) {
+            resumeLiveCapture(350);
+          } else {
+            setPhase('idle');
+          }
+          return;
+        }
+
+        setLastUserText(transcript);
+        setLastReplyText('');
+        setPhase('thinking');
+
+        const chunker = new SentenceStreamChunker();
+        const speaker = new StreamingVoiceSpeaker(
+          {
+            synthesize: synthesizeChunk,
+            decode: (audio) => mobileAudioPlayer.decodeBase64(audio.base64),
+            play: async (audio) => {
+              if (!openRef.current || signal.aborted) return;
+              if (audio.decoded) {
+                await mobileAudioPlayer.playDecodedBuffer(audio.decoded);
+              } else {
+                await mobileAudioPlayer.playBase64(audio.base64, audio.contentType);
+              }
+            },
+            stopPlayback: () => mobileAudioPlayer.stop(),
+            onSpeakingStart: () => {
+              if (openRef.current && !signal.aborted) {
+                setPhase('speaking');
+              }
+            },
+            onError: (ttsErr) => {
+              if (openRef.current && !signal.aborted) {
+                setErrorMsg(ttsErr.message);
+              }
+            },
+          },
+          2
+        );
+        speakerRef.current?.interrupt();
+        speakerRef.current = speaker;
+
+        let sawStreamDelta = false;
+        const reply = await onSendVoiceMessage(transcript, {
+          signal,
+          onTurnId: (id) => {
+            turnIdRef.current = id;
+          },
+          onDelta: (delta, accumulated) => {
+            if (!openRef.current || signal.aborted) return;
+            sawStreamDelta = true;
+            setLastReplyText(accumulated);
+            const ready = chunker.push(delta);
+            for (const sentence of ready) {
+              speaker.enqueue(sentence);
             }
-          }, 900);
+          },
+        });
+        if (!openRef.current || signal.aborted) {
+          speaker.interrupt();
+          return;
+        }
+
+        const finalText = typeof reply === 'string' ? reply.trim() : '';
+        if (finalText) {
+          setLastReplyText(finalText);
+          if (!sawStreamDelta) {
+            for (const sentence of chunker.push(finalText)) {
+              speaker.enqueue(sentence);
+            }
+          }
+          for (const tail of chunker.flush()) {
+            speaker.enqueue(tail);
+          }
+          await speaker.waitForIdle();
+        }
+
+        if (!openRef.current || signal.aborted) return;
+        processingRef.current = false;
+        if (openRef.current && modeRef.current === 'live') {
+          resumeLiveCapture(0);
         } else {
           setPhase('idle');
         }
-        return;
-      }
-
-      setLastUserText(transcript);
-      setPhase('thinking');
-
-      const reply = await onSendVoiceMessage(transcript);
-      if (!openRef.current) return;
-
-      if (typeof reply === 'string' && reply.trim()) {
-        setLastReplyText(reply.trim());
-        setPhase('speaking');
-        try {
-          await speakReply(reply.trim());
-        } catch (ttsErr) {
-          setErrorMsg(ttsErr instanceof Error ? ttsErr.message : String(ttsErr));
+      } catch (err) {
+        if (signal.aborted) return;
+        processingRef.current = false;
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+        setPhase('error');
+      } finally {
+        if (turnSignalRef.current === signal) {
+          turnSignalRef.current = null;
         }
       }
+    },
+    [c.noSpeech, onSendVoiceMessage, resumeLiveCapture, synthesizeChunk, transcribeClip]
+  );
 
-      processingRef.current = false;
-      if (openRef.current && modeRef.current === 'live') {
-        void startListeningRef.current();
-      } else {
+  const commitRecording = useCallback(async () => {
+    if (processingRef.current) return;
+    if (modeRef.current === 'live' && fullDuplexMicRef.current?.isRunning) {
+      const clip = fullDuplexMicRef.current.commitNow();
+      if (!clip) {
         setPhase('idle');
       }
+      return;
+    }
+    if (!recorderRef.current) return;
+    const rec = recorderRef.current;
+    recorderRef.current = null;
+    try {
+      const clip = await rec.stop();
+      await processRecordedClip(clip);
     } catch (err) {
       processingRef.current = false;
       setErrorMsg(err instanceof Error ? err.message : String(err));
       setPhase('error');
     }
-  }, [c.noSpeech, onSendVoiceMessage, speakReply, transcribeClip]);
+  }, [processRecordedClip]);
 
   const startListening = useCallback(async () => {
     if (!openRef.current) return;
     // Unlock iOS AudioContext synchronously on user tap before async getUserMedia
     mobileAudioPlayer.unlock();
+    speakerRef.current?.interrupt();
     mobileAudioPlayer.stop();
     setErrorMsg(null);
+
+    if (modeRef.current === 'live') {
+      const existing = fullDuplexMicRef.current;
+      if (existing && existing.isRunning) {
+        existing.enterCaptureMode(false);
+        setPhase('listening');
+        return;
+      }
+      recorderRef.current?.cancel();
+      recorderRef.current = null;
+
+      try {
+        const duplex = new FullDuplexLiveMic();
+        fullDuplexMicRef.current = duplex;
+        setPhase('listening');
+        await duplex.start({
+          callbacks: {
+            onLevel: (rms) => {
+              if (duplex.currentMode === 'capture') {
+                setLevel(Math.min(1, rms * 8));
+              }
+            },
+            onBands: (nextBands) => {
+              if (duplex.currentMode === 'capture') {
+                setBands(nextBands);
+              }
+            },
+            onUtteranceReady: (clip) => {
+              void processRecordedClip(clip);
+            },
+            onBargeIn: () => {
+              if (!openRef.current) return;
+              // Full-duplex voice barge-in: abort active LLM/TTS turn immediately;
+              // FullDuplexLiveMic is already capturing with 600ms pre-roll.
+              if (turnSignalRef.current) {
+                turnSignalRef.current.aborted = true;
+                turnSignalRef.current = null;
+              }
+              speakerRef.current?.interrupt();
+              mobileAudioPlayer.stop();
+              processingRef.current = false;
+              setErrorMsg(null);
+              setPhase('listening');
+            },
+          },
+        });
+      } catch (err) {
+        fullDuplexMicRef.current = null;
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+        setPhase('error');
+      }
+      return;
+    }
+
+    // Push-to-talk mode: single-shot MobileVoiceRecorder
+    fullDuplexMicRef.current?.stop();
+    fullDuplexMicRef.current = null;
 
     try {
       const rec = new MobileVoiceRecorder();
       recorderRef.current = rec;
       setPhase('listening');
       await rec.start({
-        vadEnabled: modeRef.current === 'live',
+        vadEnabled: false,
         callbacks: {
           onLevel: (rms) => setLevel(Math.min(1, rms * 8)),
           onBands: (nextBands) => setBands(nextBands),
-          onVadAutoStop: () => {
-            void commitRecording();
-          },
         },
       });
     } catch (err) {
@@ -310,14 +491,19 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
       setErrorMsg(err instanceof Error ? err.message : String(err));
       setPhase('error');
     }
-  }, [commitRecording]);
+  }, [processRecordedClip]);
 
   startListeningRef.current = startListening;
 
   const handleOrbPress = useCallback(() => {
     mobileAudioPlayer.unlock();
-    if (phase === 'speaking') {
-      // Interrupt Webbee and immediately start listening again
+    if (phase === 'speaking' || phase === 'thinking') {
+      // Instant tap barge-in: abort in-flight SSE/TTS and immediately listen again
+      if (turnSignalRef.current) {
+        turnSignalRef.current.aborted = true;
+        turnSignalRef.current = null;
+      }
+      speakerRef.current?.interrupt();
       mobileAudioPlayer.stop();
       processingRef.current = false;
       void startListening();
@@ -370,7 +556,16 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
             data-testid="voice-mode-live"
             onClick={() => {
               mobileAudioPlayer.unlock();
-              setMode('live');
+              if (modeRef.current !== 'live') {
+                stopAll();
+                modeRef.current = 'live';
+                setMode('live');
+                window.setTimeout(() => {
+                  if (openRef.current && modeRef.current === 'live') {
+                    void startListeningRef.current();
+                  }
+                }, 60);
+              }
             }}
             className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-colors ${
               mode === 'live'
@@ -386,7 +581,11 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
             data-testid="voice-mode-push"
             onClick={() => {
               mobileAudioPlayer.unlock();
-              setMode('push');
+              if (modeRef.current !== 'push') {
+                stopAll();
+                modeRef.current = 'push';
+                setMode('push');
+              }
             }}
             className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-colors ${
               mode === 'push'
@@ -419,7 +618,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
           type="button"
           data-testid="voice-orb-btn"
           onClick={handleOrbPress}
-          disabled={phase === 'transcribing' || phase === 'thinking'}
+          disabled={phase === 'transcribing'}
           aria-label={statusLabel}
           className={`imp-voice-orb ${
             phase === 'listening'

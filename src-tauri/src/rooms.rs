@@ -51,11 +51,52 @@ pub struct ConversationMessage {
     pub metadata: Option<Value>,
 }
 
-fn build_http_client() -> Result<Client, String> {
-    Client::builder()
-        .timeout(Duration::from_secs(20))
+fn build_voice_http_client() -> Result<Client, String> {
+    static VOICE_CLIENT: OnceLock<Client> = OnceLock::new();
+    if let Some(c) = VOICE_CLIENT.get() {
+        return Ok(c.clone());
+    }
+    let built = Client::builder()
+        .timeout(Duration::from_secs(45))
+        .connect_timeout(Duration::from_secs(10))
+        .pool_idle_timeout(Duration::from_secs(90))
+        .pool_max_idle_per_host(8)
+        .tcp_nodelay(true)
         .build()
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let _ = VOICE_CLIENT.set(built.clone());
+    Ok(VOICE_CLIENT.get().cloned().unwrap_or(built))
+}
+
+fn build_http_client() -> Result<Client, String> {
+    static SHARED_CLIENT: OnceLock<Client> = OnceLock::new();
+    if let Some(c) = SHARED_CLIENT.get() {
+        return Ok(c.clone());
+    }
+    let created = Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(25))
+        .pool_idle_timeout(Duration::from_secs(90))
+        .pool_max_idle_per_host(8)
+        .tcp_keepalive(Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(SHARED_CLIENT.get_or_init(|| created).clone())
+}
+
+fn build_sse_http_client() -> Result<Client, String> {
+    static SHARED_SSE_CLIENT: OnceLock<Client> = OnceLock::new();
+    if let Some(c) = SHARED_SSE_CLIENT.get() {
+        return Ok(c.clone());
+    }
+    let created = Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .pool_idle_timeout(Duration::from_secs(90))
+        .pool_max_idle_per_host(4)
+        .tcp_keepalive(Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(SHARED_SSE_CLIENT.get_or_init(|| created).clone())
 }
 
 async fn resolve_gateway_and_token(
@@ -537,6 +578,7 @@ pub async fn chat_send_message(
     conversation_id: Option<String>,
     ext_id: Option<String>,
     attachments: Option<Value>,
+    voice_mode: Option<String>,
     gateway_url: Option<String>,
 ) -> Result<ChatSendResponse, String> {
     if let Some(arr) = attachments.as_ref().and_then(|v| v.as_array()) {
@@ -556,6 +598,15 @@ pub async fn chat_send_message(
 
     let mut active_token = token;
     let mut active_body = body;
+    if let Some(vm) = voice_mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| matches!(*m, "live" | "off"))
+    {
+        if let Some(obj) = active_body.as_object_mut() {
+            obj.insert("voice_mode".to_string(), Value::String(vm.to_string()));
+        }
+    }
 
     let mut resp = client
         .post(&url)
@@ -828,10 +879,7 @@ where
         return Err("Invalid SSE after cursor: expected <digits>-<digits>".to_string());
     }
 
-    let client = Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = build_sse_http_client()?;
 
     let started = Instant::now();
     let mut first_status_ms: Option<u64> = None;
@@ -1578,25 +1626,74 @@ pub async fn voice_transcribe_audio(
     resp.json::<Value>().await.map_err(|e| e.to_string())
 }
 
+static SPEAK_LIVE_404_UNTIL: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+const SPEAK_LIVE_404_TTL: Duration = Duration::from_secs(60);
+
+fn is_speak_live_temporarily_disabled() -> bool {
+    let lock = SPEAK_LIVE_404_UNTIL.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = lock.lock() {
+        if let Some(until) = *guard {
+            if Instant::now() < until {
+                return true;
+            }
+            *guard = None;
+        }
+    }
+    false
+}
+
+fn mark_speak_live_temporarily_disabled() {
+    let lock = SPEAK_LIVE_404_UNTIL.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some(Instant::now() + SPEAK_LIVE_404_TTL);
+    }
+}
+
+pub fn resolve_voice_speak_urls(gw: &str, mode: Option<&str>) -> (String, Option<String>) {
+    let base = gw.trim_end_matches('/');
+    if mode.map(str::trim) == Some("live") {
+        (
+            format!("{}/v1/voice/speak/live", base),
+            Some(format!("{}/v1/voice/speak", base)),
+        )
+    } else {
+        (format!("{}/v1/voice/speak", base), None)
+    }
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn voice_speak(
     text: Option<String>,
     message_id: Option<String>,
     voice: Option<String>,
+    mode: Option<String>,
+    stream: Option<bool>,
+    turn_id: Option<String>,
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
-    let client = Client::builder()
-        .timeout(Duration::from_secs(45))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let url = format!("{}/v1/voice/speak", gw);
+    let (gw, mut active_token) = resolve_gateway_and_token(gateway_url).await?;
+    let client = build_voice_http_client()?;
+    let normalized_mode = mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| matches!(*m, "live" | "standard"));
+    let (raw_primary_url, raw_fallback_url) = resolve_voice_speak_urls(&gw, normalized_mode);
+    let (primary_url, fallback_url) = if raw_fallback_url.is_some() && is_speak_live_temporarily_disabled() {
+        (raw_fallback_url.unwrap(), None)
+    } else {
+        (raw_primary_url, raw_fallback_url)
+    };
     let mut body = serde_json::Map::new();
     if let Some(mid) = message_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         body.insert("message_id".to_string(), Value::String(mid.to_string()));
     }
     if let Some(t) = text.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        body.insert("text".to_string(), Value::String(t.to_string()));
+        let clamped: String = if normalized_mode == Some("live") {
+            t.chars().take(1000).collect()
+        } else {
+            t.to_string()
+        };
+        body.insert("text".to_string(), Value::String(clamped));
     }
     if !body.contains_key("text") && !body.contains_key("message_id") {
         return Err("Nothing to speak: text or message_id is required".to_string());
@@ -1605,10 +1702,22 @@ pub async fn voice_speak(
         let safe_voice: String = v.chars().take(40).collect();
         body.insert("voice".to_string(), Value::String(safe_voice));
     }
+    if let Some(m) = normalized_mode {
+        body.insert("mode".to_string(), Value::String(m.to_string()));
+    }
+    if let Some(st) = stream {
+        body.insert("stream".to_string(), Value::Bool(st));
+    }
+    if let Some(tid) = turn_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let safe_tid: String = tid.chars().take(128).collect();
+        body.insert("turn_id".to_string(), Value::String(safe_tid));
+    }
     let payload_val = Value::Object(body);
+
+    let mut active_url = primary_url;
     let mut resp = client
-        .post(&url)
-        .bearer_auth(&token)
+        .post(&active_url)
+        .bearer_auth(&active_token)
         .header("X-Imperal-Surface", runtime_chat_surface())
         .json(&payload_val)
         .send()
@@ -1616,9 +1725,10 @@ pub async fn voice_speak(
         .map_err(|e| format!("Voice speak request failed: {}", e))?;
     if resp.status().as_u16() == 401 {
         if let Some(fresh) = force_refresh_token(&gw).await {
+            active_token = fresh;
             resp = client
-                .post(&url)
-                .bearer_auth(&fresh)
+                .post(&active_url)
+                .bearer_auth(&active_token)
                 .header("X-Imperal-Surface", runtime_chat_surface())
                 .json(&payload_val)
                 .send()
@@ -1626,10 +1736,38 @@ pub async fn voice_speak(
                 .map_err(|e| format!("Voice speak request failed: {}", e))?;
         }
     }
+    // Silent fallback for older gateway before Stage 1 /v1/voice/speak/live rollout
+    if matches!(resp.status().as_u16(), 404 | 405) {
+        if let Some(fb_url) = fallback_url {
+            mark_speak_live_temporarily_disabled();
+            active_url = fb_url;
+            resp = client
+                .post(&active_url)
+                .bearer_auth(&active_token)
+                .header("X-Imperal-Surface", runtime_chat_surface())
+                .json(&payload_val)
+                .send()
+                .await
+                .map_err(|e| format!("Voice speak fallback request failed: {}", e))?;
+            if resp.status().as_u16() == 401 {
+                if let Some(fresh) = force_refresh_token(&gw).await {
+                    active_token = fresh;
+                    resp = client
+                        .post(&active_url)
+                        .bearer_auth(&active_token)
+                        .header("X-Imperal-Surface", runtime_chat_surface())
+                        .json(&payload_val)
+                        .send()
+                        .await
+                        .map_err(|e| format!("Voice speak fallback request failed: {}", e))?;
+                }
+            }
+        }
+    }
     if !resp.status().is_success() {
         let status = resp.status();
         let err_txt = resp.text().await.unwrap_or_default();
-        return Err(format!("Gateway HTTP {} on /v1/voice/speak: {}", status, err_txt));
+        return Err(format!("Gateway HTTP {} on {}: {}", status, active_url, err_txt));
     }
     let ct = resp
         .headers()
@@ -2704,6 +2842,21 @@ mod tests {
     }
 
     #[test]
+    fn test_resolve_voice_speak_urls_routes_live_with_fallback() {
+        let (primary, fb) = resolve_voice_speak_urls("https://auth.imperal.io/", Some("live"));
+        assert_eq!(primary, "https://auth.imperal.io/v1/voice/speak/live");
+        assert_eq!(fb.as_deref(), Some("https://auth.imperal.io/v1/voice/speak"));
+
+        let (std_url, std_fb) = resolve_voice_speak_urls("https://auth.imperal.io", Some("standard"));
+        assert_eq!(std_url, "https://auth.imperal.io/v1/voice/speak");
+        assert_eq!(std_fb, None);
+
+        let (def_url, def_fb) = resolve_voice_speak_urls("https://auth.imperal.io", None);
+        assert_eq!(def_url, "https://auth.imperal.io/v1/voice/speak");
+        assert_eq!(def_fb, None);
+    }
+
+    #[test]
     fn test_validate_safe_id_and_chat_payload() {
         assert!(validate_safe_id("conv_abc-123", "conversation_id").is_ok());
         assert!(validate_safe_id("", "conversation_id").is_err());
@@ -2803,6 +2956,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .await
         .expect("POST /v1/chat/send failed");
@@ -2895,6 +3049,7 @@ mod tests {
         let live_send_res = chat_send_message(
             "Проверь коротко: где я сейчас с тобой разговариваю и какие ещё поверхности у нас общие?".to_string(),
             Some(live_conv.id.clone()),
+            None,
             None,
             None,
             None,
@@ -3035,6 +3190,7 @@ mod tests {
         let missing_res = chat_send_message(
             "test missing conv".to_string(),
             Some("conv_does_not_exist_99999999".to_string()),
+            None,
             None,
             None,
             None,
@@ -3322,6 +3478,7 @@ mod tests {
             Some(conv.id.clone()),
             None,
             Some(attachments),
+            None,
             None,
         )
         .await

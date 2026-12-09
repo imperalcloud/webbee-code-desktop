@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_BARGE_IN_CONFIG,
   DEFAULT_VAD_CONFIG,
+  createInitialBargeInState,
+  stepBargeInState,
   arrayBufferToBase64,
   base64ToArrayBuffer,
   computeRms,
@@ -149,4 +152,30 @@ describe('mobileVoice iOS audio engine', () => {
     expect(sanitizeSpeakText('**Привет**, мир [L3 checked] `ok`')).toBe('Привет , мир ok');
   });
 
+
+  it('triggers voice barge-in only on sustained speech above threshold, ignoring brief clicks', () => {
+    let state = createInitialBargeInState(1000);
+    // Quiet echo / background below barge-in threshold
+    let res = stepBargeInState(state, 0.02, 1100, DEFAULT_BARGE_IN_CONFIG);
+    state = res.next;
+    expect(res.shouldInterrupt).toBe(false);
+
+    // Brief 80ms loud click/tap -> should NOT interrupt
+    res = stepBargeInState(state, 0.08, 1200, DEFAULT_BARGE_IN_CONFIG);
+    state = res.next;
+    expect(res.shouldInterrupt).toBe(false);
+    res = stepBargeInState(state, 0.01, 1280, DEFAULT_BARGE_IN_CONFIG);
+    state = res.next;
+    expect(res.shouldInterrupt).toBe(false);
+
+    // Sustained human speech >= 220ms -> MUST interrupt immediately
+    res = stepBargeInState(state, 0.07, 1400, DEFAULT_BARGE_IN_CONFIG);
+    state = res.next;
+    expect(res.shouldInterrupt).toBe(false);
+    res = stepBargeInState(state, 0.07, 1520, DEFAULT_BARGE_IN_CONFIG);
+    state = res.next;
+    expect(res.shouldInterrupt).toBe(false);
+    res = stepBargeInState(state, 0.07, 1630, DEFAULT_BARGE_IN_CONFIG);
+    expect(res.shouldInterrupt).toBe(true);
+  });
 });

@@ -652,4 +652,72 @@ describe('ApiClient Subsystem — OpenAPI Contract & Device Flow', () => {
     }
   });
 
+  it('sendChatMessage forwards voice_mode="live" in /v1/chat/send body', async () => {
+    const seenBodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, opts) => {
+      seenBodies.push(JSON.parse(String(opts?.body || '{}')) as Record<string, unknown>);
+      return new Response(
+        JSON.stringify({ ok: true, assistant_message_id: 'msg_live_turn_1' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    api.setToken('live_voice_test_token');
+    const res = await api.sendChatMessage({
+      text: 'Привет, как дела?',
+      conversation_id: 'conv_live_1',
+      voice_mode: 'live',
+    });
+
+    expect(res.ok).toBe(true);
+    expect(seenBodies).toHaveLength(1);
+    expect(seenBodies[0].voice_mode).toBe('live');
+    expect(seenBodies[0].conversation_id).toBe('conv_live_1');
+  });
+
+  it('speakText routes mode="live" to /v1/voice/speak/live with turn_id and falls back to /v1/voice/speak on 404', async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown>; surface?: string }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, opts) => {
+      const headers = (opts?.headers || {}) as Record<string, string>;
+      calls.push({
+        url: String(url),
+        body: JSON.parse(String(opts?.body || '{}')) as Record<string, unknown>,
+        surface: headers['X-Imperal-Surface'],
+      });
+      if (String(url).endsWith('/v1/voice/speak/live')) {
+        return new Response('Not Found', { status: 404 });
+      }
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 200,
+        headers: { 'Content-Type': 'audio/mpeg' },
+      });
+    });
+
+    api.setToken('live_voice_test_token');
+    const res = await api.speakText({
+      text: 'Привет!',
+      voice: 'nova',
+      mode: 'live',
+      stream: true,
+      turn_id: 'msg_live_turn_1',
+    });
+
+    expect(res.content_type).toBe('audio/mpeg');
+    expect(res.audio_blob.size).toBe(4);
+    expect(calls).toHaveLength(2);
+    expect(calls[0].url).toBe(`${DEFAULT_GATEWAY_URL}/v1/voice/speak/live`);
+    expect(calls[0].body).toEqual({
+      text: 'Привет!',
+      voice: 'nova',
+      mode: 'live',
+      stream: true,
+      turn_id: 'msg_live_turn_1',
+    });
+    expect(calls[0].surface).toBeTruthy();
+    expect(calls[1].url).toBe(`${DEFAULT_GATEWAY_URL}/v1/voice/speak`);
+    expect(calls[1].body).toEqual({
+      text: 'Привет!',
+      voice: 'nova',
+    });
+  });
 });

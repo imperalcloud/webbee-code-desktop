@@ -22,6 +22,7 @@ import { ConversationsView } from './features/conversations/ConversationsView';
 import { AppsView } from './features/apps/AppsView';
 import { ExtAppView } from './features/apps/ExtAppView';
 import { MobileUltraShell } from './features/mobile/MobileUltraShell';
+import { streamBrowserLiveVoiceTurn, type LiveVoiceTurnHooks } from './features/mobile/liveVoicePipeline';
 import { usePlatformCapabilities } from './features/mobile/platform';
 import { TerminalTab } from './features/terminal/TerminalTab';
 import { ByollmTab } from './features/byollm/ByollmTab';
@@ -727,9 +728,12 @@ export function App() {
 
   const [mobileVoiceOpen, setMobileVoiceOpen] = useState(false);
 
-  const handleMobileVoiceTurn = useCallback(async (transcript: string): Promise<string> => {
+  const handleMobileVoiceTurn = useCallback(async (
+    transcript: string,
+    hooks?: LiveVoiceTurnHooks
+  ): Promise<string> => {
     const clean = transcript.trim();
-    if (!clean) return '';
+    if (!clean || hooks?.signal?.aborted) return '';
 
     const sendRes = isTauriEnvironment()
       ? await invokeCommand<{
@@ -740,14 +744,18 @@ export function App() {
         }>('chat_send_message', {
           text: clean,
           conversation_id: activeSessionId || undefined,
+          voice_mode: 'live',
         })
       : await api.sendChatMessage({
           text: clean,
           conversation_id: activeSessionId || undefined,
+          voice_mode: 'live',
         });
 
     if (!sendRes?.ok || !sendRes.assistant_message_id) {
-      throw new Error(('error' in sendRes && sendRes.error) || 'Failed to reach Webbee');
+      throw new Error(
+        (sendRes as { error?: string })?.error || 'Failed to send voice message'
+      );
     }
 
     const nextConvId =
@@ -759,42 +767,150 @@ export function App() {
     }
 
     const assistantId = sendRes.assistant_message_id;
-    let cursor = '0-0';
-    let accumulated = '';
-    const deadline = Date.now() + 90_000;
+    hooks?.onTurnId?.(assistantId);
 
-    while (Date.now() < deadline) {
-      const poll = isTauriEnvironment()
-        ? await invokeCommand<{
-            text?: string;
-            content?: string;
-            delta?: string;
-            done?: boolean;
-            error?: string | null;
-            cursor?: string;
-          }>('chat_poll_turn_live', {
-            assistant_message_id: assistantId,
-            after: cursor,
-          })
-        : await api.pollChatTurnLive(assistantId, cursor);
+    // Fast path in Tauri (iOS / Desktop): true SSE token streaming via pooled Rust client
+    if (isTauriEnvironment()) {
+      let accumulated = '';
+      let cursor = '0-0';
+      let finished = false;
+      const streamCleanup: { unlisten: (() => void) | null } = { unlisten: null };
+      let abortWatcher: number | null = null;
 
-      if (poll?.cursor) cursor = poll.cursor;
-      const full = poll?.text || (poll as { content?: string })?.content;
-      if (typeof full === 'string' && full.length > 0) {
-        accumulated = full;
-      } else if (typeof poll?.delta === 'string' && poll.delta.length > 0) {
-        accumulated += poll.delta;
+      try {
+        const streamedText = await new Promise<string>((resolve, reject) => {
+          const finish = (value: string) => {
+            if (finished) return;
+            finished = true;
+            resolve(value);
+          };
+          const fail = (err: Error) => {
+            if (finished) return;
+            finished = true;
+            reject(err);
+          };
+
+          const timeoutId = window.setTimeout(() => {
+            finish(accumulated.trim());
+          }, 90_000);
+
+          abortWatcher = window.setInterval(() => {
+            if (hooks?.signal?.aborted) {
+              window.clearTimeout(timeoutId);
+              void invokeCommand('chat_stop_turn_stream', {
+                assistant_message_id: assistantId,
+              }).catch(() => {});
+              void invokeCommand('chat_stop_turn', {
+                assistant_message_id: assistantId,
+              }).catch(() => {});
+              finish('');
+            }
+          }, 120);
+
+          void (async () => {
+            try {
+              streamCleanup.unlisten = await listenEvent<{
+                assistant_message_id?: string;
+                id?: string;
+                event?: string;
+                data?: Record<string, unknown>;
+              }>('chat_stream_event', (evt) => {
+                if (finished) return;
+                if (evt.assistant_message_id && evt.assistant_message_id !== assistantId) return;
+                if (hooks?.signal?.aborted) {
+                  window.clearTimeout(timeoutId);
+                  finish('');
+                  return;
+                }
+                if (evt.id && /^[0-9]+-[0-9]+$/.test(evt.id)) {
+                  cursor = evt.id;
+                }
+                const data = evt.data || {};
+                if (evt.event === 'status') {
+                  hooks?.onPhase?.(String(data.phase || 'working'));
+                } else if (evt.event === 'token') {
+                  const delta = String(data.delta || data.text || '');
+                  if (delta) {
+                    accumulated += delta;
+                    hooks?.onDelta?.(delta, accumulated);
+                  }
+                } else if (evt.event === 'done') {
+                  window.clearTimeout(timeoutId);
+                  const finalContent = String(data.content || data.text || accumulated || '');
+                  if (finalContent.length > accumulated.length && finalContent.startsWith(accumulated)) {
+                    const tail = finalContent.slice(accumulated.length);
+                    accumulated = finalContent;
+                    hooks?.onDelta?.(tail, accumulated);
+                  } else if (!accumulated && finalContent) {
+                    accumulated = finalContent;
+                    hooks?.onDelta?.(finalContent, accumulated);
+                  }
+                  finish(finalContent.trim());
+                } else if (evt.event === 'error') {
+                  window.clearTimeout(timeoutId);
+                  fail(new Error(String(data.error || 'Voice stream error')));
+                } else if (evt.event === 'stream_closed') {
+                  // Stream ended without explicit done frame -> break to fallback poll
+                  window.clearTimeout(timeoutId);
+                  finish('__STREAM_CLOSED_NEEDS_POLL__');
+                }
+              });
+
+              await invokeCommand('chat_start_turn_stream', {
+                assistant_message_id: assistantId,
+                after: cursor,
+              });
+            } catch (streamErr) {
+              window.clearTimeout(timeoutId);
+              fail(streamErr instanceof Error ? streamErr : new Error(String(streamErr)));
+            }
+          })();
+        });
+
+        if (streamedText !== '__STREAM_CLOSED_NEEDS_POLL__') {
+          return streamedText;
+        }
+      } finally {
+        if (abortWatcher !== null) window.clearInterval(abortWatcher);
+        streamCleanup.unlisten?.();
+        void invokeCommand('chat_stop_turn_stream', {
+          assistant_message_id: assistantId,
+        }).catch(() => {});
       }
-      if (poll?.error) {
-        throw new Error(String(poll.error));
+
+      // Fallback poll only if SSE closed prematurely before done
+      const fallbackDeadline = Date.now() + 30_000;
+      while (Date.now() < fallbackDeadline && !hooks?.signal?.aborted) {
+        const poll = await invokeCommand<{
+          text?: string;
+          content?: string;
+          delta?: string;
+          done?: boolean;
+          error?: string | null;
+          cursor?: string;
+        }>('chat_poll_turn_live', {
+          assistant_message_id: assistantId,
+          after: cursor,
+        });
+        if (poll?.cursor) cursor = poll.cursor;
+        const full = poll?.text || poll?.content;
+        if (typeof full === 'string' && full.length > accumulated.length) {
+          const delta = full.startsWith(accumulated) ? full.slice(accumulated.length) : full;
+          accumulated = full;
+          hooks?.onDelta?.(delta, accumulated);
+        } else if (typeof poll?.delta === 'string' && poll.delta.length > 0) {
+          accumulated += poll.delta;
+          hooks?.onDelta?.(poll.delta, accumulated);
+        }
+        if (poll?.error) throw new Error(String(poll.error));
+        if (poll?.done) return accumulated.trim();
+        await new Promise((r) => setTimeout(r, 250));
       }
-      if (poll?.done) {
-        return accumulated.trim();
-      }
-      await new Promise((r) => setTimeout(r, 450));
+      return accumulated.trim();
     }
 
-    return accumulated.trim();
+    // Browser / PWA path: primary SSE /stream (reads token + done.content), fallback /live + history recovery
+    return streamBrowserLiveVoiceTurn(assistantId, api, hooks);
   }, [activeSessionId]);
 
   // Loading Splash
