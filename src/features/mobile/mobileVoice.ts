@@ -16,6 +16,85 @@ export interface AudioFormatChoice {
   useWavFallback: boolean;
 }
 
+export const VOICE_SPEED_OPTIONS = [1, 1.2, 1.5, 2, 2.5] as const;
+export type VoicePlaybackSpeed = (typeof VOICE_SPEED_OPTIONS)[number];
+export const DEFAULT_VOICE_SPEED: VoicePlaybackSpeed = 1.2;
+export const VOICE_SPEED_STORAGE_KEY = 'webbee_voice_playback_rate';
+
+export function normalizeVoiceSpeed(raw: unknown): VoicePlaybackSpeed {
+  const num = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(num)) return DEFAULT_VOICE_SPEED;
+  let best: VoicePlaybackSpeed = DEFAULT_VOICE_SPEED;
+  let bestDiff = Infinity;
+  for (const opt of VOICE_SPEED_OPTIONS) {
+    const diff = Math.abs(opt - num);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = opt;
+    }
+  }
+  return best;
+}
+
+export function formatVoiceSpeed(speed: number): string {
+  const normalized = normalizeVoiceSpeed(speed);
+  return Number.isInteger(normalized) ? `${normalized}x` : `${normalized.toFixed(1)}x`;
+}
+
+export function nextVoiceSpeed(current: number): VoicePlaybackSpeed {
+  const norm = normalizeVoiceSpeed(current);
+  const idx = VOICE_SPEED_OPTIONS.indexOf(norm);
+  return VOICE_SPEED_OPTIONS[(idx + 1) % VOICE_SPEED_OPTIONS.length];
+}
+
+export function loadSavedVoiceSpeed(): VoicePlaybackSpeed {
+  if (typeof window === 'undefined') return DEFAULT_VOICE_SPEED;
+  try {
+    const raw = window.localStorage.getItem(VOICE_SPEED_STORAGE_KEY);
+    if (!raw) return DEFAULT_VOICE_SPEED;
+    return normalizeVoiceSpeed(parseFloat(raw));
+  } catch {
+    return DEFAULT_VOICE_SPEED;
+  }
+}
+
+export function saveVoiceSpeed(speed: VoicePlaybackSpeed): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(VOICE_SPEED_STORAGE_KEY, String(speed));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+/**
+ * Rejects accidental speakerphone bleed where STT transcribes Webbee's own
+ * immediately preceding spoken reply right after playback finishes.
+ */
+export function isLikelyAssistantEcho(
+  transcript: string,
+  lastAssistantReply: string
+): boolean {
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const t = norm(transcript);
+  const r = norm(lastAssistantReply);
+  if (!t || !r) return false;
+  if (t.length >= 6 && r.includes(t)) return true;
+  const tWords = t.split(' ').filter((w) => w.length >= 2);
+  if (tWords.length < 3) return false;
+  const rWordSet = new Set(r.split(' ').filter((w) => w.length >= 2));
+  let hits = 0;
+  for (const w of tWords) {
+    if (rWordSet.has(w)) hits += 1;
+  }
+  return hits / tWords.length >= 0.78;
+}
+
 export interface VadConfig {
   /** RMS amplitude threshold [0..1] above which audio counts as speech. */
   speechThreshold: number;
@@ -328,36 +407,111 @@ function getAudioContextCtor(): AudioContextCtor | null {
   return w.AudioContext ?? w.webkitAudioContext ?? null;
 }
 
+const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+function applyPitchPreservation(audio: HTMLAudioElement, rate: number): void {
+  const anyAudio = audio as HTMLAudioElement & {
+    preservesPitch?: boolean;
+    mozPreservesPitch?: boolean;
+    webkitPreservesPitch?: boolean;
+  };
+  if ('preservesPitch' in anyAudio) anyAudio.preservesPitch = true;
+  if ('mozPreservesPitch' in anyAudio) anyAudio.mozPreservesPitch = true;
+  if ('webkitPreservesPitch' in anyAudio) anyAudio.webkitPreservesPitch = true;
+  audio.defaultPlaybackRate = rate;
+  audio.playbackRate = rate;
+}
+
 class MobileAudioPlayer {
   private ctx: AudioContext | null = null;
   private activeSource: AudioBufferSourceNode | null = null;
   private scheduledSources: Set<AudioBufferSourceNode> = new Set();
   private nextStartTime = 0;
   private activeHtmlAudio: HTMLAudioElement | null = null;
+  private unlockedHtmlAudio: HTMLAudioElement | null = null;
   private activeObjectUrl: string | null = null;
+  private activeResolve: (() => void) | null = null;
+  private playbackRate: VoicePlaybackSpeed = loadSavedVoiceSpeed();
+
+  getPlaybackRate(): VoicePlaybackSpeed {
+    return this.playbackRate;
+  }
+
+  setPlaybackRate(rate: number): VoicePlaybackSpeed {
+    const next = normalizeVoiceSpeed(rate);
+    this.playbackRate = next;
+    saveVoiceSpeed(next);
+    if (this.activeHtmlAudio) {
+      try {
+        applyPitchPreservation(this.activeHtmlAudio, next);
+      } catch {
+        // ignore live rate adjustment error
+      }
+    }
+    if (this.activeSource) {
+      try {
+        this.activeSource.playbackRate.value = next;
+      } catch {
+        // ignore live rate adjustment error
+      }
+    }
+    return next;
+  }
 
   /**
    * Must be called synchronously inside a user gesture (tap/click) on iOS WKWebView
-   * to unlock subsequent async TTS playback.
+   * to unlock both Web Audio API and a reusable pitch-preserving HTMLAudioElement.
    */
   unlock(): void {
     const Ctor = getAudioContextCtor();
-    if (!Ctor) return;
-    try {
-      if (!this.ctx || this.ctx.state === 'closed') {
-        this.ctx = new Ctor();
+    if (Ctor) {
+      try {
+        if (!this.ctx || this.ctx.state === 'closed') {
+          this.ctx = new Ctor();
+        }
+        if (this.ctx.state === 'suspended') {
+          void this.ctx.resume().catch(() => {});
+        }
+        const buf = this.ctx.createBuffer(1, 1, 22050);
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(this.ctx.destination);
+        src.start(0);
+      } catch {
+        // ignore unlock errors on restricted environments
       }
-      if (this.ctx.state === 'suspended') {
-        void this.ctx.resume().catch(() => {});
+    }
+
+    if (typeof Audio !== 'undefined') {
+      try {
+        if (!this.unlockedHtmlAudio) {
+          const el = new Audio();
+          el.setAttribute('playsinline', 'true');
+          el.setAttribute('webkit-playsinline', 'true');
+          el.preload = 'auto';
+          this.unlockedHtmlAudio = el;
+        }
+        const el = this.unlockedHtmlAudio;
+        if (!this.activeHtmlAudio) {
+          el.muted = true;
+          el.src = SILENT_WAV_DATA_URI;
+          const p = el.play();
+          if (p && typeof p.then === 'function') {
+            p.then(() => {
+              el.pause();
+              el.currentTime = 0;
+              el.muted = false;
+            }).catch(() => {
+              el.muted = false;
+            });
+          } else {
+            el.muted = false;
+          }
+        }
+      } catch {
+        // ignore HTMLAudio unlock errors
       }
-      // Play a 1-sample silent buffer to firmly unlock iOS Safari/WKWebView output
-      const buf = this.ctx.createBuffer(1, 1, 22050);
-      const src = this.ctx.createBufferSource();
-      src.buffer = buf;
-      src.connect(this.ctx.destination);
-      src.start(0);
-    } catch {
-      // ignore unlock errors on restricted environments
     }
   }
 
@@ -385,9 +539,13 @@ class MobileAudioPlayer {
     }
     if (this.activeHtmlAudio) {
       try {
+        this.activeHtmlAudio.onended = null;
+        this.activeHtmlAudio.onerror = null;
         this.activeHtmlAudio.pause();
         this.activeHtmlAudio.currentTime = 0;
-        this.activeHtmlAudio.src = '';
+        if (this.activeHtmlAudio !== this.unlockedHtmlAudio) {
+          this.activeHtmlAudio.src = '';
+        }
       } catch {
         // ignore
       }
@@ -401,17 +559,116 @@ class MobileAudioPlayer {
       }
       this.activeObjectUrl = null;
     }
+    if (this.activeResolve) {
+      const done = this.activeResolve;
+      this.activeResolve = null;
+      done();
+    }
+  }
+
+  private async playViaHtmlAudio(arrayBuf: ArrayBuffer, contentType: string): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      const blob = new Blob([arrayBuf], { type: contentType });
+      const url = URL.createObjectURL(blob);
+      this.activeObjectUrl = url;
+      const audio = this.unlockedHtmlAudio ?? new Audio();
+      audio.muted = false;
+      audio.setAttribute('playsinline', 'true');
+      audio.setAttribute('webkit-playsinline', 'true');
+      applyPitchPreservation(audio, this.playbackRate);
+      audio.src = url;
+      this.activeHtmlAudio = audio;
+
+      let settled = false;
+      const cleanup = () => {
+        audio.onended = null;
+        audio.onerror = null;
+        if (this.activeHtmlAudio === audio) {
+          this.activeHtmlAudio = null;
+        }
+        if (this.activeObjectUrl === url) {
+          URL.revokeObjectURL(url);
+          this.activeObjectUrl = null;
+        }
+        if (this.activeResolve === finishResolve) {
+          this.activeResolve = null;
+        }
+      };
+
+      const finishResolve = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+
+      this.activeResolve = finishResolve;
+
+      audio.onended = () => finishResolve();
+      audio.onerror = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error('Audio playback failed'));
+      };
+
+      const startPlay = () => {
+        applyPitchPreservation(audio, this.playbackRate);
+        const p = audio.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch((err) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(err);
+          });
+        }
+      };
+      startPlay();
+    });
   }
 
   /**
-   * Plays TTS audio bytes reliably on iOS WKWebView using the unlocked AudioContext first,
-   * with graceful fallback to HTMLAudioElement (`playsInline`).
+   * Plays a synthesized TTS chunk with natural pitch-preserved speed when rate !== 1x,
+   * and zero-gap WebAudio scheduling at 1x (with seamless fallback between both paths).
+   */
+  async playChunk(chunk: {
+    base64: string;
+    contentType: string;
+    decoded?: AudioBuffer | null;
+  }): Promise<void> {
+    if (this.playbackRate !== 1 && typeof Audio !== 'undefined') {
+      try {
+        const arrayBuf = base64ToArrayBuffer(chunk.base64);
+        await this.playViaHtmlAudio(arrayBuf, chunk.contentType || 'audio/mpeg');
+        return;
+      } catch {
+        // Fall through to Web Audio API (immune to strict autoplay policies)
+      }
+    }
+    if (chunk.decoded) {
+      await this.playDecodedBuffer(chunk.decoded);
+    } else {
+      await this.playBase64(chunk.base64, chunk.contentType || 'audio/mpeg');
+    }
+  }
+
+  /**
+   * Plays TTS audio bytes reliably on iOS WKWebView.
    */
   async playBase64(audioBase64: string, contentType = 'audio/mpeg'): Promise<void> {
     this.stop();
     const arrayBuf = base64ToArrayBuffer(audioBase64);
 
-    // 1. Primary path: unlocked Web Audio API (immune to iOS async HTMLAudio autoplay block)
+    if (this.playbackRate !== 1 && typeof Audio !== 'undefined') {
+      try {
+        await this.playViaHtmlAudio(arrayBuf, contentType);
+        return;
+      } catch {
+        // Fall through to Web Audio API
+      }
+    }
+
     const Ctor = getAudioContextCtor();
     if (Ctor) {
       try {
@@ -422,62 +679,14 @@ class MobileAudioPlayer {
           await this.ctx.resume();
         }
         const decoded = await this.ctx.decodeAudioData(arrayBuf.slice(0));
-        await new Promise<void>((resolve) => {
-          if (!this.ctx) {
-            resolve();
-            return;
-          }
-          const src = this.ctx.createBufferSource();
-          src.buffer = decoded;
-          src.connect(this.ctx.destination);
-          this.activeSource = src;
-          src.onended = () => {
-            if (this.activeSource === src) {
-              this.activeSource = null;
-            }
-            resolve();
-          };
-          src.start(0);
-        });
+        await this.playDecodedBuffer(decoded);
         return;
       } catch {
         // Fall through to HTMLAudioElement
       }
     }
 
-    // 2. Fallback: HTMLAudioElement with Blob URL + playsInline
-    await new Promise<void>((resolve, reject) => {
-      const blob = new Blob([arrayBuf], { type: contentType });
-      const url = URL.createObjectURL(blob);
-      this.activeObjectUrl = url;
-      const audio = new Audio(url);
-      audio.setAttribute('playsinline', 'true');
-      audio.setAttribute('webkit-playsinline', 'true');
-      this.activeHtmlAudio = audio;
-
-      const finish = () => {
-        if (this.activeHtmlAudio === audio) {
-          this.activeHtmlAudio = null;
-        }
-        if (this.activeObjectUrl === url) {
-          URL.revokeObjectURL(url);
-          this.activeObjectUrl = null;
-        }
-      };
-
-      audio.onended = () => {
-        finish();
-        resolve();
-      };
-      audio.onerror = () => {
-        finish();
-        reject(new Error('Audio playback failed'));
-      };
-      audio.play().catch((err) => {
-        finish();
-        reject(err);
-      });
-    });
+    await this.playViaHtmlAudio(arrayBuf, contentType);
   }
 
   private async ensureContext(): Promise<AudioContext | null> {
@@ -511,54 +720,30 @@ class MobileAudioPlayer {
   async playDecodedBuffer(decoded: AudioBuffer): Promise<void> {
     const ctx = await this.ensureContext();
     if (!ctx) return;
+    const rate = this.playbackRate || 1;
     await new Promise<void>((resolve) => {
       const src = ctx.createBufferSource();
       src.buffer = decoded;
+      src.playbackRate.value = rate;
       src.connect(ctx.destination);
       const startAt = Math.max(ctx.currentTime + 0.005, this.nextStartTime);
-      this.nextStartTime = startAt + decoded.duration;
+      this.nextStartTime = startAt + decoded.duration / rate;
       this.activeSource = src;
       this.scheduledSources.add(src);
-      src.onended = () => {
+      const done = () => {
         this.scheduledSources.delete(src);
         if (this.activeSource === src) {
           this.activeSource = null;
         }
+        if (this.activeResolve === done) {
+          this.activeResolve = null;
+        }
         resolve();
       };
+      this.activeResolve = done;
+      src.onended = done;
       src.start(startAt);
     });
-  }
-
-  /**
-   * Schedules a raw signed 16-bit little-endian mono PCM chunk (Stage 2 WS 24kHz)
-   * seamlessly onto the Web Audio timeline with zero click or inter-frame gap.
-   */
-  async enqueuePcm16(pcmBytes: Uint8Array, sampleRate = 24_000): Promise<void> {
-    if (pcmBytes.byteLength < 2) return;
-    const ctx = await this.ensureContext();
-    if (!ctx) return;
-    const sampleCount = Math.floor(pcmBytes.byteLength / 2);
-    const buffer = ctx.createBuffer(1, sampleCount, sampleRate);
-    const channel = buffer.getChannelData(0);
-    const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, sampleCount * 2);
-    for (let i = 0; i < sampleCount; i += 1) {
-      channel[i] = view.getInt16(i * 2, true) / 32768;
-    }
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.connect(ctx.destination);
-    const startAt = Math.max(ctx.currentTime + 0.01, this.nextStartTime);
-    this.nextStartTime = startAt + buffer.duration;
-    this.activeSource = src;
-    this.scheduledSources.add(src);
-    src.onended = () => {
-      this.scheduledSources.delete(src);
-      if (this.activeSource === src) {
-        this.activeSource = null;
-      }
-    };
-    src.start(startAt);
   }
 }
 
@@ -917,7 +1102,7 @@ export class MobileVoiceRecorder {
 
 // ── Full-Duplex Continuous Live Microphone (Hardware AEC + Pre-Roll + Barge-In) ─
 
-export type LiveMicMode = 'capture' | 'monitor';
+export type LiveMicMode = 'capture' | 'monitor' | 'paused';
 
 export interface FullDuplexLiveMicCallbacks {
   onLevel?: (rms: number) => void;
@@ -962,9 +1147,9 @@ export class FullDuplexLiveMic {
   private utteranceStartedAt = 0;
 
   private vadConfig: VadConfig = {
-    speechThreshold: 0.018,
-    silenceCommitMs: 520,
-    minSpeechMs: 180,
+    speechThreshold: 0.024,
+    silenceCommitMs: 950,
+    minSpeechMs: 280,
     maxUtteranceMs: 45_000,
   };
   private vadState: VadState = createInitialVadState();
@@ -1101,6 +1286,10 @@ export class FullDuplexLiveMic {
     const now = Date.now();
     this.mode = 'capture';
     this.utteranceStartedAt = now;
+    if (!withPreRoll) {
+      this.preRollChunks = [];
+      this.preRollSamples = 0;
+    }
     this.utteranceChunks = withPreRoll ? [...this.preRollChunks] : [];
     this.vadState = createInitialVadState(now);
     if (withPreRoll) {
@@ -1118,12 +1307,22 @@ export class FullDuplexLiveMic {
     this.bargeInState = createInitialBargeInState(Date.now());
   }
 
+  /** Keeps mic hardware warm while suppressing VAD & speakerphone echo barge-in. */
+  enterPausedMode(): void {
+    this.mode = 'paused';
+    this.utteranceChunks = [];
+    this.preRollChunks = [];
+    this.preRollSamples = 0;
+    this.vadState = createInitialVadState(Date.now());
+    this.bargeInState = createInitialBargeInState(Date.now());
+  }
+
   /** Immediately commits the currently buffered utterance as a 16kHz mono WAV clip. */
   commitNow(): RecordedAudioClip | null {
     if (!this.active || this.mode !== 'capture') return null;
     const durationMs = Math.max(0, Date.now() - this.utteranceStartedAt);
     const chunks = this.utteranceChunks;
-    this.enterMonitorMode();
+    this.enterPausedMode();
     if (chunks.length === 0) return null;
     const wav = encodePcmToWav(chunks, this.sampleRate, 16_000);
     const clip: RecordedAudioClip = {

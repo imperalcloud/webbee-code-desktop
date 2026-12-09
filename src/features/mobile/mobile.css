@@ -242,19 +242,54 @@
   max-height: 82dvh;
 }
 
+.imp-mobile-sheet-panel {
+  transition: height 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    max-height 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, height;
+}
+
+.imp-mobile-sheet-panel--expanded {
+  height: calc(100dvh - max(12px, var(--imp-safe-top)));
+  max-height: calc(100dvh - max(12px, var(--imp-safe-top)));
+}
+
+.imp-mobile-sheet-panel--dragging {
+  transition: none !important;
+  user-select: none;
+}
+
+.imp-mobile-sheet-drag-zone {
+  touch-action: none;
+  cursor: grab;
+  flex-shrink: 0;
+}
+
+.imp-mobile-sheet-drag-zone:active {
+  cursor: grabbing;
+}
+
 .imp-mobile-sheet-handle-row {
   display: flex;
   justify-content: center;
-  padding: 8px 0 4px;
+  align-items: center;
+  min-height: 24px;
+  padding: 10px 0 6px;
   flex-shrink: 0;
 }
 
 .imp-mobile-sheet-handle {
-  width: 36px;
-  height: 4px;
+  width: 40px;
+  height: 4.5px;
   border-radius: 9999px;
   background: var(--imp-color-border-strong, var(--imp-color-border-subtle));
-  opacity: 0.7;
+  opacity: 0.8;
+  transition: width 160ms ease, opacity 160ms ease;
+}
+
+.imp-mobile-sheet-drag-zone:active .imp-mobile-sheet-handle {
+  width: 48px;
+  opacity: 1;
 }
 
 .imp-mobile-sheet-header {

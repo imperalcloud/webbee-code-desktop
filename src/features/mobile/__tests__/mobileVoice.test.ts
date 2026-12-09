@@ -10,7 +10,13 @@ import {
   createInitialVadState,
   encodePcmToWav,
   pickMobileAudioFormat,
+  DEFAULT_VOICE_SPEED,
+  VOICE_SPEED_OPTIONS,
+  formatVoiceSpeed,
+  isLikelyAssistantEcho,
   isValidRecordedClip,
+  nextVoiceSpeed,
+  normalizeVoiceSpeed,
   normalizeAudioMimeType,
   sanitizeSpeakText,
   stepVadState,
@@ -177,5 +183,29 @@ describe('mobileVoice iOS audio engine', () => {
     expect(res.shouldInterrupt).toBe(false);
     res = stepBargeInState(state, 0.07, 1630, DEFAULT_BARGE_IN_CONFIG);
     expect(res.shouldInterrupt).toBe(true);
+  });
+
+  it('supports Live Voice playback speed grid [1, 1.2, 1.5, 2, 2.5] with 1.2x default', () => {
+    expect(VOICE_SPEED_OPTIONS).toEqual([1, 1.2, 1.5, 2, 2.5]);
+    expect(DEFAULT_VOICE_SPEED).toBe(1.2);
+    expect(normalizeVoiceSpeed(undefined)).toBe(1.2);
+    expect(normalizeVoiceSpeed(1.24)).toBe(1.2);
+    expect(normalizeVoiceSpeed(2.45)).toBe(2.5);
+    expect(formatVoiceSpeed(1)).toBe('1x');
+    expect(formatVoiceSpeed(1.2)).toBe('1.2x');
+    expect(formatVoiceSpeed(2.5)).toBe('2.5x');
+    expect(nextVoiceSpeed(1.2)).toBe(1.5);
+    expect(nextVoiceSpeed(1.5)).toBe(2);
+    expect(nextVoiceSpeed(2)).toBe(2.5);
+    expect(nextVoiceSpeed(2.5)).toBe(1);
+    expect(nextVoiceSpeed(1)).toBe(1.2);
+  });
+
+  it('detects speakerphone echo of Webbee own immediately preceding reply without blocking normal follow-ups', () => {
+    const reply = 'Привет! Всё хорошо, связь работает, я тебя слышу и готова продолжить.';
+    expect(isLikelyAssistantEcho('Связь работает, я тебя слышу', reply)).toBe(true);
+    expect(isLikelyAssistantEcho('Всё хорошо связь работает я тебя слышу', reply)).toBe(true);
+    expect(isLikelyAssistantEcho('Какая сегодня погода в Киеве?', reply)).toBe(false);
+    expect(isLikelyAssistantEcho('Да', reply)).toBe(false);
   });
 });

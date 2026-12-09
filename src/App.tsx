@@ -727,6 +727,8 @@ export function App() {
   }, [cloudByollm]);
 
   const [mobileVoiceOpen, setMobileVoiceOpen] = useState(false);
+  const [mobileThreadsSignal, setMobileThreadsSignal] = useState(0);
+  const [mobileThreadTitle, setMobileThreadTitle] = useState<string | null>(null);
 
   const handleMobileVoiceTurn = useCallback(async (
     transcript: string,
@@ -1116,6 +1118,9 @@ export function App() {
               onLogout={handleLogout}
               activeModelLabel={mobileActiveModelLabel}
               userLabel={user.email || user.nickname || undefined}
+              activeThreadTitle={mobileThreadTitle || undefined}
+              onOpenThreads={() => setMobileThreadsSignal((n) => n + 1)}
+              onNewChat={() => setNewChatSignal((n) => n + 1)}
               onVoiceTurn={handleMobileVoiceTurn}
               voiceOpen={mobileVoiceOpen}
               onVoiceOpenChange={setMobileVoiceOpen}
@@ -1170,6 +1175,9 @@ export function App() {
                 newChatSignal={newChatSignal}
                 enableLocalCoding={false}
                 onOpenLiveVoice={() => setMobileVoiceOpen(true)}
+                hideMobileSubBar
+                openThreadsSignal={mobileThreadsSignal}
+                onActiveTitleChange={setMobileThreadTitle}
               />
             </MobileUltraShell>
           ) : (

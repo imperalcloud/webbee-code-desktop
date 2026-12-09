@@ -1,13 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import {
   Activity,
-  ChevronDown,
   ChevronRight,
   Cpu,
   Grid2x2,
   LogOut,
   Menu,
   Moon,
+  PanelLeftOpen,
+  Plus,
   RefreshCw,
   Settings,
   ShieldCheck,
@@ -44,6 +45,12 @@ export interface MobileUltraShellProps {
   activeModelLabel?: string;
   /** User display email or name shown subtly in the menu sheet. */
   userLabel?: string;
+  /** Title of the currently open chat thread displayed cleanly in the single top row. */
+  activeThreadTitle?: string;
+  /** Opens the Chat Threads drawer directly from the very top row. */
+  onOpenThreads?: () => void;
+  /** Starts a fresh conversation from the top row. */
+  onNewChat?: () => void;
   /** Voice turn callback for MobileVoiceOverlay (returns assistant reply text). */
   onVoiceTurn?: (transcript: string, hooks?: LiveVoiceTurnHooks) => Promise<string>;
   /** Optional controlled open state for the Live Voice overlay (triggered from composer). */
@@ -61,15 +68,18 @@ export interface MobileUltraShellProps {
 
 const COPY = {
   en: {
+    threads: 'Chat threads',
+    newChat: 'New chat',
+    defaultTitle: 'Webbee',
     security: 'Security Center',
     securitySub: 'Approvals, device codes & active sessions',
     activity: 'Activity Center',
     activitySub: 'Live agents & orchestra rooms',
     voice: 'Live Voice',
-    menu: 'Webbee Mobile',
-    menuSub: 'Account, model & preferences',
+    menu: 'Menu',
+    menuSub: 'Security, models, apps & settings',
     byollm: 'Models & BYOLLM',
-    byollmSub: 'Switch between Imperal LLM and your own provider',
+    byollmSub: 'Imperal AI or your own provider',
     apps: 'Apps & Extensions',
     appsSub: 'Connected tools and workspace extensions',
     settings: 'Settings',
@@ -81,15 +91,18 @@ const COPY = {
     back: 'Menu',
   },
   ru: {
+    threads: 'Чаты',
+    newChat: 'Новый чат',
+    defaultTitle: 'Webbee',
     security: 'Центр безопасности',
     securitySub: 'Подтверждения, коды устройств и сессии',
     activity: 'Активность',
     activitySub: 'Живые агенты и комнаты оркестра',
     voice: 'Голосовой режим',
-    menu: 'Webbee Mobile',
-    menuSub: 'Модель, расширения и настройки',
+    menu: 'Меню',
+    menuSub: 'Безопасность, модели, приложения и настройки',
     byollm: 'Модели и BYOLLM',
-    byollmSub: 'Imperal LLM или свой провайдер на весь аккаунт',
+    byollmSub: 'Imperal AI или свой провайдер',
     apps: 'Приложения',
     appsSub: 'Установленные расширения и инструменты',
     settings: 'Настройки',
@@ -103,15 +116,13 @@ const COPY = {
 } as const;
 
 /**
- * Ultra-minimalist mobile shell for Webbee iOS & Android.
+ * Ultra-minimalist single-row mobile shell for Webbee iOS & Android.
  *
  * Design principles:
- * - Conversations (1-to-1 with Imperal Panel) owns the entire screen — zero bottom tab clutter.
- * - Top slim bar gives 1-tap access to:
- *   1. Live Voice (hold-free live conversation + push-to-talk)
- *   2. Security Center sheet (approvals, device verification, active sessions)
- *   3. Activity Center sheet (live agents & rooms)
- *   4. Compact Menu sheet (account-wide BYOLLM, Apps, Settings, Theme)
+ * - Zero second header row: single slim top bar with only genuinely functional controls:
+ *   [Chat Threads]   [Active Thread Title]   [+ New Chat] [Menu ≡]
+ * - Everything secondary (Security Center, Activity Center, Models/BYOLLM, Apps, Settings,
+ *   Theme, Sign out) lives inside the draggable bottom Menu sheet.
  * - Single shared `useVerificationCenter` controller prevents duplicate gateway polling.
  */
 export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
@@ -125,6 +136,9 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
   onLogout,
   activeModelLabel,
   userLabel,
+  activeThreadTitle,
+  onOpenThreads,
+  onNewChat,
   onVoiceTurn,
   voiceOpen: controlledVoiceOpen,
   onVoiceOpenChange,
@@ -152,87 +166,48 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
     () => vc.agents.filter((a) => a.state === 'wait' || a.state === 'work').length,
     [vc.agents]
   );
+  const menuBadge = securityBadge;
 
   return (
     <div className="imp-mobile-shell" data-testid="mobile-ultra-shell">
-      {/* Ultra-clean slim top header */}
+      {/* Ultra-minimal single top row: Threads | Thread Title | New Chat + Menu */}
       <header className="imp-mobile-header">
         <div className="imp-mobile-header-inner">
-          {activeModelLabel && renderByollm ? (
-            <button
-              type="button"
-              onClick={() => setActiveSheet('byollm')}
-              data-testid="mobile-model-pill"
-              title={c.byollm}
-              className="flex min-h-[44px] min-w-0 items-center gap-2.5 rounded-xl px-1.5 py-1 text-left transition-colors active:opacity-80"
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {onOpenThreads && (
+              <button
+                type="button"
+                onClick={onOpenThreads}
+                aria-label={c.threads}
+                title={c.threads}
+                data-testid="mobile-header-threads-btn"
+                className="imp-mobile-icon-btn shrink-0"
+              >
+                <PanelLeftOpen className="h-[18px] w-[18px]" />
+              </button>
+            )}
+
+            <span
+              data-testid="mobile-header-title"
+              className="truncate text-[15px] font-semibold tracking-tight text-[var(--imp-color-text)]"
             >
-              <img
-                src="/icons/webbee.png"
-                alt="Webbee"
-                className="h-8 w-8 shrink-0 rounded-full border border-[var(--imp-color-border-subtle)] object-cover"
-              />
-              <span className="flex min-w-0 flex-col leading-tight">
-                <span className="truncate max-w-[132px] whitespace-nowrap text-[15px] font-semibold tracking-tight text-[var(--imp-color-text)]">
-                  Webbee Mobile
-                </span>
-                <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-medium text-[var(--imp-color-text-muted)]">
-                  <Cpu className="h-2.5 w-2.5 shrink-0 text-[var(--imp-color-primary)]" />
-                  <span className="truncate max-w-[116px]">{activeModelLabel}</span>
-                  <ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-70" />
-                </span>
-              </span>
-            </button>
-          ) : (
-            <div className="flex min-h-[44px] min-w-0 items-center gap-2.5 px-1">
-              <img
-                src="/icons/webbee.png"
-                alt="Webbee"
-                className="h-8 w-8 shrink-0 rounded-full border border-[var(--imp-color-border-subtle)] object-cover"
-              />
-              <span className="truncate max-w-[150px] whitespace-nowrap text-[15px] font-semibold tracking-tight text-[var(--imp-color-text)]">
-                Webbee Mobile
-              </span>
-            </div>
-          )}
+              {(activeThreadTitle || '').trim() || c.defaultTitle}
+            </span>
+          </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setActiveSheet('security')}
-              aria-label={c.security}
-              title={c.security}
-              data-testid="mobile-header-security-btn"
-              className="imp-mobile-icon-btn relative"
-            >
-              <ShieldCheck className="h-[18px] w-[18px]" />
-              {securityBadge > 0 && (
-                <span
-                  data-testid="mobile-security-badge"
-                  className="imp-mobile-header-badge imp-mobile-header-badge--danger"
-                >
-                  {securityBadge > 99 ? '99+' : securityBadge}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveSheet('activity')}
-              aria-label={c.activity}
-              title={c.activity}
-              data-testid="mobile-header-activity-btn"
-              className="imp-mobile-icon-btn relative"
-            >
-              <Activity className="h-[18px] w-[18px]" />
-              {activityBadge > 0 && (
-                <span
-                  data-testid="mobile-activity-badge"
-                  className="imp-mobile-header-badge imp-mobile-header-badge--primary"
-                >
-                  {activityBadge > 99 ? '99+' : activityBadge}
-                </span>
-              )}
-            </button>
+            {onNewChat && (
+              <button
+                type="button"
+                onClick={onNewChat}
+                aria-label={c.newChat}
+                title={c.newChat}
+                data-testid="mobile-header-new-chat-btn"
+                className="imp-mobile-icon-btn"
+              >
+                <Plus className="h-[18px] w-[18px]" />
+              </button>
+            )}
 
             <button
               type="button"
@@ -240,15 +215,29 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
               aria-label={c.menu}
               title={c.menu}
               data-testid="mobile-header-menu-btn"
-              className="imp-mobile-icon-btn"
+              className="imp-mobile-icon-btn relative"
             >
               <Menu className="h-[18px] w-[18px]" />
+              {menuBadge > 0 && (
+                <span
+                  data-testid="mobile-menu-badge"
+                  className="imp-mobile-header-badge imp-mobile-header-badge--danger"
+                >
+                  {menuBadge > 99 ? '99+' : menuBadge}
+                </span>
+              )}
+              {menuBadge === 0 && activityBadge > 0 && (
+                <span
+                  data-testid="mobile-menu-activity-dot"
+                  className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--imp-color-primary)]"
+                />
+              )}
             </button>
           </div>
         </div>
       </header>
 
-      {/* Primary full-bleed Conversations canvas (1-to-1 with Imperal Panel) */}
+      {/* Primary full-bleed Conversations canvas (no second sub-bar row on mobile) */}
       <main className="imp-mobile-main imp-mobile-main--chat">{children}</main>
 
       {/* Security Center Sheet */}
@@ -317,7 +306,7 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
         />
       </MobileSheet>
 
-      {/* Compact Menu Sheet */}
+      {/* Draggable Bottom Menu Sheet (all secondary actions consolidated here) */}
       <MobileSheet
         open={activeSheet === 'menu'}
         title={c.menu}
@@ -327,6 +316,62 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
         testId="mobile-sheet-menu"
       >
         <div className="space-y-1.5 p-3">
+          <button
+            type="button"
+            onClick={() => setActiveSheet('security')}
+            data-testid="mobile-menu-security"
+            className="imp-mobile-menu-row"
+          >
+            <span className="imp-mobile-menu-icon relative">
+              <ShieldCheck className="h-4 w-4 text-[var(--imp-color-primary)]" />
+            </span>
+            <span className="min-w-0 flex-1 text-left">
+              <span className="block text-[13px] font-medium text-[var(--imp-color-text)]">
+                {c.security}
+              </span>
+              <span className="block truncate text-[11px] text-[var(--imp-color-text-muted)]">
+                {c.securitySub}
+              </span>
+            </span>
+            {securityBadge > 0 && (
+              <span
+                data-testid="mobile-security-badge"
+                className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--imp-color-danger)] px-1.5 py-0.5 text-[10px] font-bold text-white"
+              >
+                {securityBadge > 99 ? '99+' : securityBadge}
+              </span>
+            )}
+            <ChevronRight className="h-4 w-4 shrink-0 text-[var(--imp-color-text-muted)]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSheet('activity')}
+            data-testid="mobile-menu-activity"
+            className="imp-mobile-menu-row"
+          >
+            <span className="imp-mobile-menu-icon">
+              <Activity className="h-4 w-4 text-[var(--imp-color-primary)]" />
+            </span>
+            <span className="min-w-0 flex-1 text-left">
+              <span className="block text-[13px] font-medium text-[var(--imp-color-text)]">
+                {c.activity}
+              </span>
+              <span className="block truncate text-[11px] text-[var(--imp-color-text-muted)]">
+                {c.activitySub}
+              </span>
+            </span>
+            {activityBadge > 0 && (
+              <span
+                data-testid="mobile-activity-badge"
+                className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--imp-color-primary)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--imp-color-text-on-primary)]"
+              >
+                {activityBadge > 99 ? '99+' : activityBadge}
+              </span>
+            )}
+            <ChevronRight className="h-4 w-4 shrink-0 text-[var(--imp-color-text-muted)]" />
+          </button>
+
           {renderByollm && (
             <button
               type="button"
@@ -357,7 +402,7 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
               className="imp-mobile-menu-row"
             >
               <span className="imp-mobile-menu-icon">
-                <Grid2x2 className="h-4 w-4 text-[var(--imp-color-text)]" />
+                <Grid2x2 className="h-4 w-4 text-[var(--imp-color-primary)]" />
               </span>
               <span className="min-w-0 flex-1 text-left">
                 <span className="block text-[13px] font-medium text-[var(--imp-color-text)]">

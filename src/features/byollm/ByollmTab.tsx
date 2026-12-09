@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Cpu,
   KeyRound,
   RefreshCw,
   Shield,
@@ -98,6 +97,13 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
     message: string;
   } | null>(null);
   const [confirmResetCloud, setConfirmResetCloud] = useState(false);
+  const [byollmPanelExpanded, setByollmPanelExpanded] = useState(false);
+
+  useEffect(() => {
+    if (cloudConfig.enabled) {
+      setByollmPanelExpanded(true);
+    }
+  }, [cloudConfig.enabled]);
 
   const refreshNativeTray = useCallback(() => {
     if (isTauriEnvironment()) {
@@ -680,76 +686,115 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
   const fastSlot = cloudConfig.models.fast_model;
   const reasoningSlot = cloudConfig.models.reasoning_model;
   const checkerSlot = cloudConfig.models.answer_checker;
+  const showByollmSettings = cloudConfig.enabled || byollmPanelExpanded;
+
+  const handleSelectImperalMode = async () => {
+    setByollmPanelExpanded(false);
+    if (cloudConfig.enabled) {
+      await handleToggleMasterEnabled();
+    }
+  };
+
+  const handleSelectByollmMode = async () => {
+    setByollmPanelExpanded(true);
+    if (
+      !cloudConfig.enabled &&
+      connectedCloudProviders.length > 0 &&
+      Boolean(mainSlot.provider && mainSlot.model)
+    ) {
+      await handleToggleMasterEnabled();
+    }
+  };
 
   return (
     <div className="w-full min-w-0 max-w-4xl mx-auto flex flex-col gap-4 sm:gap-5">
-      {/* Header + Master toggle */}
-      <div className="rounded-2xl border border-hair bg-panel p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 sm:gap-4 min-w-0">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <Cpu className="h-5 w-5 text-primary shrink-0" />
-            <h1 className="text-base font-bold tracking-tight text-body">
-              {isRu ? 'Свои модели - BYOLLM' : 'Bring Your Own LLM (BYOLLM)'}
-            </h1>
-            <UiBadge
-              label={
-                cloudConfig.enabled
-                  ? isRu
-                    ? 'Свои ключи активны'
-                    : 'BYOLLM Active'
-                  : isRu
-                    ? 'Режим Imperal'
-                    : 'Imperal Managed'
-              }
-              variant={cloudConfig.enabled ? 'success' : 'primary'}
-            />
-          </div>
-          <p className="text-xs text-muted mt-1 leading-relaxed">
-            {isRu
-              ? 'Подключите свои API-ключи в облачном Vault (синхронизируется между Panel и Desktop) или запустите локальные модели Ollama / LM Studio на этом компьютере.'
-              : 'Connect your own API keys in cloud Vault (synced across Panel and Desktop) or run local Ollama / LM Studio models directly on this machine.'}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3 shrink-0">
-          <button
-            type="button"
-            disabled={saving || loadingConfig}
-            onClick={() => void handleToggleMasterEnabled()}
-            className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
-              cloudConfig.enabled
-                ? 'border-[var(--imp-color-success)] bg-[var(--imp-color-success)]/15 text-body'
-                : 'border-hair bg-card text-muted hover:text-body'
-            }`}
+      {/* Canonical Mode Switcher: Imperal AI | BYOLLM */}
+      <div className="rounded-2xl border border-hair bg-panel p-4 sm:p-5 flex flex-col gap-3 min-w-0">
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div
+            role="tablist"
+            aria-label={isRu ? 'Режим модели' : 'Model mode'}
+            className="grid grid-cols-2 flex-1 rounded-xl border border-hair bg-app p-1 gap-1"
+            data-testid="byollm-mode-switcher"
           >
-            <span
-              className={`h-2 w-2 rounded-full ${
-                cloudConfig.enabled ? 'bg-[var(--imp-color-success)]' : 'bg-muted/50'
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!showByollmSettings}
+              disabled={saving || loadingConfig}
+              onClick={() => void handleSelectImperalMode()}
+              data-testid="byollm-mode-imperal"
+              className={`min-h-[40px] rounded-lg px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                !showByollmSettings
+                  ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] shadow-sm'
+                  : 'text-muted hover:text-body'
               }`}
-            />
-            <span>
-              {cloudConfig.enabled
-                ? isRu
-                  ? 'BYOLLM включён'
-                  : 'BYOLLM Enabled'
-                : isRu
-                  ? 'Включить BYOLLM'
-                  : 'Enable BYOLLM'}
-            </span>
-          </button>
+            >
+              Imperal AI
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={showByollmSettings}
+              disabled={saving || loadingConfig}
+              onClick={() => void handleSelectByollmMode()}
+              data-testid="byollm-mode-byollm"
+              className={`min-h-[40px] rounded-lg px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5 ${
+                showByollmSettings
+                  ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] shadow-sm'
+                  : 'text-muted hover:text-body'
+              }`}
+            >
+              <span>BYOLLM</span>
+              {cloudConfig.enabled && (
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--imp-color-success)]" />
+              )}
+            </button>
+          </div>
 
           <button
             type="button"
             onClick={() => void loadCloudConfig()}
             disabled={loadingConfig}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-hair bg-card px-3 py-2 text-xs text-muted hover:text-body disabled:opacity-50"
+            className="min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-xl border border-hair bg-card text-muted hover:text-body disabled:opacity-50 shrink-0"
             title={isRu ? 'Обновить настройки' : 'Refresh settings'}
+            aria-label={isRu ? 'Обновить настройки' : 'Refresh settings'}
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loadingConfig ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-4 w-4 ${loadingConfig ? 'animate-spin' : ''}`} />
           </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+          <p className="text-xs text-muted leading-relaxed">
+            {!showByollmSettings
+              ? isRu
+                ? 'Управляемые модели Imperal Cloud активны на всех ваших устройствах (Panel, Desktop, Mobile). Нажмите BYOLLM, чтобы подключить свои ключи.'
+                : 'Imperal Cloud managed models are active across all your surfaces (Panel, Desktop, Mobile). Tap BYOLLM to configure your own provider keys.'
+              : cloudOnly
+                ? isRu
+                  ? 'Подключите свои API-ключи в облачном Vault — единая настройка для Panel, Desktop и Mobile.'
+                  : 'Connect your own API keys in cloud Vault — synced across Panel, Desktop, and Mobile.'
+                : isRu
+                  ? 'Подключите свои API-ключи в облачном Vault (синхронизируется между Panel, Desktop и Mobile) или запустите локальные модели Ollama / LM Studio.'
+                  : 'Connect your own API keys in cloud Vault (synced across Panel, Desktop, and Mobile) or run local Ollama / LM Studio models.'}
+          </p>
+
+          {showByollmSettings && !cloudConfig.enabled && connectedCloudProviders.length > 0 && (
+            <button
+              type="button"
+              disabled={saving || loadingConfig}
+              onClick={() => void handleToggleMasterEnabled()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--imp-color-success)] bg-[var(--imp-color-success)]/15 px-3 py-1.5 text-xs font-semibold text-body disabled:opacity-50 shrink-0"
+            >
+              <span className="h-2 w-2 rounded-full bg-[var(--imp-color-success)]" />
+              <span>{isRu ? 'Активировать BYOLLM' : 'Activate BYOLLM'}</span>
+            </button>
+          )}
         </div>
       </div>
 
+      {showByollmSettings && (
+      <>
       {/* Section Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
         <div className="flex flex-wrap items-center gap-1 rounded-xl bg-panel p-1 border border-hair max-w-full">
@@ -1429,6 +1474,8 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
             </div>
           )}
         </>
+      )}
+      </>
       )}
     </div>
   );

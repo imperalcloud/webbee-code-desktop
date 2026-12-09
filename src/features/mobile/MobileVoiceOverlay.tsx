@@ -7,10 +7,16 @@ import {
   FullDuplexLiveMic,
   MobileVoiceRecorder,
   base64ToArrayBuffer,
+  formatVoiceSpeed,
+  isLikelyAssistantEcho,
   isValidRecordedClip,
+  loadSavedVoiceSpeed,
   mobileAudioPlayer,
+  nextVoiceSpeed,
   sanitizeSpeakText,
+  saveVoiceSpeed,
   type RecordedAudioClip,
+  type VoicePlaybackSpeed,
 } from './mobileVoice';
 import { VoiceEqualizer } from './VoiceEqualizer';
 import {
@@ -31,63 +37,106 @@ export type MobileVoicePhase =
 
 export type MobileVoiceMode = 'live' | 'push';
 
+/** Cooldown after TTS finishes so iOS speakerphone reverb cannot re-trigger VAD. */
+export const POST_SPEAK_CAPTURE_COOLDOWN_MS = 380;
+
 export interface MobileVoiceOverlayProps {
   open: boolean;
   onClose: () => void;
   locale?: ResolvedLocale;
-  /** Sends transcribed text to the active Webbee conversation and returns the assistant reply text. */
-  onSendVoiceMessage: (transcript: string, hooks?: LiveVoiceTurnHooks) => Promise<string | null | void>;
-  /** Optional voice id for TTS playback. */
+  /** Sends transcribed text to the active Webbee conversation and streams/returns the reply. */
+  onSendVoiceMessage: (transcript: string, hooks?: LiveVoiceTurnHooks) => Promise<string>;
+  /** Preferred voice name/id from user settings (optional). */
   voiceId?: string;
-  initialMode?: MobileVoiceMode;
 }
 
-const COPY = {
+const COPY: Record<
+  ResolvedLocale,
+  {
+    title: string;
+    liveMode: string;
+    pushMode: string;
+    speedAria: string;
+    idle: string;
+    listeningLive: string;
+    listeningPush: string;
+    transcribing: string;
+    thinking: string;
+    speaking: string;
+    tapToInterrupt: string;
+    tapToSend: string;
+    tapToSpeak: string;
+    endCall: string;
+    you: string;
+    webbee: string;
+    noSpeech: string;
+    close: string;
+  }
+> = {
   en: {
-    title: 'Webbee Voice',
-    live: 'Live',
-    push: 'Tap to Talk',
-    idle: 'Tap the orb to speak',
-    listeningLive: 'Listening… pause when done',
+    title: 'Live Conversation',
+    liveMode: 'Live',
+    pushMode: 'Tap',
+    speedAria: 'Voice playback speed',
+    idle: 'Tap to speak with Webbee',
+    listeningLive: 'Listening… speak naturally',
     listeningPush: 'Listening… tap to send',
-    transcribing: 'Understanding…',
+    transcribing: 'Recognizing speech…',
     thinking: 'Webbee is thinking…',
     speaking: 'Webbee is speaking…',
-    tapInterrupt: 'Tap to interrupt',
-    noSpeech: 'Didn’t catch that — try speaking a bit closer.',
-    end: 'End',
+    tapToInterrupt: 'Tap orb to interrupt',
+    tapToSend: 'Tap orb to send now',
+    tapToSpeak: 'Tap orb to speak',
+    endCall: 'End',
     you: 'You',
     webbee: 'Webbee',
+    noSpeech: 'Could not hear speech. Try again.',
+    close: 'Close',
   },
   ru: {
-    title: 'Голос Webbee',
-    live: 'Live',
-    push: 'По кнопке',
-    idle: 'Нажми на сферу и говори',
-    listeningLive: 'Слушаю… сделай паузу для отправки',
-    listeningPush: 'Слушаю… нажми, чтобы отправить',
+    title: 'Живой разговор',
+    liveMode: 'Live',
+    pushMode: 'Нажатие',
+    speedAria: 'Скорость речи',
+    idle: 'Нажмите, чтобы поговорить с Webbee',
+    listeningLive: 'Слушаю… говорите естественно',
+    listeningPush: 'Слушаю… нажмите, чтобы отправить',
     transcribing: 'Распознаю речь…',
     thinking: 'Webbee думает…',
-    speaking: 'Webbee говорит…',
-    tapInterrupt: 'Нажми, чтобы перебить',
-    noSpeech: 'Речь не распознана — попробуй чуть ближе к микрофону.',
-    end: 'Завершить',
-    you: 'Ты',
+    speaking: 'Webbee отвечает…',
+    tapToInterrupt: 'Нажмите на сферу, чтобы перебить',
+    tapToSend: 'Нажмите, чтобы отправить сейчас',
+    tapToSpeak: 'Нажмите, чтобы говорить',
+    endCall: 'Завершить',
+    you: 'Вы',
     webbee: 'Webbee',
+    noSpeech: 'Речь не распознана. Попробуйте снова.',
+    close: 'Закрыть',
   },
-} as const;
+};
 
+/**
+ * Full-screen Live Conversation overlay for Webbee Mobile (iOS / Android).
+ *
+ * Echo-safe, single-turn-per-utterance architecture:
+ * - Pauses mic capture while transcribing/thinking/speaking so iPhone speakerphone TTS
+ *   output can never feed back into VAD and trigger phantom duplicate turns.
+ * - Uses a 380ms post-TTS acoustic cooldown + pre-roll flush before re-arming capture,
+ *   plus echo-transcript filtering and a monotonic turnEpoch guard.
+ * - Tap-to-interrupt on the orb aborts any in-flight SSE/TTS turn immediately.
+ * - Pitch-preserving playback speed control (default 1.2x, steps up to 2.5x).
+ */
 export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
   open,
   onClose,
   locale = 'en',
   onSendVoiceMessage,
   voiceId,
-  initialMode = 'live',
 }) => {
   const c = COPY[locale] ?? COPY.en;
-  const [mode, setMode] = useState<MobileVoiceMode>(initialMode);
+  const [mode, setMode] = useState<MobileVoiceMode>('live');
   const [phase, setPhase] = useState<MobileVoicePhase>('idle');
+  const [speed, setSpeed] = useState<VoicePlaybackSpeed>(() => loadSavedVoiceSpeed());
   const [level, setLevel] = useState(0);
   const [bands, setBands] = useState<number[]>(() => new Array(12).fill(0.08));
   const [lastUserText, setLastUserText] = useState('');
@@ -99,12 +148,29 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
   const speakerRef = useRef<StreamingVoiceSpeaker | null>(null);
   const turnSignalRef = useRef<LiveVoiceTurnSignal | null>(null);
   const turnIdRef = useRef<string | null>(null);
+  const turnEpochRef = useRef(0);
+  const resumeTimerRef = useRef<number | null>(null);
+  const lastSpokenReplyRef = useRef('');
+  const lastSpokenEndedAtRef = useRef(0);
+  const speedRef = useRef<VoicePlaybackSpeed>(speed);
   const openRef = useRef(open);
-  const modeRef = useRef(mode);
+  const modeRef = useRef<MobileVoiceMode>(mode);
   const processingRef = useRef(false);
 
   openRef.current = open;
   modeRef.current = mode;
+  speedRef.current = speed;
+
+  useEffect(() => {
+    mobileAudioPlayer.setPlaybackRate(speed);
+  }, [speed]);
+
+  const clearResumeTimer = useCallback(() => {
+    if (resumeTimerRef.current !== null) {
+      window.clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = null;
+    }
+  }, []);
 
   const endLiveActivity = useCallback(() => {
     if (!isTauriEnvironment()) return;
@@ -112,6 +178,8 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
   }, []);
 
   const stopAll = useCallback(() => {
+    turnEpochRef.current += 1;
+    clearResumeTimer();
     processingRef.current = false;
     if (turnSignalRef.current) {
       turnSignalRef.current.aborted = true;
@@ -122,12 +190,13 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
     recorderRef.current?.cancel();
     recorderRef.current = null;
     speakerRef.current?.interrupt();
+    speakerRef.current = null;
     mobileAudioPlayer.stop();
     setLevel(0);
     setBands(new Array(12).fill(0.08));
     setPhase('idle');
     endLiveActivity();
-  }, [endLiveActivity]);
+  }, [clearResumeTimer, endLiveActivity]);
 
   // Sync Live Conversation state to iOS Dynamic Island (ActivityKit) via native Tauri bridge
   useEffect(() => {
@@ -164,12 +233,15 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
     phase,
   ]);
 
+  const startListeningRef = useRef<() => Promise<void>>(async () => {});
+
   useEffect(() => {
     if (!open) {
       stopAll();
       setErrorMsg(null);
       return;
     }
+    mobileAudioPlayer.setPlaybackRate(speedRef.current);
     // Auto-start Live Conversation when overlay opens in live mode
     if (modeRef.current === 'live') {
       const timer = window.setTimeout(() => {
@@ -250,34 +322,52 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
     [voiceId]
   );
 
-  const startListeningRef = useRef<() => Promise<void>>(async () => {});
-
-  const resumeLiveCapture = useCallback((delayMs = 0) => {
-    const resume = () => {
-      if (!openRef.current || modeRef.current !== 'live' || processingRef.current) return;
-      const duplex = fullDuplexMicRef.current;
-      if (duplex && duplex.isRunning) {
-        duplex.enterCaptureMode(false);
-        setPhase('listening');
+  const resumeLiveCapture = useCallback(
+    (delayMs = 0) => {
+      clearResumeTimer();
+      const resume = () => {
+        resumeTimerRef.current = null;
+        if (!openRef.current || modeRef.current !== 'live' || processingRef.current) return;
+        const duplex = fullDuplexMicRef.current;
+        if (duplex && duplex.isRunning) {
+          duplex.enterCaptureMode(false);
+          setPhase('listening');
+        } else {
+          void startListeningRef.current();
+        }
+      };
+      if (delayMs > 0) {
+        resumeTimerRef.current = window.setTimeout(resume, delayMs);
       } else {
-        void startListeningRef.current();
+        resume();
       }
-    };
-    if (delayMs > 0) {
-      window.setTimeout(resume, delayMs);
-    } else {
-      resume();
-    }
-  }, []);
+    },
+    [clearResumeTimer]
+  );
 
   const processRecordedClip = useCallback(
     async (clip: RecordedAudioClip) => {
       if (processingRef.current || !openRef.current) return;
       processingRef.current = true;
+      clearResumeTimer();
+
+      // Immediately pause mic so iPhone speakerphone TTS can NEVER leak into VAD
+      fullDuplexMicRef.current?.enterPausedMode();
+
+      const myEpoch = ++turnEpochRef.current;
+      const isStale = () => !openRef.current || turnEpochRef.current !== myEpoch;
+
       setLevel(0);
       setBands(new Array(12).fill(0.08));
       setPhase('transcribing');
       setErrorMsg(null);
+
+      // Abort any lingering previous turn/speaker before starting a fresh one
+      if (turnSignalRef.current) {
+        turnSignalRef.current.aborted = true;
+      }
+      speakerRef.current?.interrupt();
+      mobileAudioPlayer.stop();
 
       const signal: LiveVoiceTurnSignal = { aborted: false };
       turnSignalRef.current = signal;
@@ -285,13 +375,27 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
 
       try {
         const transcript = await transcribeClip(clip);
-        if (!openRef.current || signal.aborted) return;
+        if (isStale() || signal.aborted) return;
 
         if (!transcript) {
           setErrorMsg(c.noSpeech);
           processingRef.current = false;
           if (modeRef.current === 'live' && openRef.current && !signal.aborted) {
             resumeLiveCapture(350);
+          } else {
+            setPhase('idle');
+          }
+          return;
+        }
+
+        // Guard against residual speakerphone echo shortly after TTS finished
+        if (
+          Date.now() - lastSpokenEndedAtRef.current < 4_500 &&
+          isLikelyAssistantEcho(transcript, lastSpokenReplyRef.current)
+        ) {
+          processingRef.current = false;
+          if (modeRef.current === 'live' && openRef.current && !signal.aborted) {
+            resumeLiveCapture(250);
           } else {
             setPhase('idle');
           }
@@ -306,10 +410,15 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
         const speaker = new StreamingVoiceSpeaker(
           {
             synthesize: synthesizeChunk,
-            decode: (audio) => mobileAudioPlayer.decodeBase64(audio.base64),
+            decode: (audio) =>
+              speedRef.current === 1
+                ? mobileAudioPlayer.decodeBase64(audio.base64)
+                : Promise.resolve(null),
             play: async (audio) => {
-              if (!openRef.current || signal.aborted) return;
-              if (audio.decoded) {
+              if (isStale() || signal.aborted) return;
+              const rate = speedRef.current;
+              mobileAudioPlayer.setPlaybackRate(rate);
+              if (rate === 1 && audio.decoded) {
                 await mobileAudioPlayer.playDecodedBuffer(audio.decoded);
               } else {
                 await mobileAudioPlayer.playBase64(audio.base64, audio.contentType);
@@ -317,12 +426,12 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
             },
             stopPlayback: () => mobileAudioPlayer.stop(),
             onSpeakingStart: () => {
-              if (openRef.current && !signal.aborted) {
+              if (!isStale() && !signal.aborted) {
                 setPhase('speaking');
               }
             },
             onError: (ttsErr) => {
-              if (openRef.current && !signal.aborted) {
+              if (!isStale() && !signal.aborted) {
                 setErrorMsg(ttsErr.message);
               }
             },
@@ -339,7 +448,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
             turnIdRef.current = id;
           },
           onDelta: (delta, accumulated) => {
-            if (!openRef.current || signal.aborted) return;
+            if (isStale() || signal.aborted) return;
             sawStreamDelta = true;
             setLastReplyText(accumulated);
             const ready = chunker.push(delta);
@@ -348,7 +457,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
             }
           },
         });
-        if (!openRef.current || signal.aborted) {
+        if (isStale() || signal.aborted) {
           speaker.interrupt();
           return;
         }
@@ -356,6 +465,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
         const finalText = typeof reply === 'string' ? reply.trim() : '';
         if (finalText) {
           setLastReplyText(finalText);
+          lastSpokenReplyRef.current = finalText;
           if (!sawStreamDelta) {
             for (const sentence of chunker.push(finalText)) {
               speaker.enqueue(sentence);
@@ -365,17 +475,18 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
             speaker.enqueue(tail);
           }
           await speaker.waitForIdle();
+          lastSpokenEndedAtRef.current = Date.now();
         }
 
-        if (!openRef.current || signal.aborted) return;
+        if (isStale() || signal.aborted) return;
         processingRef.current = false;
         if (openRef.current && modeRef.current === 'live') {
-          resumeLiveCapture(0);
+          resumeLiveCapture(POST_SPEAK_CAPTURE_COOLDOWN_MS);
         } else {
           setPhase('idle');
         }
       } catch (err) {
-        if (signal.aborted) return;
+        if (isStale() || signal.aborted) return;
         processingRef.current = false;
         setErrorMsg(err instanceof Error ? err.message : String(err));
         setPhase('error');
@@ -385,7 +496,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
         }
       }
     },
-    [c.noSpeech, onSendVoiceMessage, resumeLiveCapture, synthesizeChunk, transcribeClip]
+    [c.noSpeech, clearResumeTimer, onSendVoiceMessage, resumeLiveCapture, synthesizeChunk, transcribeClip]
   );
 
   const commitRecording = useCallback(async () => {
@@ -412,7 +523,8 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
 
   const startListening = useCallback(async () => {
     if (!openRef.current) return;
-    // Unlock iOS AudioContext synchronously on user tap before async getUserMedia
+    clearResumeTimer();
+    // Unlock iOS AudioContext & persistent HTMLAudioElement synchronously on user tap
     mobileAudioPlayer.unlock();
     speakerRef.current?.interrupt();
     mobileAudioPlayer.stop();
@@ -447,20 +559,6 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
             onUtteranceReady: (clip) => {
               void processRecordedClip(clip);
             },
-            onBargeIn: () => {
-              if (!openRef.current) return;
-              // Full-duplex voice barge-in: abort active LLM/TTS turn immediately;
-              // FullDuplexLiveMic is already capturing with 600ms pre-roll.
-              if (turnSignalRef.current) {
-                turnSignalRef.current.aborted = true;
-                turnSignalRef.current = null;
-              }
-              speakerRef.current?.interrupt();
-              mobileAudioPlayer.stop();
-              processingRef.current = false;
-              setErrorMsg(null);
-              setPhase('listening');
-            },
           },
         });
       } catch (err) {
@@ -491,19 +589,32 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
       setErrorMsg(err instanceof Error ? err.message : String(err));
       setPhase('error');
     }
-  }, [processRecordedClip]);
+  }, [clearResumeTimer, processRecordedClip]);
 
   startListeningRef.current = startListening;
 
+  const handleCycleSpeed = useCallback(() => {
+    mobileAudioPlayer.unlock();
+    setSpeed((prev) => {
+      const next = nextVoiceSpeed(prev);
+      saveVoiceSpeed(next);
+      mobileAudioPlayer.setPlaybackRate(next);
+      return next;
+    });
+  }, []);
+
   const handleOrbPress = useCallback(() => {
     mobileAudioPlayer.unlock();
-    if (phase === 'speaking' || phase === 'thinking') {
-      // Instant tap barge-in: abort in-flight SSE/TTS and immediately listen again
+    if (phase === 'speaking' || phase === 'thinking' || phase === 'transcribing') {
+      // Instant tap barge-in: abort active SSE/TTS turn and immediately listen again
+      turnEpochRef.current += 1;
+      clearResumeTimer();
       if (turnSignalRef.current) {
         turnSignalRef.current.aborted = true;
         turnSignalRef.current = null;
       }
       speakerRef.current?.interrupt();
+      speakerRef.current = null;
       mobileAudioPlayer.stop();
       processingRef.current = false;
       void startListening();
@@ -516,7 +627,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
     if (phase === 'idle' || phase === 'error') {
       void startListening();
     }
-  }, [commitRecording, phase, startListening]);
+  }, [clearResumeTimer, commitRecording, phase, startListening]);
 
   if (!open) return null;
 
@@ -548,7 +659,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
       data-testid="mobile-voice-overlay"
       className="imp-voice-overlay"
     >
-      {/* Minimalist Top Row: Mode Switcher + Close */}
+      {/* Minimalist Top Row: Mode Switcher + Speed Pill + Close */}
       <div className="imp-voice-header">
         <div className="inline-flex items-center rounded-full border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] p-0.5">
           <button
@@ -556,70 +667,74 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
             data-testid="voice-mode-live"
             onClick={() => {
               mobileAudioPlayer.unlock();
-              if (modeRef.current !== 'live') {
-                stopAll();
-                modeRef.current = 'live';
-                setMode('live');
-                window.setTimeout(() => {
-                  if (openRef.current && modeRef.current === 'live') {
-                    void startListeningRef.current();
-                  }
-                }, 60);
+              setMode('live');
+              modeRef.current = 'live';
+              if (phase === 'idle' || phase === 'error') {
+                void startListening();
               }
             }}
-            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-colors ${
+            className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors ${
               mode === 'live'
                 ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
                 : 'text-[var(--imp-color-text-muted)]'
             }`}
           >
-            <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{c.live}</span>
+            <Radio className="h-3.5 w-3.5" />
+            <span>{c.liveMode}</span>
           </button>
           <button
             type="button"
             data-testid="voice-mode-push"
             onClick={() => {
               mobileAudioPlayer.unlock();
-              if (modeRef.current !== 'push') {
-                stopAll();
-                modeRef.current = 'push';
-                setMode('push');
-              }
+              setMode('push');
+              modeRef.current = 'push';
+              stopAll();
             }}
-            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-colors ${
+            className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors ${
               mode === 'push'
                 ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
                 : 'text-[var(--imp-color-text-muted)]'
             }`}
           >
-            <Mic className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{c.push}</span>
+            <Mic className="h-3.5 w-3.5" />
+            <span>{c.pushMode}</span>
           </button>
         </div>
 
-        <button
-          type="button"
-          data-testid="voice-overlay-close"
-          onClick={() => {
-            stopAll();
-            onClose();
-          }}
-          aria-label={c.end}
-          className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]"
-        >
-          <X className="h-5 w-5" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleCycleSpeed}
+            aria-label={`${c.speedAria}: ${formatVoiceSpeed(speed)}`}
+            title={c.speedAria}
+            data-testid="voice-speed-btn"
+            className="inline-flex min-h-[38px] min-w-[52px] items-center justify-center rounded-full border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] px-3 text-xs font-semibold tabular-nums text-[var(--imp-color-text)] transition-colors active:opacity-80"
+          >
+            {formatVoiceSpeed(speed)}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              stopAll();
+              onClose();
+            }}
+            aria-label={c.close}
+            data-testid="voice-overlay-close"
+            className="imp-mobile-icon-btn"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
       </div>
 
-      {/* Center Interactive Orb */}
+      {/* Center Animated Voice Orb */}
       <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
         <button
           type="button"
-          data-testid="voice-orb-btn"
           onClick={handleOrbPress}
-          disabled={phase === 'transcribing'}
-          aria-label={statusLabel}
+          data-testid="voice-orb-btn"
           className={`imp-voice-orb ${
             phase === 'listening'
               ? 'imp-voice-orb--listening'
@@ -658,53 +773,64 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
           />
         )}
 
-        <p className={`${phase === 'listening' || phase === 'speaking' ? 'mt-4' : 'mt-8'} text-base font-medium text-[var(--imp-color-text)]`}>
+        <p
+          className={`${
+            phase === 'listening' || phase === 'speaking' ? 'mt-4' : 'mt-8'
+          } text-base font-medium text-[var(--imp-color-text)]`}
+        >
           {statusLabel}
         </p>
-        {phase === 'speaking' && (
-          <p className="mt-1 text-xs text-[var(--imp-color-text-muted)]">
-            {c.tapInterrupt}
-          </p>
-        )}
+
+        <p className="mt-1 text-xs text-[var(--imp-color-text-muted)]">
+          {phase === 'speaking' || phase === 'thinking' || phase === 'transcribing'
+            ? c.tapToInterrupt
+            : phase === 'listening'
+            ? c.tapToSend
+            : c.tapToSpeak}
+        </p>
 
         {errorMsg && (
-          <p className="mt-3 max-w-xs rounded-xl border border-[var(--imp-color-danger)]/30 bg-[var(--imp-color-danger)]/10 px-3 py-2 text-xs text-[var(--imp-color-danger)]">
+          <div className="mt-4 max-w-xs rounded-xl border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-3 py-2 text-xs text-[var(--imp-color-danger)]">
             {errorMsg}
-          </p>
+          </div>
         )}
 
         {/* Minimalist live transcript preview */}
         {(lastUserText || lastReplyText) && (
           <div className="mt-6 w-full max-w-sm space-y-2 text-left">
             {lastUserText && (
-              <div className="rounded-2xl bg-[var(--imp-color-surface-card)] px-3.5 py-2.5 text-xs text-[var(--imp-color-text-muted)]">
-                <span className="font-semibold text-[var(--imp-color-text)]">{c.you}: </span>
-                <span className="line-clamp-2">{lastUserText}</span>
+              <div className="rounded-2xl border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)]/80 px-3.5 py-2.5 text-xs">
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--imp-color-text-muted)]">
+                  {c.you}
+                </span>
+                <p className="mt-0.5 line-clamp-2 text-[var(--imp-color-text)]">{lastUserText}</p>
               </div>
             )}
             {lastReplyText && (
-              <div className="rounded-2xl border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-1)] px-3.5 py-2.5 text-xs text-[var(--imp-color-text)]">
-                <span className="font-semibold text-[var(--imp-color-primary)]">{c.webbee}: </span>
-                <span className="line-clamp-3">{lastReplyText}</span>
+              <div className="rounded-2xl border border-[var(--imp-color-primary)]/25 bg-[var(--imp-color-primary)]/10 px-3.5 py-2.5 text-xs">
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--imp-color-primary)]">
+                  {c.webbee}
+                </span>
+                <p className="mt-0.5 line-clamp-3 text-[var(--imp-color-text)]">{lastReplyText}</p>
               </div>
             )}
           </div>
         )}
       </div>
 
-      {/* Bottom Hang-Up Pill */}
+      {/* Bottom End Button */}
       <div className="imp-voice-footer">
         <button
           type="button"
-          data-testid="voice-end-btn"
           onClick={() => {
             stopAll();
             onClose();
           }}
-          className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-[var(--imp-color-danger)] px-6 text-sm font-semibold text-white shadow-sm active:scale-95"
+          data-testid="voice-end-btn"
+          className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[var(--imp-color-danger)] px-7 text-sm font-semibold text-white shadow-sm transition-opacity active:opacity-85"
         >
-          <PhoneOff className="h-4 w-4" aria-hidden="true" />
-          <span>{c.end}</span>
+          <PhoneOff className="h-4 w-4" />
+          <span>{c.endCall}</span>
         </button>
       </div>
     </div>

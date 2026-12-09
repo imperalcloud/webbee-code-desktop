@@ -124,6 +124,12 @@ export interface ConversationsViewProps {
   enableLocalCoding?: boolean;
   /** Opens full-screen Live Conversation voice overlay (mobile). */
   onOpenLiveVoice?: () => void;
+  /** Hide the secondary chat sub-bar on mobile (MobileUltraShell hosts Threads + Title in its single top bar). */
+  hideMobileSubBar?: boolean;
+  /** Incrementing signal from MobileUltraShell's top-row Threads button to open the history drawer. */
+  openThreadsSignal?: number;
+  /** Reports the active conversation title back to MobileUltraShell's single top row. */
+  onActiveTitleChange?: (title: string | null) => void;
 }
 
 interface TurnActionItem {
@@ -484,6 +490,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   newChatSignal = 0,
   enableLocalCoding = true,
   onOpenLiveVoice,
+  hideMobileSubBar = false,
+  openThreadsSignal = 0,
+  onActiveTitleChange,
 }) => {
   const { t, locale } = useI18n();
   const isRu = locale === 'ru';
@@ -1417,6 +1426,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       setError(null);
     }
   }, [newChatSignal]);
+
+  useEffect(() => {
+    if (openThreadsSignal > 0) {
+      setDrawerOpen(true);
+    }
+  }, [openThreadsSignal]);
+
+  useEffect(() => {
+    onActiveTitleChange?.(selectedConv?.title?.trim() || null);
+  }, [onActiveTitleChange, selectedConv?.title]);
 
   useEffect(() => {
     if (messages.length > 0 || streamingText || sending) {
@@ -3003,7 +3022,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         />
       ) : (
       <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-app">
-        {/* Compact Chat Sub-bar with Connected Sessions */}
+        {/* Compact Chat Sub-bar with Connected Sessions (hidden on mobile where MobileUltraShell provides a single ultra-minimal top row) */}
+        {!hideMobileSubBar && (
         <div className="px-4 py-2 border-b border-hair bg-panel/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <button
@@ -3081,6 +3101,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             )}
           </div>
         </div>
+        )}
 
         {error && (
           <div className="mx-4 mt-2 rounded-xl border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-3 py-2 text-xs text-body flex items-center justify-between gap-2 shrink-0">

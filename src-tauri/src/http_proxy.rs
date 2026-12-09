@@ -51,10 +51,12 @@ pub(crate) fn validate_gateway_url(raw: &str) -> Result<Url, String> {
 }
 
 fn is_auth_refresh_exempt(url: &Url) -> bool {
-    let p = url.path();
+    let p = url.path().trim_end_matches('/');
     p.starts_with("/v1/auth/refresh")
         || p.starts_with("/v1/auth/login")
-        || p.starts_with("/v1/auth/cli/device")
+        || p == "/v1/auth/cli/device/authorize"
+        || p == "/v1/auth/cli/device/code"
+        || p == "/v1/auth/cli/device/token"
 }
 
 fn origin_from_url(url: &Url) -> String {
@@ -264,5 +266,20 @@ mod tests {
             resolved
         );
         assert_ne!(resolved, "https://panel.imperal.io");
+    }
+
+    #[test]
+    fn device_approve_and_deny_are_not_exempt_from_jwt_refresh() {
+        let approve = Url::parse("https://auth.imperal.io/v1/auth/cli/device/approve").unwrap();
+        let deny = Url::parse("https://auth.imperal.io/v1/auth/cli/device/deny").unwrap();
+        let authorize = Url::parse("https://auth.imperal.io/v1/auth/cli/device/authorize").unwrap();
+        let code = Url::parse("https://auth.imperal.io/v1/auth/cli/device/code").unwrap();
+        let token = Url::parse("https://auth.imperal.io/v1/auth/cli/device/token").unwrap();
+
+        assert!(!is_auth_refresh_exempt(&approve));
+        assert!(!is_auth_refresh_exempt(&deny));
+        assert!(is_auth_refresh_exempt(&authorize));
+        assert!(is_auth_refresh_exempt(&code));
+        assert!(is_auth_refresh_exempt(&token));
     }
 }
