@@ -2206,24 +2206,42 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     async (fileList: FileList | File[]) => {
       const files = Array.from(fileList);
       if (files.length === 0) return;
+      const MAX_BROWSER_UPLOAD_BYTES = 29 * 1024 * 1024;
       const encoded: PendingUploadFileParam[] = [];
+      const rejectedNames: string[] = [];
       for (const f of files.slice(0, 10)) {
-        const b64 = await blobToBase64(f);
-        encoded.push({
-          client_id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-          name: f.name,
-          size: f.size,
-          mime_type: f.type || 'application/octet-stream',
-          data_base64: b64,
-        });
+        if (f.size > MAX_BROWSER_UPLOAD_BYTES) {
+          rejectedNames.push(f.name || 'file');
+          continue;
+        }
+        try {
+          const b64 = await blobToBase64(f);
+          encoded.push({
+            client_id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            name: f.name || 'attachment',
+            size: f.size,
+            mime_type: f.type || 'application/octet-stream',
+            data_base64: b64,
+          });
+        } catch {
+          rejectedNames.push(f.name || 'file');
+        }
       }
+      if (rejectedNames.length > 0) {
+        setError(
+          isRu
+            ? `Файл превышает лимит 29 МБ или не удалось прочитать: ${rejectedNames.join(', ')}`
+            : `File exceeds 29 MB limit or could not be read: ${rejectedNames.join(', ')}`
+        );
+      }
+      if (encoded.length === 0) return;
       await handleFileUploadAction({
         action: 'call',
         function: 'chat_upload_file',
         params: { files: encoded },
       });
     },
-    [handleFileUploadAction]
+    [handleFileUploadAction, isRu]
   );
 
   const handleUploadLocalPaths = useCallback(
