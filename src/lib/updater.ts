@@ -23,7 +23,7 @@ export interface AppUpdateStatus {
 
 const INITIAL_STATUS: AppUpdateStatus = {
   status: 'idle',
-  current_version: '0.2.1',
+  current_version: '0.2.2',
   available_version: null,
   notes: null,
   downloaded_bytes: 0,
@@ -38,8 +38,8 @@ export function getPreviewUpdateStatus(): AppUpdateStatus | null {
   if (mode === 'ready') {
     return {
       status: 'ready',
-      current_version: '0.2.1',
-      available_version: '0.2.2',
+      current_version: '0.2.2',
+      available_version: '0.2.3',
       notes: 'Portable auto-update verified via SHA-256.',
       downloaded_bytes: 18_432_000,
       total_bytes: 18_432_000,
@@ -49,8 +49,8 @@ export function getPreviewUpdateStatus(): AppUpdateStatus | null {
   if (mode === 'applying') {
     return {
       status: 'applying',
-      current_version: '0.2.1',
-      available_version: '0.2.2',
+      current_version: '0.2.2',
+      available_version: '0.2.3',
       notes: null,
       downloaded_bytes: 18_432_000,
       total_bytes: 18_432_000,
@@ -81,17 +81,23 @@ export function useAppUpdater() {
     let cancelled = false;
     let unlisten: (() => void) | undefined;
 
-    if (isTauriEnvironment()) {
+    const syncSnapshot = () => {
+      if (!isTauriEnvironment()) return;
       void invokeCommand<AppUpdateStatus>('get_update_status')
         .then((snap) => {
           if (!cancelled && snap && typeof snap.status === 'string') {
             setUpdateStatus(snap);
+            if (snap.status === 'applying') {
+              setRestarting(true);
+            } else if (snap.status === 'error') {
+              setRestarting(false);
+            }
           }
         })
         .catch(() => {
           // Updater status unavailable in non-desktop builds (e.g. iOS/Android)
         });
-    }
+    };
 
     void listenEvent<AppUpdateStatus>('app-update-status', (payload) => {
       if (!cancelled && payload && typeof payload.status === 'string') {
@@ -105,9 +111,10 @@ export function useAppUpdater() {
     }).then((fn) => {
       if (cancelled) {
         fn();
-      } else {
-        unlisten = fn;
+        return;
       }
+      unlisten = fn;
+      syncSnapshot();
     });
 
     return () => {

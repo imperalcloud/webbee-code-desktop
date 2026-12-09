@@ -23,7 +23,7 @@ pub const DEFAULT_MANIFEST_URL: &str =
 pub const CURRENT_APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const INITIAL_CHECK_DELAY_SECS: u64 = 8;
-const CHECK_INTERVAL_SECS: u64 = 30 * 60;
+const CHECK_INTERVAL_SECS: u64 = 15 * 60;
 const ALLOWED_GITHUB_PREFIX: &str =
     "https://github.com/imperalcloud/webbee-code-desktop/releases/";
 
@@ -444,11 +444,19 @@ fn sanitize_version_for_filename(version: &str) -> String {
         .collect()
 }
 
-fn verify_staged_record_on_disk(record: &StagedUpdateRecord) -> Result<PathBuf, String> {
-    if record.platform_key != current_platform_key() {
+pub fn should_download_manifest_version(current_version: &str, manifest_version: &str) -> bool {
+    is_newer_version(current_version, manifest_version)
+}
+
+fn verify_staged_record_for(
+    record: &StagedUpdateRecord,
+    current_version: &str,
+    expected_platform: &str,
+) -> Result<PathBuf, String> {
+    if record.platform_key != expected_platform {
         return Err("Staged update platform mismatch".to_string());
     }
-    if !is_newer_version(&record.version, CURRENT_APP_VERSION) {
+    if !is_newer_version(current_version, &record.version) {
         return Err("Staged update is no longer newer than running version".to_string());
     }
     if !is_valid_sha256_hex(&record.sha256) {
@@ -468,6 +476,10 @@ fn verify_staged_record_on_disk(record: &StagedUpdateRecord) -> Result<PathBuf, 
     Ok(artifact_path)
 }
 
+fn verify_staged_record_on_disk(record: &StagedUpdateRecord) -> Result<PathBuf, String> {
+    verify_staged_record_for(record, CURRENT_APP_VERSION, current_platform_key())
+}
+
 /// Cleans up leftover `.old` portable binary from a completed Windows update
 /// and removes any obsolete staged artifacts from older versions.
 pub fn cleanup_previous_update_artifacts() {
@@ -482,7 +494,7 @@ pub fn cleanup_previous_update_artifacts() {
     }
 
     if let Some(record) = load_staged_record() {
-        if !is_newer_version(&record.version, CURRENT_APP_VERSION)
+        if !is_newer_version(CURRENT_APP_VERSION, &record.version)
             || record.platform_key != current_platform_key()
         {
             let _ = fs::remove_file(&record.artifact_path);
@@ -503,6 +515,17 @@ fn current_status_snapshot() -> UpdateStatus {
         .lock()
         .map(|g| g.status.clone())
         .unwrap_or_default()
+}
+
+fn is_localhost_manifest_url(raw_url: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw_url.trim()) else {
+        return false;
+    };
+    matches!(parsed.scheme(), "http" | "https")
+        && parsed
+            .host_str()
+            .map(|h| matches!(h.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost"))
+            .unwrap_or(false)
 }
 
 fn resolve_manifest_url() -> String {
@@ -535,8 +558,11 @@ async fn download_and_verify_asset(
     asset: &PlatformAsset,
     allow_localhost: bool,
 ) -> Result<StagedUpdateRecord, String> {
-    if !allow_localhost {
-        validate_release_url(&asset.url)?;
+    if !is_allowed_download_url(&asset.url, allow_localhost) {
+        return Err(format!(
+            "Untrusted update URL (must be HTTPS under {}): {}",
+            ALLOWED_GITHUB_PREFIX, asset.url
+        ));
     }
     let expected_sha = asset.sha256.trim().to_ascii_lowercase();
     if !is_valid_sha256_hex(&expected_sha) {
@@ -801,7 +827,7 @@ async fn check_and_stage_inner(app: &AppHandle) -> UpdateStatus {
     };
 
     let clean_version = manifest.version.trim().trim_start_matches(['v', 'V']).to_string();
-    if !is_newer_version(&clean_version, CURRENT_APP_VERSION) {
+    if !should_download_manifest_version(CURRENT_APP_VERSION, &clean_version) {
         if let Some(old) = prev_staged {
             let _ = fs::remove_file(&old.artifact_path);
             clear_staged_record();
@@ -835,9 +861,22 @@ async fn check_and_stage_inner(app: &AppHandle) -> UpdateStatus {
         }
     }
 
-    match download_and_verify_asset(app, &clean_version, manifest.notes.clone(), asset, false).await
+    let allow_localhost = is_localhost_manifest_url(&manifest_url);
+    match download_and_verify_asset(
+        app,
+        &clean_version,
+        manifest.notes.clone(),
+        asset,
+        allow_localhost,
+    )
+    .await
     {
         Ok(record) => {
+            if let Some(ref old) = prev_staged {
+                if old.artifact_path != record.artifact_path {
+                    let _ = fs::remove_file(&old.artifact_path);
+                }
+            }
             let size = fs::metadata(&record.artifact_path).map(|m| m.len()).unwrap_or(0);
             if let Ok(mut guard) = runtime_state().lock() {
                 guard.staged = Some(record.clone());
@@ -1190,6 +1229,7 @@ fn restore_or_cleanup_staged_on_startup(app: &AppHandle) {
 
 /// Starts the mandatory background update loop (cannot be disabled).
 pub fn start_mandatory_background_updater(app: AppHandle) {
+    cleanup_previous_update_artifacts();
     restore_or_cleanup_staged_on_startup(&app);
 
     tauri::async_runtime::spawn(async move {
@@ -1323,5 +1363,69 @@ mod tests {
         assert!(!is_valid_sha256_hex(
             "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
         ));
+    }
+
+    #[test]
+    fn test_should_download_manifest_version_argument_order() {
+        // Regression test: running 0.2.1 must download 0.2.2, and never downgrade to 0.2.0 or re-download 0.2.1
+        assert!(should_download_manifest_version("0.2.1", "0.2.2"));
+        assert!(should_download_manifest_version("0.2.2", "0.2.3"));
+        assert!(should_download_manifest_version("0.2.2", "v0.3.0"));
+        assert!(!should_download_manifest_version("0.2.2", "0.2.2"));
+        assert!(!should_download_manifest_version("0.2.2", "0.2.1"));
+        assert!(!should_download_manifest_version("0.2.2", "0.2.0"));
+    }
+
+    #[test]
+    fn test_verify_staged_record_for_accepts_newer_and_rejects_same_or_older() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "webbee-updater-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&tmp_dir).unwrap();
+        let artifact = tmp_dir.join("webbee-desktop-0.2.3.app.tar.gz");
+        fs::write(&artifact, b"verified-release-payload").unwrap();
+        let digest = sha256_file_hex(&artifact).unwrap();
+
+        let rec = StagedUpdateRecord {
+            version: "0.2.3".to_string(),
+            platform_key: "darwin-aarch64".to_string(),
+            sha256: digest.clone(),
+            artifact_path: artifact.to_string_lossy().to_string(),
+            notes: Some("test".to_string()),
+        };
+
+        // Newer staged version passes verification
+        assert_eq!(
+            verify_staged_record_for(&rec, "0.2.2", "darwin-aarch64").unwrap(),
+            artifact
+        );
+        // Same or older version is rejected
+        assert!(verify_staged_record_for(&rec, "0.2.3", "darwin-aarch64").is_err());
+        assert!(verify_staged_record_for(&rec, "0.2.4", "darwin-aarch64").is_err());
+        // Platform mismatch is rejected
+        assert!(verify_staged_record_for(&rec, "0.2.2", "windows-x86_64").is_err());
+        // Checksum mismatch is rejected
+        let mut bad_rec = rec.clone();
+        bad_rec.sha256 = "0".repeat(64);
+        assert!(verify_staged_record_for(&bad_rec, "0.2.2", "darwin-aarch64").is_err());
+
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_localhost_manifest_override_policy() {
+        assert!(is_localhost_manifest_url("http://127.0.0.1:8787/latest.json"));
+        assert!(is_localhost_manifest_url("http://localhost:8787/latest.json"));
+        assert!(!is_localhost_manifest_url(DEFAULT_MANIFEST_URL));
+        assert!(is_allowed_download_url(
+            "http://127.0.0.1:8787/Webbee-Desktop-darwin-aarch64.app.tar.gz",
+            true
+        ));
+        assert!(!is_allowed_download_url(
+            "http://127.0.0.1:8787/Webbee-Desktop-darwin-aarch64.app.tar.gz",
+            false
+        ));
+        assert!(!is_allowed_download_url("https://evil.example.com/payload.exe", true));
     }
 }
