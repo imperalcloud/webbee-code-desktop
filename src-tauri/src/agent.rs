@@ -32,6 +32,10 @@ const IDLE_POLL_QUIET_MS: u64 = 10_000;
 const IDLE_POLL_QUIET_AFTER_S: u64 = 60;
 const IDLE_POLL_ERROR_MAX_MS: u64 = 60_000;
 
+const BASH_TIMEOUT_DEFAULT_S: u64 = 120;
+const BASH_TIMEOUT_MIN_S: u64 = 1;
+const BASH_TIMEOUT_MAX_S: u64 = 600;
+
 const PLAN_SAFE_TOOLS: &[&str] = &[
     "read_file",
     "list_dir",
@@ -40,10 +44,6 @@ const PLAN_SAFE_TOOLS: &[&str] = &[
     "grep",
     "repo_profile",
     "orient",
-    "search_code",
-    "outline",
-    "read_symbol",
-    "checkpoint_diff",
 ];
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -120,11 +120,33 @@ struct ActiveRun {
     handle: JoinHandle<()>,
     gateway_url: String,
     token: String,
+    mode: Arc<std::sync::RwLock<String>>,
 }
 
 fn active_runs() -> &'static Mutex<HashMap<String, ActiveRun>> {
     static RUNS: OnceLock<Mutex<HashMap<String, ActiveRun>>> = OnceLock::new();
     RUNS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn run_endpoint(
+    sid: &str,
+    default_gw: &str,
+    default_token: &str,
+) -> (String, String, Option<Arc<std::sync::RwLock<String>>>) {
+    if let Ok(runs) = active_runs().lock() {
+        if let Some(run) = runs.get(sid) {
+            return (
+                run.gateway_url.clone(),
+                run.token.clone(),
+                Some(Arc::clone(&run.mode)),
+            );
+        }
+    }
+    (
+        default_gw.trim_end_matches('/').to_string(),
+        default_token.to_string(),
+        None,
+    )
 }
 
 fn idle_pollers() -> &'static Mutex<HashMap<String, JoinHandle<()>>> {
@@ -368,7 +390,7 @@ fn spawn_idle_poller(
     app: AppHandle,
     client: Client,
     gateway_url: String,
-    token: String,
+    mut token: String,
     session_id: String,
 ) {
     stop_idle_poller_internal(&session_id);
@@ -377,6 +399,7 @@ fn spawn_idle_poller(
         let mut last_activity = Instant::now();
         let mut consecutive_errors: u32 = 0;
         let mut last_attach_sig = String::new();
+        let mut refreshed_after_401 = false;
         loop {
             let delay = idle_poll_delay_ms(last_activity.elapsed().as_secs(), consecutive_errors);
             tokio::time::sleep(Duration::from_millis(delay)).await;
@@ -388,9 +411,21 @@ fn spawn_idle_poller(
             match poll_inbox_once(&app, &client, &gateway_url, &token, &sid).await {
                 Ok((activity, attach, fatal)) => {
                     consecutive_errors = 0;
+                    if fatal == Some(401) && !refreshed_after_401 {
+                        refreshed_after_401 = true;
+                        if let Ok(fresh) =
+                            crate::keychain::refresh_credentials_if_needed(&gateway_url, true).await
+                        {
+                            if !fresh.access_token.trim().is_empty() {
+                                token = fresh.access_token;
+                                continue;
+                            }
+                        }
+                    }
                     if fatal.is_some() {
                         break;
                     }
+                    refreshed_after_401 = false;
                     if activity {
                         last_activity = Instant::now();
                     }
@@ -776,13 +811,7 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
             if command.trim().is_empty() {
                 return json!({ "ok": false, "content": "missing required argument: command" });
             }
-            let (shell, flag) = if cfg!(target_os = "windows") {
-                ("cmd", "/C")
-            } else if Path::new("/bin/bash").exists() {
-                ("/bin/bash", "-lc")
-            } else {
-                ("/bin/sh", "-c")
-            };
+            let (shell, flag) = bash_shell();
             let mut proc_cmd = Command::new(shell);
             proc_cmd
                 .arg(flag)
@@ -795,29 +824,8 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
                 // CREATE_NO_WINDOW: prevents flashing console popups on Windows GUI builds
                 proc_cmd.creation_flags(0x0800_0000);
             }
-            match proc_cmd.output()
-            {
-                Ok(out) => {
-                    let stdout = String::from_utf8_lossy(&out.stdout);
-                    let stderr = String::from_utf8_lossy(&out.stderr);
-                    let code = out.status.code().unwrap_or(-1);
-                    let mut combined = String::new();
-                    if !stdout.is_empty() {
-                        combined.push_str(&stdout);
-                    }
-                    if !stderr.is_empty() {
-                        if !combined.is_empty() {
-                            combined.push('\n');
-                        }
-                        combined.push_str(&stderr);
-                    }
-                    if combined.trim().is_empty() {
-                        combined = format!("(exit {})", code);
-                    } else if code != 0 {
-                        combined.push_str(&format!("\n[exit {}]", code));
-                    }
-                    json!({ "ok": out.status.success(), "content": combined, "exit_code": code })
-                }
+            match proc_cmd.output() {
+                Ok(out) => bash_result(out),
                 Err(e) => json!({ "ok": false, "content": format!("failed to spawn shell: {}", e) }),
             }
         }
@@ -837,6 +845,152 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
                     tree.len(),
                     tree.join("\n")
                 )
+            })
+        }
+    }
+}
+
+fn bash_shell() -> (&'static str, &'static str) {
+    if cfg!(target_os = "windows") {
+        ("cmd", "/C")
+    } else if Path::new("/bin/bash").exists() {
+        ("/bin/bash", "-lc")
+    } else {
+        ("/bin/sh", "-c")
+    }
+}
+
+fn bash_timeout_secs(args: &Value) -> u64 {
+    let raw = args
+        .get("timeout_s")
+        .or_else(|| args.get("timeout"))
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_i64().map(|n| n.max(0) as u64))
+                .or_else(|| {
+                    v.as_f64().map(|f| {
+                        if f.is_finite() && f > 0.0 {
+                            f.ceil() as u64
+                        } else {
+                            0
+                        }
+                    })
+                })
+        });
+    match raw {
+        None => BASH_TIMEOUT_DEFAULT_S,
+        Some(n) => n.clamp(BASH_TIMEOUT_MIN_S, BASH_TIMEOUT_MAX_S),
+    }
+}
+
+fn bash_result(out: std::process::Output) -> Value {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let code = out.status.code().unwrap_or(-1);
+    let mut combined = String::new();
+    if !stdout.is_empty() {
+        combined.push_str(&stdout);
+    }
+    if !stderr.is_empty() {
+        if !combined.is_empty() {
+            combined.push('\n');
+        }
+        combined.push_str(&stderr);
+    }
+    if combined.trim().is_empty() {
+        combined = format!("(exit {})", code);
+    } else if code != 0 {
+        combined.push_str(&format!("\n[exit {}]", code));
+    }
+    json!({ "ok": out.status.success(), "content": combined, "exit_code": code })
+}
+
+struct KillGroupOnDrop {
+    #[cfg(unix)]
+    pgid: Option<libc::pid_t>,
+}
+
+impl KillGroupOnDrop {
+    fn new(pid: Option<u32>) -> Self {
+        #[cfg(unix)]
+        {
+            let pgid = pid.and_then(|p| i32::try_from(p).ok()).filter(|&p| p > 0);
+            Self { pgid }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = pid;
+            Self {}
+        }
+    }
+
+    fn disarm(&mut self) {
+        #[cfg(unix)]
+        {
+            self.pgid = None;
+        }
+    }
+}
+
+impl Drop for KillGroupOnDrop {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(pgid) = self.pgid.take() {
+            unsafe {
+                libc::kill(-pgid, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+async fn run_bash_async(workspace_root: &str, args: &Value) -> Value {
+    let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("");
+    if command.trim().is_empty() {
+        return json!({ "ok": false, "content": "missing required argument: command" });
+    }
+    let timeout_s = bash_timeout_secs(args);
+    let (shell, flag) = bash_shell();
+    let mut proc_cmd = tokio::process::Command::new(shell);
+    proc_cmd
+        .arg(flag)
+        .arg(command)
+        .current_dir(workspace_root)
+        .env("PYTHONUTF8", "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    {
+        proc_cmd.process_group(0);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // CREATE_NO_WINDOW: prevents flashing console popups on Windows GUI builds
+        proc_cmd.creation_flags(0x0800_0000);
+    }
+
+    let child = match proc_cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return json!({ "ok": false, "content": format!("failed to spawn shell: {}", e) }),
+    };
+
+    let mut kill_guard = KillGroupOnDrop::new(child.id());
+    match tokio::time::timeout(Duration::from_secs(timeout_s), child.wait_with_output()).await {
+        Ok(Ok(out)) => {
+            kill_guard.disarm();
+            bash_result(out)
+        }
+        Ok(Err(e)) => {
+            drop(kill_guard);
+            json!({ "ok": false, "content": format!("failed to wait on shell: {}", e) })
+        }
+        Err(_) => {
+            drop(kill_guard);
+            json!({
+                "ok": false,
+                "content": format!("command timed out after {}s", timeout_s),
+                "exit_code": -1,
+                "timed_out": true
             })
         }
     }
@@ -1018,6 +1172,32 @@ async fn post_result_with_retry(
     false
 }
 
+async fn post_result_or_note(
+    app: &AppHandle,
+    client: &Client,
+    gateway_url: &str,
+    token: &str,
+    session_id: &str,
+    req_id: &str,
+    payload: &Value,
+    label: &str,
+) -> bool {
+    let ok = post_result_with_retry(client, gateway_url, token, session_id, payload).await;
+    if !ok {
+        emit_agent_frame(
+            app,
+            json!({
+                "session_id": session_id,
+                "type": "note",
+                "req_id": req_id,
+                "text": format!("Could not deliver {} result to gateway after retries (req {})", label, req_id),
+            }),
+            session_id,
+        );
+    }
+    ok
+}
+
 fn emit_agent_frame(app: &AppHandle, mut payload: Value, session_id: &str) {
     if let Some(obj) = payload.as_object_mut() {
         obj.entry("session_id".to_string())
@@ -1044,11 +1224,6 @@ pub async fn start_agent_turn(
     let req = req
         .or(request)
         .ok_or_else(|| "Missing agent turn request payload".to_string())?;
-    let creds = keychain::get_credentials().await?;
-    if creds.access_token.trim().is_empty() {
-        return Err("Not signed in to Imperal Cloud. Please sign in first.".to_string());
-    }
-
     let settings = settings_store::load_settings_sync();
     let gateway_url = req
         .gateway_url
@@ -1058,6 +1233,14 @@ pub async fn start_agent_turn(
         .unwrap_or(&settings.gateway_url)
         .trim_end_matches('/')
         .to_string();
+
+    let creds = match keychain::refresh_credentials_if_needed(&gateway_url, false).await {
+        Ok(c) => c,
+        Err(_) => keychain::get_credentials().await?,
+    };
+    if creds.access_token.trim().is_empty() {
+        return Err("Not signed in to Imperal Cloud. Please sign in first.".to_string());
+    }
 
     let mode = req
         .mode
@@ -1169,8 +1352,19 @@ pub async fn start_agent_turn(
     }
 
     let start_url = format!("{}/v1/agent/sessions", gateway_url);
-    let (status, resp_val) =
-        post_gateway_json(&client, &start_url, &creds.access_token, &body).await?;
+    let mut access_token = creds.access_token.clone();
+    let (mut status, mut resp_val) =
+        post_gateway_json(&client, &start_url, &access_token, &body).await?;
+    if status == 401 {
+        if let Ok(fresh) = keychain::refresh_credentials_if_needed(&gateway_url, true).await {
+            if !fresh.access_token.trim().is_empty() {
+                access_token = fresh.access_token;
+                let retry = post_gateway_json(&client, &start_url, &access_token, &body).await?;
+                status = retry.0;
+                resp_val = retry.1;
+            }
+        }
+    }
 
     if !(200..300).contains(&status) {
         let detail = resp_val
@@ -1209,16 +1403,17 @@ pub async fn start_agent_turn(
     let sid_clone = session_id.clone();
     let tid_clone = task_id.clone();
     let gw_clone = gateway_url.clone();
-    let tok_clone = creds.access_token.clone();
+    let tok_clone = access_token.clone();
     let ws_clone = ws_str.clone();
-    let mode_clone = mode.clone();
+    let mode_cell = Arc::new(std::sync::RwLock::new(mode.clone()));
+    let mode_clone = Arc::clone(&mode_cell);
 
     let handle = tokio::spawn(async move {
-        run_sse_loop(
+        let final_tok = run_sse_loop(
             app_clone.clone(),
             client.clone(),
             gw_clone.clone(),
-            tok_clone.clone(),
+            tok_clone,
             sid_clone.clone(),
             start_id,
             tid_clone,
@@ -1232,7 +1427,7 @@ pub async fn start_agent_turn(
             runs.remove(&sid_clone);
         }
         // Gap #3: keep polling pending-steer in the background for late finals and attach hints while idle
-        spawn_idle_poller(app_clone, client, gw_clone, tok_clone, sid_clone);
+        spawn_idle_poller(app_clone, client, gw_clone, final_tok, sid_clone);
     });
 
     if let Ok(mut runs) = active_runs().lock() {
@@ -1241,7 +1436,8 @@ pub async fn start_agent_turn(
             ActiveRun {
                 handle,
                 gateway_url,
-                token: creds.access_token,
+                token: access_token,
+                mode: mode_cell,
             },
         );
     }
@@ -1260,14 +1456,14 @@ async fn run_sse_loop(
     app: AppHandle,
     client: Client,
     gateway_url: String,
-    token: String,
+    mut token: String,
     session_id: String,
     initial_last_id: String,
     task_id: String,
     workspace_root: String,
-    mode: String,
+    mode: Arc<std::sync::RwLock<String>>,
     marathon: bool,
-) {
+) -> String {
     let mut last_id = initial_last_id;
     let mut seen_reqs: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut active_proof_mode = String::new();
@@ -1275,6 +1471,7 @@ async fn run_sse_loop(
     let io_lock = Arc::new(RwLock::new(()));
     let mut child_tasks = AbortTasksOnDrop::new();
     let mut backoff_ms = 1000u64;
+    let mut refreshed_after_401 = false;
     let stream_url = format!("{}/v1/agent/sessions/{}/stream", gateway_url, session_id);
 
     emit_agent_frame(
@@ -1318,6 +1515,20 @@ async fn run_sse_loop(
 
         let status = resp.status().as_u16();
         if status >= 400 {
+            if status == 401 && !refreshed_after_401 {
+                refreshed_after_401 = true;
+                if let Ok(fresh) = crate::keychain::refresh_credentials_if_needed(&gateway_url, true).await {
+                    if !fresh.access_token.trim().is_empty() {
+                        token = fresh.access_token;
+                        if let Ok(mut runs) = active_runs().lock() {
+                            if let Some(run) = runs.get_mut(&session_id) {
+                                run.token = token.clone();
+                            }
+                        }
+                        continue 'outer;
+                    }
+                }
+            }
             if (400..500).contains(&status) && status != 408 && status != 429 {
                 emit_agent_frame(
                     &app,
@@ -1325,6 +1536,7 @@ async fn run_sse_loop(
                         "session_id": session_id,
                         "type": "error",
                         "message": format!("Agent stream stopped with HTTP {}", status),
+                        "text": format!("Agent stream stopped with HTTP {}", status),
                     }),
                     &session_id,
                 );
@@ -1336,6 +1548,7 @@ async fn run_sse_loop(
         }
 
         backoff_ms = 1000;
+        refreshed_after_401 = false;
         let mut buffer = String::new();
         let mut current_id: Option<String> = None;
         let mut data_lines: Vec<String> = Vec::new();
@@ -1361,6 +1574,7 @@ async fn run_sse_loop(
                             if let (false, Some(obj)) = (eid.is_empty(), frame.as_object_mut()) {
                                 obj.entry("_sse_id".to_string()).or_insert(Value::String(eid.clone()));
                             }
+                            let mode_now = mode.read().map(|m| m.clone()).unwrap_or_default();
                             let should_stop = handle_stream_frame(
                                 &app,
                                 &client,
@@ -1369,7 +1583,7 @@ async fn run_sse_loop(
                                 &session_id,
                                 &task_id,
                                 &workspace_root,
-                                &mode,
+                                &mode_now,
                                 marathon,
                                 &mut seen_reqs,
                                 &mut active_proof_mode,
@@ -1409,6 +1623,7 @@ async fn run_sse_loop(
         }),
         &session_id,
     );
+    token
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1566,6 +1781,9 @@ async fn handle_stream_frame(
                             "content": format!("local tool worker failed: {}", e)
                         })
                     })
+                } else if tool == "bash" {
+                    let _write_guard = lock_c.write().await;
+                    run_bash_async(&ws_c, &args).await
                 } else {
                     let _write_guard = lock_c.write().await;
                     let ws_owned = ws_c.clone();
@@ -1597,7 +1815,7 @@ async fn handle_stream_frame(
                 );
 
                 let capped = cap_result_payload(&req_id, result_val);
-                let _ = post_result_with_retry(&client_c, &gw_c, &tok_c, &sid_c, &capped).await;
+                post_result_or_note(&app_c, &client_c, &gw_c, &tok_c, &sid_c, &req_id, &capped, "tool").await;
             }));
             false
         }
@@ -1613,6 +1831,7 @@ async fn handle_stream_frame(
             }
             seen_reqs.insert(req_id.clone());
 
+            let app_c = app.clone();
             let client_c = client.clone();
             let gw_c = gateway_url.to_string();
             let tok_c = token.to_string();
@@ -1621,7 +1840,7 @@ async fn handle_stream_frame(
             if let Some(res_obj) = confirm_auto {
                 let out = json!({ "req_id": req_id, "result": res_obj });
                 child_tasks.push(tokio::spawn(async move {
-                    let _ = post_result_with_retry(&client_c, &gw_c, &tok_c, &sid_c, &out).await;
+                    post_result_or_note(&app_c, &client_c, &gw_c, &tok_c, &sid_c, &req_id, &out, "confirmation").await;
                 }));
                 return false;
             }
@@ -1663,11 +1882,22 @@ async fn handle_stream_frame(
                                 *guard = None;
                             }
                         }
+                        // the modal must close: a click after this would answer nothing
+                        emit_agent_frame(
+                            &app_c,
+                            json!({
+                                "session_id": sid_c,
+                                "type": "confirm_dismissed",
+                                "req_id": req_id,
+                                "reason": "consent_timeout",
+                            }),
+                            &sid_c,
+                        );
                         Some(json!({ "req_id": req_id, "result": { "approved": false, "reason": "consent_timeout" } }))
                     }
                 };
                 if let Some(out) = out_opt {
-                    let _ = post_result_with_retry(&client_c, &gw_c, &tok_c, &sid_c, &out).await;
+                    post_result_or_note(&app_c, &client_c, &gw_c, &tok_c, &sid_c, &req_id, &out, "confirmation").await;
                 }
             }));
             false
@@ -1697,11 +1927,6 @@ pub async fn attach_agent_session(
     if session_id.is_empty() {
         return Err("Missing session_id".to_string());
     }
-    let creds = keychain::get_credentials().await?;
-    if creds.access_token.trim().is_empty() {
-        return Err("Not signed in to Imperal Cloud. Please sign in first.".to_string());
-    }
-
     let settings = settings_store::load_settings_sync();
     let gateway_url = req
         .gateway_url
@@ -1711,6 +1936,13 @@ pub async fn attach_agent_session(
         .unwrap_or(&settings.gateway_url)
         .trim_end_matches('/')
         .to_string();
+    let creds = match keychain::refresh_credentials_if_needed(&gateway_url, false).await {
+        Ok(c) => c,
+        Err(_) => keychain::get_credentials().await?,
+    };
+    if creds.access_token.trim().is_empty() {
+        return Err("Not signed in to Imperal Cloud. Please sign in first.".to_string());
+    }
     let mode = req
         .mode
         .as_deref()
@@ -1759,18 +1991,20 @@ pub async fn attach_agent_session(
     let gw_clone = gateway_url.clone();
     let tok_clone = creds.access_token.clone();
     let ws_clone = ws_str.clone();
+    let mode_cell = Arc::new(std::sync::RwLock::new(mode));
+    let mode_clone = Arc::clone(&mode_cell);
 
     let handle = tokio::spawn(async move {
-        run_sse_loop(
+        let final_tok = run_sse_loop(
             app_clone.clone(),
             client.clone(),
             gw_clone.clone(),
-            tok_clone.clone(),
+            tok_clone,
             sid_clone.clone(),
             last_id,
             tid_clone,
             ws_clone,
-            mode,
+            mode_clone,
             marathon,
         )
         .await;
@@ -1778,7 +2012,7 @@ pub async fn attach_agent_session(
         if let Ok(mut runs) = active_runs().lock() {
             runs.remove(&sid_clone);
         }
-        spawn_idle_poller(app_clone, client, gw_clone, tok_clone, sid_clone);
+        spawn_idle_poller(app_clone, client, gw_clone, final_tok, sid_clone);
     });
 
     if let Ok(mut runs) = active_runs().lock() {
@@ -1788,6 +2022,7 @@ pub async fn attach_agent_session(
                 handle,
                 gateway_url,
                 token: creds.access_token,
+                mode: mode_cell,
             },
         );
     }
@@ -1811,10 +2046,6 @@ pub async fn start_idle_poller(
     if sid.is_empty() {
         return Err("Missing session_id".to_string());
     }
-    let creds = keychain::get_credentials().await?;
-    if creds.access_token.trim().is_empty() {
-        return Ok(false);
-    }
     let settings = settings_store::load_settings_sync();
     let gw = gateway_url
         .as_deref()
@@ -1823,6 +2054,13 @@ pub async fn start_idle_poller(
         .unwrap_or(&settings.gateway_url)
         .trim_end_matches('/')
         .to_string();
+    let creds = match keychain::refresh_credentials_if_needed(&gw, false).await {
+        Ok(c) => c,
+        Err(_) => keychain::get_credentials().await?,
+    };
+    if creds.access_token.trim().is_empty() {
+        return Ok(false);
+    }
     let client = Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .build()
@@ -1873,6 +2111,7 @@ pub async fn respond_agent_confirm(
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn stop_agent_turn(
+    app: AppHandle,
     session_id: Option<String>,
     run_id: Option<String>,
 ) -> Result<bool, String> {
@@ -1892,7 +2131,27 @@ pub async fn stop_agent_turn(
             .build()
             .map_err(|e| e.to_string())?;
         let url = format!("{}/v1/agent/sessions/{}/cancel", run.gateway_url, sid);
-        let _ = client.post(&url).bearer_auth(&run.token).send().await;
+        let cancelled = matches!(
+            client.post(&url).bearer_auth(&run.token).send().await,
+            Ok(r) if r.status().is_success()
+        );
+        if !cancelled {
+            emit_agent_frame(
+                &app,
+                json!({
+                    "session_id": sid,
+                    "type": "note",
+                    "text": "Stopped in this window; Imperal Cloud did not confirm the cancel -- the turn may still finish there.",
+                }),
+                &sid,
+            );
+        }
+        // an aborted run skips its own idle-poller restart: start it here, so a late answer still arrives
+        let poll_client = Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .build()
+            .map_err(|e| e.to_string())?;
+        spawn_idle_poller(app, poll_client, run.gateway_url, run.token, sid);
         Ok(true)
     } else {
         Ok(false)
@@ -1915,19 +2174,21 @@ pub async fn set_agent_mode(
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| e.to_string())?;
-    let url = format!(
-        "{}/v1/agent/sessions/{}/mode",
-        settings.gateway_url.trim_end_matches('/'),
-        sid
-    );
-    let (status, _) = post_gateway_json(
-        &client,
-        &url,
-        &creds.access_token,
-        &json!({ "mode": mode }),
-    )
-    .await?;
-    Ok((200..300).contains(&status))
+    let sid = sid.trim().to_string();
+    let (gw, token, mode_cell) = run_endpoint(&sid, &settings.gateway_url, &creds.access_token);
+    let url = format!("{}/v1/agent/sessions/{}/mode", gw, sid);
+    let (status, _) = post_gateway_json(&client, &url, &token, &json!({ "mode": mode })).await?;
+    let ok = (200..300).contains(&status);
+    // the live run follows: on success; and to plan at once even if the cloud did not answer (only ever stricter)
+    let new_mode = mode.trim().to_string();
+    if ok || new_mode == "plan" {
+        if let Some(cell) = mode_cell {
+            if let Ok(mut m) = cell.write() {
+                *m = new_mode;
+            }
+        }
+    }
+    Ok(ok)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1946,18 +2207,10 @@ pub async fn set_agent_tier(
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| e.to_string())?;
-    let url = format!(
-        "{}/v1/agent/sessions/{}/tier",
-        settings.gateway_url.trim_end_matches('/'),
-        sid
-    );
-    let (status, _) = post_gateway_json(
-        &client,
-        &url,
-        &creds.access_token,
-        &json!({ "tier": tier }),
-    )
-    .await?;
+    let sid = sid.trim().to_string();
+    let (gw, token, _) = run_endpoint(&sid, &settings.gateway_url, &creds.access_token);
+    let url = format!("{}/v1/agent/sessions/{}/tier", gw, sid);
+    let (status, _) = post_gateway_json(&client, &url, &token, &json!({ "tier": tier })).await?;
     Ok((200..300).contains(&status))
 }
 
@@ -2074,6 +2327,66 @@ mod tests {
     }
 
     #[test]
+    fn test_plan_safe_tools_are_all_runnable_here() {
+        for t in PLAN_SAFE_TOOLS {
+            assert!(
+                LocalAgentTool::from_name(t).is_some(),
+                "plan-safe tool '{}' is not run by this client",
+                t
+            );
+        }
+    }
+
+    #[test]
+    fn test_bash_timeout_bounds() {
+        assert_eq!(bash_timeout_secs(&json!({})), BASH_TIMEOUT_DEFAULT_S);
+        assert_eq!(bash_timeout_secs(&json!({ "timeout_s": 5 })), 5);
+        assert_eq!(bash_timeout_secs(&json!({ "timeout": 9999 })), BASH_TIMEOUT_MAX_S);
+        assert_eq!(bash_timeout_secs(&json!({ "timeout_s": 0 })), BASH_TIMEOUT_MIN_S);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_run_bash_async_output_and_exit_code() {
+        let ok = run_bash_async(".", &json!({ "command": "echo hi" })).await;
+        assert_eq!(ok["ok"], json!(true));
+        assert_eq!(ok["content"].as_str().unwrap().trim(), "hi");
+        let bad = run_bash_async(".", &json!({ "command": "echo oops 1>&2; exit 3" })).await;
+        assert_eq!(bad["ok"], json!(false));
+        assert_eq!(bad["exit_code"], json!(3));
+        assert!(bad["content"].as_str().unwrap().contains("[exit 3]"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_run_bash_async_times_out_and_kills_the_group() {
+        let marker = std::env::temp_dir().join(format!("webbee-bash-kill-{}", std::process::id()));
+        let _ = fs::remove_file(&marker);
+        let started = std::time::Instant::now();
+        // the grandchild would write the marker after 3s unless its group is killed at the 1s timeout
+        let cmd = format!("(sleep 3; touch {}) & sleep 30", marker.display());
+        let out = run_bash_async(".", &json!({ "command": cmd, "timeout_s": 1 })).await;
+        assert_eq!(out["timed_out"], json!(true));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        tokio::time::sleep(Duration::from_millis(3500)).await;
+        assert!(!marker.exists(), "a child of the timed-out command survived");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_run_bash_async_dropped_future_kills_the_group() {
+        let marker = std::env::temp_dir().join(format!("webbee-bash-abort-{}", std::process::id()));
+        let _ = fs::remove_file(&marker);
+        let cmd = format!("sleep 2; touch {}", marker.display());
+        let task = tokio::spawn(async move { run_bash_async(".", &json!({ "command": cmd })).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        task.abort(); // what Stop does to the tool task
+        let _ = task.await;
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert!(!marker.exists(), "an aborted bash kept running");
+    }
+
+    #[test]
     fn test_simple_glob_match() {
         assert!(simple_glob_match("*.rs", "main.rs"));
         assert!(simple_glob_match("src/*.tsx", "src/App.tsx"));
@@ -2129,10 +2442,6 @@ mod tests {
             "grep",
             "repo_profile",
             "orient",
-            "search_code",
-            "outline",
-            "read_symbol",
-            "checkpoint_diff",
         ];
         assert_eq!(PLAN_SAFE_TOOLS, expected_plan_safe.as_slice());
 

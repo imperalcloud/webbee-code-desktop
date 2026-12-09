@@ -551,4 +551,105 @@ describe('ApiClient Subsystem — OpenAPI Contract & Device Flow', () => {
     expect(parsed.attachments).toHaveLength(20);
     expect(parsed.attachments[0]).toEqual({ file_id: 'file_0', name: 'f_0.txt' });
   });
+
+  it('retries transcribeAudio once after HTTP 401 when Tauri refresh_stored_credentials returns a fresh token', async () => {
+    const win = globalThis as unknown as {
+      window?: {
+        __TAURI_INTERNALS__?: {
+          invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+        };
+      };
+    };
+    const prevWindow = win.window;
+    const invokeMock = vi.fn().mockResolvedValue({ access_token: 'fresh_jwt_after_401' });
+    win.window = {
+      ...(prevWindow || {}),
+      __TAURI_INTERNALS__: { invoke: invokeMock },
+    };
+
+    const seenAuthHeaders: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (_url, opts) => {
+      const headers = (opts?.headers || {}) as Record<string, string>;
+      seenAuthHeaders.push(headers['Authorization'] || '');
+      if (seenAuthHeaders.length === 1) {
+        return {
+          ok: false,
+          status: 401,
+          text: async () => 'token expired',
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ text: 'hello after refresh' }),
+      } as unknown as Response;
+    });
+
+    try {
+      api.setToken('stale_jwt_before_401');
+      const res = await api.transcribeAudio(new Blob(['audio'], { type: 'audio/webm' }), 'voice.webm');
+      expect(res.text).toBe('hello after refresh');
+      expect(invokeMock).toHaveBeenCalledWith(
+        'refresh_stored_credentials',
+        {
+          gateway_url: DEFAULT_GATEWAY_URL,
+          force: true,
+        },
+        undefined
+      );
+      expect(seenAuthHeaders).toEqual([
+        'Bearer stale_jwt_before_401',
+        'Bearer fresh_jwt_after_401',
+      ]);
+      expect(api.getToken()).toBe('fresh_jwt_after_401');
+    } finally {
+      win.window = prevWindow;
+    }
+  });
+
+  it('routes getOrchestraRooms through Tauri gateway_http_request proxy so Rust handles 401 refresh', async () => {
+    const win = globalThis as unknown as {
+      window?: {
+        __TAURI_INTERNALS__?: {
+          invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+        };
+      };
+    };
+    const prevWindow = win.window;
+    const invokeMock = vi.fn().mockResolvedValue({
+      status: 200,
+      ok: true,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ rooms: [{ id: 'room_1', name: 'Core' }] }),
+      is_base64: false,
+    });
+    win.window = {
+      ...(prevWindow || {}),
+      __TAURI_INTERNALS__: { invoke: invokeMock },
+    };
+
+    const rawFetchMock = vi.fn();
+    globalThis.fetch = rawFetchMock as unknown as typeof fetch;
+
+    try {
+      api.setToken('jwt_room_test');
+      const res = await api.getOrchestraRooms();
+      expect(res.ok).toBe(true);
+      expect(res.rooms).toHaveLength(1);
+      expect(rawFetchMock).not.toHaveBeenCalled();
+      expect(invokeMock).toHaveBeenCalledWith(
+        'gateway_http_request',
+        expect.objectContaining({
+          req: expect.objectContaining({
+            url: `${DEFAULT_GATEWAY_URL}/v1/agents/rooms`,
+            method: 'GET',
+          }),
+        }),
+        undefined
+      );
+    } finally {
+      win.window = prevWindow;
+    }
+  });
+
 });

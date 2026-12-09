@@ -303,13 +303,9 @@ fn parse_snapshot(val: &serde_json::Value) -> TrayByollmSnapshot {
     }
 }
 
-async fn resolve_gateway_auth() -> Option<(String, String)> {
-    let creds = crate::keychain::get_credentials().await.ok()?;
-    let token = creds.access_token.trim().to_string();
-    if token.is_empty() {
-        return None;
-    }
-    let base = creds
+async fn resolve_gateway_auth_with_refresh(force: bool) -> Option<(String, String)> {
+    let initial = crate::keychain::get_credentials().await.ok()?;
+    let base = initial
         .api_url
         .as_deref()
         .map(str::trim)
@@ -317,7 +313,20 @@ async fn resolve_gateway_auth() -> Option<(String, String)> {
         .unwrap_or(DEFAULT_GATEWAY_URL)
         .trim_end_matches('/')
         .to_string();
+    let creds = match crate::keychain::refresh_credentials_if_needed(&base, force).await {
+        Ok(c) => c,
+        Err(_) if force => return None,
+        Err(_) => initial,
+    };
+    let token = creds.access_token.trim().to_string();
+    if token.is_empty() {
+        return None;
+    }
     Some((base, token))
+}
+
+async fn resolve_gateway_auth() -> Option<(String, String)> {
+    resolve_gateway_auth_with_refresh(false).await
 }
 
 fn get_cached_snapshot(app: &AppHandle) -> Option<TrayByollmSnapshot> {
@@ -344,7 +353,7 @@ fn offline_fallback_snapshot(prev: Option<TrayByollmSnapshot>, err: String) -> T
 }
 
 async fn fetch_byollm_snapshot(prev: Option<TrayByollmSnapshot>) -> TrayByollmSnapshot {
-    let Some((base, token)) = resolve_gateway_auth().await else {
+    let Some((base, mut token)) = resolve_gateway_auth().await else {
         return TrayByollmSnapshot {
             signed_in: false,
             fallback_mode: "platform".to_string(),
@@ -361,12 +370,26 @@ async fn fetch_byollm_snapshot(prev: Option<TrayByollmSnapshot>) -> TrayByollmSn
     };
 
     let url = format!("{}/v1/me/llm", base);
-    match client
+    let mut result = client
         .get(&url)
         .header("Authorization", format!("Bearer {}", token))
         .send()
-        .await
-    {
+        .await;
+
+    if let Ok(ref resp) = result {
+        if resp.status().as_u16() == 401 {
+            if let Some((_, fresh_token)) = resolve_gateway_auth_with_refresh(true).await {
+                token = fresh_token;
+                result = client
+                    .get(&url)
+                    .header("Authorization", format!("Bearer {}", token))
+                    .send()
+                    .await;
+            }
+        }
+    }
+
+    match result {
         Ok(resp) if resp.status().is_success() => match resp.json::<serde_json::Value>().await {
             Ok(val) => parse_snapshot(&val),
             Err(e) => offline_fallback_snapshot(prev, format!("Invalid response: {}", e)),
@@ -393,13 +416,24 @@ async fn update_byollm_config(body: serde_json::Value) -> Result<serde_json::Val
         .build()
         .map_err(|e| truncate_menu_text(&format!("HTTP init failed: {}", e), 72))?;
     let url = format!("{}/v1/me/llm", base);
-    let resp = client
+    let mut resp = client
         .put(&url)
         .header("Authorization", format!("Bearer {}", token))
         .json(&body)
         .send()
         .await
         .map_err(|_| "Gateway unreachable (offline)".to_string())?;
+    if resp.status().as_u16() == 401 {
+        if let Some((_, fresh_token)) = resolve_gateway_auth_with_refresh(true).await {
+            resp = client
+                .put(&url)
+                .header("Authorization", format!("Bearer {}", fresh_token))
+                .json(&body)
+                .send()
+                .await
+                .map_err(|_| "Gateway unreachable (offline)".to_string())?;
+        }
+    }
     if !resp.status().is_success() {
         let code = resp.status().as_u16();
         let detail = resp
@@ -432,13 +466,24 @@ async fn test_active_byollm_connection(provider: &str, model: &str) -> Result<St
     if !model.trim().is_empty() {
         payload["model"] = serde_json::Value::String(model.trim().to_string());
     }
-    let resp = client
+    let mut resp = client
         .post(&url)
         .header("Authorization", format!("Bearer {}", token))
         .json(&payload)
         .send()
         .await
         .map_err(|_| "Gateway unreachable (offline)".to_string())?;
+    if resp.status().as_u16() == 401 {
+        if let Some((_, fresh_token)) = resolve_gateway_auth_with_refresh(true).await {
+            resp = client
+                .post(&url)
+                .header("Authorization", format!("Bearer {}", fresh_token))
+                .json(&payload)
+                .send()
+                .await
+                .map_err(|_| "Gateway unreachable (offline)".to_string())?;
+        }
+    }
     let code = resp.status().as_u16();
     let val = resp
         .json::<serde_json::Value>()

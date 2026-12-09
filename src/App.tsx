@@ -40,6 +40,7 @@ import { registerDesktopShellComponents } from './components/DesktopShellSlots';
 import { OrchestraRoomFooter } from './components/OrchestraRoomFooter';
 import { useSectionHints } from './components/SectionHintBar';
 import { api } from './lib/api';
+import { resolveBootAuthSession } from './lib/authBootstrap';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from './lib/bridge';
 import { resolveDesktopOrchestraSessionId } from './lib/orchestraRooms';
 import { I18nProvider, resolveLocale } from './lib/ui-helpers';
@@ -519,42 +520,13 @@ export function App() {
     let cancelled = false;
     async function checkAuth() {
       try {
-        const creds = await api.getStoredCredentials();
+        const { user: bootUser, wallet: bootWallet } = await resolveBootAuthSession(api);
         if (cancelled) return;
-        if (creds && creds.token) {
-          try {
-            const me = await api.getMe();
-            let balance: number | undefined;
-            try {
-              const w = await api.getWallet();
-              balance = w.balance_tokens ?? w.balance;
-              if (!cancelled) {
-                setWallet({
-                  balance: w.balance,
-                  plan: w.plan,
-                  status: w.status,
-                  cap: w.cap,
-                  included_tokens: w.included_tokens,
-                });
-              }
-            } catch {
-              // optional
-            }
-            if (!cancelled) {
-              setUser({ ...me, balance, balance_tokens: balance });
-            }
-          } catch {
-            if (!cancelled) {
-              setUser({
-                signed_in: true,
-                user_id: creds.user_id || 'imp_u_local',
-                email: creds.email || 'user@imperal.io',
-                nickname: creds.nickname || creds.email?.split('@')[0] || 'User',
-                plan: creds.plan || 'pro',
-                plan_status: creds.plan_status || 'active',
-              });
-            }
-          }
+        if (bootWallet) {
+          setWallet(bootWallet);
+        }
+        if (bootUser) {
+          setUser(bootUser);
         }
       } catch {
         // Not signed in

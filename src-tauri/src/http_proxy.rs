@@ -33,7 +33,7 @@ pub struct GatewayHttpResponse {
     pub is_base64: bool,
 }
 
-fn validate_gateway_url(raw: &str) -> Result<Url, String> {
+pub(crate) fn validate_gateway_url(raw: &str) -> Result<Url, String> {
     let parsed = Url::parse(raw.trim()).map_err(|e| format!("Invalid URL: {}", e))?;
     let host = parsed
         .host_str()
@@ -59,8 +59,35 @@ fn is_auth_refresh_exempt(url: &Url) -> bool {
 
 fn origin_from_url(url: &Url) -> String {
     match url.port() {
-        Some(port) => format!("{}://{}:{}", url.scheme(), url.host_str().unwrap_or("auth.imperal.io"), port),
-        None => format!("{}://{}", url.scheme(), url.host_str().unwrap_or("auth.imperal.io")),
+        Some(port) => format!(
+            "{}://{}:{}",
+            url.scheme(),
+            url.host_str().unwrap_or("auth.imperal.io"),
+            port
+        ),
+        None => format!(
+            "{}://{}",
+            url.scheme(),
+            url.host_str().unwrap_or("auth.imperal.io")
+        ),
+    }
+}
+
+fn refresh_gateway_url_for(url: &Url) -> String {
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    if host == "localhost"
+        || host == "127.0.0.1"
+        || host == "::1"
+        || host.starts_with("auth.")
+    {
+        return origin_from_url(url);
+    }
+    let configured = crate::settings_store::load_settings_sync().gateway_url;
+    let trimmed = configured.trim().trim_end_matches('/');
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else {
+        "https://auth.imperal.io".to_string()
     }
 }
 
@@ -151,11 +178,11 @@ pub async fn gateway_http_request(req: GatewayHttpRequest) -> Result<GatewayHttp
 
     let mut headers = req.headers.clone();
     let can_refresh = !is_auth_refresh_exempt(&url) && has_bearer_auth(&headers);
-    let origin = origin_from_url(&url);
+    let refresh_gw = refresh_gateway_url_for(&url);
 
     // Proactive refresh if stored credentials are expired / about to expire
     if can_refresh {
-        if let Ok(fresh) = crate::keychain::refresh_credentials_if_needed(&origin, false).await {
+        if let Ok(fresh) = crate::keychain::refresh_credentials_if_needed(&refresh_gw, false).await {
             if !fresh.access_token.trim().is_empty() {
                 replace_bearer_header(&mut headers, &fresh.access_token);
             }
@@ -166,7 +193,7 @@ pub async fn gateway_http_request(req: GatewayHttpRequest) -> Result<GatewayHttp
 
     // Reactive single-flight refresh on 401
     if resp.status().as_u16() == 401 && can_refresh {
-        if let Ok(refreshed) = crate::keychain::refresh_credentials_if_needed(&origin, true).await {
+        if let Ok(refreshed) = crate::keychain::refresh_credentials_if_needed(&refresh_gw, true).await {
             if !refreshed.access_token.trim().is_empty() {
                 replace_bearer_header(&mut headers, &refreshed.access_token);
                 resp = send_once(&client, &method, &url, &headers, req.body.as_ref()).await?;
@@ -219,5 +246,23 @@ mod tests {
         assert!(validate_gateway_url("https://evil.example.com/v1/auth/me").is_err());
         assert!(validate_gateway_url("http://auth.imperal.io/v1/auth/me").is_err());
         assert!(validate_gateway_url("file:///etc/passwd").is_err());
+    }
+
+    #[test]
+    fn refresh_gateway_url_keeps_auth_origin_and_routes_other_imperal_hosts_to_auth_gateway() {
+        let auth_url = Url::parse("https://auth.imperal.io/v1/billing/wallet").unwrap();
+        assert_eq!(refresh_gateway_url_for(&auth_url), "https://auth.imperal.io");
+
+        let local_url = Url::parse("http://127.0.0.1:8000/v1/auth/me").unwrap();
+        assert_eq!(refresh_gateway_url_for(&local_url), "http://127.0.0.1:8000");
+
+        let panel_url = Url::parse("https://panel.imperal.io/api/v1/something").unwrap();
+        let resolved = refresh_gateway_url_for(&panel_url);
+        assert!(
+            resolved.starts_with("https://") || resolved.starts_with("http://"),
+            "resolved refresh gateway should be a valid URL: {}",
+            resolved
+        );
+        assert_ne!(resolved, "https://panel.imperal.io");
     }
 }

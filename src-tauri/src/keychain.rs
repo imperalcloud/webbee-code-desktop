@@ -114,32 +114,143 @@ impl Drop for FileLock {
     }
 }
 
-#[tauri::command]
-pub async fn get_credentials() -> Result<StoredCredentials, String> {
-    // 1. Desktop: try reading from OS Keychain first
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn read_keychain_credentials() -> Option<StoredCredentials> {
+    let entry = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_USER).ok()?;
+    let password = entry.get_password().ok()?;
+    let creds = serde_json::from_str::<StoredCredentials>(&password).ok()?;
+    if creds.access_token.trim().is_empty()
+        && creds
+            .refresh_token
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
     {
+        return None;
+    }
+    Some(creds)
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn read_keychain_credentials() -> Option<StoredCredentials> {
+    None
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn sync_keychain_best_effort(creds: &StoredCredentials) {
+    if let Ok(json_str) = serde_json::to_string_pretty(creds) {
         if let Ok(entry) = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_USER) {
-            if let Ok(password) = entry.get_password() {
-                if let Ok(creds) = serde_json::from_str::<StoredCredentials>(&password) {
-                    if !creds.access_token.is_empty() {
-                        return Ok(creds);
-                    }
-                }
-            }
+            let _ = entry.set_password(&json_str);
         }
     }
+}
 
-    // 2. Sandbox file (mobile) or ~/.imperal/credentials.json fallback (desktop)
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn sync_keychain_best_effort(_creds: &StoredCredentials) {}
+
+fn read_disk_credentials() -> Option<StoredCredentials> {
     let _lock = FileLock::acquire(false);
-    if let Some(path) = get_legacy_credentials_path() {
-        if path.exists() {
-            if let Ok(content) = fs::read_to_string(&path) {
-                if let Ok(creds) = serde_json::from_str::<StoredCredentials>(&content) {
-                    return Ok(creds);
-                }
+    let path = get_legacy_credentials_path()?;
+    if !path.exists() {
+        return None;
+    }
+    let content = fs::read_to_string(&path).ok()?;
+    let creds = serde_json::from_str::<StoredCredentials>(&content).ok()?;
+    if creds.access_token.trim().is_empty()
+        && creds
+            .refresh_token
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+    {
+        return None;
+    }
+    Some(creds)
+}
+
+fn effective_exp(creds: &StoredCredentials) -> Option<f64> {
+    jwt_exp_unix(&creds.access_token)
+        .or(creds.access_expires_at)
+        .filter(|ts| *ts > 0.0)
+}
+
+/// Choose the fresher credential record between OS Keychain and `~/.imperal/credentials.json`.
+/// Prevents a stale/expired Keychain entry from shadowing a freshly rotated token written by the CLI
+/// (`webbee` / `imperal-mcp`) to `~/.imperal/credentials.json`, which otherwise causes perpetual HTTP 401s.
+/// Returns `(chosen_credentials, disk_won_over_keychain)`.
+pub fn select_fresher_credentials(
+    keychain: Option<StoredCredentials>,
+    disk: Option<StoredCredentials>,
+    now_secs: f64,
+) -> Option<(StoredCredentials, bool)> {
+    match (keychain, disk) {
+        (Some(k), None) => Some((k, false)),
+        (None, Some(d)) => Some((d, true)),
+        (None, None) => None,
+        (Some(k), Some(d)) => {
+            let k_has_access = !k.access_token.trim().is_empty();
+            let d_has_access = !d.access_token.trim().is_empty();
+            if !k_has_access && d_has_access {
+                return Some((d, true));
+            }
+            if k_has_access && !d_has_access {
+                return Some((k, false));
+            }
+
+            let k_exp = effective_exp(&k);
+            let d_exp = effective_exp(&d);
+            let k_expired = matches!(k_exp, Some(ts) if ts <= now_secs);
+            let d_expired = matches!(d_exp, Some(ts) if ts <= now_secs);
+
+            if k_expired && !d_expired {
+                return Some((d, true));
+            }
+            if !k_expired && d_expired {
+                return Some((k, false));
+            }
+
+            let k_exp_val = k_exp.unwrap_or(0.0);
+            let d_exp_val = d_exp.unwrap_or(0.0);
+            if d_exp_val > k_exp_val {
+                return Some((d, true));
+            }
+            if k_exp_val > d_exp_val {
+                return Some((k, false));
+            }
+
+            let k_iat = jwt_iat_unix(&k.access_token).unwrap_or(0.0);
+            let d_iat = jwt_iat_unix(&d.access_token).unwrap_or(0.0);
+            if d_iat > k_iat {
+                return Some((d, true));
+            }
+
+            Some((k, false))
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn get_credentials() -> Result<StoredCredentials, String> {
+    let kc = read_keychain_credentials();
+    let disk = read_disk_credentials();
+
+    if let Some((chosen, disk_won)) = select_fresher_credentials(kc.clone(), disk, unix_now_secs())
+    {
+        if disk_won {
+            let kc_differs = kc
+                .as_ref()
+                .map(|k| {
+                    k.access_token != chosen.access_token
+                        || k.refresh_token != chosen.refresh_token
+                })
+                .unwrap_or(true);
+            if kc_differs && !chosen.access_token.trim().is_empty() {
+                sync_keychain_best_effort(&chosen);
             }
         }
+        return Ok(chosen);
     }
 
     Ok(StoredCredentials::default())
@@ -288,12 +399,21 @@ fn decode_base64url_no_pad(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Extract the `exp` UNIX timestamp (seconds) from a JWT access token without verifying signature.
-pub fn jwt_exp_unix(token: &str) -> Option<f64> {
+fn jwt_claim_f64(token: &str, claim: &str) -> Option<f64> {
     let payload_b64 = token.trim().split('.').nth(1)?;
     let decoded = decode_base64url_no_pad(payload_b64)?;
     let val: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
-    val.get("exp").and_then(|v| v.as_f64())
+    val.get(claim).and_then(|v| v.as_f64())
+}
+
+/// Extract the `exp` UNIX timestamp (seconds) from a JWT access token without verifying signature.
+pub fn jwt_exp_unix(token: &str) -> Option<f64> {
+    jwt_claim_f64(token, "exp")
+}
+
+/// Extract the `iat` UNIX timestamp (seconds) from a JWT access token without verifying signature.
+pub fn jwt_iat_unix(token: &str) -> Option<f64> {
+    jwt_claim_f64(token, "iat")
 }
 
 fn unix_now_secs() -> f64 {
@@ -330,33 +450,60 @@ pub async fn refresh_credentials_if_needed(
 
     let _guard = refresh_mutex().lock().await;
 
-    // Re-read after acquiring lock: another concurrent request may have refreshed already.
-    let latest = get_credentials().await?;
+    // Re-read BOTH stores after acquiring lock: another concurrent request or CLI (`webbee` / `imperal-mcp`)
+    // may have already rotated credentials on disk or in Keychain.
+    let kc = read_keychain_credentials();
+    let disk = read_disk_credentials();
+    let (latest, disk_won) = select_fresher_credentials(kc.clone(), disk.clone(), unix_now_secs())
+        .unwrap_or_else(|| (StoredCredentials::default(), false));
+
+    if disk_won && !latest.access_token.trim().is_empty() {
+        sync_keychain_best_effort(&latest);
+    }
+
     if !force && !is_token_expiring_soon(&latest, 60.0) {
         return Ok(latest);
     }
-    // Even under `force`, if the token changed while we waited on the lock and is fresh, reuse it.
-    if force
-        && !latest.access_token.trim().is_empty()
-        && latest.access_token != current.access_token
-        && !is_token_expiring_soon(&latest, 30.0)
+    // Even under `force`, if either store now has a different fresh token (e.g. rotated by CLI or
+    // another concurrent request while we waited), adopt and sync it instead of reusing an old RT.
+    for cand in [Some(&latest), disk.as_ref(), kc.as_ref()]
+        .into_iter()
+        .flatten()
     {
-        return Ok(latest);
+        if force
+            && !cand.access_token.trim().is_empty()
+            && cand.access_token != current.access_token
+            && !is_token_expiring_soon(cand, 30.0)
+        {
+            let _ = save_credentials(cand.clone()).await;
+            return Ok(cand.clone());
+        }
     }
 
-    let refresh_token = latest
-        .refresh_token
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
+    // Collect distinct candidate refresh tokens (fresher store first, fallback to the other store).
+    let mut candidate_rts: Vec<String> = Vec::new();
+    for source in [Some(&latest), disk.as_ref(), kc.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(rt) = source
+            .refresh_token
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if !candidate_rts.iter().any(|existing| existing == rt) {
+                candidate_rts.push(rt.to_string());
+            }
+        }
+    }
 
-    let Some(rt) = refresh_token else {
+    if candidate_rts.is_empty() {
         if !force && !latest.access_token.trim().is_empty() {
             return Ok(latest);
         }
         return Err("Session expired — please sign in again".to_string());
-    };
+    }
 
     let gw = gateway_url.trim().trim_end_matches('/');
     let gw = if gw.is_empty() {
@@ -364,31 +511,57 @@ pub async fn refresh_credentials_if_needed(
     } else {
         gw
     };
-    let url = format!("{}/v1/auth/refresh", gw);
+    let validated_refresh_url =
+        crate::http_proxy::validate_gateway_url(&format!("{}/v1/auth/refresh", gw))?;
+    let url = validated_refresh_url.as_str().to_string();
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|e| format!("Failed to build refresh HTTP client: {}", e))?;
 
-    let resp = client
-        .post(&url)
-        .header("Accept", "application/json")
-        .json(&serde_json::json!({ "refresh_token": rt }))
-        .send()
-        .await
-        .map_err(|e| format!("Failed to refresh session: {}", e))?;
+    let mut payload_opt: Option<serde_json::Value> = None;
+    let mut last_err: Option<String> = None;
 
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        return Err(format!("Session refresh failed (HTTP {}): {}", status, body));
+    for rt in &candidate_rts {
+        let resp = match client
+            .post(&url)
+            .header("Accept", "application/json")
+            .json(&serde_json::json!({ "refresh_token": rt }))
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = Some(format!("Failed to refresh session: {}", e));
+                continue;
+            }
+        };
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            last_err = Some(format!("Session refresh failed (HTTP {}): {}", status, body));
+            continue;
+        }
+
+        match resp.json::<serde_json::Value>().await {
+            Ok(val) => {
+                payload_opt = Some(val);
+                break;
+            }
+            Err(e) => {
+                last_err = Some(format!("Invalid refresh response: {}", e));
+            }
+        }
     }
 
-    let payload: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("Invalid refresh response: {}", e))?;
+    let payload = match payload_opt {
+        Some(p) => p,
+        None => {
+            return Err(last_err.unwrap_or_else(|| "Session refresh failed".to_string()));
+        }
+    };
 
     let new_access = payload
         .get("access_token")
@@ -489,5 +662,83 @@ mod jwt_refresh_tests {
             ..Default::default()
         };
         assert!(!is_token_expiring_soon(&fresh, 60.0));
+    }
+
+    fn fake_jwt_with_iat_exp(iat: i64, exp: i64) -> String {
+        let payload = format!(r#"{{"sub":"imp_test","iat":{},"exp":{}}}"#, iat, exp);
+        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let bytes = payload.as_bytes();
+        let mut enc = String::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            let b0 = bytes[i] as u32;
+            let b1 = if i + 1 < bytes.len() { bytes[i + 1] as u32 } else { 0 };
+            let b2 = if i + 2 < bytes.len() { bytes[i + 2] as u32 } else { 0 };
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            enc.push(TABLE[((n >> 18) & 63) as usize] as char);
+            enc.push(TABLE[((n >> 12) & 63) as usize] as char);
+            if i + 1 < bytes.len() {
+                enc.push(TABLE[((n >> 6) & 63) as usize] as char);
+            }
+            if i + 2 < bytes.len() {
+                enc.push(TABLE[(n & 63) as usize] as char);
+            }
+            i += 3;
+        }
+        format!("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.{}.sig", enc)
+    }
+
+    #[test]
+    fn select_fresher_prefers_valid_disk_over_expired_keychain() {
+        let now = unix_now_secs();
+        let stale_kc = StoredCredentials {
+            access_token: fake_jwt_with_exp((now - 3600.0) as i64),
+            refresh_token: Some("rt_old_revoked".to_string()),
+            ..Default::default()
+        };
+        let fresh_disk = StoredCredentials {
+            access_token: fake_jwt_with_exp((now + 900.0) as i64),
+            refresh_token: Some("rt_fresh_cli".to_string()),
+            ..Default::default()
+        };
+
+        let (chosen, disk_won) =
+            select_fresher_credentials(Some(stale_kc), Some(fresh_disk.clone()), now)
+                .expect("should select fresher");
+        assert!(disk_won);
+        assert_eq!(chosen.access_token, fresh_disk.access_token);
+        assert_eq!(chosen.refresh_token.as_deref(), Some("rt_fresh_cli"));
+    }
+
+    #[test]
+    fn select_fresher_prefers_newer_exp_and_iat_between_two_valid_tokens() {
+        let now = unix_now_secs();
+        let older_kc = StoredCredentials {
+            access_token: fake_jwt_with_iat_exp((now - 600.0) as i64, (now + 300.0) as i64),
+            refresh_token: Some("rt_kc".to_string()),
+            ..Default::default()
+        };
+        let newer_disk = StoredCredentials {
+            access_token: fake_jwt_with_iat_exp((now - 60.0) as i64, (now + 840.0) as i64),
+            refresh_token: Some("rt_disk".to_string()),
+            ..Default::default()
+        };
+
+        let (chosen, disk_won) =
+            select_fresher_credentials(Some(older_kc), Some(newer_disk.clone()), now)
+                .expect("should pick disk with later exp");
+        assert!(disk_won);
+        assert_eq!(chosen.refresh_token.as_deref(), Some("rt_disk"));
+
+        let newer_kc = StoredCredentials {
+            access_token: fake_jwt_with_iat_exp((now - 10.0) as i64, (now + 840.0) as i64),
+            refresh_token: Some("rt_kc_new".to_string()),
+            ..Default::default()
+        };
+        let (chosen2, disk_won2) =
+            select_fresher_credentials(Some(newer_kc), Some(newer_disk), now)
+                .expect("should keep keychain when exp equal and kc iat newer");
+        assert!(!disk_won2);
+        assert_eq!(chosen2.refresh_token.as_deref(), Some("rt_kc_new"));
     }
 }

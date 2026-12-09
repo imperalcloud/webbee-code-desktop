@@ -1,4 +1,4 @@
-import { gatewayFetch } from './bridge';
+import { gatewayFetch, invokeCommand, isTauriEnvironment } from './bridge';
 import { getClientSurface } from '../features/mobile/platform';
 // Imperal Cloud Gateway API Client
 import {
@@ -103,6 +103,28 @@ class ApiClient {
 
   getBaseUrl(): string {
     return this.baseUrl;
+  }
+
+  private async refreshTokenOnUnauthorized(): Promise<string | null> {
+    if (!isTauriEnvironment()) return null;
+    try {
+      const refreshed = await invokeCommand<{ access_token?: string }>(
+        'refresh_stored_credentials',
+        {
+          gateway_url: this.baseUrl,
+          force: true,
+        }
+      );
+      const nextToken =
+        typeof refreshed?.access_token === 'string' ? refreshed.access_token.trim() : '';
+      if (nextToken) {
+        this.token = nextToken;
+        return nextToken;
+      }
+    } catch {
+      // fall through and let the caller handle the 401
+    }
+    return null;
   }
 
   private async request<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
@@ -594,11 +616,23 @@ class ApiClient {
       while (true) {
         if (signal?.aborted) break;
         const url = `${this.baseUrl}/v1/chat/turn/${encodeURIComponent(assistantMessageId)}/stream?after=${encodeURIComponent(after)}`;
-        const response = await fetch(url, {
+        let response = await fetch(url, {
           method: 'GET',
           headers,
           signal,
         });
+
+        if (response.status === 401) {
+          const fresh = await this.refreshTokenOnUnauthorized();
+          if (fresh) {
+            headers['Authorization'] = `Bearer ${fresh}`;
+            response = await fetch(url, {
+              method: 'GET',
+              headers,
+              signal,
+            });
+          }
+        }
 
         if (!response.ok) {
           let detail = `${response.status} ${response.statusText}`;
@@ -762,12 +796,25 @@ class ApiClient {
     }
 
     try {
-      const response = await fetch(url, {
+      let response = await fetch(url, {
         method: 'POST',
         headers,
         body: JSON.stringify({ message, stream: true }),
         signal,
       });
+
+      if (response.status === 401) {
+        const fresh = await this.refreshTokenOnUnauthorized();
+        if (fresh) {
+          headers['Authorization'] = `Bearer ${fresh}`;
+          response = await fetch(url, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ message, stream: true }),
+            signal,
+          });
+        }
+      }
 
       if (!response.ok) {
         throw new Error(`Session message failed with HTTP ${response.status}`);
@@ -1157,11 +1204,24 @@ class ApiClient {
     form.append('audio', blob, filename);
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
-    const response = await fetch(`${this.baseUrl}/v1/voice/stt`, {
+    let response = await fetch(`${this.baseUrl}/v1/voice/stt`, {
       method: 'POST',
       headers,
       body: form,
     });
+    if (response.status === 401) {
+      const fresh = await this.refreshTokenOnUnauthorized();
+      if (fresh) {
+        headers['Authorization'] = `Bearer ${fresh}`;
+        const retryForm = new FormData();
+        retryForm.append('audio', blob, filename);
+        response = await fetch(`${this.baseUrl}/v1/voice/stt`, {
+          method: 'POST',
+          headers,
+          body: retryForm,
+        });
+      }
+    }
     if (!response.ok) {
       const txt = await response.text().catch(() => '');
       throw new ApiRequestError(response.status, txt || `HTTP ${response.status}`);
@@ -1225,7 +1285,7 @@ class ApiClient {
   }> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
-    const response = await fetch(`${this.baseUrl}/v1/agents/rooms`, {
+    const response = await gatewayFetch(`${this.baseUrl}/v1/agents/rooms`, {
       method: 'GET',
       headers,
     });
@@ -1276,7 +1336,7 @@ class ApiClient {
     }
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
-    const response = await fetch(
+    const response = await gatewayFetch(
       `${this.baseUrl}/v1/agents/rooms/of/${encodeURIComponent(sid)}`,
       {
         method: 'GET',
@@ -1352,7 +1412,7 @@ class ApiClient {
       Accept: 'application/json',
     };
     if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
-    const response = await fetch(`${this.baseUrl}/v1/agents/rooms/act`, {
+    const response = await gatewayFetch(`${this.baseUrl}/v1/agents/rooms/act`, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
