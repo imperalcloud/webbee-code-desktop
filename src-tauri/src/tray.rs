@@ -436,21 +436,42 @@ async fn update_byollm_config(body: serde_json::Value) -> Result<serde_json::Val
     }
     if !resp.status().is_success() {
         let code = resp.status().as_u16();
-        let detail = resp
+        let val = resp
             .json::<serde_json::Value>()
             .await
-            .ok()
-            .and_then(|v| v.get("detail").and_then(|d| d.as_str()).map(str::to_string));
-        return Err(match detail {
-            Some(msg) if !msg.trim().is_empty() => {
-                truncate_menu_text(&format!("HTTP {}: {}", code, msg), 72)
-            }
-            _ => format!("Gateway HTTP {}", code),
-        });
+            .unwrap_or_else(|_| serde_json::json!({}));
+        return Err(truncate_menu_text(&gateway_error_text(code, &val), 72));
     }
     resp.json::<serde_json::Value>()
         .await
         .map_err(|e| truncate_menu_text(&format!("Invalid JSON: {}", e), 72))
+}
+
+/// The person-readable reason of a gateway refusal. `detail` is a string, or (BYOLLM 422s since gateway b866bf6:
+/// incomplete_slot, model_not_eligible, tools_unsupported, structured_output_unsupported ...) an object
+/// `{error_code, message, hint}` -- its message, then its hint, so the tray says why and what to do.
+fn gateway_error_text(code: u16, val: &serde_json::Value) -> String {
+    let detail = val.get("detail").unwrap_or(val);
+    if let Some(s) = detail.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        return format!("HTTP {}: {}", code, s);
+    }
+    let message = detail
+        .get("message")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| detail.get("error_code").and_then(|v| v.as_str()));
+    let hint = detail
+        .get("hint")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match (message, hint) {
+        (Some(m), Some(h)) => format!("{} {}", m, h),
+        (Some(m), None) => m.to_string(),
+        (None, Some(h)) => h.to_string(),
+        (None, None) => format!("Gateway HTTP {}", code),
+    }
 }
 
 async fn test_active_byollm_connection(provider: &str, model: &str) -> Result<String, String> {
@@ -462,7 +483,8 @@ async fn test_active_byollm_connection(provider: &str, model: &str) -> Result<St
         .build()
         .map_err(|e| truncate_menu_text(&format!("HTTP init failed: {}", e), 72))?;
     let url = format!("{}/v1/me/llm/test", base);
-    let mut payload = serde_json::json!({ "provider": provider });
+    // the tray tests the active (main) model: the gateway's stage 3 is the kernel's own forced tool call
+    let mut payload = serde_json::json!({ "provider": provider, "slot": "main_model" });
     if !model.trim().is_empty() {
         payload["model"] = serde_json::Value::String(model.trim().to_string());
     }
@@ -490,16 +512,7 @@ async fn test_active_byollm_connection(provider: &str, model: &str) -> Result<St
         .await
         .unwrap_or_else(|_| serde_json::json!({}));
     if code >= 400 {
-        let detail = val
-            .get("detail")
-            .and_then(|d| d.as_str())
-            .or_else(|| val.get("message").and_then(|d| d.as_str()))
-            .unwrap_or("");
-        return Err(if detail.is_empty() {
-            format!("Test failed (HTTP {})", code)
-        } else {
-            truncate_menu_text(&format!("HTTP {}: {}", code, detail), 72)
-        });
+        return Err(truncate_menu_text(&gateway_error_text(code, &val), 72));
     }
     let ok = val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
     if ok {
@@ -514,12 +527,12 @@ async fn test_active_byollm_connection(provider: &str, model: &str) -> Result<St
             None => format!("Test OK{}", tools),
         })
     } else {
-        let msg = val
-            .get("message")
-            .and_then(|v| v.as_str())
-            .or_else(|| val.get("error_code").and_then(|v| v.as_str()))
-            .unwrap_or("Provider test failed");
-        Err(truncate_menu_text(msg, 72))
+        // a 200 with ok=false carries {error_code, message, hint} at the top level
+        let text = gateway_error_text(code, &serde_json::json!({ "detail": val }));
+        Err(truncate_menu_text(
+            if text.starts_with("Gateway HTTP") { "Provider test failed" } else { &text },
+            72,
+        ))
     }
 }
 
@@ -1296,5 +1309,31 @@ mod tests {
         assert!(should_apply_poll(0, 0));
         assert!(should_apply_poll(4, 4));
         assert!(!should_apply_poll(4, 5));
+    }
+
+    #[test]
+    fn test_gateway_error_text_reads_string_and_object_details() {
+        let s = serde_json::json!({ "detail": "Select a connected provider and Main model before enabling BYOLLM." });
+        assert_eq!(
+            gateway_error_text(422, &s),
+            "HTTP 422: Select a connected provider and Main model before enabling BYOLLM."
+        );
+        let obj = serde_json::json!({ "detail": {
+            "error_code": "model_not_eligible",
+            "message": "small/fast cannot be the main_model.",
+            "hint": "It fits: fast_model.",
+            "eligible_slots": ["fast_model"],
+        }});
+        assert_eq!(gateway_error_text(422, &obj), "small/fast cannot be the main_model. It fits: fast_model.");
+        let code_only = serde_json::json!({ "detail": { "error_code": "incomplete_slot" } });
+        assert_eq!(gateway_error_text(422, &code_only), "incomplete_slot");
+        assert_eq!(gateway_error_text(502, &serde_json::json!({})), "Gateway HTTP 502");
+        // /test answers 200 with ok=false and the reason at the top level
+        let probe = serde_json::json!({ "detail": {
+            "ok": false, "error_code": "tools_unsupported",
+            "message": "m does not accept a forced tool call, which Imperal makes for the main_model.",
+            "hint": "Choose another model from the compatible list.",
+        }});
+        assert!(gateway_error_text(200, &probe).starts_with("m does not accept a forced tool call"));
     }
 }

@@ -644,10 +644,12 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
     setTestingChecker(true);
     setCheckerTestResult(null);
     try {
+      // the gateway's stage 3 makes the kernel's own call (a forced, named tool + schema); the slot names it
       const res = await api.testMyLlm({
         provider: slot.provider,
         model: slot.model,
         check_structured_output: true,
+        slot: 'answer_checker',
       });
       if (res.ok && res.structured_output_supported !== false) {
         setCheckerTestResult({
@@ -672,7 +674,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
         ok: false,
         message:
           e instanceof ApiRequestError
-            ? e.detail
+            ? [e.detail, e.hint].filter(Boolean).join(' ')
             : isRu
               ? 'Не удалось выполнить живую проверку модели.'
               : 'Live structured-output verification failed.',
