@@ -13,8 +13,6 @@ import {
   Globe,
   Send as SendIcon,
   FolderGit2,
-  Mic,
-  MicOff,
   Volume2,
   VolumeX,
   Trash2,
@@ -23,16 +21,10 @@ import {
   X,
   FolderOpen,
   Sparkles,
-  Wrench,
-  Coins,
   PanelLeftOpen,
   AlertCircle,
   Paperclip,
   Hash,
-  MoreVertical,
-  ArrowUp,
-  Zap,
-  ChevronRight,
   Radio,
   Copy,
   Square,
@@ -41,10 +33,12 @@ import {
   Smartphone,
   Clock,
   Folder,
-  AudioLines,
+  FolderPlus,
+  Pin,
 } from 'lucide-react';
 import { invokeCommand, listenEvent, isTauriEnvironment, openExternalUrl } from '../../lib/bridge';
 import { api } from '../../lib/api';
+import { notifyWebbeeAttention } from '../../lib/notifications';
 import { useI18n, formatIsoShort, isPreviewRuntime, UiMarkdown } from '../../lib/ui-helpers';
 import {
   finalEndsRun,
@@ -71,19 +65,34 @@ function getChannelLabel(
 import { useOptionalDesktopShell } from '../../components/DesktopShellContext';
 import {
   createLocalAgentSession,
-  createRemoteAgentSession,
   loadPersistedAgentSessions,
   savePersistedAgentSessions,
   type AgentSessionRuntimeState,
 } from './agentSessionsStore';
 import { LocalAgentPane } from './LocalAgentPane';
 import {
-  MobileVoiceRecorder,
+  UnifiedPromptComposer,
+  type UnifiedTtsReplyMode,
+} from '../../components/UnifiedPromptComposer';
+import { useVoiceDictation } from '../../hooks/useVoiceDictation';
+import {
+  AgentActivityGroup,
+  type ActivityGroupEntry,
+} from '../../components/FunctionCallBlock';
+import {
+  loadChatProjects,
+  saveChatProjects,
+  loadConversationProjectMap,
+  saveConversationProjectMap,
+  loadPinnedConversationMap,
+  savePinnedConversationMap,
+  makeChatProjectId,
+  type ChatProject,
+} from './chatProjectsStore';
+import {
   mobileAudioPlayer,
-  isValidRecordedClip,
   sanitizeSpeakText,
 } from '../mobile/mobileVoice';
-import { VoiceEqualizer } from '../mobile/VoiceEqualizer';
 import { getClientSurface } from '../mobile/platform';
 import type {
   AgentEventPayload,
@@ -101,13 +110,6 @@ import type {
   VoiceReplyPref,
   WorkspaceProject,
 } from '../../types';
-
-interface ActiveConnectedSession {
-  id: string;
-  slot_id: string;
-  repo_key: string;
-  title: string;
-}
 
 export interface ConversationsViewProps {
   userBalance?: number;
@@ -135,8 +137,13 @@ export interface ConversationsViewProps {
 interface TurnActionItem {
   id: string;
   tool: string;
+  args?: Record<string, unknown>;
   ok?: boolean;
   summary?: string;
+  output?: string;
+  reasoning?: string;
+  durationMs?: number;
+  startedAt?: number;
 }
 
 interface SseStreamEventPayload {
@@ -159,13 +166,6 @@ interface UploadedAttachmentEntry extends ChatAttachmentRef {
 }
 
 type UploadStatusMap = Record<string, { status: 'uploading' | 'ready' | 'error'; error?: string }>;
-
-function formatFileSizeShort(bytes?: number): string {
-  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 function getBubbleRadius(role: string, pos: 'first' | 'middle' | 'last' | 'single'): string {
   if (pos === 'single') {
@@ -321,7 +321,7 @@ const FALLBACK_SETTINGS: DesktopSettings = {
   editor_word_wrap: true,
   editor_show_hidden: false,
   notifications_desktop: true,
-  notifications_sound: false,
+  notifications_sound: true,
   coding_remote_sync: true,
   compact_sidebar: true,
 };
@@ -478,7 +478,6 @@ function blobToBase64(blob: Blob): Promise<string> {
 }
 
 export const ConversationsView: React.FC<ConversationsViewProps> = ({
-  userBalance,
   settings: propSettings,
   resolvedTheme: propResolvedTheme,
   activeProject,
@@ -544,6 +543,18 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   activeAgentIdRef.current = activeAgentId;
   const showKernelNotesRef = useRef<boolean>(Boolean(effectiveSettings.show_kernel_notes));
   showKernelNotesRef.current = Boolean(effectiveSettings.show_kernel_notes);
+  const notificationSettingsRef = useRef({
+    notifications_desktop: effectiveSettings.notifications_desktop,
+    notifications_sound: effectiveSettings.notifications_sound,
+    language: effectiveSettings.language,
+    isRu,
+  });
+  notificationSettingsRef.current = {
+    notifications_desktop: effectiveSettings.notifications_desktop,
+    notifications_sound: effectiveSettings.notifications_sound,
+    language: effectiveSettings.language,
+    isRu,
+  };
   const remoteAgentAbortRef = useRef<Record<string, AbortController>>({});
 
   const activeAgent = useMemo(
@@ -573,15 +584,39 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [liveActions, setLiveActions] = useState<TurnActionItem[]>([]);
   const [lastTurnActions, setLastTurnActions] = useState<TurnActionItem[]>([]);
   const [lastTurnChips, setLastTurnChips] = useState<NextStepChip[]>([]);
-  const [turnCreditsUsed, setTurnCreditsUsed] = useState<number | null>(null);
+  const [, setTurnCreditsUsed] = useState<number | null>(null);
 
-  // Rename / edit state
+  // Rename / edit / delete / projects / pin state
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
+  const [deletingConvId, setDeletingConvId] = useState<string | null>(null);
+  const [assigningProjectConvId, setAssigningProjectConvId] = useState<string | null>(null);
+  const [chatProjects, setChatProjects] = useState<ChatProject[]>(() => {
+    if (isPreviewRuntime()) {
+      return [
+        { id: 'proj_preview_product', name: 'Product & UX', createdAt: new Date().toISOString() },
+        { id: 'proj_preview_infra', name: 'Cloud Ops', createdAt: new Date().toISOString() },
+      ];
+    }
+    return loadChatProjects();
+  });
+  const [convProjectMap, setConvProjectMap] = useState<Record<string, string>>(() => {
+    if (isPreviewRuntime()) {
+      return { preview_desktop_1: 'proj_preview_product', preview_terminal_1: 'proj_preview_infra' };
+    }
+    return loadConversationProjectMap();
+  });
+  const [pinnedMap, setPinnedMap] = useState<Record<string, boolean>>(() => {
+    if (isPreviewRuntime()) {
+      return { preview_desktop_1: true };
+    }
+    return loadPinnedConversationMap();
+  });
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [newProjectName, setNewProjectName] = useState('');
 
-  // Voice state
-  const [recording, setRecording] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
+  // Voice playback & reply preference state
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [voicePref, setVoicePref] = useState<VoiceReplyPref>({ reply_mode: 'off' });
 
@@ -597,43 +632,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [dragOver, setDragOver] = useState(false);
   const clientSurface = useMemo(() => getClientSurface(), []);
   const isMobileSurface = clientSurface === 'ios' || clientSurface === 'android-phone';
-  const [voiceBands, setVoiceBands] = useState<number[]>(() => new Array(12).fill(0.08));
-  const [voiceAutoSend, setVoiceAutoSend] = useState<boolean>(() => {
-    try {
-      return typeof window !== 'undefined' && window.localStorage.getItem('webbee.voiceDictationAutoSend') === '1';
-    } catch {
-      return false;
-    }
-  });
-  const toggleVoiceAutoSend = useCallback(() => {
-    setVoiceAutoSend((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem('webbee.voiceDictationAutoSend', next ? '1' : '0');
-      } catch {
-        // ignore storage restrictions
-      }
-      return next;
-    });
-  }, []);
-  const [composerMenuOpen, setComposerMenuOpen] = useState(false);
   const [telegramModalOpen, setTelegramModalOpen] = useState(false);
   const [telegramLinked, setTelegramLinked] = useState<boolean | null>(null);
   const [telegramDeepLink, setTelegramDeepLink] = useState<string | null>(null);
   const [telegramBusy, setTelegramBusy] = useState(false);
   const [telegramError, setTelegramError] = useState<string | null>(null);
   const [telegramCopied, setTelegramCopied] = useState(false);
-  const [sessionsPopoverOpen, setSessionsPopoverOpen] = useState(false);
-  const [connectedSessions, setConnectedSessions] = useState<ActiveConnectedSession[]>([]);
-  const [loadingSessions, setLoadingSessions] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
-  const [activityExpanded, setActivityExpanded] = useState(false);
 
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const composerFileInputRef = useRef<HTMLInputElement | null>(null);
-  const composerMenuRef = useRef<HTMLDivElement | null>(null);
-  const sessionsPopoverRef = useRef<HTMLDivElement | null>(null);
-  const voiceRecorderRef = useRef<MobileVoiceRecorder | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -676,6 +683,33 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       const now = Date.now();
       const makeId = (prefix: string) =>
         `${prefix}_${now}_${Math.random().toString(36).slice(2, 7)}`;
+
+      // Trigger Webbee notification chime + OS notification outside the React state updater
+      if (evt.kind === 'confirm_request' && evt.req_id) {
+        const notifCfg = notificationSettingsRef.current;
+        void notifyWebbeeAttention({
+          kind: 'confirm',
+          preview: evt.summary || evt.text || evt.tool,
+          settings: notifCfg,
+          isRu: notifCfg.isRu,
+        });
+      } else if (evt.kind === 'final' && finalEndsRun(evt as Record<string, unknown>)) {
+        const notifCfg = notificationSettingsRef.current;
+        void notifyWebbeeAttention({
+          kind: 'reply',
+          preview: evt.text,
+          settings: notifCfg,
+          isRu: notifCfg.isRu,
+        });
+      } else if (evt.kind === 'late_answer' && evt.text) {
+        const notifCfg = notificationSettingsRef.current;
+        void notifyWebbeeAttention({
+          kind: 'reply',
+          preview: evt.text,
+          settings: notifCfg,
+          isRu: notifCfg.isRu,
+        });
+      }
 
       if (evt.kind === 'attach_hint') {
         const targetSession = agentSessionsRef.current.find(
@@ -744,16 +778,36 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             next = { ...target, running: true, proofMode: '' };
             break;
           case 'thinking':
-            if (evt.text) {
-              next = {
-                ...target,
-                timeline: [
-                  ...target.timeline,
-                  { id: makeId('think'), kind: 'thinking', text: evt.text, timestamp: now },
-                ],
-              };
+          case 'thought':
+          case 'reasoning':
+          case 'thinking_delta':
+          case 'reasoning_delta': {
+            const thoughtText = String(
+              evt.text || evt.thought || evt.reasoning || evt.delta || evt.content || ''
+            );
+            if (thoughtText) {
+              const isDelta =
+                evt.kind === 'thinking_delta' || evt.kind === 'reasoning_delta';
+              const last = target.timeline[target.timeline.length - 1];
+              const timeline =
+                isDelta && last && last.kind === 'thinking'
+                  ? [
+                      ...target.timeline.slice(0, -1),
+                      { ...last, text: `${last.text || ''}${thoughtText}` },
+                    ]
+                  : [
+                      ...target.timeline,
+                      {
+                        id: makeId('think'),
+                        kind: 'thinking' as const,
+                        text: thoughtText,
+                        timestamp: now,
+                      },
+                    ];
+              next = { ...target, timeline };
             }
             break;
+          }
           case 'answer_delta':
             if (evt.text) {
               const last = target.timeline[target.timeline.length - 1];
@@ -833,37 +887,112 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               };
             }
             break;
+          case 'tool_request':
           case 'tool_start':
-            next = {
-              ...target,
-              timeline: [
-                ...target.timeline,
-                {
-                  id: evt.req_id || makeId('tool'),
-                  kind: 'tool',
-                  tool: evt.tool || 'tool',
-                  args: evt.args,
-                  timestamp: now,
-                },
-              ],
-            };
+          case 'tool_call':
+          case 'function_call': {
+            const reqId = evt.req_id || makeId('tool');
+            const toolName = evt.tool || evt.name || 'tool';
+            const rawArgs =
+              evt.args && typeof evt.args === 'object' ? evt.args : undefined;
+            const stepReasoning =
+              (typeof evt.reasoning === 'string' && evt.reasoning.trim()) ||
+              (rawArgs && typeof rawArgs.reasoning === 'string' && rawArgs.reasoning.trim()) ||
+              undefined;
+            const existingIdx = evt.req_id
+              ? target.timeline.findIndex((i) => i.id === evt.req_id)
+              : -1;
+            const timeline =
+              existingIdx >= 0
+                ? target.timeline.map((item, i) =>
+                    i === existingIdx
+                      ? {
+                          ...item,
+                          tool: toolName || item.tool,
+                          args: rawArgs ?? item.args,
+                          reasoning: stepReasoning ?? item.reasoning,
+                        }
+                      : item
+                  )
+                : [
+                    ...target.timeline,
+                    {
+                      id: reqId,
+                      kind: 'tool' as const,
+                      tool: toolName,
+                      args: rawArgs,
+                      reasoning: stepReasoning,
+                      timestamp: now,
+                    },
+                  ];
+            next = { ...target, timeline };
             break;
-          case 'tool_result': {
-            const idx = evt.req_id ? target.timeline.findIndex((i) => i.id === evt.req_id) : -1;
+          }
+          case 'local_tool_done':
+          case 'tool_result':
+          case 'tool_done':
+          case 'function_result': {
+            const resObj =
+              evt.result && typeof evt.result === 'object'
+                ? (evt.result as Record<string, unknown>)
+                : null;
+            const okVal =
+              typeof evt.ok === 'boolean'
+                ? evt.ok
+                : typeof resObj?.ok === 'boolean'
+                  ? resObj.ok
+                  : true;
+            const outputVal =
+              typeof evt.output === 'string'
+                ? evt.output
+                : typeof resObj?.content === 'string'
+                  ? resObj.content
+                  : typeof resObj?.output === 'string'
+                    ? resObj.output
+                    : typeof evt.content === 'string'
+                      ? evt.content
+                      : undefined;
+            const summaryVal =
+              evt.summary ||
+              (typeof resObj?.summary === 'string' ? resObj.summary : undefined) ||
+              (outputVal
+                ? outputVal
+                    .split('\n')
+                    .map((l) => l.trim())
+                    .find(Boolean)
+                    ?.slice(0, 140)
+                : undefined);
+            const diffVal =
+              evt.diff ||
+              (typeof resObj?.diff === 'string' ? resObj.diff : undefined);
+            const idx = evt.req_id
+              ? target.timeline.findIndex((i) => i.id === evt.req_id)
+              : -1;
             const timeline =
               idx >= 0
                 ? target.timeline.map((item, i) =>
-                    i === idx ? { ...item, ok: evt.ok, summary: evt.summary, diff: evt.diff } : item
+                    i === idx
+                      ? {
+                          ...item,
+                          ok: okVal,
+                          summary: summaryVal ?? item.summary,
+                          output: outputVal ?? item.output,
+                          diff: diffVal ?? item.diff,
+                          durationMs: typeof item.timestamp === 'number' ? Math.max(0, now - item.timestamp) : undefined,
+                        }
+                      : item
                   )
                 : [
                     ...target.timeline,
                     {
                       id: evt.req_id || makeId('tool_res'),
                       kind: 'tool' as const,
-                      tool: evt.tool || 'tool',
-                      ok: evt.ok,
-                      summary: evt.summary,
-                      diff: evt.diff,
+                      tool: evt.tool || evt.name || 'tool',
+                      args: evt.args,
+                      ok: okVal,
+                      summary: summaryVal,
+                      output: outputVal,
+                      diff: diffVal,
                       timestamp: now,
                     },
                   ];
@@ -987,32 +1116,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     handleDeployNewAgent(proj);
   }, [enableLocalCoding, pickProjectFromOs, handleDeployNewAgent, activeProject]);
 
-  const handleAttachRemoteSession = useCallback(
-    (sess: ActiveConnectedSession) => {
-      if (!enableLocalCoding) return;
-      setSessionsPopoverOpen(false);
-      const existing = agentSessionsRef.current.find((item) => item.remoteSessionId === sess.id);
-      if (existing) {
-        setActiveAgentId(existing.id);
-        setDrawerOpen(false);
-        return;
-      }
-      const note = isRu
-        ? `Подключено к активной сессии ${sess.title || sess.id}${sess.repo_key ? ` · ${sess.repo_key}` : ''}`
-        : `Attached to live session ${sess.title || sess.id}${sess.repo_key ? ` · ${sess.repo_key}` : ''}`;
-      const created = createRemoteAgentSession(
-        sess,
-        effectiveSettings,
-        activeProject ?? null,
-        note
-      );
-      setAgentSessions((prev) => [created, ...prev]);
-      setActiveAgentId(created.id);
-      setDrawerOpen(false);
-    },
-    [enableLocalCoding, isRu, effectiveSettings, activeProject]
-  );
-
   const handleCloseAgentSession = useCallback((sessionId: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
     remoteAgentAbortRef.current[sessionId]?.abort();
@@ -1108,12 +1211,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               });
             },
             onDone: () => {
-              updateAgentSession(sessionId, (s) => ({
-                ...s,
-                running: false,
-                updatedAt: new Date().toISOString(),
-                timeline: s.timeline.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
-              }));
+              let replyPreview = '';
+              updateAgentSession(sessionId, (s) => {
+                const lastAsst = [...s.timeline].reverse().find((m) => m.kind === 'assistant');
+                if (lastAsst?.text) replyPreview = lastAsst.text;
+                return {
+                  ...s,
+                  running: false,
+                  updatedAt: new Date().toISOString(),
+                  timeline: s.timeline.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
+                };
+              });
+              const notifCfg = notificationSettingsRef.current;
+              void notifyWebbeeAttention({
+                kind: 'reply',
+                preview: replyPreview,
+                settings: notifCfg,
+                isRu: notifCfg.isRu,
+              });
             },
             onError: (err) => {
               updateAgentSession(sessionId, (s) => ({
@@ -1361,25 +1476,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
   }, []);
 
-  const loadConnectedSessions = useCallback(async () => {
-    if (isPreviewRuntime()) {
-      setConnectedSessions([]);
-      return;
-    }
-    setLoadingSessions(true);
-    try {
-      const list = await api.getActiveSessions();
-      setConnectedSessions(Array.isArray(list) ? list : []);
-    } catch {
-      setConnectedSessions([]);
-    } finally {
-      setLoadingSessions(false);
-    }
-  }, []);
-
   useEffect(() => {
     loadConversations();
-    loadConnectedSessions();
     if (!isPreviewRuntime()) {
       invokeCommand<VoiceReplyPref>('voice_get_reply_pref')
         .then((pref) => {
@@ -1389,22 +1487,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         })
         .catch(() => {});
     }
-  }, [loadConversations, loadConnectedSessions]);
-
-  useEffect(() => {
-    if (!composerMenuOpen && !sessionsPopoverOpen) return;
-    const handleDocMouseDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (composerMenuOpen && composerMenuRef.current && !composerMenuRef.current.contains(target)) {
-        setComposerMenuOpen(false);
-      }
-      if (sessionsPopoverOpen && sessionsPopoverRef.current && !sessionsPopoverRef.current.contains(target)) {
-        setSessionsPopoverOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleDocMouseDown);
-    return () => document.removeEventListener('mousedown', handleDocMouseDown);
-  }, [composerMenuOpen, sessionsPopoverOpen]);
+  }, [loadConversations]);
 
   useEffect(() => {
     if (selectedConv?.id) {
@@ -1449,8 +1532,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
       audioElRef.current?.pause();
       mobileAudioPlayer.stop();
-      voiceRecorderRef.current?.cancel();
-      voiceRecorderRef.current = null;
     };
   }, []);
 
@@ -1458,8 +1539,27 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     async (initialTitle?: string): Promise<ConversationSummary | null> => {
       const brandTitle = isMobileSurface ? 'Webbee Mobile' : 'Webbee Desktop';
       const title = (initialTitle || '').trim() || `${brandTitle} · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      const attachSelectedProject = (convId: string) => {
+        if (!selectedProjectId || !convId) return;
+        setConvProjectMap((prev) => {
+          const next = { ...prev, [convId]: selectedProjectId };
+          if (!isPreviewRuntime()) saveConversationProjectMap(next);
+          return next;
+        });
+        if (isPreviewRuntime()) return;
+        if (isTauriEnvironment()) {
+          void invokeCommand('update_conversation', {
+            conversation_id: convId,
+            project_id: selectedProjectId,
+          }).catch(() => {});
+        } else {
+          void api.updateConversation(convId, { project_id: selectedProjectId }).catch(() => {});
+        }
+      };
+
       if (isTauriEnvironment()) {
         const created = await invokeCommand<ConversationSummary>('create_conversation', { title });
+        attachSelectedProject(created.id);
         await loadConversations(created.id);
         setSelectedConv(created);
         return created;
@@ -1473,14 +1573,126 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         surface: String(raw.primary_surface || raw.surface || clientSurface),
         updated_at: new Date().toISOString(),
         message_count: 0,
+        project_id: selectedProjectId,
       };
       if (!created.id) throw new Error('Server did not return conversation id');
+      attachSelectedProject(created.id);
       await loadConversations(created.id);
       setSelectedConv(created);
       return created;
     },
-    [loadConversations]
+    [loadConversations, selectedProjectId]
   );
+
+  const isConvPinned = useCallback(
+    (conv: ConversationSummary): boolean => {
+      if (conv.id in pinnedMap) return Boolean(pinnedMap[conv.id]);
+      return Boolean(conv.pinned);
+    },
+    [pinnedMap]
+  );
+
+  const getConvProjectId = useCallback(
+    (conv: ConversationSummary): string | null => {
+      if (conv.id in convProjectMap) return convProjectMap[conv.id] || null;
+      return conv.project_id || null;
+    },
+    [convProjectMap]
+  );
+
+  const handleCreateChatProject = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const trimmed = newProjectName.trim();
+    if (!trimmed) return;
+    const project: ChatProject = {
+      id: makeChatProjectId(),
+      name: trimmed,
+      createdAt: new Date().toISOString(),
+    };
+    setChatProjects((prev) => {
+      const next = [project, ...prev];
+      if (!isPreviewRuntime()) saveChatProjects(next);
+      return next;
+    });
+    setSelectedProjectId(project.id);
+    setSelectedRoomId('all');
+    setNewProjectName('');
+    setCreatingProject(false);
+  };
+
+  const handleDeleteChatProject = (projectId: string) => {
+    setChatProjects((prev) => {
+      const next = prev.filter((p) => p.id !== projectId);
+      if (!isPreviewRuntime()) saveChatProjects(next);
+      return next;
+    });
+    setConvProjectMap((prev) => {
+      const next: Record<string, string> = {};
+      for (const [cid, pid] of Object.entries(prev)) {
+        if (pid !== projectId) next[cid] = pid;
+      }
+      if (!isPreviewRuntime()) saveConversationProjectMap(next);
+      return next;
+    });
+    if (selectedProjectId === projectId) {
+      setSelectedProjectId(null);
+    }
+  };
+
+  const handleTogglePinConversation = async (conv: ConversationSummary) => {
+    const nextPinned = !isConvPinned(conv);
+    setPinnedMap((prev) => {
+      const next = { ...prev, [conv.id]: nextPinned };
+      if (!isPreviewRuntime()) savePinnedConversationMap(next);
+      return next;
+    });
+    setConversations((prev) =>
+      prev.map((c) => (c.id === conv.id ? { ...c, pinned: nextPinned } : c))
+    );
+    if (selectedConv?.id === conv.id) {
+      setSelectedConv((prev) => (prev ? { ...prev, pinned: nextPinned } : null));
+    }
+    if (isPreviewRuntime()) return;
+    try {
+      if (isTauriEnvironment()) {
+        await invokeCommand('update_conversation', {
+          conversation_id: conv.id,
+          pinned: nextPinned,
+        });
+      } else {
+        await api.updateConversation(conv.id, { pinned: nextPinned });
+      }
+    } catch {
+      // Keep local pin state durable even if gateway PATCH is temporarily unreachable
+    }
+  };
+
+  const handleAssignConversationProject = async (convId: string, projectId: string | null) => {
+    setConvProjectMap((prev) => {
+      const next = { ...prev };
+      if (projectId) next[convId] = projectId;
+      else delete next[convId];
+      if (!isPreviewRuntime()) saveConversationProjectMap(next);
+      return next;
+    });
+    setConversations((prev) =>
+      prev.map((c) => (c.id === convId ? { ...c, project_id: projectId } : c))
+    );
+    setAssigningProjectConvId(null);
+    if (isPreviewRuntime()) return;
+    try {
+      if (isTauriEnvironment()) {
+        await invokeCommand('update_conversation', {
+          conversation_id: convId,
+          project_id: projectId,
+        });
+      } else {
+        await api.updateConversation(convId, { project_id: projectId });
+      }
+    } catch {
+      // Keep local project grouping durable even if backend ignores project_id
+    }
+  };
 
   const handleRenameConversation = async (convId: string) => {
     const nextTitle = editTitle.trim();
@@ -1489,10 +1701,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       return;
     }
     try {
-      await invokeCommand('rename_conversation', {
-        conversation_id: convId,
-        title: nextTitle,
-      });
+      if (!isPreviewRuntime()) {
+        if (isTauriEnvironment()) {
+          await invokeCommand('rename_conversation', {
+            conversation_id: convId,
+            title: nextTitle,
+          });
+        } else {
+          await api.renameConversation(convId, nextTitle);
+        }
+      }
       setConversations((prev) =>
         prev.map((c) => (c.id === convId ? { ...c, title: nextTitle } : c))
       );
@@ -1507,18 +1725,37 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   };
 
   const handleDeleteConversation = async (convId: string) => {
-    if (typeof window !== 'undefined' && !window.confirm(t('chat.delete_confirm'))) {
-      return;
-    }
     try {
-      await invokeCommand('delete_conversation', { conversation_id: convId });
+      if (!isPreviewRuntime()) {
+        if (isTauriEnvironment()) {
+          await invokeCommand('delete_conversation', { conversation_id: convId });
+        } else {
+          await api.deleteConversation(convId);
+        }
+      }
       setConversations((prev) => prev.filter((c) => c.id !== convId));
+      setPinnedMap((prev) => {
+        if (!(convId in prev)) return prev;
+        const next = { ...prev };
+        delete next[convId];
+        if (!isPreviewRuntime()) savePinnedConversationMap(next);
+        return next;
+      });
+      setConvProjectMap((prev) => {
+        if (!(convId in prev)) return prev;
+        const next = { ...prev };
+        delete next[convId];
+        if (!isPreviewRuntime()) saveConversationProjectMap(next);
+        return next;
+      });
       if (selectedConv?.id === convId) {
         setSelectedConv(null);
         setMessages([]);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingConvId(null);
     }
   };
 
@@ -1581,19 +1818,26 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     [speakingMsgId, voicePref.voice]
   );
 
+  const handleSetVoiceReplyMode = useCallback(
+    async (nextMode: UnifiedTtsReplyMode) => {
+      setVoicePref((prev) => ({ ...prev, reply_mode: nextMode }));
+      try {
+        await invokeCommand('voice_set_reply_pref', {
+          reply_mode: nextMode,
+          voice: voicePref.voice,
+        });
+      } catch {
+        // Keep local toggle responsive even if offline
+      }
+    },
+    [voicePref.voice]
+  );
+
   const handleCycleVoicePref = async () => {
-    const order: Array<'off' | 'when_spoken' | 'always'> = ['off', 'when_spoken', 'always'];
-    const idx = order.indexOf(voicePref.reply_mode as 'off' | 'when_spoken' | 'always');
+    const order: UnifiedTtsReplyMode[] = ['off', 'when_spoken', 'always'];
+    const idx = order.indexOf(voicePref.reply_mode as UnifiedTtsReplyMode);
     const nextMode = order[(idx + 1) % order.length];
-    setVoicePref((prev) => ({ ...prev, reply_mode: nextMode }));
-    try {
-      await invokeCommand('voice_set_reply_pref', {
-        reply_mode: nextMode,
-        voice: voicePref.voice,
-      });
-    } catch {
-      // Keep local toggle responsive even if offline
-    }
+    await handleSetVoiceReplyMode(nextMode);
   };
 
   const handleSendText = useCallback(
@@ -1718,11 +1962,28 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
           await loadMessages(conv!.id);
 
-          if (
+          const willAutoSpeak = Boolean(
             finalText &&
-            (voicePref.reply_mode === 'always' ||
-              (voicePref.reply_mode === 'when_spoken' && usedVoiceInput))
-          ) {
+              (voicePref.reply_mode === 'always' ||
+                (voicePref.reply_mode === 'when_spoken' && usedVoiceInput))
+          );
+
+          if (finalText) {
+            const notifCfg = notificationSettingsRef.current;
+            void notifyWebbeeAttention({
+              kind: 'reply',
+              preview: finalText,
+              settings: {
+                notifications_desktop: notifCfg.notifications_desktop,
+                // Avoid playing the chime on top of automatic voice readout
+                notifications_sound: willAutoSpeak ? false : notifCfg.notifications_sound,
+                language: notifCfg.language,
+              },
+              isRu: notifCfg.isRu,
+            });
+          }
+
+          if (willAutoSpeak) {
             handleSpeakMessage(asstId, finalText).catch(() => {});
           }
         };
@@ -1739,13 +2000,55 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               const phase = String(data.phase || 'working');
               setTypingPhase(phase);
               if (data.tool) {
-                const act: TurnActionItem = {
-                  id: `${Date.now()}_${turnTools.length}`,
-                  tool: String(data.tool),
-                  ok: typeof data.ok === 'boolean' ? data.ok : undefined,
-                  summary: data.summary ? String(data.summary) : undefined,
-                };
-                turnTools.push(act);
+                const nowMs = Date.now();
+                const toolName = String(data.tool);
+                const rawArgs =
+                  data.args && typeof data.args === 'object'
+                    ? (data.args as Record<string, unknown>)
+                    : undefined;
+                const okVal = typeof data.ok === 'boolean' ? data.ok : undefined;
+                const summaryVal = data.summary ? String(data.summary) : undefined;
+                const outputVal =
+                  typeof data.output === 'string'
+                    ? data.output
+                    : typeof data.result === 'string'
+                      ? data.result
+                      : undefined;
+                const reasoningVal =
+                  typeof data.reasoning === 'string' ? data.reasoning : undefined;
+                const existingRunningIdx =
+                  okVal !== undefined
+                    ? turnTools.findIndex((a) => a.tool === toolName && a.ok === undefined)
+                    : -1;
+                if (existingRunningIdx >= 0) {
+                  const prevAct = turnTools[existingRunningIdx];
+                  turnTools[existingRunningIdx] = {
+                    ...prevAct,
+                    ok: okVal,
+                    args: rawArgs ?? prevAct.args,
+                    summary: summaryVal ?? prevAct.summary,
+                    output: outputVal ?? prevAct.output,
+                    reasoning: reasoningVal ?? prevAct.reasoning,
+                    durationMs:
+                      typeof data.duration_ms === 'number'
+                        ? data.duration_ms
+                        : prevAct.startedAt
+                          ? Math.max(0, nowMs - prevAct.startedAt)
+                          : prevAct.durationMs,
+                  };
+                } else {
+                  turnTools.push({
+                    id: `${nowMs}_${turnTools.length}`,
+                    tool: toolName,
+                    args: rawArgs,
+                    ok: okVal,
+                    summary: summaryVal,
+                    output: outputVal,
+                    reasoning: reasoningVal,
+                    durationMs: typeof data.duration_ms === 'number' ? data.duration_ms : undefined,
+                    startedAt: nowMs,
+                  });
+                }
                 setLiveActions([...turnTools]);
               }
             } else if (evt.event === 'token') {
@@ -1806,6 +2109,34 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               const data = evt.data || {};
               if (evt.event === 'status') {
                 setTypingPhase(String(data.phase || 'working'));
+                if (data.tool) {
+                  const nowMs = Date.now();
+                  const toolName = String(data.tool);
+                  const okVal = typeof data.ok === 'boolean' ? data.ok : undefined;
+                  const existingRunningIdx =
+                    okVal !== undefined
+                      ? turnTools.findIndex((a) => a.tool === toolName && a.ok === undefined)
+                      : -1;
+                  if (existingRunningIdx >= 0) {
+                    const prevAct = turnTools[existingRunningIdx];
+                    turnTools[existingRunningIdx] = {
+                      ...prevAct,
+                      ok: okVal,
+                      summary: data.summary ? String(data.summary) : prevAct.summary,
+                      durationMs: prevAct.startedAt ? Math.max(0, nowMs - prevAct.startedAt) : prevAct.durationMs,
+                    };
+                  } else {
+                    turnTools.push({
+                      id: `${nowMs}_${turnTools.length}`,
+                      tool: toolName,
+                      args: data.args && typeof data.args === 'object' ? (data.args as Record<string, unknown>) : undefined,
+                      ok: okVal,
+                      summary: data.summary ? String(data.summary) : undefined,
+                      startedAt: nowMs,
+                    });
+                  }
+                  setLiveActions([...turnTools]);
+                }
               } else if (evt.event === 'token') {
                 const delta = String(data.delta || data.text || '');
                 if (delta) {
@@ -1891,7 +2222,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   }, []);
 
   const handleOpenTelegramModal = useCallback(async () => {
-    setComposerMenuOpen(false);
     setTelegramModalOpen(true);
     setTelegramError(null);
     setTelegramDeepLink(null);
@@ -1937,131 +2267,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
   }, []);
 
-  const handleCancelVoiceRecord = useCallback(() => {
-    const rec = voiceRecorderRef.current;
-    voiceRecorderRef.current = null;
-    if (rec) {
-      rec.cancel();
-    }
-    setRecording(false);
-    setVoiceBands(new Array(12).fill(0.08));
-    if (isTauriEnvironment()) {
-      void invokeCommand('end_live_activity').catch(() => {});
-    }
-  }, []);
-
-  const handleToggleVoiceRecord = async () => {
-    // Unlock audio context synchronously on tap so auto-TTS replies play reliably on iOS
-    mobileAudioPlayer.unlock();
-    if (recording && voiceRecorderRef.current) {
-      const rec = voiceRecorderRef.current;
-      voiceRecorderRef.current = null;
-      setRecording(false);
-      setVoiceBands(new Array(12).fill(0.08));
-      setTranscribing(true);
-      if (isTauriEnvironment()) {
-        void invokeCommand('update_live_activity', {
-          phase: 'transcribing',
-          mode: 'push',
-          subtitle: isRu ? 'Распознаю голос…' : 'Transcribing…',
-          transcript: '',
-          reply: '',
-        }).catch(() => {});
-      }
-      try {
-        const clip = await rec.stop();
-        if (!isValidRecordedClip(clip)) {
-          setError(
-            isRu
-              ? 'Слишком короткая или пустая запись — удерживайте микрофон чуть дольше.'
-              : 'Recording too short or empty — please speak a bit longer.'
-          );
-          return;
-        }
-        let stt: { text?: string; transcript?: string };
-        if (isTauriEnvironment()) {
-          stt = await invokeCommand<{ text?: string; transcript?: string }>(
-            'voice_transcribe_audio',
-            {
-              audio_base64: clip.base64,
-              mime_type: clip.mimeType,
-              filename: clip.filename,
-            }
-          );
-        } else {
-          const bin = atob(clip.base64);
-          const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-          const blob = new Blob([bytes], { type: clip.mimeType });
-          stt = await api.transcribeAudio(blob, clip.filename);
-        }
-        const spoken = (stt?.text || stt?.transcript || '').trim();
-        if (spoken) {
-          if (voiceAutoSend) {
-            await handleSendText(spoken, undefined, true);
-          } else {
-            setDraftText((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
-            window.requestAnimationFrame(() => {
-              resizeComposer();
-              composerTextareaRef.current?.focus();
-            });
-          }
-        } else {
-          setError(
-            isRu
-              ? 'Не удалось распознать речь — попробуйте говорить чуть ближе к микрофону.'
-              : 'No speech detected — please try speaking a bit closer to the microphone.'
-          );
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setTranscribing(false);
-        if (isTauriEnvironment()) {
-          void invokeCommand('end_live_activity').catch(() => {});
-        }
-      }
-      return;
-    }
-
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setError(
-        isRu
-          ? 'Запись с микрофона недоступна в этой среде.'
-          : 'Microphone recording is unavailable in this runtime.'
-      );
-      return;
-    }
-    try {
-      const rec = new MobileVoiceRecorder();
-      voiceRecorderRef.current = rec;
-      setVoiceBands(new Array(12).fill(0.12));
-      await rec.start({
-        vadEnabled: false,
-        callbacks: {
-          onBands: (nextBands) => setVoiceBands(nextBands),
-        },
-      });
-      setRecording(true);
-      if (isTauriEnvironment()) {
-        void invokeCommand('update_live_activity', {
-          phase: 'listening',
-          mode: 'push',
-          subtitle: isRu ? 'Диктовка голосом…' : 'Voice dictation…',
-          transcript: '',
-          reply: '',
-        }).catch(() => {});
-      }
-    } catch (err) {
-      voiceRecorderRef.current = null;
-      setRecording(false);
-      if (isTauriEnvironment()) {
-        void invokeCommand('end_live_activity').catch(() => {});
-      }
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
   const handlePickFolder = async () => {
     try {
       const picked = await invokeCommand<string | WorkspaceProject | null>('workspace_pick_folder');
@@ -2097,7 +2302,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   const filteredConversations = useMemo(() => {
     if (selectedRoomId === 'agents') return [];
-    const baseList =
+    const roomList =
       selectedRoomId === 'all'
         ? conversations
         : effectiveRooms.find((r) => r.id === selectedRoomId)?.conversations ||
@@ -2106,18 +2311,27 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               classifyConversationChannel(c as Partial<ConversationSummary> & Record<string, unknown>).id ===
               selectedRoomId
           );
+    const projectScoped = selectedProjectId
+      ? roomList.filter((c) => getConvProjectId(c) === selectedProjectId)
+      : roomList;
     const q = search.trim().toLowerCase();
-    if (!q) return baseList;
-    return baseList.filter(
-      (c) =>
-        (c.title || '').toLowerCase().includes(q) ||
-        (c.last_message_preview || '').toLowerCase().includes(q) ||
-        getChannelLabel(c as Partial<ConversationSummary> & Record<string, unknown>, isRu)
-          .toLowerCase()
-          .includes(q) ||
-        (c.room_name || '').toLowerCase().includes(q)
-    );
-  }, [conversations, effectiveRooms, selectedRoomId, search, isRu]);
+    const matched = !q
+      ? projectScoped
+      : projectScoped.filter(
+          (c) =>
+            (c.title || '').toLowerCase().includes(q) ||
+            (c.last_message_preview || '').toLowerCase().includes(q) ||
+            getChannelLabel(c as Partial<ConversationSummary> & Record<string, unknown>, isRu)
+              .toLowerCase()
+              .includes(q) ||
+            (c.room_name || '').toLowerCase().includes(q)
+        );
+    return [...matched].sort((a, b) => {
+      const pinDiff = Number(isConvPinned(b)) - Number(isConvPinned(a));
+      if (pinDiff !== 0) return pinDiff;
+      return (b.updated_at || '').localeCompare(a.updated_at || '');
+    });
+  }, [conversations, effectiveRooms, selectedRoomId, selectedProjectId, search, isRu, getConvProjectId, isConvPinned]);
 
   const handleFileUploadAction = useCallback(
     async (action: UIAction) => {
@@ -2385,12 +2599,25 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     el.style.height = `${Math.min(el.scrollHeight, cap)}px`;
   }, []);
 
+  const chatVoice = useVoiceDictation({
+    isRu,
+    onAutoSend: (spoken) => handleSendText(spoken, undefined, true),
+    onInsertText: (spoken) => {
+      setDraftText((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
+      window.requestAnimationFrame(() => {
+        resizeComposer();
+        composerTextareaRef.current?.focus();
+      });
+    },
+    onError: (msg) => setError(msg),
+  });
+
   const submitDraft = useCallback(
     async (overrideText?: string) => {
       const raw = overrideText !== undefined ? overrideText : draftText;
       const trimmed = raw.trim();
       if (!trimmed && uploadedAttachments.length === 0) return;
-      if (transcribing || uploadingFiles) return;
+      if (chatVoice.transcribing || uploadingFiles) return;
       if (overrideText === undefined) {
         setDraftText('');
         if (composerTextareaRef.current) {
@@ -2413,7 +2640,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       }
       await handleSendText(trimmed, undefined, false);
     },
-    [draftText, uploadedAttachments.length, sending, transcribing, uploadingFiles, handleSendText]
+    [draftText, uploadedAttachments.length, sending, chatVoice.transcribing, uploadingFiles, handleSendText]
   );
 
   // Auto-dispatch queued cloud chat messages FIFO as soon as the current turn completes
@@ -2497,101 +2724,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     if (sending || !lastAssistantMsg) return [];
     return getMessageChips(lastAssistantMsg, lastTurnChips);
   }, [sending, lastAssistantMsg, lastTurnChips]);
-
-  const connectedSessionsPopover = (
-    <div className="relative" ref={sessionsPopoverRef}>
-      <button
-        type="button"
-        data-testid="connected-sessions-trigger"
-        onClick={() => {
-          const next = !sessionsPopoverOpen;
-          setSessionsPopoverOpen(next);
-          if (next) void loadConnectedSessions();
-        }}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] transition-colors ${
-          connectedSessions.length > 0
-            ? 'bg-emerald-500/12 border-emerald-500/35 text-body hover:border-emerald-400/60'
-            : 'bg-app border-hair text-muted hover:text-body hover:border-[var(--imp-color-primary)]'
-        }`}
-        title={isRu ? 'Подключённые сессии' : 'Connected sessions'}
-      >
-        <Radio
-          className={`h-3 w-3 shrink-0 ${
-            connectedSessions.length > 0 ? 'text-emerald-400' : 'text-muted'
-          }`}
-        />
-        <span className="hidden sm:inline">{isRu ? 'Сессии' : 'Sessions'}</span>
-        <span className="font-mono text-[10px] font-semibold">
-          {connectedSessions.length}
-        </span>
-      </button>
-
-      {sessionsPopoverOpen && (
-        <div
-          data-testid="connected-sessions-popover"
-          className="absolute right-0 top-full mt-1.5 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-hair bg-panel shadow-2xl p-2.5 flex flex-col gap-2"
-        >
-          <div className="flex items-center justify-between px-1">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-body">
-              <Radio className="h-3.5 w-3.5 text-primary" />
-              <span>{isRu ? 'Подключённые сессии' : 'Connected Sessions'}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void loadConnectedSessions()}
-              disabled={loadingSessions}
-              className="p-1 rounded-md text-muted hover:text-body hover:bg-card"
-              title={t('chat.refresh')}
-            >
-              <RefreshCw className={`h-3 w-3 ${loadingSessions ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-
-          {connectedSessions.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-hair bg-app/70 px-3 py-4 text-center text-[11px] text-muted">
-              {loadingSessions
-                ? '...'
-                : isRu
-                  ? 'Нет активных удалённых или CLI-сессий'
-                  : 'No active remote or CLI sessions'}
-            </div>
-          ) : (
-            <div className="flex flex-col gap-1 max-h-60 overflow-y-auto">
-              {connectedSessions.map((sess) => (
-                <div
-                  key={sess.id}
-                  className="rounded-lg border border-hair bg-app px-2.5 py-2 flex items-center justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium text-body truncate flex items-center gap-1.5">
-                      <span className="status-dot status-dot-work" />
-                      <span className="truncate">{sess.title || sess.repo_key || sess.id}</span>
-                    </div>
-                    <div className="text-[10px] font-mono text-muted truncate mt-0.5">
-                      {sess.repo_key ? `${sess.repo_key} · ` : ''}
-                      {sess.slot_id || sess.id.slice(0, 12)}
-                    </div>
-                  </div>
-                  {enableLocalCoding && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSessionsPopoverOpen(false);
-                        handleAttachRemoteSession(sess);
-                      }}
-                      className="shrink-0 px-2 py-1 rounded-md bg-panel border border-hair text-[10px] font-medium text-primary hover:border-[var(--imp-color-primary)]"
-                    >
-                      {isRu ? 'Открыть' : 'Open'}
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
 
   return (
     <div
@@ -2781,6 +2913,120 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 flex flex-col gap-2">
+          {/* Chat Projects (create, work in, group conversations) */}
+          <div className="flex flex-col gap-1" data-testid="chat-projects-section">
+            <div className="px-1.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-subtle">
+              <span className="inline-flex items-center gap-1">
+                <Folder className="h-3 w-3 text-primary" />
+                <span>{isRu ? 'Проекты' : 'Projects'}</span>
+              </span>
+              <button
+                type="button"
+                data-testid="chat-new-project-btn"
+                onClick={() => {
+                  setCreatingProject((v) => !v);
+                  setNewProjectName('');
+                }}
+                className="inline-flex items-center gap-0.5 text-[10px] font-medium text-primary hover:underline normal-case tracking-normal"
+                title={isRu ? 'Создать проект для группировки чатов' : 'Create a project to group chats'}
+              >
+                <FolderPlus className="h-3 w-3" />
+                <span>{isRu ? 'Новый' : 'New'}</span>
+              </button>
+            </div>
+
+            {creatingProject && (
+              <form
+                onSubmit={(e) => handleCreateChatProject(e)}
+                data-testid="chat-create-project-form"
+                className="px-1 py-1 rounded-lg border border-[var(--imp-color-primary)]/40 bg-app flex items-center gap-1"
+              >
+                <input
+                  type="text"
+                  data-testid="chat-project-name-input"
+                  value={newProjectName}
+                  onChange={(e) => setNewProjectName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setCreatingProject(false);
+                      setNewProjectName('');
+                    }
+                  }}
+                  placeholder={isRu ? 'Название проекта...' : 'Project name...'}
+                  autoFocus
+                  className="flex-1 min-w-0 bg-transparent px-1.5 py-0.5 text-xs text-body placeholder:text-subtle focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!newProjectName.trim()}
+                  className="p-1 rounded text-primary hover:bg-card disabled:opacity-40"
+                  title={isRu ? 'Создать' : 'Create'}
+                  aria-label={isRu ? 'Создать проект' : 'Create project'}
+                >
+                  <Check className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatingProject(false);
+                    setNewProjectName('');
+                  }}
+                  className="p-1 rounded text-muted hover:text-body hover:bg-card"
+                  title={isRu ? 'Отмена' : 'Cancel'}
+                  aria-label={isRu ? 'Отмена' : 'Cancel'}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </form>
+            )}
+
+            {chatProjects.length > 0 && (
+              <div className="flex flex-col gap-0.5">
+                {chatProjects.map((proj) => {
+                  const isProjActive = selectedProjectId === proj.id;
+                  const count = conversations.filter((c) => getConvProjectId(c) === proj.id).length;
+                  return (
+                    <div
+                      key={proj.id}
+                      data-testid={`chat-project-item-${proj.id}`}
+                      className={`group flex items-center justify-between gap-1 rounded-lg border px-2 py-1 text-xs transition-colors ${
+                        isProjActive
+                          ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/35 text-body font-medium'
+                          : 'border-transparent text-muted hover:text-body hover:bg-card/70'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedProjectId((prev) => (prev === proj.id ? null : proj.id));
+                          if (selectedRoomId === 'agents') setSelectedRoomId('all');
+                        }}
+                        className="flex-1 min-w-0 flex items-center gap-1.5 text-left"
+                      >
+                        <Folder
+                          className={`h-3 w-3 shrink-0 ${
+                            isProjActive ? 'text-primary' : 'text-muted'
+                          }`}
+                        />
+                        <span className="truncate">{proj.name}</span>
+                        <span className="text-[10px] font-mono text-subtle shrink-0">{count}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteChatProject(proj.id)}
+                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-0.5 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card shrink-0 transition-opacity"
+                        title={isRu ? 'Удалить проект (чаты сохранятся)' : 'Delete project (keeps chats)'}
+                        aria-label={isRu ? 'Удалить проект' : 'Delete project'}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           {/* Isolated Webbee Code Local / Remote Agent Sessions */}
           {enableLocalCoding && (selectedRoomId === 'all' || selectedRoomId === 'agents') && (
             <div className="flex flex-col gap-1" data-testid="agent-sessions-rail-section">
@@ -2891,18 +3137,45 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           {/* Cloud & Channel Conversations */}
           {selectedRoomId !== 'agents' && (
             <div className="flex flex-col gap-1">
-              <div className="px-1.5 pb-0.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-subtle">
-                <span>{t('chat.history')}</span>
-                <span className="font-mono">{filteredConversations.length}</span>
+              <div className="px-1.5 pb-0.5 flex items-center justify-between gap-1 text-[10px] font-semibold uppercase tracking-wider text-subtle">
+                <span className="truncate">
+                  {selectedProjectId
+                    ? chatProjects.find((p) => p.id === selectedProjectId)?.name || t('chat.history')
+                    : t('chat.history')}
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  {selectedProjectId && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedProjectId(null)}
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-app border border-hair text-[9px] font-medium text-muted hover:text-body normal-case tracking-normal"
+                      title={isRu ? 'Показать все чаты' : 'Show all chats'}
+                    >
+                      <span>{isRu ? 'Все' : 'All'}</span>
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  )}
+                  <span className="font-mono">{filteredConversations.length}</span>
+                </div>
               </div>
               {filteredConversations.length === 0 ? (
                 <div className="px-3 py-6 text-center flex flex-col items-center gap-1.5">
                   <div className="text-xs font-medium text-muted">
-                    {loadingList ? '...' : t('chat.no_conversations')}
+                    {loadingList
+                      ? '...'
+                      : selectedProjectId
+                        ? isRu
+                          ? 'В этом проекте пока нет чатов'
+                          : 'No chats in this project yet'
+                        : t('chat.no_conversations')}
                   </div>
                   {!loadingList && (
                     <div className="text-[11px] text-subtle leading-relaxed">
-                      {t('chat.no_conversations_desc')}
+                      {selectedProjectId
+                        ? isRu
+                          ? 'Начните новый чат или добавьте существующий через иконку папки.'
+                          : 'Start a new chat or assign an existing one via the folder icon.'
+                        : t('chat.no_conversations_desc')}
                     </div>
                   )}
                 </div>
@@ -2910,12 +3183,20 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 filteredConversations.map((conv) => {
                   const active = !activeAgent && selectedConv?.id === conv.id;
                   const isEditing = editingId === conv.id;
+                  const isPinned = isConvPinned(conv);
+                  const convProjectId = getConvProjectId(conv);
+                  const convProject = convProjectId
+                    ? chatProjects.find((p) => p.id === convProjectId) || null
+                    : null;
+                  const isAssigningProject = assigningProjectConvId === conv.id;
+                  const isConfirmingDelete = deletingConvId === conv.id;
                   const chInfo = classifyConversationChannel(
                     conv as Partial<ConversationSummary> & Record<string, unknown>
                   );
                   return (
                     <div
                       key={conv.id}
+                      data-testid={`conversation-row-${conv.id}`}
                       className={`group rounded-xl border px-2.5 py-2 transition-colors ${
                         active
                           ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/35'
@@ -2929,7 +3210,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             value={editTitle}
                             onChange={(e) => setEditTitle(e.target.value)}
                             onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleRenameConversation(conv.id);
+                              if (e.key === 'Enter') void handleRenameConversation(conv.id);
                               if (e.key === 'Escape') setEditingId(null);
                             }}
                             autoFocus
@@ -2937,58 +3218,212 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           />
                           <button
                             type="button"
-                            onClick={() => handleRenameConversation(conv.id)}
+                            onClick={() => void handleRenameConversation(conv.id)}
                             className="p-1 text-primary hover:bg-card rounded"
+                            aria-label={isRu ? 'Сохранить' : 'Save'}
                           >
                             <Check className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       ) : (
-                        <div className="flex items-start justify-between gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveAgentId(null);
-                              setSelectedConv(conv);
-                              setDrawerOpen(false);
-                            }}
-                            className="flex-1 min-w-0 text-left"
-                          >
-                            <div className="flex items-center gap-1.5">
-                              {SURFACE_ICON[chInfo.kind] || (
-                                <MessageSquare className="h-3.5 w-3.5 text-muted shrink-0" />
-                              )}
-                              <span className="text-xs font-medium text-body truncate">
-                                {conv.title}
-                              </span>
-                            </div>
-                            <div className="text-[10px] text-muted mt-0.5 flex items-center gap-2">
-                              <span>{isRu ? chInfo.nameRu : chInfo.nameEn}</span>
-                              {conv.updated_at && <span>· {formatIsoShort(conv.updated_at)}</span>}
-                            </div>
-                          </button>
-                          <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+                        <>
+                          <div className="flex items-start justify-between gap-1">
                             <button
                               type="button"
                               onClick={() => {
-                                setEditingId(conv.id);
-                                setEditTitle(conv.title);
+                                setActiveAgentId(null);
+                                setSelectedConv(conv);
+                                setDrawerOpen(false);
                               }}
-                              className="p-1 rounded text-muted hover:text-body hover:bg-card"
-                              title={t('chat.rename')}
+                              className="flex-1 min-w-0 text-left"
                             >
-                              <Pencil className="h-3 w-3" />
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                {isPinned && (
+                                  <Pin
+                                    className="h-3 w-3 text-primary shrink-0 fill-current"
+                                    aria-label={isRu ? 'Закреплён' : 'Pinned'}
+                                  />
+                                )}
+                                {SURFACE_ICON[chInfo.kind] || (
+                                  <MessageSquare className="h-3.5 w-3.5 text-muted shrink-0" />
+                                )}
+                                <span className="text-xs font-medium text-body truncate">
+                                  {conv.title}
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-muted mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                <span>{isRu ? chInfo.nameRu : chInfo.nameEn}</span>
+                                {conv.updated_at && <span>· {formatIsoShort(conv.updated_at)}</span>}
+                                {!selectedProjectId && convProject && (
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-app border border-hair text-[9px] text-primary max-w-[96px] truncate">
+                                    <Folder className="h-2.5 w-2.5 shrink-0" />
+                                    <span className="truncate">{convProject.name}</span>
+                                  </span>
+                                )}
+                              </div>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteConversation(conv.id)}
-                              className="p-1 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card"
-                              title={t('chat.delete')}
+                            <div
+                              className={`${
+                                isAssigningProject || isConfirmingDelete
+                                  ? 'flex'
+                                  : 'hidden group-hover:flex group-focus-within:flex'
+                              } items-center gap-0.5 shrink-0`}
                             >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
+                              <button
+                                type="button"
+                                data-testid={`conv-pin-btn-${conv.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleTogglePinConversation(conv);
+                                }}
+                                className={`p-1 rounded transition-colors ${
+                                  isPinned
+                                    ? 'text-primary bg-[var(--imp-color-primary)]/12'
+                                    : 'text-muted hover:text-body hover:bg-card'
+                                }`}
+                                title={
+                                  isPinned
+                                    ? isRu
+                                      ? 'Открепить тред'
+                                      : 'Unpin thread'
+                                    : isRu
+                                      ? 'Закрепить тред'
+                                      : 'Pin thread'
+                                }
+                                aria-label={isPinned ? 'Unpin' : 'Pin'}
+                              >
+                                <Pin className={`h-3 w-3 ${isPinned ? 'fill-current' : ''}`} />
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`conv-project-btn-${conv.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDeletingConvId(null);
+                                  setAssigningProjectConvId((prev) =>
+                                    prev === conv.id ? null : conv.id
+                                  );
+                                }}
+                                className={`p-1 rounded transition-colors ${
+                                  isAssigningProject || convProject
+                                    ? 'text-primary hover:bg-card'
+                                    : 'text-muted hover:text-body hover:bg-card'
+                                }`}
+                                title={isRu ? 'Переместить в проект' : 'Move to project'}
+                                aria-label={isRu ? 'Переместить в проект' : 'Move to project'}
+                              >
+                                <Folder className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setAssigningProjectConvId(null);
+                                  setDeletingConvId(null);
+                                  setEditingId(conv.id);
+                                  setEditTitle(conv.title);
+                                }}
+                                className="p-1 rounded text-muted hover:text-body hover:bg-card"
+                                title={t('chat.rename')}
+                                aria-label={t('chat.rename')}
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`conv-delete-btn-${conv.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setAssigningProjectConvId(null);
+                                  setDeletingConvId((prev) =>
+                                    prev === conv.id ? null : conv.id
+                                  );
+                                }}
+                                className="p-1 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card"
+                                title={t('chat.delete')}
+                                aria-label={t('chat.delete')}
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
                           </div>
-                        </div>
+
+                          {/* Inline Project Picker */}
+                          {isAssigningProject && (
+                            <div
+                              data-testid={`conv-project-picker-${conv.id}`}
+                              className="mt-1.5 pt-1.5 border-t border-hair flex flex-wrap items-center gap-1"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => void handleAssignConversationProject(conv.id, null)}
+                                className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors ${
+                                  !convProjectId
+                                    ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-medium'
+                                    : 'border-hair bg-app text-muted hover:text-body'
+                                }`}
+                              >
+                                {isRu ? 'Без проекта' : 'No project'}
+                              </button>
+                              {chatProjects.map((proj) => (
+                                <button
+                                  key={proj.id}
+                                  type="button"
+                                  onClick={() =>
+                                    void handleAssignConversationProject(conv.id, proj.id)
+                                  }
+                                  className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors truncate max-w-[120px] ${
+                                    convProjectId === proj.id
+                                      ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-medium'
+                                      : 'border-hair bg-app text-muted hover:text-body'
+                                  }`}
+                                >
+                                  {proj.name}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAssigningProjectConvId(null);
+                                  setCreatingProject(true);
+                                }}
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] text-primary hover:bg-card"
+                              >
+                                <Plus className="h-2.5 w-2.5" />
+                                <span>{isRu ? 'Проект' : 'New'}</span>
+                              </button>
+                            </div>
+                          )}
+
+                          {/* Inline Non-Blocking Delete Confirmation */}
+                          {isConfirmingDelete && (
+                            <div
+                              data-testid={`conv-delete-confirm-${conv.id}`}
+                              className="mt-1.5 pt-1.5 border-t border-[var(--imp-color-danger)]/30 flex items-center justify-between gap-1.5 text-[11px]"
+                            >
+                              <span className="text-[var(--imp-color-danger)] font-medium truncate">
+                                {isRu ? 'Удалить чат?' : 'Delete chat?'}
+                              </span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setDeletingConvId(null)}
+                                  className="px-2 py-0.5 rounded border border-hair bg-app text-muted hover:text-body"
+                                >
+                                  {isRu ? 'Отмена' : 'Cancel'}
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`conv-delete-confirm-yes-${conv.id}`}
+                                  onClick={() => void handleDeleteConversation(conv.id)}
+                                  className="px-2 py-0.5 rounded bg-[var(--imp-color-danger)] text-white font-semibold hover:opacity-90"
+                                >
+                                  {isRu ? 'Удалить' : 'Delete'}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   );
@@ -3018,7 +3453,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           onTierChange={(tier) => handleAgentTierChange(activeAgent.id, tier)}
           onMarathonToggle={() => handleAgentMarathonToggle(activeAgent.id)}
           onOpenDrawer={() => setDrawerOpen(true)}
-          connectedSessionsSlot={connectedSessionsPopover}
+          speakingMsgId={speakingMsgId}
+          onSpeakMessage={handleSpeakMessage}
+          voiceReplyMode={(voicePref.reply_mode as UnifiedTtsReplyMode) || 'off'}
+          onChangeVoiceReplyMode={(nextMode) => void handleSetVoiceReplyMode(nextMode)}
+          onOpenLiveVoice={onOpenLiveVoice}
         />
       ) : (
       <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-app">
@@ -3059,8 +3498,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
-            {connectedSessionsPopover}
-
             {enableLocalCoding && (
               <button
                 type="button"
@@ -3088,17 +3525,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               )}
               <span className="hidden sm:inline">{voiceModeLabel}</span>
             </button>
-
-            {typeof userBalance === 'number' && turnCreditsUsed !== null && (
-              <span
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-app border border-hair text-[11px] font-mono text-muted"
-                title={t('app.tokens_balance')}
-              >
-                <Coins className="h-3 w-3 text-primary" />
-                <span>{userBalance.toLocaleString()}</span>
-                <span className="text-[10px] text-primary">(-{turnCreditsUsed})</span>
-              </span>
-            )}
           </div>
         </div>
         )}
@@ -3182,7 +3608,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 </div>
               </div>
             ) : (
-              <div data-testid="hub-message-feed" className="flex flex-col gap-2">
+              <div data-testid="hub-message-feed" className="flex flex-col gap-2 select-text">
                 {messages.map((m, idx) => {
                   const isUser = m.role === 'user';
                   const isAssistant = !isUser;
@@ -3211,40 +3637,68 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
                       <div className="flex flex-col max-w-[90%] sm:max-w-[82%] md:max-w-[75%]">
                         <div
-                          className={`group relative px-3.5 py-2.5 text-sm leading-relaxed ${radius} ${
+                          className={`group relative px-3.5 py-2.5 text-sm leading-relaxed select-text ${radius} ${
                             isUser
                               ? 'bg-blue-600 text-white shadow-sm'
                               : 'bg-panel border border-hair text-body'
                           }`}
                         >
-                          {isAssistant && (
-                            <div className="opacity-0 group-hover:opacity-100 transition-opacity absolute -top-3 right-2 flex items-center gap-0.5 rounded-lg border border-hair bg-panel px-1 py-0.5 shadow-md">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  navigator.clipboard?.writeText(m.content || '').catch(() => {});
-                                  setCopiedMsgId(m.id);
-                                  setTimeout(() => setCopiedMsgId(null), 1500);
-                                }}
-                                className="p-1 rounded text-muted hover:text-body"
-                                title={isRu ? 'Копировать' : 'Copy'}
-                              >
-                                {copiedMsgId === m.id ? (
-                                  <Check className="h-3 w-3 text-emerald-400" />
-                                ) : (
-                                  <Copy className="h-3 w-3" />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleSpeakMessage(m.id, m.content || '')}
-                                className="p-1 rounded text-muted hover:text-body"
-                                title={t('chat.voice_speak')}
-                              >
+                          <div
+                            className={`${
+                              speakingMsgId === m.id
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+                            } transition-opacity absolute -top-3 ${
+                              isUser ? 'left-2' : 'right-2'
+                            } flex items-center gap-0.5 rounded-lg border border-hair bg-panel px-1 py-0.5 shadow-md select-none`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(m.content || '').catch(() => {});
+                                setCopiedMsgId(m.id);
+                                setTimeout(() => setCopiedMsgId(null), 1500);
+                              }}
+                              className="p-1 rounded text-muted hover:text-body"
+                              title={isRu ? 'Копировать' : 'Copy'}
+                              aria-label={isRu ? 'Копировать' : 'Copy'}
+                            >
+                              {copiedMsgId === m.id ? (
+                                <Check className="h-3 w-3 text-emerald-400" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleSpeakMessage(m.id, m.content || '')}
+                              className={`p-1 rounded transition-colors ${
+                                speakingMsgId === m.id
+                                  ? 'text-primary bg-[var(--imp-color-primary)]/12'
+                                  : 'text-muted hover:text-body'
+                              }`}
+                              title={
+                                speakingMsgId === m.id
+                                  ? isRu
+                                    ? 'Остановить озвучку'
+                                    : 'Stop playback'
+                                  : t('chat.voice_speak')
+                              }
+                              aria-label={
+                                speakingMsgId === m.id
+                                  ? isRu
+                                    ? 'Остановить озвучку'
+                                    : 'Stop playback'
+                                  : t('chat.voice_speak')
+                              }
+                            >
+                              {speakingMsgId === m.id ? (
+                                <Square className="h-3 w-3 fill-current" />
+                              ) : (
                                 <Volume2 className="h-3 w-3" />
-                              </button>
-                            </div>
-                          )}
+                              )}
+                            </button>
+                          </div>
 
                           {isUser ? (
                             <div className="whitespace-pre-wrap break-words text-[13.5px]">
@@ -3275,42 +3729,26 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           )}
 
                           {isLastMessage && lastTurnActions.length > 0 && (
-                            <div className="mt-1.5 pt-1 border-t border-hair/60">
-                              <button
-                                type="button"
-                                onClick={() => setActivityExpanded((v) => !v)}
-                                className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-body transition-colors"
-                              >
-                                <Zap className="h-3 w-3 text-amber-400" />
-                                <span>
-                                  {lastTurnActions.length}{' '}
-                                  {isRu
-                                    ? lastTurnActions.length === 1
-                                      ? 'действие'
-                                      : 'действия'
-                                    : lastTurnActions.length === 1
-                                      ? 'action'
-                                      : 'actions'}
-                                </span>
-                                <ChevronRight
-                                  className={`h-3 w-3 transition-transform ${
-                                    activityExpanded ? 'rotate-90' : ''
-                                  }`}
-                                />
-                              </button>
-                              {activityExpanded && (
-                                <div className="mt-1.5 pl-2 border-l border-hair flex flex-wrap gap-1.5">
-                                  {lastTurnActions.map((act) => (
-                                    <span
-                                      key={act.id}
-                                      className="inline-flex items-center gap-1 rounded-md border border-hair bg-app px-2 py-0.5 text-[11px] font-mono text-muted"
-                                    >
-                                      <Wrench className="h-2.5 w-2.5 text-primary" />
-                                      <span>{act.tool}</span>
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
+                            <div className="mt-2 pt-1.5 border-t border-hair/60">
+                              <AgentActivityGroup
+                                entries={lastTurnActions.map(
+                                  (act): ActivityGroupEntry => ({
+                                    id: act.id,
+                                    kind: 'tool',
+                                    tool: act.tool,
+                                    args: act.args,
+                                    ok: act.ok ?? true,
+                                    summary: act.summary,
+                                    output: act.output,
+                                    reasoning: act.reasoning,
+                                    durationMs: act.durationMs,
+                                  })
+                                )}
+                                running={false}
+                                isRu={isRu}
+                                defaultOpen={false}
+                                compact
+                              />
                             </div>
                           )}
                         </div>
@@ -3385,16 +3823,26 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           </div>
                         )}
                         {liveActions.length > 0 && (
-                          <div className="mt-2 pt-1.5 border-t border-hair/60 flex flex-wrap gap-1.5">
-                            {liveActions.map((act) => (
-                              <span
-                                key={act.id}
-                                className="inline-flex items-center gap-1 rounded-md border border-hair bg-app px-2 py-0.5 text-[10px] font-mono text-muted"
-                              >
-                                <Wrench className="h-2.5 w-2.5 text-primary" />
-                                <span>{act.tool}</span>
-                              </span>
-                            ))}
+                          <div className="mt-2 pt-1.5 border-t border-hair/60">
+                            <AgentActivityGroup
+                              entries={liveActions.map(
+                                (act): ActivityGroupEntry => ({
+                                  id: act.id,
+                                  kind: 'tool',
+                                  tool: act.tool,
+                                  args: act.args,
+                                  ok: act.ok,
+                                  summary: act.summary,
+                                  output: act.output,
+                                  reasoning: act.reasoning,
+                                  durationMs: act.durationMs,
+                                })
+                              )}
+                              running
+                              isRu={isRu}
+                              defaultOpen={false}
+                              compact
+                            />
                           </div>
                         )}
                       </div>
@@ -3408,41 +3856,76 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           </div>
         </div>
 
-        {/* Bottom Panel Hub Composer (.composer-field pill — NO top border cage) */}
-        <div
-          className="relative shrink-0 bg-app px-3 pt-2.5 pb-3 sm:px-4 sm:pt-3 sm:pb-4 md:px-6
-            before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6
-            before:bg-gradient-to-t before:from-[var(--imp-color-surface-0)] before:to-transparent"
-        >
-          <div className="mx-auto max-w-3xl">
-            {/* Attachment Chips Strip */}
-            {uploadedAttachments.length > 0 && (
-              <div className="mb-2 flex flex-wrap items-center gap-1.5" aria-label={t('chat.attach_file')}>
-                {uploadedAttachments.map((att) => (
-                  <span
-                    key={att.file_id}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-hair bg-panel px-2.5 py-1 text-xs text-body"
-                  >
-                    <Paperclip className="h-3 w-3 text-primary shrink-0" />
-                    <span className="truncate max-w-[180px] font-medium">{att.name}</span>
-                    {typeof att.size === 'number' && (
-                      <span className="text-[10px] text-muted">({formatFileSizeShort(att.size)})</span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveUploadedAttachment(att.file_id)}
-                      className="p-0.5 text-muted hover:text-[var(--imp-color-danger)] rounded"
-                      title={t('chat.attach_remove')}
-                      aria-label={`${t('chat.attach_remove')} ${att.name}`}
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {attachOpen && (
+        {/* Unified Prompt Composer shared across Chats & Agents (Webbee Code) */}
+        <UnifiedPromptComposer
+          mode="chat"
+          features={{
+            voice: true,
+            liveVoice: Boolean(onOpenLiveVoice),
+            attachments: true,
+            queueWhileRunning: true,
+            settingsPopover: true,
+          }}
+          value={draftText}
+          onChange={setDraftText}
+          onSubmit={() => void submitDraft()}
+          textareaRef={composerTextareaRef}
+          running={sending}
+          onStop={() => void handleStopTurn()}
+          isRu={isRu}
+          testIdPrefix="composer"
+          fieldTestId="hub-composer-field"
+          queueTestId="chat-message-queue"
+          sendLabel={t('chat.send')}
+          stopLabel={t('chat.stop')}
+          placeholder={isRu ? 'Спроси о чём угодно...' : 'Ask anything...'}
+          hideSendWhenEmpty={Boolean(onOpenLiveVoice)}
+          attachments={uploadedAttachments.map((att) => ({
+            id: att.file_id,
+            name: att.name,
+            size: att.size,
+          }))}
+          onRemoveAttachment={handleRemoveUploadedAttachment}
+          onAttachFiles={(files) => void handleUploadBrowserFiles(files)}
+          attachActive={attachOpen}
+          attachDisabled={sending || uploadingFiles}
+          attachTitle={t('chat.attach_file')}
+          removeAttachmentTitle={t('chat.attach_remove')}
+          queue={chatQueue}
+          onRemoveQueued={(id) => setChatQueue((prev) => prev.filter((item) => item.id !== id))}
+          onClearQueue={() => setChatQueue([])}
+          voice={{
+            recording: chatVoice.recording,
+            transcribing: chatVoice.transcribing,
+            elapsedSec: chatVoice.elapsedSec,
+            bands: chatVoice.bands,
+            autoSend: chatVoice.autoSend,
+            onToggleRecord: () => void chatVoice.toggleRecord(),
+            onFinishAndSend: () => void chatVoice.finishAndSend(),
+            onCancelRecord: chatVoice.cancelRecord,
+            onToggleAutoSend: chatVoice.toggleAutoSend,
+            recordTitle: t('chat.voice_record'),
+            stopTitle: t('chat.voice_stop'),
+            transcribingTitle: t('chat.voice_transcribing'),
+          }}
+          preferences={{
+            sendShortcut: chatVoice.sendShortcut,
+            onChangeSendShortcut: chatVoice.setSendShortcut,
+            ttsMode: (voicePref.reply_mode as UnifiedTtsReplyMode) || 'off',
+            onChangeTtsMode: (nextMode) => void handleSetVoiceReplyMode(nextMode),
+            ttsSpeed: chatVoice.ttsSpeed,
+            onChangeTtsSpeed: chatVoice.setTtsSpeed,
+          }}
+          onOpenLiveVoice={
+            onOpenLiveVoice
+              ? () => {
+                  mobileAudioPlayer.unlock();
+                  onOpenLiveVoice();
+                }
+              : undefined
+          }
+          aboveSlot={
+            attachOpen ? (
               <div className="mb-2.5 rounded-2xl border border-hair bg-panel p-2.5">
                 <DFileUpload
                   node={{
@@ -3470,345 +3953,57 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   onAction={handleFileUploadAction}
                 />
               </div>
-            )}
-
-            {/* Queued Messages Strip for Cloud Chat */}
-            {chatQueue.length > 0 && (
-              <div
-                data-testid="chat-message-queue"
-                className="mb-2 rounded-xl border border-hair bg-panel/90 px-3 py-2 flex flex-col gap-1.5"
+            ) : null
+          }
+          settingsExtraSlot={
+            <div className="flex flex-col gap-0.5">
+              <button
+                type="button"
+                data-testid="composer-menu-telegram"
+                onClick={() => void handleOpenTelegramModal()}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs text-body hover:bg-card transition-colors min-h-[36px]"
               >
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="font-semibold text-body inline-flex items-center gap-1.5">
-                    <span className="status-dot status-dot-wait" />
-                    <span>
-                      {isRu
-                        ? `Очередь сообщений (${chatQueue.length})`
-                        : `Queued messages (${chatQueue.length})`}
-                    </span>
+                <span className="flex items-center gap-2 min-w-0">
+                  <SendIcon className="h-3.5 w-3.5 text-primary shrink-0" />
+                  <span className="truncate">
+                    {telegramLinked
+                      ? (isRu ? 'Telegram подключён' : 'Telegram connected')
+                      : (isRu ? 'Подключить Telegram' : 'Connect Telegram')}
                   </span>
-                  {chatQueue.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setChatQueue([])}
-                      className="text-[10px] text-muted hover:text-[var(--imp-color-danger)] transition-colors"
-                    >
-                      {isRu ? 'Очистить всё' : 'Clear all'}
-                    </button>
-                  )}
-                </div>
-                <div className="flex flex-col gap-1 max-h-24 overflow-y-auto">
-                  {chatQueue.map((q, idx) => (
-                    <div
-                      key={q.id}
-                      className="flex items-center justify-between gap-2 rounded-lg bg-app border border-hair px-2.5 py-1 text-xs"
-                    >
-                      <span className="min-w-0 truncate text-body">
-                        <span className="font-mono text-[10px] text-primary mr-1.5">#{idx + 1}</span>
-                        {q.text}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setChatQueue((prev) => prev.filter((item) => item.id !== q.id))}
-                        className="p-0.5 rounded text-muted hover:text-[var(--imp-color-danger)] shrink-0"
-                        aria-label={isRu ? 'Убрать из очереди' : 'Remove from queue'}
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Raised Pill Composer matching Panel Hub ChatInput (+ bottom-right Live Voice button on mobile) */}
-            <div className="flex items-end gap-2 min-w-0 max-w-full">
-            <div
-              data-testid="hub-composer-field"
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragOver(true);
-              }}
-              onDragLeave={() => setDragOver(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragOver(false);
-                if (e.dataTransfer?.files?.length) {
-                  void handleUploadBrowserFiles(e.dataTransfer.files);
-                }
-              }}
-              className={`composer-field relative flex-1 flex flex-col gap-2 rounded-[1.25rem] border px-3 sm:px-4 py-2.5 min-w-0 max-w-full ${
-                dragOver ? 'is-drop-target' : ''
-              }`}
-            >
-              <input
-                ref={composerFileInputRef}
-                type="file"
-                multiple
-                className="sr-only"
-                tabIndex={-1}
-                onChange={(e) => {
-                  if (e.target.files?.length) {
-                    void handleUploadBrowserFiles(e.target.files);
-                    e.target.value = '';
-                  }
-                }}
-              />
-
-              {recording && (
-                <div
-                  data-testid="composer-voice-equalizer"
-                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--imp-color-danger)]/30 bg-[var(--imp-color-danger)]/8 px-2.5 py-1.5 min-w-0"
-                >
-                  <div className="flex items-center gap-2 min-w-0 flex-1">
-                    <span className="h-2 w-2 rounded-full bg-[var(--imp-color-danger)] animate-pulse shrink-0" />
-                    <span className="text-[11px] font-medium text-[var(--imp-color-danger)] truncate">
-                      {isRu ? 'Запись голоса…' : 'Recording…'}
-                    </span>
-                    <VoiceEqualizer
-                      bands={voiceBands}
-                      mode="recording"
-                      variant="inline"
-                      className="ml-1 shrink-0"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    data-testid="composer-voice-autosend-toggle"
-                    onClick={toggleVoiceAutoSend}
-                    className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors ${
-                      voiceAutoSend
-                        ? 'border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/15 text-[var(--imp-color-primary)]'
-                        : 'border-hair bg-app text-muted hover:text-body'
-                    }`}
-                    title={
-                      isRu
-                        ? voiceAutoSend
-                          ? 'Режим: сразу отправлять после записи'
-                          : 'Режим: вставлять текст в поле ввода'
-                        : voiceAutoSend
-                          ? 'Mode: auto-send after recording'
-                          : 'Mode: insert transcript into input'
-                    }
-                  >
-                    {voiceAutoSend
-                      ? isRu ? 'Сразу' : 'Auto-send'
-                      : isRu ? 'В текст' : 'To input'}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="composer-voice-cancel"
-                    onClick={handleCancelVoiceRecord}
-                    className="shrink-0 w-7 h-7 rounded-lg inline-flex items-center justify-center text-muted hover:text-body hover:bg-card transition-colors"
-                    title={isRu ? 'Отменить запись' : 'Cancel recording'}
-                    aria-label={isRu ? 'Отменить запись' : 'Cancel recording'}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-              <div className="flex items-end gap-1.5 sm:gap-2 min-w-0 w-full">
-              <textarea
-                ref={composerTextareaRef}
-                data-testid="composer-textarea"
-                rows={1}
-                value={draftText}
-                disabled={transcribing}
-                onChange={(e) => {
-                  setDraftText(e.target.value);
-                  resizeComposer();
-                }}
-                onKeyDown={(e) => {
-                  const isComposing = (e.nativeEvent as { isComposing?: boolean })?.isComposing;
-                  if (isComposing) return;
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    void submitDraft();
-                  }
-                }}
-                onPaste={(e) => {
-                  const files = e.clipboardData?.files;
-                  if (files && files.length > 0) {
-                    e.preventDefault();
-                    void handleUploadBrowserFiles(files);
-                  }
-                }}
-                placeholder={
-                  transcribing
-                    ? t('chat.voice_transcribing')
-                    : isRu
-                      ? 'Спроси о чём угодно...'
-                      : 'Ask anything...'
-                }
-                className="flex-1 min-w-0 bg-transparent text-body text-sm leading-relaxed resize-none focus:outline-none min-h-[32px] max-h-[144px] py-1 placeholder:text-subtle"
-              />
-
-              {/* Paperclip Attach */}
-              <button
-                type="button"
-                data-testid="composer-attach"
-                onClick={() => composerFileInputRef.current?.click()}
-                disabled={sending || uploadingFiles}
-                className={`shrink-0 w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
-                  uploadedAttachments.length > 0 || attachOpen
-                    ? 'text-primary bg-[var(--imp-color-primary)]/12'
-                    : 'text-muted hover:text-body hover:bg-card'
-                } disabled:opacity-50`}
-                title={t('chat.attach_file')}
-                aria-label={t('chat.attach_file')}
-              >
-                <Paperclip className="h-4 w-4" />
-              </button>
-
-              {/* Composer Overflow Menu (⋮) */}
-              <div className="relative shrink-0" ref={composerMenuRef}>
-                <button
-                  type="button"
-                  data-testid="composer-menu-trigger"
-                  onClick={() => setComposerMenuOpen((v) => !v)}
-                  className="w-8 h-8 rounded-lg flex items-center justify-center text-muted hover:text-body hover:bg-card transition-colors"
-                  title={isRu ? 'Дополнительно' : 'More options'}
-                  aria-label={isRu ? 'Дополнительно' : 'More options'}
-                  aria-expanded={composerMenuOpen}
-                >
-                  <MoreVertical className="h-4 w-4" />
-                </button>
-                {composerMenuOpen && (
-                  <div
-                    data-testid="composer-overflow-menu"
-                    className="absolute right-0 bottom-full mb-2 z-40 w-56 max-w-[calc(100vw-2rem)] rounded-xl border border-hair bg-panel shadow-2xl p-1.5 flex flex-col gap-0.5 text-xs"
-                  >
-                    <button
-                      type="button"
-                      data-testid="composer-menu-telegram"
-                      onClick={() => void handleOpenTelegramModal()}
-                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-body hover:bg-card transition-colors"
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <SendIcon className="h-3.5 w-3.5 text-primary shrink-0" />
-                        <span className="truncate">
-                          {telegramLinked
-                            ? (isRu ? 'Telegram подключён' : 'Telegram connected')
-                            : (isRu ? 'Подключить Telegram' : 'Connect Telegram')}
-                        </span>
-                      </span>
-                      {telegramLinked && (
-                        <span className="h-2 w-2 rounded-full bg-[var(--imp-color-success)] shrink-0" />
-                      )}
-                    </button>
-                    {enableLocalCoding && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setComposerMenuOpen(false);
-                          void handlePickFolder();
-                        }}
-                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-body hover:bg-card transition-colors"
-                      >
-                        <FolderOpen className="h-3.5 w-3.5 text-primary shrink-0" />
-                        <span className="truncate">{isRu ? 'Выбрать папку контекста' : 'Attach workspace folder'}</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setComposerMenuOpen(false);
-                        setSessionsPopoverOpen(true);
-                        void loadConnectedSessions();
-                      }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-body hover:bg-card transition-colors"
-                    >
-                      <Radio className="h-3.5 w-3.5 text-primary shrink-0" />
-                      <span className="truncate">
-                        {isRu
-                          ? `Подключённые сессии (${connectedSessions.length})`
-                          : `Connected sessions (${connectedSessions.length})`}
-                      </span>
-                    </button>
-                  </div>
+                </span>
+                {telegramLinked && (
+                  <span className="h-2 w-2 rounded-full bg-[var(--imp-color-success)] shrink-0" />
                 )}
-              </div>
-
-              {/* Voice Input Mic */}
-              <button
-                type="button"
-                onClick={handleToggleVoiceRecord}
-                disabled={sending || transcribing}
-                className={`shrink-0 w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
-                  recording
-                    ? 'bg-[var(--imp-color-danger)]/18 text-[var(--imp-color-danger)]'
-                    : 'text-muted hover:text-body hover:bg-card'
-                } disabled:opacity-50`}
-                title={
-                  transcribing
-                    ? t('chat.voice_transcribing')
-                    : recording
-                      ? t('chat.voice_stop')
-                      : t('chat.voice_record')
-                }
-                aria-label={recording ? t('chat.voice_stop') : t('chat.voice_record')}
-              >
-                {recording ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
               </button>
-
-              {/* Stop Button (visible while streaming) + Always-ready Blue Hub Send/Queue Arrow */}
-              {sending && (
+              {enableLocalCoding && (
                 <button
                   type="button"
-                  data-testid="composer-stop"
-                  onClick={() => void handleStopTurn()}
-                  aria-label={t('chat.stop')}
-                  title={t('chat.stop')}
-                  className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center bg-[var(--imp-color-danger)] hover:opacity-90 active:scale-95 text-white transition-all"
+                  onClick={() => void handlePickFolder()}
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-xs text-body hover:bg-card transition-colors min-h-[36px]"
                 >
-                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <FolderOpen className="h-3.5 w-3.5 text-primary shrink-0" />
+                  <span className="truncate">
+                    {activeProject
+                      ? `${isRu ? 'Папка' : 'Folder'}: ${activeProject.name}`
+                      : (isRu ? 'Выбрать папку контекста' : 'Attach workspace folder')}
+                  </span>
                 </button>
               )}
-              {(!onOpenLiveVoice || draftText.trim().length > 0 || uploadedAttachments.length > 0 || sending) && (
-                <button
-                  type="button"
-                  data-testid="composer-send"
-                  onClick={() => void submitDraft()}
-                  disabled={!draftText.trim() && uploadedAttachments.length === 0}
-                  aria-label={
-                    sending
-                      ? isRu
-                        ? 'Добавить в очередь'
-                        : 'Queue message'
-                      : t('chat.send')
-                  }
-                  title={
-                    sending
-                      ? isRu
-                        ? 'Добавить в очередь (Enter)'
-                        : 'Queue follow-up (Enter)'
-                      : t('chat.send')
-                  }
-                  className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center bg-blue-600 hover:bg-blue-500 active:scale-95 text-white transition-all disabled:opacity-45 disabled:cursor-not-allowed"
-                >
-                  <ArrowUp className="h-4 w-4" />
-                </button>
-              )}
-              </div>
-            </div>
-            {onOpenLiveVoice && (
               <button
                 type="button"
-                data-testid="composer-live-voice"
-                onClick={() => {
-                  mobileAudioPlayer.unlock();
-                  onOpenLiveVoice();
-                }}
-                aria-label={isRu ? 'Живой разговор' : 'Live Voice'}
-                title={isRu ? 'Живой разговор' : 'Live Voice'}
-                className="shrink-0 h-[44px] w-[44px] rounded-full flex items-center justify-center bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] shadow-sm active:scale-95 transition-transform"
+                onClick={() => setAttachOpen((v) => !v)}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-xs text-body hover:bg-card transition-colors min-h-[36px]"
               >
-                <AudioLines className="h-5 w-5" />
+                <Paperclip className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span className="truncate">
+                  {attachOpen
+                    ? (isRu ? 'Скрыть панель загрузки' : 'Hide file dropzone')
+                    : (isRu ? 'Панель загрузки файлов' : 'Open file dropzone')}
+                </span>
               </button>
-            )}
             </div>
-          </div>
-        </div>
+          }
+        />
       </div>
       )}
 

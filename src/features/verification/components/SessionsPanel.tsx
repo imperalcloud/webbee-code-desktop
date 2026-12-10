@@ -26,6 +26,7 @@ export interface SessionsPanelProps {
   copy: VerificationCopy['sessions'];
   pendingSessionId: string | null;
   revokingOthers: boolean;
+  compact?: boolean;
   onRevoke: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
   onRevokeOthers: () => Promise<{ ok: boolean; error?: string }>;
 }
@@ -64,6 +65,7 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
   copy,
   pendingSessionId,
   revokingOthers,
+  compact = false,
   onRevoke,
   onRevokeOthers,
 }) => {
@@ -101,7 +103,9 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
     <section
       data-testid="sessions-panel"
       aria-label={copy.title}
-      className="rounded-[var(--imp-radius-lg)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] p-4 sm:p-5 shadow-sm"
+      className={`min-w-0 max-w-full overflow-hidden rounded-[var(--imp-radius-lg)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] shadow-sm ${
+        compact ? 'p-3' : 'p-4 sm:p-5'
+      }`}
     >
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
@@ -188,7 +192,9 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
               <div
                 key={session.session_id}
                 data-testid={`session-row-${session.session_id}`}
-                className="flex flex-col gap-3 rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/60 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                className={`min-w-0 max-w-full flex flex-col gap-2.5 rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/60 ${
+                  compact ? 'p-2.5' : 'p-3.5 sm:flex-row sm:items-center sm:justify-between'
+                }`}
               >
                 <div className="flex min-w-0 items-start gap-3">
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--imp-radius-md)] bg-[var(--imp-color-surface-2)] text-[var(--imp-color-text-muted)]">

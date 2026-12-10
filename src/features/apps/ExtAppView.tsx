@@ -6,6 +6,7 @@ import {
   KeyRound,
   PanelLeft,
   RefreshCw,
+  ShieldCheck,
   Sparkles,
   Wrench,
   X,
@@ -20,9 +21,11 @@ import {
   type ExtensionRuntimeMeta,
   type ResolvedExtensionPanels,
 } from '../../lib/extensionPanels';
+import { beginGlobalLoading } from '../../lib/globalLoading';
 import { extractDeclarativeUiNode } from '../../lib/marketplaceFilters';
 import { UiAlert, UiBadge, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import { useOptionalDesktopShell } from '../../components/DesktopShellContext';
+import { GlobalLoadingBar } from '../../components/GlobalLoadingBar';
 import type { ExtensionApp } from '../../types';
 
 export interface ExtAppViewProps {
@@ -108,6 +111,10 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
     plan?: string;
     status?: string;
   } | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    message: string;
+    resolve: (ok: boolean) => void;
+  } | null>(null);
 
   const panelsRef = useRef<ResolvedExtensionPanels>(panels);
   panelsRef.current = panels;
@@ -118,15 +125,50 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
   });
   const lastLeftCallRef = useRef<LastPanelCall | null>(null);
 
+  const handleDeclarativeConfirm = useCallback((message: string): Promise<boolean> => {
+    return new Promise<boolean>((resolve) => {
+      setPendingConfirm({
+        message: message || (isRu ? 'Подтвердить действие?' : 'Confirm this action?'),
+        resolve,
+      });
+    });
+  }, [isRu]);
+
+  const settleConfirm = useCallback((accepted: boolean) => {
+    setPendingConfirm((current) => {
+      if (current) {
+        current.resolve(accepted);
+      }
+      return null;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!pendingConfirm) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        settleConfirm(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingConfirm, settleConfirm]);
+
   const callExtensionRaw = useCallback(
     async (fnName: string, params: Record<string, unknown> = {}) => {
-      return (isTauriRuntime()
-        ? await invokeCommand<Record<string, unknown>>('call_extension_action', {
-            app_id: appId,
-            function: fnName,
-            params,
-          })
-        : await api.callExtension(appId, fnName, params, userId)) as Record<string, unknown>;
+      const endLoading = beginGlobalLoading();
+      try {
+        return (isTauriRuntime()
+          ? await invokeCommand<Record<string, unknown>>('call_extension_action', {
+              app_id: appId,
+              function: fnName,
+              params,
+            })
+          : await api.callExtension(appId, fnName, params, userId)) as Record<string, unknown>;
+      } finally {
+        endLoading();
+      }
     },
     [appId, userId]
   );
@@ -324,6 +366,42 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
       setNotice(null);
 
       try {
+        // Intercept Billing's native __checkout__ action (first-time subscription checkout)
+        if (fnName === '__checkout__') {
+          const plan =
+            typeof params.plan === 'string' && params.plan.trim()
+              ? params.plan.trim().toLowerCase()
+              : 'pro';
+          const period =
+            typeof params.period === 'string' && params.period.trim()
+              ? params.period.trim().toLowerCase()
+              : 'monthly';
+          const panelBase = (shell?.settings?.panel_url || 'https://panel.imperal.io').replace(/\/+$/, '');
+          const panelCheckoutUrl = `${panelBase}/billing?checkout=1&plan=${encodeURIComponent(plan)}&period=${encodeURIComponent(period)}`;
+          try {
+            const checkoutRes = await api.createBillingCheckoutSession(plan, period);
+            const targetUrl =
+              (typeof checkoutRes.checkout_url === 'string' && checkoutRes.checkout_url.trim()) ||
+              (typeof checkoutRes.url === 'string' && checkoutRes.url.trim()) ||
+              panelCheckoutUrl;
+            await openExternalUrl(targetUrl);
+            setNotice(
+              isRu
+                ? 'Страница безопасной оплаты Stripe открыта в браузере. После завершения нажмите «Обновить».'
+                : 'Secure Stripe checkout opened in your browser. Click Refresh once completed.'
+            );
+          } catch {
+            // If direct checkout endpoint requires browser Stripe Elements, route seamlessly to web panel billing checkout
+            await openExternalUrl(panelCheckoutUrl);
+            setNotice(
+              isRu
+                ? 'Открыта страница оформления подписки в веб-панели Imperal (ввод карты в защищённом окне браузера).'
+                : 'Opened Imperal Web Panel subscription checkout in your browser for secure card entry.'
+            );
+          }
+          return;
+        }
+
         if (
           appId === 'billing' &&
           fnName === '__panel__dashboard' &&
@@ -354,6 +432,32 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
           return;
         }
 
+        // Surface 2-step confirmation gates clearly if a money/destructive action returns one
+        const dataObj =
+          res?.data && typeof res.data === 'object'
+            ? (res.data as Record<string, unknown>)
+            : res;
+        const gateId =
+          typeof dataObj?.confirmation_id === 'string'
+            ? dataObj.confirmation_id
+            : typeof res?.confirmation_id === 'string'
+              ? res.confirmation_id
+              : '';
+        const requiresPanelRelease = Boolean(
+          dataObj?.requires_panel_release || res?.requires_panel_release
+        );
+        if (gateId) {
+          setNotice(
+            requiresPanelRelease
+              ? isRu
+                ? 'Операция с оплатой требует 2-step подтверждения в веб-панели Imperal (откройте значок «2-step» вверху).'
+                : 'This payment operation requires 2-step confirmation in Imperal Web Panel (open the 2-step tray above).'
+              : isRu
+                ? 'Создан запрос 2-step подтверждения — подтвердите его в верхнем трее «2-step».'
+                : 'A 2-step confirmation request was created — approve it in the top 2-step tray.'
+          );
+        }
+
         const ui = extractDeclarativeUiNode(res);
         if (slot === 'left') {
           lastLeftCallRef.current = { fn: fnName, params };
@@ -377,7 +481,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         const msg = extractResponseMessage(res);
         if (msg) {
           setNotice(msg);
-        } else if (!redirectUrl) {
+        } else if (!redirectUrl && !gateId) {
           setNotice(isRu ? 'Действие выполнено' : 'Action completed');
         }
 
@@ -421,7 +525,15 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         setActionBusy(false);
       }
     },
-    [appId, callExtensionRaw, isRu, loadRightPanel, refreshBillingWallet, rightOpen]
+    [
+      appId,
+      callExtensionRaw,
+      isRu,
+      loadRightPanel,
+      refreshBillingWallet,
+      rightOpen,
+      shell?.settings?.panel_url,
+    ]
   );
 
   const handleAction = useCallback(
@@ -447,7 +559,20 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
 
       const fnName = action.function || action.action || lastCenterCallRef.current.fn;
       if (!fnName) return;
-      void invokeAction(fnName, (action.params || {}) as Record<string, unknown>);
+      // Merge top-level spread kwargs (e.g. ui.Call("__checkout__", plan="pro", period="monthly")) with action.params
+      const mergedParams: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(action as unknown as Record<string, unknown>)) {
+        if (k === 'action' || k === 'function' || k === 'params' || k === 'confirm' || k === 'type') {
+          continue;
+        }
+        if (v !== undefined) {
+          mergedParams[k] = v;
+        }
+      }
+      if (action.params && typeof action.params === 'object') {
+        Object.assign(mergedParams, action.params as Record<string, unknown>);
+      }
+      void invokeAction(fnName, mergedParams);
     },
     [invokeAction]
   );
@@ -459,7 +584,8 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
   const tools = runtimeMeta?.tools || appMeta?.tools || [];
 
   return (
-    <div data-testid="ext-app-view" className="flex flex-col h-full w-full bg-app overflow-hidden">
+    <div data-testid="ext-app-view" className="relative flex flex-col h-full w-full bg-app overflow-hidden">
+      <GlobalLoadingBar inline active={loading || actionBusy || rightLoading} />
       <header className="px-4 sm:px-6 py-3 border-b border-hair bg-panel flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
@@ -595,7 +721,11 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                 {panels.left.title}
               </div>
             )}
-            <DeclarativeRenderer node={leftUi} onAction={handleAction} />
+            <DeclarativeRenderer
+              node={leftUi}
+              onAction={handleAction}
+              onConfirm={handleDeclarativeConfirm}
+            />
           </aside>
         )}
 
@@ -624,7 +754,11 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                   actionBusy ? 'opacity-75' : 'opacity-100'
                 }`}
               >
-                <DeclarativeRenderer node={centerUi} onAction={handleAction} />
+                <DeclarativeRenderer
+                  node={centerUi}
+                  onAction={handleAction}
+                  onConfirm={handleDeclarativeConfirm}
+                />
               </div>
             ) : (
               <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
@@ -708,7 +842,11 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                   <span>{isRu ? 'Загрузка...' : 'Loading...'}</span>
                 </div>
               ) : rightUi ? (
-                <DeclarativeRenderer node={rightUi} onAction={handleAction} />
+                <DeclarativeRenderer
+                  node={rightUi}
+                  onAction={handleAction}
+                  onConfirm={handleDeclarativeConfirm}
+                />
               ) : (
                 <div className="text-xs text-muted">
                   {isRu ? 'Нет данных для отображения.' : 'Nothing to display.'}
@@ -718,6 +856,52 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
           </aside>
         )}
       </div>
+
+      {pendingConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="ext-confirm-dialog"
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) settleConfirm(false);
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl border border-hair bg-panel p-5 shadow-2xl flex flex-col gap-4">
+            <div className="flex items-start gap-3">
+              <span className="h-9 w-9 rounded-xl bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/35 inline-flex items-center justify-center text-primary shrink-0">
+                <ShieldCheck className="h-4.5 w-4.5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-semibold text-body">
+                  {isRu ? 'Подтверждение действия' : 'Confirm action'}
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-muted whitespace-pre-wrap">
+                  {pendingConfirm.message}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                data-testid="ext-confirm-cancel"
+                onClick={() => settleConfirm(false)}
+                className="px-3.5 py-2 rounded-xl border border-hair bg-app text-xs font-medium text-muted hover:text-body hover:bg-card transition-colors"
+              >
+                {isRu ? 'Отмена' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                data-testid="ext-confirm-accept"
+                onClick={() => settleConfirm(true)}
+                className="px-4 py-2 rounded-xl bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 transition-opacity"
+              >
+                {isRu ? 'Подтвердить' : 'Confirm'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

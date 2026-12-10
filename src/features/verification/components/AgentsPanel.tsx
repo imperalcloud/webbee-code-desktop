@@ -10,6 +10,7 @@ export interface AgentsPanelProps {
   rooms: OrchestraRoomSummary[];
   locale: ResolvedLocale;
   copy: VerificationCopy['agents'];
+  compact?: boolean;
 }
 
 const STATE_BADGE_VARIANT: Record<
@@ -34,6 +35,7 @@ export const AgentsPanel: React.FC<AgentsPanelProps> = ({
   rooms,
   locale,
   copy,
+  compact = false,
 }) => {
   const sortedAgents = useMemo(
     () =>
@@ -54,7 +56,9 @@ export const AgentsPanel: React.FC<AgentsPanelProps> = ({
     <section
       aria-labelledby="verification-agents-title"
       data-testid="agents-panel"
-      className="rounded-[var(--imp-radius-lg)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] p-4 sm:p-5"
+      className={`min-w-0 max-w-full overflow-hidden rounded-[var(--imp-radius-lg)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] ${
+        compact ? 'p-3' : 'p-4 sm:p-5'
+      }`}
     >
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3">

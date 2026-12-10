@@ -22,6 +22,7 @@ export interface ApprovalsPanelProps {
   copy: VerificationCopy['approvals'];
   pendingGateId: string | null;
   panelUrl?: string;
+  compact?: boolean;
   onDecide: (
     confirmationId: string,
     decision: GateDecision
@@ -42,6 +43,7 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
   copy,
   pendingGateId,
   panelUrl = DEFAULT_PANEL_URL,
+  compact = false,
   onDecide,
   onOpenExternalUrl,
 }) => {
@@ -126,7 +128,9 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
     <section
       data-testid="approvals-panel"
       aria-label={copy.title}
-      className="rounded-[var(--imp-radius-lg)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] p-4 sm:p-5 shadow-sm"
+      className={`min-w-0 max-w-full overflow-hidden rounded-[var(--imp-radius-lg)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] shadow-sm ${
+        compact ? 'p-3' : 'p-4 sm:p-5'
+      }`}
     >
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3">

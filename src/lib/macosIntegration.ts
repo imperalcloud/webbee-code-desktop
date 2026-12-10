@@ -361,16 +361,17 @@ export function attachMacosIntegration(
   if (enableKeyboardFallback && win) {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
-      const mod = isMacos ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-      if (!mod || e.altKey || e.shiftKey) return;
-
       const key = e.key.toLowerCase();
 
-      if (key === 'k') {
+      // Support both Ctrl+K and Cmd+K on every OS so Command Palette matches Panel everywhere
+      if (key === 'k' && (e.metaKey || e.ctrlKey) && !(e.metaKey && e.ctrlKey) && !e.altKey && !e.shiftKey) {
         e.preventDefault();
         if (shouldFire('openCommandPalette')) handlers.onOpenCommandPalette?.();
         return;
       }
+
+      const mod = isMacos ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+      if (!mod || e.altKey || e.shiftKey) return;
 
       if (key === ',') {
         e.preventDefault();

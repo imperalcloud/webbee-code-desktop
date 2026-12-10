@@ -28,6 +28,10 @@ pub struct ConversationSummary {
     pub message_count: Option<u64>,
     pub unread: Option<bool>,
     pub preview: Option<String>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+    #[serde(default)]
+    pub project_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -176,6 +180,11 @@ fn parse_conversation(v: &Value) -> Option<ConversationSummary> {
         .and_then(|x| x.as_u64());
     let unread = v.get("unread").and_then(|x| x.as_bool());
     let preview = first_non_empty_str(v, &["preview", "last_message_preview", "last_message", "snippet"]);
+    let pinned = v
+        .get("pinned")
+        .or_else(|| v.get("is_pinned"))
+        .and_then(|x| x.as_bool());
+    let project_id = first_non_empty_str(v, &["project_id", "folder_id"]);
 
     Some(ConversationSummary {
         id,
@@ -189,6 +198,8 @@ fn parse_conversation(v: &Value) -> Option<ConversationSummary> {
         message_count,
         unread,
         preview,
+        pinned,
+        project_id,
     })
 }
 
@@ -1413,6 +1424,56 @@ pub async fn rename_conversation(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn update_conversation(
+    conversation_id: String,
+    title: Option<String>,
+    pinned: Option<bool>,
+    archived: Option<bool>,
+    project_id: Option<Value>,
+    gateway_url: Option<String>,
+) -> Result<Value, String> {
+    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let client = build_http_client()?;
+    let url = format!("{}/v1/conversations/{}", gw, conversation_id);
+    let mut payload = serde_json::Map::new();
+    if let Some(t) = title {
+        payload.insert("title".to_string(), Value::String(t));
+    }
+    if let Some(p) = pinned {
+        payload.insert("pinned".to_string(), Value::Bool(p));
+    }
+    if let Some(a) = archived {
+        payload.insert("archived".to_string(), Value::Bool(a));
+    }
+    if let Some(pid) = project_id {
+        payload.insert("project_id".to_string(), pid);
+    }
+    let body = Value::Object(payload);
+    let mut resp = client
+        .patch(&url)
+        .bearer_auth(&token)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to update conversation: {}", e))?;
+    if resp.status().as_u16() == 401 {
+        if let Some(fresh) = force_refresh_token(&gw).await {
+            resp = client
+                .patch(&url)
+                .bearer_auth(&fresh)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| format!("Failed to update conversation: {}", e))?;
+        }
+    }
+    if !resp.status().is_success() {
+        return Err(format!("Gateway HTTP {} updating conversation", resp.status()));
+    }
+    resp.json::<Value>().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn delete_conversation(
     conversation_id: String,
     gateway_url: Option<String>,
@@ -1420,12 +1481,22 @@ pub async fn delete_conversation(
     let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
     let client = build_http_client()?;
     let url = format!("{}/v1/conversations/{}", gw, conversation_id);
-    let resp = client
+    let mut resp = client
         .delete(&url)
         .bearer_auth(&token)
         .send()
         .await
         .map_err(|e| format!("Failed to delete conversation: {}", e))?;
+    if resp.status().as_u16() == 401 {
+        if let Some(fresh) = force_refresh_token(&gw).await {
+            resp = client
+                .delete(&url)
+                .bearer_auth(&fresh)
+                .send()
+                .await
+                .map_err(|e| format!("Failed to delete conversation: {}", e))?;
+        }
+    }
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} deleting conversation", resp.status()));
     }
@@ -2766,6 +2837,8 @@ mod tests {
                 message_count: Some(12),
                 unread: Some(false),
                 preview: None,
+                pinned: None,
+                project_id: None,
             },
             ConversationSummary {
                 id: "c2".into(),
@@ -2779,6 +2852,8 @@ mod tests {
                 message_count: Some(4),
                 unread: Some(true),
                 preview: None,
+                pinned: None,
+                project_id: None,
             },
             ConversationSummary {
                 id: "c3".into(),
@@ -2792,6 +2867,8 @@ mod tests {
                 message_count: Some(2),
                 unread: Some(false),
                 preview: None,
+                pinned: None,
+                project_id: None,
             },
             ConversationSummary {
                 id: "c4".into(),
@@ -2805,6 +2882,8 @@ mod tests {
                 message_count: Some(3),
                 unread: Some(false),
                 preview: None,
+                pinned: None,
+                project_id: None,
             },
             ConversationSummary {
                 id: "c5".into(),
@@ -2818,6 +2897,8 @@ mod tests {
                 message_count: Some(1),
                 unread: Some(false),
                 preview: None,
+                pinned: None,
+                project_id: None,
             },
         ];
         let rooms = group_conversations_into_rooms(convs);

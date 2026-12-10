@@ -282,6 +282,64 @@
   font-size: 13.5px;
   line-height: 1.62;
   word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Guarantee mouse drag text selection and Cmd/Ctrl+C copy across chat & agent feeds */
+[data-testid="hub-message-feed"],
+[data-testid="hub-message-feed"] *,
+[data-testid="local-agent-timeline"],
+[data-testid="local-agent-timeline"] *,
+.imp-selectable-text {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+[data-testid="hub-message-feed"] button,
+[data-testid="local-agent-timeline"] button {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Subtle global top loading bar (macOS / Panel style) */
+@keyframes imp-top-progress-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(15%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.imp-top-progress-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  z-index: 9999;
+  overflow: hidden;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--imp-color-primary) 16%, transparent);
+}
+
+.imp-top-progress-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--imp-color-primary),
+    var(--imp-color-accent, var(--imp-color-primary)),
+    transparent
+  );
+  animation: imp-top-progress-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 .imp-markdown > *:first-child {
@@ -408,3 +466,30 @@
 .imp-markdown a:hover {
   text-decoration: underline;
 }
+
+/* Global top loading progress bar */
+@keyframes imp-top-progress-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  50% {
+    transform: translateX(70%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.imp-top-progress-bar {
+  animation: imp-top-progress-slide 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .imp-top-progress-bar {
+    animation: none;
+    width: 100%;
+    opacity: 0.7;
+  }
+}
+

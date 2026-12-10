@@ -21,6 +21,8 @@ use crate::settings_store;
 use crate::workspace;
 
 const RESULT_MAX_BYTES: usize = 900 * 1024;
+const RESULT_SHRINK_BYTES: usize = 48 * 1024;
+const POST_RESULT_TIMEOUT_S: u64 = 30;
 const CLIENT_VERSION: &str = "desktop-0.2.2";
 /// What this client draws (frame pipeline spec v1 §D, kernel contract K2): the Guide inside the turn, proof labels
 /// under the answer, late finals acked once.
@@ -461,26 +463,89 @@ fn spawn_idle_poller(
     }
 }
 
-fn cap_result_payload(req_id: &str, mut result: Value) -> Value {
+fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut cut = String::new();
+    for ch in s.chars() {
+        if cut.len() + ch.len_utf8() > max_bytes {
+            break;
+        }
+        cut.push(ch);
+    }
+    cut
+}
+
+fn cap_result_payload_to(req_id: &str, mut result: Value, max_bytes: usize) -> Value {
     let wrapped = json!({ "req_id": req_id, "result": result });
-    if wrapped.to_string().len() <= RESULT_MAX_BYTES {
+    if wrapped.to_string().len() <= max_bytes {
         return wrapped;
     }
+    let field_budget = max_bytes.saturating_sub(2048).max(2048);
     if let Some(obj) = result.as_object_mut() {
-        if let Some(content) = obj.get("content").and_then(|v| v.as_str()) {
-            let max_chars = RESULT_MAX_BYTES.saturating_sub(2048);
-            let mut cut = String::new();
-            for ch in content.chars() {
-                if cut.len() + ch.len_utf8() > max_chars {
-                    break;
+        for key in ["content", "stdout", "stderr", "output", "diff"] {
+            if let Some(val_str) = obj.get(key).and_then(|v| v.as_str()).map(|s| s.to_string()) {
+                if val_str.len() > field_budget / 2 || json!({ "req_id": req_id, "result": &obj }).to_string().len() > max_bytes {
+                    let mut cut = truncate_utf8_bytes(&val_str, field_budget);
+                    cut.push_str("\n\n[truncated by Webbee Desktop to fit gateway payload limit]");
+                    obj.insert(key.to_string(), Value::String(cut));
                 }
-                cut.push(ch);
             }
-            cut.push_str("\n\n[truncated by Webbee Desktop to fit 900 KB gateway limit]");
-            obj.insert("content".to_string(), Value::String(cut));
         }
     }
-    json!({ "req_id": req_id, "result": result })
+    let candidate = json!({ "req_id": req_id, "result": result });
+    if candidate.to_string().len() <= max_bytes {
+        return candidate;
+    }
+    let ok = candidate
+        .get("result")
+        .and_then(|r| r.get("ok"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let preview = candidate
+        .get("result")
+        .and_then(|r| r.get("content"))
+        .and_then(|v| v.as_str())
+        .map(|s| truncate_utf8_bytes(s, max_bytes.saturating_sub(512).max(1024)))
+        .unwrap_or_else(|| "[result truncated to fit gateway payload limit]".to_string());
+    json!({
+        "req_id": req_id,
+        "result": {
+            "ok": ok,
+            "content": format!("{}\n\n[truncated by Webbee Desktop to fit gateway payload limit]", preview),
+            "truncated": true
+        }
+    })
+}
+
+fn cap_result_payload(req_id: &str, result: Value) -> Value {
+    cap_result_payload_to(req_id, result, RESULT_MAX_BYTES)
+}
+
+fn shrink_result_payload(payload: &Value) -> Value {
+    let req_id = payload.get("req_id").and_then(|v| v.as_str()).unwrap_or("");
+    let result = payload.get("result").cloned().unwrap_or_else(|| json!({}));
+    cap_result_payload_to(req_id, result, RESULT_SHRINK_BYTES)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResultDeliveryAction {
+    Delivered,
+    RetryTransient,
+    RefreshAuthAndRetry,
+    ShrinkPayloadAndRetry,
+    Fatal,
+}
+
+fn classify_result_status(status: u16) -> ResultDeliveryAction {
+    match status {
+        200..=299 => ResultDeliveryAction::Delivered,
+        401 => ResultDeliveryAction::RefreshAuthAndRetry,
+        413 => ResultDeliveryAction::ShrinkPayloadAndRetry,
+        408 | 425 | 429 | 500..=599 => ResultDeliveryAction::RetryTransient,
+        _ => ResultDeliveryAction::Fatal,
+    }
 }
 
 fn is_plan_safe_tool(tool: &str) -> bool {
@@ -1037,14 +1102,16 @@ fn collect_dir_listing(
     }
 }
 
-async fn post_gateway_json(
+async fn post_gateway_json_with_timeout(
     client: &Client,
     url: &str,
     token: &str,
     body: &Value,
+    timeout_s: u64,
 ) -> Result<(u16, Value), String> {
     let resp = client
         .post(url)
+        .timeout(Duration::from_secs(timeout_s))
         .bearer_auth(token)
         .header("Content-Type", "application/json")
         .header("Accept", "application/json")
@@ -1056,6 +1123,15 @@ async fn post_gateway_json(
     let status = resp.status().as_u16();
     let val = resp.json::<Value>().await.unwrap_or_else(|_| json!({}));
     Ok((status, val))
+}
+
+async fn post_gateway_json(
+    client: &Client,
+    url: &str,
+    token: &str,
+    body: &Value,
+) -> Result<(u16, Value), String> {
+    post_gateway_json_with_timeout(client, url, token, body, POST_RESULT_TIMEOUT_S).await
 }
 
 async fn resolve_imperal_id(
@@ -1151,25 +1227,114 @@ async fn post_result_with_retry(
     token: &str,
     session_id: &str,
     payload: &Value,
-) -> bool {
+) -> Result<(), String> {
     let url = format!(
         "{}/v1/agent/sessions/{}/result",
         gateway_url.trim_end_matches('/'),
         session_id
     );
-    let delays = [0u64, 500, 2000, 4000];
-    for delay_ms in delays {
+    let mut active_token = active_runs()
+        .lock()
+        .ok()
+        .and_then(|runs| runs.get(session_id).map(|r| r.token.clone()))
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| token.to_string());
+    let mut current_payload = payload.clone();
+    let mut refreshed_auth = false;
+    let mut shrunk_payload = false;
+    let delays = [0u64, 500, 1500, 3000, 5000, 8000];
+    let mut last_err = String::from("delivery failed");
+
+    for attempt in 0..delays.len() {
+        let delay_ms = delays[attempt];
         if delay_ms > 0 {
             tokio::time::sleep(Duration::from_millis(delay_ms)).await;
         }
-        match post_gateway_json(client, &url, token, payload).await {
-            Ok((status, _)) if (200..300).contains(&status) => return true,
-            Ok((status, _)) if status >= 500 || status == 408 || status == 429 => continue,
-            Ok(_) => return false,
-            Err(_) => continue,
+        match post_gateway_json_with_timeout(
+            client,
+            &url,
+            &active_token,
+            &current_payload,
+            POST_RESULT_TIMEOUT_S,
+        )
+        .await
+        {
+            Ok((status, body)) => match classify_result_status(status) {
+                ResultDeliveryAction::Delivered => return Ok(()),
+                ResultDeliveryAction::RefreshAuthAndRetry if !refreshed_auth => {
+                    refreshed_auth = true;
+                    last_err = format!("HTTP {}", status);
+                    if let Ok(fresh) =
+                        crate::keychain::refresh_credentials_if_needed(gateway_url, true).await
+                    {
+                        if !fresh.access_token.trim().is_empty() {
+                            active_token = fresh.access_token;
+                            if let Ok(mut runs) = active_runs().lock() {
+                                if let Some(run) = runs.get_mut(session_id) {
+                                    run.token = active_token.clone();
+                                }
+                            }
+                            // Immediately retry with the refreshed token without consuming extra backoff
+                            if let Ok((s2, _)) = post_gateway_json_with_timeout(
+                                client,
+                                &url,
+                                &active_token,
+                                &current_payload,
+                                POST_RESULT_TIMEOUT_S,
+                            )
+                            .await
+                            {
+                                if (200..300).contains(&s2) {
+                                    return Ok(());
+                                }
+                                last_err = format!("HTTP {} after token refresh", s2);
+                            }
+                        }
+                    }
+                }
+                ResultDeliveryAction::ShrinkPayloadAndRetry if !shrunk_payload => {
+                    shrunk_payload = true;
+                    last_err = format!("HTTP {} payload too large", status);
+                    current_payload = shrink_result_payload(&current_payload);
+                    if let Ok((s2, _)) = post_gateway_json_with_timeout(
+                        client,
+                        &url,
+                        &active_token,
+                        &current_payload,
+                        POST_RESULT_TIMEOUT_S,
+                    )
+                    .await
+                    {
+                        if (200..300).contains(&s2) {
+                            return Ok(());
+                        }
+                        last_err = format!("HTTP {} after payload shrink", s2);
+                    }
+                }
+                ResultDeliveryAction::RetryTransient => {
+                    last_err = format!("HTTP {}", status);
+                    continue;
+                }
+                _ => {
+                    let detail = body
+                        .get("detail")
+                        .or_else(|| body.get("message"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    return Err(if detail.is_empty() {
+                        format!("HTTP {}", status)
+                    } else {
+                        format!("HTTP {}: {}", status, detail)
+                    });
+                }
+            },
+            Err(e) => {
+                last_err = e;
+                continue;
+            }
         }
     }
-    false
+    Err(last_err)
 }
 
 async fn post_result_or_note(
@@ -1182,20 +1347,22 @@ async fn post_result_or_note(
     payload: &Value,
     label: &str,
 ) -> bool {
-    let ok = post_result_with_retry(client, gateway_url, token, session_id, payload).await;
-    if !ok {
-        emit_agent_frame(
-            app,
-            json!({
-                "session_id": session_id,
-                "type": "note",
-                "req_id": req_id,
-                "text": format!("Could not deliver {} result to gateway after retries (req {})", label, req_id),
-            }),
-            session_id,
-        );
+    match post_result_with_retry(client, gateway_url, token, session_id, payload).await {
+        Ok(()) => true,
+        Err(reason) => {
+            emit_agent_frame(
+                app,
+                json!({
+                    "session_id": session_id,
+                    "type": "note",
+                    "req_id": req_id,
+                    "text": format!("Could not deliver {} result to gateway after retries (req {}: {})", label, req_id, reason),
+                }),
+                session_id,
+            );
+            false
+        }
     }
-    ok
 }
 
 fn emit_agent_frame(app: &AppHandle, mut payload: Value, session_id: &str) {
@@ -2400,6 +2567,30 @@ mod tests {
         assert!(capped.to_string().len() <= RESULT_MAX_BYTES + 512);
         let content = capped["result"]["content"].as_str().unwrap_or("");
         assert!(content.contains("truncated by Webbee Desktop"));
+    }
+
+    #[test]
+    fn test_classify_result_status_and_shrink_payload() {
+        assert_eq!(classify_result_status(200), ResultDeliveryAction::Delivered);
+        assert_eq!(classify_result_status(204), ResultDeliveryAction::Delivered);
+        assert_eq!(classify_result_status(401), ResultDeliveryAction::RefreshAuthAndRetry);
+        assert_eq!(classify_result_status(413), ResultDeliveryAction::ShrinkPayloadAndRetry);
+        assert_eq!(classify_result_status(408), ResultDeliveryAction::RetryTransient);
+        assert_eq!(classify_result_status(429), ResultDeliveryAction::RetryTransient);
+        assert_eq!(classify_result_status(502), ResultDeliveryAction::RetryTransient);
+        assert_eq!(classify_result_status(404), ResultDeliveryAction::Fatal);
+
+        let oversized = json!({
+            "req_id": "req-big",
+            "result": {
+                "ok": true,
+                "stdout": "a".repeat(200_000),
+                "diff": "b".repeat(200_000)
+            }
+        });
+        let shrunk = shrink_result_payload(&oversized);
+        assert!(shrunk.to_string().len() <= RESULT_SHRINK_BYTES + 512);
+        assert_eq!(shrunk["req_id"], json!("req-big"));
     }
 
     #[test]

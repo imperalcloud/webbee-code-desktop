@@ -1,18 +1,37 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  Bot,
   Check,
+  Clock,
+  CreditCard,
   Download,
   ExternalLink,
+  MessageSquare,
+  Moon,
   Package,
+  Plus,
   RefreshCw,
   Search,
+  Settings,
   ShoppingBag,
   Sparkles,
+  Sun,
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { invokeCommand, isTauriRuntime } from '../lib/bridge';
+import {
+  buildLaunchpadSections,
+  buildMyAppsCategoryPills,
+  buildStoreCategoryPills,
+  flattenLaunchpadSections,
+  formatLaunchpadCategoryLabel,
+  normalizeLaunchpadCategory,
+  type LaunchpadDesktopAction,
+  type LaunchpadItem,
+  type LaunchpadTab,
+} from '../lib/launchpadSections';
 import {
   filterMarketplaceCatalogApps,
   reconcileInstalledExtensions,
@@ -21,8 +40,6 @@ import { isPreviewRuntime, useI18n } from '../lib/ui-helpers';
 import type { ExtensionApp, InstalledExtensionItem } from '../types';
 import { ImperalLogo } from './BrandIcons';
 import { useDesktopShell } from './DesktopShellContext';
-
-type StartTab = 'installed' | 'marketplace';
 
 function parseInstalled(raw: unknown): InstalledExtensionItem[] {
   const arr = Array.isArray(raw)
@@ -101,22 +118,58 @@ function LauncherAppIcon({ appId, name }: { appId: string; name: string }) {
   );
 }
 
+function DesktopActionIcon({
+  icon,
+  resolvedTheme,
+}: {
+  icon: LaunchpadDesktopAction['icon'];
+  resolvedTheme: 'dark' | 'light';
+}) {
+  const cls = 'h-4 w-4 text-primary';
+  switch (icon) {
+    case 'chat':
+      return <MessageSquare className={cls} />;
+    case 'agents':
+      return <Bot className={cls} />;
+    case 'apps':
+      return <ShoppingBag className={cls} />;
+    case 'automations':
+      return <Clock className={cls} />;
+    case 'billing':
+      return <CreditCard className={cls} />;
+    case 'settings':
+      return <Settings className={cls} />;
+    case 'new_chat':
+      return <Plus className={cls} />;
+    case 'theme':
+      return resolvedTheme === 'dark' ? <Sun className={cls} /> : <Moon className={cls} />;
+    case 'panel':
+    default:
+      return <ExternalLink className={cls} />;
+  }
+}
+
 export const StartLauncher: React.FC = () => {
   const { locale } = useI18n();
   const isRu = locale === 'ru';
   const {
     apps,
     setApps,
+    resolvedTheme,
     startLauncherOpen,
     setStartLauncherOpen,
     openExtApp,
     setActiveNav,
     openBilling,
+    triggerNewChat,
+    onToggleTheme,
     onOpenCloudPanel,
   } = useDesktopShell();
 
-  const [tab, setTab] = useState<StartTab>('installed');
+  const [tab, setTab] = useState<LaunchpadTab>('my_apps');
   const [query, setQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [activeIndex, setActiveIndex] = useState<number>(0);
   const [installed, setInstalled] = useState<InstalledExtensionItem[]>([]);
   const [catalog, setCatalog] = useState<ExtensionApp[]>(() =>
     filterMarketplaceCatalogApps(apps)
@@ -125,6 +178,16 @@ export const StartLauncher: React.FC = () => {
   const [installingId, setInstallingId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const itemRefs = useRef<Map<number, HTMLElement>>(new Map());
+
+  const isMac =
+    typeof navigator !== 'undefined' &&
+    /mac/i.test(navigator.platform || navigator.userAgent || '');
+  const shortcutHint = isMac ? '⌘K' : 'Ctrl+K';
+
+  const closeLauncher = useCallback(() => {
+    setStartLauncherOpen?.(false);
+  }, [setStartLauncherOpen]);
 
   const loadLauncherData = useCallback(async () => {
     if (isPreviewRuntime()) {
@@ -133,6 +196,7 @@ export const StartLauncher: React.FC = () => {
           app_id: 'notes',
           name: isRu ? 'Заметки' : 'Notes',
           description: isRu ? 'Личные заметки и база знаний' : 'Personal notes & knowledge base',
+          category: 'productivity',
           enabled: true,
           installed: true,
         },
@@ -140,6 +204,7 @@ export const StartLauncher: React.FC = () => {
           app_id: 'tasks',
           name: isRu ? 'Задачи' : 'Tasks',
           description: isRu ? 'Трекер задач и чек-листы' : 'Task tracker & checklists',
+          category: 'productivity',
           enabled: true,
           installed: true,
         },
@@ -147,6 +212,7 @@ export const StartLauncher: React.FC = () => {
           app_id: 'mail',
           name: isRu ? 'Почта' : 'Mail',
           description: isRu ? 'Почтовый клиент Imperal' : 'Imperal Mail workspace',
+          category: 'communication',
           enabled: true,
           installed: true,
         },
@@ -154,6 +220,7 @@ export const StartLauncher: React.FC = () => {
           app_id: 'github-connector-extension',
           name: 'GitHub',
           description: isRu ? 'Репозитории, PR и коммиты' : 'Repositories, PRs & commits',
+          category: 'development',
           enabled: true,
           installed: true,
         },
@@ -253,12 +320,11 @@ export const StartLauncher: React.FC = () => {
             )
           : api.getInstalledExtensions()
         ).catch(() => []),
-        api.getMarketplaceAppsPage({ page: 1, per_page: 50, sort: 'installs' }).catch(() => ({
+        api.getMarketplaceAppsPage({ page: 1, per_page: 60, sort: 'installs' }).catch(() => ({
           apps: apps,
           total: apps.length,
         })),
       ]);
-
       const cleanCatalog = filterMarketplaceCatalogApps(page.apps || apps);
       setCatalog(cleanCatalog);
       if (cleanCatalog.length > 0) {
@@ -276,24 +342,318 @@ export const StartLauncher: React.FC = () => {
   useEffect(() => {
     if (!startLauncherOpen) return;
     setQuery('');
+    setCategoryFilter('all');
+    setActiveIndex(0);
     void loadLauncherData();
-    const t = window.setTimeout(() => inputRef.current?.focus(), 40);
+    const t = window.setTimeout(() => inputRef.current?.focus(), 35);
     return () => window.clearTimeout(t);
   }, [startLauncherOpen, loadLauncherData]);
+
+  // Reset category filter and cursor when switching between My apps & Store tabs
+  useEffect(() => {
+    setCategoryFilter('all');
+    setActiveIndex(0);
+  }, [tab]);
+
+  const desktopActions = useMemo<LaunchpadDesktopAction[]>(
+    () => [
+      {
+        id: 'new-chat',
+        label: isRu ? 'Новый чат' : 'New Chat',
+        description: isRu ? 'Начать новый диалог с Webbee' : 'Start a fresh conversation with Webbee',
+        shortcut: isMac ? '⌘N' : 'Ctrl+N',
+        icon: 'new_chat',
+        keywords: ['chat', 'new', 'conversation', 'чат', 'новый'],
+        onRun: () => {
+          closeLauncher();
+          setActiveNav('conversation');
+          triggerNewChat();
+        },
+      },
+      {
+        id: 'nav-conversations',
+        label: isRu ? 'Беседы и Webbee Code' : 'Conversations & Webbee Code',
+        description: isRu ? 'Чаты, проекты и локальные агенты' : 'Chats, projects & local coding agents',
+        shortcut: isMac ? '⌘1' : 'Ctrl+1',
+        icon: 'chat',
+        keywords: ['conversations', 'code', 'chats', 'projects', 'беседы', 'проекты'],
+        onRun: () => {
+          closeLauncher();
+          setActiveNav('conversation');
+        },
+      },
+      {
+        id: 'nav-agents',
+        label: isRu ? 'Агенты и комнаты' : 'Agents & Tandem Rooms',
+        description: isRu ? 'Флот агентов, роли и доски' : 'Live agent fleet, tandem roles & boards',
+        shortcut: isMac ? '⌘2' : 'Ctrl+2',
+        icon: 'agents',
+        keywords: ['agents', 'tandem', 'rooms', 'агенты', 'тандем'],
+        onRun: () => {
+          closeLauncher();
+          setActiveNav('agents');
+        },
+      },
+      {
+        id: 'nav-apps',
+        label: isRu ? 'Приложения и Маркетплейс' : 'Apps & Marketplace',
+        description: isRu ? 'Полный каталог расширений и MCP' : 'Full extension catalog & MCP servers',
+        shortcut: isMac ? '⌘3' : 'Ctrl+3',
+        icon: 'apps',
+        keywords: ['apps', 'marketplace', 'store', 'mcp', 'приложения', 'маркетплейс'],
+        onRun: () => {
+          closeLauncher();
+          setActiveNav('apps');
+        },
+      },
+      {
+        id: 'nav-automations',
+        label: isRu ? 'Автоматизации' : 'Automations',
+        description: isRu ? 'Фоновые сценарии и расписания' : 'Background workflows & schedules',
+        shortcut: isMac ? '⌘4' : 'Ctrl+4',
+        icon: 'automations',
+        keywords: ['automations', 'workflows', 'cron', 'автоматизации'],
+        onRun: () => {
+          closeLauncher();
+          setActiveNav('automations');
+        },
+      },
+      {
+        id: 'nav-billing',
+        label: isRu ? 'Биллинг и кредиты' : 'Billing & Credits',
+        description: isRu ? 'Баланс, тарифы и пополнение' : 'Balance, subscriptions & top-ups',
+        icon: 'billing',
+        keywords: ['billing', 'credits', 'plan', 'pay', 'биллинг', 'оплата'],
+        onRun: () => {
+          closeLauncher();
+          if (openBilling) openBilling();
+          else setActiveNav('billing');
+        },
+      },
+      {
+        id: 'nav-settings',
+        label: isRu ? 'Настройки' : 'Settings',
+        description: isRu ? 'BYOLLM, звук уведомлений, голос и тема' : 'BYOLLM, notification sound, voice & theme',
+        shortcut: isMac ? '⌘,' : 'Ctrl+,',
+        icon: 'settings',
+        keywords: ['settings', 'byollm', 'sound', 'notifications', 'настройки', 'звук'],
+        onRun: () => {
+          closeLauncher();
+          setActiveNav('settings');
+        },
+      },
+      {
+        id: 'toggle-theme',
+        label: isRu
+          ? resolvedTheme === 'dark'
+            ? 'Переключить на светлую тему'
+            : 'Переключить на тёмную тему'
+          : resolvedTheme === 'dark'
+            ? 'Switch to Light Theme'
+            : 'Switch to Dark Theme',
+        description: isRu ? 'Сменить оформление интерфейса' : 'Toggle interface appearance',
+        icon: 'theme',
+        keywords: ['theme', 'dark', 'light', 'тема', 'светлая', 'тёмная'],
+        onRun: () => {
+          closeLauncher();
+          onToggleTheme();
+        },
+      },
+      {
+        id: 'open-panel',
+        label: isRu ? 'Открыть веб-панель Imperal' : 'Open Imperal Web Panel',
+        description: 'panel.imperal.io',
+        icon: 'panel',
+        keywords: ['panel', 'web', 'browser', 'панель'],
+        onRun: () => {
+          closeLauncher();
+          onOpenCloudPanel();
+        },
+      },
+    ],
+    [
+      isRu,
+      isMac,
+      resolvedTheme,
+      closeLauncher,
+      setActiveNav,
+      triggerNewChat,
+      openBilling,
+      onToggleTheme,
+      onOpenCloudPanel,
+    ]
+  );
+
+  const installedIds = useMemo(
+    () => new Set(installed.map((item) => item.app_id.toLowerCase())),
+    [installed]
+  );
+
+  const myAppsSections = useMemo(
+    () =>
+      buildLaunchpadSections(installed, desktopActions, {
+        query,
+        categoryFilter,
+        isRu,
+      }),
+    [installed, desktopActions, query, categoryFilter, isRu]
+  );
+
+  const flatMyAppsItems = useMemo(
+    () => flattenLaunchpadSections(myAppsSections),
+    [myAppsSections]
+  );
+
+  const myAppsCategoryPills = useMemo(
+    () => buildMyAppsCategoryPills(installed, desktopActions.length, isRu),
+    [installed, desktopActions.length, isRu]
+  );
+
+  const cleanCatalog = useMemo(() => filterMarketplaceCatalogApps(catalog), [catalog]);
+
+  const storeCategoryPills = useMemo(
+    () => buildStoreCategoryPills(cleanCatalog, isRu),
+    [cleanCatalog, isRu]
+  );
+
+  const filteredStoreCatalog = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return cleanCatalog.filter((app) => {
+      if (categoryFilter !== 'all') {
+        const key = normalizeLaunchpadCategory(app.category || app.category_name);
+        if (key !== categoryFilter) return false;
+      }
+      if (!q) return true;
+      return (
+        (app.name || '').toLowerCase().includes(q) ||
+        (app.display_name || '').toLowerCase().includes(q) ||
+        app.app_id.toLowerCase().includes(q) ||
+        (app.description || '').toLowerCase().includes(q) ||
+        (app.category || '').toLowerCase().includes(q)
+      );
+    });
+  }, [cleanCatalog, query, categoryFilter]);
+
+  const visibleCount = tab === 'my_apps' ? flatMyAppsItems.length : Math.min(filteredStoreCatalog.length, 40);
+
+  useEffect(() => {
+    if (visibleCount === 0) {
+      setActiveIndex(0);
+    } else if (activeIndex >= visibleCount) {
+      setActiveIndex(visibleCount - 1);
+    }
+  }, [visibleCount, activeIndex]);
+
+  useEffect(() => {
+    if (!startLauncherOpen) return;
+    const node = itemRefs.current.get(activeIndex);
+    if (node && typeof node.scrollIntoView === 'function') {
+      node.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeIndex, startLauncherOpen, tab]);
+
+  const handleOpenApp = useCallback(
+    (appId: string) => {
+      closeLauncher();
+      if (openExtApp) {
+        openExtApp(appId);
+      } else {
+        setActiveNav('apps');
+      }
+    },
+    [closeLauncher, openExtApp, setActiveNav]
+  );
+
+  const handleInstallApp = useCallback(
+    async (app: ExtensionApp) => {
+      if (installingId) return;
+      setInstallingId(app.app_id);
+      try {
+        if (!isPreviewRuntime()) {
+          await api.installExtension(app.app_id);
+        }
+        setInstalled((prev) => {
+          if (prev.some((x) => x.app_id === app.app_id)) return prev;
+          return [
+            {
+              app_id: app.app_id,
+              name: app.display_name || app.name || app.app_id,
+              description: app.short_description || app.description || '',
+              category: app.category,
+              enabled: true,
+              installed: true,
+            },
+            ...prev,
+          ];
+        });
+      } catch {
+        closeLauncher();
+        setActiveNav('apps');
+      } finally {
+        setInstallingId(null);
+      }
+    },
+    [installingId, closeLauncher, setActiveNav]
+  );
+
+  const runItem = useCallback(
+    (item: LaunchpadItem) => {
+      if (item.kind === 'app') {
+        handleOpenApp(item.app.app_id);
+      } else {
+        item.action.onRun();
+      }
+    },
+    [handleOpenApp]
+  );
 
   useEffect(() => {
     if (!startLauncherOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        setStartLauncherOpen?.(false);
+        closeLauncher();
+        return;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        setTab((prev) => (prev === 'my_apps' ? 'store' : 'my_apps'));
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (visibleCount > 0) {
+          setActiveIndex((prev) => (prev + 1) % visibleCount);
+        }
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (visibleCount > 0) {
+          setActiveIndex((prev) => (prev - 1 + visibleCount) % visibleCount);
+        }
+        return;
+      }
+      if (e.key === 'Enter' && visibleCount > 0) {
+        e.preventDefault();
+        if (tab === 'my_apps') {
+          const item = flatMyAppsItems[activeIndex];
+          if (item) runItem(item);
+        } else {
+          const app = filteredStoreCatalog[activeIndex];
+          if (app) {
+            const isInst = installedIds.has(app.app_id.toLowerCase()) || Boolean(app.installed);
+            if (isInst) handleOpenApp(app.app_id);
+            else void handleInstallApp(app);
+          }
+        }
       }
     };
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-testid="sidebar-start-btn"]')) return;
       if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
-        setStartLauncherOpen?.(false);
+        closeLauncher();
       }
     };
     document.addEventListener('keydown', onKeyDown);
@@ -302,85 +662,39 @@ export const StartLauncher: React.FC = () => {
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('mousedown', onPointerDown);
     };
-  }, [startLauncherOpen, setStartLauncherOpen]);
-
-  const installedIds = useMemo(
-    () => new Set(installed.map((item) => item.app_id.toLowerCase())),
-    [installed]
-  );
-
-  const filteredInstalled = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return installed;
-    return installed.filter(
-      (item) =>
-        item.name.toLowerCase().includes(q) ||
-        item.app_id.toLowerCase().includes(q) ||
-        (item.description || '').toLowerCase().includes(q)
-    );
-  }, [installed, query]);
-
-  const filteredCatalog = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const base = filterMarketplaceCatalogApps(catalog);
-    if (!q) return base;
-    return base.filter(
-      (app) =>
-        (app.name || '').toLowerCase().includes(q) ||
-        app.app_id.toLowerCase().includes(q) ||
-        (app.description || '').toLowerCase().includes(q) ||
-        (app.category || '').toLowerCase().includes(q)
-    );
-  }, [catalog, query]);
-
-  const handleOpenApp = (appId: string) => {
-    setStartLauncherOpen?.(false);
-    if (openExtApp) {
-      openExtApp(appId);
-    } else {
-      setActiveNav('apps');
-    }
-  };
-
-  const handleInstallApp = async (app: ExtensionApp) => {
-    if (installingId) return;
-    setInstallingId(app.app_id);
-    try {
-      if (!isPreviewRuntime()) {
-        await api.installExtension(app.app_id);
-      }
-      setInstalled((prev) => {
-        if (prev.some((x) => x.app_id === app.app_id)) return prev;
-        return [
-          {
-            app_id: app.app_id,
-            name: app.name || app.app_id,
-            description: app.description || '',
-            category: app.category,
-            enabled: true,
-            installed: true,
-          },
-          ...prev,
-        ];
-      });
-    } catch {
-      // Fall back to full Marketplace view if app needs extra permissions
-      setStartLauncherOpen?.(false);
-      setActiveNav('apps');
-    } finally {
-      setInstallingId(null);
-    }
-  };
+  }, [
+    startLauncherOpen,
+    closeLauncher,
+    visibleCount,
+    tab,
+    flatMyAppsItems,
+    activeIndex,
+    runItem,
+    filteredStoreCatalog,
+    installedIds,
+    handleOpenApp,
+    handleInstallApp,
+  ]);
 
   if (!startLauncherOpen) return null;
+
+  const activeCategoryPills = tab === 'my_apps' ? myAppsCategoryPills : storeCategoryPills;
+
+  // Map LaunchpadItem key -> flat keyboard navigation index
+  const flatIndexByKey = new Map<string, number>();
+  flatMyAppsItems.forEach((item, idx) => {
+    flatIndexByKey.set(item.key, idx);
+  });
+
+  itemRefs.current.clear();
 
   return (
     <div
       data-testid="start-launcher-backdrop"
-      className="fixed inset-0 z-[var(--imp-z-modal,55)] flex items-center justify-center p-4 bg-black/45 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[var(--imp-z-modal,55)] flex items-start sm:items-center justify-center p-3 sm:p-4 pt-12 sm:pt-4 bg-black/50 backdrop-blur-[3px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
-          setStartLauncherOpen?.(false);
+          closeLauncher();
         }
       }}
     >
@@ -388,248 +702,403 @@ export const StartLauncher: React.FC = () => {
         ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-label={isRu ? 'Меню Start — Приложения и Маркетплейс' : 'Start Launcher — Apps & Marketplace'}
+        aria-label={isRu ? 'App Launchpad — Мои приложения и Маркетплейс' : 'App Launchpad — My apps & Store'}
         data-testid="start-launcher-popover"
-        className="w-full max-w-[540px] max-h-[min(640px,calc(100dvh-72px))] rounded-2xl border border-hair bg-panel/98 backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[640px] max-h-[min(680px,calc(100dvh-64px))] rounded-2xl border border-hair bg-panel/98 backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden"
       >
-        {/* Top Header + Search */}
-        <div className="p-3 border-b border-hair flex flex-col gap-2.5 shrink-0">
+        {/* Top Header + Tabs + Unified Search (matches Panel AppLaunchpad) */}
+        <div className="p-3.5 border-b border-hair flex flex-col gap-2.5 shrink-0">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className="h-6 w-6 rounded-lg bg-[var(--imp-color-primary)]/16 border border-[var(--imp-color-primary)]/35 inline-flex items-center justify-center text-primary shrink-0">
                 <ImperalLogo className="h-4 w-4 shrink-0" title="Imperal" />
               </span>
-            <span className="text-xs font-semibold text-body truncate">
-              {isRu ? 'Start · Приложения' : 'Start · Apps'}
-            </span>
-            <kbd className="rounded border border-hair bg-app px-1.5 py-0.5 font-mono text-[10px] text-muted">
-              ⌘K
-            </kbd>
-          </div>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => void loadLauncherData()}
-              disabled={loading}
-              className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-muted hover:text-body hover:bg-card transition-colors"
-              aria-label={isRu ? 'Обновить' : 'Refresh'}
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin text-primary' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setStartLauncherOpen?.(false)}
-              className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-muted hover:text-body hover:bg-card transition-colors"
-              aria-label={isRu ? 'Закрыть' : 'Close'}
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Search Input */}
-        <div className="relative">
-          <Search className="h-3.5 w-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            data-testid="start-launcher-search"
-            placeholder={
-              tab === 'installed'
-                ? isRu
-                  ? 'Поиск среди установленных приложений...'
-                  : 'Search installed apps...'
-                : isRu
-                  ? 'Поиск по Маркетплейсу Imperal...'
-                  : 'Search Imperal Marketplace...'
-            }
-            className="w-full rounded-xl border border-hair bg-app pl-8 pr-3 py-1.5 text-xs text-body placeholder:text-subtle focus:outline-none focus:border-[var(--imp-color-primary)] transition-colors"
-          />
-        </div>
-
-        {/* Installed vs Marketplace Switcher */}
-        <div className="grid grid-cols-2 gap-1 rounded-xl bg-app p-1 border border-hair">
-          <button
-            type="button"
-            onClick={() => setTab('installed')}
-            data-testid="start-tab-installed"
-            className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs transition-colors ${
-              tab === 'installed'
-                ? 'bg-panel text-body font-semibold shadow-xs border border-hair'
-                : 'text-muted hover:text-body'
-            }`}
-          >
-            <Package className="h-3.5 w-3.5 text-primary" />
-            <span>{isRu ? 'Установленные' : 'Installed'}</span>
-            <span className="text-[10px] font-mono text-muted">{installed.length}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('marketplace')}
-            data-testid="start-tab-marketplace"
-            className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs transition-colors ${
-              tab === 'marketplace'
-                ? 'bg-panel text-body font-semibold shadow-xs border border-hair'
-                : 'text-muted hover:text-body'
-            }`}
-          >
-            <ShoppingBag className="h-3.5 w-3.5 text-primary" />
-            <span>{isRu ? 'Маркетплейс' : 'Marketplace'}</span>
-            <span className="text-[10px] font-mono text-muted">{catalog.length}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Content Grid / List */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-3">
-        {loading && installed.length === 0 && catalog.length === 0 ? (
-          <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-muted">
-            <RefreshCw className="h-4 w-4 animate-spin text-primary" />
-            <span>{isRu ? 'Загрузка приложений...' : 'Loading apps...'}</span>
-          </div>
-        ) : tab === 'installed' ? (
-          filteredInstalled.length === 0 ? (
-            <div className="py-8 text-center text-xs text-muted flex flex-col items-center gap-2">
-              <Sparkles className="h-5 w-5 text-primary opacity-75" />
-              <div>
-                {query
-                  ? isRu
-                    ? 'Ничего не найдено среди установленных.'
-                    : 'No installed apps match your search.'
-                  : isRu
-                    ? 'Нет установленных расширений — откройте Маркетплейс.'
-                    : 'No installed apps yet — explore the Marketplace.'}
-              </div>
+              <span className="text-xs font-semibold text-body truncate">
+                {isRu ? 'Палитра и приложения' : 'App Launchpad'}
+              </span>
+              <kbd className="rounded border border-hair bg-app px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                {shortcutHint}
+              </kbd>
+            </div>
+            <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => setTab('marketplace')}
-                className="mt-1 px-3 py-1.5 rounded-lg bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/35 text-primary text-xs font-medium hover:bg-[var(--imp-color-primary)]/20 transition-colors"
+                onClick={() => void loadLauncherData()}
+                disabled={loading}
+                className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-muted hover:text-body hover:bg-card transition-colors"
+                aria-label={isRu ? 'Обновить' : 'Refresh'}
               >
-                {isRu ? 'Открыть Маркетплейс' : 'Browse Marketplace'}
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin text-primary' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={closeLauncher}
+                className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-muted hover:text-body hover:bg-card transition-colors"
+                aria-label={isRu ? 'Закрыть' : 'Close'}
+              >
+                <X className="h-3.5 w-3.5" />
               </button>
             </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-2">
-              {filteredInstalled.map((item) => (
+          </div>
+
+          {/* Unified Search Input */}
+          <div className="relative">
+            <Search className="h-4 w-4 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              ref={inputRef}
+              type="text"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setActiveIndex(0);
+              }}
+              data-testid="start-launcher-search"
+              placeholder={
+                tab === 'my_apps'
+                  ? isRu
+                    ? 'Поиск приложений, команд и разделов...'
+                    : 'Search my apps, commands & workspace...'
+                  : isRu
+                    ? 'Поиск приложений в Store...'
+                    : 'Search Imperal Store...'
+              }
+              className="w-full rounded-xl border border-hair bg-app pl-9 pr-8 py-2 text-xs text-body placeholder:text-subtle focus:outline-none focus:border-[var(--imp-color-primary)] transition-colors"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  setActiveIndex(0);
+                  inputRef.current?.focus();
+                }}
+                aria-label={isRu ? 'Очистить поиск' : 'Clear search'}
+                className="absolute right-2 top-1/2 -translate-y-1/2 h-5 w-5 inline-flex items-center justify-center rounded-md text-muted hover:text-body hover:bg-card"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+
+          {/* 2-tab Switcher: My apps & Store (exact Panel AppLaunchpad tabs) */}
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-app p-1 border border-hair">
+            <button
+              type="button"
+              onClick={() => setTab('my_apps')}
+              data-testid="start-tab-installed"
+              className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs transition-colors ${
+                tab === 'my_apps'
+                  ? 'bg-panel text-body font-semibold shadow-xs border border-hair'
+                  : 'text-muted hover:text-body'
+              }`}
+            >
+              <Package className="h-3.5 w-3.5 text-primary" />
+              <span>{isRu ? 'Мои приложения' : 'My apps'}</span>
+              <span className="text-[10px] font-mono text-muted">
+                {installed.length + desktopActions.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('store')}
+              data-testid="start-tab-marketplace"
+              className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs transition-colors ${
+                tab === 'store'
+                  ? 'bg-panel text-body font-semibold shadow-xs border border-hair'
+                  : 'text-muted hover:text-body'
+              }`}
+            >
+              <ShoppingBag className="h-3.5 w-3.5 text-primary" />
+              <span>{isRu ? 'Магазин' : 'Store'}</span>
+              <span className="text-[10px] font-mono text-muted">{cleanCatalog.length}</span>
+            </button>
+          </div>
+
+          {/* Category Filter Pills */}
+          {activeCategoryPills.length > 2 && (
+            <div
+              data-testid="launchpad-category-pills"
+              className="flex items-center gap-1 overflow-x-auto pb-0.5 no-scrollbar"
+            >
+              {activeCategoryPills.map((pill) => {
+                const selected = categoryFilter === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => {
+                      setCategoryFilter(pill.id);
+                      setActiveIndex(0);
+                    }}
+                    className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border transition-colors ${
+                      selected
+                        ? 'bg-[var(--imp-color-primary)]/16 border-[var(--imp-color-primary)]/45 text-body font-semibold'
+                        : 'bg-app border-hair text-muted hover:text-body hover:border-[var(--imp-color-border-strong)]'
+                    }`}
+                  >
+                    <span>{pill.label}</span>
+                    <span className="text-[10px] font-mono opacity-75">{pill.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Sectioned Content List / Grid */}
+        <div className="flex-1 min-h-0 overflow-y-auto p-3.5">
+          {loading && installed.length === 0 && cleanCatalog.length === 0 ? (
+            <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-muted">
+              <RefreshCw className="h-4 w-4 animate-spin text-primary" />
+              <span>{isRu ? 'Загрузка приложений...' : 'Loading apps...'}</span>
+            </div>
+          ) : tab === 'my_apps' ? (
+            myAppsSections.length === 0 ? (
+              <div className="py-10 text-center text-xs text-muted flex flex-col items-center gap-2">
+                <Sparkles className="h-5 w-5 text-primary opacity-75" />
+                <div>
+                  {query
+                    ? isRu
+                      ? 'Ничего не найдено среди ваших приложений и команд.'
+                      : 'No matching apps or commands.'
+                    : isRu
+                      ? 'Нет установленных расширений — откройте Магазин.'
+                      : 'No installed apps yet — browse the Store.'}
+                </div>
                 <button
-                  key={item.app_id}
                   type="button"
-                  onClick={() => handleOpenApp(item.app_id)}
-                  className="group flex items-start gap-2.5 p-2.5 rounded-xl border border-hair bg-app/75 hover:bg-card hover:border-[var(--imp-color-primary)]/40 text-left transition-all"
+                  onClick={() => setTab('store')}
+                  className="mt-1 px-3 py-1.5 rounded-lg bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/35 text-primary text-xs font-medium hover:bg-[var(--imp-color-primary)]/20 transition-colors"
                 >
-                  <LauncherAppIcon appId={item.app_id} name={item.name} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-semibold text-body truncate">{item.name}</span>
-                      <ArrowUpRight className="h-3 w-3 text-muted opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                  {isRu ? 'Открыть Магазин' : 'Browse Store'}
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-4">
+                {myAppsSections.map((section) => (
+                  <div
+                    key={section.id}
+                    data-testid={`launchpad-section-${section.id}`}
+                    className="flex flex-col gap-1.5"
+                  >
+                    <div className="px-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-subtle">
+                      <span>{section.title}</span>
+                      <span className="font-mono">{section.items.length}</span>
                     </div>
-                    {item.description && (
-                      <p className="text-[10px] text-muted line-clamp-2 mt-0.5 leading-snug">
-                        {item.description}
-                      </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {section.items.map((item) => {
+                        const flatIdx = flatIndexByKey.get(item.key) ?? -1;
+                        const isSelected = flatIdx === activeIndex;
+
+                        if (item.kind === 'app') {
+                          return (
+                            <button
+                              key={item.key}
+                              ref={(el) => {
+                                if (el && flatIdx >= 0) itemRefs.current.set(flatIdx, el);
+                              }}
+                              type="button"
+                              onMouseEnter={() => {
+                                if (flatIdx >= 0) setActiveIndex(flatIdx);
+                              }}
+                              onClick={() => runItem(item)}
+                              aria-selected={isSelected}
+                              className={`group flex items-start gap-2.5 p-2.5 rounded-xl border text-left transition-all ${
+                                isSelected
+                                  ? 'border-[var(--imp-color-primary)]/60 bg-[var(--imp-color-primary)]/10 shadow-xs'
+                                  : 'border-hair bg-app/75 hover:bg-card hover:border-[var(--imp-color-primary)]/35'
+                              }`}
+                            >
+                              <LauncherAppIcon appId={item.app.app_id} name={item.app.name} />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="text-xs font-semibold text-body truncate">
+                                    {item.app.name}
+                                  </span>
+                                  <ArrowUpRight
+                                    className={`h-3 w-3 shrink-0 transition-opacity ${
+                                      isSelected
+                                        ? 'text-primary opacity-100'
+                                        : 'text-muted opacity-0 group-hover:opacity-100'
+                                    }`}
+                                  />
+                                </div>
+                                {item.app.description && (
+                                  <p className="text-[10px] text-muted line-clamp-2 mt-0.5 leading-snug">
+                                    {item.app.description}
+                                  </p>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        }
+
+                        const act = item.action;
+                        return (
+                          <button
+                            key={item.key}
+                            ref={(el) => {
+                              if (el && flatIdx >= 0) itemRefs.current.set(flatIdx, el);
+                            }}
+                            type="button"
+                            onMouseEnter={() => {
+                              if (flatIdx >= 0) setActiveIndex(flatIdx);
+                            }}
+                            onClick={() => runItem(item)}
+                            aria-selected={isSelected}
+                            className={`group flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all ${
+                              isSelected
+                                ? 'border-[var(--imp-color-primary)]/60 bg-[var(--imp-color-primary)]/10 shadow-xs'
+                                : 'border-hair bg-app/75 hover:bg-card hover:border-[var(--imp-color-primary)]/35'
+                            }`}
+                          >
+                            <span className="h-8 w-8 rounded-lg bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/25 inline-flex items-center justify-center shrink-0">
+                              <DesktopActionIcon icon={act.icon} resolvedTheme={resolvedTheme} />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="text-xs font-semibold text-body truncate">
+                                  {act.label}
+                                </span>
+                                {act.shortcut && (
+                                  <kbd className="rounded border border-hair bg-panel px-1.5 py-0.5 font-mono text-[9px] text-subtle shrink-0">
+                                    {act.shortcut}
+                                  </kbd>
+                                )}
+                              </div>
+                              <p className="text-[10px] text-muted truncate mt-0.5">
+                                {act.description}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : filteredStoreCatalog.length === 0 ? (
+            <div className="py-10 text-center text-xs text-muted">
+              {isRu ? 'В магазине ничего не найдено.' : 'No apps found in Store.'}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              {filteredStoreCatalog.slice(0, 40).map((app, idx) => {
+                const isInst = installedIds.has(app.app_id.toLowerCase()) || Boolean(app.installed);
+                const busy = installingId === app.app_id;
+                const isSelected = idx === activeIndex;
+                const catLabel = formatLaunchpadCategoryLabel(
+                  app.category || app.category_name || 'other',
+                  isRu
+                );
+                return (
+                  <div
+                    key={app.app_id}
+                    ref={(el) => {
+                      if (el) itemRefs.current.set(idx, el);
+                    }}
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border transition-colors ${
+                      isSelected
+                        ? 'border-[var(--imp-color-primary)]/60 bg-[var(--imp-color-primary)]/10'
+                        : 'border-hair bg-app/75 hover:border-[var(--imp-color-border-strong)]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <LauncherAppIcon appId={app.app_id} name={app.display_name || app.name || app.app_id} />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-xs font-semibold text-body truncate">
+                            {app.display_name || app.name || app.app_id}
+                          </span>
+                          <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-panel border border-hair text-[9px] text-subtle shrink-0">
+                            {catLabel}
+                          </span>
+                        </div>
+                        {(app.short_description || app.description) && (
+                          <div className="text-[10px] text-muted truncate mt-0.5">
+                            {app.short_description || app.description}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    {isInst ? (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenApp(app.app_id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--imp-color-primary)]/35 bg-[var(--imp-color-primary)]/12 text-[11px] font-medium text-primary hover:bg-[var(--imp-color-primary)]/20 transition-colors shrink-0"
+                      >
+                        <Check className="h-3 w-3" />
+                        <span>{isRu ? 'Открыть' : 'Open'}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleInstallApp(app)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-hair bg-panel text-[11px] font-medium text-body hover:border-[var(--imp-color-primary)] hover:text-primary disabled:opacity-50 transition-colors shrink-0"
+                      >
+                        {busy ? (
+                          <RefreshCw className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Download className="h-3 w-3" />
+                        )}
+                        <span>{isRu ? 'Установить' : 'Install'}</span>
+                      </button>
                     )}
                   </div>
-                </button>
-              ))}
+                );
+              })}
             </div>
-          )
-        ) : filteredCatalog.length === 0 ? (
-          <div className="py-8 text-center text-xs text-muted">
-            {isRu ? 'В маркетплейсе ничего не найдено.' : 'No marketplace apps found.'}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-1.5">
-            {filteredCatalog.slice(0, 40).map((app) => {
-              const isInst = installedIds.has(app.app_id.toLowerCase()) || Boolean(app.installed);
-              const busy = installingId === app.app_id;
-              return (
-                <div
-                  key={app.app_id}
-                  className="flex items-center justify-between gap-2.5 p-2 rounded-xl border border-hair bg-app/75 hover:border-[var(--imp-color-border-strong)] transition-colors"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <LauncherAppIcon appId={app.app_id} name={app.name || app.app_id} />
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-body truncate">
-                        {app.name || app.app_id}
-                      </div>
-                      {app.description && (
-                        <div className="text-[10px] text-muted truncate">{app.description}</div>
-                      )}
-                    </div>
-                  </div>
-                  {isInst ? (
-                    <button
-                      type="button"
-                      onClick={() => handleOpenApp(app.app_id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--imp-color-primary)]/35 bg-[var(--imp-color-primary)]/12 text-[11px] font-medium text-primary hover:bg-[var(--imp-color-primary)]/20 transition-colors shrink-0"
-                    >
-                      <Check className="h-3 w-3" />
-                      <span>{isRu ? 'Открыть' : 'Open'}</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleInstallApp(app)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-hair bg-panel text-[11px] font-medium text-body hover:border-[var(--imp-color-primary)] hover:text-primary disabled:opacity-50 transition-colors shrink-0"
-                    >
-                      {busy ? (
-                        <RefreshCw className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Download className="h-3 w-3" />
-                      )}
-                      <span>{isRu ? 'Установить' : 'Install'}</span>
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+          )}
+        </div>
 
-      {/* Footer Quick Links */}
-      <div className="px-3 py-2 border-t border-hair bg-app/70 flex items-center justify-between gap-2 text-[11px] shrink-0">
-        <button
-          type="button"
-          onClick={() => {
-            setStartLauncherOpen?.(false);
-            setActiveNav('apps');
-          }}
-          className="inline-flex items-center gap-1.5 text-primary hover:underline font-medium"
-        >
-          <ShoppingBag className="h-3.5 w-3.5" />
-          <span>{isRu ? 'Полный каталог приложений' : 'Open full Apps & Marketplace'}</span>
-        </button>
-        <div className="flex items-center gap-2">
-          {openBilling && (
+        {/* Footer Keyboard Legend + Quick Links */}
+        <div className="px-3.5 py-2 border-t border-hair bg-app/70 flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted shrink-0">
+          <div className="hidden sm:flex items-center gap-2.5">
+            <span className="inline-flex items-center gap-1">
+              <kbd className="rounded border border-hair bg-panel px-1 py-0.5 font-mono text-[9px]">↑↓</kbd>
+              <span>{isRu ? 'выбор' : 'navigate'}</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="rounded border border-hair bg-panel px-1 py-0.5 font-mono text-[9px]">↵</kbd>
+              <span>{isRu ? 'открыть' : 'open'}</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="rounded border border-hair bg-panel px-1 py-0.5 font-mono text-[9px]">Tab</kbd>
+              <span>{isRu ? 'вкладка' : 'switch tab'}</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="rounded border border-hair bg-panel px-1 py-0.5 font-mono text-[9px]">Esc</kbd>
+              <span>{isRu ? 'закрыть' : 'close'}</span>
+            </span>
+          </div>
+          <div className="flex items-center gap-3 ml-auto text-[11px]">
             <button
               type="button"
               onClick={() => {
-                setStartLauncherOpen?.(false);
-                openBilling();
+                closeLauncher();
+                setActiveNav('apps');
               }}
-              className="text-muted hover:text-body transition-colors"
+              className="inline-flex items-center gap-1 text-primary hover:underline font-medium"
             >
-              {isRu ? 'Биллинг' : 'Billing'}
+              <ShoppingBag className="h-3 w-3" />
+              <span>{isRu ? 'Полный каталог' : 'Full Store'}</span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setStartLauncherOpen?.(false);
-              onOpenCloudPanel();
-            }}
-            className="inline-flex items-center gap-1 text-muted hover:text-body transition-colors"
-          >
-            <span>Panel</span>
-            <ExternalLink className="h-3 w-3" />
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                closeLauncher();
+                onOpenCloudPanel();
+              }}
+              className="inline-flex items-center gap-1 text-muted hover:text-body transition-colors"
+            >
+              <span>Panel</span>
+              <ExternalLink className="h-3 w-3" />
+            </button>
+          </div>
         </div>
-      </div>
       </div>
     </div>
   );

@@ -1,0 +1,834 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Activity,
+  Bot,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  Globe,
+  Laptop,
+  Layers,
+  Monitor,
+  Radio,
+  RefreshCw,
+  Send,
+  Smartphone,
+  Sparkles,
+  Terminal,
+  Users,
+  Watch,
+  Wifi,
+  WifiOff,
+  AlertTriangle,
+} from 'lucide-react';
+import { formatUnixRelative, type ResolvedLocale } from '../lib/ui-helpers';
+import type {
+  OrchestraAgentSession,
+  OrchestraRoomSummary,
+} from '../features/verification/types';
+
+export type SessionsHubTab = 'agents' | 'rooms' | 'tasks';
+
+export interface SessionsHubConnectionStatus {
+  state: 'connecting' | 'connected' | 'degraded' | 'offline';
+  gatewayUrl: string;
+  latencyMs: number | null;
+  detail?: string | null;
+}
+
+export interface SessionsHubBackgroundTask {
+  id: string;
+  title: string;
+  status: string;
+  kind?: string;
+  progress?: number | null;
+  started_at?: string | number;
+  detail?: string;
+}
+
+export interface SessionsHubConnectedSession {
+  id: string;
+  slot_id?: string;
+  repo_key?: string;
+  title: string;
+  kind?: string;
+  status?: string;
+  surface?: string;
+  terminal_online?: boolean;
+}
+
+export interface UnifiedSessionsHubProps {
+  agents: OrchestraAgentSession[];
+  rooms: OrchestraRoomSummary[];
+  connectedSessions?: SessionsHubConnectedSession[];
+  backgroundTasks?: SessionsHubBackgroundTask[];
+  connection?: SessionsHubConnectionStatus;
+  locale?: ResolvedLocale;
+  /** 'popover' for Desktop/Panel tray, 'sheet' for Mobile bottom sheet, 'page' for full view. */
+  variant?: 'popover' | 'sheet' | 'page';
+  refreshing?: boolean;
+  initialTab?: SessionsHubTab;
+  onRefresh?: () => Promise<void> | void;
+  onSelectAgent?: (agent: OrchestraAgentSession) => void;
+  onAttachConnectedSession?: (session: SessionsHubConnectedSession) => void;
+  onOpenAgentsRoom?: () => void;
+  onOpenAutomations?: () => void;
+  className?: string;
+}
+
+interface SurfaceBadgeInfo {
+  id: string;
+  labelEn: string;
+  labelRu: string;
+  icon: React.ReactNode;
+}
+
+/**
+ * Resolves any gateway surface string into a canonical ecosystem surface badge
+ * (web-panel, desktop, ios-phone, ios-ipad, ios-watch, android-phone, telegram, terminal).
+ */
+export function resolveEcosystemSurface(raw?: string | null): SurfaceBadgeInfo {
+  const s = (raw || '').toLowerCase().trim();
+  if (s.includes('watch')) {
+    return {
+      id: 'ios-watch',
+      labelEn: 'Apple Watch',
+      labelRu: 'Apple Watch',
+      icon: <Watch className="h-3 w-3 shrink-0" />,
+    };
+  }
+  if (s.includes('ipad')) {
+    return {
+      id: 'ios-ipad',
+      labelEn: 'iPad',
+      labelRu: 'iPad',
+      icon: <Smartphone className="h-3 w-3 shrink-0" />,
+    };
+  }
+  if (s.includes('ios') || s.includes('iphone')) {
+    return {
+      id: 'ios-phone',
+      labelEn: 'iPhone',
+      labelRu: 'iPhone',
+      icon: <Smartphone className="h-3 w-3 shrink-0" />,
+    };
+  }
+  if (s.includes('android')) {
+    return {
+      id: 'android-phone',
+      labelEn: 'Android',
+      labelRu: 'Android',
+      icon: <Smartphone className="h-3 w-3 shrink-0" />,
+    };
+  }
+  if (s.includes('telegram') || s === 'tg') {
+    return {
+      id: 'telegram',
+      labelEn: 'Telegram',
+      labelRu: 'Telegram',
+      icon: <Send className="h-3 w-3 shrink-0" />,
+    };
+  }
+  if (s.includes('terminal') || s.includes('cli') || s.includes('ssh') || s.includes('code')) {
+    return {
+      id: 'terminal',
+      labelEn: 'Terminal',
+      labelRu: 'Терминал',
+      icon: <Terminal className="h-3 w-3 shrink-0" />,
+    };
+  }
+  if (s.includes('panel') || s.includes('web') || s.includes('browser')) {
+    return {
+      id: 'web-panel',
+      labelEn: 'Web Panel',
+      labelRu: 'Веб-панель',
+      icon: <Globe className="h-3 w-3 shrink-0" />,
+    };
+  }
+  if (s.includes('desktop') || s.includes('mac') || s.includes('win') || s.includes('linux')) {
+    return {
+      id: 'desktop',
+      labelEn: 'Desktop',
+      labelRu: 'Десктоп',
+      icon: <Monitor className="h-3 w-3 shrink-0" />,
+    };
+  }
+  return {
+    id: s || 'desktop',
+    labelEn: raw ? raw : 'Cloud OS',
+    labelRu: raw ? raw : 'Cloud OS',
+    icon: <Laptop className="h-3 w-3 shrink-0" />,
+  };
+}
+
+const STATE_ORDER: Record<OrchestraAgentSession['state'], number> = {
+  wait: 0,
+  fail: 1,
+  work: 2,
+  idle: 3,
+};
+
+/**
+ * UnifiedSessionsHub — Canonical, purely presentational Live Agents, Sessions,
+ * Tandem Rooms, Background Tasks, and Cloud OS Connection Hub (`@imperal/ui-kit`-ready).
+ *
+ * Shared across Desktop System Tray Popover, Imperal Panel, and Mobile Bottom Sheet.
+ * Strictly uses semantic `--imp-*` tokens, zero native `<select>`, zero direct Tauri calls,
+ * and shows ecosystem surface badges on every active session.
+ */
+export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
+  agents,
+  rooms,
+  connectedSessions = [],
+  backgroundTasks = [],
+  connection,
+  locale = 'en',
+  variant = 'popover',
+  refreshing = false,
+  initialTab = 'agents',
+  onRefresh,
+  onSelectAgent,
+  onAttachConnectedSession,
+  onOpenAgentsRoom,
+  onOpenAutomations,
+  className = '',
+}) => {
+  const isRu = locale === 'ru';
+  const isSheet = variant === 'sheet';
+  const [activeTab, setActiveTab] = useState<SessionsHubTab>(initialTab);
+  const [stateFilter, setStateFilter] = useState<'all' | 'work' | 'attention'>('all');
+
+  const sortedAgents = useMemo(() => {
+    const base = [...agents].sort((a, b) => {
+      const diff = (STATE_ORDER[a.state] ?? 3) - (STATE_ORDER[b.state] ?? 3);
+      if (diff !== 0) return diff;
+      return (a.title || a.name || a.id).localeCompare(b.title || b.name || b.id);
+    });
+    if (stateFilter === 'work') {
+      return base.filter((a) => a.state === 'work');
+    }
+    if (stateFilter === 'attention') {
+      return base.filter((a) => a.state === 'wait' || a.state === 'fail');
+    }
+    return base;
+  }, [agents, stateFilter]);
+
+  const workingAgentsCount = useMemo(
+    () => agents.filter((a) => a.state === 'work').length,
+    [agents]
+  );
+
+  const onlineConnectedSessions = useMemo(
+    () =>
+      connectedSessions.filter((s) => {
+        const st = (s.status || '').toLowerCase();
+        return s.terminal_online !== false && st !== 'idle' && st !== 'stopped' && st !== 'completed';
+      }),
+    [connectedSessions]
+  );
+
+  const visibleConnectedSessions = useMemo(() => {
+    if (stateFilter === 'attention') return [];
+    if (stateFilter === 'work') return onlineConnectedSessions;
+    return connectedSessions;
+  }, [connectedSessions, onlineConnectedSessions, stateFilter]);
+
+  const attentionAgentsCount = useMemo(
+    () => agents.filter((a) => a.state === 'wait' || a.state === 'fail').length,
+    [agents]
+  );
+
+  const totalWorkingCount = workingAgentsCount + onlineConnectedSessions.length;
+
+  const runningTasksCount = useMemo(
+    () =>
+      backgroundTasks.filter((task) =>
+        ['running', 'active', 'working', 'pending', 'queued'].includes(
+          (task.status || '').toLowerCase()
+        )
+      ).length,
+    [backgroundTasks]
+  );
+
+  const totalLiveSessions = agents.length + connectedSessions.length;
+
+  const connDotClass =
+    !connection || connection.state === 'connected'
+      ? 'status-dot-work'
+      : connection.state === 'offline'
+        ? 'status-dot-fail'
+        : 'status-dot-wait';
+
+  const connLabel = !connection
+    ? isRu
+      ? 'Подключено'
+      : 'Connected'
+    : connection.state === 'offline'
+      ? isRu
+        ? 'Нет связи'
+        : 'Offline'
+      : connection.state === 'degraded'
+        ? isRu
+          ? 'Нестабильно'
+          : 'Degraded'
+        : connection.state === 'connecting'
+          ? isRu
+            ? 'Подключение…'
+            : 'Connecting…'
+          : isRu
+            ? 'Подключено'
+            : 'Connected';
+
+  const getAgentStateMeta = (state: OrchestraAgentSession['state']) => {
+    switch (state) {
+      case 'work':
+        return {
+          label: isRu ? 'Работает' : 'Working',
+          dot: 'status-dot-work',
+          pill: 'bg-[var(--imp-color-success)]/12 text-[var(--imp-color-success)] border-[var(--imp-color-success)]/30',
+        };
+      case 'wait':
+        return {
+          label: isRu ? 'Ждёт вас' : 'Needs you',
+          dot: 'status-dot-wait',
+          pill: 'bg-[var(--imp-color-warning)]/14 text-[var(--imp-color-warning)] border-[var(--imp-color-warning)]/35',
+        };
+      case 'fail':
+        return {
+          label: isRu ? 'Ошибка' : 'Error',
+          dot: 'status-dot-fail',
+          pill: 'bg-[var(--imp-color-danger)]/14 text-[var(--imp-color-danger)] border-[var(--imp-color-danger)]/35',
+        };
+      default:
+        return {
+          label: isRu ? 'Ожидание' : 'Idle',
+          dot: 'status-dot-idle',
+          pill: 'bg-[var(--imp-color-surface-2)] text-[var(--imp-color-text-muted)] border-[var(--imp-color-border-subtle)]',
+        };
+    }
+  };
+
+  return (
+    <div
+      data-testid="unified-sessions-hub"
+      className={`flex flex-col gap-3 min-w-0 max-w-full text-xs ${className}`}
+    >
+      {/* Header: Sessions & Agents Hub + Live Cloud OS Status Pill */}
+      <div className="flex items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="h-8 w-8 rounded-[var(--imp-radius-md)] inline-flex items-center justify-center shrink-0 bg-[var(--imp-color-primary)]/14 text-[var(--imp-color-primary)]">
+            <Activity className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="font-semibold text-[13px] text-[var(--imp-color-text)] truncate">
+                {isRu ? 'Сессии и Агенты' : 'Sessions & Agents'}
+              </span>
+              {totalWorkingCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold bg-[var(--imp-color-primary)]/14 text-[var(--imp-color-primary)] shrink-0">
+                  <span className="status-dot status-dot-work" />
+                  <span>{totalWorkingCount}</span>
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-[var(--imp-color-text-muted)] truncate">
+              {attentionAgentsCount > 0
+                ? isRu
+                  ? `${attentionAgentsCount} ждут вашего ответа`
+                  : `${attentionAgentsCount} awaiting your input`
+                : isRu
+                  ? 'Живые агенты, комнаты и процессы'
+                  : 'Live agents, tandem rooms & tasks'}
+            </div>
+          </div>
+        </div>
+
+        {onRefresh && (
+          <button
+            type="button"
+            data-testid="sessions-hub-refresh-btn"
+            onClick={() => void onRefresh()}
+            disabled={refreshing}
+            className={`${
+              isSheet ? 'min-h-[44px] min-w-[44px]' : 'h-8 w-8'
+            } rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)] inline-flex items-center justify-center transition-colors shrink-0`}
+            title={isRu ? 'Обновить статус' : 'Refresh status'}
+            aria-label={isRu ? 'Обновить статус' : 'Refresh status'}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          </button>
+        )}
+      </div>
+
+      {/* Compact Imperal Cloud OS Connection Strip */}
+      {connection && (
+        <div
+          data-testid="sessions-hub-connection-card"
+          className="rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-3 py-2 flex items-center justify-between gap-2 min-w-0"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {connection.state === 'offline' ? (
+              <WifiOff className="h-3.5 w-3.5 text-[var(--imp-color-danger)] shrink-0" />
+            ) : (
+              <Wifi className="h-3.5 w-3.5 text-[var(--imp-color-success)] shrink-0" />
+            )}
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-[var(--imp-color-text)] truncate">
+                Imperal Cloud OS
+              </div>
+              <div className="text-[10px] font-mono text-[var(--imp-color-text-subtle)] truncate">
+                {connection.gatewayUrl}
+              </div>
+            </div>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0 ${
+              connection.state === 'offline'
+                ? 'bg-[var(--imp-color-danger)]/12 text-[var(--imp-color-danger)]'
+                : connection.state === 'degraded' || connection.state === 'connecting'
+                  ? 'bg-[var(--imp-color-warning)]/14 text-[var(--imp-color-warning)]'
+                  : 'bg-[var(--imp-color-success)]/12 text-[var(--imp-color-success)]'
+            }`}
+          >
+            <span className={`status-dot ${connDotClass}`} />
+            <span>{connLabel}</span>
+            {connection.latencyMs != null && (
+              <span className="font-mono opacity-85">· {connection.latencyMs}ms</span>
+            )}
+          </span>
+        </div>
+      )}
+
+      {/* Segmented Tabs: Live Agents | Tandem Rooms | Background Tasks */}
+      <div
+        role="tablist"
+        aria-label={isRu ? 'Разделы сессий и активности' : 'Sessions and activity sections'}
+        className="grid grid-cols-3 gap-1 rounded-[var(--imp-radius-md)] bg-[var(--imp-color-surface-0)] border border-[var(--imp-color-border-subtle)] p-1"
+      >
+        {(
+          [
+            {
+              id: 'agents' as const,
+              icon: <Bot className="h-3.5 w-3.5 shrink-0" />,
+              label: isRu ? 'Агенты' : 'Agents',
+              badge: totalLiveSessions,
+              alert: attentionAgentsCount > 0,
+            },
+            {
+              id: 'rooms' as const,
+              icon: <Users className="h-3.5 w-3.5 shrink-0" />,
+              label: isRu ? 'Комнаты' : 'Rooms',
+              badge: rooms.length,
+              alert: false,
+            },
+            {
+              id: 'tasks' as const,
+              icon: <Layers className="h-3.5 w-3.5 shrink-0" />,
+              label: isRu ? 'Задачи' : 'Tasks',
+              badge: runningTasksCount || backgroundTasks.length,
+              alert: false,
+            },
+          ] as const
+        ).map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              data-testid={`sessions-hub-tab-${tab.id}`}
+              onClick={() => setActiveTab(tab.id)}
+              className={`${
+                isSheet ? 'min-h-[44px]' : 'min-h-[32px]'
+              } rounded-[var(--imp-radius-sm)] px-2 py-1 text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
+                active
+                  ? 'bg-[var(--imp-color-surface-card)] text-[var(--imp-color-text)] shadow-xs border border-[var(--imp-color-border-subtle)]'
+                  : 'text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
+              }`}
+            >
+              <span className={active ? 'text-[var(--imp-color-primary)]' : ''}>{tab.icon}</span>
+              <span className="truncate">{tab.label}</span>
+              {tab.badge > 0 && (
+                <span
+                  className={`min-w-[16px] h-[16px] px-1 rounded-full text-[9px] font-mono font-bold inline-flex items-center justify-center ${
+                    tab.alert
+                      ? 'bg-[var(--imp-color-warning)] text-[var(--imp-color-surface-0)]'
+                      : active
+                        ? 'bg-[var(--imp-color-primary)]/16 text-[var(--imp-color-primary)]'
+                        : 'bg-[var(--imp-color-surface-2)] text-[var(--imp-color-text)]'
+                  }`}
+                >
+                  {tab.badge > 99 ? '99+' : tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Tab Content */}
+      {activeTab === 'agents' && (
+        <div className="flex flex-col gap-2 min-w-0">
+          {/* Quick State Filter Strip */}
+          {totalLiveSessions > 0 && (
+            <div className="flex items-center gap-1 flex-wrap">
+              {(
+                [
+                  ['all', isRu ? `Все (${totalLiveSessions})` : `All (${totalLiveSessions})`],
+                  [
+                    'work',
+                    isRu ? `В работе (${totalWorkingCount})` : `Working (${totalWorkingCount})`,
+                  ],
+                  [
+                    'attention',
+                    isRu
+                      ? `Внимание (${attentionAgentsCount})`
+                      : `Attention (${attentionAgentsCount})`,
+                  ],
+                ] as const
+              ).map(([id, label]) => {
+                const active = stateFilter === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setStateFilter(id)}
+                    className={`${
+                      isSheet ? 'min-h-[36px] px-3' : 'min-h-[26px] px-2.5'
+                    } rounded-full text-[10px] font-medium border transition-colors ${
+                      active
+                        ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/14 text-[var(--imp-color-text)]'
+                        : 'border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Live Orchestra & Multi-Surface Agent Sessions */}
+          {sortedAgents.length === 0 && visibleConnectedSessions.length === 0 ? (
+            <div className="rounded-[var(--imp-radius-md)] border border-dashed border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/60 px-3 py-5 text-center flex flex-col items-center gap-1.5">
+              <Sparkles className="h-5 w-5 text-[var(--imp-color-primary)]/80" />
+              <div className="font-medium text-[var(--imp-color-text)]">
+                {isRu ? 'Нет активных сессий агентов' : 'No live agent sessions'}
+              </div>
+              <div className="text-[11px] text-[var(--imp-color-text-muted)] max-w-[260px]">
+                {isRu
+                  ? 'Запущенные агенты в Desktop, Terminal, Web Panel, iPhone или Telegram появятся здесь в реальном времени.'
+                  : 'Active agents running on Desktop, Terminal, Web Panel, iPhone, or Telegram appear here live.'}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1.5 max-h-[300px] overflow-y-auto pr-0.5 min-w-0">
+              {sortedAgents.map((agent) => {
+                const st = getAgentStateMeta(agent.state);
+                const surface = resolveEcosystemSurface(agent.surface);
+                const progressPct =
+                  typeof agent.progress === 'number'
+                    ? Math.min(100, Math.max(0, Math.round(agent.progress)))
+                    : typeof agent.done === 'number' &&
+                        typeof agent.all === 'number' &&
+                        agent.all > 0
+                      ? Math.min(100, Math.max(0, Math.round((agent.done / agent.all) * 100)))
+                      : null;
+
+                return (
+                  <button
+                    key={agent.id}
+                    type="button"
+                    data-testid={`sessions-hub-agent-${agent.id}`}
+                    onClick={() => onSelectAgent?.(agent)}
+                    className={`w-full text-left rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:border-[var(--imp-color-primary)]/45 px-3 py-2.5 flex flex-col gap-1.5 transition-colors min-w-0 ${
+                      isSheet ? 'min-h-[56px]' : ''
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className={`status-dot shrink-0 ${st.dot}`} />
+                          <span className="font-semibold text-[var(--imp-color-text)] truncate text-[12px]">
+                            {agent.title || agent.name || agent.id}
+                          </span>
+                        </div>
+                        {agent.task && (
+                          <div className="text-[11px] text-[var(--imp-color-text-muted)] line-clamp-2 mt-0.5 leading-snug">
+                            {agent.task}
+                          </div>
+                        )}
+                      </div>
+                      <span
+                        className={`shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] font-medium ${st.pill}`}
+                      >
+                        {st.label}
+                      </span>
+                    </div>
+
+                    {/* Ecosystem Surface Badge + Room + Project + Relative Time */}
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--imp-color-text-muted)]">
+                      <span
+                        data-testid={`agent-surface-badge-${surface.id}`}
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] px-1.5 py-0.5 font-medium text-[var(--imp-color-text)]"
+                      >
+                        <span className="text-[var(--imp-color-primary)]">{surface.icon}</span>
+                        <span>{isRu ? surface.labelRu : surface.labelEn}</span>
+                      </span>
+
+                      {agent.roomName && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--imp-color-primary)]/10 text-[var(--imp-color-primary)] px-1.5 py-0.5 font-medium">
+                          <Users className="h-2.5 w-2.5" />
+                          <span className="truncate max-w-[110px]">{agent.roomName}</span>
+                        </span>
+                      )}
+
+                      {agent.project && (
+                        <span className="font-mono text-[var(--imp-color-text-subtle)] truncate max-w-[130px]">
+                          {agent.project}
+                        </span>
+                      )}
+
+                      {agent.updatedAt && (
+                        <span className="ml-auto inline-flex items-center gap-0.5 text-[var(--imp-color-text-subtle)]">
+                          <Clock className="h-2.5 w-2.5" />
+                          <span>{formatUnixRelative(agent.updatedAt, locale)}</span>
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Need Attention Prompt */}
+                    {agent.need && (
+                      <div className="rounded-lg border border-[var(--imp-color-warning)]/35 bg-[var(--imp-color-warning)]/10 px-2 py-1 text-[10px] text-[var(--imp-color-warning)] flex items-start gap-1.5">
+                        <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
+                        <span className="leading-snug">{agent.need}</span>
+                      </div>
+                    )}
+
+                    {/* Progress Strip */}
+                    {progressPct !== null && (
+                      <div className="flex items-center gap-2 mt-0.5">
+                        <div className="flex-1 h-1.5 rounded-full bg-[var(--imp-color-surface-2)] overflow-hidden">
+                          <div
+                            className="h-full bg-[var(--imp-color-primary)] transition-all"
+                            style={{ width: `${progressPct}%` }}
+                          />
+                        </div>
+                        <span className="text-[9px] font-mono tabular-nums text-[var(--imp-color-text-subtle)] shrink-0">
+                          {typeof agent.done === 'number' && typeof agent.all === 'number'
+                            ? `${agent.done}/${agent.all}`
+                            : `${progressPct}%`}
+                        </span>
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+
+              {/* Directly Attached Remote/CLI Code Sessions (from /v1/agent/sessions/active) */}
+              {visibleConnectedSessions.length > 0 && (
+                <div className="mt-1 flex flex-col gap-1.5">
+                  <div className="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--imp-color-text-subtle)] flex items-center gap-1">
+                    <Radio className="h-3 w-3 text-[var(--imp-color-primary)]" />
+                    <span>{isRu ? 'Подключённые CLI / Удалённые сессии' : 'Connected CLI & Remote Sessions'}</span>
+                  </div>
+                  {visibleConnectedSessions.map((sess) => {
+                    const surf = resolveEcosystemSurface(sess.surface || sess.kind || 'terminal');
+                    return (
+                      <div
+                        key={sess.id}
+                        data-testid={`sessions-hub-connected-${sess.id}`}
+                        className="rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-3 py-2 flex items-center justify-between gap-2 min-w-0"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className={`status-dot shrink-0 ${
+                                sess.terminal_online !== false ? 'status-dot-work' : 'status-dot-idle'
+                              }`}
+                            />
+                            <span className="font-medium text-[var(--imp-color-text)] truncate">
+                              {sess.title || sess.repo_key || sess.id}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex items-center gap-1.5 text-[10px] text-[var(--imp-color-text-muted)]">
+                            <span className="inline-flex items-center gap-1 rounded bg-[var(--imp-color-surface-card)] border border-[var(--imp-color-border-subtle)] px-1.5 py-0.5 text-[var(--imp-color-text)]">
+                              <span className="text-[var(--imp-color-primary)]">{surf.icon}</span>
+                              <span>{isRu ? surf.labelRu : surf.labelEn}</span>
+                            </span>
+                            {sess.repo_key && (
+                              <span className="font-mono text-[var(--imp-color-text-subtle)] truncate">
+                                {sess.repo_key}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        {onAttachConnectedSession && (
+                          <button
+                            type="button"
+                            onClick={() => onAttachConnectedSession(sess)}
+                            className={`${
+                              isSheet ? 'min-h-[38px] px-3' : 'min-h-[28px] px-2.5'
+                            } rounded-[var(--imp-radius-sm)] border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/10 text-[var(--imp-color-primary)] text-[11px] font-medium hover:bg-[var(--imp-color-primary)]/18 transition-colors shrink-0`}
+                          >
+                            {isRu ? 'Открыть' : 'Attach'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'rooms' && (
+        <div className="flex flex-col gap-2 min-w-0">
+          {rooms.length === 0 ? (
+            <div className="rounded-[var(--imp-radius-md)] border border-dashed border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/60 px-3 py-5 text-center flex flex-col items-center gap-1.5">
+              <Users className="h-5 w-5 text-[var(--imp-color-primary)]/80" />
+              <div className="font-medium text-[var(--imp-color-text)]">
+                {isRu ? 'Комнаты Tandem пока пусты' : 'No active Tandem Rooms'}
+              </div>
+              <div className="text-[11px] text-[var(--imp-color-text-muted)] max-w-[260px]">
+                {isRu
+                  ? 'Объединяйте агентов в команды с ролями (Мастер, Ведущий, Проверяющий) в разделе Комната Агентов.'
+                  : 'Group agents into coordinated rooms with Master, Lead, and Reviewer roles.'}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1.5 max-h-[280px] overflow-y-auto pr-0.5">
+              {rooms.map((room) => (
+                <button
+                  key={room.id}
+                  type="button"
+                  onClick={() => onOpenAgentsRoom?.()}
+                  className={`w-full text-left rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:border-[var(--imp-color-primary)]/45 px-3 py-2.5 flex items-center justify-between gap-2 transition-colors ${
+                    isSheet ? 'min-h-[52px]' : ''
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-[var(--imp-color-text)] truncate">
+                      {room.name || room.id}
+                    </div>
+                    {room.goal && (
+                      <div className="text-[11px] text-[var(--imp-color-text-muted)] truncate mt-0.5">
+                        {room.goal}
+                      </div>
+                    )}
+                  </div>
+                  <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[var(--imp-color-surface-2)] px-2 py-0.5 text-[10px] font-mono text-[var(--imp-color-text)]">
+                    <Users className="h-2.5 w-2.5 text-[var(--imp-color-primary)]" />
+                    <span>{room.member_count ?? 0}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'tasks' && (
+        <div className="flex flex-col gap-2 min-w-0">
+          {backgroundTasks.length === 0 ? (
+            <div className="rounded-[var(--imp-radius-md)] border border-dashed border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/60 px-3 py-5 text-center flex flex-col items-center gap-1.5">
+              <CheckCircle2 className="h-5 w-5 text-[var(--imp-color-success)]" />
+              <div className="font-medium text-[var(--imp-color-text)]">
+                {isRu ? 'Нет активных фоновых задач' : 'No active background tasks'}
+              </div>
+              <div className="text-[11px] text-[var(--imp-color-text-muted)] max-w-[260px]">
+                {isRu
+                  ? 'Запущенные марафоны, автоматизации и дочерние процессы появятся здесь.'
+                  : 'Running marathons, automations, and child processes will appear here.'}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1.5 max-h-[280px] overflow-y-auto pr-0.5">
+              {backgroundTasks.map((task) => {
+                const stLower = (task.status || '').toLowerCase();
+                const isRunning = ['running', 'active', 'working', 'pending', 'queued'].includes(
+                  stLower
+                );
+                const isFailed = ['failed', 'error'].includes(stLower);
+                return (
+                  <div
+                    key={task.id}
+                    className="rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-3 py-2 flex flex-col gap-1 min-w-0"
+                  >
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`status-dot shrink-0 ${
+                            isFailed
+                              ? 'status-dot-fail'
+                              : isRunning
+                                ? 'status-dot-work'
+                                : 'status-dot-idle'
+                          }`}
+                        />
+                        <span className="font-medium text-[var(--imp-color-text)] truncate text-[11px]">
+                          {task.title}
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-mono uppercase text-[var(--imp-color-text-subtle)] shrink-0">
+                        {task.status}
+                      </span>
+                    </div>
+                    {task.detail && (
+                      <div className="text-[10px] text-[var(--imp-color-text-muted)] truncate">
+                        {task.detail}
+                      </div>
+                    )}
+                    {typeof task.progress === 'number' && (
+                      <div className="h-1.5 w-full rounded-full bg-[var(--imp-color-surface-2)] overflow-hidden mt-0.5">
+                        <div
+                          className="h-full bg-[var(--imp-color-primary)] transition-all"
+                          style={{ width: `${Math.min(100, Math.max(0, task.progress))}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Footer Quick Navigation */}
+      {(onOpenAgentsRoom || onOpenAutomations) && (
+        <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-[var(--imp-color-border-subtle)]">
+          {onOpenAgentsRoom && (
+            <button
+              type="button"
+              data-testid="sessions-hub-open-agents-btn"
+              onClick={onOpenAgentsRoom}
+              className={`${
+                isSheet ? 'min-h-[44px]' : 'min-h-[32px]'
+              } rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] px-2.5 text-[11px] font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5 transition-colors`}
+            >
+              <Bot className="h-3.5 w-3.5 text-[var(--imp-color-primary)] shrink-0" />
+              <span className="truncate">{isRu ? 'Комната агентов' : 'Agents Room'}</span>
+            </button>
+          )}
+          {onOpenAutomations && (
+            <button
+              type="button"
+              data-testid="sessions-hub-open-automations-btn"
+              onClick={onOpenAutomations}
+              className={`${
+                isSheet ? 'min-h-[44px]' : 'min-h-[32px]'
+              } rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] px-2.5 text-[11px] font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5 transition-colors`}
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-[var(--imp-color-primary)] shrink-0" />
+              <span className="truncate">{isRu ? 'Автоматизации' : 'Automations'}</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

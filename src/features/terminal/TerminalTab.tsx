@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { Terminal as TerminalIcon, RefreshCw, Trash2, FolderOpen } from 'lucide-react';
+import { Terminal as TerminalIcon, RefreshCw, Trash2, FolderOpen, X } from 'lucide-react';
 import { invokeCommand, listenEvent } from '../../lib/bridge';
 import { useI18n } from '../../lib/ui-helpers';
 
@@ -13,6 +13,7 @@ interface TerminalTabProps {
   scrollback?: number;
   theme?: 'dark' | 'light';
   compact?: boolean;
+  onClose?: () => void;
 }
 
 export function TerminalTab({
@@ -22,12 +23,14 @@ export function TerminalTab({
   scrollback = 5000,
   theme = 'dark',
   compact = false,
+  onClose,
 }: TerminalTabProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isRu = locale === 'ru';
   const containerRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XTerm | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
-  const [ptyId, setPtyId] = useState<string>('main');
+  const [, setPtyId] = useState<string>('main');
   const [connected, setConnected] = useState<boolean>(false);
 
   const activePtyIdRef = useRef<string | null>(null);
@@ -220,38 +223,57 @@ export function TerminalTab({
         compact ? '' : 'rounded-xl border border-hair'
       }`}
     >
-      <div className="flex items-center justify-between border-b border-hair px-3 py-1.5 bg-panel shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center justify-between gap-2 border-b border-hair px-3 py-1.5 bg-app/90 shrink-0 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <TerminalIcon className="h-3.5 w-3.5 text-primary shrink-0" />
-          <span className="text-xs font-semibold text-body shrink-0">{t('machine.terminal')}</span>
-          <span className="inline-flex items-center gap-1.5 text-[11px] text-muted shrink-0">
-            <span className={`status-dot ${connected ? 'status-dot-work' : 'status-dot-idle'}`} />
-            <span>{connected ? t('terminal.active') : t('terminal.disconnected')}</span>
+          <span className="text-xs font-semibold text-body shrink-0">
+            {isRu ? 'Терминал' : 'Shell'}
           </span>
+          <span
+            className={`status-dot shrink-0 ${connected ? 'status-dot-work' : 'status-dot-idle'}`}
+            title={connected ? t('terminal.active') : t('terminal.disconnected')}
+          />
           {cwd && (
-            <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono text-muted truncate max-w-[320px]">
-              <FolderOpen className="h-3 w-3 shrink-0" />
+            <span
+              className="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono text-muted truncate min-w-0 max-w-[340px]"
+              title={cwd}
+            >
+              <FolderOpen className="h-3 w-3 shrink-0 opacity-75" />
               <span className="truncate">{cwd}</span>
             </span>
           )}
-          <span className="hidden lg:inline text-[10px] font-mono text-subtle">{ptyId}</span>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
           <button
+            type="button"
             onClick={handleClear}
-            className="p-1.5 rounded-md text-muted hover:text-body hover:bg-card transition-colors"
-            title={t('terminal.clear', 'Clear terminal')}
+            className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted hover:text-body hover:bg-card transition-colors"
+            title={t('terminal.clear', isRu ? 'Очистить терминал' : 'Clear terminal')}
+            aria-label={t('terminal.clear', isRu ? 'Очистить терминал' : 'Clear terminal')}
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
           <button
+            type="button"
             onClick={handleReset}
-            className="p-1.5 rounded-md text-muted hover:text-body hover:bg-card transition-colors"
-            title={t('terminal.restart', 'Restart shell')}
+            className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted hover:text-body hover:bg-card transition-colors"
+            title={t('terminal.restart', isRu ? 'Перезапустить оболочку' : 'Restart shell')}
+            aria-label={t('terminal.restart', isRu ? 'Перезапустить оболочку' : 'Restart shell')}
           >
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted hover:text-body hover:bg-card transition-colors"
+              title={isRu ? 'Скрыть терминал (⌘J)' : 'Hide terminal (⌘J)'}
+              aria-label={isRu ? 'Скрыть терминал' : 'Hide terminal'}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 

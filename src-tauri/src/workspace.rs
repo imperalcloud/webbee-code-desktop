@@ -478,54 +478,273 @@ pub async fn workspace_remove_project(path: String) -> Result<Vec<WorkspaceProje
     Ok(list)
 }
 
+/// Environment variables that AppImage's `AppRun` commonly injects pointing into `/tmp/.mount_*`
+/// or `$APPDIR`, breaking host GUI binaries (`zenity`, `kdialog`, `yad`, `qarma`) with library/ABI
+/// mismatches (`symbol lookup error`, GTK4/GLib version conflicts) when spawned from an AppImage.
+const APPIMAGE_COLON_PATH_VARS: &[&str] = &[
+    "LD_LIBRARY_PATH",
+    "XDG_DATA_DIRS",
+    "GI_TYPELIB_PATH",
+    "GST_PLUGIN_SYSTEM_PATH",
+    "QT_PLUGIN_PATH",
+    "QML2_IMPORT_PATH",
+    "PATH",
+];
+
+const APPIMAGE_SCALAR_VARS: &[&str] = &[
+    "LD_PRELOAD",
+    "GTK_PATH",
+    "GTK_EXE_PREFIX",
+    "GTK_DATA_PREFIX",
+    "GTK_IM_MODULE_FILE",
+    "GDK_PIXBUF_MODULE_FILE",
+    "GDK_PIXBUF_MODULEDIR",
+    "GIO_MODULE_DIR",
+    "GIO_EXTRA_MODULES",
+    "GSETTINGS_SCHEMA_DIR",
+    "PYTHONHOME",
+    "PYTHONPATH",
+];
+
+/// Returns true if a path points inside an AppImage mount (`$APPDIR` or `/tmp/.mount_*`).
+fn is_appimage_path(entry: &str, appdir: Option<&str>) -> bool {
+    let trimmed = entry.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Some(dir) = appdir {
+        let dir = dir.trim_end_matches('/');
+        if !dir.is_empty() && (trimmed == dir || trimmed.starts_with(&format!("{}/", dir))) {
+            return true;
+        }
+    }
+    trimmed.contains("/.mount_") || trimmed.starts_with("/tmp/.mount_")
+}
+
+/// Filter AppImage mount paths out of a colon-separated env var value.
+/// Returns `None` if nothing remains (meaning the var should be removed).
+pub(crate) fn sanitize_appimage_path_list(value: &str, appdir: Option<&str>) -> Option<String> {
+    let kept: Vec<&str> = value
+        .split(':')
+        .filter(|part| !part.is_empty() && !is_appimage_path(part, appdir))
+        .collect();
+    if kept.is_empty() {
+        None
+    } else {
+        Some(kept.join(":"))
+    }
+}
+
+/// Compute sanitized env mutations `(set, remove)` for spawning a host Linux binary from an AppImage.
+pub(crate) fn compute_host_env_sanitization(
+    env_vars: &[(String, String)],
+) -> (Vec<(String, String)>, Vec<String>) {
+    let appdir = env_vars
+        .iter()
+        .find(|(k, _)| k == "APPDIR")
+        .map(|(_, v)| v.as_str());
+    let has_appimage = appdir.is_some()
+        || env_vars.iter().any(|(k, _)| k == "APPIMAGE")
+        || env_vars
+            .iter()
+            .any(|(k, v)| k == "LD_LIBRARY_PATH" && v.contains("/.mount_"));
+
+    if !has_appimage {
+        return (Vec::new(), Vec::new());
+    }
+
+    let mut to_set = Vec::new();
+    let mut to_remove = Vec::new();
+
+    for (key, val) in env_vars {
+        if APPIMAGE_COLON_PATH_VARS.contains(&key.as_str()) {
+            let cleaned = sanitize_appimage_path_list(val, appdir);
+            if cleaned.as_deref() != Some(val.as_str()) {
+                match cleaned {
+                    Some(v) => to_set.push((key.clone(), v)),
+                    None => to_remove.push(key.clone()),
+                }
+            }
+        } else if APPIMAGE_SCALAR_VARS.contains(&key.as_str()) {
+            if is_appimage_path(val, appdir)
+                || val
+                    .split(':')
+                    .any(|part| is_appimage_path(part, appdir))
+                || val
+                    .split_whitespace()
+                    .any(|part| is_appimage_path(part, appdir))
+            {
+                to_remove.push(key.clone());
+            }
+        }
+    }
+
+    (to_set, to_remove)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LinuxPickerOutcome {
+    Selected(String),
+    Cancelled,
+    Failed(String),
+}
+
+/// Classify a Linux GUI picker (`zenity` / `kdialog` / `yad` / `qarma`) exit result so a
+/// dynamic-linker or GTK crash (common inside AppImage) falls through to the next picker
+/// instead of silently looking like user cancellation.
+pub(crate) fn classify_linux_picker_output(
+    tool: &str,
+    exit_code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+) -> LinuxPickerOutcome {
+    if exit_code == Some(0) {
+        let p = stdout.trim().to_string();
+        if !p.is_empty() {
+            return LinuxPickerOutcome::Selected(p);
+        }
+        return LinuxPickerOutcome::Cancelled;
+    }
+
+    let stderr_lower = stderr.to_lowercase();
+    let looks_like_crash = stderr_lower.contains("symbol lookup error")
+        || stderr_lower.contains("cannot open shared object")
+        || stderr_lower.contains("version `glibc")
+        || stderr_lower.contains("cannot open display")
+        || stderr_lower.contains("failed to open display")
+        || stderr_lower.contains("no display")
+        || stderr_lower.contains("segmentation fault")
+        || stderr_lower.contains("undefined symbol");
+
+    // Exit code 1 (or 5 timeout in zenity, 252 ESC in yad) without fatal crash indicators is user cancel.
+    if !looks_like_crash && matches!(exit_code, Some(1) | Some(5) | Some(252)) {
+        return LinuxPickerOutcome::Cancelled;
+    }
+
+    let detail = stderr.trim();
+    let code_str = exit_code
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| "signal".to_string());
+    LinuxPickerOutcome::Failed(if detail.is_empty() {
+        format!("{} exited with status {}", tool, code_str)
+    } else {
+        format!(
+            "{} failed (exit {}): {}",
+            tool,
+            code_str,
+            detail.lines().next().unwrap_or(detail)
+        )
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn host_linux_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    let current_env: Vec<(String, String)> = std::env::vars().collect();
+    let (to_set, to_remove) = compute_host_env_sanitization(&current_env);
+    for key in to_remove {
+        cmd.env_remove(key);
+    }
+    for (key, val) in to_set {
+        cmd.env(key, val);
+    }
+    cmd
+}
+
+#[cfg(target_os = "linux")]
+fn pick_folder_linux_sync() -> Result<Option<String>, String> {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_lowercase();
+    let prefer_kde = desktop.contains("kde") || desktop.contains("plasma");
+
+    let candidates: Vec<(&str, Vec<&str>)> = if prefer_kde {
+        vec![
+            ("kdialog", vec!["--getexistingdirectory", ".", "--title", "Select Workspace Folder"]),
+            ("zenity", vec!["--file-selection", "--directory", "--title=Select Workspace Folder"]),
+            ("yad", vec!["--file", "--directory", "--title=Select Workspace Folder"]),
+            ("qarma", vec!["--file-selection", "--directory", "--title=Select Workspace Folder"]),
+        ]
+    } else {
+        vec![
+            ("zenity", vec!["--file-selection", "--directory", "--title=Select Workspace Folder"]),
+            ("kdialog", vec!["--getexistingdirectory", ".", "--title", "Select Workspace Folder"]),
+            ("yad", vec!["--file", "--directory", "--title=Select Workspace Folder"]),
+            ("qarma", vec!["--file-selection", "--directory", "--title=Select Workspace Folder"]),
+        ]
+    };
+
+    let mut errors: Vec<String> = Vec::new();
+
+    for (tool, args) in candidates {
+        match host_linux_command(tool).args(&args).output() {
+            Ok(out) => {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                match classify_linux_picker_output(tool, out.status.code(), &stdout, &stderr) {
+                    LinuxPickerOutcome::Selected(p) => return Ok(Some(p)),
+                    LinuxPickerOutcome::Cancelled => return Ok(None),
+                    LinuxPickerOutcome::Failed(reason) => errors.push(reason),
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => errors.push(format!("{}: {}", tool, e)),
+        }
+    }
+
+    // Fallback: host Python tkinter folder dialog (works on systems without zenity/kdialog)
+    let py_script = "import tkinter as tk; from tkinter import filedialog; r = tk.Tk(); r.withdraw(); p = filedialog.askdirectory(title='Select Workspace Folder'); print(p or '')";
+    if let Ok(out) = host_linux_command("python3").args(["-c", py_script]).output() {
+        if out.status.success() {
+            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            return Ok(if p.is_empty() { None } else { Some(p) });
+        } else {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if !stderr.trim().is_empty() {
+                errors.push(format!(
+                    "python3 tkinter: {}",
+                    stderr.lines().next().unwrap_or("")
+                ));
+            }
+        }
+    }
+
+    if errors.is_empty() {
+        Err("No folder picker available (install zenity or kdialog, or enter the folder path manually)".to_string())
+    } else {
+        Err(format!(
+            "Could not open system folder dialog ({}). You can also enter the folder path manually.",
+            errors.join("; ")
+        ))
+    }
+}
+
 #[tauri::command]
 pub async fn workspace_pick_folder() -> Result<Option<String>, String> {
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(out) = Command::new("zenity")
-            .args(["--file-selection", "--directory", "--title=Select Workspace Folder"])
-            .output()
+    tokio::task::spawn_blocking(|| {
+        #[cfg(target_os = "linux")]
         {
-            if out.status.success() {
-                let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if !p.is_empty() {
-                    return Ok(Some(p));
+            return pick_folder_linux_sync();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(out) = Command::new("osascript")
+                .args(["-e", "POSIX path of (choose folder with prompt \"Select Workspace Folder\")"])
+                .output()
+            {
+                if out.status.success() {
+                    let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if !p.is_empty() {
+                        return Ok(Some(p));
+                    }
                 }
-            } else {
                 return Ok(None);
             }
-        }
-        if let Ok(out) = Command::new("kdialog")
-            .args(["--getexistingdirectory", "."])
-            .output()
-        {
-            if out.status.success() {
-                let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if !p.is_empty() {
-                    return Ok(Some(p));
-                }
-            }
             return Ok(None);
         }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(out) = Command::new("osascript")
-            .args(["-e", "POSIX path of (choose folder with prompt \"Select Workspace Folder\")"])
-            .output()
+        #[cfg(target_os = "windows")]
         {
-            if out.status.success() {
-                let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if !p.is_empty() {
-                    return Ok(Some(p));
-                }
-            }
-            return Ok(None);
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let script = r#"
+            let script = r#"
 Add-Type -AssemblyName System.Windows.Forms
 $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
 $dlg.Description = 'Select Workspace Folder'
@@ -535,20 +754,25 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     Write-Output $dlg.SelectedPath
 }
 "#;
-        if let Ok(out) = hidden_command("powershell.exe")
-            .args(["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", script])
-            .output()
-        {
-            if out.status.success() {
-                let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if !p.is_empty() {
-                    return Ok(Some(p));
+            if let Ok(out) = hidden_command("powershell.exe")
+                .args(["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", script])
+                .output()
+            {
+                if out.status.success() {
+                    let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if !p.is_empty() {
+                        return Ok(Some(p));
+                    }
                 }
+                return Ok(None);
             }
             return Ok(None);
         }
-    }
-    Ok(None)
+        #[allow(unreachable_code)]
+        Ok(None)
+    })
+    .await
+    .map_err(|e| format!("Folder dialog task failed: {}", e))?
 }
 
 fn git_status_map(workspace_root: &Path) -> std::collections::HashMap<String, String> {
@@ -1143,5 +1367,57 @@ mod tests {
         assert_eq!(detect_language(Path::new("src/App.tsx")), "typescript");
         assert_eq!(detect_language(Path::new("src/main.rs")), "rust");
         assert_eq!(detect_language(Path::new("Dockerfile")), "dockerfile");
+    }
+
+    #[test]
+    fn test_compute_host_env_sanitization_strips_appimage_mounts() {
+        let env = vec![
+            ("APPIMAGE".to_string(), "/home/u/Webbee.AppImage".to_string()),
+            ("APPDIR".to_string(), "/tmp/.mount_WebbeeXYZ".to_string()),
+            (
+                "LD_LIBRARY_PATH".to_string(),
+                "/tmp/.mount_WebbeeXYZ/usr/lib:/usr/local/lib".to_string(),
+            ),
+            (
+                "GTK_PATH".to_string(),
+                "/tmp/.mount_WebbeeXYZ/usr/lib/gtk-3.0".to_string(),
+            ),
+            (
+                "GIO_MODULE_DIR".to_string(),
+                "/tmp/.mount_WebbeeXYZ/usr/lib/gio/modules".to_string(),
+            ),
+            (
+                "XDG_DATA_DIRS".to_string(),
+                "/tmp/.mount_WebbeeXYZ/usr/share:/usr/share".to_string(),
+            ),
+            ("HOME".to_string(), "/home/u".to_string()),
+        ];
+        let (to_set, to_remove) = compute_host_env_sanitization(&env);
+        assert!(to_set.contains(&("LD_LIBRARY_PATH".to_string(), "/usr/local/lib".to_string())));
+        assert!(to_set.contains(&("XDG_DATA_DIRS".to_string(), "/usr/share".to_string())));
+        assert!(to_remove.contains(&"GTK_PATH".to_string()));
+        assert!(to_remove.contains(&"GIO_MODULE_DIR".to_string()));
+        assert!(!to_remove.contains(&"HOME".to_string()));
+    }
+
+    #[test]
+    fn test_classify_linux_picker_output_distinguishes_cancel_vs_appimage_crash() {
+        assert_eq!(
+            classify_linux_picker_output("zenity", Some(0), "/home/u/repo\n", ""),
+            LinuxPickerOutcome::Selected("/home/u/repo".to_string())
+        );
+        assert_eq!(
+            classify_linux_picker_output("zenity", Some(1), "", ""),
+            LinuxPickerOutcome::Cancelled
+        );
+        assert!(matches!(
+            classify_linux_picker_output(
+                "zenity",
+                Some(127),
+                "",
+                "zenity: symbol lookup error: /tmp/.mount_Webbee/usr/lib/libgio-2.0.so.0: undefined symbol"
+            ),
+            LinuxPickerOutcome::Failed(_)
+        ));
     }
 }

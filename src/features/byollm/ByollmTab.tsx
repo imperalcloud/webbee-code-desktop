@@ -690,6 +690,15 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
   const checkerSlot = cloudConfig.models.answer_checker;
   const showByollmSettings = cloudConfig.enabled || byollmPanelExpanded;
 
+  const configuredSlotsCount = useMemo(() => {
+    let count = 0;
+    if (mainSlot.provider && mainSlot.model) count += 1;
+    if (fastSlot.provider && fastSlot.model) count += 1;
+    if (reasoningSlot.provider && reasoningSlot.model) count += 1;
+    if (checkerSlot.mode === 'custom' && checkerSlot.provider && checkerSlot.model) count += 1;
+    return count;
+  }, [mainSlot, fastSlot, reasoningSlot, checkerSlot]);
+
   const handleSelectImperalMode = async () => {
     setByollmPanelExpanded(false);
     if (cloudConfig.enabled) {
@@ -699,89 +708,204 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
 
   const handleSelectByollmMode = async () => {
     setByollmPanelExpanded(true);
-    if (
-      !cloudConfig.enabled &&
-      connectedCloudProviders.length > 0 &&
-      Boolean(mainSlot.provider && mainSlot.model)
-    ) {
-      await handleToggleMasterEnabled();
+    if (!cloudConfig.enabled) {
+      if (connectedCloudProviders.length === 0) {
+        setSubTab('providers');
+        return;
+      }
+      if (mainSlot.provider && mainSlot.model) {
+        await handleToggleMasterEnabled();
+      }
     }
   };
 
   return (
     <div className="w-full min-w-0 max-w-4xl mx-auto flex flex-col gap-4 sm:gap-5">
-      {/* Canonical Mode Switcher: Imperal AI | BYOLLM */}
-      <div className="rounded-2xl border border-hair bg-panel p-4 sm:p-5 flex flex-col gap-3 min-w-0">
-        <div className="flex items-center justify-between gap-2 min-w-0">
-          <div
-            role="tablist"
-            aria-label={isRu ? 'Режим модели' : 'Model mode'}
-            className="grid grid-cols-2 flex-1 rounded-xl border border-hair bg-app p-1 gap-1"
-            data-testid="byollm-mode-switcher"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={!showByollmSettings}
-              disabled={saving || loadingConfig}
-              onClick={() => void handleSelectImperalMode()}
-              data-testid="byollm-mode-imperal"
-              className={`min-h-[40px] rounded-lg px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
-                !showByollmSettings
-                  ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] shadow-sm'
-                  : 'text-muted hover:text-body'
-              }`}
-            >
-              Imperal AI
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={showByollmSettings}
-              disabled={saving || loadingConfig}
-              onClick={() => void handleSelectByollmMode()}
-              data-testid="byollm-mode-byollm"
-              className={`min-h-[40px] rounded-lg px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5 ${
-                showByollmSettings
-                  ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] shadow-sm'
-                  : 'text-muted hover:text-body'
-              }`}
-            >
-              <span>BYOLLM</span>
-              {cloudConfig.enabled && (
-                <span className="h-1.5 w-1.5 rounded-full bg-[var(--imp-color-success)]" />
-              )}
-            </button>
+      {/* Canonical Master BYOLLM Card — aligned 1:1 with Panel AIProviderSection.tsx */}
+      <div
+        data-testid="byollm-master-card"
+        className="rounded-2xl border border-hair bg-panel p-4 sm:p-5 flex flex-col gap-4 min-w-0"
+      >
+        {/* Header: AI Provider (BYOLLM) + Refresh (min-h-[44px]) */}
+        <div className="flex items-start justify-between gap-3 min-w-0">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-semibold text-body leading-snug">
+              {isRu ? 'AI-провайдер (BYOLLM)' : 'AI Provider (BYOLLM)'}
+            </h2>
+            <p className="text-xs text-muted mt-0.5 leading-relaxed">
+              {cloudOnly
+                ? isRu
+                  ? 'Выберите управляемый Imperal Cloud или свои ключи API — настройки синхронизируются с Panel, Desktop и Mobile.'
+                  : 'Switch between managed Imperal Cloud or your own API keys — synced across Panel, Desktop, and Mobile.'
+                : isRu
+                  ? 'Выберите управляемый Imperal Cloud, облачные ключи Vault (Panel / Desktop / Mobile) или локальные модели Ollama / LM Studio.'
+                  : 'Switch between managed Imperal Cloud, cloud Vault API keys (Panel / Desktop / Mobile), or local Ollama / LM Studio models.'}
+            </p>
           </div>
-
           <button
             type="button"
             onClick={() => void loadCloudConfig()}
             disabled={loadingConfig}
-            className="min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-xl border border-hair bg-card text-muted hover:text-body disabled:opacity-50 shrink-0"
-            title={isRu ? 'Обновить настройки' : 'Refresh settings'}
-            aria-label={isRu ? 'Обновить настройки' : 'Refresh settings'}
+            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-hair bg-card px-3.5 text-xs font-medium text-body hover:border-[var(--imp-color-primary)]/60 disabled:opacity-50 transition-colors shrink-0"
+            title={isRu ? 'Обновить настройки' : 'Refresh'}
+            aria-label={isRu ? 'Обновить настройки' : 'Refresh'}
           >
-            <RefreshCw className={`h-4 w-4 ${loadingConfig ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 text-primary ${loadingConfig ? 'animate-spin' : ''}`} />
+            <span>{isRu ? 'Обновить' : 'Refresh'}</span>
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-          <p className="text-xs text-muted leading-relaxed">
-            {!showByollmSettings
-              ? isRu
-                ? 'Управляемые модели Imperal Cloud активны на всех ваших устройствах (Panel, Desktop, Mobile). Нажмите BYOLLM, чтобы подключить свои ключи.'
-                : 'Imperal Cloud managed models are active across all your surfaces (Panel, Desktop, Mobile). Tap BYOLLM to configure your own provider keys.'
-              : cloudOnly
-                ? isRu
-                  ? 'Подключите свои API-ключи в облачном Vault — единая настройка для Panel, Desktop и Mobile.'
-                  : 'Connect your own API keys in cloud Vault — synced across Panel, Desktop, and Mobile.'
-                : isRu
-                  ? 'Подключите свои API-ключи в облачном Vault (синхронизируется между Panel, Desktop и Mobile) или запустите локальные модели Ollama / LM Studio.'
-                  : 'Connect your own API keys in cloud Vault (synced across Panel, Desktop, and Mobile) or run local Ollama / LM Studio models.'}
-          </p>
+        {/* Top Engine Mode Switcher: 2-column cards (Imperal Cloud vs Bring Your Own LLM) */}
+        <div
+          role="radiogroup"
+          aria-label={isRu ? 'Режим AI-движка' : 'AI engine mode'}
+          data-testid="byollm-mode-switcher"
+          className="grid grid-cols-1 lg:grid-cols-2 gap-3"
+        >
+          <button
+            type="button"
+            role="radio"
+            aria-checked={!cloudConfig.enabled}
+            disabled={saving || loadingConfig}
+            onClick={() => void handleSelectImperalMode()}
+            data-testid="byollm-mode-imperal"
+            className={`min-h-[68px] rounded-xl border p-3.5 text-left transition-all disabled:opacity-50 flex items-start justify-between gap-3 ${
+              !cloudConfig.enabled
+                ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/10 shadow-xs'
+                : 'border-hair bg-app/75 hover:border-[var(--imp-color-primary)]/45 hover:bg-card/60'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <span
+                className={`mt-0.5 h-8 w-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                  !cloudConfig.enabled
+                    ? 'bg-[var(--imp-color-primary)]/18 border-[var(--imp-color-primary)]/40 text-primary'
+                    : 'bg-panel border-hair text-muted'
+                }`}
+              >
+                <Sparkles className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-body">Imperal Cloud</div>
+                <div className="text-[11px] text-muted mt-0.5 leading-snug">
+                  {isRu
+                    ? 'Управляемые модели Imperal, без настройки ключей'
+                    : 'Managed Imperal routing, zero key setup'}
+                </div>
+              </div>
+            </div>
+            {!cloudConfig.enabled && (
+              <UiBadge variant="success" label={isRu ? 'Активно' : 'Active'} />
+            )}
+          </button>
 
-          {showByollmSettings && !cloudConfig.enabled && connectedCloudProviders.length > 0 && (
+          <button
+            type="button"
+            role="radio"
+            aria-checked={cloudConfig.enabled}
+            disabled={saving || loadingConfig}
+            onClick={() => void handleSelectByollmMode()}
+            data-testid="byollm-mode-byollm"
+            className={`min-h-[68px] rounded-xl border p-3.5 text-left transition-all disabled:opacity-50 flex items-start justify-between gap-3 ${
+              cloudConfig.enabled
+                ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/10 shadow-xs'
+                : showByollmSettings
+                  ? 'border-[var(--imp-color-primary)]/50 bg-card/70'
+                  : 'border-hair bg-app/75 hover:border-[var(--imp-color-primary)]/45 hover:bg-card/60'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <span
+                className={`mt-0.5 h-8 w-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                  cloudConfig.enabled
+                    ? 'bg-[var(--imp-color-primary)]/18 border-[var(--imp-color-primary)]/40 text-primary'
+                    : 'bg-panel border-hair text-muted'
+                }`}
+              >
+                <KeyRound className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-body">Bring Your Own LLM</div>
+                <div className="text-[11px] text-muted mt-0.5 leading-snug">
+                  {cloudConfig.enabled && mainSlot.model
+                    ? `${getProviderMeta(mainSlot.provider)?.label || mainSlot.provider} · ${mainSlot.model.split('/').pop()}`
+                    : isRu
+                      ? 'Свои ключи OpenRouter, Anthropic, OpenAI и др.'
+                      : 'Your own OpenRouter, Anthropic, OpenAI & local keys'}
+                </div>
+              </div>
+            </div>
+            {cloudConfig.enabled ? (
+              <UiBadge variant="success" label={isRu ? 'Активно' : 'Active'} />
+            ) : (
+              showByollmSettings && (
+                <UiBadge variant="info" label={isRu ? 'Настройка' : 'Setup'} />
+              )
+            )}
+          </button>
+        </div>
+
+        {/* Compact 4-Column Status Strip (Providers, Model slots, Fallback, Monthly usage) */}
+        <div
+          data-testid="byollm-status-strip"
+          className="grid grid-cols-2 lg:grid-cols-4 gap-2.5"
+        >
+          <div className="rounded-xl border border-hair bg-app/70 px-3 py-2.5 min-w-0">
+            <div className="text-[10px] font-medium uppercase tracking-wider text-subtle truncate">
+              {isRu ? 'Провайдеры' : 'Providers'}
+            </div>
+            <div className="text-xs font-semibold text-body mt-0.5 truncate">
+              {isRu
+                ? `${connectedCloudProviders.length} подключено`
+                : `${connectedCloudProviders.length} connected`}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-hair bg-app/70 px-3 py-2.5 min-w-0">
+            <div className="text-[10px] font-medium uppercase tracking-wider text-subtle truncate">
+              {isRu ? 'Слоты моделей' : 'Model slots'}
+            </div>
+            <div className="text-xs font-semibold text-body mt-0.5 truncate tabular-nums">
+              {isRu ? `${configuredSlotsCount}/4 настроено` : `${configuredSlotsCount}/4 configured`}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-hair bg-app/70 px-3 py-2.5 min-w-0">
+            <div className="text-[10px] font-medium uppercase tracking-wider text-subtle truncate">
+              {isRu ? 'Фолбэк' : 'Fallback'}
+            </div>
+            <div className="text-xs font-semibold text-body mt-0.5 truncate">
+              {cloudConfig.fallback_mode === 'platform'
+                ? 'Imperal Cloud'
+                : isRu
+                  ? 'Строгая ошибка'
+                  : 'Strict error'}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-hair bg-app/70 px-3 py-2.5 min-w-0">
+            <div className="text-[10px] font-medium uppercase tracking-wider text-subtle truncate">
+              {isRu ? 'Расход за месяц' : 'Monthly usage'}
+            </div>
+            <div className="text-xs font-semibold text-body mt-0.5 truncate tabular-nums">
+              {cloudConfig.enabled
+                ? isRu
+                  ? 'Прямой биллинг'
+                  : 'Provider billed'
+                : desktopShell?.wallet?.balance != null
+                  ? `${desktopShell.wallet.balance.toLocaleString()} tok`
+                  : 'Imperal Cloud'}
+            </div>
+          </div>
+        </div>
+
+        {showByollmSettings && !cloudConfig.enabled && connectedCloudProviders.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-hair/70">
+            <span className="text-xs text-muted">
+              {isRu
+                ? 'Провайдер подключён — нажмите кнопку, чтобы переключить маршрутизацию на BYOLLM.'
+                : 'Provider connected — activate BYOLLM to route requests through your keys.'}
+            </span>
             <button
               type="button"
               disabled={saving || loadingConfig}
@@ -791,8 +915,8 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
               <span className="h-2 w-2 rounded-full bg-[var(--imp-color-success)]" />
               <span>{isRu ? 'Активировать BYOLLM' : 'Activate BYOLLM'}</span>
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       {showByollmSettings && (

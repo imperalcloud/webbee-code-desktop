@@ -15,7 +15,8 @@ import {
   Sun,
 } from 'lucide-react';
 import type { ResolvedLocale } from '../../lib/ui-helpers';
-import { VerificationCenterView } from '../verification/VerificationCenterView';
+import { UnifiedSecurityCenter } from '../../components/UnifiedSecurityCenter';
+import { UnifiedSessionsHub } from '../../components/UnifiedSessionsHub';
 import { useVerificationCenter } from '../verification/useVerificationCenter';
 import { MobileSheet } from './MobileSheet';
 import { MobileVoiceOverlay } from './MobileVoiceOverlay';
@@ -240,7 +241,7 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
       {/* Primary full-bleed Conversations canvas (no second sub-bar row on mobile) */}
       <main className="imp-mobile-main imp-mobile-main--chat">{children}</main>
 
-      {/* Security Center Sheet */}
+      {/* Security Center Sheet (UnifiedSecurityCenter) */}
       <MobileSheet
         open={activeSheet === 'security'}
         title={c.security}
@@ -259,21 +260,32 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
           </button>
         }
       >
-        <VerificationCenterView
-          token={token}
-          gatewayUrl={gatewayUrl}
-          panelUrl={panelUrl}
-          language={locale}
-          compact
-          hideHeader
-          controller={vc}
-          sections={['approvals', 'device', 'sessions']}
-          initialSection="all"
-          onOpenExternalUrl={onOpenExternalUrl}
-        />
+        <div className="p-3">
+          <UnifiedSecurityCenter
+            confirmations={vc.confirmations}
+            sessions={vc.sessions}
+            locale={locale}
+            variant="sheet"
+            panelUrl={panelUrl}
+            pendingGateId={vc.pendingGateId}
+            pendingSessionId={vc.pendingSessionId}
+            revokingOthers={vc.revokingOthers}
+            approvingDevice={vc.approvingDevice}
+            denyingDevice={vc.denyingDevice}
+            refreshing={vc.refreshing}
+            errors={vc.snapshot.errors}
+            onRefresh={vc.refresh}
+            onDecideConfirmation={vc.decideConfirmation}
+            onApproveDeviceCode={vc.approveDeviceCode}
+            onDenyDeviceCode={vc.denyDeviceCode}
+            onRevokeSession={vc.revokeSession}
+            onRevokeOtherSessions={vc.revokeOtherSessions}
+            onOpenExternalUrl={onOpenExternalUrl}
+          />
+        </div>
       </MobileSheet>
 
-      {/* Activity Center Sheet */}
+      {/* Sessions & Agents Hub Sheet (UnifiedSessionsHub) */}
       <MobileSheet
         open={activeSheet === 'activity'}
         title={c.activity}
@@ -292,18 +304,16 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
           </button>
         }
       >
-        <VerificationCenterView
-          token={token}
-          gatewayUrl={gatewayUrl}
-          panelUrl={panelUrl}
-          language={locale}
-          compact
-          hideHeader
-          controller={vc}
-          sections={['agents']}
-          initialSection="agents"
-          onOpenExternalUrl={onOpenExternalUrl}
-        />
+        <div className="p-3">
+          <UnifiedSessionsHub
+            agents={vc.agents}
+            rooms={vc.rooms}
+            locale={locale}
+            variant="sheet"
+            refreshing={vc.refreshing}
+            onRefresh={() => vc.refresh()}
+          />
+        </div>
       </MobileSheet>
 
       {/* Draggable Bottom Menu Sheet (all secondary actions consolidated here) */}

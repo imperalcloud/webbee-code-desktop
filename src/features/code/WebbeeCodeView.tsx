@@ -1710,33 +1710,9 @@ export const WebbeeCodeView: React.FC<WebbeeCodeViewProps> = ({
         </div>
       </div>
 
-      {/* Embedded Local PTY Terminal Drawer (⌘J / /terminal) */}
+      {/* Embedded Local PTY Terminal Drawer (⌘J / /terminal) — single unified toolbar */}
       {terminalOpen && (
         <div className="h-56 sm:h-64 border-t border-hair bg-panel flex flex-col shrink-0">
-          <div className="px-3 py-1 border-b border-hair flex items-center justify-between text-[11px] bg-app">
-            <div className="flex items-center gap-2 font-mono text-muted">
-              <TerminalIcon className="h-3.5 w-3.5 text-primary" />
-              <span className="text-body font-semibold">
-                {isRu ? 'Встроенный терминал' : 'Embedded Shell'}
-              </span>
-              {currentProject?.path && (
-                <span className="truncate max-w-[260px] text-[10px]">{currentProject.path}</span>
-              )}
-              {settings.memory_limit_mb && settings.memory_limit_mb > 0 ? (
-                <span className="px-1.5 py-0.5 rounded bg-panel border border-hair text-[10px]">
-                  RAM ≤ {settings.memory_limit_mb} MB
-                </span>
-              ) : null}
-            </div>
-            <button
-              type="button"
-              onClick={() => setTerminalOpen(false)}
-              className="p-1 rounded hover:bg-card text-muted hover:text-body"
-              title={isRu ? 'Скрыть терминал (⌘J)' : 'Hide terminal (⌘J)'}
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
           <div className="flex-1 min-h-0">
             <TerminalTab
               key={currentProject?.path || 'default-pty'}
@@ -1746,6 +1722,7 @@ export const WebbeeCodeView: React.FC<WebbeeCodeViewProps> = ({
               scrollback={settings.terminal_scrollback}
               theme={resolvedTheme}
               compact
+              onClose={() => setTerminalOpen(false)}
             />
           </div>
         </div>

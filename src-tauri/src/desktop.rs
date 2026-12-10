@@ -720,6 +720,110 @@ pub fn open_offline_fallback(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Sanitize notification title/body for native OS notification APIs.
+pub fn sanitize_notification_text(raw: &str, max_chars: usize) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| match c {
+            '\n' | '\r' | '\t' => ' ',
+            c if c.is_control() => ' ',
+            other => other,
+        })
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max_chars {
+        collapsed
+    } else {
+        let truncated: String = collapsed.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{}…", truncated.trim_end())
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn send_os_notification(title: String, body: String) -> Result<bool, String> {
+    let clean_title = sanitize_notification_text(&title, 100);
+    let clean_body = sanitize_notification_text(&body, 260);
+    let final_title = if clean_title.is_empty() {
+        "Webbee".to_string()
+    } else {
+        clean_title
+    };
+    let final_body = if clean_body.is_empty() {
+        "Waiting for your reply".to_string()
+    } else {
+        clean_body
+    };
+
+    tokio::task::spawn_blocking(move || -> Result<bool, String> {
+        #[cfg(target_os = "macos")]
+        {
+            let status = std::process::Command::new("osascript")
+                .args([
+                    "-e",
+                    "on run argv",
+                    "-e",
+                    "display notification (item 1 of argv) with title (item 2 of argv)",
+                    "-e",
+                    "end run",
+                    "--",
+                    &final_body,
+                    &final_title,
+                ])
+                .status()
+                .map_err(|e| format!("Failed to invoke osascript notification: {}", e))?;
+            Ok(status.success())
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            let mut cmd = std::process::Command::new("notify-send");
+            cmd.args(["--app-name=Webbee", "--", &final_title, &final_body]);
+            // Avoid AppImage bundled libs breaking host notify-send
+            if std::env::var_os("APPIMAGE").is_some() || std::env::var_os("APPDIR").is_some() {
+                cmd.env_remove("LD_LIBRARY_PATH");
+                cmd.env_remove("LD_PRELOAD");
+            }
+            match cmd.status() {
+                Ok(s) => Ok(s.success()),
+                Err(_) => Ok(false),
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            let script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+$n = New-Object System.Windows.Forms.NotifyIcon
+$n.Icon = [System.Drawing.SystemIcons]::Information
+$n.BalloonTipTitle = $env:WEBBEE_NOTIF_TITLE
+$n.BalloonTipText = $env:WEBBEE_NOTIF_BODY
+$n.Visible = $true
+$n.ShowBalloonTip(4000)
+Start-Sleep -Milliseconds 4200
+$n.Dispose()
+"#;
+            let status = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script])
+                .env("WEBBEE_NOTIF_TITLE", &final_title)
+                .env("WEBBEE_NOTIF_BODY", &final_body)
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .map_err(|e| format!("Failed to invoke Windows notification: {}", e))?;
+            Ok(status.success())
+        }
+
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        {
+            let _ = (final_title, final_body);
+            Ok(false)
+        }
+    })
+    .await
+    .map_err(|e| format!("Notification task join error: {}", e))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -801,6 +905,18 @@ mod tests {
         assert_eq!(normalize_tool_tab(Some("settings")), "settings");
         assert_eq!(normalize_tool_tab(Some("../evil")), "terminal");
         assert_eq!(normalize_tool_tab(None), "terminal");
+    }
+
+    #[test]
+    fn test_sanitize_notification_text_strips_controls_and_truncates() {
+        assert_eq!(
+            sanitize_notification_text("  Webbee\n\treplied\r\nready!  ", 64),
+            "Webbee replied ready!"
+        );
+        let long = "a".repeat(50);
+        let truncated = sanitize_notification_text(&long, 10);
+        assert_eq!(truncated.chars().count(), 10);
+        assert!(truncated.ends_with('…'));
     }
 
     #[test]

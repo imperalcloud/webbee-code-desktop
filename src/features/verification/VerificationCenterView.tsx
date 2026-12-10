@@ -202,8 +202,8 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
   return (
     <div
       data-testid="verification-center"
-      className={`mx-auto w-full max-w-5xl ${
-        compact ? 'px-3 py-3' : 'px-3.5 py-4 sm:px-6 sm:py-6'
+      className={`mx-auto w-full min-w-0 max-w-5xl overflow-x-hidden ${
+        compact ? 'px-0.5 py-0.5' : 'px-3.5 py-4 sm:px-6 sm:py-6'
       } ${className}`}
     >
       {/* Top Hero Header */}
@@ -348,7 +348,9 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
           {sectionTabs.length > 1 && (
             <nav
               aria-label={copy.title}
-              className="imp-no-scrollbar mt-4 flex items-center gap-1.5 overflow-x-auto pb-0.5"
+              className={`imp-no-scrollbar mt-3 flex items-center gap-1.5 pb-0.5 ${
+                compact ? 'flex-wrap' : 'overflow-x-auto'
+              }`}
             >
               {sectionTabs.map((tab) => {
                 const isActive = activeSection === tab.id;
@@ -359,7 +361,9 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                     data-testid={`verification-tab-${tab.id}`}
                     aria-pressed={isActive}
                     onClick={() => setActiveSection(tab.id)}
-                    className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition-colors ${
+                    className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-medium transition-colors ${
+                      compact ? 'min-h-[32px] px-3 py-1' : 'min-h-[44px] min-w-[44px] px-4 py-2'
+                    } ${
                       isActive
                         ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
                         : 'border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
@@ -400,7 +404,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
           )}
 
           {/* Main Sections Stack */}
-          <div className={`${hideHeader && compact && allowedSections.length <= 1 ? '' : 'mt-4'} space-y-4`}>
+          <div className={`${hideHeader && compact && allowedSections.length <= 1 ? '' : 'mt-3'} space-y-3 min-w-0 max-w-full`}>
             {showApprovals && (
               <ApprovalsPanel
                 gates={vc.confirmations}
@@ -408,6 +412,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                 copy={copy.approvals}
                 pendingGateId={vc.pendingGateId}
                 panelUrl={panelUrl}
+                compact={compact}
                 onDecide={vc.decideConfirmation}
                 onOpenExternalUrl={onOpenExternalUrl}
               />
@@ -418,6 +423,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                 copy={copy.device}
                 busy={vc.approvingDevice}
                 denying={vc.denyingDevice}
+                compact={compact}
                 onApprove={vc.approveDeviceCode}
                 onDeny={vc.denyDeviceCode}
               />
@@ -430,6 +436,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                 copy={copy.sessions}
                 pendingSessionId={vc.pendingSessionId}
                 revokingOthers={vc.revokingOthers}
+                compact={compact}
                 onRevoke={vc.revokeSession}
                 onRevokeOthers={vc.revokeOtherSessions}
               />
@@ -441,6 +448,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                 rooms={vc.rooms}
                 locale={locale}
                 copy={copy.agents}
+                compact={compact}
               />
             )}
           </div>

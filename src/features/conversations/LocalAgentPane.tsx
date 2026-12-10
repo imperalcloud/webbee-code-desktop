@@ -1,24 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowUp,
-  Brain,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Compass,
+  Copy,
+  Eye,
   FileDiff,
   FolderOpen,
   GitBranch,
-  Layers,
   ListChecks,
+  Lock,
   LogOut,
+  MessageSquare,
   PanelLeftOpen,
   Plus,
   Radio,
   RefreshCw,
   RotateCcw,
+  Share2,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -26,7 +28,7 @@ import {
   Square,
   Terminal as TerminalIcon,
   Users,
-  Wrench,
+  Volume2,
   X,
   XCircle,
   Zap,
@@ -51,6 +53,17 @@ import {
   parseCodeSlashCommand,
 } from '../code/codeCommands';
 import { TerminalTab } from '../terminal/TerminalTab';
+import {
+  UnifiedPromptComposer,
+  type UnifiedComposerAttachment,
+  type UnifiedTtsReplyMode,
+} from '../../components/UnifiedPromptComposer';
+import { useVoiceDictation } from '../../hooks/useVoiceDictation';
+import { mobileAudioPlayer } from '../mobile/mobileVoice';
+import {
+  AgentActivityGroup,
+  type ActivityGroupEntry,
+} from '../../components/FunctionCallBlock';
 import type {
   AgentMode,
   DesktopSettings,
@@ -81,6 +94,11 @@ export interface LocalAgentPaneProps {
   onMarathonToggle: () => void;
   onOpenDrawer: () => void;
   connectedSessionsSlot?: React.ReactNode;
+  speakingMsgId?: string | null;
+  onSpeakMessage?: (msgId: string, text: string) => void | Promise<void>;
+  voiceReplyMode?: UnifiedTtsReplyMode;
+  onChangeVoiceReplyMode?: (mode: UnifiedTtsReplyMode) => void;
+  onOpenLiveVoice?: () => void;
 }
 
 const MODE_ORDER: AgentMode[] = ['default', 'plan', 'autopilot'];
@@ -107,14 +125,26 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   onRespondConfirm,
   onModeChange,
   onTierChange,
-  onMarathonToggle,
+  onMarathonToggle: _onMarathonToggle,
   onOpenDrawer,
   connectedSessionsSlot,
+  speakingMsgId,
+  onSpeakMessage,
+  voiceReplyMode = 'off',
+  onChangeVoiceReplyMode,
+  onOpenLiveVoice,
 }) => {
   const { t, locale } = useI18n();
   const isRu = locale === 'ru';
+  const [copiedItemId, setCopiedItemId] = useState<string | null>(null);
 
   const [prompt, setPrompt] = useState('');
+  const [agentAttachments, setAgentAttachments] = useState<
+    Array<UnifiedComposerAttachment & { textContent?: string }>
+  >([]);
+  const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
+  const [openRoleRoomId, setOpenRoleRoomId] = useState<string | null>(null);
+  const tierPopoverRef = useRef<HTMLDivElement>(null);
   const [todosOpen, setTodosOpen] = useState(true);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [gitDiffPanel, setGitDiffPanel] = useState<{
@@ -127,10 +157,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   } | null>(null);
   const [loadingDiff, setLoadingDiff] = useState(false);
   const [loadingFileDiff, setLoadingFileDiff] = useState(false);
-  const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
-  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
 
-  // Orchestra Room state for this specific agent session
+  // Orchestra Room & Granular Share Access state for this specific agent session
   const orchestraSessionId = session.remoteSessionId || session.activeRunId || session.id;
   const roomStrings = orchestraStrings(settings.language);
   const [roomState, setRoomState] = useState<OrchestraRoomState>(() =>
@@ -138,12 +166,24 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   );
   const [roomLoading, setRoomLoading] = useState(false);
   const [roomPopoverOpen, setRoomPopoverOpen] = useState(false);
+  const [tandemTab, setTandemTab] = useState<'rooms' | 'share'>('rooms');
   const [roomCreateMode, setRoomCreateMode] = useState(false);
   const [newRoomName, setNewRoomName] = useState('');
   const [newRoomGoal, setNewRoomGoal] = useState('');
   const [selectedRoomRoles, setSelectedRoomRoles] = useState<Record<string, OrchestraRole>>({});
   const [roomBusy, setRoomBusy] = useState<string | null>(null);
   const [roomError, setRoomError] = useState<string | null>(null);
+  const [shareRecipient, setShareRecipient] = useState('');
+  const [shareRights, setShareRights] = useState<{
+    view: boolean;
+    steer: boolean;
+    approve: boolean;
+    manage: boolean;
+  }>({ view: true, steer: true, approve: false, manage: false });
+  const [shareGrants, setShareGrants] = useState<
+    Array<{ id: string; recipient: string; rights: string[]; createdAt: string }>
+  >([]);
+  const [shareCopied, setShareCopied] = useState(false);
   const roomPopoverRef = useRef<HTMLDivElement>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -157,7 +197,27 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   useEffect(() => {
     setGitDiffPanel(null);
     setRoomPopoverOpen(false);
+    setTierPopoverOpen(false);
+    setOpenRoleRoomId(null);
   }, [session.id]);
+
+  useEffect(() => {
+    if (!tierPopoverOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (tierPopoverRef.current && !tierPopoverRef.current.contains(e.target as Node)) {
+        setTierPopoverOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTierPopoverOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [tierPopoverOpen]);
 
   const reloadOrchestraRooms = useCallback(async () => {
     if (isPreviewRuntime()) {
@@ -578,8 +638,65 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         textareaRef.current.style.height = 'auto';
       }
     }
-    await onSendTask(text);
+
+    let outboundTask = text;
+    if (agentAttachments.length > 0 && !customText) {
+      const blocks = agentAttachments.map((att) => {
+        if (att.textContent) {
+          return `[Attached file: ${att.name}]\n\`\`\`\n${att.textContent}\n\`\`\``;
+        }
+        return `[Attached file: ${att.name}${att.size ? ` (${Math.max(1, Math.round(att.size / 1024))} KB)` : ''}]`;
+      });
+      outboundTask = `${text}\n\n${blocks.join('\n\n')}`.trim();
+      setAgentAttachments([]);
+    }
+    await onSendTask(outboundTask);
   };
+
+  const handleAttachAgentFiles = useCallback(async (files: FileList) => {
+    const incoming = Array.from(files).slice(0, 10);
+    if (incoming.length === 0) return;
+    const prepared = await Promise.all(
+      incoming.map(async (file) => {
+        let textContent: string | undefined;
+        const isTextLike =
+          file.type.startsWith('text/') ||
+          /\.(ts|tsx|js|jsx|json|md|txt|rs|py|css|html|yml|yaml|toml|sh|sql|csv|xml|svg)$/i.test(file.name);
+        if (isTextLike && file.size <= 32 * 1024) {
+          try {
+            textContent = await file.text();
+          } catch {
+            textContent = undefined;
+          }
+        }
+        return {
+          id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: file.name,
+          size: file.size,
+          mimeType: file.type || undefined,
+          textContent,
+        };
+      })
+    );
+    setAgentAttachments((prev) => [...prev, ...prepared].slice(0, 12));
+  }, []);
+
+  const agentVoice = useVoiceDictation({
+    isRu,
+    onAutoSend: (spoken) => handleSubmit(spoken),
+    onInsertText: (spoken) => {
+      setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
+      window.requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.style.height = 'auto';
+          el.style.height = `${Math.min(el.scrollHeight, 152)}px`;
+          el.focus();
+        }
+      });
+    },
+    onError: (msg) => appendNote(msg, 'error'),
+  });
 
   const completedTodos = session.todos.filter((item) => item.status === 'completed').length;
 
@@ -666,244 +783,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* Orchestra Room Chip & Role Selector Popover for this Agent */}
-          <div ref={roomPopoverRef} className="relative">
-            <button
-              type="button"
-              data-testid="agent-orchestra-room-btn"
-              data-room-kind={roomChip.kind}
-              onClick={() => {
-                setRoomPopoverOpen((v) => {
-                  const next = !v;
-                  if (next) {
-                    setRoomCreateMode(false);
-                    void reloadOrchestraRooms();
-                  }
-                  return next;
-                });
-              }}
-              className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors max-w-[200px] ${
-                roomChip.kind === 'active'
-                  ? 'bg-emerald-500/14 border-emerald-400/45 text-emerald-300 hover:border-emerald-300/70'
-                  : roomChip.kind === 'unavailable'
-                    ? 'bg-amber-500/14 border-amber-400/45 text-amber-300 hover:border-amber-300/70'
-                    : 'border-hair bg-app text-muted hover:text-body hover:border-[var(--imp-color-primary)]'
-              }`}
-              title={
-                roomChip.kind === 'unavailable' && roomState.error
-                  ? `${roomChip.text}: ${roomState.error}`
-                  : `${roomStrings.modalTitle}: ${roomChip.text}`
-              }
-            >
-              {roomChip.kind === 'unavailable' ? (
-                <AlertTriangle className="h-3 w-3 shrink-0" />
-              ) : (
-                <Layers className="h-3 w-3 text-primary shrink-0" />
-              )}
-              <span className="truncate">{roomChip.text}</span>
-              <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
-            </button>
-
-            {roomPopoverOpen && (
-              <div
-                role="dialog"
-                data-testid="agent-orchestra-room-popover"
-                className="absolute right-0 top-full mt-1.5 w-[min(360px,calc(100vw-24px))] rounded-2xl border border-hair bg-panel shadow-2xl z-50 overflow-hidden flex flex-col max-h-[70vh]"
-              >
-                <div className="px-3.5 py-2.5 border-b border-hair flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-body flex items-center gap-1.5">
-                      <Users className="h-3.5 w-3.5 text-primary shrink-0" />
-                      <span className="truncate">{roomStrings.modalTitle}</span>
-                    </div>
-                    <div className="text-[10px] font-mono text-subtle truncate mt-0.5">
-                      {orchestraSessionId}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => void reloadOrchestraRooms()}
-                      disabled={roomLoading}
-                      className="p-1.5 rounded-lg text-muted hover:text-body hover:bg-card"
-                      title={roomStrings.refreshBtn}
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 ${roomLoading ? 'animate-spin' : ''}`} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRoomCreateMode((v) => !v)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--imp-color-primary)]/14 text-primary text-[11px] font-medium hover:bg-[var(--imp-color-primary)]/22"
-                    >
-                      <Plus className="h-3 w-3" />
-                      <span>{isRu ? 'Комната' : 'New'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRoomPopoverOpen(false)}
-                      className="p-1 rounded-lg text-muted hover:text-body hover:bg-card"
-                      aria-label={roomStrings.closeBtn}
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {roomError && (
-                  <div className="mx-3 mt-2.5 rounded-lg border border-amber-400/40 bg-amber-500/12 px-2.5 py-1.5 text-[11px] text-amber-200 flex items-center gap-1.5">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                    <span className="break-words">{roomError}</span>
-                  </div>
-                )}
-
-                {roomCreateMode && (
-                  <form
-                    onSubmit={handleCreateOrchestraRoom}
-                    className="p-3 border-b border-hair bg-app/70 flex flex-col gap-2"
-                  >
-                    <input
-                      type="text"
-                      value={newRoomName}
-                      onChange={(e) => setNewRoomName(e.target.value)}
-                      placeholder={isRu ? 'Название комнаты (напр. frontend-team)' : 'Room name (e.g. frontend-team)'}
-                      className="bg-panel border border-hair rounded-lg px-2.5 py-1.5 text-xs text-body focus:outline-none focus:border-primary"
-                      autoFocus
-                    />
-                    <input
-                      type="text"
-                      value={newRoomGoal}
-                      onChange={(e) => setNewRoomGoal(e.target.value)}
-                      placeholder={roomStrings.goalLabel}
-                      className="bg-panel border border-hair rounded-lg px-2.5 py-1.5 text-xs text-body focus:outline-none focus:border-primary"
-                    />
-                    <div className="flex justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setRoomCreateMode(false)}
-                        className="px-2.5 py-1 rounded-lg text-[11px] text-muted hover:text-body"
-                      >
-                        {roomStrings.backBtn}
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={roomBusy === 'open' || !newRoomName.trim()}
-                        className="px-3 py-1 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-[11px] font-semibold disabled:opacity-50"
-                      >
-                        {roomStrings.createBtn}
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-2">
-                  {roomState.rooms.length === 0 ? (
-                    <div className="py-4 text-center text-xs text-muted">
-                      {roomLoading
-                        ? isRu
-                          ? 'Загрузка комнат...'
-                          : 'Loading rooms...'
-                        : roomStrings.emptyRooms}
-                    </div>
-                  ) : (
-                    roomState.rooms.map((room) => {
-                      const membership = roomMembershipMap.get(room.id);
-                      const chosenRole: OrchestraRole =
-                        selectedRoomRoles[room.id] ||
-                        (membership && ORCHESTRA_ROLES.includes(membership.role as OrchestraRole)
-                          ? (membership.role as OrchestraRole)
-                          : 'leads');
-                      const busyJoin = roomBusy === `join:${room.id}`;
-                      const busyLeave = roomBusy === `leave:${room.id}`;
-                      const memberCount = Array.isArray(room.members) ? room.members.length : 0;
-
-                      return (
-                        <div
-                          key={room.id}
-                          className={`rounded-xl border p-2.5 flex flex-col gap-2 ${
-                            membership
-                              ? 'border-emerald-400/45 bg-emerald-500/8'
-                              : 'border-hair bg-app/70'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold text-body truncate">
-                                {room.name || room.id}
-                              </div>
-                              {room.goal && (
-                                <div className="text-[11px] text-muted line-clamp-2 mt-0.5">
-                                  {room.goal}
-                                </div>
-                              )}
-                            </div>
-                            <span className="px-1.5 py-0.5 rounded bg-panel border border-hair text-[10px] font-mono text-muted shrink-0">
-                              {memberCount} {isRu ? 'уч.' : 'mem.'}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <select
-                              value={chosenRole}
-                              onChange={(e) =>
-                                setSelectedRoomRoles((prev) => ({
-                                  ...prev,
-                                  [room.id]: e.target.value as OrchestraRole,
-                                }))
-                              }
-                              aria-label={isRu ? 'Роль в комнате' : 'Role in room'}
-                              className="flex-1 min-w-[110px] bg-panel border border-hair rounded-lg px-2 py-1 text-[11px] text-body focus:outline-none focus:border-primary"
-                            >
-                              {ORCHESTRA_ROLES.map((r) => (
-                                <option key={r} value={r}>
-                                  {orchestraRoleLabel(r, settings.language)} ({r})
-                                </option>
-                              ))}
-                            </select>
-
-                            {membership ? (
-                              <>
-                                {chosenRole !== membership.role && (
-                                  <button
-                                    type="button"
-                                    disabled={busyJoin || busyLeave}
-                                    onClick={() => void handleJoinOrchestraRoom(room, chosenRole)}
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-[11px] font-semibold disabled:opacity-50"
-                                  >
-                                    <Check className="h-3 w-3" />
-                                    <span>{isRu ? 'Роль' : 'Set'}</span>
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  disabled={busyJoin || busyLeave}
-                                  onClick={() => void handleLeaveOrchestraRoom(room.id)}
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-hair bg-panel text-[11px] text-[var(--imp-color-danger)] hover:border-[var(--imp-color-danger)]/60 disabled:opacity-50"
-                                >
-                                  <LogOut className="h-3 w-3" />
-                                  <span>{roomStrings.leaveBtn}</span>
-                                </button>
-                              </>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={busyJoin}
-                                onClick={() => void handleJoinOrchestraRoom(room, chosenRole)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-[11px] font-semibold hover:opacity-90 disabled:opacity-50"
-                              >
-                                <Plus className="h-3 w-3" />
-                                <span>{busyJoin ? '...' : roomStrings.joinBtn}</span>
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-
           {connectedSessionsSlot}
 
           <button
@@ -1243,7 +1122,10 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       })()}
 
       {/* Agent Execution Timeline */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4">
+      <div
+        data-testid="local-agent-timeline"
+        className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4 select-text"
+      >
         <div className="max-w-3xl mx-auto flex flex-col gap-3">
           {session.timeline.length === 0 ? (
             <div className="py-10 flex flex-col items-center text-center gap-4">
@@ -1298,131 +1180,231 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               </div>
             </div>
           ) : (
-            session.timeline.map((item) => {
-              if (item.kind === 'user') {
-                return (
-                  <div
-                    key={item.id}
-                    className="self-end max-w-[85%] rounded-2xl rounded-br-sm px-3.5 py-2.5 bg-blue-600 text-white text-[13.5px] leading-relaxed shadow-sm"
-                  >
-                    <div className="whitespace-pre-wrap break-words">{item.text}</div>
-                  </div>
-                );
+            (() => {
+              // Group consecutive thinking / tool / guide items into Codex-style collapsible activity blocks
+              type GroupedBlock =
+                | { kind: 'activity'; id: string; entries: ActivityGroupEntry[]; isLast: boolean }
+                | { kind: 'item'; item: (typeof session.timeline)[number] };
+              const blocks: GroupedBlock[] = [];
+              let currentActivity: ActivityGroupEntry[] = [];
+              const flushActivity = (isLast: boolean) => {
+                if (currentActivity.length === 0) return;
+                blocks.push({
+                  kind: 'activity',
+                  id: `act_${currentActivity[0].id}`,
+                  entries: currentActivity,
+                  isLast,
+                });
+                currentActivity = [];
+              };
+
+              for (const item of session.timeline) {
+                if (item.kind === 'thinking') {
+                  if (!settings.show_thinking) continue;
+                  currentActivity.push({
+                    id: item.id,
+                    kind: 'thinking',
+                    text: item.text,
+                  });
+                } else if (item.kind === 'tool') {
+                  currentActivity.push({
+                    id: item.id,
+                    kind: 'tool',
+                    tool: item.tool,
+                    args: item.args,
+                    ok: item.ok,
+                    summary: item.summary,
+                    output: item.output,
+                    diff: item.diff,
+                    reasoning: item.reasoning,
+                    durationMs: item.durationMs,
+                  });
+                } else if (item.kind === 'guide') {
+                  currentActivity.push({
+                    id: item.id,
+                    kind: 'guide',
+                    text: item.text,
+                  });
+                } else {
+                  flushActivity(false);
+                  blocks.push({ kind: 'item', item });
+                }
               }
-              if (item.kind === 'thinking') {
-                if (!settings.show_thinking) return null;
-                const isOpen = !!expandedThinking[item.id];
-                return (
-                  <div key={item.id} className="rounded-xl border border-hair bg-panel/60 overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedThinking((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
-                      }
-                      className="w-full px-3.5 py-2 flex items-center justify-between text-[11px] text-muted hover:text-body"
+              flushActivity(true);
+
+              return blocks.map((block) => {
+                if (block.kind === 'activity') {
+                  return (
+                    <AgentActivityGroup
+                      key={block.id}
+                      entries={block.entries}
+                      running={session.running && block.isLast}
+                      isRu={isRu}
+                      defaultOpen={false}
+                    />
+                  );
+                }
+
+                const item = block.item;
+                if (item.kind === 'user') {
+                  const isSpeaking = speakingMsgId === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className="group relative self-end max-w-[85%] rounded-2xl rounded-br-sm px-3.5 py-2.5 bg-blue-600 text-white text-[13.5px] leading-relaxed shadow-sm select-text"
                     >
-                      <span className="inline-flex items-center gap-1.5">
-                        <Brain className="h-3.5 w-3.5 text-primary" />
-                        <span>{t('chat.thinking')}</span>
-                      </span>
-                      {isOpen ? (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                    {isOpen && (
-                      <div className="px-3.5 pb-3 pt-2 border-t border-hair text-[11px] text-muted whitespace-pre-wrap">
-                        {item.text}
+                      <div
+                        className={`${
+                          isSpeaking
+                            ? 'opacity-100'
+                            : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+                        } transition-opacity absolute -top-3 left-2 flex items-center gap-0.5 rounded-lg border border-hair bg-panel px-1 py-0.5 shadow-md select-none`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(item.text || '').catch(() => {});
+                            setCopiedItemId(item.id);
+                            window.setTimeout(() => setCopiedItemId(null), 1500);
+                          }}
+                          className="p-1 rounded text-muted hover:text-body"
+                          title={isRu ? 'Копировать' : 'Copy'}
+                          aria-label={isRu ? 'Копировать' : 'Copy'}
+                        >
+                          {copiedItemId === item.id ? (
+                            <Check className="h-3 w-3 text-emerald-400" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                        </button>
+                        {onSpeakMessage && (
+                          <button
+                            type="button"
+                            data-testid={`agent-msg-speak-${item.id}`}
+                            onClick={() => void onSpeakMessage(item.id, item.text || '')}
+                            className={`p-1 rounded transition-colors ${
+                              isSpeaking
+                                ? 'text-primary bg-[var(--imp-color-primary)]/12'
+                                : 'text-muted hover:text-body'
+                            }`}
+                            title={
+                              isSpeaking
+                                ? isRu
+                                  ? 'Остановить озвучку'
+                                  : 'Stop playback'
+                                : t('chat.voice_speak')
+                            }
+                            aria-label={
+                              isSpeaking
+                                ? isRu
+                                  ? 'Остановить озвучку'
+                                  : 'Stop playback'
+                                : t('chat.voice_speak')
+                            }
+                          >
+                            {isSpeaking ? (
+                              <Square className="h-3 w-3 fill-current" />
+                            ) : (
+                              <Volume2 className="h-3 w-3" />
+                            )}
+                          </button>
+                        )}
                       </div>
-                    )}
-                  </div>
-                );
-              }
-              if (item.kind === 'tool') {
-                const isOpen = !!expandedTools[item.id];
-                return (
-                  <div key={item.id} className="rounded-xl border border-hair bg-panel overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedTools((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
-                      }
-                      className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-xs hover:bg-card/40 transition-colors"
-                    >
-                      <span className="inline-flex items-center gap-2 min-w-0">
-                        <Wrench className="h-3.5 w-3.5 text-primary shrink-0" />
-                        <span className="font-mono font-medium text-body truncate">
-                          {item.tool || 'tool'}
-                        </span>
-                        {item.ok === true && (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-[var(--imp-color-success)] shrink-0" />
-                        )}
-                        {item.ok === false && (
-                          <XCircle className="h-3.5 w-3.5 text-[var(--imp-color-danger)] shrink-0" />
-                        )}
-                      </span>
-                      <span className="text-[11px] text-muted truncate max-w-[240px]">
-                        {item.summary || (item.ok === undefined ? t('machine.tool_running') : '')}
-                      </span>
-                    </button>
-                    {isOpen && (
-                      <div className="border-t border-hair px-3.5 py-2.5 bg-app/60 flex flex-col gap-2">
-                        {item.args && (
-                          <pre className="text-[11px] font-mono text-muted overflow-x-auto whitespace-pre-wrap">
-                            {JSON.stringify(item.args, null, 2)}
-                          </pre>
-                        )}
-                        {item.diff && (
-                          <pre className="text-[11px] font-mono text-body overflow-x-auto whitespace-pre-wrap max-h-56 overflow-y-auto p-2 rounded-lg bg-panel border border-hair">
-                            {item.diff}
-                          </pre>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              }
-              if (item.kind === 'error') {
-                return (
-                  <div
-                    key={item.id}
-                    className="rounded-xl border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-3.5 py-2.5 text-xs text-body"
-                  >
-                    <div className="font-semibold text-[var(--imp-color-danger)] mb-0.5">
-                      {t('machine.error')}
+                      <div className="whitespace-pre-wrap break-words">{item.text}</div>
                     </div>
-                    <div className="whitespace-pre-wrap">{item.text}</div>
-                  </div>
-                );
-              }
-              if (item.kind === 'guide') {
-                return (
-                  <div key={item.id} className="px-1 py-1 text-xs leading-relaxed">
-                    <div className="font-semibold text-[var(--imp-color-accent)]">✧ {t('machine.guide')}</div>
-                    <div className="text-body">{item.text}</div>
-                  </div>
-                );
-              }
-              if (item.kind === 'note') {
+                  );
+                }
+                if (item.kind === 'error') {
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-3.5 py-2.5 text-xs text-body select-text"
+                    >
+                      <div className="font-semibold text-[var(--imp-color-danger)] mb-0.5">
+                        {t('machine.error')}
+                      </div>
+                      <div className="whitespace-pre-wrap">{item.text}</div>
+                    </div>
+                  );
+                }
+                if (item.kind === 'note') {
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-hair bg-panel/70 px-3.5 py-2 text-[11px] text-muted select-text"
+                    >
+                      {item.text}
+                    </div>
+                  );
+                }
+                const isSpeaking = speakingMsgId === item.id;
                 return (
                   <div
                     key={item.id}
-                    className="rounded-xl border border-hair bg-panel/70 px-3.5 py-2 text-[11px] text-muted"
+                    className="group relative rounded-2xl rounded-bl-sm border border-hair bg-panel px-4 py-3 text-[13.5px] text-body leading-relaxed select-text"
                   >
-                    {item.text}
+                    <div
+                      className={`${
+                        isSpeaking
+                          ? 'opacity-100'
+                          : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+                      } transition-opacity absolute -top-3 right-2 flex items-center gap-0.5 rounded-lg border border-hair bg-panel px-1 py-0.5 shadow-md select-none`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(item.text || '').catch(() => {});
+                          setCopiedItemId(item.id);
+                          window.setTimeout(() => setCopiedItemId(null), 1500);
+                        }}
+                        className="p-1 rounded text-muted hover:text-body"
+                        title={isRu ? 'Копировать' : 'Copy'}
+                        aria-label={isRu ? 'Копировать' : 'Copy'}
+                      >
+                        {copiedItemId === item.id ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                      </button>
+                      {onSpeakMessage && (
+                        <button
+                          type="button"
+                          data-testid={`agent-msg-speak-${item.id}`}
+                          onClick={() => void onSpeakMessage(item.id, item.text || '')}
+                          className={`p-1 rounded transition-colors ${
+                            isSpeaking
+                              ? 'text-primary bg-[var(--imp-color-primary)]/12'
+                              : 'text-muted hover:text-body'
+                          }`}
+                          title={
+                            isSpeaking
+                              ? isRu
+                                ? 'Остановить озвучку'
+                                : 'Stop playback'
+                              : t('chat.voice_speak')
+                          }
+                          aria-label={
+                            isSpeaking
+                              ? isRu
+                                ? 'Остановить озвучку'
+                                : 'Stop playback'
+                              : t('chat.voice_speak')
+                          }
+                        >
+                          {isSpeaking ? (
+                            <Square className="h-3 w-3 fill-current" />
+                          ) : (
+                            <Volume2 className="h-3 w-3" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                    <UiMarkdown content={item.text ?? ''} />
                   </div>
                 );
-              }
-              return (
-                <div
-                  key={item.id}
-                  className="rounded-2xl rounded-bl-sm border border-hair bg-panel px-4 py-3 text-[13.5px] text-body leading-relaxed"
-                >
-                  <UiMarkdown content={item.text ?? ''} />
-                </div>
-              );
-            })
+              });
+            })()
           )}
 
           {session.pendingConfirm && (
@@ -1464,14 +1446,138 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         </div>
       </div>
 
-      {/* Unified Panel-Style Composer + Execution Mode Controls */}
-      <div
-        className="relative shrink-0 bg-app px-3 pt-2.5 pb-3 sm:px-4 sm:pt-3 sm:pb-4 md:px-6
-          before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6
-          before:bg-gradient-to-t before:from-[var(--imp-color-surface-0)] before:to-transparent"
-      >
-        <div className="max-w-3xl mx-auto relative">
-          {slashSuggestions.length > 0 && (
+      {/* Unified Prompt Composer shared across Chats & Agents (Webbee Code options in bottomBar) */}
+      <UnifiedPromptComposer
+        mode="agent"
+        features={{
+          voice: true,
+          liveVoice: Boolean(onOpenLiveVoice),
+          attachments: true,
+          queueWhileRunning: true,
+          settingsPopover: true,
+        }}
+        value={prompt}
+        onChange={setPrompt}
+        onSubmit={() => void handleSubmit()}
+        textareaRef={textareaRef}
+        running={session.running}
+        onStop={() => void onStop()}
+        isRu={isRu}
+        testIdPrefix="agent-composer"
+        fieldTestId="agent-composer-field"
+        queueTestId="agent-message-queue"
+        sendLabel={t('chat.send')}
+        stopLabel={t('chat.stop')}
+        attachments={agentAttachments}
+        onRemoveAttachment={(id) =>
+          setAgentAttachments((prev) => prev.filter((item) => item.id !== id))
+        }
+        onAttachFiles={(files) => void handleAttachAgentFiles(files)}
+        attachTitle={t('chat.attach_file')}
+        removeAttachmentTitle={t('chat.attach_remove')}
+        voice={{
+          recording: agentVoice.recording,
+          transcribing: agentVoice.transcribing,
+          elapsedSec: agentVoice.elapsedSec,
+          bands: agentVoice.bands,
+          autoSend: agentVoice.autoSend,
+          onToggleRecord: () => void agentVoice.toggleRecord(),
+          onFinishAndSend: () => void agentVoice.finishAndSend(),
+          onCancelRecord: agentVoice.cancelRecord,
+          onToggleAutoSend: agentVoice.toggleAutoSend,
+          recordTitle: t('chat.voice_record'),
+          stopTitle: t('chat.voice_stop'),
+          transcribingTitle: t('chat.voice_transcribing'),
+        }}
+        preferences={{
+          sendShortcut: agentVoice.sendShortcut,
+          onChangeSendShortcut: agentVoice.setSendShortcut,
+          ttsMode: voiceReplyMode,
+          onChangeTtsMode: onChangeVoiceReplyMode,
+          ttsSpeed: agentVoice.ttsSpeed,
+          onChangeTtsSpeed: agentVoice.setTtsSpeed,
+        }}
+        onOpenLiveVoice={
+          onOpenLiveVoice
+            ? () => {
+                mobileAudioPlayer.unlock();
+                onOpenLiveVoice();
+              }
+            : undefined
+        }
+        settingsExtraSlot={
+          <div className="flex flex-col gap-1">
+            <button
+              type="button"
+              onClick={() => void onPickFolder()}
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs text-body hover:bg-card transition-colors min-h-[36px]"
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <FolderOpen className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span className="truncate">
+                  {session.project
+                    ? `${isRu ? 'Папка' : 'Folder'}: ${session.project.name}`
+                    : isRu
+                      ? 'Выбрать рабочую папку'
+                      : 'Pick working folder'}
+                </span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTerminalOpen((v) => !v)}
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs text-body hover:bg-card transition-colors min-h-[36px]"
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <TerminalIcon className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span className="truncate">
+                  {terminalOpen
+                    ? isRu
+                      ? 'Скрыть встроенный терминал'
+                      : 'Hide embedded terminal'
+                    : isRu
+                      ? 'Открыть встроенный терминал'
+                      : 'Open embedded terminal'}
+                </span>
+              </span>
+              <kbd className="kbd-chip">⌘J</kbd>
+            </button>
+          </div>
+        }
+        placeholder={
+          session.running
+            ? isRu
+              ? 'Напишите следующее сообщение — стрелка или Enter добавит в очередь...'
+              : 'Type a follow-up — arrow or Enter queues it right away...'
+            : session.kind === 'remote'
+              ? isRu
+                ? `Сообщение в сессию ${session.title}... (или /help)`
+                : `Send message to session ${session.title}... (or /help)`
+              : session.project
+                ? `${t('machine.prompt_placeholder')} ${session.project.name}${t('machine.prompt_suffix')} · /help`
+                : isRu
+                  ? 'Выберите папку проекта и опишите задачу, или /help...'
+                  : 'Pick a project folder and enter a task, or /help...'
+        }
+        onKeyDown={(e) => {
+          if (e.key === 'Tab' && !e.shiftKey && slashSuggestions.length > 0) {
+            e.preventDefault();
+            const first = slashSuggestions[0];
+            setPrompt(first.usage.includes(' ') ? `${first.cmd} ` : first.cmd);
+            return;
+          }
+          if (e.key === 'Tab' && e.shiftKey) {
+            e.preventDefault();
+            const idx = MODE_ORDER.indexOf(session.mode);
+            const nextMode = MODE_ORDER[(idx + 1) % MODE_ORDER.length];
+            void onModeChange(nextMode);
+          }
+        }}
+        queue={session.queuedMessages}
+        onRemoveQueued={onRemoveQueued}
+        onClearQueue={onClearQueue}
+        aboveSlot={
+          slashSuggestions.length > 0 ? (
             <div className="absolute bottom-full left-0 right-0 mb-1.5 rounded-xl border border-hair bg-panel shadow-xl p-1.5 z-30 max-h-56 overflow-y-auto">
               <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted flex items-center gap-1.5">
                 <SlidersHorizontal className="h-3 w-3 text-primary" />
@@ -1494,237 +1600,572 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 </button>
               ))}
             </div>
-          )}
+          ) : null
+        }
+        bottomBarLeft={
+          <>
+            <div className="inline-flex rounded-lg bg-app border border-hair p-0.5">
+              {MODE_ORDER.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => void onModeChange(m)}
+                  title={`${modeMeta[m].desc} (Shift+Tab)`}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
+                    session.mode === m
+                      ? 'bg-primary text-[var(--imp-color-text-on-primary)]'
+                      : 'text-muted hover:text-body'
+                  }`}
+                >
+                  {modeMeta[m].icon}
+                  <span>{modeMeta[m].label}</span>
+                </button>
+              ))}
+            </div>
 
-          {/* Queued Follow-Up Messages Strip (terminal parity) */}
-          {session.queuedMessages && session.queuedMessages.length > 0 && (
-            <div
-              data-testid="agent-message-queue"
-              className="mb-2 rounded-xl border border-hair bg-panel/90 px-3 py-2 flex flex-col gap-1.5"
-            >
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-semibold text-body inline-flex items-center gap-1.5">
-                  <span className="status-dot status-dot-wait" />
-                  <span>
-                    {isRu
-                      ? `Очередь сообщений (${session.queuedMessages.length})`
-                      : `Queued messages (${session.queuedMessages.length})`}
-                  </span>
-                </span>
-                {session.queuedMessages.length > 1 && onClearQueue && (
-                  <button
-                    type="button"
-                    onClick={onClearQueue}
-                    className="text-[10px] text-muted hover:text-[var(--imp-color-danger)] transition-colors"
-                  >
-                    {isRu ? 'Очистить всё' : 'Clear all'}
-                  </button>
+            {/* Custom Model Tier Popover (zero native <select>, strictly --imp-* tokens) */}
+            <div ref={tierPopoverRef} className="relative">
+              {(() => {
+                const activeTier =
+                  TIER_OPTIONS.find((opt) => opt.value === session.modelTier) ?? TIER_OPTIONS[0];
+                return (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="agent-tier-trigger"
+                      aria-label={t('machine.model_tier')}
+                      aria-expanded={tierPopoverOpen}
+                      aria-haspopup="listbox"
+                      onClick={() => setTierPopoverOpen((v) => !v)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-hair bg-app hover:border-[var(--imp-color-primary)]/50 text-[11px] font-medium text-body transition-colors"
+                    >
+                      <Sparkles className="h-3 w-3 text-primary shrink-0" />
+                      <span>{activeTier.label}</span>
+                      <ChevronDown className="h-3 w-3 opacity-70 shrink-0" />
+                    </button>
+
+                    {tierPopoverOpen && (
+                      <div
+                        role="listbox"
+                        data-testid="agent-tier-popover"
+                        aria-label={t('machine.model_tier')}
+                        className="absolute left-0 bottom-full mb-2 w-56 max-w-[calc(100vw-24px)] rounded-xl border border-hair bg-panel shadow-2xl p-1.5 z-50 flex flex-col gap-0.5"
+                      >
+                        {TIER_OPTIONS.map((opt) => {
+                          const selected = session.modelTier === opt.value;
+                          return (
+                            <button
+                              key={opt.value || 'auto'}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              onClick={() => {
+                                setTierPopoverOpen(false);
+                                void onTierChange(opt.value);
+                              }}
+                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs transition-colors min-h-[36px] ${
+                                selected
+                                  ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold'
+                                  : 'text-body hover:bg-card'
+                              }`}
+                            >
+                              <span className="min-w-0">
+                                <span className="block truncate">{opt.label}</span>
+                                <span className="block text-[10px] text-muted truncate">
+                                  {isRu ? opt.hintRu : opt.hintEn}
+                                </span>
+                              </span>
+                              {selected && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+
+            {/* Tandem Room & Granular Share Access Control (replaces redundant Marathon & Facts buttons) */}
+            <div ref={roomPopoverRef} className="relative">
+              <button
+                type="button"
+                data-testid="agent-tandem-control-btn"
+                onClick={() => {
+                  const nextOpen = !roomPopoverOpen;
+                  setRoomPopoverOpen(nextOpen);
+                  if (nextOpen) void reloadOrchestraRooms();
+                }}
+                title={
+                  roomChip.kind === 'active'
+                    ? roomChip.text
+                    : isRu
+                      ? 'Комнаты Tandem, роль и гранулярный доступ'
+                      : 'Tandem rooms, role & granular share access'
+                }
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border text-[11px] font-medium transition-colors max-w-[220px] ${
+                  roomChip.kind === 'active'
+                    ? 'border-[var(--imp-color-primary)]/45 bg-[var(--imp-color-primary)]/12 text-body'
+                    : roomChip.kind === 'unavailable'
+                      ? 'border-[var(--imp-color-warning)]/40 bg-[var(--imp-color-warning)]/10 text-[var(--imp-color-warning)]'
+                      : 'border-hair bg-app text-muted hover:text-body hover:border-[var(--imp-color-primary)]/40'
+                }`}
+              >
+                {roomChip.kind === 'unavailable' ? (
+                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                ) : (
+                  <Users className="h-3 w-3 text-primary shrink-0" />
                 )}
-              </div>
-              <div className="flex flex-col gap-1 max-h-28 overflow-y-auto">
-                {session.queuedMessages.map((q, idx) => (
-                  <div
-                    key={q.id}
-                    className="flex items-center justify-between gap-2 rounded-lg bg-app border border-hair px-2.5 py-1 text-xs"
-                  >
-                    <span className="min-w-0 truncate text-body">
-                      <span className="font-mono text-[10px] text-primary mr-1.5">#{idx + 1}</span>
-                      {q.text}
-                    </span>
-                    {onRemoveQueued && (
+                <span className="truncate">{roomChip.text}</span>
+                {shareGrants.length > 0 && (
+                  <span className="inline-flex items-center gap-0.5 px-1 rounded bg-[var(--imp-color-primary)]/15 text-[9px] font-mono text-primary shrink-0">
+                    <Share2 className="h-2.5 w-2.5" />
+                    {shareGrants.length}
+                  </span>
+                )}
+                <ChevronDown className="h-3 w-3 opacity-70 shrink-0" />
+              </button>
+
+              {roomPopoverOpen && (
+                <div
+                  data-testid="agent-tandem-popover"
+                  className="absolute left-0 bottom-full mb-2 w-[340px] max-w-[calc(100vw-24px)] rounded-xl border border-hair bg-panel shadow-2xl p-3 z-50 flex flex-col gap-2.5 text-xs"
+                >
+                  {/* Popover Header + Mode Switcher: Tandem Rooms / Share Access */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex rounded-lg bg-app border border-hair p-0.5 text-[11px]">
                       <button
                         type="button"
-                        onClick={() => onRemoveQueued(q.id)}
-                        className="p-0.5 rounded text-muted hover:text-[var(--imp-color-danger)] shrink-0"
-                        aria-label={isRu ? 'Убрать из очереди' : 'Remove from queue'}
+                        data-testid="tandem-tab-rooms"
+                        onClick={() => setTandemTab('rooms')}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-colors ${
+                          tandemTab === 'rooms'
+                            ? 'bg-primary text-[var(--imp-color-text-on-primary)]'
+                            : 'text-muted hover:text-body'
+                        }`}
+                      >
+                        <Users className="h-3 w-3" />
+                        <span>{isRu ? 'Комнаты Tandem' : 'Tandem Rooms'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="tandem-tab-share"
+                        onClick={() => setTandemTab('share')}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-colors ${
+                          tandemTab === 'share'
+                            ? 'bg-primary text-[var(--imp-color-text-on-primary)]'
+                            : 'text-muted hover:text-body'
+                        }`}
+                      >
+                        <Share2 className="h-3 w-3" />
+                        <span>{isRu ? 'Доступ' : 'Share Access'}</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      {tandemTab === 'rooms' && (
+                        <button
+                          type="button"
+                          onClick={() => void reloadOrchestraRooms()}
+                          disabled={roomLoading}
+                          className="p-1 rounded-lg hover:bg-card text-muted hover:text-body disabled:opacity-50"
+                          title={roomStrings.refreshBtn}
+                          aria-label={roomStrings.refreshBtn}
+                        >
+                          <RefreshCw className={`h-3 w-3 ${roomLoading ? 'animate-spin' : ''}`} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setRoomPopoverOpen(false)}
+                        className="p-1 rounded-lg hover:bg-card text-muted hover:text-body"
+                        aria-label={isRu ? 'Закрыть' : 'Close'}
                       >
                         <X className="h-3 w-3" />
                       </button>
-                    )}
+                    </div>
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
 
-          <div className="composer-field rounded-[1.25rem] border px-3.5 py-2.5 flex flex-col gap-2">
-            <div className="flex items-end gap-2">
-              <textarea
-                ref={textareaRef}
-                data-testid="agent-composer-textarea"
-                rows={1}
-                value={prompt}
-                onChange={(e) => {
-                  setPrompt(e.target.value);
-                  const el = e.currentTarget;
-                  el.style.height = 'auto';
-                  el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Tab' && !e.shiftKey && slashSuggestions.length > 0) {
-                    e.preventDefault();
-                    const first = slashSuggestions[0];
-                    setPrompt(first.usage.includes(' ') ? `${first.cmd} ` : first.cmd);
-                    return;
-                  }
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleSubmit();
-                  } else if (e.key === 'Tab' && e.shiftKey) {
-                    e.preventDefault();
-                    const idx = MODE_ORDER.indexOf(session.mode);
-                    const nextMode = MODE_ORDER[(idx + 1) % MODE_ORDER.length];
-                    void onModeChange(nextMode);
-                  }
-                }}
-                placeholder={
-                  session.running
-                    ? isRu
-                      ? 'Напишите следующее сообщение — стрелка или Enter добавит в очередь...'
-                      : 'Type a follow-up — arrow or Enter queues it right away...'
-                    : session.kind === 'remote'
-                      ? isRu
-                        ? `Сообщение в сессию ${session.title}... (или /help)`
-                        : `Send message to session ${session.title}... (or /help)`
-                      : session.project
-                        ? `${t('machine.prompt_placeholder')} ${session.project.name}${t('machine.prompt_suffix')} · /help`
-                        : isRu
-                          ? 'Выберите папку проекта и опишите задачу, или /help...'
-                          : 'Pick a project folder and enter a task, or /help...'
-                }
-                className="flex-1 min-w-0 bg-transparent text-sm text-body placeholder:text-subtle resize-none focus:outline-none leading-relaxed py-1 min-h-[32px] max-h-[144px]"
-              />
+                  {tandemTab === 'rooms' ? (
+                    <>
+                      <div className="text-[10px] text-muted flex items-center justify-between gap-2">
+                        <span className="truncate font-mono">session: {orchestraSessionId}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRoomCreateMode((v) => !v);
+                            setRoomError(null);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-hair bg-app hover:border-[var(--imp-color-primary)] text-[10px] font-medium text-body shrink-0"
+                        >
+                          <Plus className="h-2.5 w-2.5 text-primary" />
+                          <span>{roomStrings.newRoomBtn}</span>
+                        </button>
+                      </div>
 
-              {session.running && (
-                <button
-                  type="button"
-                  data-testid="agent-composer-stop"
-                  onClick={() => void onStop()}
-                  aria-label={t('chat.stop')}
-                  title={t('chat.stop')}
-                  className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center bg-[var(--imp-color-danger)] hover:opacity-90 text-white transition-all active:scale-95"
-                >
-                  <Square className="h-3.5 w-3.5 fill-current" />
-                </button>
-              )}
+                      {roomError && (
+                        <div className="rounded-lg border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-2.5 py-1.5 text-[11px] text-[var(--imp-color-danger)]">
+                          {roomError}
+                        </div>
+                      )}
 
-              <button
-                type="button"
-                data-testid="agent-composer-send"
-                onClick={() => void handleSubmit()}
-                disabled={!prompt.trim()}
-                aria-label={
-                  session.running
-                    ? isRu
-                      ? 'Добавить в очередь'
-                      : 'Queue message'
-                    : t('chat.send')
-                }
-                title={
-                  session.running
-                    ? isRu
-                      ? 'Добавить в очередь (Enter)'
-                      : 'Queue follow-up (Enter)'
-                    : t('chat.send')
-                }
-                className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center bg-blue-600 hover:bg-blue-500 text-white transition-all active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <ArrowUp className="h-4 w-4" />
-              </button>
-            </div>
+                      {roomCreateMode && (
+                        <form
+                          onSubmit={(e) => void handleCreateOrchestraRoom(e)}
+                          className="rounded-lg border border-hair bg-app p-2.5 flex flex-col gap-2"
+                        >
+                          <input
+                            type="text"
+                            value={newRoomName}
+                            onChange={(e) => setNewRoomName(e.target.value)}
+                            placeholder={roomStrings.nameLabel}
+                            className="w-full rounded-md border border-hair bg-panel px-2 py-1.5 text-xs text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                            autoFocus
+                          />
+                          <input
+                            type="text"
+                            value={newRoomGoal}
+                            onChange={(e) => setNewRoomGoal(e.target.value)}
+                            placeholder={roomStrings.goalLabel}
+                            className="w-full rounded-md border border-hair bg-panel px-2 py-1.5 text-xs text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                          />
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setRoomCreateMode(false)}
+                              className="px-2 py-1 rounded-md text-[11px] text-muted hover:text-body"
+                            >
+                              {isRu ? 'Отмена' : 'Cancel'}
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={roomBusy === 'open'}
+                              className="px-2.5 py-1 rounded-md bg-primary text-[var(--imp-color-text-on-primary)] text-[11px] font-semibold hover:opacity-90 disabled:opacity-50"
+                            >
+                              {roomStrings.createBtn}
+                            </button>
+                          </div>
+                        </form>
+                      )}
 
-            {/* Compact Mode / Model / Marathon / Facts Control Strip */}
-            <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-hair/70">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <div className="inline-flex rounded-lg bg-app border border-hair p-0.5">
-                  {MODE_ORDER.map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => void onModeChange(m)}
-                      title={`${modeMeta[m].desc} (Shift+Tab)`}
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
-                        session.mode === m
-                          ? 'bg-primary text-[var(--imp-color-text-on-primary)]'
-                          : 'text-muted hover:text-body'
-                      }`}
-                    >
-                      {modeMeta[m].icon}
-                      <span>{modeMeta[m].label}</span>
-                    </button>
-                  ))}
+                      <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto">
+                        {roomLoading && roomState.rooms.length === 0 ? (
+                          <div className="py-4 text-center text-[11px] text-muted">
+                            {isRu ? 'Загрузка комнат…' : 'Loading rooms…'}
+                          </div>
+                        ) : roomState.rooms.length === 0 ? (
+                          <div className="py-4 text-center text-[11px] text-muted">
+                            {roomStrings.emptyRooms}
+                          </div>
+                        ) : (
+                          roomState.rooms.map((room) => {
+                            const membership = roomMembershipMap.get(room.id);
+                            const currentRole: OrchestraRole =
+                              ((membership?.role &&
+                              (ORCHESTRA_ROLES as readonly string[]).includes(membership.role)
+                                ? membership.role
+                                : undefined) as OrchestraRole | undefined) ||
+                              selectedRoomRoles[room.id] ||
+                              'leads';
+                            const isRoomBusy =
+                              roomBusy === `join:${room.id}` || roomBusy === `leave:${room.id}`;
+                            return (
+                              <div
+                                key={room.id}
+                                className={`rounded-lg border p-2 flex flex-col gap-1.5 ${
+                                  membership
+                                    ? 'border-[var(--imp-color-primary)]/45 bg-[var(--imp-color-primary)]/8'
+                                    : 'border-hair bg-app/70'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="font-semibold text-body truncate text-xs">
+                                      {room.name || room.id}
+                                    </div>
+                                    {room.goal && (
+                                      <div className="text-[10px] text-muted truncate">
+                                        {room.goal}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <span className="text-[10px] font-mono text-subtle shrink-0">
+                                    {room.members?.length ?? 0}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <div className="relative flex-1 min-w-0">
+                                    <button
+                                      type="button"
+                                      disabled={isRoomBusy}
+                                      onClick={() =>
+                                        setOpenRoleRoomId((prev) =>
+                                          prev === room.id ? null : room.id
+                                        )
+                                      }
+                                      aria-label={isRu ? 'Роль в комнате' : 'Room role'}
+                                      aria-expanded={openRoleRoomId === room.id}
+                                      className="w-full inline-flex items-center justify-between gap-1.5 rounded-md border border-hair bg-panel px-2 py-1 text-[11px] text-body hover:border-[var(--imp-color-primary)]/50 focus:outline-none focus:border-[var(--imp-color-primary)] disabled:opacity-50"
+                                    >
+                                      <span className="truncate">
+                                        {orchestraRoleLabel(currentRole, settings.language)}
+                                      </span>
+                                      <ChevronDown className="h-3 w-3 opacity-70 shrink-0" />
+                                    </button>
+                                    {openRoleRoomId === room.id && (
+                                      <div
+                                        role="listbox"
+                                        className="absolute left-0 bottom-full mb-1 w-full min-w-[160px] rounded-lg border border-hair bg-panel shadow-xl p-1 z-50 flex flex-col gap-0.5"
+                                      >
+                                        {ORCHESTRA_ROLES.map((r) => {
+                                          const activeRole = r === currentRole;
+                                          return (
+                                            <button
+                                              key={r}
+                                              type="button"
+                                              role="option"
+                                              aria-selected={activeRole}
+                                              onClick={() => {
+                                                setOpenRoleRoomId(null);
+                                                setSelectedRoomRoles((prev) => ({
+                                                  ...prev,
+                                                  [room.id]: r,
+                                                }));
+                                                if (membership) {
+                                                  void handleJoinOrchestraRoom(room, r);
+                                                }
+                                              }}
+                                              className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-left text-[11px] transition-colors ${
+                                                activeRole
+                                                  ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold'
+                                                  : 'text-body hover:bg-card'
+                                              }`}
+                                            >
+                                              <span className="truncate">
+                                                {orchestraRoleLabel(r, settings.language)}
+                                              </span>
+                                              {activeRole && (
+                                                <Check className="h-3 w-3 text-primary shrink-0" />
+                                              )}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                  {membership ? (
+                                    <button
+                                      type="button"
+                                      disabled={isRoomBusy}
+                                      onClick={() => void handleLeaveOrchestraRoom(room.id)}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[var(--imp-color-danger)]/40 text-[var(--imp-color-danger)] hover:bg-[var(--imp-color-danger)]/10 text-[11px] font-medium shrink-0 disabled:opacity-50"
+                                    >
+                                      <LogOut className="h-3 w-3" />
+                                      <span>{roomStrings.leaveBtn}</span>
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={isRoomBusy}
+                                      onClick={() => void handleJoinOrchestraRoom(room)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-primary text-[var(--imp-color-text-on-primary)] text-[11px] font-semibold hover:opacity-90 shrink-0 disabled:opacity-50"
+                                    >
+                                      <Check className="h-3 w-3" />
+                                      <span>{roomStrings.joinBtn}</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    /* Granular Share Access for this Agent Session */
+                    <div data-testid="agent-share-access-panel" className="flex flex-col gap-2.5">
+                      <div className="text-[11px] text-muted leading-snug">
+                        {isRu
+                          ? 'Гранулярные права доступа к этому агенту (Passport / Tandem): выберите конкретные полномочия для участника.'
+                          : 'Granular access permissions for this agent (Passport / Tandem): pick exact capabilities for a collaborator.'}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            {
+                              key: 'view' as const,
+                              icon: <Eye className="h-3 w-3 text-primary" />,
+                              label: isRu ? 'Просмотр' : 'Observe',
+                              desc: isRu ? 'Лента и статус' : 'Read timeline',
+                            },
+                            {
+                              key: 'steer' as const,
+                              icon: <MessageSquare className="h-3 w-3 text-primary" />,
+                              label: isRu ? 'Управление' : 'Steer',
+                              desc: isRu ? 'Слать задачи' : 'Send prompts',
+                            },
+                            {
+                              key: 'approve' as const,
+                              icon: <ShieldCheck className="h-3 w-3 text-primary" />,
+                              label: isRu ? 'Подтверждения' : 'Approve',
+                              desc: isRu ? 'Право на confirm' : 'Confirm tools',
+                            },
+                            {
+                              key: 'manage' as const,
+                              icon: <Lock className="h-3 w-3 text-primary" />,
+                              label: isRu ? 'Контроль' : 'Control',
+                              desc: isRu ? 'Стоп и роли' : 'Stop & roles',
+                            },
+                          ] as const
+                        ).map((right) => {
+                          const active = shareRights[right.key];
+                          return (
+                            <button
+                              key={right.key}
+                              type="button"
+                              onClick={() =>
+                                setShareRights((prev) => ({
+                                  ...prev,
+                                  [right.key]: !prev[right.key],
+                                }))
+                              }
+                              className={`text-left rounded-lg border px-2 py-1.5 transition-colors ${
+                                active
+                                  ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body'
+                                  : 'border-hair bg-app text-muted hover:text-body'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold">
+                                  {right.icon}
+                                  <span>{right.label}</span>
+                                </span>
+                                {active && <Check className="h-3 w-3 text-primary shrink-0" />}
+                              </div>
+                              <div className="text-[10px] text-muted mt-0.5 truncate">{right.desc}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const target = shareRecipient.trim();
+                          if (!target) return;
+                          const activeRights = (
+                            Object.entries(shareRights) as Array<[string, boolean]>
+                          )
+                            .filter(([, enabled]) => enabled)
+                            .map(([k]) => k);
+                          if (activeRights.length === 0) return;
+                          setShareGrants((prev) => [
+                            ...prev.filter((g) => g.recipient.toLowerCase() !== target.toLowerCase()),
+                            {
+                              id: `grant_${Date.now()}`,
+                              recipient: target,
+                              rights: activeRights,
+                              createdAt: new Date().toISOString(),
+                            },
+                          ]);
+                          setShareRecipient('');
+                        }}
+                        className="flex items-center gap-1.5"
+                      >
+                        <input
+                          type="text"
+                          value={shareRecipient}
+                          onChange={(e) => setShareRecipient(e.target.value)}
+                          placeholder={isRu ? 'Email или Imperal ID…' : 'Email or Imperal ID…'}
+                          className="flex-1 min-w-0 rounded-lg border border-hair bg-app px-2.5 py-1.5 text-xs text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={
+                            !shareRecipient.trim() ||
+                            !Object.values(shareRights).some(Boolean)
+                          }
+                          className="px-2.5 py-1.5 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-[11px] font-semibold hover:opacity-90 disabled:opacity-45 shrink-0"
+                        >
+                          {isRu ? 'Выдать' : 'Grant'}
+                        </button>
+                      </form>
+
+                      {shareGrants.length > 0 && (
+                        <div className="flex flex-col gap-1 max-h-28 overflow-y-auto">
+                          {shareGrants.map((grant) => (
+                            <div
+                              key={grant.id}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-hair bg-app/80 px-2 py-1"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-medium text-body truncate">
+                                  {grant.recipient}
+                                </div>
+                                <div className="text-[10px] font-mono text-muted truncate">
+                                  {grant.rights.join(' · ')}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setShareGrants((prev) => prev.filter((g) => g.id !== grant.id))
+                                }
+                                className="p-1 rounded text-muted hover:text-[var(--imp-color-danger)] shrink-0"
+                                title={isRu ? 'Отозвать доступ' : 'Revoke access'}
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const activeRights = (
+                            Object.entries(shareRights) as Array<[string, boolean]>
+                          )
+                            .filter(([, enabled]) => enabled)
+                            .map(([k]) => k);
+                          const summary = `webbee://agent/${orchestraSessionId}?rights=${activeRights.join(',')}`;
+                          void navigator.clipboard?.writeText(summary).catch(() => {});
+                          setShareCopied(true);
+                          window.setTimeout(() => setShareCopied(false), 1800);
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg border border-hair bg-app hover:bg-card text-[11px] font-medium text-body transition-colors"
+                      >
+                        {shareCopied ? (
+                          <>
+                            <Check className="h-3 w-3 text-[var(--imp-color-success)]" />
+                            <span>{isRu ? 'Ссылка доступа скопирована' : 'Access link copied'}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3 text-primary" />
+                            <span>{isRu ? 'Скопировать ссылку с правами' : 'Copy scoped access link'}</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
                 </div>
-
-                <select
-                  value={session.modelTier}
-                  onChange={(e) => void onTierChange(e.target.value as ModelTier)}
-                  aria-label={t('machine.model_tier')}
-                  className="bg-app border border-hair rounded-lg px-2 py-0.5 text-[11px] text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
-                >
-                  {TIER_OPTIONS.map((opt) => (
-                    <option key={opt.value || 'auto'} value={opt.value}>
-                      {opt.label} · {isRu ? opt.hintRu : opt.hintEn}
-                    </option>
-                  ))}
-                </select>
-
-                <button
-                  type="button"
-                  onClick={onMarathonToggle}
-                  title={t('machine.marathon_title')}
-                  className={`px-2 py-0.5 rounded-lg border text-[11px] font-medium transition-colors ${
-                    session.marathon
-                      ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body'
-                      : 'border-hair bg-app text-muted hover:text-body'
-                  }`}
-                >
-                  Marathon {session.marathon ? 'ON' : 'OFF'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ show_kernel_notes: !settings.show_kernel_notes })}
-                  title={isRu ? 'Показывать строку фактов ядра (/facts)' : 'Show kernel facts line (/facts)'}
-                  className={`px-2 py-0.5 rounded-lg border text-[11px] font-medium transition-colors ${
-                    settings.show_kernel_notes
-                      ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body'
-                      : 'border-hair bg-app text-muted hover:text-body'
-                  }`}
-                >
-                  Facts {settings.show_kernel_notes ? 'ON' : 'OFF'}
-                </button>
-              </div>
-
-              <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-subtle">
-                <span>slot:{session.slotId}</span>
-              </span>
+              )}
             </div>
-          </div>
-        </div>
-      </div>
+          </>
+        }
+        bottomBarRight={
+          <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-subtle">
+            <span>slot:{session.slotId}</span>
+          </span>
+        }
+      />
 
-      {/* Embedded Local PTY Terminal Drawer (⌘J / /terminal) */}
+      {/* Embedded Local PTY Terminal Drawer (⌘J / /terminal) — single unified toolbar */}
       {terminalOpen && (
         <div className="h-56 sm:h-64 border-t border-hair bg-panel flex flex-col shrink-0">
-          <div className="px-3 py-1 border-b border-hair flex items-center justify-between text-[11px] bg-app">
-            <div className="flex items-center gap-2 font-mono text-muted min-w-0">
-              <TerminalIcon className="h-3.5 w-3.5 text-primary shrink-0" />
-              <span className="text-body font-semibold shrink-0">
-                {isRu ? 'Терминал сессии' : 'Session Shell'}
-              </span>
-              {session.project?.path && (
-                <span className="truncate max-w-[280px] text-[10px]">{session.project.path}</span>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => setTerminalOpen(false)}
-              className="p-1 rounded hover:bg-card text-muted hover:text-body"
-              title={isRu ? 'Скрыть терминал (⌘J)' : 'Hide terminal (⌘J)'}
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
           <div className="flex-1 min-h-0">
             <TerminalTab
               key={`${session.id}:${session.project?.path || 'default-pty'}`}
@@ -1734,6 +2175,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               scrollback={settings.terminal_scrollback}
               theme={resolvedTheme}
               compact
+              onClose={() => setTerminalOpen(false)}
             />
           </div>
         </div>

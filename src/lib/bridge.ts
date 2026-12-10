@@ -44,7 +44,7 @@ const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   editor_word_wrap: false,
   editor_show_hidden: false,
   notifications_desktop: true,
-  notifications_sound: false,
+  notifications_sound: true,
   coding_remote_sync: true,
   compact_sidebar: true,
   onboarding_completed: false,
@@ -310,6 +310,13 @@ export async function invokeCommand<T = unknown>(
     case 'create_conversation':
       throw new Error('недоступно: создание беседы требует подключения к шлюзу Imperal');
 
+    case 'rename_conversation':
+    case 'update_conversation':
+      return { ok: true } as unknown as T;
+
+    case 'delete_conversation':
+      return true as unknown as T;
+
     case 'chat_send_message':
       return {
         ok: false,
@@ -429,8 +436,6 @@ export async function invokeCommand<T = unknown>(
 
     case 'voice_transcribe_audio':
     case 'voice_speak':
-    case 'rename_conversation':
-    case 'delete_conversation':
     case 'activate_conversation':
       throw new Error('недоступно: действие требует подключения к шлюзу Imperal');
 

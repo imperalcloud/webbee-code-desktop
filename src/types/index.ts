@@ -184,6 +184,16 @@ export interface AgentStreamEvent {
   tier?: string;
   awaits_reply?: boolean;
   kernel_notes?: string[];
+  // thoughts / tool calls parity across local tools, MCP tools, and gateway stream frames
+  reasoning?: string;
+  thought?: string;
+  output?: string;
+  status?: string;
+  call_id?: string;
+  name?: string;
+  arguments?: Record<string, unknown>;
+  function?: string;
+  duration_ms?: number;
 }
 
 export interface AgentTimelineItem {
@@ -195,7 +205,11 @@ export interface AgentTimelineItem {
   args?: Record<string, unknown>;
   ok?: boolean;
   summary?: string;
+  output?: string;
   diff?: string;
+  reasoning?: string;
+  durationMs?: number;
+  phase?: string;
   req_id?: string;
   session_id?: string;
   resolved?: 'approved' | 'denied';
@@ -223,6 +237,9 @@ export interface ConversationInfo {
   message_count: number;
   last_message_preview?: string | null;
   status?: string | null;
+  pinned?: boolean;
+  archived?: boolean;
+  project_id?: string | null;
 }
 
 export interface RoomInfo {

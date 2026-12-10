@@ -23,6 +23,7 @@ import { SettingsTab } from '../features/settings/SettingsTab';
 import { VerificationCenterView } from '../features/verification/VerificationCenterView';
 import { api } from '../lib/api';
 import { openExternalUrl } from '../lib/bridge';
+import { detectMacosPlatform } from '../lib/macosIntegration';
 import { useI18n } from '../lib/ui-helpers';
 import type { NavSection } from '../types';
 import { ImperalLogo } from './BrandIcons';
@@ -136,7 +137,7 @@ export const DesktopNavRailSlot: UIComponent = () => {
         {/* Bottom-left START button (matches Imperal Panel with official Imperal logo; opens launcher on click or ⌘K / Ctrl+K) */}
         <RailTooltip
           label="Start"
-          shortcut="⌘K"
+          shortcut={detectMacosPlatform() ? '⌘K' : 'Ctrl+K'}
           description={
             isRu
               ? 'Установленные приложения и Маркетплейс'

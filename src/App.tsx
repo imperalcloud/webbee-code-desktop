@@ -39,6 +39,8 @@ import {
 } from './components/DesktopShellContext';
 import { registerDesktopShellComponents } from './components/DesktopShellSlots';
 import { OrchestraRoomFooter } from './components/OrchestraRoomFooter';
+import { GlobalLoadingBar } from './components/GlobalLoadingBar';
+import { ImperalLogo } from './components/BrandIcons';
 import { useSectionHints } from './components/SectionHintBar';
 import { api } from './lib/api';
 import { resolveBootAuthSession } from './lib/authBootstrap';
@@ -84,7 +86,7 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   editor_word_wrap: false,
   editor_show_hidden: false,
   notifications_desktop: true,
-  notifications_sound: false,
+  notifications_sound: true,
   coding_remote_sync: true,
   compact_sidebar: true,
   onboarding_completed: false,
@@ -212,9 +214,10 @@ function getInitialQueryParams(): {
   nav: NavSection;
   preview: string;
   themeOverride: 'dark' | 'light' | null;
+  openLauncher: boolean;
 } {
   if (typeof window === 'undefined') {
-    return { mode: 'native', tab: 'terminal', nav: 'conversation', preview: '', themeOverride: null };
+    return { mode: 'native', tab: 'terminal', nav: 'conversation', preview: '', themeOverride: null, openLauncher: false };
   }
   const params = new URLSearchParams(window.location.search);
   const rawPreview = isLoopbackPreviewAllowed() ? (params.get('preview') || '').trim().toLowerCase() : '';
@@ -222,12 +225,14 @@ function getInitialQueryParams(): {
   const themeOverride = rawTheme === 'dark' || rawTheme === 'light' ? rawTheme : null;
   const rawTab = params.get('tab') || 'terminal';
   const rawNav = params.get('nav') || (rawPreview ? rawTab : null);
+  const openLauncher = Boolean(rawPreview) && (params.get('launcher') === '1' || params.get('palette') === '1');
   return {
     mode: params.get('mode') || 'native',
     tab: rawTab,
     nav: normalizeNavSection(rawNav),
     preview: rawPreview,
     themeOverride,
+    openLauncher,
   };
 }
 
@@ -320,7 +325,7 @@ function DesktopWorkspaceFrame({
 
   return (
     <div
-      className="desktop-window-frame bg-app text-body select-none"
+      className="desktop-window-frame bg-app text-body"
       data-shell-compact="true"
     >
       <DWorkspaceShell
@@ -361,7 +366,9 @@ function DesktopWorkspaceFrame({
 export function App() {
   const initialQuery = useMemo(() => getInitialQueryParams(), []);
   const isToolsWindow = initialQuery.mode === 'tools';
-  const isPreviewAuthenticated = initialQuery.preview !== '' && initialQuery.preview !== 'login';
+  const isPreviewLoading = initialQuery.preview === 'loading';
+  const isPreviewAuthenticated =
+    initialQuery.preview !== '' && initialQuery.preview !== 'login' && !isPreviewLoading;
   const isPreviewLogin = initialQuery.preview === 'login';
 
   const [user, setUser] = useState<UserAccount | null>(() =>
@@ -399,7 +406,7 @@ export function App() {
     isPreviewAuthenticated || isPreviewLogin
   );
   const [wizardOpen, setWizardOpen] = useState(false);
-  const [startLauncherOpen, setStartLauncherOpen] = useState(false);
+  const [startLauncherOpen, setStartLauncherOpen] = useState(initialQuery.openLauncher);
   const platformCaps = usePlatformCapabilities();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [newChatSignal, setNewChatSignal] = useState(0);
@@ -514,6 +521,10 @@ export function App() {
 
   // Check stored credentials on startup
   useEffect(() => {
+    if (isPreviewLoading) {
+      setAuthChecking(true);
+      return;
+    }
     if (isPreviewAuthenticated || isPreviewLogin) {
       setAuthChecking(false);
       return;
@@ -920,17 +931,26 @@ export function App() {
     return (
       <I18nProvider language={settings.language}>
         <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
-          <div className="h-screen w-screen flex flex-col bg-app text-body">
+          <GlobalLoadingBar active />
+          <div
+            data-testid="app-loading-splash"
+            className="h-screen w-screen flex flex-col bg-app text-body"
+          >
             <div data-macos-titlebar data-tauri-drag-region className="h-11 w-full shrink-0" />
-            <div className="flex-1 flex flex-col items-center justify-center gap-3 pb-11">
-              <div className="h-12 w-12 rounded-2xl bg-[var(--imp-color-primary)]/15 border border-[var(--imp-color-primary)]/35 flex items-center justify-center text-primary">
-                <Sparkles className="h-6 w-6 animate-pulse" />
+            <div className="flex-1 flex flex-col items-center justify-center gap-3.5 pb-11 px-4 text-center">
+              <div className="h-14 w-14 rounded-2xl bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/35 flex items-center justify-center text-primary shadow-sm">
+                <ImperalLogo className="h-8 w-8 animate-pulse" title="Imperal" />
               </div>
-              <div className="text-sm font-semibold">
-                {platformCaps.isMobile ? 'Webbee Mobile' : 'Webbee Desktop'}
+              <div className="flex flex-col items-center gap-1">
+                <div className="text-sm font-semibold tracking-tight text-body">
+                  {platformCaps.isMobile ? 'Webbee Mobile' : 'Webbee Desktop'}
+                </div>
+                <div className="text-[11px] font-medium uppercase tracking-wider text-subtle">
+                  Imperal Cloud OS
+                </div>
               </div>
-              <div className="text-xs text-muted flex items-center gap-2">
-                <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
+              <div className="text-xs text-muted flex items-center gap-2 mt-0.5">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary shrink-0" />
                 <span>
                   {resolvedLocale === 'ru'
                     ? 'Подключение к Imperal Cloud OS...'
@@ -1022,6 +1042,7 @@ export function App() {
     return (
       <I18nProvider language={settings.language}>
         <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
+          <GlobalLoadingBar />
           <LoginScreen onSuccess={(account) => setUser(account)} />
         </ImperalUIProvider>
       </I18nProvider>
@@ -1055,6 +1076,7 @@ export function App() {
   return (
     <I18nProvider language={settings.language}>
       <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
+        <GlobalLoadingBar />
         <DesktopShellProvider
           key={user.user_id || user.imperal_id || user.id || 'anon'}
           value={{

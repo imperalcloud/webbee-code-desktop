@@ -26,6 +26,8 @@ const MENU_SLOT_REASONING: &str = "tray-byollm-slot-reasoning";
 const MENU_SLOT_CHECKER: &str = "tray-byollm-slot-checker";
 const MENU_EFFORT_PREFIX: &str = "tray-byollm-effort:";
 const MENU_OPEN_BYOLLM: &str = "tray-open-byollm";
+const MENU_OPEN_SECURITY: &str = "tray-open-security";
+const MENU_OPEN_SESSIONS: &str = "tray-open-sessions";
 const MENU_OPEN_MAIN: &str = "tray-open-main";
 const MENU_OPEN_TOOLS: &str = "tray-open-tools";
 const MENU_REFRESH: &str = "tray-byollm-refresh";
@@ -778,6 +780,20 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
         true,
         None::<&str>,
     )?;
+    let open_security_item = MenuItem::with_id(
+        app,
+        MENU_OPEN_SECURITY,
+        "Security Center (2-Step & Devices)…",
+        true,
+        None::<&str>,
+    )?;
+    let open_sessions_item = MenuItem::with_id(
+        app,
+        MENU_OPEN_SESSIONS,
+        "Sessions & Agents Hub…",
+        true,
+        None::<&str>,
+    )?;
     let open_main_item =
         MenuItem::with_id(app, MENU_OPEN_MAIN, "Open Webbee", true, None::<&str>)?;
     let open_tools_item = MenuItem::with_id(
@@ -801,6 +817,9 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
         .item(&categories_submenu)
         .item(&test_item)
         .item(&open_byollm_item)
+        .item(&PredefinedMenuItem::separator(app)?)
+        .item(&open_sessions_item)
+        .item(&open_security_item)
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&open_main_item)
         .item(&open_tools_item)
@@ -845,6 +864,17 @@ fn apply_snapshot_to_tray(app: &AppHandle, snap: TrayByollmSnapshot) {
             format!("Webbee · Platform AI{}", offline_tag)
         };
         let _ = tray.set_tooltip(Some(tip));
+    }
+}
+
+fn open_tray_popover_in_app(app: &AppHandle, event_name: &str) {
+    if let Some(win) = app.get_webview_window(crate::desktop::MAIN_WINDOW_LABEL) {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = win.emit(event_name, ());
+    } else {
+        let _ = crate::desktop::focus_panel_window(app.clone());
     }
 }
 
@@ -929,6 +959,12 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                 | MENU_SLOT_REASONING
                 | MENU_SLOT_CHECKER => {
                     open_byollm_in_app(app);
+                }
+                MENU_OPEN_SECURITY => {
+                    open_tray_popover_in_app(app, "tray-open-security");
+                }
+                MENU_OPEN_SESSIONS => {
+                    open_tray_popover_in_app(app, "tray-open-sessions");
                 }
                 MENU_OPEN_TOOLS => {
                     let _ = crate::desktop::open_desktop_tools(app.clone(), Some("terminal".to_string()));

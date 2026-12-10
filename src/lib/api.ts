@@ -1,4 +1,5 @@
 import { gatewayFetch, invokeCommand, isTauriEnvironment } from './bridge';
+import { beginGlobalLoading } from './globalLoading';
 import { getClientSurface } from '../features/mobile/platform';
 // Imperal Cloud Gateway API Client
 import {
@@ -128,45 +129,50 @@ class ApiClient {
   }
 
   private async request<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      ...((options.headers as Record<string, string>) || {}),
-    };
+    const endLoading = beginGlobalLoading();
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...((options.headers as Record<string, string>) || {}),
+      };
 
-    if (this.token && !headers['Authorization']) {
-      headers['Authorization'] = `Bearer ${this.token}`;
-    }
-
-    const url = `${this.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
-    const response = await gatewayFetch(url, {
-      ...options,
-      headers,
-    });
-
-    if (!response.ok) {
-      let errDetail = `${response.status} ${response.statusText}`;
-      let errorCode: string | undefined;
-      let hint: string | undefined;
-      try {
-        const body = await response.json();
-        const rawDetail = body?.detail;
-        if (rawDetail && typeof rawDetail === 'object') {
-          errDetail = String(rawDetail.message || rawDetail.error || errDetail);
-          if (typeof rawDetail.error_code === 'string') errorCode = rawDetail.error_code;
-          if (typeof rawDetail.hint === 'string') hint = rawDetail.hint;
-        } else {
-          errDetail = String(rawDetail || body?.message || body?.error || errDetail);
-          if (typeof body?.error_code === 'string') errorCode = body.error_code;
-          if (typeof body?.hint === 'string') hint = body.hint;
-        }
-      } catch {
-        // fallback to status text
+      if (this.token && !headers['Authorization']) {
+        headers['Authorization'] = `Bearer ${this.token}`;
       }
-      throw new ApiRequestError(response.status, errDetail, errorCode, hint);
-    }
 
-    return response.json() as Promise<T>;
+      const url = `${this.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
+      const response = await gatewayFetch(url, {
+        ...options,
+        headers,
+      });
+
+      if (!response.ok) {
+        let errDetail = `${response.status} ${response.statusText}`;
+        let errorCode: string | undefined;
+        let hint: string | undefined;
+        try {
+          const body = await response.json();
+          const rawDetail = body?.detail;
+          if (rawDetail && typeof rawDetail === 'object') {
+            errDetail = String(rawDetail.message || rawDetail.error || errDetail);
+            if (typeof rawDetail.error_code === 'string') errorCode = rawDetail.error_code;
+            if (typeof rawDetail.hint === 'string') hint = rawDetail.hint;
+          } else {
+            errDetail = String(rawDetail || body?.message || body?.error || errDetail);
+            if (typeof body?.error_code === 'string') errorCode = body.error_code;
+            if (typeof body?.hint === 'string') hint = body.hint;
+          }
+        } catch {
+          // fallback to status text
+        }
+        throw new ApiRequestError(response.status, errDetail, errorCode, hint);
+      }
+
+      return response.json() as Promise<T>;
+    } finally {
+      endLoading();
+    }
   }
 
   // PKCE S256 helper for CLI Device Flow
@@ -289,6 +295,33 @@ class ApiClient {
       included_tokens: (res.included_tokens as number) || 500000,
       balance_tokens: balance,
     };
+  }
+
+  async createBillingCheckoutSession(
+    plan: string,
+    period: string = 'monthly'
+  ): Promise<{ checkout_url?: string; url?: string; client_secret?: string; session_id?: string }> {
+    const payload = { plan: plan.trim().toLowerCase(), period: period.trim().toLowerCase() || 'monthly' };
+    try {
+      return await this.request<{ checkout_url?: string; url?: string; client_secret?: string; session_id?: string }>(
+        '/v1/billing/checkout',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+    } catch (err) {
+      if (err instanceof ApiRequestError && (err.status === 404 || err.status === 405)) {
+        return await this.request<{ checkout_url?: string; url?: string; client_secret?: string; session_id?: string }>(
+          '/v1/billing/subscribe',
+          {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          }
+        );
+      }
+      throw err;
+    }
   }
 
   async getActiveSessions(): Promise<Array<{ id: string; slot_id: string; repo_key: string; title: string; kind?: string; status?: 'active' | 'idle' | 'stopped' | 'running' | 'completed' | 'paused'; started?: string; terminal_online?: boolean }>> {
@@ -1301,11 +1334,77 @@ class ApiClient {
     });
   }
 
+  async updateConversation(
+    conversationId: string,
+    patch: { title?: string; pinned?: boolean; archived?: boolean; project_id?: string | null }
+  ): Promise<unknown> {
+    return this.request(`/v1/conversations/${encodeURIComponent(conversationId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  }
+
   async deleteConversation(conversationId: string): Promise<{ ok: boolean }> {
     await this.request(`/v1/conversations/${encodeURIComponent(conversationId)}`, {
       method: 'DELETE',
     });
     return { ok: true };
+  }
+
+  async getActiveTasks(): Promise<
+    Array<{
+      id: string;
+      title: string;
+      status: string;
+      kind?: string;
+      progress?: number | null;
+      started_at?: string | number;
+      detail?: string;
+    }>
+  > {
+    const parseTasks = (raw: unknown) => {
+      const list: Array<Record<string, unknown>> = Array.isArray(raw)
+        ? (raw as Array<Record<string, unknown>>)
+        : raw && typeof raw === 'object'
+          ? (Array.isArray((raw as { tasks?: unknown }).tasks)
+              ? ((raw as { tasks: Array<Record<string, unknown>> }).tasks)
+              : Array.isArray((raw as { items?: unknown }).items)
+                ? ((raw as { items: Array<Record<string, unknown>> }).items)
+                : [])
+          : [];
+      return list
+        .map((item) => {
+          const id = String(item.id ?? item.task_id ?? item.workflow_id ?? '').trim();
+          if (!id) return null;
+          return {
+            id,
+            title: String(item.title ?? item.name ?? item.label ?? item.workflow_type ?? id).trim(),
+            status: String(item.status ?? item.state ?? 'running').toLowerCase(),
+            kind: typeof item.kind === 'string' ? item.kind : typeof item.type === 'string' ? item.type : undefined,
+            progress: typeof item.progress === 'number' ? item.progress : null,
+            started_at:
+              typeof item.started_at === 'string' || typeof item.started_at === 'number'
+                ? item.started_at
+                : typeof item.created_at === 'string' || typeof item.created_at === 'number'
+                  ? item.created_at
+                  : undefined,
+            detail:
+              typeof item.detail === 'string'
+                ? item.detail
+                : typeof item.message === 'string'
+                  ? item.message
+                  : undefined,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+    };
+
+    try {
+      const raw = await this.request<unknown>('/v1/tasks/active', { method: 'GET' });
+      return parseTasks(raw);
+    } catch {
+      return [];
+    }
   }
 
   async activateConversation(conversationId: string): Promise<unknown> {
