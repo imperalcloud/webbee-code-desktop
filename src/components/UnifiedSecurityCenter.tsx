@@ -126,7 +126,7 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
   }> = [
     {
       id: 'approvals',
-      label: isRu ? '2-Step' : '2-Step',
+      label: isRu ? 'Запросы' : 'Approvals',
       icon: <ShieldAlert className="h-3.5 w-3.5 shrink-0" />,
       badge: pendingCount > 0 ? pendingCount : undefined,
       badgeTone: 'warning',
@@ -192,8 +192,8 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
               {currentSession?.device_name
                 ? `${isRu ? 'Текущее' : 'This device'}: ${currentSession.device_name}`
                 : isRu
-                  ? '2-Step подтверждения, коды и доверенные устройства'
-                  : '2-Step approvals, device codes & trusted devices'}
+                  ? 'Запросы подтверждения, коды входа и доверенные устройства'
+                  : 'Pending approvals, device codes & trusted devices'}
             </p>
           </div>
         </div>

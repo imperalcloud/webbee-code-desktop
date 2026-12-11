@@ -421,6 +421,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
             onDragOver={
               onAttachFiles
                 ? (e) => {
+                    if (!e.dataTransfer?.types?.includes('Files')) return;
                     e.preventDefault();
                     setDragOver(true);
                   }
@@ -430,11 +431,10 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
             onDrop={
               onAttachFiles
                 ? (e) => {
+                    if (!e.dataTransfer?.files?.length) return;
                     e.preventDefault();
                     setDragOver(false);
-                    if (e.dataTransfer?.files?.length) {
-                      onAttachFiles(e.dataTransfer.files);
-                    }
+                    onAttachFiles(e.dataTransfer.files);
                   }
                 : undefined
             }

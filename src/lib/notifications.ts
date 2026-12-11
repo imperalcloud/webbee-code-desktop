@@ -7,6 +7,46 @@ import { isPreviewRuntime } from './ui-helpers';
  */
 export const WEBBEE_NOTIFICATION_SOUND_URL = '/sounds/webbee-uh-oh-playful-soft.wav';
 
+/**
+ * Canonical Webbee brand icon used by Web Notifications and notification surfaces.
+ */
+export const WEBBEE_NOTIFICATION_ICON_URL = '/icons/webbee.png';
+
+export const WEBBEE_NOTIFICATION_CLICK_EVENT = 'webbee-notification-clicked';
+
+export interface NotificationClickTarget {
+  conversation_id?: string | null;
+  agent_id?: string | null;
+  kind?: string | null;
+}
+
+let pendingNotificationClickTarget: NotificationClickTarget | null = null;
+
+export function consumePendingNotificationTarget(): NotificationClickTarget | null {
+  const next = pendingNotificationClickTarget;
+  pendingNotificationClickTarget = null;
+  return next;
+}
+
+export function dispatchWebbeeNotificationClick(target: NotificationClickTarget): void {
+  const normalized: NotificationClickTarget = {
+    conversation_id: target.conversation_id?.trim() || null,
+    agent_id: target.agent_id?.trim() || null,
+    kind: target.kind?.trim() || null,
+  };
+  pendingNotificationClickTarget = normalized;
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(
+      new CustomEvent<NotificationClickTarget>(WEBBEE_NOTIFICATION_CLICK_EVENT, {
+        detail: normalized,
+      })
+    );
+  } catch {
+    // ignore in restricted environments
+  }
+}
+
 let sharedAudioEl: HTMLAudioElement | null = null;
 let lastSoundPlayedAt = 0;
 let lastOsNotifAt = 0;
@@ -75,7 +115,12 @@ export async function playWebbeeNotificationSound(opts?: { force?: boolean }): P
 export async function sendWebbeeOsNotification(
   title: string,
   body: string,
-  opts?: { force?: boolean }
+  opts?: {
+    force?: boolean;
+    conversationId?: string | null;
+    agentId?: string | null;
+    kind?: string | null;
+  }
 ): Promise<boolean> {
   const now = Date.now();
   if (!opts?.force && now - lastOsNotifAt < OS_NOTIF_MIN_GAP_MS) {
@@ -85,12 +130,18 @@ export async function sendWebbeeOsNotification(
 
   const cleanTitle = title.trim() || 'Webbee';
   const cleanBody = body.trim() || 'Waiting for your reply';
+  const conversationId = opts?.conversationId?.trim() || null;
+  const agentId = opts?.agentId?.trim() || null;
+  const kind = opts?.kind?.trim() || null;
 
   if (isTauriEnvironment()) {
     try {
       const ok = await invokeCommand<boolean>('send_os_notification', {
         title: cleanTitle,
         body: cleanBody,
+        conversation_id: conversationId,
+        agent_id: agentId,
+        kind,
       });
       return Boolean(ok);
     } catch {
@@ -112,7 +163,28 @@ export async function sendWebbeeOsNotification(
         perm = await NotificationCtor.requestPermission();
       }
       if (perm === 'granted') {
-        new NotificationCtor(cleanTitle, { body: cleanBody });
+        const notif = new NotificationCtor(cleanTitle, {
+          body: cleanBody,
+          icon: WEBBEE_NOTIFICATION_ICON_URL,
+          badge: WEBBEE_NOTIFICATION_ICON_URL,
+        });
+        notif.onclick = () => {
+          try {
+            window.focus?.();
+          } catch {
+            // ignore focus errors
+          }
+          dispatchWebbeeNotificationClick({
+            conversation_id: conversationId,
+            agent_id: agentId,
+            kind,
+          });
+          try {
+            notif.close?.();
+          } catch {
+            // ignore close errors
+          }
+        };
         return true;
       }
     } catch {
@@ -126,6 +198,8 @@ export async function sendWebbeeOsNotification(
 export interface WebbeeAttentionParams {
   kind: 'reply' | 'confirm' | 'waiting';
   preview?: string | null;
+  conversationId?: string | null;
+  agentId?: string | null;
   settings: Pick<DesktopSettings, 'notifications_desktop' | 'notifications_sound' | 'language'>;
   isRu?: boolean;
   force?: boolean;
@@ -176,7 +250,12 @@ export async function notifyWebbeeAttention(params: WebbeeAttentionParams): Prom
     : Promise.resolve(false);
 
   const osPromise = params.settings.notifications_desktop
-    ? sendWebbeeOsNotification(title, body, { force: params.force })
+    ? sendWebbeeOsNotification(title, body, {
+        force: params.force,
+        conversationId: params.conversationId,
+        agentId: params.agentId,
+        kind: params.kind,
+      })
     : Promise.resolve(false);
 
   const [soundPlayed, osNotified] = await Promise.all([soundPromise, osPromise]);
@@ -188,4 +267,5 @@ export function _resetNotificationDebounceForTests(): void {
   sharedAudioEl = null;
   lastSoundPlayedAt = 0;
   lastOsNotifAt = 0;
+  pendingNotificationClickTarget = null;
 }

@@ -23,7 +23,7 @@ import {
 } from '../../lib/extensionPanels';
 import { beginGlobalLoading } from '../../lib/globalLoading';
 import { extractDeclarativeUiNode } from '../../lib/marketplaceFilters';
-import { UiAlert, UiBadge, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
+import { UiAlert, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import { useOptionalDesktopShell } from '../../components/DesktopShellContext';
 import { GlobalLoadingBar } from '../../components/GlobalLoadingBar';
 import type { ExtensionApp } from '../../types';
@@ -176,7 +176,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
   const refreshBillingWallet = useCallback(async () => {
     if (appId !== 'billing' || isPreviewRuntime()) return;
     try {
-      const w = await api.getWallet();
+      const w = await api.getWallet({ silent: true });
       setLiveWallet({
         balance: w.balance,
         plan: w.plan,
@@ -623,8 +623,13 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
 
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
-              <h1 className="text-sm font-semibold text-body truncate">{title}</h1>
-              <UiBadge label={appId} variant="default" />
+              <h1
+                className="text-sm font-semibold text-body truncate"
+                title={appId}
+                data-app-id={appId}
+              >
+                {title}
+              </h1>
               {appId === 'billing' && typeof walletBalance === 'number' && (
                 <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 text-[11px] font-mono text-body">
                   <Coins className="h-3 w-3 text-primary" />

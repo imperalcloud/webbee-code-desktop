@@ -208,4 +208,44 @@ describe('mobileVoice iOS audio engine', () => {
     expect(isLikelyAssistantEcho('Какая сегодня погода в Киеве?', reply)).toBe(false);
     expect(isLikelyAssistantEcho('Да', reply)).toBe(false);
   });
+
+  it('syncs voice playback speed across Settings, Composer, and mobileAudioPlayer', async () => {
+    const { mobileAudioPlayer, VOICE_SPEED_STORAGE_KEY } = await import('../mobileVoice');
+    const storage = new Map<string, string>();
+    const dispatched: number[] = [];
+    const origWindow = globalThis.window;
+    const origCustomEvent = globalThis.CustomEvent;
+    try {
+      (globalThis as unknown as { CustomEvent?: unknown }).CustomEvent = class MockCustomEvent {
+        type: string;
+        detail: unknown;
+        constructor(type: string, init?: { detail?: unknown }) {
+          this.type = type;
+          this.detail = init?.detail;
+        }
+      };
+      (globalThis as unknown as { window?: unknown }).window = {
+        localStorage: {
+          getItem: (k: string) => storage.get(k) ?? null,
+          setItem: (k: string, v: string) => storage.set(k, v),
+        },
+        dispatchEvent: (e: { type?: string; detail?: unknown }) => {
+          if (e?.type === 'webbee-voice-speed-changed' && typeof e.detail === 'number') {
+            dispatched.push(e.detail);
+          }
+          return true;
+        },
+      };
+      const applied = mobileAudioPlayer.setPlaybackRate(1.5);
+      expect(applied).toBe(1.5);
+      expect(mobileAudioPlayer.getPlaybackRate()).toBe(1.5);
+      expect(storage.get(VOICE_SPEED_STORAGE_KEY)).toBe('1.5');
+      expect(dispatched).toEqual([1.5]);
+      // Reset back to default 1.2x
+      mobileAudioPlayer.setPlaybackRate(1.2);
+    } finally {
+      (globalThis as unknown as { window?: unknown }).window = origWindow;
+      (globalThis as unknown as { CustomEvent?: unknown }).CustomEvent = origCustomEvent;
+    }
+  });
 });

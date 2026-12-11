@@ -38,6 +38,7 @@ export interface DesktopWalletSummary {
 export interface DesktopShellContextValue {
   user: UserAccount;
   wallet?: DesktopWalletSummary | null;
+  refreshWallet?: () => Promise<void>;
   settings: DesktopSettings;
   resolvedTheme: 'dark' | 'light';
   activeNav: NavSection;

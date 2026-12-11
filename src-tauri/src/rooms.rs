@@ -1574,7 +1574,8 @@ pub async fn voice_set_reply_pref(
     let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
     let client = build_http_client()?;
     let url = format!("{}/v1/voice/reply-pref", gw);
-    let mut body = json!({ "reply_mode": reply_mode });
+    let trimmed_mode = reply_mode.trim().to_string();
+    let mut body = json!({ "mode": trimmed_mode });
     if let (Some(obj), Some(v)) = (body.as_object_mut(), voice) {
         let trimmed = v.trim();
         if !trimmed.is_empty() {
@@ -1582,9 +1583,10 @@ pub async fn voice_set_reply_pref(
             obj.insert("voice".to_string(), Value::String(safe_voice));
         }
     }
+    let mut active_token = token;
     let mut resp = client
         .put(&url)
-        .bearer_auth(&token)
+        .bearer_auth(&active_token)
         .header("X-Imperal-Surface", runtime_chat_surface())
         .json(&body)
         .send()
@@ -1592,11 +1594,30 @@ pub async fn voice_set_reply_pref(
         .map_err(|e| format!("Failed to update voice preference: {}", e))?;
     if resp.status().as_u16() == 401 {
         if let Some(fresh) = force_refresh_token(&gw).await {
+            active_token = fresh;
             resp = client
                 .put(&url)
-                .bearer_auth(&fresh)
+                .bearer_auth(&active_token)
                 .header("X-Imperal-Surface", runtime_chat_surface())
                 .json(&body)
+                .send()
+                .await
+                .map_err(|e| format!("Failed to update voice preference: {}", e))?;
+        }
+    }
+    if resp.status().as_u16() == 422 || resp.status().as_u16() == 400 {
+        let fallback_mode = if trimmed_mode.eq_ignore_ascii_case("off") {
+            "off"
+        } else {
+            "on"
+        };
+        if fallback_mode != trimmed_mode {
+            let fallback_body = json!({ "mode": fallback_mode });
+            resp = client
+                .put(&url)
+                .bearer_auth(&active_token)
+                .header("X-Imperal-Surface", runtime_chat_surface())
+                .json(&fallback_body)
                 .send()
                 .await
                 .map_err(|e| format!("Failed to update voice preference: {}", e))?;

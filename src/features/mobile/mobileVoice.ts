@@ -456,6 +456,13 @@ class MobileAudioPlayer {
         // ignore live rate adjustment error
       }
     }
+    if (typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent('webbee-voice-speed-changed', { detail: next }));
+      } catch {
+        // ignore event dispatch errors
+      }
+    }
     return next;
   }
 

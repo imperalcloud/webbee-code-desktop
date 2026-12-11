@@ -128,13 +128,17 @@ class ApiClient {
     return null;
   }
 
-  private async request<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
-    const endLoading = beginGlobalLoading();
+  private async request<T = unknown>(
+    path: string,
+    options: RequestInit & { silent?: boolean } = {}
+  ): Promise<T> {
+    const { silent = false, ...fetchOptions } = options;
+    const endLoading = silent ? () => {} : beginGlobalLoading();
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         Accept: 'application/json',
-        ...((options.headers as Record<string, string>) || {}),
+        ...((fetchOptions.headers as Record<string, string>) || {}),
       };
 
       if (this.token && !headers['Authorization']) {
@@ -143,7 +147,7 @@ class ApiClient {
 
       const url = `${this.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
       const response = await gatewayFetch(url, {
-        ...options,
+        ...fetchOptions,
         headers,
       });
 
@@ -253,7 +257,7 @@ class ApiClient {
     });
   }
 
-  async getMe(): Promise<UserAccount> {
+  async getMe(opts?: { silent?: boolean }): Promise<UserAccount> {
     const me = await this.request<{
       id?: string;
       user_id?: string;
@@ -265,7 +269,7 @@ class ApiClient {
       plan_renews?: string;
       dev_tier?: string;
       member_since?: string;
-    }>('/v1/auth/me');
+    }>('/v1/auth/me', { silent: opts?.silent });
 
     const uid = me.user_id || me.imperal_id || me.id || '';
 
@@ -284,8 +288,10 @@ class ApiClient {
     };
   }
 
-  async getWallet(): Promise<{ balance: number; plan: string; status: string; cap: number; included_tokens: number; balance_tokens?: number }> {
-    const res = await this.request<Record<string, unknown>>('/v1/billing/wallet');
+  async getWallet(opts?: { silent?: boolean }): Promise<{ balance: number; plan: string; status: string; cap: number; included_tokens: number; balance_tokens?: number }> {
+    const res = await this.request<Record<string, unknown>>('/v1/billing/wallet', {
+      silent: opts?.silent,
+    });
     const balance = typeof res.balance === 'number' ? res.balance : (typeof res.balance_tokens === 'number' ? res.balance_tokens : 0);
     return {
       balance,
@@ -324,8 +330,10 @@ class ApiClient {
     }
   }
 
-  async getActiveSessions(): Promise<Array<{ id: string; slot_id: string; repo_key: string; title: string; kind?: string; status?: 'active' | 'idle' | 'stopped' | 'running' | 'completed' | 'paused'; started?: string; terminal_online?: boolean }>> {
-    const raw = await this.request<unknown>('/v1/agent/sessions/active');
+  async getActiveSessions(opts?: { silent?: boolean }): Promise<Array<{ id: string; slot_id: string; repo_key: string; title: string; kind?: string; status?: 'active' | 'idle' | 'stopped' | 'running' | 'completed' | 'paused'; started?: string; terminal_online?: boolean }>> {
+    const raw = await this.request<unknown>('/v1/agent/sessions/active', {
+      silent: opts?.silent,
+    });
     const items: Array<Record<string, unknown>> = Array.isArray(raw)
       ? (raw as Array<Record<string, unknown>>)
       : raw && typeof raw === 'object' && Array.isArray((raw as { sessions?: unknown }).sessions)
@@ -1216,6 +1224,17 @@ class ApiClient {
     return { ok: true };
   }
 
+  async getMySettings(): Promise<Record<string, unknown>> {
+    return this.request<Record<string, unknown>>('/v1/me/settings', { method: 'GET' });
+  }
+
+  async updateMySettings(patch: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request<Record<string, unknown>>('/v1/me/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  }
+
   async listVoices(): Promise<unknown> {
     return this.request('/v1/voice/voices');
   }
@@ -1224,12 +1243,12 @@ class ApiClient {
     return this.request('/v1/voice/reply-pref');
   }
 
-  async setVoiceReplyPref(replyMode: string, voice?: string): Promise<{ reply_mode: string; voice?: string }> {
-    const body: Record<string, unknown> = { reply_mode: replyMode };
-    if (voice && voice.trim()) body.voice = voice.trim();
+  async setVoiceReplyPref(replyMode: string, _voice?: string): Promise<{ reply_mode: string; voice?: string }> {
+    // Gateway VALID_MODES = ("on", "off") — anything else is silently coerced to "off".
+    const gatewayMode = replyMode.trim().toLowerCase() === 'off' ? 'off' : 'on';
     return this.request('/v1/voice/reply-pref', {
       method: 'PUT',
-      body: JSON.stringify(body),
+      body: JSON.stringify({ mode: gatewayMode }),
     });
   }
 
@@ -1351,7 +1370,7 @@ class ApiClient {
     return { ok: true };
   }
 
-  async getActiveTasks(): Promise<
+  async getActiveTasks(opts?: { silent?: boolean }): Promise<
     Array<{
       id: string;
       title: string;
@@ -1400,7 +1419,10 @@ class ApiClient {
     };
 
     try {
-      const raw = await this.request<unknown>('/v1/tasks/active', { method: 'GET' });
+      const raw = await this.request<unknown>('/v1/tasks/active', {
+        method: 'GET',
+        silent: opts?.silent,
+      });
       return parseTasks(raw);
     } catch {
       return [];

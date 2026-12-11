@@ -38,6 +38,15 @@ import {
   useI18n,
 } from '../../lib/ui-helpers';
 import { ByollmTab } from '../byollm/ByollmTab';
+import {
+  VOICE_SPEED_OPTIONS,
+  VOICE_SPEED_STORAGE_KEY,
+  formatVoiceSpeed,
+  loadSavedVoiceSpeed,
+  mobileAudioPlayer,
+  normalizeVoiceSpeed,
+  type VoicePlaybackSpeed,
+} from '../mobile/mobileVoice';
 import type {
   AgentMode,
   ByollmConfig,
@@ -162,8 +171,28 @@ export function SettingsTab({
   // Voice preferences
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [voicePref, setVoicePref] = useState<VoiceReplyPref>({ reply_mode: 'off', voice: '' });
+  const [voiceSpeed, setVoiceSpeed] = useState<VoicePlaybackSpeed>(() => loadSavedVoiceSpeed());
   const [loadingVoice, setLoadingVoice] = useState(false);
   const [savingVoice, setSavingVoice] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onSpeedChanged = (e: Event) => {
+      const detail = (e as CustomEvent<number>).detail;
+      setVoiceSpeed(normalizeVoiceSpeed(detail ?? loadSavedVoiceSpeed()));
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === VOICE_SPEED_STORAGE_KEY) {
+        setVoiceSpeed(loadSavedVoiceSpeed());
+      }
+    };
+    window.addEventListener('webbee-voice-speed-changed', onSpeedChanged);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('webbee-voice-speed-changed', onSpeedChanged);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   useEffect(() => {
     setDraft(settings);
@@ -263,7 +292,7 @@ export function SettingsTab({
         confirmation_enabled: Boolean(cloudDraft.confirmation_enabled),
         confirmation_actions: {
           destructive: cloudDraft.confirmation_actions?.destructive ?? true,
-          write: cloudDraft.confirmation_actions?.write ?? true,
+          write: cloudDraft.confirmation_actions?.write ?? false,
         },
         max_tool_rounds:
           typeof cloudDraft.max_tool_rounds === 'number'
@@ -284,6 +313,17 @@ export function SettingsTab({
       if (updated?.settings) {
         setCloudInfo((prev) => ({ ...(prev || {}), ...updated }));
         setCloudDraft(updated.settings);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('webbee-cloud-settings-updated', {
+              detail: {
+                enabled: Boolean(updated.settings.confirmation_enabled),
+                destructive: updated.settings.confirmation_actions?.destructive ?? true,
+                write: updated.settings.confirmation_actions?.write ?? false,
+              },
+            })
+          );
+        }
       }
       setSavedToast(
         isRu ? 'Настройки панели сохранены в Imperal Cloud' : 'Cloud Panel settings synced'
@@ -312,8 +352,19 @@ export function SettingsTab({
         setVoices(arr);
       }
       if (prefRes.status === 'fulfilled' && prefRes.value && typeof prefRes.value === 'object') {
+        const rawMode = String(prefRes.value.reply_mode || 'off').toLowerCase();
+        let resolvedMode: VoiceReplyPref['reply_mode'] = 'off';
+        if (rawMode === 'when_spoken' || rawMode === 'always') {
+          resolvedMode = rawMode;
+        } else if (rawMode === 'on') {
+          const savedLocal =
+            typeof window !== 'undefined'
+              ? window.localStorage.getItem('webbee_voice_reply_mode_pref')
+              : null;
+          resolvedMode = savedLocal === 'always' ? 'always' : 'when_spoken';
+        }
         setVoicePref({
-          reply_mode: prefRes.value.reply_mode || 'off',
+          reply_mode: resolvedMode,
           voice: prefRes.value.voice || '',
         });
       }
@@ -391,10 +442,21 @@ export function SettingsTab({
 
   const handleSaveVoicePref = async (nextPref: VoiceReplyPref) => {
     setVoicePref(nextPref);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem('webbee_voice_reply_mode_pref', nextPref.reply_mode);
+        window.dispatchEvent(
+          new CustomEvent('webbee-voice-reply-pref-changed', { detail: nextPref })
+        );
+      } catch {
+        // ignore storage errors
+      }
+    }
     setSavingVoice(true);
     try {
+      const gatewayMode = nextPref.reply_mode === 'off' ? 'off' : 'on';
       await invokeCommand('voice_set_reply_pref', {
-        reply_mode: nextPref.reply_mode,
+        reply_mode: gatewayMode,
         voice: nextPref.voice || undefined,
       });
       setSavedToast(isRu ? 'Настройки голоса обновлены' : 'Voice preferences updated');
@@ -1087,7 +1149,7 @@ export function SettingsTab({
                         </span>
                         <input
                           type="checkbox"
-                          checked={cloudDraft.confirmation_actions?.write ?? true}
+                          checked={cloudDraft.confirmation_actions?.write ?? false}
                           onChange={(e) =>
                             setCloudDraft((prev) => ({
                               ...prev,
@@ -1330,6 +1392,61 @@ export function SettingsTab({
                       </option>
                     ))}
                   </select>
+                </div>
+
+                <div className="pt-2 border-t border-hair">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <div>
+                      <label className="text-xs font-semibold text-body block">
+                        {isRu ? 'Скорость воспроизведения голоса (TTS)' : 'Voice playback speed (TTS)'}
+                      </label>
+                      <p className="text-[11px] text-muted mt-0.5">
+                        {isRu
+                          ? 'Мгновенно синхронизируется с композером и всеми голосовыми ответами Webbee'
+                          : 'Instantly synced with the composer and all Webbee spoken replies'}
+                      </p>
+                    </div>
+                    <span
+                      data-testid="settings-voice-speed-value"
+                      className="px-2 py-0.5 rounded-md bg-[var(--imp-color-primary)]/12 text-primary font-mono text-xs font-semibold shrink-0"
+                    >
+                      {formatVoiceSpeed(voiceSpeed)}
+                    </span>
+                  </div>
+                  <div
+                    role="group"
+                    aria-label={isRu ? 'Скорость голоса' : 'Voice playback speed'}
+                    className="grid grid-cols-5 gap-2"
+                  >
+                    {VOICE_SPEED_OPTIONS.map((spd) => {
+                      const active = voiceSpeed === spd;
+                      return (
+                        <button
+                          key={spd}
+                          type="button"
+                          data-testid={`settings-voice-speed-${spd}`}
+                          aria-pressed={active}
+                          onClick={() => {
+                            const applied = mobileAudioPlayer.setPlaybackRate(spd);
+                            setVoiceSpeed(applied);
+                            setSavedToast(
+                              isRu
+                                ? `Скорость голоса: ${formatVoiceSpeed(applied)}`
+                                : `Voice speed: ${formatVoiceSpeed(applied)}`
+                            );
+                            setTimeout(() => setSavedToast(null), 1800);
+                          }}
+                          className={`min-h-[38px] rounded-xl border text-xs font-mono font-semibold transition-colors ${
+                            active
+                              ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-primary'
+                              : 'border-hair bg-app text-muted hover:text-body hover:border-default'
+                          }`}
+                        >
+                          {formatVoiceSpeed(spd)}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             )}

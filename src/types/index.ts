@@ -198,7 +198,7 @@ export interface AgentStreamEvent {
 
 export interface AgentTimelineItem {
   id: string;
-  kind: 'user' | 'assistant' | 'thinking' | 'tool' | 'confirm' | 'diff' | 'note' | 'error' | 'guide';
+  kind: 'user' | 'assistant' | 'thinking' | 'tool' | 'confirm' | 'diff' | 'note' | 'error' | 'guide' | 'status' | 'plan';
   text?: string;
   timestamp: string | number;
   tool?: string;

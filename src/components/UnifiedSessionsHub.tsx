@@ -4,7 +4,6 @@ import {
   Bot,
   CheckCircle2,
   Clock,
-  ExternalLink,
   Globe,
   Laptop,
   Layers,
@@ -72,7 +71,8 @@ export interface UnifiedSessionsHubProps {
   onSelectAgent?: (agent: OrchestraAgentSession) => void;
   onAttachConnectedSession?: (session: SessionsHubConnectedSession) => void;
   onOpenAgentsRoom?: () => void;
-  onOpenAutomations?: () => void;
+  onOpenPendingControl?: () => void;
+  pendingAttentionCount?: number;
   className?: string;
 }
 
@@ -190,7 +190,8 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
   onSelectAgent,
   onAttachConnectedSession,
   onOpenAgentsRoom,
-  onOpenAutomations,
+  onOpenPendingControl,
+  pendingAttentionCount = 0,
   className = '',
 }) => {
   const isRu = locale === 'ru';
@@ -799,8 +800,12 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
       )}
 
       {/* Footer Quick Navigation */}
-      {(onOpenAgentsRoom || onOpenAutomations) && (
-        <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-[var(--imp-color-border-subtle)]">
+      {(onOpenAgentsRoom || onOpenPendingControl) && (
+        <div
+          className={`grid gap-1.5 pt-1 border-t border-[var(--imp-color-border-subtle)] ${
+            onOpenAgentsRoom && onOpenPendingControl ? 'grid-cols-2' : 'grid-cols-1'
+          }`}
+        >
           {onOpenAgentsRoom && (
             <button
               type="button"
@@ -808,23 +813,38 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               onClick={onOpenAgentsRoom}
               className={`${
                 isSheet ? 'min-h-[44px]' : 'min-h-[32px]'
-              } rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] px-2.5 text-[11px] font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5 transition-colors`}
+              } rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] px-2 text-[11px] font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5 transition-colors`}
             >
               <Bot className="h-3.5 w-3.5 text-[var(--imp-color-primary)] shrink-0" />
               <span className="truncate">{isRu ? 'Комната агентов' : 'Agents Room'}</span>
             </button>
           )}
-          {onOpenAutomations && (
+          {onOpenPendingControl && (
             <button
               type="button"
-              data-testid="sessions-hub-open-automations-btn"
-              onClick={onOpenAutomations}
+              data-testid="sessions-hub-open-pending-btn"
+              onClick={onOpenPendingControl}
               className={`${
                 isSheet ? 'min-h-[44px]' : 'min-h-[32px]'
-              } rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] px-2.5 text-[11px] font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5 transition-colors`}
+              } rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] px-2 text-[11px] font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5 transition-colors`}
             >
-              <ExternalLink className="h-3.5 w-3.5 text-[var(--imp-color-primary)] shrink-0" />
-              <span className="truncate">{isRu ? 'Автоматизации' : 'Automations'}</span>
+              <AlertTriangle
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  pendingAttentionCount > 0 || attentionAgentsCount > 0
+                    ? 'text-[var(--imp-color-warning)]'
+                    : 'text-[var(--imp-color-primary)]'
+                }`}
+              />
+              <span className="truncate">
+                {isRu ? 'Ждёт решения' : 'Action Queue'}
+              </span>
+              {pendingAttentionCount + attentionAgentsCount > 0 && (
+                <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--imp-color-warning)]/20 text-[var(--imp-color-warning)] text-[10px] font-mono font-bold inline-flex items-center justify-center leading-none shrink-0">
+                  {pendingAttentionCount + attentionAgentsCount > 99
+                    ? '99+'
+                    : pendingAttentionCount + attentionAgentsCount}
+                </span>
+              )}
             </button>
           )}
         </div>

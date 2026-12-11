@@ -6,6 +6,8 @@ import {
   mobileAudioPlayer,
   isValidRecordedClip,
   loadSavedVoiceSpeed,
+  normalizeVoiceSpeed,
+  VOICE_SPEED_STORAGE_KEY,
   type VoicePlaybackSpeed,
 } from '../features/mobile/mobileVoice';
 
@@ -113,6 +115,25 @@ export function useVoiceDictation({
   }, []);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onSpeedChanged = (e: Event) => {
+      const detail = (e as CustomEvent<number>).detail;
+      setTtsSpeedState(normalizeVoiceSpeed(detail ?? loadSavedVoiceSpeed()));
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === VOICE_SPEED_STORAGE_KEY) {
+        setTtsSpeedState(loadSavedVoiceSpeed());
+      }
+    };
+    window.addEventListener('webbee-voice-speed-changed', onSpeedChanged);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('webbee-voice-speed-changed', onSpeedChanged);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  useEffect(() => {
     return () => {
       stopTimer();
       recorderRef.current?.cancel();
@@ -123,6 +144,25 @@ export function useVoiceDictation({
   const setSendShortcut = useCallback((mode: ComposerSendShortcut) => {
     setSendShortcutState(mode);
     saveComposerSendShortcut(mode);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onSpeedChanged = (e: Event) => {
+      const detail = (e as CustomEvent<number>).detail;
+      setTtsSpeedState(normalizeVoiceSpeed(detail ?? loadSavedVoiceSpeed()));
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === VOICE_SPEED_STORAGE_KEY) {
+        setTtsSpeedState(loadSavedVoiceSpeed());
+      }
+    };
+    window.addEventListener('webbee-voice-speed-changed', onSpeedChanged);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('webbee-voice-speed-changed', onSpeedChanged);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   const setTtsSpeed = useCallback((speed: VoicePlaybackSpeed) => {

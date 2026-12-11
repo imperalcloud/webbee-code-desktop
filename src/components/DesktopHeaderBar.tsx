@@ -7,6 +7,7 @@ import {
   ExternalLink,
   HelpCircle,
   Laptop,
+  Lock,
   LogOut,
   Menu,
   Moon,
@@ -16,6 +17,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sun,
+  Zap,
 } from 'lucide-react';
 import { api, ApiRequestError } from '../lib/api';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from '../lib/bridge';
@@ -47,7 +49,40 @@ import {
   type SessionsHubConnectedSession,
 } from './UnifiedSessionsHub';
 
-type OpenMenuKind = 'app' | 'byollm' | 'sessions' | 'security' | 'tray' | null;
+type OpenMenuKind = 'app' | 'byollm' | 'sessions' | 'twostep' | 'security' | 'tray' | null;
+
+interface TwoStepGateState {
+  enabled: boolean;
+  destructive: boolean;
+  write: boolean;
+  loaded: boolean;
+}
+
+const DEFAULT_TWO_STEP_STATE: TwoStepGateState = {
+  enabled: true,
+  destructive: true,
+  write: false,
+  loaded: false,
+};
+
+function parseTwoStepSettings(raw: unknown): TwoStepGateState {
+  const root = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const settings =
+    root.settings && typeof root.settings === 'object'
+      ? (root.settings as Record<string, unknown>)
+      : root;
+  const actions =
+    settings.confirmation_actions && typeof settings.confirmation_actions === 'object'
+      ? (settings.confirmation_actions as Record<string, unknown>)
+      : {};
+  return {
+    enabled:
+      typeof settings.confirmation_enabled === 'boolean' ? settings.confirmation_enabled : true,
+    destructive: typeof actions.destructive === 'boolean' ? actions.destructive : true,
+    write: typeof actions.write === 'boolean' ? actions.write : false,
+    loaded: true,
+  };
+}
 
 const PREVIEW_CLOUD_BYOLLM: CloudByollmConfig = normalizeCloudByollmConfig({
   enabled: true,
@@ -168,7 +203,8 @@ function getInitialPreviewMenu(): OpenMenuKind {
   if (typeof window === 'undefined' || !isPreviewRuntime()) return null;
   const raw = (new URLSearchParams(window.location.search).get('menu') || '').trim().toLowerCase();
   if (raw === 'byollm') return 'byollm';
-  if (raw === 'security' || raw === 'twostep') return 'security';
+  if (raw === 'security') return 'security';
+  if (raw === 'twostep' || raw === '2step') return 'twostep';
   if (raw === 'sessions' || raw === 'monitor' || raw === 'agents') return 'sessions';
   if (raw === 'app') return 'app';
   if (raw === 'tray') return 'tray';
@@ -196,6 +232,8 @@ export const DesktopHeaderBar: React.FC = () => {
   const isRu = locale === 'ru';
   const {
     user,
+    wallet,
+    refreshWallet,
     resolvedTheme,
     activeNav,
     setActiveNav,
@@ -216,6 +254,13 @@ export const DesktopHeaderBar: React.FC = () => {
   } = useDesktopShell();
 
   const [openMenu, setOpenMenu] = useState<OpenMenuKind>(() => getInitialPreviewMenu());
+  const [twoStep, setTwoStep] = useState<TwoStepGateState>(() =>
+    isPreviewRuntime()
+      ? { enabled: true, destructive: true, write: true, loaded: true }
+      : DEFAULT_TWO_STEP_STATE
+  );
+  const [twoStepBusy, setTwoStepBusy] = useState(false);
+  const [twoStepError, setTwoStepError] = useState<string | null>(null);
   const [activeTasks, setActiveTasks] = useState<SessionsHubBackgroundTask[]>(() =>
     isPreviewRuntime() ? PREVIEW_BACKGROUND_TASKS : []
   );
@@ -279,7 +324,7 @@ export const DesktopHeaderBar: React.FC = () => {
     }
     const started = performance.now();
     try {
-      await api.getMe();
+      await api.getMe({ silent: true });
       const latencyMs = Math.max(1, Math.round(performance.now() - started));
       setPlatformConn({
         state: latencyMs > 3500 ? 'degraded' : 'connected',
@@ -339,6 +384,90 @@ export const DesktopHeaderBar: React.FC = () => {
     enabled: true,
   });
 
+  const loadTwoStepSettings = useCallback(async () => {
+    if (isPreviewRuntime()) {
+      setTwoStep((prev) => ({ ...prev, loaded: true }));
+      return;
+    }
+    try {
+      const raw = isTauriEnvironment()
+        ? await invokeCommand<unknown>('get_cloud_user_settings')
+        : await api.getMySettings();
+      setTwoStep(parseTwoStepSettings(raw));
+      setTwoStepError(null);
+    } catch (err) {
+      setTwoStep((prev) => ({ ...prev, loaded: true }));
+      setTwoStepError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const updateTwoStepSettings = useCallback(
+    async (next: Partial<Pick<TwoStepGateState, 'enabled' | 'destructive' | 'write'>>) => {
+      if (twoStepBusy) return;
+      const merged: TwoStepGateState = {
+        enabled: next.enabled ?? twoStep.enabled,
+        destructive: next.destructive ?? twoStep.destructive,
+        write: next.write ?? twoStep.write,
+        loaded: true,
+      };
+      setTwoStep(merged);
+      setTwoStepError(null);
+      if (isPreviewRuntime()) return;
+      setTwoStepBusy(true);
+      try {
+        const patch = {
+          confirmation_enabled: merged.enabled,
+          confirmation_actions: {
+            destructive: merged.destructive,
+            write: merged.write,
+          },
+        };
+        const updated = isTauriEnvironment()
+          ? await invokeCommand<unknown>('update_cloud_user_settings', { patch })
+          : await api.updateMySettings(patch);
+        const parsed = parseTwoStepSettings(updated);
+        setTwoStep(parsed);
+        window.dispatchEvent(new CustomEvent('webbee-cloud-settings-updated', { detail: parsed }));
+      } catch (err) {
+        const isPolicy403 =
+          (err instanceof ApiRequestError && err.status === 403) ||
+          (err instanceof Error && /\b403\b|enforced|policy/i.test(err.message));
+        setTwoStepError(
+          isPolicy403
+            ? isRu
+              ? 'Переключение 2-Step Gate ограничено политикой роли в организации.'
+              : '2-Step Gate is locked by your role policy.'
+            : err instanceof Error
+              ? err.message
+              : String(err)
+        );
+        void loadTwoStepSettings();
+      } finally {
+        setTwoStepBusy(false);
+      }
+    },
+    [twoStepBusy, twoStep.enabled, twoStep.destructive, twoStep.write, loadTwoStepSettings, isRu]
+  );
+
+  useEffect(() => {
+    void loadTwoStepSettings();
+    const onExternalSync = (e: Event) => {
+      const detail = (e as CustomEvent<Partial<TwoStepGateState>>).detail;
+      if (detail && typeof detail.enabled === 'boolean') {
+        setTwoStep((prev) => ({
+          enabled: detail.enabled ?? prev.enabled,
+          destructive: detail.destructive ?? prev.destructive,
+          write: detail.write ?? prev.write,
+          loaded: true,
+        }));
+      } else {
+        void loadTwoStepSettings();
+      }
+    };
+    window.addEventListener('webbee-cloud-settings-updated', onExternalSync);
+    return () => window.removeEventListener('webbee-cloud-settings-updated', onExternalSync);
+  }, [loadTwoStepSettings]);
+
   const loadBackgroundActivity = useCallback(async () => {
     if (isPreviewRuntime()) {
       setActiveTasks(PREVIEW_BACKGROUND_TASKS);
@@ -348,8 +477,8 @@ export const DesktopHeaderBar: React.FC = () => {
     setTasksLoading(true);
     try {
       const [tasksRes, sessionsRes] = await Promise.allSettled([
-        api.getActiveTasks(),
-        api.getActiveSessions(),
+        api.getActiveTasks({ silent: true }),
+        api.getActiveSessions({ silent: true }),
       ]);
       if (tasksRes.status === 'fulfilled') {
         setActiveTasks(tasksRes.value);
@@ -437,7 +566,7 @@ export const DesktopHeaderBar: React.FC = () => {
     };
   }, [openMenu]);
 
-  const balance = user.balance_tokens ?? user.balance;
+  const balance = wallet?.balance ?? user.balance_tokens ?? user.balance;
   const enabledModules = settings.enabled_modules;
   const visibleNavItems = DESKTOP_NAV_ITEMS.filter(
     (item) =>
@@ -1075,16 +1204,206 @@ export const DesktopHeaderBar: React.FC = () => {
                     setOpenMenu(null);
                     setActiveNav('agents');
                   }}
-                  onOpenAutomations={() => {
+                  pendingAttentionCount={securityPendingCount}
+                  onOpenPendingControl={() => {
                     setOpenMenu(null);
-                    setActiveNav('automations');
+                    setActiveNav('verify');
                   }}
                 />
               </div>
             )}
           </div>
 
-          {/* 3. Canonical Unified Security & Trust Shield (Approvals + Device Code + Trusted Devices) */}
+          {/* 3. Canonical 2-Step Confirmation Gate Toggle (Global Autopilot vs Ask-Before-Act, synced with /v1/me/settings) */}
+          <div className="relative">
+            <button
+              type="button"
+              data-testid="desktop-twostep-btn"
+              data-twostep-enabled={twoStep.enabled ? 'true' : 'false'}
+              onClick={() => {
+                const next = openMenu === 'twostep' ? null : 'twostep';
+                setOpenMenu(next);
+                if (next === 'twostep') void loadTwoStepSettings();
+              }}
+              aria-expanded={openMenu === 'twostep'}
+              aria-label={
+                twoStep.enabled
+                  ? isRu
+                    ? '2-Step Gate включён: требуется подтверждение действий'
+                    : '2-Step Confirmation Gate ON: approvals required'
+                  : isRu
+                    ? '2-Step Gate выключен: режим автопилота (действовать автоматически)'
+                    : '2-Step Confirmation Gate OFF: Auto-execute mode'
+              }
+              title={
+                twoStep.enabled
+                  ? isRu
+                    ? '2-Step Confirmation Gate: ВКЛ (Webbee спрашивает подтверждение)'
+                    : '2-Step Confirmation Gate: ON (Webbee asks before risky actions)'
+                  : isRu
+                    ? '2-Step Confirmation Gate: ВЫКЛ (Webbee действует на автомате)'
+                    : '2-Step Confirmation Gate: OFF (Webbee acts automatically)'
+              }
+              className={`h-6 px-1.5 inline-flex items-center justify-center gap-1 rounded-lg text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                openMenu === 'twostep'
+                  ? 'bg-[var(--imp-color-primary)]/16 text-primary'
+                  : twoStep.enabled
+                    ? 'bg-[var(--imp-color-primary)]/12 text-primary hover:bg-[var(--imp-color-primary)]/20'
+                    : 'bg-[var(--imp-color-success)]/14 text-[var(--imp-color-success)] hover:bg-[var(--imp-color-success)]/22'
+              }`}
+            >
+              {twoStep.enabled ? (
+                <Lock className="h-3 w-3 shrink-0" />
+              ) : (
+                <Zap className="h-3 w-3 shrink-0" />
+              )}
+              <span className="hidden md:inline">
+                {twoStep.enabled ? '2-Step' : isRu ? 'Авто' : 'Auto'}
+              </span>
+            </button>
+
+            {openMenu === 'twostep' && (
+              <div
+                role="dialog"
+                data-testid="desktop-twostep-popover"
+                className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(340px,calc(100vw-16px))] rounded-2xl border border-hair bg-panel shadow-2xl p-3 z-50 flex flex-col gap-2.5 text-xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div
+                      className={`h-8 w-8 rounded-lg inline-flex items-center justify-center shrink-0 ${
+                        twoStep.enabled
+                          ? 'bg-[var(--imp-color-primary)]/14 text-primary'
+                          : 'bg-[var(--imp-color-success)]/14 text-[var(--imp-color-success)]'
+                      }`}
+                    >
+                      {twoStep.enabled ? (
+                        <Lock className="h-4 w-4" />
+                      ) : (
+                        <Zap className="h-4 w-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-body truncate">
+                        {isRu ? '2-Step Confirmation Gate' : '2-Step Confirmation Gate'}
+                      </div>
+                      <div className="text-[11px] text-muted leading-snug">
+                        {twoStep.enabled
+                          ? isRu
+                            ? 'Webbee запрашивает подтверждение перед действиями'
+                            : 'Webbee asks your approval before acting'
+                          : isRu
+                            ? 'Автопилот: Webbee действует автоматически'
+                            : 'Auto mode: Webbee executes without asking'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-app border border-hair">
+                  <button
+                    type="button"
+                    data-testid="twostep-mode-on-btn"
+                    disabled={twoStepBusy}
+                    onClick={() => void updateTwoStepSettings({ enabled: true })}
+                    className={`min-h-[34px] px-2.5 py-1.5 rounded-lg inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold transition-colors ${
+                      twoStep.enabled
+                        ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] shadow-xs'
+                        : 'text-muted hover:text-body hover:bg-card'
+                    }`}
+                  >
+                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                    <span>{isRu ? '2-Step (Вкл)' : '2-Step ON'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="twostep-mode-off-btn"
+                    disabled={twoStepBusy}
+                    onClick={() => void updateTwoStepSettings({ enabled: false })}
+                    className={`min-h-[34px] px-2.5 py-1.5 rounded-lg inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold transition-colors ${
+                      !twoStep.enabled
+                        ? 'bg-[var(--imp-color-success)] text-[var(--imp-color-text-on-primary)] shadow-xs'
+                        : 'text-muted hover:text-body hover:bg-card'
+                    }`}
+                  >
+                    <Zap className="h-3.5 w-3.5 shrink-0" />
+                    <span>{isRu ? 'На автомате' : 'Auto Mode'}</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-hair bg-app cursor-pointer ${
+                      !twoStep.enabled ? 'opacity-55' : ''
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-medium text-body">
+                        {isRu ? 'Опасные операции (destructive)' : 'Destructive actions'}
+                      </div>
+                      <div className="text-[10px] text-muted">
+                        {isRu ? 'Удаление, сброс, необратимые команды' : 'Deletes, purges, irreversible actions'}
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      data-testid="twostep-destructive-toggle"
+                      disabled={twoStepBusy || !twoStep.enabled}
+                      checked={twoStep.destructive}
+                      onChange={(e) =>
+                        void updateTwoStepSettings({ destructive: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-[var(--imp-color-primary)] shrink-0"
+                    />
+                  </label>
+
+                  <label
+                    className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-hair bg-app cursor-pointer ${
+                      !twoStep.enabled ? 'opacity-55' : ''
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-medium text-body">
+                        {isRu ? 'Операции записи (write)' : 'Write & state changes'}
+                      </div>
+                      <div className="text-[10px] text-muted">
+                        {isRu ? 'Отправка писем, правки, изменения настроек' : 'Sending messages, edits & updates'}
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      data-testid="twostep-write-toggle"
+                      disabled={twoStepBusy || !twoStep.enabled}
+                      checked={twoStep.write}
+                      onChange={(e) => void updateTwoStepSettings({ write: e.target.checked })}
+                      className="h-4 w-4 accent-[var(--imp-color-primary)] shrink-0"
+                    />
+                  </label>
+                </div>
+
+                {twoStepError && (
+                  <div className="text-[11px] text-[var(--imp-color-danger)] px-1">
+                    {twoStepError}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-hair text-[11px] text-muted">
+                  <span className="truncate">
+                    {isRu ? 'Синхронизировано с Imperal Cloud' : 'Synced across Imperal Cloud'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => goToSettingsTab('ai')}
+                    className="shrink-0 px-2 py-0.5 rounded-md border border-hair bg-app text-body hover:bg-card font-medium transition-colors"
+                  >
+                    {isRu ? 'Все настройки' : 'Full settings'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 4. Canonical Security Center Shield (Yellow/Amber Shield: Pending Approvals, Device Codes & Trusted Devices) */}
           <div className="relative">
             <button
               type="button"
@@ -1095,24 +1414,24 @@ export const DesktopHeaderBar: React.FC = () => {
                 if (next === 'security') void verification.refresh();
               }}
               aria-expanded={openMenu === 'security'}
-              aria-label={isRu ? 'Безопасность, 2-Step и устройства' : 'Security, 2-Step & Devices'}
+              aria-label={isRu ? 'Центр безопасности и устройства' : 'Security Center & Devices'}
               title={
                 securityPendingCount > 0
                   ? isRu
-                    ? `Безопасность: ${securityPendingCount} ждут подтверждения`
-                    : `Security: ${securityPendingCount} awaiting approval`
+                    ? `Центр безопасности: ${securityPendingCount} ждут решения`
+                    : `Security Center: ${securityPendingCount} awaiting decision`
                   : isRu
-                    ? 'Безопасность: 2-Step, коды и доверенные устройства'
-                    : 'Security: 2-Step approvals, device codes & trusted devices'
+                    ? 'Центр безопасности: запросы, коды входа и доверенные устройства'
+                    : 'Security Center: approvals, device codes & trusted devices'
               }
               className={`h-6 inline-flex items-center justify-center gap-1 rounded-lg transition-colors ${
                 securityPendingCount > 0 ? 'px-1.5' : 'w-6'
               } ${
                 openMenu === 'security'
-                  ? 'bg-[var(--imp-color-primary)]/16 text-primary'
+                  ? 'bg-[var(--imp-color-warning)]/20 text-[var(--imp-color-warning)]'
                   : securityPendingCount > 0
-                    ? 'bg-[var(--imp-color-warning)]/14 text-[var(--imp-color-warning)] hover:bg-[var(--imp-color-warning)]/20'
-                    : 'text-muted hover:text-body hover:bg-card'
+                    ? 'bg-[var(--imp-color-warning)]/16 text-[var(--imp-color-warning)] hover:bg-[var(--imp-color-warning)]/24'
+                    : 'text-[var(--imp-color-warning)] hover:bg-[var(--imp-color-warning)]/14'
               }`}
             >
               <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
@@ -1158,16 +1477,22 @@ export const DesktopHeaderBar: React.FC = () => {
             )}
           </div>
 
-          {/* Credits Balance Chip (clickable -> Billing) */}
+          {/* Live Credits Balance Chip (clickable -> Billing, auto-synced with /v1/billing/wallet) */}
           {typeof balance === 'number' && (
             <button
               type="button"
-              onClick={() => openBilling?.()}
+              data-testid="desktop-credits-balance-btn"
+              onClick={() => {
+                void refreshWallet?.();
+                openBilling?.();
+              }}
               className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-card text-[11px] font-mono text-body transition-colors whitespace-nowrap"
-              title={t('app.tokens_balance')}
+              title={`${t('app.tokens_balance')}: ${balance.toLocaleString()}${
+                wallet?.plan ? ` · ${wallet.plan}` : ''
+              }`}
             >
               <Coins className="h-3 w-3 text-primary shrink-0" />
-              <span>{balance.toLocaleString()}</span>
+              <span className="tabular-nums">{balance.toLocaleString()}</span>
             </button>
           )}
 
@@ -1195,7 +1520,11 @@ export const DesktopHeaderBar: React.FC = () => {
             <button
               type="button"
               data-testid="desktop-tray-account-btn"
-              onClick={() => setOpenMenu((m) => (m === 'tray' ? null : 'tray'))}
+              onClick={() => {
+                const next = openMenu === 'tray' ? null : 'tray';
+                setOpenMenu(next);
+                if (next === 'tray') void refreshWallet?.();
+              }}
               aria-expanded={openMenu === 'tray'}
               aria-label={t('header.tray_account')}
               title={`${user.nickname || user.email} (${user.plan})`}

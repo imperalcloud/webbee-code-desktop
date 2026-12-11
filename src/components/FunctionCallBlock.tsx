@@ -29,8 +29,9 @@ export interface UnifiedFunctionCall {
 
 export interface ActivityGroupEntry {
   id: string;
-  kind: 'thinking' | 'tool' | 'guide';
+  kind: 'thinking' | 'tool' | 'guide' | 'status' | 'plan';
   text?: string;
+  phase?: string;
   tool?: string;
   args?: Record<string, unknown>;
   ok?: boolean;
@@ -39,6 +40,7 @@ export interface ActivityGroupEntry {
   diff?: string;
   reasoning?: string;
   durationMs?: number;
+  timestamp?: number;
 }
 
 function getToolIcon(toolName: string): React.ReactNode {
@@ -98,7 +100,9 @@ export const FunctionCallRow: React.FC<{
   call: UnifiedFunctionCall;
   isRu?: boolean;
   defaultOpen?: boolean;
-}> = ({ call, isRu = false, defaultOpen = false }) => {
+  terminal?: boolean;
+  stepIndex?: number;
+}> = ({ call, isRu = false, defaultOpen = false, terminal = false, stepIndex }) => {
   const [open, setOpen] = useState(defaultOpen);
   const preview = extractToolPreview(call.tool, call.args, call.summary);
   const cleanArgs = sanitizeArgsForDisplay(call.args);
@@ -108,6 +112,99 @@ export const FunctionCallRow: React.FC<{
   const hasDetails = Boolean(cleanArgs || call.output || call.diff || reasoning);
   const running = call.ok === undefined;
   const dur = formatDuration(call.durationMs);
+
+  if (terminal) {
+    return (
+      <div
+        data-testid="function-call-card"
+        className="rounded-lg border border-transparent hover:border-hair/80 bg-transparent transition-colors select-text"
+      >
+        <button
+          type="button"
+          onClick={() => hasDetails && setOpen((v) => !v)}
+          disabled={!hasDetails}
+          className={`w-full px-2 py-1 flex items-center justify-between gap-2 text-left text-[11px] font-mono leading-snug rounded-lg transition-colors ${
+            hasDetails ? 'hover:bg-card/55 cursor-pointer' : 'cursor-default'
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5 min-w-0 flex-1">
+            {typeof stepIndex === 'number' && (
+              <span className="text-[10px] text-subtle/80 tabular-nums w-4 shrink-0 select-none">
+                {String(stepIndex).padStart(2, '0')}
+              </span>
+            )}
+            {running ? (
+              <Loader2 className="h-3 w-3 text-primary animate-spin shrink-0" />
+            ) : call.ok ? (
+              <CheckCircle2 className="h-3 w-3 text-[var(--imp-color-success)] shrink-0" />
+            ) : (
+              <XCircle className="h-3 w-3 text-[var(--imp-color-danger)] shrink-0" />
+            )}
+            <span className="font-semibold text-body shrink-0">{call.tool}</span>
+            {preview && (
+              <span className="text-muted truncate min-w-0">{preview}</span>
+            )}
+          </span>
+
+          <span className="inline-flex items-center gap-1.5 shrink-0">
+            {dur && <span className="text-[10px] text-subtle tabular-nums">{dur}</span>}
+            {hasDetails && (
+              open ? (
+                <ChevronDown className="h-3 w-3 text-subtle shrink-0" />
+              ) : (
+                <ChevronRight className="h-3 w-3 text-subtle shrink-0" />
+              )
+            )}
+          </span>
+        </button>
+
+        {open && hasDetails && (
+          <div className="mx-2 mb-1.5 mt-0.5 pl-3 border-l-2 border-hair/80 py-1.5 flex flex-col gap-1.5 text-[11px] select-text">
+            {reasoning && (
+              <div className="rounded-md border border-hair/70 bg-panel/70 px-2 py-1 text-muted leading-relaxed whitespace-pre-wrap break-words font-sans">
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-primary mr-1.5">
+                  <Brain className="h-2.5 w-2.5" />
+                  {isRu ? 'Мысль' : 'Thought'}
+                </span>
+                {reasoning}
+              </div>
+            )}
+
+            {cleanArgs && (
+              <pre className="p-2 rounded-md bg-panel/90 border border-hair font-mono text-[10.5px] text-body/90 overflow-x-auto whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
+                {JSON.stringify(cleanArgs, null, 2)}
+              </pre>
+            )}
+
+            {call.diff && (
+              <div className="rounded-md bg-panel/90 border border-hair py-1 font-mono text-[10.5px] max-h-52 overflow-y-auto overflow-x-auto">
+                {call.diff.split('\n').map((line, i) => {
+                  const cls = line.startsWith('+') && !line.startsWith('+++')
+                    ? 'px-2 bg-emerald-500/12 text-emerald-400 whitespace-pre-wrap break-all'
+                    : line.startsWith('-') && !line.startsWith('---')
+                      ? 'px-2 bg-rose-500/12 text-rose-400 whitespace-pre-wrap break-all'
+                      : line.startsWith('@@')
+                        ? 'px-2 text-primary bg-[var(--imp-color-primary)]/10 whitespace-pre-wrap break-all'
+                        : 'px-2 text-body/85 whitespace-pre-wrap break-all';
+                  return (
+                    <div key={i} className={cls}>
+                      {line || ' '}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {call.output && (
+              <pre className="p-2 rounded-md bg-panel/90 border border-hair font-mono text-[10.5px] text-muted overflow-x-auto whitespace-pre-wrap break-words max-h-48 overflow-y-auto">
+                {call.output}
+              </pre>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -223,8 +320,52 @@ export const FunctionCallRow: React.FC<{
 };
 
 /**
- * Codex-style collapsible activity group for marathon steps, thoughts, Guide beats, and Function Calls.
- * Collapsed by default to keep the conversation clean and effortless, with one-click expand to inspect everything.
+ * Conversational Guide dialogue bubble rendered directly in the main chat/agent flow
+ * (outside the collapsible actions/thoughts trace) so the user feels a live interactive
+ * conversation while tools and reasoning run alongside it.
+ */
+export const GuideDialogueMessage: React.FC<{
+  text: string;
+  phase?: string;
+  isRu?: boolean;
+  live?: boolean;
+  compact?: boolean;
+}> = ({ text, phase, isRu = false, live = false, compact = false }) => {
+  const clean = text.trim();
+  if (!clean) return null;
+
+  return (
+    <div
+      data-testid="guide-dialogue-message"
+      data-guide-phase={phase || undefined}
+      className={`rounded-2xl rounded-bl-sm border border-[var(--imp-color-accent)]/35 bg-[var(--imp-color-accent)]/10 px-3.5 py-2.5 text-body shadow-xs select-text ${
+        compact ? 'text-[13px] leading-relaxed' : 'text-[13.5px] leading-relaxed'
+      }`}
+    >
+      <div className="flex items-center gap-1.5 mb-1">
+        <Compass
+          className={`h-3.5 w-3.5 text-[var(--imp-color-accent)] shrink-0 ${
+            live ? 'animate-pulse' : ''
+          }`}
+        />
+        <span className="text-[11px] font-semibold tracking-tight text-[var(--imp-color-accent)]">
+          ✧ {isRu ? 'Гид' : 'Guide'}
+        </span>
+        {live && (
+          <span className="inline-flex h-1.5 w-1.5 rounded-full bg-[var(--imp-color-accent)] animate-pulse" />
+        )}
+      </div>
+      <div className="whitespace-pre-wrap break-words text-body">{clean}</div>
+    </div>
+  );
+};
+
+/**
+ * Codex-style / compact terminal-style collapsible activity group for all live steps:
+ * status phases, thoughts, plan updates, and Function Calls.
+ * Guide dialogue beats are rendered separately in the main conversation flow via GuideDialogueMessage.
+ * Automatically stays open while running so the user sees every step live in real time,
+ * while honoring explicit manual collapse/expand.
  */
 export const AgentActivityGroup: React.FC<{
   entries: ActivityGroupEntry[];
@@ -232,18 +373,31 @@ export const AgentActivityGroup: React.FC<{
   isRu?: boolean;
   defaultOpen?: boolean;
   compact?: boolean;
-}> = ({ entries, running = false, isRu = false, defaultOpen = false, compact = false }) => {
-  const [open, setOpen] = useState(defaultOpen);
+  variant?: 'cards' | 'terminal';
+}> = ({
+  entries,
+  running = false,
+  isRu = false,
+  defaultOpen = false,
+  compact = false,
+  variant = 'terminal',
+}) => {
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const open = manualOpen !== null ? manualOpen : running || defaultOpen;
 
-  if (entries.length === 0) return null;
+  // Guide messages belong to the conversational flow (GuideDialogueMessage), never hidden inside steps.
+  const visibleEntries = entries.filter((e) => e.kind !== 'guide');
+  if (visibleEntries.length === 0) return null;
 
-  const toolEntries = entries.filter((e) => e.kind === 'tool');
-  const thoughtEntries = entries.filter((e) => e.kind === 'thinking');
-  const guideEntries = entries.filter((e) => e.kind === 'guide');
+  const isTerminal = variant === 'terminal';
+  const toolEntries = visibleEntries.filter((e) => e.kind === 'tool');
+  const thoughtEntries = visibleEntries.filter((e) => e.kind === 'thinking');
+  const statusEntries = visibleEntries.filter((e) => e.kind === 'status' || e.kind === 'plan');
   const activeTool = [...toolEntries].reverse().find((e) => e.ok === undefined);
+  const activeStatus = [...statusEntries].reverse().find((e) => e.ok === undefined);
   const failedCount = toolEntries.filter((e) => e.ok === false).length;
-  const lastGuide = guideEntries[guideEntries.length - 1];
   const lastThought = thoughtEntries[thoughtEntries.length - 1];
+  const lastStatus = statusEntries[statusEntries.length - 1];
 
   const parts: string[] = [];
   if (toolEntries.length > 0) {
@@ -260,8 +414,12 @@ export const AgentActivityGroup: React.FC<{
         : `${thoughtEntries.length} ${thoughtEntries.length === 1 ? 'thought' : 'thoughts'}`
     );
   }
-  if (guideEntries.length > 0) {
-    parts.push(isRu ? `Гид (${guideEntries.length})` : `Guide (${guideEntries.length})`);
+  if (parts.length === 0 && statusEntries.length > 0) {
+    parts.push(
+      isRu
+        ? `${statusEntries.length} ${statusEntries.length === 1 ? 'шаг' : statusEntries.length < 5 ? 'шага' : 'шагов'}`
+        : `${statusEntries.length} ${statusEntries.length === 1 ? 'step' : 'steps'}`
+    );
   }
 
   const headline = activeTool
@@ -270,48 +428,60 @@ export const AgentActivityGroup: React.FC<{
           ? ` · ${extractToolPreview(activeTool.tool || '', activeTool.args, activeTool.summary)}`
           : ''
       }`
-    : running && lastGuide?.text
-      ? lastGuide.text
+    : running && activeStatus?.text
+      ? activeStatus.text
       : running && lastThought?.text
         ? lastThought.text.split('\n')[0].slice(0, 88)
-        : parts.join(' · ') || (isRu ? 'Действия агента' : 'Agent activity');
+        : running && lastStatus?.text
+          ? lastStatus.text
+          : parts.join(' · ') || (isRu ? 'Ход выполнения' : 'Execution trace');
 
   return (
     <div
       data-testid="codex-activity-group"
-      className={`rounded-xl border border-hair/85 bg-panel/60 overflow-hidden select-text ${
+      data-variant={variant}
+      className={`rounded-xl border border-hair/85 bg-panel/70 overflow-hidden select-text ${
         compact ? 'text-[11px]' : 'text-xs'
       }`}
     >
       <button
         type="button"
         data-testid="codex-activity-toggle"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => setManualOpen(!open)}
         aria-expanded={open}
-        className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-card/45 transition-colors"
+        className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-card/45 transition-colors"
       >
-        <span className="inline-flex items-center gap-2 min-w-0 flex-1">
+        <span className="inline-flex items-center gap-1.5 min-w-0 flex-1">
           {open ? (
-            <ChevronDown className="h-3.5 w-3.5 text-muted shrink-0" />
+            <ChevronDown className="h-3 w-3 text-muted shrink-0" />
           ) : (
-            <ChevronRight className="h-3.5 w-3.5 text-muted shrink-0" />
+            <ChevronRight className="h-3 w-3 text-muted shrink-0" />
           )}
           {running || activeTool ? (
-            <Loader2 className="h-3.5 w-3.5 text-primary animate-spin shrink-0" />
+            <Loader2 className="h-3 w-3 text-primary animate-spin shrink-0" />
           ) : failedCount > 0 ? (
-            <XCircle className="h-3.5 w-3.5 text-[var(--imp-color-warning)] shrink-0" />
+            <XCircle className="h-3 w-3 text-[var(--imp-color-warning)] shrink-0" />
           ) : (
-            <CheckCircle2 className="h-3.5 w-3.5 text-[var(--imp-color-success)] shrink-0" />
+            <CheckCircle2 className="h-3 w-3 text-[var(--imp-color-success)] shrink-0" />
           )}
-          <span className="font-medium text-body truncate">{headline}</span>
+          <span className="font-mono text-[11px] font-medium text-body truncate">{headline}</span>
         </span>
 
         <span className="inline-flex items-center gap-1.5 text-[10px] text-muted shrink-0">
-          {(running || activeTool) && parts.length > 0 && (
-            <span className="hidden sm:inline">{parts.join(' · ')}</span>
-          )}
+          <span className="hidden sm:inline font-mono text-subtle">
+            {visibleEntries.length}{' '}
+            {isRu
+              ? visibleEntries.length === 1
+                ? 'шаг'
+                : visibleEntries.length < 5
+                  ? 'шага'
+                  : 'шагов'
+              : visibleEntries.length === 1
+                ? 'step'
+                : 'steps'}
+          </span>
           <span className="px-1.5 py-0.5 rounded-md bg-app border border-hair font-mono text-[10px] text-subtle">
-            {open ? (isRu ? 'Скрыть' : 'Hide') : (isRu ? 'Раскрыть' : 'Inspect')}
+            {open ? (isRu ? 'Свернуть' : 'Hide') : (isRu ? 'Шаги' : 'Steps')}
           </span>
         </span>
       </button>
@@ -319,10 +489,73 @@ export const AgentActivityGroup: React.FC<{
       {open && (
         <div
           data-testid="codex-activity-body"
-          className="border-t border-hair/70 px-3 py-2.5 bg-app/45 flex flex-col gap-2"
+          className={`border-t border-hair/70 bg-app/60 flex flex-col ${
+            isTerminal
+              ? 'px-1.5 py-1.5 gap-0.5 max-h-72 overflow-y-auto'
+              : 'px-3 py-2.5 gap-2'
+          }`}
         >
-          {entries.map((entry) => {
+          {visibleEntries.map((entry, idx) => {
+            const stepNum = idx + 1;
+            const numPrefix = String(stepNum).padStart(2, '0');
+
+            if (entry.kind === 'status' || entry.kind === 'plan') {
+              const isEntryRunning = running && entry.ok === undefined && idx === visibleEntries.length - 1;
+              const dur = formatDuration(entry.durationMs);
+              return (
+                <div
+                  key={entry.id}
+                  data-testid={entry.kind === 'plan' ? 'activity-plan-item' : 'activity-status-item'}
+                  className="px-2 py-1 rounded-lg flex items-start justify-between gap-2 font-mono text-[11px] leading-snug select-text"
+                >
+                  <span className="inline-flex items-start gap-1.5 min-w-0 flex-1">
+                    <span className="text-[10px] text-subtle/80 tabular-nums w-4 shrink-0 pt-0.5 select-none">
+                      {numPrefix}
+                    </span>
+                    {isEntryRunning ? (
+                      <Loader2 className="h-3 w-3 text-primary animate-spin shrink-0 mt-0.5" />
+                    ) : entry.ok === false ? (
+                      <XCircle className="h-3 w-3 text-[var(--imp-color-danger)] shrink-0 mt-0.5" />
+                    ) : (
+                      <TerminalIcon className="h-3 w-3 text-primary/80 shrink-0 mt-0.5" />
+                    )}
+                    <span className="text-body/90 break-words min-w-0">
+                      {entry.phase && (
+                        <span className="text-primary font-semibold mr-1.5">{entry.phase}</span>
+                      )}
+                      <span className={isEntryRunning ? 'text-body' : 'text-muted'}>
+                        {entry.text || entry.summary}
+                      </span>
+                    </span>
+                  </span>
+                  {dur && (
+                    <span className="text-[10px] text-subtle tabular-nums shrink-0">{dur}</span>
+                  )}
+                </div>
+              );
+            }
+
             if (entry.kind === 'thinking') {
+              if (isTerminal) {
+                return (
+                  <div
+                    key={entry.id}
+                    data-testid="activity-thinking-item"
+                    className="px-2 py-1 rounded-lg flex items-start gap-1.5 text-[11px] leading-snug select-text"
+                  >
+                    <span className="font-mono text-[10px] text-subtle/80 tabular-nums w-4 shrink-0 pt-0.5 select-none">
+                      {numPrefix}
+                    </span>
+                    <Brain className="h-3 w-3 text-primary/85 shrink-0 mt-0.5" />
+                    <div className="min-w-0 flex-1 text-muted whitespace-pre-wrap break-words">
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-primary/90 font-semibold mr-1.5">
+                        {isRu ? 'мысль' : 'think'}
+                      </span>
+                      {entry.text}
+                    </div>
+                  </div>
+                );
+              }
               return (
                 <div
                   key={entry.id}
@@ -339,6 +572,26 @@ export const AgentActivityGroup: React.FC<{
             }
 
             if (entry.kind === 'guide') {
+              if (isTerminal) {
+                return (
+                  <div
+                    key={entry.id}
+                    data-testid="activity-guide-item"
+                    className="px-2 py-1 rounded-lg bg-[var(--imp-color-accent)]/8 flex items-start gap-1.5 text-[11px] leading-snug select-text"
+                  >
+                    <span className="font-mono text-[10px] text-subtle/80 tabular-nums w-4 shrink-0 pt-0.5 select-none">
+                      {numPrefix}
+                    </span>
+                    <Compass className="h-3 w-3 text-[var(--imp-color-accent)] shrink-0 mt-0.5" />
+                    <div className="min-w-0 flex-1 text-body whitespace-pre-wrap break-words">
+                      <span className="font-mono text-[10px] font-semibold text-[var(--imp-color-accent)] mr-1.5">
+                        ✧ {isRu ? 'гид' : 'guide'}
+                      </span>
+                      {entry.text}
+                    </div>
+                  </div>
+                );
+              }
               return (
                 <div
                   key={entry.id}
@@ -369,6 +622,8 @@ export const AgentActivityGroup: React.FC<{
                   durationMs: entry.durationMs,
                 }}
                 isRu={isRu}
+                terminal={isTerminal}
+                stepIndex={stepNum}
               />
             );
           })}

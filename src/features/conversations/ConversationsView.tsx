@@ -35,10 +35,18 @@ import {
   Folder,
   FolderPlus,
   Pin,
+  ChevronRight,
+  ChevronDown,
+  GripVertical,
 } from 'lucide-react';
 import { invokeCommand, listenEvent, isTauriEnvironment, openExternalUrl } from '../../lib/bridge';
 import { api } from '../../lib/api';
-import { notifyWebbeeAttention } from '../../lib/notifications';
+import {
+  consumePendingNotificationTarget,
+  notifyWebbeeAttention,
+  WEBBEE_NOTIFICATION_CLICK_EVENT,
+  type NotificationClickTarget,
+} from '../../lib/notifications';
 import { useI18n, formatIsoShort, isPreviewRuntime, UiMarkdown } from '../../lib/ui-helpers';
 import {
   finalEndsRun,
@@ -77,8 +85,16 @@ import {
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
 import {
   AgentActivityGroup,
+  GuideDialogueMessage,
   type ActivityGroupEntry,
 } from '../../components/FunctionCallBlock';
+import {
+  appendChatStreamStep,
+  completePendingSteps,
+  extractPersistedMessageSteps,
+  formatChatPhaseLabel,
+  splitActivitySegments,
+} from './chatStreamSteps';
 import {
   loadChatProjects,
   saveChatProjects,
@@ -97,6 +113,7 @@ import { getClientSurface } from '../mobile/platform';
 import type {
   AgentEventPayload,
   AgentMode,
+  AgentTimelineItem,
   ChatAttachmentRef,
   ChatFileUploadResult,
   ChatSendResponse,
@@ -132,18 +149,6 @@ export interface ConversationsViewProps {
   openThreadsSignal?: number;
   /** Reports the active conversation title back to MobileUltraShell's single top row. */
   onActiveTitleChange?: (title: string | null) => void;
-}
-
-interface TurnActionItem {
-  id: string;
-  tool: string;
-  args?: Record<string, unknown>;
-  ok?: boolean;
-  summary?: string;
-  output?: string;
-  reasoning?: string;
-  durationMs?: number;
-  startedAt?: number;
 }
 
 interface SseStreamEventPayload {
@@ -415,6 +420,37 @@ function buildPreviewAgentSessions(settings: DesktopSettings): AgentSessionRunti
           timestamp: Date.now() - 40_000,
         },
         {
+          id: 'prev_guide1',
+          kind: 'guide',
+          text: 'Inspecting DesktopHeaderBar layout, 2-Step Gate popover, and live Credits wallet binding now — will share exact findings in a moment.',
+          timestamp: Date.now() - 39_000,
+        },
+        {
+          id: 'prev_st1',
+          kind: 'status',
+          phase: 'context',
+          text: 'Loaded workspace graph and active layout tokens',
+          ok: true,
+          durationMs: 140,
+          timestamp: Date.now() - 38_000,
+        },
+        {
+          id: 'prev_th1',
+          kind: 'thinking',
+          text: 'Checking DesktopHeaderBar right tray spacing, 2-Step Gate popover, and live Credits wallet binding.',
+          timestamp: Date.now() - 36_000,
+        },
+        {
+          id: 'prev_tool1',
+          kind: 'tool',
+          tool: 'read_symbol',
+          args: { path: 'src/components/DesktopHeaderBar.tsx', name: 'DesktopHeaderBar' },
+          ok: true,
+          summary: 'Verified BYOLLM, Sessions, 2-Step Gate, Security & Credits controls',
+          durationMs: 210,
+          timestamp: Date.now() - 32_000,
+        },
+        {
           id: 'prev_a1',
           kind: 'assistant',
           text: 'Header frame is unified with `@imperal/ui-kit` tokens, narrow rail tooltips are active, and `⌘K` opens the START launcher.',
@@ -513,6 +549,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [selectedRoomId, setSelectedRoomId] = useState<string>('all');
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [selectedConv, setSelectedConv] = useState<ConversationSummary | null>(null);
+  const conversationsRef = useRef<ConversationSummary[]>(conversations);
+  conversationsRef.current = conversations;
+  const pendingNotificationConvIdRef = useRef<string | null>(null);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [search, setSearch] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -581,8 +620,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [streamingText, setStreamingText] = useState<string>('');
   const [activeAssistantMsgId, setActiveAssistantMsgId] = useState<string | null>(null);
   const [activeWorkflowId, setActiveWorkflowId] = useState<string | null>(null);
-  const [liveActions, setLiveActions] = useState<TurnActionItem[]>([]);
-  const [lastTurnActions, setLastTurnActions] = useState<TurnActionItem[]>([]);
+  const [liveActivities, setLiveActivities] = useState<ActivityGroupEntry[]>([]);
+  const [lastTurnActivities, setLastTurnActivities] = useState<ActivityGroupEntry[]>([]);
+  const [turnActivitiesByMsgId, setTurnActivitiesByMsgId] = useState<Record<string, ActivityGroupEntry[]>>({});
   const [lastTurnChips, setLastTurnChips] = useState<NextStepChip[]>([]);
   const [, setTurnCreditsUsed] = useState<number | null>(null);
 
@@ -590,7 +630,34 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [deletingConvId, setDeletingConvId] = useState<string | null>(null);
+  const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null);
+  const [deletingAgentId, setDeletingAgentId] = useState<string | null>(null);
   const [assigningProjectConvId, setAssigningProjectConvId] = useState<string | null>(null);
+  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>((): Record<string, boolean> => {
+    if (isPreviewRuntime()) {
+      return { proj_preview_product: true, proj_preview_infra: true };
+    }
+    return {};
+  });
+  const [draggingConvId, setDraggingConvId] = useState<string | null>(null);
+  const [dragTargetProjectId, setDragTargetProjectId] = useState<string | '__unassigned__' | null>(null);
+  const [threadDragGhost, setThreadDragGhost] = useState<{
+    convId: string;
+    title: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const draggingConvIdRef = useRef<string | null>(null);
+  const threadDragCandidateRef = useRef<{
+    convId: string;
+    title: string;
+    startX: number;
+    startY: number;
+    active: boolean;
+  } | null>(null);
+  const suppressConvClickUntilRef = useRef<number>(0);
+  const chatCanvasRef = useRef<HTMLDivElement | null>(null);
+  const nativeFileDragActiveRef = useRef<boolean>(false);
   const [chatProjects, setChatProjects] = useState<ChatProject[]>(() => {
     if (isPreviewRuntime()) {
       return [
@@ -685,11 +752,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         `${prefix}_${now}_${Math.random().toString(36).slice(2, 7)}`;
 
       // Trigger Webbee notification chime + OS notification outside the React state updater
+      const notifAgentId =
+        (evt.run_id
+          ? agentSessionsRef.current.find((item) => item.activeRunId === evt.run_id)?.id
+          : activeAgentIdRef.current) || null;
       if (evt.kind === 'confirm_request' && evt.req_id) {
         const notifCfg = notificationSettingsRef.current;
         void notifyWebbeeAttention({
           kind: 'confirm',
           preview: evt.summary || evt.text || evt.tool,
+          agentId: notifAgentId,
           settings: notifCfg,
           isRu: notifCfg.isRu,
         });
@@ -698,6 +770,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         void notifyWebbeeAttention({
           kind: 'reply',
           preview: evt.text,
+          agentId: notifAgentId,
           settings: notifCfg,
           isRu: notifCfg.isRu,
         });
@@ -706,6 +779,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         void notifyWebbeeAttention({
           kind: 'reply',
           preview: evt.text,
+          agentId: notifAgentId,
           settings: notifCfg,
           isRu: notifCfg.isRu,
         });
@@ -773,10 +847,60 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         const target = prev[targetIdx];
         let next = target;
 
+        const markOpenStatusesDone = (items: AgentTimelineItem[]): AgentTimelineItem[] =>
+          items.map((item) =>
+            item.kind === 'status' && item.ok === undefined
+              ? {
+                  ...item,
+                  ok: true,
+                  durationMs:
+                    typeof item.timestamp === 'number'
+                      ? Math.max(0, now - item.timestamp)
+                      : item.durationMs,
+                }
+              : item
+          );
+
         switch (evt.kind) {
           case 'session_started':
-            next = { ...target, running: true, proofMode: '' };
+            next = {
+              ...target,
+              running: true,
+              proofMode: '',
+              timeline: [
+                ...markOpenStatusesDone(target.timeline),
+                {
+                  id: makeId('status'),
+                  kind: 'status',
+                  phase: 'context',
+                  text: formatChatPhaseLabel('context', notificationSettingsRef.current.isRu),
+                  timestamp: now,
+                },
+              ],
+            };
             break;
+          case 'status':
+          case 'phase':
+          case 'step': {
+            const phase = String(evt.phase || evt.status || 'working');
+            const label =
+              String(evt.text || evt.message || evt.summary || '').trim() ||
+              formatChatPhaseLabel(phase, notificationSettingsRef.current.isRu);
+            next = {
+              ...target,
+              timeline: [
+                ...markOpenStatusesDone(target.timeline),
+                {
+                  id: makeId('status'),
+                  kind: 'status',
+                  phase,
+                  text: label,
+                  timestamp: now,
+                },
+              ],
+            };
+            break;
+          }
           case 'thinking':
           case 'thought':
           case 'reasoning':
@@ -1014,7 +1138,27 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             break;
           case 'todo':
             if (Array.isArray(evt.todos)) {
-              next = { ...target, todos: evt.todos };
+              const doneCnt = evt.todos.filter((item) => item.status === 'completed').length;
+              const activeTodo =
+                evt.todos.find((item) => item.status === 'in_progress') || evt.todos[0];
+              const planSummary = activeTodo
+                ? `${doneCnt}/${evt.todos.length} · ${activeTodo.content}`
+                : '';
+              const lastPlan = [...target.timeline].reverse().find((item) => item.kind === 'plan');
+              const timeline =
+                planSummary && lastPlan?.text !== planSummary
+                  ? [
+                      ...markOpenStatusesDone(target.timeline),
+                      {
+                        id: makeId('plan'),
+                        kind: 'plan' as const,
+                        text: planSummary,
+                        ok: true,
+                        timestamp: now,
+                      },
+                    ]
+                  : target.timeline;
+              next = { ...target, todos: evt.todos, timeline };
             }
             break;
           case 'usage':
@@ -1226,6 +1370,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               void notifyWebbeeAttention({
                 kind: 'reply',
                 preview: replyPreview,
+                agentId: sessionId,
                 settings: notifCfg,
                 isRu: notifCfg.isRu,
               });
@@ -1442,9 +1587,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         (b.updated_at || '').localeCompare(a.updated_at || '')
       );
       setConversations(sorted);
+      const targetSelectId = selectId || pendingNotificationConvIdRef.current || undefined;
       setSelectedConv((prev) => {
-        if (selectId) {
-          return sorted.find((c) => c.id === selectId) || prev;
+        if (targetSelectId) {
+          const matched = sorted.find((c) => c.id === targetSelectId);
+          if (matched) {
+            pendingNotificationConvIdRef.current = null;
+            return matched;
+          }
+          return prev;
         }
         if (prev) {
           return sorted.find((c) => c.id === prev.id) || sorted[0] || null;
@@ -1459,22 +1610,99 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
   }, [isRu]);
 
-  const loadMessages = useCallback(async (convId: string) => {
-    setLoadingMessages(true);
-    setError(null);
-    try {
-      const list = await invokeCommand<ConversationMessage[]>('get_conversation_messages', {
-        conversation_id: convId,
-        limit: 100,
-      });
-      setMessages(Array.isArray(list) ? list : []);
-    } catch (err) {
-      setMessages([]);
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoadingMessages(false);
-    }
-  }, []);
+  const loadMessages = useCallback(
+    async (convId: string): Promise<ConversationMessage[]> => {
+      if (isPreviewRuntime()) {
+        const now = Date.now();
+        const previewMsgs: ConversationMessage[] = [
+          {
+            id: `${convId}_u1`,
+            role: 'user',
+            content: isRu
+              ? 'Проверь состояние панели, баланса и активных задач в облаке.'
+              : 'Check panel status, credits balance, and active cloud tasks.',
+            created_at: new Date(now - 90_000).toISOString(),
+            surface: 'desktop',
+          },
+          {
+            id: `${convId}_a1`,
+            role: 'assistant',
+            content: isRu
+              ? 'Проверила шлюз, кошелёк и очередь подтверждений — всё работает штатно, кредиты синхронизируются в реальном времени.'
+              : 'Checked the gateway, wallet, and action queue — everything is healthy and credits stay synced live.',
+            created_at: new Date(now - 60_000).toISOString(),
+            surface: 'desktop',
+          },
+        ];
+        setMessages(previewMsgs);
+        setTurnActivitiesByMsgId((prev) => ({
+          ...prev,
+          [`${convId}_a1`]: [
+            {
+              id: 'prev_c_0',
+              kind: 'guide',
+              text: isRu
+                ? 'Проверяю состояние облачного шлюза, баланс кредитов и очередь подтверждений — сейчас покажу актуальную картину.'
+                : 'Checking the cloud gateway, live credits wallet, and pending approvals now — I will share the exact status in a moment.',
+              ok: true,
+            },
+            {
+              id: 'prev_c_1',
+              kind: 'status',
+              phase: 'context',
+              text: isRu ? 'Загрузка контекста беседы' : 'Loading conversation context',
+              ok: true,
+              durationMs: 120,
+            },
+            {
+              id: 'prev_c_2',
+              kind: 'tool',
+              tool: 'billing.get_wallet',
+              ok: true,
+              summary: 'balance: 14,820 · plan: pro',
+              durationMs: 185,
+            },
+            {
+              id: 'prev_c_3',
+              kind: 'tool',
+              tool: 'verification.list_pending',
+              ok: true,
+              summary: isRu ? '2 действия ждут решения' : '2 actions awaiting decision',
+              durationMs: 160,
+            },
+            {
+              id: 'prev_c_4',
+              kind: 'status',
+              phase: 'verifying',
+              text: isRu ? 'Проверка результата' : 'Verifying result',
+              ok: true,
+              durationMs: 95,
+            },
+          ],
+        }));
+        setLoadingMessages(false);
+        return previewMsgs;
+      }
+      setLoadingMessages(true);
+      setError(null);
+      try {
+        const list = await invokeCommand<ConversationMessage[]>('get_conversation_messages', {
+          conversation_id: convId,
+          limit: 100,
+        });
+        const safeList = Array.isArray(list) ? list : [];
+        setMessages(safeList);
+        return safeList;
+      } catch (err) {
+        setMessages([]);
+        setError(err instanceof Error ? err.message : String(err));
+        return [];
+      } finally {
+        setLoadingMessages(false);
+      }
+    },
+    [isRu]
+  );
 
   useEffect(() => {
     loadConversations();
@@ -1482,12 +1710,102 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       invokeCommand<VoiceReplyPref>('voice_get_reply_pref')
         .then((pref) => {
           if (pref && typeof pref === 'object' && pref.reply_mode) {
-            setVoicePref(pref);
+            const rawMode = String(pref.reply_mode).trim().toLowerCase();
+            if (rawMode === 'off') {
+              setVoicePref((prev) => ({ ...prev, reply_mode: 'off', voice: pref.voice ?? prev.voice }));
+            } else {
+              let savedGranular: UnifiedTtsReplyMode = 'when_spoken';
+              try {
+                const stored = window.localStorage.getItem('webbee_voice_reply_mode_pref');
+                if (stored === 'always' || stored === 'when_spoken') {
+                  savedGranular = stored;
+                }
+              } catch {
+                // ignore storage errors
+              }
+              const resolvedMode: UnifiedTtsReplyMode =
+                rawMode === 'always' || rawMode === 'when_spoken' ? rawMode : savedGranular;
+              setVoicePref((prev) => ({
+                ...prev,
+                reply_mode: resolvedMode,
+                voice: pref.voice ?? prev.voice,
+              }));
+            }
           }
         })
         .catch(() => {});
     }
   }, [loadConversations]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onVoicePrefChanged = (evt: Event) => {
+      const detail = (evt as CustomEvent<VoiceReplyPref>).detail;
+      if (detail && typeof detail.reply_mode === 'string') {
+        setVoicePref((prev) => ({
+          ...prev,
+          reply_mode: detail.reply_mode,
+          voice: detail.voice ?? prev.voice,
+        }));
+      }
+    };
+    window.addEventListener('webbee-voice-reply-pref-changed', onVoicePrefChanged);
+    return () => {
+      window.removeEventListener('webbee-voice-reply-pref-changed', onVoicePrefChanged);
+    };
+  }, []);
+
+  const applyNotificationTarget = useCallback(
+    (target: NotificationClickTarget | null | undefined) => {
+      if (!target) return;
+      const agentTargetId = target.agent_id?.trim() || '';
+      if (agentTargetId && enableLocalCoding) {
+        const matchedAgent = agentSessionsRef.current.find(
+          (s) =>
+            s.id === agentTargetId ||
+            s.remoteSessionId === agentTargetId ||
+            s.activeRunId === agentTargetId
+        );
+        if (matchedAgent) {
+          setActiveAgentId(matchedAgent.id);
+          if (matchedAgent.project) onSelectProject?.(matchedAgent.project);
+          setDrawerOpen(false);
+          return;
+        }
+      }
+      const convTargetId = target.conversation_id?.trim() || '';
+      if (convTargetId) {
+        setActiveAgentId(null);
+        setSelectedRoomId((prev) => (prev === 'agents' ? 'all' : prev));
+        setDrawerOpen(false);
+        const existing = conversationsRef.current.find((c) => c.id === convTargetId);
+        if (existing) {
+          pendingNotificationConvIdRef.current = null;
+          setSelectedConv(existing);
+        } else {
+          pendingNotificationConvIdRef.current = convTargetId;
+          void loadConversations(convTargetId);
+        }
+      }
+    },
+    [enableLocalCoding, loadConversations, onSelectProject]
+  );
+
+  useEffect(() => {
+    const pending = consumePendingNotificationTarget();
+    if (pending) {
+      applyNotificationTarget(pending);
+    }
+    const onNotificationClick = (evt: Event) => {
+      const detail = (evt as CustomEvent<NotificationClickTarget>).detail;
+      consumePendingNotificationTarget();
+      applyNotificationTarget(detail);
+    };
+    window.addEventListener(WEBBEE_NOTIFICATION_CLICK_EVENT, onNotificationClick);
+    return () => {
+      window.removeEventListener(WEBBEE_NOTIFICATION_CLICK_EVENT, onNotificationClick);
+    };
+  }, [applyNotificationTarget]);
 
   useEffect(() => {
     if (selectedConv?.id) {
@@ -1503,8 +1821,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       setSelectedConv(null);
       setMessages([]);
       setStreamingText('');
-      setLiveActions([]);
-      setLastTurnActions([]);
+      setLiveActivities([]);
+      setLastTurnActivities([]);
       setLastTurnChips([]);
       setError(null);
     }
@@ -1614,6 +1932,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       if (!isPreviewRuntime()) saveChatProjects(next);
       return next;
     });
+    setExpandedProjects((prev) => ({ ...prev, [project.id]: true }));
     setSelectedProjectId(project.id);
     setSelectedRoomId('all');
     setNewProjectName('');
@@ -1621,6 +1940,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   };
 
   const handleDeleteChatProject = (projectId: string) => {
+    setDeletingProjectId(null);
     setChatProjects((prev) => {
       const next = prev.filter((p) => p.id !== projectId);
       if (!isPreviewRuntime()) saveChatProjects(next);
@@ -1632,6 +1952,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         if (pid !== projectId) next[cid] = pid;
       }
       if (!isPreviewRuntime()) saveConversationProjectMap(next);
+      return next;
+    });
+    setExpandedProjects((prev) => {
+      if (!(projectId in prev)) return prev;
+      const next = { ...prev };
+      delete next[projectId];
       return next;
     });
     if (selectedProjectId === projectId) {
@@ -1820,17 +2146,30 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   const handleSetVoiceReplyMode = useCallback(
     async (nextMode: UnifiedTtsReplyMode) => {
-      setVoicePref((prev) => ({ ...prev, reply_mode: nextMode }));
+      const nextPref: VoiceReplyPref = { ...voicePref, reply_mode: nextMode };
+      setVoicePref(nextPref);
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem('webbee_voice_reply_mode_pref', nextMode);
+          window.dispatchEvent(
+            new CustomEvent('webbee-voice-reply-pref-changed', { detail: nextPref })
+          );
+        } catch {
+          // ignore storage errors
+        }
+      }
       try {
+        // Gateway PUT /v1/voice/reply-pref accepts strictly {"mode": "on" | "off"}.
+        const gatewayMode = nextMode === 'off' ? 'off' : 'on';
         await invokeCommand('voice_set_reply_pref', {
-          reply_mode: nextMode,
+          reply_mode: gatewayMode,
           voice: voicePref.voice,
         });
       } catch {
         // Keep local toggle responsive even if offline
       }
     },
-    [voicePref.voice]
+    [voicePref]
   );
 
   const handleCycleVoicePref = async () => {
@@ -1860,7 +2199,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       setSending(true);
       setTypingPhase('context');
       setStreamingText('');
-      setLiveActions([]);
+      const initialStep: ActivityGroupEntry = {
+        id: `init_${Date.now()}`,
+        kind: 'status',
+        phase: 'context',
+        text: formatChatPhaseLabel('context', isRu),
+        timestamp: Date.now(),
+      };
+      setLiveActivities([initialStep]);
       setLastTurnChips([]);
       setTurnCreditsUsed(null);
 
@@ -1925,16 +2271,39 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
         let accumulated = '';
         let resolved = false;
-        const turnTools: TurnActionItem[] = [];
+        let nextStepsCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+        const turnSteps: ActivityGroupEntry[] = [initialStep];
 
-        const finalizeTurn = async (finalContent?: string, credits?: number | null) => {
+        const cleanupStreamListener = () => {
+          if (nextStepsCleanupTimer) {
+            clearTimeout(nextStepsCleanupTimer);
+            nextStepsCleanupTimer = null;
+          }
+          unlisten?.();
+          unlisten = null;
+        };
+
+        const finalizeTurn = async (
+          finalContent?: string,
+          credits?: number | null,
+          opts?: { awaitPostDoneNextSteps?: boolean }
+        ) => {
           if (resolved) return;
           resolved = true;
-          unlisten?.();
+          if (opts?.awaitPostDoneNextSteps) {
+            // Gateway may emit a post-done `next_steps` SSE frame up to 12s after `done`
+            nextStepsCleanupTimer = setTimeout(() => {
+              cleanupStreamListener();
+            }, 15_000);
+          } else {
+            cleanupStreamListener();
+          }
           if (pollTimerRef.current) {
             clearTimeout(pollTimerRef.current);
             pollTimerRef.current = null;
           }
+          completePendingSteps(turnSteps, Date.now(), true);
+          const finalStepsSnapshot = [...turnSteps];
           const finalText = (finalContent ?? accumulated).trim();
           if (finalText) {
             setMessages((prev) => [
@@ -1948,19 +2317,34 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               },
             ]);
           }
-          if (turnTools.length > 0) {
-            setLastTurnActions([...turnTools]);
+          if (finalStepsSnapshot.length > 0) {
+            setLastTurnActivities(finalStepsSnapshot);
+            setTurnActivitiesByMsgId((prev) => ({
+              ...prev,
+              [asstId]: finalStepsSnapshot,
+            }));
           }
           if (typeof credits === 'number') {
             setTurnCreditsUsed(credits);
           }
+          void shell?.refreshWallet?.();
           setStreamingText('');
+          setLiveActivities([]);
           setTypingPhase(null);
           setSending(false);
           setActiveAssistantMsgId(null);
           setActiveWorkflowId(null);
 
-          await loadMessages(conv!.id);
+          const reloaded = await loadMessages(conv!.id);
+          if (finalStepsSnapshot.length > 0 && reloaded.length > 0) {
+            const latestAsst = [...reloaded].reverse().find((item) => item.role !== 'user');
+            if (latestAsst?.id && latestAsst.id !== asstId) {
+              setTurnActivitiesByMsgId((prev) => ({
+                ...prev,
+                [latestAsst.id]: finalStepsSnapshot,
+              }));
+            }
+          }
 
           const willAutoSpeak = Boolean(
             finalText &&
@@ -1973,6 +2357,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             void notifyWebbeeAttention({
               kind: 'reply',
               preview: finalText,
+              conversationId: conv?.id || null,
               settings: {
                 notifications_desktop: notifCfg.notifications_desktop,
                 // Avoid playing the chime on top of automatic voice readout
@@ -1988,6 +2373,82 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           }
         };
 
+        const handleUnifiedStreamEvent = (eventName: string, data: Record<string, unknown>) => {
+          if (eventName === 'next_steps') {
+            const postDoneChips = normalizeStructuredChips(
+              data.next_steps ?? data.suggestions ?? data.chips
+            );
+            if (postDoneChips.length > 0) {
+              setLastTurnChips(postDoneChips);
+            }
+            if (resolved) {
+              cleanupStreamListener();
+            }
+            return;
+          }
+          if (eventName === 'token') {
+            const delta = String(data.delta || data.text || '');
+            if (delta) {
+              if (!accumulated) {
+                const res = appendChatStreamStep(turnSteps, 'status', { phase: 'streaming' }, isRu);
+                if (res.changed) setLiveActivities([...turnSteps]);
+              }
+              accumulated += delta;
+              setStreamingText(accumulated);
+            }
+            return;
+          }
+          if (eventName === 'done') {
+            const fnList = Array.isArray(data._functions_called)
+              ? (data._functions_called as unknown[])
+              : [];
+            for (const fn of fnList) {
+              const name =
+                typeof fn === 'string'
+                  ? fn
+                  : String((fn as { name?: string })?.name || 'action');
+              if (!turnSteps.some((a) => a.kind === 'tool' && a.tool === name)) {
+                turnSteps.push({
+                  id: `fn_${turnSteps.length}`,
+                  kind: 'tool',
+                  tool: name,
+                  ok: true,
+                });
+              }
+            }
+            const meta = (data._action_meta as Record<string, unknown>) || {};
+            const credits =
+              typeof meta.tokens_charged === 'number'
+                ? meta.tokens_charged
+                : typeof meta.credits === 'number'
+                  ? meta.credits
+                  : typeof data.credits === 'number'
+                    ? data.credits
+                    : null;
+            const doneChips = normalizeStructuredChips(
+              data.next_steps ?? data.suggestions ?? data.chips ?? meta.next_steps ?? meta.suggestions
+            );
+            if (doneChips.length > 0) {
+              setLastTurnChips(doneChips);
+            }
+            const content = typeof data.content === 'string' ? data.content : accumulated;
+            void finalizeTurn(content, credits, { awaitPostDoneNextSteps: true });
+            return;
+          }
+          if (eventName === 'error') {
+            setError(String(data.message || data.error || 'Stream error'));
+            void finalizeTurn(accumulated);
+            return;
+          }
+          const stepResult = appendChatStreamStep(turnSteps, eventName, data, isRu);
+          if (stepResult.phase) {
+            setTypingPhase(stepResult.phase);
+          }
+          if (stepResult.changed) {
+            setLiveActivities([...turnSteps]);
+          }
+        };
+
         if (isTauriEnvironment()) {
           let cursor = '0-0';
           unlisten = await listenEvent<SseStreamEventPayload>('chat_stream_event', (evt) => {
@@ -1996,96 +2457,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               cursor = evt.id;
             }
             const data = evt.data || {};
-            if (evt.event === 'status') {
-              const phase = String(data.phase || 'working');
-              setTypingPhase(phase);
-              if (data.tool) {
-                const nowMs = Date.now();
-                const toolName = String(data.tool);
-                const rawArgs =
-                  data.args && typeof data.args === 'object'
-                    ? (data.args as Record<string, unknown>)
-                    : undefined;
-                const okVal = typeof data.ok === 'boolean' ? data.ok : undefined;
-                const summaryVal = data.summary ? String(data.summary) : undefined;
-                const outputVal =
-                  typeof data.output === 'string'
-                    ? data.output
-                    : typeof data.result === 'string'
-                      ? data.result
-                      : undefined;
-                const reasoningVal =
-                  typeof data.reasoning === 'string' ? data.reasoning : undefined;
-                const existingRunningIdx =
-                  okVal !== undefined
-                    ? turnTools.findIndex((a) => a.tool === toolName && a.ok === undefined)
-                    : -1;
-                if (existingRunningIdx >= 0) {
-                  const prevAct = turnTools[existingRunningIdx];
-                  turnTools[existingRunningIdx] = {
-                    ...prevAct,
-                    ok: okVal,
-                    args: rawArgs ?? prevAct.args,
-                    summary: summaryVal ?? prevAct.summary,
-                    output: outputVal ?? prevAct.output,
-                    reasoning: reasoningVal ?? prevAct.reasoning,
-                    durationMs:
-                      typeof data.duration_ms === 'number'
-                        ? data.duration_ms
-                        : prevAct.startedAt
-                          ? Math.max(0, nowMs - prevAct.startedAt)
-                          : prevAct.durationMs,
-                  };
-                } else {
-                  turnTools.push({
-                    id: `${nowMs}_${turnTools.length}`,
-                    tool: toolName,
-                    args: rawArgs,
-                    ok: okVal,
-                    summary: summaryVal,
-                    output: outputVal,
-                    reasoning: reasoningVal,
-                    durationMs: typeof data.duration_ms === 'number' ? data.duration_ms : undefined,
-                    startedAt: nowMs,
-                  });
-                }
-                setLiveActions([...turnTools]);
+            if (evt.event === 'stream_closed') {
+              if (resolved) {
+                cleanupStreamListener();
+                return;
               }
-            } else if (evt.event === 'token') {
-              const delta = String(data.delta || data.text || '');
-              if (delta) {
-                accumulated += delta;
-                setStreamingText(accumulated);
-              }
-            } else if (evt.event === 'done') {
-              const fnList = Array.isArray(data._functions_called)
-                ? (data._functions_called as unknown[])
-                : [];
-              for (const fn of fnList) {
-                const name = typeof fn === 'string' ? fn : String((fn as { name?: string })?.name || 'action');
-                if (!turnTools.some((a) => a.tool === name)) {
-                  turnTools.push({ id: `fn_${turnTools.length}`, tool: name, ok: true });
-                }
-              }
-              const meta = (data._action_meta as Record<string, unknown>) || {};
-              const credits =
-                typeof meta.credits === 'number'
-                  ? meta.credits
-                  : typeof data.credits === 'number'
-                    ? data.credits
-                    : null;
-              const doneChips = normalizeStructuredChips(
-                data.next_steps ?? data.suggestions ?? data.chips ?? meta.next_steps ?? meta.suggestions
-              );
-              if (doneChips.length > 0) {
-                setLastTurnChips(doneChips);
-              }
-              const content = typeof data.content === 'string' ? data.content : accumulated;
-              finalizeTurn(content, credits);
-            } else if (evt.event === 'error') {
-              setError(String(data.error || 'Stream error'));
-              finalizeTurn(accumulated);
-            } else if (evt.event === 'stream_closed' && !resolved) {
               // Fallback poll if stream closed without done
               invokeCommand<{ text?: string; content?: string; done?: boolean }>('chat_poll_turn_live', {
                 assistant_message_id: asstId,
@@ -2093,6 +2469,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               })
                 .then((p) => finalizeTurn(p?.text || p?.content || accumulated))
                 .catch(() => finalizeTurn(accumulated));
+              return;
+            }
+            if (evt.event) {
+              handleUnifiedStreamEvent(evt.event, data);
             }
           });
 
@@ -2106,60 +2486,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           await api.streamChatTurn(asstId, {
             signal: controller.signal,
             onEvent: (evt) => {
-              const data = evt.data || {};
-              if (evt.event === 'status') {
-                setTypingPhase(String(data.phase || 'working'));
-                if (data.tool) {
-                  const nowMs = Date.now();
-                  const toolName = String(data.tool);
-                  const okVal = typeof data.ok === 'boolean' ? data.ok : undefined;
-                  const existingRunningIdx =
-                    okVal !== undefined
-                      ? turnTools.findIndex((a) => a.tool === toolName && a.ok === undefined)
-                      : -1;
-                  if (existingRunningIdx >= 0) {
-                    const prevAct = turnTools[existingRunningIdx];
-                    turnTools[existingRunningIdx] = {
-                      ...prevAct,
-                      ok: okVal,
-                      summary: data.summary ? String(data.summary) : prevAct.summary,
-                      durationMs: prevAct.startedAt ? Math.max(0, nowMs - prevAct.startedAt) : prevAct.durationMs,
-                    };
-                  } else {
-                    turnTools.push({
-                      id: `${nowMs}_${turnTools.length}`,
-                      tool: toolName,
-                      args: data.args && typeof data.args === 'object' ? (data.args as Record<string, unknown>) : undefined,
-                      ok: okVal,
-                      summary: data.summary ? String(data.summary) : undefined,
-                      startedAt: nowMs,
-                    });
-                  }
-                  setLiveActions([...turnTools]);
-                }
-              } else if (evt.event === 'token') {
-                const delta = String(data.delta || data.text || '');
-                if (delta) {
-                  accumulated += delta;
-                  setStreamingText(accumulated);
-                }
-              } else if (evt.event === 'done') {
-                const doneChips = normalizeStructuredChips(
-                  data.next_steps ?? data.suggestions ?? data.chips
-                );
-                if (doneChips.length > 0) {
-                  setLastTurnChips(doneChips);
-                }
-                const content = typeof data.content === 'string' ? data.content : accumulated;
-                finalizeTurn(content, null);
-              }
+              handleUnifiedStreamEvent(evt.event, evt.data || {});
             },
             onError: (err) => {
               setError(err.message);
-              finalizeTurn(accumulated);
+              void finalizeTurn(accumulated);
             },
             onDone: () => {
-              if (!resolved) finalizeTurn(accumulated);
+              if (!resolved) void finalizeTurn(accumulated);
             },
           });
         }
@@ -2300,7 +2634,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     );
   }, [enableLocalCoding, agentSessions, search]);
 
-  const filteredConversations = useMemo(() => {
+  const visibleChannelConversations = useMemo(() => {
     if (selectedRoomId === 'agents') return [];
     const roomList =
       selectedRoomId === 'all'
@@ -2311,13 +2645,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               classifyConversationChannel(c as Partial<ConversationSummary> & Record<string, unknown>).id ===
               selectedRoomId
           );
-    const projectScoped = selectedProjectId
-      ? roomList.filter((c) => getConvProjectId(c) === selectedProjectId)
-      : roomList;
     const q = search.trim().toLowerCase();
     const matched = !q
-      ? projectScoped
-      : projectScoped.filter(
+      ? roomList
+      : roomList.filter(
           (c) =>
             (c.title || '').toLowerCase().includes(q) ||
             (c.last_message_preview || '').toLowerCase().includes(q) ||
@@ -2331,7 +2662,38 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       if (pinDiff !== 0) return pinDiff;
       return (b.updated_at || '').localeCompare(a.updated_at || '');
     });
-  }, [conversations, effectiveRooms, selectedRoomId, selectedProjectId, search, isRu, getConvProjectId, isConvPinned]);
+  }, [conversations, effectiveRooms, selectedRoomId, search, isRu, isConvPinned]);
+
+  const validProjectIds = useMemo(() => new Set(chatProjects.map((p) => p.id)), [chatProjects]);
+
+  const conversationsByProject = useMemo(() => {
+    const grouped: Record<string, ConversationSummary[]> = {};
+    for (const proj of chatProjects) {
+      grouped[proj.id] = [];
+    }
+    for (const conv of visibleChannelConversations) {
+      const pid = getConvProjectId(conv);
+      if (pid && validProjectIds.has(pid)) {
+        grouped[pid].push(conv);
+      }
+    }
+    return grouped;
+  }, [chatProjects, visibleChannelConversations, getConvProjectId, validProjectIds]);
+
+  const unassignedConversations = useMemo(() => {
+    return visibleChannelConversations.filter((c) => {
+      const pid = getConvProjectId(c);
+      return !pid || !validProjectIds.has(pid);
+    });
+  }, [visibleChannelConversations, getConvProjectId, validProjectIds]);
+
+  const filteredConversations = useMemo(() => {
+    if (selectedRoomId === 'agents') return [];
+    if (selectedProjectId) {
+      return visibleChannelConversations.filter((c) => getConvProjectId(c) === selectedProjectId);
+    }
+    return unassignedConversations;
+  }, [selectedRoomId, selectedProjectId, visibleChannelConversations, unassignedConversations, getConvProjectId]);
 
   const handleFileUploadAction = useCallback(
     async (action: UIAction) => {
@@ -2555,6 +2917,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     [uploadedAttachments.length, t]
   );
 
+  const isPhysicalPointInChatCanvas = useCallback((pos?: { x: number; y: number } | null): boolean => {
+    const el = chatCanvasRef.current;
+    if (!el || !pos) return false;
+    const dpr = window.devicePixelRatio || 1;
+    const lx = pos.x / dpr;
+    const ly = pos.y / dpr;
+    const rect = el.getBoundingClientRect();
+    return lx >= rect.left && lx <= rect.right && ly >= rect.top && ly <= rect.bottom;
+  }, []);
+
   useEffect(() => {
     if (!isTauriEnvironment()) return;
     let disposed = false;
@@ -2563,14 +2935,31 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       .then(({ getCurrentWebview }) =>
         getCurrentWebview().onDragDropEvent((event) => {
           if (disposed) return;
+          // Never show or trigger file drop while dragging a conversation thread in the sidebar
+          if (draggingConvIdRef.current || threadDragCandidateRef.current?.active) {
+            nativeFileDragActiveRef.current = false;
+            setDragOver(false);
+            return;
+          }
           const payload = event.payload;
-          if (payload.type === 'enter' || payload.type === 'over') {
-            setDragOver(true);
+          if (payload.type === 'enter') {
+            const hasRealFiles = Array.isArray(payload.paths) && payload.paths.length > 0;
+            nativeFileDragActiveRef.current = hasRealFiles;
+            setDragOver(hasRealFiles && isPhysicalPointInChatCanvas(payload.position));
+          } else if (payload.type === 'over') {
+            if (!nativeFileDragActiveRef.current) return;
+            setDragOver(isPhysicalPointInChatCanvas(payload.position));
           } else if (payload.type === 'leave') {
+            nativeFileDragActiveRef.current = false;
             setDragOver(false);
           } else if (payload.type === 'drop') {
+            nativeFileDragActiveRef.current = false;
             setDragOver(false);
-            if (Array.isArray(payload.paths) && payload.paths.length > 0) {
+            if (
+              Array.isArray(payload.paths) &&
+              payload.paths.length > 0 &&
+              isPhysicalPointInChatCanvas(payload.position)
+            ) {
               void handleUploadLocalPaths(payload.paths);
             }
           }
@@ -2588,7 +2977,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       disposed = true;
       unlistenDrop?.();
     };
-  }, [handleUploadLocalPaths]);
+  }, [handleUploadLocalPaths, isPhysicalPointInChatCanvas]);
 
   const resizeComposer = useCallback(() => {
     const el = composerTextareaRef.current;
@@ -2725,36 +3114,423 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     return getMessageChips(lastAssistantMsg, lastTurnChips);
   }, [sending, lastAssistantMsg, lastTurnChips]);
 
-  return (
-    <div
-      className="flex h-full min-h-0 w-full bg-app overflow-hidden relative"
-      onDragOver={(e) => {
-        if (e.dataTransfer?.types?.includes('Files')) {
-          e.preventDefault();
-          setDragOver(true);
+  const dropConvIntoProject = useCallback(
+    (convId: string, projectId: string | null) => {
+      if (!convId) return;
+      void handleAssignConversationProject(convId, projectId);
+      if (projectId) {
+        setExpandedProjects((prev) => ({ ...prev, [projectId]: true }));
+      }
+      draggingConvIdRef.current = null;
+      threadDragCandidateRef.current = null;
+      setDraggingConvId(null);
+      setDragTargetProjectId(null);
+      setThreadDragGhost(null);
+    },
+    [handleAssignConversationProject]
+  );
+
+  // Pointer-based thread drag-and-drop: completely decoupled from native WKWebView / HTML5 file drag-drop
+  // so dragging a conversation thread in the sidebar NEVER triggers the full-screen file upload overlay.
+  const resolveThreadDropTargetAt = useCallback(
+    (clientX: number, clientY: number): string | '__unassigned__' | null => {
+      if (typeof document === 'undefined') return null;
+      const el = document.elementFromPoint(clientX, clientY);
+      const dropEl = el?.closest?.('[data-thread-drop-target]') as HTMLElement | null;
+      const raw = dropEl?.getAttribute('data-thread-drop-target');
+      if (!raw) return null;
+      return raw === '__unassigned__' ? '__unassigned__' : raw;
+    },
+    []
+  );
+
+  useEffect(() => {
+    const cancelThreadDrag = () => {
+      const wasActive = Boolean(threadDragCandidateRef.current?.active);
+      threadDragCandidateRef.current = null;
+      draggingConvIdRef.current = null;
+      if (wasActive) {
+        suppressConvClickUntilRef.current = Date.now() + 250;
+      }
+      setDraggingConvId(null);
+      setDragTargetProjectId(null);
+      setThreadDragGhost(null);
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const cand = threadDragCandidateRef.current;
+      if (!cand) return;
+      if (!cand.active) {
+        const dx = e.clientX - cand.startX;
+        const dy = e.clientY - cand.startY;
+        if (Math.hypot(dx, dy) < 6) return;
+        cand.active = true;
+        draggingConvIdRef.current = cand.convId;
+        setDraggingConvId(cand.convId);
+        setDragOver(false);
+        try {
+          window.getSelection()?.removeAllRanges();
+        } catch {
+          // ignore selection clear errors
         }
-      }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDragOver(false);
-      }}
-      onDrop={(e) => {
-        if (e.dataTransfer?.files?.length) {
-          e.preventDefault();
-          setDragOver(false);
-          void handleUploadBrowserFiles(e.dataTransfer.files);
+      }
+      setThreadDragGhost({
+        convId: cand.convId,
+        title: cand.title,
+        x: e.clientX,
+        y: e.clientY,
+      });
+      const target = resolveThreadDropTargetAt(e.clientX, e.clientY);
+      setDragTargetProjectId((prev) => (prev === target ? prev : target));
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      const cand = threadDragCandidateRef.current;
+      if (!cand) return;
+      if (cand.active) {
+        const target = resolveThreadDropTargetAt(e.clientX, e.clientY);
+        suppressConvClickUntilRef.current = Date.now() + 250;
+        if (target) {
+          dropConvIntoProject(cand.convId, target === '__unassigned__' ? null : target);
+          return;
         }
-      }}
-    >
-      {dragOver && (
-        <div
-          data-testid="chat-drop-overlay"
-          className="pointer-events-none absolute inset-3 z-50 rounded-2xl border-2 border-dashed border-[var(--imp-color-primary)] bg-app/88 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-center shadow-2xl"
-        >
-          <div className="h-12 w-12 rounded-2xl bg-[var(--imp-color-primary)]/15 border border-[var(--imp-color-primary)]/40 flex items-center justify-center text-primary">
-            <Paperclip className="h-6 w-6" />
+      }
+      cancelThreadDrag();
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && threadDragCandidateRef.current) {
+        cancelThreadDrag();
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', cancelThreadDrag);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', cancelThreadDrag);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [dropConvIntoProject, resolveThreadDropTargetAt]);
+
+  const startThreadPointerDrag = useCallback(
+    (e: React.PointerEvent, conv: ConversationSummary) => {
+      if (e.button !== 0) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-no-thread-drag="true"], input, textarea')) return;
+      threadDragCandidateRef.current = {
+        convId: conv.id,
+        title: conv.title,
+        startX: e.clientX,
+        startY: e.clientY,
+        active: false,
+      };
+    },
+    []
+  );
+
+  const renderConversationRow = (
+    conv: ConversationSummary,
+    opts?: { nested?: boolean }
+  ) => {
+    const nested = Boolean(opts?.nested);
+    const active = !activeAgent && selectedConv?.id === conv.id;
+    const isEditing = editingId === conv.id;
+    const isPinned = isConvPinned(conv);
+    const convProjectId = getConvProjectId(conv);
+    const convProject = convProjectId
+      ? chatProjects.find((p) => p.id === convProjectId) || null
+      : null;
+    const isAssigningProject = assigningProjectConvId === conv.id;
+    const isConfirmingDelete = deletingConvId === conv.id;
+    const isDragging = draggingConvId === conv.id;
+    const chInfo = classifyConversationChannel(
+      conv as Partial<ConversationSummary> & Record<string, unknown>
+    );
+    return (
+      <div
+        key={conv.id}
+        data-testid={`conversation-row-${conv.id}`}
+        data-nested={nested ? 'true' : 'false'}
+        draggable={false}
+        onDragStart={(e) => e.preventDefault()}
+        onPointerDown={(e) => {
+          if (isEditing) return;
+          startThreadPointerDrag(e, conv);
+        }}
+        className={`group rounded-xl border transition-all select-none ${
+          nested ? 'px-2 py-1.5' : 'px-2.5 py-2'
+        } ${
+          isDragging
+            ? 'opacity-50 border-[var(--imp-color-primary)]/50 bg-[var(--imp-color-primary)]/8'
+            : active
+              ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/35'
+              : 'border-transparent hover:bg-card/70'
+        }`}
+      >
+        {isEditing ? (
+          <div className="flex items-center gap-1">
+            <input
+              type="text"
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleRenameConversation(conv.id);
+                if (e.key === 'Escape') setEditingId(null);
+              }}
+              autoFocus
+              className="flex-1 min-w-0 bg-app border border-hair rounded px-1.5 py-1 text-xs text-body"
+            />
+            <button
+              type="button"
+              onClick={() => void handleRenameConversation(conv.id)}
+              className="p-1 text-primary hover:bg-card rounded"
+              aria-label={isRu ? 'Сохранить' : 'Save'}
+            >
+              <Check className="h-3.5 w-3.5" />
+            </button>
           </div>
-          <div className="text-sm font-semibold text-body">{t('chat.attach_drop_title')}</div>
-          <div className="text-xs text-muted">{t('chat.attach_drop_hint')}</div>
+        ) : (
+          <>
+            <div className="flex items-start justify-between gap-1">
+              <div className="flex items-start gap-1 flex-1 min-w-0">
+                <span
+                  className="mt-0.5 opacity-0 group-hover:opacity-70 transition-opacity cursor-grab active:cursor-grabbing text-subtle shrink-0"
+                  title={isRu ? 'Перетащите чат в проект' : 'Drag chat to a project'}
+                  aria-hidden="true"
+                >
+                  <GripVertical className="h-3 w-3" />
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (Date.now() < suppressConvClickUntilRef.current) return;
+                    setActiveAgentId(null);
+                    setSelectedConv(conv);
+                    setDrawerOpen(false);
+                  }}
+                  className="flex-1 min-w-0 text-left"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {isPinned && (
+                      <Pin
+                        className="h-3 w-3 text-primary shrink-0 fill-current"
+                        aria-label={isRu ? 'Закреплён' : 'Pinned'}
+                      />
+                    )}
+                    {SURFACE_ICON[chInfo.kind] || (
+                      <MessageSquare className="h-3.5 w-3.5 text-muted shrink-0" />
+                    )}
+                    <span className="text-xs font-medium text-body truncate">
+                      {conv.title}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-muted mt-0.5 flex items-center gap-1.5 flex-wrap">
+                    <span>{isRu ? chInfo.nameRu : chInfo.nameEn}</span>
+                    {conv.updated_at && <span>· {formatIsoShort(conv.updated_at)}</span>}
+                    {!nested && !selectedProjectId && convProject && (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-app border border-hair text-[9px] text-primary max-w-[96px] truncate">
+                        <Folder className="h-2.5 w-2.5 shrink-0" />
+                        <span className="truncate">{convProject.name}</span>
+                      </span>
+                    )}
+                  </div>
+                </button>
+              </div>
+              <div
+                data-no-thread-drag="true"
+                className={`${
+                  isAssigningProject || isConfirmingDelete
+                    ? 'flex'
+                    : 'hidden group-hover:flex group-focus-within:flex'
+                } items-center gap-0.5 shrink-0`}
+              >
+                <button
+                  type="button"
+                  data-testid={`conv-pin-btn-${conv.id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleTogglePinConversation(conv);
+                  }}
+                  className={`p-1 rounded transition-colors ${
+                    isPinned
+                      ? 'text-primary bg-[var(--imp-color-primary)]/12'
+                      : 'text-muted hover:text-body hover:bg-card'
+                  }`}
+                  title={
+                    isPinned
+                      ? isRu
+                        ? 'Открепить тред'
+                        : 'Unpin thread'
+                      : isRu
+                        ? 'Закрепить тред'
+                        : 'Pin thread'
+                  }
+                  aria-label={isPinned ? 'Unpin' : 'Pin'}
+                >
+                  <Pin className={`h-3 w-3 ${isPinned ? 'fill-current' : ''}`} />
+                </button>
+                <button
+                  type="button"
+                  data-testid={`conv-project-btn-${conv.id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDeletingConvId(null);
+                    setAssigningProjectConvId((prev) =>
+                      prev === conv.id ? null : conv.id
+                    );
+                  }}
+                  className={`p-1 rounded transition-colors ${
+                    isAssigningProject || convProject
+                      ? 'text-primary hover:bg-card'
+                      : 'text-muted hover:text-body hover:bg-card'
+                  }`}
+                  title={isRu ? 'Переместить в проект' : 'Move to project'}
+                  aria-label={isRu ? 'Переместить в проект' : 'Move to project'}
+                >
+                  <Folder className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setAssigningProjectConvId(null);
+                    setDeletingConvId(null);
+                    setEditingId(conv.id);
+                    setEditTitle(conv.title);
+                  }}
+                  className="p-1 rounded text-muted hover:text-body hover:bg-card"
+                  title={t('chat.rename')}
+                  aria-label={t('chat.rename')}
+                >
+                  <Pencil className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  data-testid={`conv-delete-btn-${conv.id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setAssigningProjectConvId(null);
+                    setDeletingConvId((prev) =>
+                      prev === conv.id ? null : conv.id
+                    );
+                  }}
+                  className="p-1 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card"
+                  title={t('chat.delete')}
+                  aria-label={t('chat.delete')}
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+
+            {/* Inline Project Picker */}
+            {isAssigningProject && (
+              <div
+                data-testid={`conv-project-picker-${conv.id}`}
+                className="mt-1.5 pt-1.5 border-t border-hair flex flex-wrap items-center gap-1"
+              >
+                <button
+                  type="button"
+                  onClick={() => void handleAssignConversationProject(conv.id, null)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors ${
+                    !convProjectId
+                      ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-medium'
+                      : 'border-hair bg-app text-muted hover:text-body'
+                  }`}
+                >
+                  {isRu ? 'Без проекта' : 'No project'}
+                </button>
+                {chatProjects.map((proj) => (
+                  <button
+                    key={proj.id}
+                    type="button"
+                    onClick={() =>
+                      void handleAssignConversationProject(conv.id, proj.id)
+                    }
+                    className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors truncate max-w-[120px] ${
+                      convProjectId === proj.id
+                        ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-medium'
+                        : 'border-hair bg-app text-muted hover:text-body'
+                    }`}
+                  >
+                    {proj.name}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAssigningProjectConvId(null);
+                    setCreatingProject(true);
+                  }}
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] text-primary hover:bg-card"
+                >
+                  <Plus className="h-2.5 w-2.5" />
+                  <span>{isRu ? 'Проект' : 'New'}</span>
+                </button>
+              </div>
+            )}
+
+            {/* Inline Non-Blocking Delete Confirmation */}
+            {isConfirmingDelete && (
+              <div
+                data-testid={`conv-delete-confirm-${conv.id}`}
+                className="mt-1.5 pt-1.5 border-t border-[var(--imp-color-danger)]/30 flex items-center justify-between gap-1.5 text-[11px]"
+              >
+                <span className="text-[var(--imp-color-danger)] font-medium truncate">
+                  {isRu ? 'Удалить чат?' : 'Delete chat?'}
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setDeletingConvId(null)}
+                    className="px-2 py-0.5 rounded border border-hair bg-app text-muted hover:text-body"
+                  >
+                    {isRu ? 'Отмена' : 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`conv-delete-confirm-yes-${conv.id}`}
+                    onClick={() => void handleDeleteConversation(conv.id)}
+                    className="px-2 py-0.5 rounded bg-[var(--imp-color-danger)] text-white font-semibold hover:opacity-90"
+                  >
+                    {isRu ? 'Удалить' : 'Delete'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="flex h-full min-h-0 w-full bg-app overflow-hidden relative">
+      {/* Floating ghost pill when dragging a conversation thread across sidebar projects */}
+      {threadDragGhost && (
+        <div
+          data-testid="thread-drag-ghost"
+          className="pointer-events-none fixed z-[90] flex items-center gap-2 max-w-[230px] rounded-xl border border-[var(--imp-color-primary)]/70 bg-panel/95 px-2.5 py-1.5 shadow-xl backdrop-blur-xs text-xs text-body"
+          style={{
+            left: `${threadDragGhost.x + 14}px`,
+            top: `${threadDragGhost.y - 16}px`,
+          }}
+        >
+          <GripVertical className="h-3.5 w-3.5 text-primary shrink-0" />
+          <span className="truncate font-medium">{threadDragGhost.title}</span>
+          {dragTargetProjectId && (
+            <span className="shrink-0 rounded-md bg-[var(--imp-color-primary)]/15 px-1.5 py-0.5 text-[10px] font-medium text-primary max-w-[96px] truncate">
+              {dragTargetProjectId === '__unassigned__'
+                ? isRu
+                  ? 'Без проекта'
+                  : 'Unassigned'
+                : chatProjects.find((p) => p.id === dragTargetProjectId)?.name || ''}
+            </span>
+          )}
         </div>
       )}
       {/* Mobile Drawer Backdrop */}
@@ -2981,45 +3757,174 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             )}
 
             {chatProjects.length > 0 && (
-              <div className="flex flex-col gap-0.5">
+              <div className="flex flex-col gap-1" data-testid="chat-projects-tree">
                 {chatProjects.map((proj) => {
+                  const projectConvs = conversationsByProject[proj.id] || [];
                   const isProjActive = selectedProjectId === proj.id;
-                  const count = conversations.filter((c) => getConvProjectId(c) === proj.id).length;
+                  const isExpanded =
+                    search.trim().length > 0
+                      ? projectConvs.length > 0 || Boolean(expandedProjects[proj.id])
+                      : expandedProjects[proj.id] ?? true;
+                  const isDropTarget = dragTargetProjectId === proj.id;
+                  const isConfirmingProjDelete = deletingProjectId === proj.id;
                   return (
                     <div
                       key={proj.id}
                       data-testid={`chat-project-item-${proj.id}`}
-                      className={`group flex items-center justify-between gap-1 rounded-lg border px-2 py-1 text-xs transition-colors ${
-                        isProjActive
-                          ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/35 text-body font-medium'
-                          : 'border-transparent text-muted hover:text-body hover:bg-card/70'
+                      data-thread-drop-target={proj.id}
+                      className={`rounded-xl border transition-colors ${
+                        isDropTarget
+                          ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 shadow-sm ring-1 ring-[var(--imp-color-primary)]/40'
+                          : isProjActive
+                            ? 'border-[var(--imp-color-primary)]/35 bg-[var(--imp-color-primary)]/8'
+                            : 'border-hair/60 bg-app/40'
                       }`}
                     >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedProjectId((prev) => (prev === proj.id ? null : proj.id));
-                          if (selectedRoomId === 'agents') setSelectedRoomId('all');
-                        }}
-                        className="flex-1 min-w-0 flex items-center gap-1.5 text-left"
-                      >
-                        <Folder
-                          className={`h-3 w-3 shrink-0 ${
-                            isProjActive ? 'text-primary' : 'text-muted'
-                          }`}
-                        />
-                        <span className="truncate">{proj.name}</span>
-                        <span className="text-[10px] font-mono text-subtle shrink-0">{count}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteChatProject(proj.id)}
-                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-0.5 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card shrink-0 transition-opacity"
-                        title={isRu ? 'Удалить проект (чаты сохранятся)' : 'Delete project (keeps chats)'}
-                        aria-label={isRu ? 'Удалить проект' : 'Delete project'}
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
+                      <div className="group flex items-center justify-between gap-1 px-1.5 py-1.5 text-xs">
+                        <button
+                          type="button"
+                          data-testid={`chat-project-toggle-${proj.id}`}
+                          onClick={() =>
+                            setExpandedProjects((prev) => ({
+                              ...prev,
+                              [proj.id]: !isExpanded,
+                            }))
+                          }
+                          className="p-0.5 rounded text-muted hover:text-body hover:bg-card shrink-0"
+                          aria-label={isExpanded ? (isRu ? 'Свернуть проект' : 'Collapse project') : (isRu ? 'Раскрыть проект' : 'Expand project')}
+                          aria-expanded={isExpanded}
+                        >
+                          {isExpanded ? (
+                            <ChevronDown className="h-3 w-3" />
+                          ) : (
+                            <ChevronRight className="h-3 w-3" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExpandedProjects((prev) => ({ ...prev, [proj.id]: true }));
+                            setSelectedProjectId((prev) => (prev === proj.id ? null : proj.id));
+                            if (selectedRoomId === 'agents') setSelectedRoomId('all');
+                          }}
+                          className="flex-1 min-w-0 flex items-center gap-1.5 text-left"
+                        >
+                          {isExpanded ? (
+                            <FolderOpen
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                isProjActive || isDropTarget ? 'text-primary' : 'text-primary/80'
+                              }`}
+                            />
+                          ) : (
+                            <Folder
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                isProjActive || isDropTarget ? 'text-primary' : 'text-muted'
+                              }`}
+                            />
+                          )}
+                          <span className="truncate font-medium text-body">{proj.name}</span>
+                          <span className="text-[10px] font-mono text-subtle px-1 rounded bg-panel border border-hair shrink-0">
+                            {projectConvs.length}
+                          </span>
+                        </button>
+                        <div
+                          className={`${
+                            isConfirmingProjDelete
+                              ? 'flex'
+                              : 'hidden group-hover:flex group-focus-within:flex'
+                          } items-center gap-0.5 shrink-0`}
+                        >
+                          <button
+                            type="button"
+                            data-testid={`chat-project-new-chat-${proj.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setExpandedProjects((prev) => ({ ...prev, [proj.id]: true }));
+                              setSelectedProjectId(proj.id);
+                              setActiveAgentId(null);
+                              void handleCreateNewChat(
+                                isRu ? `Чат · ${proj.name}` : `${proj.name} chat`
+                              ).then((created) => {
+                                if (created?.id) {
+                                  void handleAssignConversationProject(created.id, proj.id);
+                                }
+                              });
+                            }}
+                            className="p-0.5 rounded text-muted hover:text-primary hover:bg-card"
+                            title={isRu ? 'Новый чат в этом проекте' : 'New chat in this project'}
+                            aria-label={isRu ? 'Новый чат в проекте' : 'New chat in project'}
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`chat-project-delete-btn-${proj.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeletingProjectId((prev) => (prev === proj.id ? null : proj.id));
+                            }}
+                            className="p-0.5 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card"
+                            title={isRu ? 'Удалить проект (чаты сохранятся)' : 'Delete project (keeps chats)'}
+                            aria-label={isRu ? 'Удалить проект' : 'Delete project'}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Inline Project Delete Confirmation */}
+                      {isConfirmingProjDelete && (
+                        <div
+                          data-testid={`chat-project-delete-confirm-${proj.id}`}
+                          className="mx-1.5 mb-1.5 pt-1.5 border-t border-[var(--imp-color-danger)]/30 flex items-center justify-between gap-1.5 text-[11px]"
+                        >
+                          <span className="text-[var(--imp-color-danger)] font-medium truncate">
+                            {isRu ? 'Удалить проект?' : 'Delete project?'}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setDeletingProjectId(null)}
+                              className="px-1.5 py-0.5 rounded border border-hair bg-app text-muted hover:text-body"
+                            >
+                              {isRu ? 'Отмена' : 'Cancel'}
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`chat-project-delete-confirm-yes-${proj.id}`}
+                              onClick={() => {
+                                handleDeleteChatProject(proj.id);
+                                setDeletingProjectId(null);
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-[var(--imp-color-danger)] text-white font-semibold hover:opacity-90"
+                            >
+                              {isRu ? 'Удалить' : 'Delete'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Tree Branch: Nested Conversations inside this Project */}
+                      {isExpanded && (
+                        <div
+                          data-testid={`chat-project-branch-${proj.id}`}
+                          className="ml-3.5 mr-1.5 mb-1.5 pl-2 border-l-2 border-hair/80 flex flex-col gap-0.5"
+                        >
+                          {projectConvs.length === 0 ? (
+                            <div className="px-2 py-1.5 text-[10px] text-subtle italic">
+                              {isDropTarget
+                                ? isRu
+                                  ? 'Отпустите чат, чтобы добавить сюда'
+                                  : 'Drop chat here to move into project'
+                                : isRu
+                                  ? 'Перетащите чат сюда или нажмите +'
+                                  : 'Drag a chat here or click +'}
+                            </div>
+                          ) : (
+                            projectConvs.map((conv) => renderConversationRow(conv, { nested: true }))
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -3064,6 +3969,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               ) : (
                 filteredAgentSessions.map((sess) => {
                   const isActive = activeAgentId === sess.id;
+                  const isConfirmingAgentClose = deletingAgentId === sess.id;
                   return (
                     <div
                       key={sess.id}
@@ -3120,13 +4026,50 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleCloseAgentSession(sess.id)}
-                          className="hidden group-hover:inline-flex p-1 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card shrink-0"
+                          data-testid={`agent-delete-btn-${sess.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeletingAgentId((prev) => (prev === sess.id ? null : sess.id));
+                          }}
+                          className={`${
+                            isConfirmingAgentClose ? 'inline-flex' : 'hidden group-hover:inline-flex group-focus-within:inline-flex'
+                          } p-1 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card shrink-0`}
                           title={t('machine.close_tab')}
+                          aria-label={t('machine.close_tab')}
                         >
-                          <X className="h-3 w-3" />
+                          <Trash2 className="h-3 w-3" />
                         </button>
                       </div>
+                      {isConfirmingAgentClose && (
+                        <div
+                          data-testid={`agent-delete-confirm-${sess.id}`}
+                          className="mt-1.5 pt-1.5 border-t border-[var(--imp-color-danger)]/30 flex items-center justify-between gap-1.5 text-[11px]"
+                        >
+                          <span className="text-[var(--imp-color-danger)] font-medium truncate">
+                            {isRu ? 'Удалить агента?' : 'Close agent?'}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setDeletingAgentId(null)}
+                              className="px-1.5 py-0.5 rounded border border-hair bg-app text-muted hover:text-body"
+                            >
+                              {isRu ? 'Отмена' : 'Cancel'}
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`agent-delete-confirm-yes-${sess.id}`}
+                              onClick={() => {
+                                handleCloseAgentSession(sess.id);
+                                setDeletingAgentId(null);
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-[var(--imp-color-danger)] text-white font-semibold hover:opacity-90"
+                            >
+                              {isRu ? 'Удалить' : 'Remove'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })
@@ -3134,14 +4077,26 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             </div>
           )}
 
-          {/* Cloud & Channel Conversations */}
+          {/* Cloud & Channel Conversations (drop target to remove a thread from a project) */}
           {selectedRoomId !== 'agents' && (
-            <div className="flex flex-col gap-1">
+            <div
+              data-testid="unassigned-conversations-dropzone"
+              data-thread-drop-target="__unassigned__"
+              className={`flex flex-col gap-1 rounded-xl transition-colors ${
+                dragTargetProjectId === '__unassigned__'
+                  ? 'ring-1 ring-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/8 p-1'
+                  : ''
+              }`}
+            >
               <div className="px-1.5 pb-0.5 flex items-center justify-between gap-1 text-[10px] font-semibold uppercase tracking-wider text-subtle">
                 <span className="truncate">
                   {selectedProjectId
                     ? chatProjects.find((p) => p.id === selectedProjectId)?.name || t('chat.history')
-                    : t('chat.history')}
+                    : chatProjects.length > 0
+                      ? isRu
+                        ? 'Чаты без проекта'
+                        : 'Unassigned chats'
+                      : t('chat.history')}
                 </span>
                 <div className="flex items-center gap-1 shrink-0">
                   {selectedProjectId && (
@@ -3158,8 +4113,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   <span className="font-mono">{filteredConversations.length}</span>
                 </div>
               </div>
+              {dragTargetProjectId === '__unassigned__' && (
+                <div className="px-2 py-1 rounded-lg border border-dashed border-[var(--imp-color-primary)]/60 text-[10px] text-primary text-center">
+                  {isRu ? 'Отпустите, чтобы убрать чат из проекта' : 'Drop to move chat out of project'}
+                </div>
+              )}
               {filteredConversations.length === 0 ? (
-                <div className="px-3 py-6 text-center flex flex-col items-center gap-1.5">
+                <div className="px-3 py-5 text-center flex flex-col items-center gap-1.5">
                   <div className="text-xs font-medium text-muted">
                     {loadingList
                       ? '...'
@@ -3167,267 +4127,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         ? isRu
                           ? 'В этом проекте пока нет чатов'
                           : 'No chats in this project yet'
-                        : t('chat.no_conversations')}
+                        : chatProjects.length > 0 && conversations.length > 0
+                          ? isRu
+                            ? 'Все чаты разложены по проектам'
+                            : 'All chats are organized in projects'
+                          : t('chat.no_conversations')}
                   </div>
-                  {!loadingList && (
+                  {!loadingList && !(chatProjects.length > 0 && conversations.length > 0 && !selectedProjectId) && (
                     <div className="text-[11px] text-subtle leading-relaxed">
                       {selectedProjectId
                         ? isRu
-                          ? 'Начните новый чат или добавьте существующий через иконку папки.'
-                          : 'Start a new chat or assign an existing one via the folder icon.'
+                          ? 'Начните новый чат или перетащите существующий в проект.'
+                          : 'Start a new chat or drag an existing one into this project.'
                         : t('chat.no_conversations_desc')}
                     </div>
                   )}
                 </div>
               ) : (
-                filteredConversations.map((conv) => {
-                  const active = !activeAgent && selectedConv?.id === conv.id;
-                  const isEditing = editingId === conv.id;
-                  const isPinned = isConvPinned(conv);
-                  const convProjectId = getConvProjectId(conv);
-                  const convProject = convProjectId
-                    ? chatProjects.find((p) => p.id === convProjectId) || null
-                    : null;
-                  const isAssigningProject = assigningProjectConvId === conv.id;
-                  const isConfirmingDelete = deletingConvId === conv.id;
-                  const chInfo = classifyConversationChannel(
-                    conv as Partial<ConversationSummary> & Record<string, unknown>
-                  );
-                  return (
-                    <div
-                      key={conv.id}
-                      data-testid={`conversation-row-${conv.id}`}
-                      className={`group rounded-xl border px-2.5 py-2 transition-colors ${
-                        active
-                          ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/35'
-                          : 'border-transparent hover:bg-card/70'
-                      }`}
-                    >
-                      {isEditing ? (
-                        <div className="flex items-center gap-1">
-                          <input
-                            type="text"
-                            value={editTitle}
-                            onChange={(e) => setEditTitle(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') void handleRenameConversation(conv.id);
-                              if (e.key === 'Escape') setEditingId(null);
-                            }}
-                            autoFocus
-                            className="flex-1 min-w-0 bg-app border border-hair rounded px-1.5 py-1 text-xs text-body"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => void handleRenameConversation(conv.id)}
-                            className="p-1 text-primary hover:bg-card rounded"
-                            aria-label={isRu ? 'Сохранить' : 'Save'}
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="flex items-start justify-between gap-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveAgentId(null);
-                                setSelectedConv(conv);
-                                setDrawerOpen(false);
-                              }}
-                              className="flex-1 min-w-0 text-left"
-                            >
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                {isPinned && (
-                                  <Pin
-                                    className="h-3 w-3 text-primary shrink-0 fill-current"
-                                    aria-label={isRu ? 'Закреплён' : 'Pinned'}
-                                  />
-                                )}
-                                {SURFACE_ICON[chInfo.kind] || (
-                                  <MessageSquare className="h-3.5 w-3.5 text-muted shrink-0" />
-                                )}
-                                <span className="text-xs font-medium text-body truncate">
-                                  {conv.title}
-                                </span>
-                              </div>
-                              <div className="text-[10px] text-muted mt-0.5 flex items-center gap-1.5 flex-wrap">
-                                <span>{isRu ? chInfo.nameRu : chInfo.nameEn}</span>
-                                {conv.updated_at && <span>· {formatIsoShort(conv.updated_at)}</span>}
-                                {!selectedProjectId && convProject && (
-                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-app border border-hair text-[9px] text-primary max-w-[96px] truncate">
-                                    <Folder className="h-2.5 w-2.5 shrink-0" />
-                                    <span className="truncate">{convProject.name}</span>
-                                  </span>
-                                )}
-                              </div>
-                            </button>
-                            <div
-                              className={`${
-                                isAssigningProject || isConfirmingDelete
-                                  ? 'flex'
-                                  : 'hidden group-hover:flex group-focus-within:flex'
-                              } items-center gap-0.5 shrink-0`}
-                            >
-                              <button
-                                type="button"
-                                data-testid={`conv-pin-btn-${conv.id}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void handleTogglePinConversation(conv);
-                                }}
-                                className={`p-1 rounded transition-colors ${
-                                  isPinned
-                                    ? 'text-primary bg-[var(--imp-color-primary)]/12'
-                                    : 'text-muted hover:text-body hover:bg-card'
-                                }`}
-                                title={
-                                  isPinned
-                                    ? isRu
-                                      ? 'Открепить тред'
-                                      : 'Unpin thread'
-                                    : isRu
-                                      ? 'Закрепить тред'
-                                      : 'Pin thread'
-                                }
-                                aria-label={isPinned ? 'Unpin' : 'Pin'}
-                              >
-                                <Pin className={`h-3 w-3 ${isPinned ? 'fill-current' : ''}`} />
-                              </button>
-                              <button
-                                type="button"
-                                data-testid={`conv-project-btn-${conv.id}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setDeletingConvId(null);
-                                  setAssigningProjectConvId((prev) =>
-                                    prev === conv.id ? null : conv.id
-                                  );
-                                }}
-                                className={`p-1 rounded transition-colors ${
-                                  isAssigningProject || convProject
-                                    ? 'text-primary hover:bg-card'
-                                    : 'text-muted hover:text-body hover:bg-card'
-                                }`}
-                                title={isRu ? 'Переместить в проект' : 'Move to project'}
-                                aria-label={isRu ? 'Переместить в проект' : 'Move to project'}
-                              >
-                                <Folder className="h-3 w-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setAssigningProjectConvId(null);
-                                  setDeletingConvId(null);
-                                  setEditingId(conv.id);
-                                  setEditTitle(conv.title);
-                                }}
-                                className="p-1 rounded text-muted hover:text-body hover:bg-card"
-                                title={t('chat.rename')}
-                                aria-label={t('chat.rename')}
-                              >
-                                <Pencil className="h-3 w-3" />
-                              </button>
-                              <button
-                                type="button"
-                                data-testid={`conv-delete-btn-${conv.id}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setAssigningProjectConvId(null);
-                                  setDeletingConvId((prev) =>
-                                    prev === conv.id ? null : conv.id
-                                  );
-                                }}
-                                className="p-1 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card"
-                                title={t('chat.delete')}
-                                aria-label={t('chat.delete')}
-                              >
-                                <Trash2 className="h-3 w-3" />
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Inline Project Picker */}
-                          {isAssigningProject && (
-                            <div
-                              data-testid={`conv-project-picker-${conv.id}`}
-                              className="mt-1.5 pt-1.5 border-t border-hair flex flex-wrap items-center gap-1"
-                            >
-                              <button
-                                type="button"
-                                onClick={() => void handleAssignConversationProject(conv.id, null)}
-                                className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors ${
-                                  !convProjectId
-                                    ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-medium'
-                                    : 'border-hair bg-app text-muted hover:text-body'
-                                }`}
-                              >
-                                {isRu ? 'Без проекта' : 'No project'}
-                              </button>
-                              {chatProjects.map((proj) => (
-                                <button
-                                  key={proj.id}
-                                  type="button"
-                                  onClick={() =>
-                                    void handleAssignConversationProject(conv.id, proj.id)
-                                  }
-                                  className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors truncate max-w-[120px] ${
-                                    convProjectId === proj.id
-                                      ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-medium'
-                                      : 'border-hair bg-app text-muted hover:text-body'
-                                  }`}
-                                >
-                                  {proj.name}
-                                </button>
-                              ))}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setAssigningProjectConvId(null);
-                                  setCreatingProject(true);
-                                }}
-                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] text-primary hover:bg-card"
-                              >
-                                <Plus className="h-2.5 w-2.5" />
-                                <span>{isRu ? 'Проект' : 'New'}</span>
-                              </button>
-                            </div>
-                          )}
-
-                          {/* Inline Non-Blocking Delete Confirmation */}
-                          {isConfirmingDelete && (
-                            <div
-                              data-testid={`conv-delete-confirm-${conv.id}`}
-                              className="mt-1.5 pt-1.5 border-t border-[var(--imp-color-danger)]/30 flex items-center justify-between gap-1.5 text-[11px]"
-                            >
-                              <span className="text-[var(--imp-color-danger)] font-medium truncate">
-                                {isRu ? 'Удалить чат?' : 'Delete chat?'}
-                              </span>
-                              <div className="flex items-center gap-1 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => setDeletingConvId(null)}
-                                  className="px-2 py-0.5 rounded border border-hair bg-app text-muted hover:text-body"
-                                >
-                                  {isRu ? 'Отмена' : 'Cancel'}
-                                </button>
-                                <button
-                                  type="button"
-                                  data-testid={`conv-delete-confirm-yes-${conv.id}`}
-                                  onClick={() => void handleDeleteConversation(conv.id)}
-                                  className="px-2 py-0.5 rounded bg-[var(--imp-color-danger)] text-white font-semibold hover:opacity-90"
-                                >
-                                  {isRu ? 'Удалить' : 'Delete'}
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  );
-                })
+                filteredConversations.map((conv) => renderConversationRow(conv, { nested: false }))
               )}
             </div>
           )}
@@ -3460,7 +4177,43 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           onOpenLiveVoice={onOpenLiveVoice}
         />
       ) : (
-      <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-app">
+      <div
+        ref={chatCanvasRef}
+        data-testid="chat-canvas-section"
+        className="flex-1 min-w-0 min-h-0 flex flex-col bg-app relative"
+        onDragOver={(e) => {
+          if (draggingConvIdRef.current || threadDragCandidateRef.current?.active) return;
+          if (e.dataTransfer?.types?.includes('Files')) {
+            e.preventDefault();
+            setDragOver(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setDragOver(false);
+          }
+        }}
+        onDrop={(e) => {
+          if (draggingConvIdRef.current || threadDragCandidateRef.current?.active) return;
+          if (e.dataTransfer?.files?.length) {
+            e.preventDefault();
+            setDragOver(false);
+            void handleUploadBrowserFiles(e.dataTransfer.files);
+          }
+        }}
+      >
+        {dragOver && (
+          <div
+            data-testid="chat-drop-overlay"
+            className="pointer-events-none absolute inset-3 z-50 rounded-2xl border-2 border-dashed border-[var(--imp-color-primary)] bg-app/88 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-center shadow-2xl"
+          >
+            <div className="h-12 w-12 rounded-2xl bg-[var(--imp-color-primary)]/15 border border-[var(--imp-color-primary)]/40 flex items-center justify-center text-primary">
+              <Paperclip className="h-6 w-6" />
+            </div>
+            <div className="text-sm font-semibold text-body">{t('chat.attach_drop_title')}</div>
+            <div className="text-xs text-muted">{t('chat.attach_drop_hint')}</div>
+          </div>
+        )}
         {/* Compact Chat Sub-bar with Connected Sessions (hidden on mobile where MobileUltraShell provides a single ultra-minimal top row) */}
         {!hideMobileSubBar && (
         <div className="px-4 py-2 border-b border-hair bg-panel/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
@@ -3635,7 +4388,45 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         </div>
                       )}
 
-                      <div className="flex flex-col max-w-[90%] sm:max-w-[82%] md:max-w-[75%]">
+                      <div className="flex flex-col gap-1.5 max-w-[90%] sm:max-w-[82%] md:max-w-[75%]">
+                        {(() => {
+                          if (!isAssistant) return null;
+                          const persistedSteps = extractPersistedMessageSteps(m);
+                          const msgSteps =
+                            turnActivitiesByMsgId[m.id] ||
+                            (persistedSteps.length > 0
+                              ? persistedSteps
+                              : isLastMessage
+                                ? lastTurnActivities
+                                : []);
+                          const segments = splitActivitySegments(msgSteps);
+                          if (segments.length === 0) return null;
+                          return (
+                            <div className="flex flex-col gap-1.5" data-testid={`msg-activity-segments-${m.id}`}>
+                              {segments.map((seg) =>
+                                seg.kind === 'guide' ? (
+                                  <GuideDialogueMessage
+                                    key={seg.id}
+                                    text={seg.text}
+                                    isRu={isRu}
+                                    compact
+                                  />
+                                ) : (
+                                  <AgentActivityGroup
+                                    key={seg.id}
+                                    entries={seg.entries}
+                                    running={false}
+                                    isRu={isRu}
+                                    defaultOpen={false}
+                                    variant="terminal"
+                                    compact
+                                  />
+                                )
+                              )}
+                            </div>
+                          );
+                        })()}
+
                         <div
                           className={`group relative px-3.5 py-2.5 text-sm leading-relaxed select-text ${radius} ${
                             isUser
@@ -3727,30 +4518,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                               ))}
                             </div>
                           )}
-
-                          {isLastMessage && lastTurnActions.length > 0 && (
-                            <div className="mt-2 pt-1.5 border-t border-hair/60">
-                              <AgentActivityGroup
-                                entries={lastTurnActions.map(
-                                  (act): ActivityGroupEntry => ({
-                                    id: act.id,
-                                    kind: 'tool',
-                                    tool: act.tool,
-                                    args: act.args,
-                                    ok: act.ok ?? true,
-                                    summary: act.summary,
-                                    output: act.output,
-                                    reasoning: act.reasoning,
-                                    durationMs: act.durationMs,
-                                  })
-                                )}
-                                running={false}
-                                isRu={isRu}
-                                defaultOpen={false}
-                                compact
-                              />
-                            </div>
-                          )}
                         </div>
 
                         {showTimestamp && (time || m.surface) && (
@@ -3798,57 +4565,64 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   );
                 })}
 
-                {/* Live Streaming Assistant Bubble */}
-                {sending && (
-                  <div className="flex justify-start mt-2">
-                    <div className="w-8 shrink-0 hidden sm:flex items-end justify-center mr-1">
-                      <div className="mb-0.5">
-                        <WebbeeAvatar size="sm" pulsing />
+                {/* Live Streaming Assistant Turn: conversational Guide messages + collapsible live steps + streaming reply */}
+                {sending && (() => {
+                  const liveSegments = splitActivitySegments(liveActivities);
+                  return (
+                    <div className="flex justify-start mt-2">
+                      <div className="w-8 shrink-0 hidden sm:flex items-end justify-center mr-1">
+                        <div className="mb-0.5">
+                          <WebbeeAvatar size="sm" pulsing />
+                        </div>
                       </div>
-                    </div>
-                    <div className="flex flex-col max-w-[90%] sm:max-w-[82%] md:max-w-[75%]">
-                      <div className="rounded-2xl rounded-bl-sm bg-panel border border-hair px-3.5 py-2.5 text-sm text-body">
+                      <div className="flex flex-col gap-1.5 max-w-[90%] sm:max-w-[82%] md:max-w-[75%]">
+                        {liveSegments.map((seg, segIdx) => {
+                          const isLatestSeg = segIdx === liveSegments.length - 1;
+                          if (seg.kind === 'guide') {
+                            return (
+                              <GuideDialogueMessage
+                                key={seg.id}
+                                text={seg.text}
+                                isRu={isRu}
+                                live={isLatestSeg && !streamingText.trim()}
+                                compact
+                              />
+                            );
+                          }
+                          return (
+                            <AgentActivityGroup
+                              key={seg.id}
+                              entries={seg.entries}
+                              running={isLatestSeg && !streamingText.trim()}
+                              isRu={isRu}
+                              defaultOpen={true}
+                              variant="terminal"
+                              compact
+                            />
+                          );
+                        })}
                         {streamingText.trim() ? (
-                          <div className="text-[13.5px]">
+                          <div className="rounded-2xl rounded-bl-sm bg-panel border border-hair px-3.5 py-2.5 text-[13.5px] text-body">
                             <UiMarkdown content={streamingText} />
                           </div>
                         ) : (
-                          <div className="flex items-center gap-2 text-xs text-muted py-0.5">
-                            <span className="flex items-center gap-1" aria-hidden="true">
-                              <span className="typing-dot" />
-                              <span className="typing-dot" />
-                              <span className="typing-dot" />
-                            </span>
-                            <span>{typingPhase || t('chat.typing')}</span>
-                          </div>
-                        )}
-                        {liveActions.length > 0 && (
-                          <div className="mt-2 pt-1.5 border-t border-hair/60">
-                            <AgentActivityGroup
-                              entries={liveActions.map(
-                                (act): ActivityGroupEntry => ({
-                                  id: act.id,
-                                  kind: 'tool',
-                                  tool: act.tool,
-                                  args: act.args,
-                                  ok: act.ok,
-                                  summary: act.summary,
-                                  output: act.output,
-                                  reasoning: act.reasoning,
-                                  durationMs: act.durationMs,
-                                })
-                              )}
-                              running
-                              isRu={isRu}
-                              defaultOpen={false}
-                              compact
-                            />
-                          </div>
+                          liveSegments.length === 0 && (
+                            <div className="rounded-2xl rounded-bl-sm bg-panel border border-hair px-3.5 py-2.5 text-sm text-body">
+                              <div className="flex items-center gap-2 text-xs text-muted py-0.5">
+                                <span className="flex items-center gap-1" aria-hidden="true">
+                                  <span className="typing-dot" />
+                                  <span className="typing-dot" />
+                                  <span className="typing-dot" />
+                                </span>
+                                <span>{typingPhase ? formatChatPhaseLabel(typingPhase, isRu) : t('chat.typing')}</span>
+                              </div>
+                            </div>
+                          )
                         )}
                       </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
             )}
 

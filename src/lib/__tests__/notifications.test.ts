@@ -1,16 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   _resetNotificationDebounceForTests,
+  consumePendingNotificationTarget,
   formatNotificationPreview,
   notifyWebbeeAttention,
+  WEBBEE_NOTIFICATION_CLICK_EVENT,
+  WEBBEE_NOTIFICATION_ICON_URL,
   WEBBEE_NOTIFICATION_SOUND_URL,
+  type NotificationClickTarget,
 } from '../notifications';
 
 describe('Webbee notifications (sound + OS notification)', () => {
   const originalAudio = globalThis.Audio;
   const originalNotification = globalThis.Notification;
   let audioInstances: Array<{ src: string; play: ReturnType<typeof vi.fn>; currentTime: number; volume: number }>;
-  let osNotifications: Array<{ title: string; body?: string }>;
+  let osNotifications: Array<{
+    title: string;
+    body?: string;
+    icon?: string;
+    badge?: string;
+    onclick: (() => void) | null;
+    close: ReturnType<typeof vi.fn>;
+  }>;
 
   beforeEach(() => {
     _resetNotificationDebounceForTests();
@@ -32,8 +43,24 @@ describe('Webbee notifications (sound + OS notification)', () => {
     class FakeNotification {
       static permission: NotificationPermission = 'granted';
       static requestPermission = vi.fn().mockResolvedValue('granted');
+      onclick: (() => void) | null = null;
+      close = vi.fn();
       constructor(title: string, options?: NotificationOptions) {
-        osNotifications.push({ title, body: options?.body });
+        const record = {
+          title,
+          body: options?.body,
+          icon: options?.icon,
+          badge: options?.badge,
+          onclick: null as (() => void) | null,
+          close: this.close,
+        };
+        Object.defineProperty(this, 'onclick', {
+          get: () => record.onclick,
+          set: (fn: (() => void) | null) => {
+            record.onclick = fn;
+          },
+        });
+        osNotifications.push(record);
       }
     }
 
@@ -109,5 +136,61 @@ describe('Webbee notifications (sound + OS notification)', () => {
     expect(desktopOff.soundPlayed).toBe(true);
     expect(desktopOff.osNotified).toBe(false);
     expect(osNotifications).toHaveLength(1);
+  });
+
+  it('attaches the Webbee icon and dispatches conversation/agent navigation on click', async () => {
+    const bus = new EventTarget();
+    const fakeWindow = {
+      addEventListener: bus.addEventListener.bind(bus),
+      removeEventListener: bus.removeEventListener.bind(bus),
+      dispatchEvent: bus.dispatchEvent.bind(bus),
+      focus: vi.fn(),
+    };
+    vi.stubGlobal('window', fakeWindow);
+
+    const received: NotificationClickTarget[] = [];
+    const onClickEvent = (evt: Event) => {
+      received.push((evt as CustomEvent<NotificationClickTarget>).detail);
+    };
+    fakeWindow.addEventListener(WEBBEE_NOTIFICATION_CLICK_EVENT, onClickEvent);
+    try {
+      const res = await notifyWebbeeAttention({
+        kind: 'reply',
+        preview: 'Deployment finished',
+        conversationId: 'conv_abc123',
+        settings: {
+          notifications_desktop: true,
+          notifications_sound: false,
+          language: 'en',
+        },
+        isRu: false,
+        force: true,
+      });
+
+      expect(res.osNotified).toBe(true);
+      expect(osNotifications).toHaveLength(1);
+      expect(osNotifications[0].icon).toBe(WEBBEE_NOTIFICATION_ICON_URL);
+      expect(osNotifications[0].badge).toBe(WEBBEE_NOTIFICATION_ICON_URL);
+      expect(typeof osNotifications[0].onclick).toBe('function');
+
+      osNotifications[0].onclick?.();
+      expect(osNotifications[0].close).toHaveBeenCalledTimes(1);
+      expect(fakeWindow.focus).toHaveBeenCalledTimes(1);
+      expect(received).toEqual([
+        {
+          conversation_id: 'conv_abc123',
+          agent_id: null,
+          kind: 'reply',
+        },
+      ]);
+      expect(consumePendingNotificationTarget()).toEqual({
+        conversation_id: 'conv_abc123',
+        agent_id: null,
+        kind: 'reply',
+      });
+      expect(consumePendingNotificationTarget()).toBeNull();
+    } finally {
+      fakeWindow.removeEventListener(WEBBEE_NOTIFICATION_CLICK_EVENT, onClickEvent);
+    }
   });
 });

@@ -179,6 +179,10 @@ export const StartLauncher: React.FC = () => {
   const inputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Map<number, HTMLElement>>(new Map());
+  const appsRef = useRef<ExtensionApp[]>(apps);
+  appsRef.current = apps;
+  const wasOpenRef = useRef(false);
+  const keyboardNavRef = useRef(false);
 
   const isMac =
     typeof navigator !== 'undefined' &&
@@ -307,12 +311,14 @@ export const StartLauncher: React.FC = () => {
           installed: false,
         },
       ];
-      setCatalog(filterMarketplaceCatalogApps(apps.length > 0 ? apps : previewCatalog));
+      const currentApps = appsRef.current;
+      setCatalog(filterMarketplaceCatalogApps(currentApps.length > 0 ? currentApps : previewCatalog));
       return;
     }
 
     setLoading(true);
     try {
+      const fallbackApps = appsRef.current;
       const [rawExt, page] = await Promise.all([
         (isTauriRuntime()
           ? invokeCommand<unknown>('list_installed_extensions').catch(() =>
@@ -321,14 +327,18 @@ export const StartLauncher: React.FC = () => {
           : api.getInstalledExtensions()
         ).catch(() => []),
         api.getMarketplaceAppsPage({ page: 1, per_page: 60, sort: 'installs' }).catch(() => ({
-          apps: apps,
-          total: apps.length,
+          apps: fallbackApps,
+          total: fallbackApps.length,
         })),
       ]);
-      const cleanCatalog = filterMarketplaceCatalogApps(page.apps || apps);
+      const cleanCatalog = filterMarketplaceCatalogApps(page.apps || fallbackApps);
       setCatalog(cleanCatalog);
       if (cleanCatalog.length > 0) {
-        setApps(cleanCatalog);
+        const prevIds = fallbackApps.map((a) => a.app_id).join(',');
+        const nextIds = cleanCatalog.map((a) => a.app_id).join(',');
+        if (prevIds !== nextIds) {
+          setApps(cleanCatalog);
+        }
       }
 
       const parsedInstalled = parseInstalled(rawExt);
@@ -337,10 +347,15 @@ export const StartLauncher: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [apps, isRu, setApps]);
+  }, [isRu, setApps]);
 
   useEffect(() => {
-    if (!startLauncherOpen) return;
+    if (!startLauncherOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setQuery('');
     setCategoryFilter('all');
     setActiveIndex(0);
@@ -545,7 +560,8 @@ export const StartLauncher: React.FC = () => {
   }, [visibleCount, activeIndex]);
 
   useEffect(() => {
-    if (!startLauncherOpen) return;
+    if (!startLauncherOpen || !keyboardNavRef.current) return;
+    keyboardNavRef.current = false;
     const node = itemRefs.current.get(activeIndex);
     if (node && typeof node.scrollIntoView === 'function') {
       node.scrollIntoView({ block: 'nearest' });
@@ -623,6 +639,7 @@ export const StartLauncher: React.FC = () => {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         if (visibleCount > 0) {
+          keyboardNavRef.current = true;
           setActiveIndex((prev) => (prev + 1) % visibleCount);
         }
         return;
@@ -630,6 +647,7 @@ export const StartLauncher: React.FC = () => {
       if (e.key === 'ArrowUp') {
         e.preventDefault();
         if (visibleCount > 0) {
+          keyboardNavRef.current = true;
           setActiveIndex((prev) => (prev - 1 + visibleCount) % visibleCount);
         }
         return;

@@ -45,6 +45,11 @@ import { useSectionHints } from './components/SectionHintBar';
 import { api } from './lib/api';
 import { resolveBootAuthSession } from './lib/authBootstrap';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from './lib/bridge';
+import {
+  dispatchWebbeeNotificationClick,
+  WEBBEE_NOTIFICATION_CLICK_EVENT,
+  type NotificationClickTarget,
+} from './lib/notifications';
 import { resolveDesktopOrchestraSessionId } from './lib/orchestraRooms';
 import { I18nProvider, resolveLocale } from './lib/ui-helpers';
 import {
@@ -421,7 +426,17 @@ export function App() {
     if (tab === 'connection') return 'connection';
     return 'account';
   });
-  const [wallet, setWallet] = useState<DesktopWalletSummary | null>(null);
+  const [wallet, setWallet] = useState<DesktopWalletSummary | null>(() =>
+    isPreviewAuthenticated
+      ? {
+          balance: 1250000,
+          plan: 'pro',
+          status: 'active',
+          cap: 2000000,
+          included_tokens: 1000000,
+        }
+      : null
+  );
   const [cloudByollm, setCloudByollm] = useState<CloudByollmConfig | null>(null);
   const hints = useSectionHints();
 
@@ -469,6 +484,7 @@ export function App() {
     let unlistenTools: (() => void) | undefined;
     let unlistenTrayOpen: (() => void) | undefined;
     let unlistenTrayConfig: (() => void) | undefined;
+    let unlistenNotificationClick: (() => void) | undefined;
     listenEvent<string>('desktop-tools-select-tab', (tab) => {
       if (tab) setToolsTab(tab);
     }).then((fn) => {
@@ -487,10 +503,37 @@ export function App() {
     }).then((fn) => {
       unlistenTrayConfig = fn;
     });
+    listenEvent<NotificationClickTarget>('notification-clicked', (payload) => {
+      if (payload && typeof payload === 'object') {
+        setActiveNav('conversation');
+        dispatchWebbeeNotificationClick(payload);
+      }
+    }).then((fn) => {
+      unlistenNotificationClick = fn;
+    });
+
+    const onWindowNotificationClick = () => {
+      setActiveNav('conversation');
+    };
+    window.addEventListener(WEBBEE_NOTIFICATION_CLICK_EVENT, onWindowNotificationClick);
+
+    if (isTauriEnvironment()) {
+      void invokeCommand<NotificationClickTarget | null>('take_pending_notification_click')
+        .then((pending) => {
+          if (pending && (pending.conversation_id || pending.agent_id)) {
+            setActiveNav('conversation');
+            dispatchWebbeeNotificationClick(pending);
+          }
+        })
+        .catch(() => {});
+    }
+
     return () => {
       unlistenTools?.();
       unlistenTrayOpen?.();
       unlistenTrayConfig?.();
+      unlistenNotificationClick?.();
+      window.removeEventListener(WEBBEE_NOTIFICATION_CLICK_EVENT, onWindowNotificationClick);
     };
   }, []);
 
@@ -551,6 +594,89 @@ export function App() {
       cancelled = true;
     };
   }, []);
+
+  const hasSignedInUser = Boolean(user);
+
+  const refreshWallet = useCallback(async () => {
+    if (!hasSignedInUser || isPreviewAuthenticated) return;
+    try {
+      const liveWallet = await api.getWallet({ silent: true });
+      setWallet((prev) =>
+        prev &&
+        prev.balance === liveWallet.balance &&
+        prev.plan === liveWallet.plan &&
+        prev.status === liveWallet.status &&
+        prev.cap === liveWallet.cap &&
+        prev.included_tokens === liveWallet.included_tokens
+          ? prev
+          : liveWallet
+      );
+      setUser((prev) => {
+        if (!prev) return prev;
+        const nextPlan = liveWallet.plan || prev.plan;
+        const nextStatus = liveWallet.status || prev.plan_status;
+        if (
+          prev.balance === liveWallet.balance &&
+          prev.balance_tokens === liveWallet.balance &&
+          prev.plan === nextPlan &&
+          prev.plan_status === nextStatus
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          balance: liveWallet.balance,
+          balance_tokens: liveWallet.balance,
+          plan: nextPlan,
+          plan_status: nextStatus,
+        };
+      });
+    } catch {
+      // keep last known balance on transient network errors
+    }
+  }, [hasSignedInUser, isPreviewAuthenticated]);
+
+  // Keep credits balance live like the Web Panel (poll + focus + visibility + post-turn refresh)
+  const prevAgentRunningRef = useCallback(
+    (() => {
+      let wasRunning = false;
+      return (isRunning: boolean) => {
+        const finished = wasRunning && !isRunning;
+        wasRunning = isRunning;
+        return finished;
+      };
+    })(),
+    []
+  );
+
+  useEffect(() => {
+    if (!user || isPreviewAuthenticated) return;
+    void refreshWallet();
+    const timer = window.setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void refreshWallet();
+      }
+    }, 20_000);
+    const onFocus = () => void refreshWallet();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshWallet();
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [user?.user_id, user?.imperal_id, isPreviewAuthenticated, refreshWallet]);
+
+  useEffect(() => {
+    if (prevAgentRunningRef(agentStatus.running)) {
+      void refreshWallet();
+    }
+  }, [agentStatus.running, prevAgentRunningRef, refreshWallet]);
 
   // Load ecosystem configs once signed in (skip disabled apps module until enabled)
   useEffect(() => {
@@ -1082,6 +1208,7 @@ export function App() {
           value={{
             user,
             wallet,
+            refreshWallet,
             settings,
             resolvedTheme,
             activeNav,

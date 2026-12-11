@@ -15,6 +15,8 @@ pub mod byollm;
 #[cfg(desktop)]
 pub mod desktop;
 #[cfg(desktop)]
+pub mod macos_notifications;
+#[cfg(desktop)]
 pub mod macos_window;
 #[cfg(desktop)]
 pub mod mcp;
@@ -54,6 +56,7 @@ pub fn run() {
             desktop::open_offline_fallback,
             desktop::open_cloud_panel,
             desktop::send_os_notification,
+            macos_notifications::take_pending_notification_click,
             macos_window::get_macos_window_chrome,
             auth::check_auth_status,
             keychain::get_credentials,
@@ -144,6 +147,7 @@ pub fn run() {
         ])
         .setup(|app| {
             desktop::create_main_panel_window(app)?;
+            macos_notifications::init(app.handle().clone());
             if let Err(err) = tray::setup_tray(app) {
                 eprintln!("[tray] setup failed (non-fatal): {}", err);
             }

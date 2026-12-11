@@ -312,6 +312,8 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
             variant="sheet"
             refreshing={vc.refreshing}
             onRefresh={() => vc.refresh()}
+            onOpenPendingControl={() => setActiveSheet('security')}
+            pendingAttentionCount={securityBadge}
           />
         </div>
       </MobileSheet>

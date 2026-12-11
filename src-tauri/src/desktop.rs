@@ -740,7 +740,14 @@ pub fn sanitize_notification_text(raw: &str, max_chars: usize) -> String {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn send_os_notification(title: String, body: String) -> Result<bool, String> {
+pub async fn send_os_notification(
+    app: AppHandle,
+    title: String,
+    body: String,
+    conversation_id: Option<String>,
+    agent_id: Option<String>,
+    kind: Option<String>,
+) -> Result<bool, String> {
     let clean_title = sanitize_notification_text(&title, 100);
     let clean_body = sanitize_notification_text(&body, 260);
     let final_title = if clean_title.is_empty() {
@@ -754,46 +761,48 @@ pub async fn send_os_notification(title: String, body: String) -> Result<bool, S
         clean_body
     };
 
-    tokio::task::spawn_blocking(move || -> Result<bool, String> {
-        #[cfg(target_os = "macos")]
-        {
-            let status = std::process::Command::new("osascript")
-                .args([
-                    "-e",
-                    "on run argv",
-                    "-e",
-                    "display notification (item 1 of argv) with title (item 2 of argv)",
-                    "-e",
-                    "end run",
+    #[cfg(target_os = "macos")]
+    {
+        return crate::macos_notifications::send_notification(
+            &app,
+            &final_title,
+            &final_body,
+            conversation_id.as_deref(),
+            agent_id.as_deref(),
+            kind.as_deref(),
+        );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (&app, &conversation_id, &agent_id, &kind);
+        tokio::task::spawn_blocking(move || -> Result<bool, String> {
+            #[cfg(target_os = "linux")]
+            {
+                let mut cmd = std::process::Command::new("notify-send");
+                cmd.args([
+                    "--app-name=Webbee Desktop",
+                    "--icon=webbee-desktop",
                     "--",
-                    &final_body,
                     &final_title,
-                ])
-                .status()
-                .map_err(|e| format!("Failed to invoke osascript notification: {}", e))?;
-            Ok(status.success())
-        }
-
-        #[cfg(target_os = "linux")]
-        {
-            let mut cmd = std::process::Command::new("notify-send");
-            cmd.args(["--app-name=Webbee", "--", &final_title, &final_body]);
-            // Avoid AppImage bundled libs breaking host notify-send
-            if std::env::var_os("APPIMAGE").is_some() || std::env::var_os("APPDIR").is_some() {
-                cmd.env_remove("LD_LIBRARY_PATH");
-                cmd.env_remove("LD_PRELOAD");
+                    &final_body,
+                ]);
+                // Avoid AppImage bundled libs breaking host notify-send
+                if std::env::var_os("APPIMAGE").is_some() || std::env::var_os("APPDIR").is_some() {
+                    cmd.env_remove("LD_LIBRARY_PATH");
+                    cmd.env_remove("LD_PRELOAD");
+                }
+                match cmd.status() {
+                    Ok(s) => Ok(s.success()),
+                    Err(_) => Ok(false),
+                }
             }
-            match cmd.status() {
-                Ok(s) => Ok(s.success()),
-                Err(_) => Ok(false),
-            }
-        }
 
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-            let script = r#"
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x08000000;
+                let script = r#"
 Add-Type -AssemblyName System.Windows.Forms
 $n = New-Object System.Windows.Forms.NotifyIcon
 $n.Icon = [System.Drawing.SystemIcons]::Information
@@ -804,24 +813,25 @@ $n.ShowBalloonTip(4000)
 Start-Sleep -Milliseconds 4200
 $n.Dispose()
 "#;
-            let status = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script])
-                .env("WEBBEE_NOTIF_TITLE", &final_title)
-                .env("WEBBEE_NOTIF_BODY", &final_body)
-                .creation_flags(CREATE_NO_WINDOW)
-                .status()
-                .map_err(|e| format!("Failed to invoke Windows notification: {}", e))?;
-            Ok(status.success())
-        }
+                let status = std::process::Command::new("powershell")
+                    .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script])
+                    .env("WEBBEE_NOTIF_TITLE", &final_title)
+                    .env("WEBBEE_NOTIF_BODY", &final_body)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .status()
+                    .map_err(|e| format!("Failed to invoke Windows notification: {}", e))?;
+                Ok(status.success())
+            }
 
-        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-        {
-            let _ = (final_title, final_body);
-            Ok(false)
-        }
-    })
-    .await
-    .map_err(|e| format!("Notification task join error: {}", e))?
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+            {
+                let _ = (final_title, final_body);
+                Ok(false)
+            }
+        })
+        .await
+        .map_err(|e| format!("Notification task join error: {}", e))?
+    }
 }
 
 #[cfg(test)]

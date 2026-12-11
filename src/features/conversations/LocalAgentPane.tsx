@@ -62,6 +62,7 @@ import { useVoiceDictation } from '../../hooks/useVoiceDictation';
 import { mobileAudioPlayer } from '../mobile/mobileVoice';
 import {
   AgentActivityGroup,
+  GuideDialogueMessage,
   type ActivityGroupEntry,
 } from '../../components/FunctionCallBlock';
 import type {
@@ -146,6 +147,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const [openRoleRoomId, setOpenRoleRoomId] = useState<string | null>(null);
   const tierPopoverRef = useRef<HTMLDivElement>(null);
   const [todosOpen, setTodosOpen] = useState(true);
+  const [confirmingClear, setConfirmingClear] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [gitDiffPanel, setGitDiffPanel] = useState<{
     status: GitStatusInfo | null;
@@ -199,6 +201,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     setRoomPopoverOpen(false);
     setTierPopoverOpen(false);
     setOpenRoleRoomId(null);
+    setConfirmingClear(false);
   }, [session.id]);
 
   useEffect(() => {
@@ -827,23 +830,53 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             </span>
           )}
 
-          <button
-            type="button"
-            onClick={() =>
-              onUpdateSession((prev) => ({
-                ...prev,
-                timeline: [],
-                todos: [],
-                usage: { tokens: 0, credits: 0 },
-                updatedAt: new Date().toISOString(),
-              }))
-            }
-            disabled={session.running || session.timeline.length === 0}
-            className="p-1.5 rounded-lg text-muted hover:text-body hover:bg-card disabled:opacity-40 transition-colors"
-            title={t('machine.new_local_chat')}
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
+          {confirmingClear ? (
+            <div
+              data-testid="agent-clear-confirm"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-2 py-0.5 text-[11px]"
+            >
+              <span className="text-[var(--imp-color-danger)] font-medium hidden sm:inline">
+                {isRu ? 'Очистить?' : 'Clear?'}
+              </span>
+              <button
+                type="button"
+                data-testid="agent-clear-confirm-yes"
+                onClick={() => {
+                  onUpdateSession((prev) => ({
+                    ...prev,
+                    timeline: [],
+                    todos: [],
+                    usage: { tokens: 0, credits: 0 },
+                    updatedAt: new Date().toISOString(),
+                  }));
+                  setConfirmingClear(false);
+                }}
+                className="px-1.5 py-0.5 rounded bg-[var(--imp-color-danger)] text-white font-semibold hover:opacity-90 transition-opacity"
+              >
+                {isRu ? 'Да' : 'Yes'}
+              </button>
+              <button
+                type="button"
+                data-testid="agent-clear-confirm-no"
+                onClick={() => setConfirmingClear(false)}
+                className="px-1.5 py-0.5 rounded border border-hair bg-app text-muted hover:text-body transition-colors"
+              >
+                {isRu ? 'Отмена' : 'Cancel'}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              data-testid="agent-clear-btn"
+              onClick={() => setConfirmingClear(true)}
+              disabled={session.running || session.timeline.length === 0}
+              className="p-1.5 rounded-lg text-muted hover:text-body hover:bg-card disabled:opacity-40 transition-colors"
+              title={t('machine.new_local_chat')}
+              aria-label={t('machine.new_local_chat')}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -1205,6 +1238,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     id: item.id,
                     kind: 'thinking',
                     text: item.text,
+                    timestamp: typeof item.timestamp === 'number' ? item.timestamp : undefined,
                   });
                 } else if (item.kind === 'tool') {
                   currentActivity.push({
@@ -1218,12 +1252,17 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     diff: item.diff,
                     reasoning: item.reasoning,
                     durationMs: item.durationMs,
+                    timestamp: typeof item.timestamp === 'number' ? item.timestamp : undefined,
                   });
-                } else if (item.kind === 'guide') {
+                } else if (item.kind === 'status' || item.kind === 'plan') {
                   currentActivity.push({
                     id: item.id,
-                    kind: 'guide',
+                    kind: item.kind,
                     text: item.text,
+                    phase: item.phase,
+                    ok: item.ok,
+                    durationMs: item.durationMs,
+                    timestamp: typeof item.timestamp === 'number' ? item.timestamp : undefined,
                   });
                 } else {
                   flushActivity(false);
@@ -1232,7 +1271,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               }
               flushActivity(true);
 
-              return blocks.map((block) => {
+              return blocks.map((block, blockIdx) => {
                 if (block.kind === 'activity') {
                   return (
                     <AgentActivityGroup
@@ -1240,12 +1279,23 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       entries={block.entries}
                       running={session.running && block.isLast}
                       isRu={isRu}
-                      defaultOpen={false}
+                      defaultOpen={true}
+                      variant="terminal"
                     />
                   );
                 }
 
                 const item = block.item;
+                if (item.kind === 'guide') {
+                  return (
+                    <GuideDialogueMessage
+                      key={item.id}
+                      text={item.text || ''}
+                      isRu={isRu}
+                      live={session.running && blockIdx === blocks.length - 1}
+                    />
+                  );
+                }
                 if (item.kind === 'user') {
                   const isSpeaking = speakingMsgId === item.id;
                   return (
