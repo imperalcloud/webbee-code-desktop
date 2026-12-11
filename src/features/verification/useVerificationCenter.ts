@@ -7,6 +7,7 @@ import {
 import type {
   ActiveSession,
   ConfirmationGate,
+  DecisionRequestOptions,
   DeviceApproveResponse,
   DeviceDenyResponse,
   GateDecision,
@@ -54,7 +55,8 @@ export interface UseVerificationCenterResult {
   denyDeviceCode: (rawCode: string) => Promise<DeviceDenyResponse>;
   decideConfirmation: (
     confirmationId: string,
-    decision: GateDecision
+    decision: GateDecision,
+    options?: DecisionRequestOptions
   ) => Promise<{ ok: boolean; panelOnly?: boolean; alreadyResolved?: boolean; error?: string }>;
   revokeSession: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
   revokeOtherSessions: () => Promise<{ ok: boolean; revokedCount?: number; error?: string }>;
@@ -198,12 +200,20 @@ export function useVerificationCenter(
   );
 
   const decideConfirmation = useCallback(
-    async (confirmationId: string, decision: GateDecision) => {
+    async (
+      confirmationId: string,
+      decision: GateDecision,
+      options?: DecisionRequestOptions
+    ) => {
       setPendingGateId(confirmationId);
       try {
         if (previewMode) {
           const nextStatus =
-            decision === 'confirm' || decision === 'accept' ? 'confirmed' : 'cancelled';
+            decision === 'approve' || decision === 'confirm' || decision === 'accept'
+              ? 'confirmed'
+              : decision === 'answer'
+                ? 'answered'
+                : 'cancelled';
           setSnapshot((prev) => ({
             ...prev,
             confirmations: prev.confirmations.map((g) =>
@@ -220,7 +230,7 @@ export function useVerificationCenter(
           return { ok: true };
         }
 
-        const res = await client.decideConfirmation(confirmationId, decision);
+        const res = await client.decideConfirmation(confirmationId, decision, options);
         if (mountedRef.current) {
           setSnapshot((prev) => ({
             ...prev,
@@ -228,7 +238,13 @@ export function useVerificationCenter(
               g.confirmation_id === confirmationId
                 ? {
                     ...g,
-                    status: res.status || (decision === 'confirm' ? 'confirmed' : 'cancelled'),
+                    status:
+                      res.status ||
+                      (decision === 'approve' || decision === 'confirm'
+                        ? 'confirmed'
+                        : decision === 'answer'
+                          ? 'answered'
+                          : 'cancelled'),
                     released_via: res.released_via ?? g.released_via,
                     released_at: res.released_at ?? Math.floor(Date.now() / 1000),
                   }

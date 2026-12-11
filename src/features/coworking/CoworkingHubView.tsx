@@ -1,0 +1,1224 @@
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import {
+  Users,
+  Bot,
+  Radio,
+  Shield,
+  Share2,
+  Folder,
+  MessageSquare,
+  Globe,
+  Cloud,
+  HardDrive,
+  RefreshCw,
+  Trash2,
+  User,
+  UserPlus,
+  Terminal,
+  ArrowUpRight,
+  ArrowDownLeft,
+  Clock,
+  Check,
+  Building2,
+} from 'lucide-react';
+import {
+  DButton,
+  DBadge,
+  DMessageFeed,
+  DMessageComposer,
+  type FeedMessage,
+  type UIAction,
+  type UINode,
+} from '@imperal/ui-kit';
+import type {
+  AgentSession,
+  CloudAgency,
+  CloudRole,
+  CloudShareRecord,
+  NavSection,
+  ShareResourceType,
+  ShareRight,
+} from '../../types';
+import { api } from '../../lib/api';
+import { UiAlert, UiEmpty, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
+import {
+  buildPreviewAgencies,
+  buildPreviewRoles,
+  buildPreviewShares,
+  deleteCloudShare,
+  getDefaultCentralShareTransport,
+  loadLocalShares,
+  saveLocalShares,
+  syncCloudShares,
+  updateCloudShare,
+  type CloudSharesSyncMode,
+} from './centralShareStore';
+import { ShareModal, type ShareAgentOption, type ShareTarget } from './ShareModal';
+import {
+  loadChatProjects,
+  syncCloudChatProjects,
+  type ChatProject,
+} from '../conversations/chatProjectsStore';
+import { loadPersistedAgentSessions } from '../conversations/agentSessionsStore';
+
+export interface CoworkingHubViewProps {
+  onSessionSelect?: (sessionId: string) => void;
+  onNavigate?: (nav: NavSection) => void;
+  ownerEmail?: string;
+  ownerNickname?: string;
+  ownerId?: string;
+}
+
+interface CoworkingMessage {
+  id: string;
+  sender: string;
+  isUser: boolean;
+  text: string;
+  time: string;
+  error?: boolean;
+}
+
+type HubSection = 'workspace' | 'shares' | 'projects';
+
+export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
+  onSessionSelect,
+  onNavigate,
+  ownerEmail,
+  ownerNickname,
+  ownerId,
+}) => {
+  const { t, locale } = useI18n();
+  const isRu = locale === 'ru';
+
+  const [section, setSection] = useState<HubSection>('workspace');
+  const [sessions, setSessions] = useState<AgentSession[]>([]);
+  const [localAgents, setLocalAgents] = useState<ReturnType<typeof loadPersistedAgentSessions>>([]);
+  const [activeSession, setActiveSession] = useState<AgentSession | null>(null);
+  const [messagesBySession, setMessagesBySession] = useState<Record<string, CoworkingMessage[]>>({});
+  const [loading, setLoading] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+
+  const [shares, setShares] = useState<CloudShareRecord[]>(() =>
+    isPreviewRuntime() ? buildPreviewShares(isRu) : loadLocalShares()
+  );
+  const [sharesSyncMode, setSharesSyncMode] = useState<CloudSharesSyncMode | null>(() =>
+    isPreviewRuntime() ? 'cloud' : null
+  );
+  const [agencies, setAgencies] = useState<CloudAgency[]>([]);
+  const [roles, setRoles] = useState<CloudRole[]>([]);
+  const [projects, setProjects] = useState<ChatProject[]>(() => loadChatProjects());
+
+  const [shareTypeFilter, setShareTypeFilter] = useState<'all' | ShareResourceType>('all');
+  const [shareDirectionFilter, setShareDirectionFilter] = useState<'all' | 'outgoing' | 'incoming'>('all');
+  const [shareModalTarget, setShareModalTarget] = useState<ShareTarget | null>(null);
+  const [busyShareId, setBusyShareId] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [composerResetKey, setComposerResetKey] = useState(0);
+
+  const feedEndRef = useRef<HTMLDivElement>(null);
+
+  const fetchAll = useCallback(async () => {
+    setLoading(true);
+    setSessionsError(null);
+    setLocalAgents(loadPersistedAgentSessions());
+
+    if (isPreviewRuntime()) {
+      const previewSessions: AgentSession[] = [
+        {
+          id: 'sess_preview_master',
+          slot_id: 'slot-1',
+          repo_key: 'imperal-cloud/gateway',
+          title: isRu ? 'Агент шлюза (Cloud)' : 'Gateway Agent (Cloud)',
+          status: 'running',
+        },
+        {
+          id: 'sess_preview_desktop',
+          slot_id: 'slot-2',
+          repo_key: 'webbee-code-desktop',
+          title: isRu ? 'Агент Desktop UI' : 'Desktop UI Agent',
+          status: 'active',
+        },
+      ];
+      setSessions(previewSessions);
+      setActiveSession((prev) => prev || previewSessions[0]);
+      setShares((prev) => (prev.length > 0 ? prev : buildPreviewShares(isRu)));
+      setSharesSyncMode('cloud');
+      setProjects((prev) =>
+        prev.length > 0
+          ? prev
+          : [
+              {
+                id: 'proj_preview_product',
+                name: 'Imperal Desktop',
+                createdAt: new Date().toISOString(),
+                role: 'owner',
+                shared: true,
+                member_count: 3,
+              },
+              {
+                id: 'proj_preview_infra',
+                name: 'Cloud Ops',
+                createdAt: new Date().toISOString(),
+                role: 'owner',
+                shared: false,
+                member_count: 1,
+              },
+            ]
+      );
+      setAgencies(buildPreviewAgencies());
+      setRoles(buildPreviewRoles());
+      setLoading(false);
+      return;
+    }
+
+    try {
+      const transport = getDefaultCentralShareTransport();
+      const [sessRes, shareRes, projRes, agenciesRes, rolesRes] = await Promise.all([
+        api.getActiveSessions({ silent: true }).catch((err) => {
+          setSessionsError(err instanceof Error ? err.message : String(err));
+          return [] as AgentSession[];
+        }),
+        syncCloudShares(),
+        syncCloudChatProjects().catch(() => null),
+        transport.listAgencies().catch(() => [] as CloudAgency[]),
+        transport.listRoles().catch(() => [] as CloudRole[]),
+      ]);
+
+      setSessions(sessRes);
+      if (sessRes.length > 0) {
+        setActiveSession((prev) =>
+          prev ? sessRes.find((s) => s.id === prev.id) || sessRes[0] : sessRes[0]
+        );
+      }
+
+      setShares(shareRes.shares);
+      setSharesSyncMode(shareRes.mode);
+      setAgencies(agenciesRes);
+      setRoles(rolesRes);
+
+      if (projRes) {
+        setProjects(projRes.projects);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [isRu]);
+
+  useEffect(() => {
+    void fetchAll();
+  }, [fetchAll]);
+
+  const availableAgents = useMemo<ShareAgentOption[]>(() => {
+    const list: ShareAgentOption[] = [];
+    const seen = new Set<string>();
+    for (const s of sessions) {
+      if (seen.has(s.id)) continue;
+      seen.add(s.id);
+      list.push({
+        id: s.id,
+        label: s.title || s.repo_key || s.id,
+        detail: s.repo_key || s.slot_id || 'cloud',
+      });
+    }
+    for (const la of localAgents) {
+      const id = la.remoteSessionId || la.id;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      list.push({
+        id,
+        label: la.title || la.project?.name || id,
+        detail: la.project?.name || 'local',
+      });
+    }
+    return list;
+  }, [sessions, localAgents]);
+
+  const activeMessages = activeSession ? messagesBySession[activeSession.id] || [] : [];
+
+  useEffect(() => {
+    feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [activeMessages.length]);
+
+  const handleSelectSession = (sess: AgentSession) => {
+    setActiveSession(sess);
+    onSessionSelect?.(sess.id);
+  };
+
+  const handleSendText = async (rawText: string) => {
+    const trimmed = rawText.trim();
+    if (!trimmed || !activeSession || sending) return;
+
+    const sessionId = activeSession.id;
+    const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const userMsg: CoworkingMessage = {
+      id: `user-${Date.now()}`,
+      sender: ownerNickname || ownerEmail || (isRu ? 'Вы' : 'You'),
+      isUser: true,
+      text: trimmed,
+      time: nowTime,
+    };
+
+    setMessagesBySession((prev) => ({
+      ...prev,
+      [sessionId]: [...(prev[sessionId] || []), userMsg],
+    }));
+    setComposerResetKey((k) => k + 1);
+    setSending(true);
+
+    try {
+      if (isPreviewRuntime()) {
+        setMessagesBySession((prev) => ({
+          ...prev,
+          [sessionId]: [
+            ...(prev[sessionId] || []),
+            {
+              id: `agent-${Date.now()}`,
+              sender: activeSession.title || 'Webbee Agent',
+              isUser: false,
+              text: isRu
+                ? `Принято в совместной сессии «${activeSession.title}». Задача поставлена в параллельное выполнение для всей команды.`
+                : `Received in shared session "${activeSession.title}". Task queued in parallel for the team.`,
+              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            },
+          ],
+        }));
+        return;
+      }
+
+      const agentMsgId = `agent-${Date.now()}`;
+      setMessagesBySession((prev) => ({
+        ...prev,
+        [sessionId]: [
+          ...(prev[sessionId] || []),
+          {
+            id: agentMsgId,
+            sender: activeSession.title || 'Webbee Agent',
+            isUser: false,
+            text: '',
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+        ],
+      }));
+
+      await api.streamSessionMessage(sessionId, trimmed, {
+        onChunk: (chunk: string) => {
+          setMessagesBySession((prev) => {
+            const list = prev[sessionId] || [];
+            return {
+              ...prev,
+              [sessionId]: list.map((m) =>
+                m.id === agentMsgId ? { ...m, text: m.text + chunk } : m
+              ),
+            };
+          });
+        },
+      });
+    } catch (err) {
+      setMessagesBySession((prev) => ({
+        ...prev,
+        [sessionId]: [
+          ...(prev[sessionId] || []),
+          {
+            id: `err-${Date.now()}`,
+            sender: 'System',
+            isUser: false,
+            text: err instanceof Error ? err.message : String(err),
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            error: true,
+          },
+        ],
+      }));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleShareCreated = (created: CloudShareRecord, mode: CloudSharesSyncMode) => {
+    setSharesSyncMode(mode);
+    setShares((prev) => {
+      const next = [created, ...prev.filter((s) => s.id !== created.id)];
+      if (!isPreviewRuntime()) saveLocalShares(next);
+      return next;
+    });
+    setActionNotice(
+      isRu
+        ? `Доступ выдан: ${created.grantee_label || created.grantee_id}`
+        : `Access granted to ${created.grantee_label || created.grantee_id}`
+    );
+  };
+
+  const handleShareUpdated = (updated: CloudShareRecord, mode: CloudSharesSyncMode) => {
+    setSharesSyncMode(mode);
+    setShares((prev) => {
+      const next = prev.map((s) => (s.id === updated.id ? updated : s));
+      if (!isPreviewRuntime()) saveLocalShares(next);
+      return next;
+    });
+  };
+
+  const handleShareDeleted = (shareId: string, mode: CloudSharesSyncMode) => {
+    setSharesSyncMode(mode);
+    setShares((prev) => {
+      const next = prev.filter((s) => s.id !== shareId);
+      if (!isPreviewRuntime()) saveLocalShares(next);
+      return next;
+    });
+  };
+
+  const handleInlineRightChange = async (share: CloudShareRecord, right: ShareRight) => {
+    if (share.right === right) return;
+    setBusyShareId(share.id);
+    try {
+      if (isPreviewRuntime()) {
+        handleShareUpdated({ ...share, right }, 'cloud');
+        return;
+      }
+      const res = await updateCloudShare(share.id, { right });
+      if (res.mode === 'error') {
+        setActionNotice(
+          res.error ||
+            (isRu
+              ? 'Не удалось обновить права на сервере'
+              : 'Failed to update access rights on server')
+        );
+        return;
+      }
+      handleShareUpdated(res.share || { ...share, right }, res.mode);
+    } finally {
+      setBusyShareId(null);
+    }
+  };
+
+  const handleInlineRevoke = async (share: CloudShareRecord) => {
+    setBusyShareId(share.id);
+    try {
+      if (isPreviewRuntime()) {
+        handleShareDeleted(share.id, 'cloud');
+        return;
+      }
+      const res = await deleteCloudShare(share.id);
+      if (res.mode === 'error') {
+        setActionNotice(
+          res.error ||
+            (isRu
+              ? 'Не удалось отозвать доступ на сервере'
+              : 'Failed to revoke access on server')
+        );
+        return;
+      }
+      handleShareDeleted(share.id, res.mode);
+    } finally {
+      setBusyShareId(null);
+    }
+  };
+
+  const filteredShares = useMemo(() => {
+    return shares.filter((s) => {
+      if (s.status === 'revoked') return false;
+      if (shareTypeFilter !== 'all' && s.resource_type !== shareTypeFilter) return false;
+      if (shareDirectionFilter !== 'all' && (s.direction || 'outgoing') !== shareDirectionFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [shares, shareTypeFilter, shareDirectionFilter]);
+
+  const sharesCountByResource = useCallback(
+    (type: ShareResourceType, id: string) =>
+      shares.filter(
+        (s) => s.status !== 'revoked' && s.resource_type === type && s.resource_id === id
+      ),
+    [shares]
+  );
+
+  const accountShares = useMemo(
+    () => shares.filter((s) => s.status !== 'revoked' && s.resource_type === 'account'),
+    [shares]
+  );
+
+  const feedMessages: FeedMessage[] = activeMessages.map((m, idx) => ({
+    id: m.id,
+    seq: idx + 1,
+    role: m.isUser ? 'user' : 'assistant',
+    kind: m.isUser ? 'request' : 'final',
+    surface: activeSession?.surface || 'desktop',
+    author_name: m.sender,
+    content: m.text || '…',
+    ts: m.time,
+  }));
+
+  const feedNode: UINode = {
+    id: 'coworking-feed',
+    type: 'MessageFeed',
+    props: {
+      messages: feedMessages,
+      empty_title: activeSession
+        ? isRu
+          ? `Коворкинг с «${activeSession.title}»`
+          : `Coworking with "${activeSession.title}"`
+        : t('coworking.title'),
+      empty_subtitle: isRu
+        ? 'Команда и агенты работают параллельно в едином облачном пространстве.'
+        : 'Team members and agents work in parallel in one shared cloud space.',
+    },
+  };
+
+  const composerNode: UINode = {
+    id: `coworking-composer-${composerResetKey}`,
+    type: 'MessageComposer',
+    props: {
+      placeholder: activeSession
+        ? isRu
+          ? `Написать команде и агенту «${activeSession.title}»...`
+          : `Message team & agent "${activeSession.title}"...`
+        : isRu
+          ? 'Выберите агента для совместной работы...'
+          : 'Select an agent to collaborate...',
+      disabled: !activeSession || sending,
+      submit_label: isRu ? 'Отправить' : 'Send',
+      on_submit: { action: 'call', function: 'coworking_send' },
+    },
+  };
+
+  const handleComposerAction = (action: UIAction) => {
+    const text =
+      typeof action.params?.text === 'string'
+        ? action.params.text
+        : typeof action.params?.message === 'string'
+          ? action.params.message
+          : '';
+    if (text.trim()) {
+      void handleSendText(text);
+    }
+  };
+
+  const openAccountShare = () => {
+    setShareModalTarget({
+      resource_type: 'account',
+      resource_id: ownerId || ownerEmail || 'account_self',
+      resource_label: ownerEmail || ownerNickname || (isRu ? 'Мой аккаунт Imperal' : 'My Imperal Account'),
+      subtitle: isRu
+        ? 'Гранулярное делегирование прав аккаунта людям и агентам'
+        : 'Granular account delegation to people and agents',
+    });
+  };
+
+  const resourceIcon = (rt: ShareResourceType) => {
+    switch (rt) {
+      case 'conversation':
+        return <MessageSquare className="h-3.5 w-3.5 text-primary shrink-0" />;
+      case 'project':
+        return <Folder className="h-3.5 w-3.5 text-primary shrink-0" />;
+      case 'agent':
+        return <Bot className="h-3.5 w-3.5 text-primary shrink-0" />;
+      default:
+        return <Shield className="h-3.5 w-3.5 text-primary shrink-0" />;
+    }
+  };
+
+  const resourceLabel = (rt: ShareResourceType) => {
+    switch (rt) {
+      case 'conversation':
+        return isRu ? 'История чата' : 'Chat history';
+      case 'project':
+        return isRu ? 'Проект' : 'Project';
+      case 'agent':
+        return isRu ? 'Агент' : 'Agent';
+      default:
+        return isRu ? 'Аккаунт' : 'Account';
+    }
+  };
+
+  return (
+    <div
+      data-testid="coworking-hub-view"
+      className="flex flex-col h-full min-h-0 w-full bg-app overflow-hidden"
+    >
+      {/* Top Bar */}
+      <header className="px-4 sm:px-6 py-3 border-b border-hair bg-panel flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="h-8 w-8 rounded-xl bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/30 flex items-center justify-center text-primary shrink-0">
+            <Users className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-sm font-semibold text-body truncate">{t('coworking.title')}</h1>
+              {sharesSyncMode === 'cloud' ? (
+                <span
+                  data-testid="coworking-sync-badge-cloud"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--imp-color-success)]/12 text-[var(--imp-color-success)] border border-[var(--imp-color-success)]/30"
+                >
+                  <Cloud className="h-2.5 w-2.5" />
+                  <span>{isRu ? 'Облачный Vault' : 'Cloud Vault'}</span>
+                </span>
+              ) : (
+                <span
+                  data-testid="coworking-sync-badge-local"
+                  title={
+                    isRu
+                      ? 'Источник правды — сервер Imperal (/v1/shares). Сейчас используется локальный кэш до деплоя шлюза; синхронизация включится автоматически.'
+                      : 'Server (/v1/shares) is the source of truth. Showing local cache while gateway rolls out; sync activates automatically.'
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/30"
+                >
+                  <HardDrive className="h-2.5 w-2.5" />
+                  <span>{isRu ? 'Локальный кэш (ждёт /v1/shares)' : 'Local cache (awaiting /v1/shares)'}</span>
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-muted truncate">{t('coworking.subtitle')}</p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="inline-flex items-center rounded-xl border border-hair bg-app p-0.5">
+            {(
+              [
+                { id: 'workspace', label: isRu ? 'Команда и агенты' : 'Team & Agents', count: sessions.length + localAgents.length },
+                { id: 'shares', label: isRu ? 'Центр доступов' : 'Share Center', count: shares.filter((s) => s.status !== 'revoked').length },
+                { id: 'projects', label: isRu ? 'Проекты и аккаунт' : 'Projects & Account', count: projects.length },
+              ] as Array<{ id: HubSection; label: string; count: number }>
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                data-testid={`coworking-tab-${tab.id}`}
+                onClick={() => setSection(tab.id)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  section === tab.id
+                    ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold'
+                    : 'text-muted hover:text-body'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span className="text-[10px] font-mono opacity-80">{tab.count}</span>
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            data-testid="coworking-share-account-btn"
+            onClick={openAccountShare}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 transition-opacity"
+          >
+            <Share2 className="h-3.5 w-3.5" />
+            <span>{isRu ? 'Поделиться аккаунтом' : 'Share account'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void fetchAll()}
+            disabled={loading}
+            className="p-2 rounded-lg border border-hair bg-app text-muted hover:text-body transition-colors"
+            title={isRu ? 'Обновить' : 'Refresh'}
+            aria-label={isRu ? 'Обновить' : 'Refresh'}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+      </header>
+
+      {actionNotice && (
+        <div className="mx-4 sm:mx-6 mt-2 px-3 py-1.5 rounded-xl border border-[var(--imp-color-success)]/35 bg-[var(--imp-color-success)]/10 text-xs text-body flex items-center justify-between gap-2 shrink-0">
+          <span className="inline-flex items-center gap-1.5">
+            <Check className="h-3.5 w-3.5 text-[var(--imp-color-success)]" />
+            <span>{actionNotice}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setActionNotice(null)}
+            className="text-[11px] text-muted hover:text-body"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {/* Main Content */}
+      {section === 'workspace' && (
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+          {/* Left Rail: Cloud & Local Parallel Agents + Quick Share */}
+          <aside className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-hair bg-panel/60 overflow-y-auto p-3 flex flex-col gap-3">
+            <div>
+              <div className="flex items-center justify-between mb-1.5 px-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-subtle flex items-center gap-1">
+                  <Radio className="h-3 w-3 text-primary" />
+                  <span>{isRu ? 'Облачные агенты' : 'Cloud agents'}</span>
+                </span>
+                <span className="text-[10px] font-mono text-subtle">{sessions.length}</span>
+              </div>
+
+              {sessionsError && (
+                <div className="mb-2">
+                  <UiAlert
+                    variant="error"
+                    title={isRu ? 'Ошибка сессий' : 'Sessions error'}
+                    message={sessionsError}
+                  />
+                </div>
+              )}
+
+              {sessions.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-hair p-3 text-[11px] text-muted">
+                  {isRu
+                    ? 'Нет активных облачных сессий. Запустите агента в разделе «Разговор» или «Агенты».'
+                    : 'No active cloud sessions. Launch an agent in Chat or Agents.'}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  {sessions.map((sess) => {
+                    const isSelected = activeSession?.id === sess.id;
+                    const sharedList = sharesCountByResource('agent', sess.id);
+                    return (
+                      <div
+                        key={sess.id}
+                        data-testid={`coworking-agent-row-${sess.id}`}
+                        className={`rounded-xl border p-2 transition-colors ${
+                          isSelected
+                            ? 'border-[var(--imp-color-primary)]/45 bg-[var(--imp-color-primary)]/10'
+                            : 'border-hair bg-app/70 hover:bg-card'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectSession(sess)}
+                            className="flex-1 min-w-0 text-left"
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`status-dot shrink-0 ${
+                                  sess.status === 'running' || sess.status === 'active'
+                                    ? 'status-dot-work'
+                                    : 'status-dot-idle'
+                                }`}
+                              />
+                              <span className="text-xs font-medium text-body truncate">
+                                {sess.title || sess.id}
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-muted mt-0.5 truncate font-mono">
+                              {sess.repo_key || sess.slot_id || 'cloud'}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`coworking-share-agent-btn-${sess.id}`}
+                            onClick={() =>
+                              setShareModalTarget({
+                                resource_type: 'agent',
+                                resource_id: sess.id,
+                                resource_label: sess.title || sess.id,
+                                subtitle: sess.repo_key || (isRu ? 'Облачный агент Webbee' : 'Cloud Webbee Agent'),
+                              })
+                            }
+                            className="p-1.5 rounded-lg border border-hair bg-panel text-muted hover:text-primary hover:border-[var(--imp-color-primary)]/40 transition-colors shrink-0"
+                            title={isRu ? 'Поделиться агентом с командой' : 'Share agent with team'}
+                            aria-label={isRu ? 'Поделиться агентом' : 'Share agent'}
+                          >
+                            <Share2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                        {sharedList.length > 0 && (
+                          <div className="mt-1.5 pt-1.5 border-t border-hair/60 flex items-center gap-1 flex-wrap">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--imp-color-primary)]/12 text-[10px] font-medium text-primary">
+                              <Users className="h-2.5 w-2.5" />
+                              <span>
+                                {isRu ? `Shared · ${sharedList.length}` : `Shared · ${sharedList.length}`}
+                              </span>
+                            </span>
+                            <span className="text-[10px] text-muted truncate max-w-[140px]">
+                              {sharedList
+                                .slice(0, 2)
+                                .map((s) => s.grantee_label || s.grantee_id)
+                                .join(', ')}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Local Desktop Folder Agents (shareable with team!) */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5 px-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-subtle flex items-center gap-1">
+                  <Terminal className="h-3 w-3 text-primary" />
+                  <span>{isRu ? 'Локальные агенты ПК' : 'Local machine agents'}</span>
+                </span>
+                <span className="text-[10px] font-mono text-subtle">{localAgents.length}</span>
+              </div>
+
+              {localAgents.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-hair p-2.5 text-[11px] text-muted">
+                  {isRu
+                    ? 'Запустите локального агента в папке из раздела «Разговор» — его можно сразу расшарить команде.'
+                    : 'Start a local folder agent in Chat to share it with your team.'}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  {localAgents.map((la) => {
+                    const targetId = la.remoteSessionId || la.id;
+                    const sharedList = sharesCountByResource('agent', targetId);
+                    return (
+                      <div
+                        key={la.id}
+                        className="rounded-xl border border-hair bg-app/70 p-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-body truncate">{la.title}</div>
+                          <div className="text-[10px] text-muted truncate font-mono">
+                            {la.project?.name || la.mode}
+                            {sharedList.length > 0 ? ` · Shared (${sharedList.length})` : ''}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShareModalTarget({
+                              resource_type: 'agent',
+                              resource_id: targetId,
+                              resource_label: la.title,
+                              subtitle: la.project?.path || (isRu ? 'Локальный агент Webbee Code' : 'Local Webbee Code Agent'),
+                            })
+                          }
+                          className="p-1.5 rounded-lg border border-hair bg-panel text-muted hover:text-primary hover:border-[var(--imp-color-primary)]/40 transition-colors shrink-0"
+                          title={isRu ? 'Поделиться локальным агентом' : 'Share local agent'}
+                        >
+                          <Share2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('agents')}
+                className="mt-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-hair bg-app text-xs font-medium text-body hover:border-[var(--imp-color-primary)] transition-colors"
+              >
+                <Bot className="h-3.5 w-3.5 text-primary" />
+                <span>{isRu ? 'Открыть комнату агентов' : 'Open Agents Room'}</span>
+              </button>
+            )}
+          </aside>
+
+          {/* Center Canvas: Live Tandem Session Feed & Composer */}
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-app">
+            {activeSession ? (
+              <>
+                <div className="px-4 py-2.5 border-b border-hair bg-panel/40 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Bot className="h-4 w-4 text-primary shrink-0" />
+                    <span className="text-xs font-semibold text-body truncate">
+                      {activeSession.title || activeSession.id}
+                    </span>
+                    <DBadge
+                      node={{
+                        id: 'coworking-active-agent-badge',
+                        type: 'Badge',
+                        props: {
+                          label: activeSession.status || 'active',
+                          color: activeSession.status === 'running' ? 'green' : 'blue',
+                          size: 'sm',
+                          dot: true,
+                        },
+                      }}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setShareModalTarget({
+                        resource_type: 'agent',
+                        resource_id: activeSession.id,
+                        resource_label: activeSession.title || activeSession.id,
+                        subtitle: activeSession.repo_key || undefined,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-hair bg-app text-xs font-medium text-body hover:border-[var(--imp-color-primary)] transition-colors"
+                  >
+                    <UserPlus className="h-3.5 w-3.5 text-primary" />
+                    <span>{isRu ? 'Поделиться агентом' : 'Share agent'}</span>
+                  </button>
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto p-4">
+                  <DMessageFeed node={feedNode} />
+                  <div ref={feedEndRef} />
+                </div>
+
+                <div className="p-3 border-t border-hair bg-panel/50 shrink-0">
+                  <DMessageComposer node={composerNode} onAction={handleComposerAction} />
+                </div>
+              </>
+            ) : (
+              <div className="flex-1 flex items-center justify-center p-6">
+                <UiEmpty
+                  icon="Users"
+                  title={isRu ? 'Командный коворкинг с агентами' : 'Team Coworking with Agents'}
+                  description={
+                    isRu
+                      ? 'Выберите активного агента слева, чтобы работать с ним параллельно в команде, или перейдите в «Центр доступов», чтобы управлять шарингом чатов, проектов, агентов и аккаунта.'
+                      : 'Select an active agent on the left to collaborate in parallel, or open Share Center to manage access to chats, projects, agents, and your account.'
+                  }
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {section === 'shares' && (
+        <div
+          data-testid="coworking-share-center"
+          className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 flex flex-col gap-4"
+        >
+          {/* Filters + Quick Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(
+                [
+                  { id: 'all', label: isRu ? 'Все ресурсы' : 'All resources' },
+                  { id: 'conversation', label: isRu ? 'История чатов' : 'Chat history' },
+                  { id: 'project', label: isRu ? 'Проекты' : 'Projects' },
+                  { id: 'agent', label: isRu ? 'Агенты' : 'Agents' },
+                  { id: 'account', label: isRu ? 'Аккаунт' : 'Account' },
+                ] as Array<{ id: 'all' | ShareResourceType; label: string }>
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setShareTypeFilter(f.id)}
+                  className={`px-2.5 py-1 rounded-lg text-xs border transition-colors ${
+                    shareTypeFilter === f.id
+                      ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-semibold'
+                      : 'border-hair bg-panel text-muted hover:text-body'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  { id: 'all', label: isRu ? 'Все' : 'All' },
+                  { id: 'outgoing', label: isRu ? 'Я поделилась' : 'Shared by me' },
+                  { id: 'incoming', label: isRu ? 'Со мной' : 'Shared with me' },
+                ] as Array<{ id: 'all' | 'outgoing' | 'incoming'; label: string }>
+              ).map((d) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => setShareDirectionFilter(d.id)}
+                  className={`px-2 py-1 rounded-lg text-[11px] border transition-colors ${
+                    shareDirectionFilter === d.id
+                      ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-medium'
+                      : 'border-hair bg-app text-muted hover:text-body'
+                  }`}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredShares.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-hair bg-panel/40 p-8 text-center">
+              <Share2 className="h-8 w-8 text-primary mx-auto mb-2 opacity-80" />
+              <div className="text-sm font-semibold text-body">
+                {isRu ? 'Пока нет общих доступов по этому фильтру' : 'No shared grants match this filter'}
+              </div>
+              <p className="text-xs text-muted mt-1 max-w-md mx-auto">
+                {isRu
+                  ? 'Вы можете гранулярно поделиться аккаунтом, любым агентом, проектом или историей чата — с людьми и агентами.'
+                  : 'Granularly share your account, any agent, project, or chat history with teammates and agents.'}
+              </p>
+              <div className="mt-4 flex items-center justify-center gap-2">
+                <DButton
+                  node={{
+                    id: 'coworking-empty-share-account',
+                    type: 'Button',
+                    props: {
+                      label: isRu ? 'Поделиться аккаунтом' : 'Share account',
+                      variant: 'primary',
+                      size: 'sm',
+                      on_click: { action: 'call', function: 'share_account' },
+                    },
+                  }}
+                  onAction={openAccountShare}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2">
+              {filteredShares.map((share) => {
+                const isIncoming = share.direction === 'incoming';
+                return (
+                  <div
+                    key={share.id}
+                    data-testid={`share-matrix-row-${share.id}`}
+                    className="rounded-xl border border-hair bg-panel px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <div className="h-8 w-8 rounded-lg bg-app border border-hair flex items-center justify-center shrink-0">
+                        {resourceIcon(share.resource_type)}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs font-semibold text-body truncate max-w-[240px]">
+                            {share.resource_label || share.resource_id}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-app border border-hair text-[10px] text-muted">
+                            {resourceLabel(share.resource_type)}
+                          </span>
+                          <span className="inline-flex items-center gap-0.5 text-[10px] text-muted">
+                            {isIncoming ? (
+                              <>
+                                <ArrowDownLeft className="h-3 w-3 text-primary" />
+                                <span>{isRu ? 'Входящий' : 'Incoming'}</span>
+                              </>
+                            ) : (
+                              <>
+                                <ArrowUpRight className="h-3 w-3 text-[var(--imp-color-success)]" />
+                                <span>{isRu ? 'Исходящий' : 'Outgoing'}</span>
+                              </>
+                            )}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-muted mt-0.5 flex items-center gap-2 flex-wrap">
+                          <span className="inline-flex items-center gap-1">
+                            {share.grantee_kind === 'agent' ? (
+                              <Bot className="h-3 w-3 text-primary" />
+                            ) : (
+                              <User className="h-3 w-3 text-primary" />
+                            )}
+                            <span className="font-medium text-body">
+                              {share.grantee_label || share.grantee_id}
+                            </span>
+                          </span>
+                          {share.expires_at && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px]">
+                              <Clock className="h-2.5 w-2.5" />
+                              {new Date(share.expires_at).toLocaleDateString()}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <select
+                        value={share.right}
+                        disabled={isIncoming || busyShareId === share.id}
+                        onChange={(e) =>
+                          void handleInlineRightChange(share, e.target.value as ShareRight)
+                        }
+                        className="rounded-lg border border-hair bg-app px-2 py-1 text-xs text-body focus:outline-none focus:border-[var(--imp-color-primary)] disabled:opacity-60"
+                      >
+                        <option value="view">{t('coworking.right_view')}</option>
+                        <option value="work">{t('coworking.right_work')}</option>
+                        <option value="decide">{t('coworking.right_decide')}</option>
+                        <option value="manage">{t('coworking.right_manage')}</option>
+                      </select>
+
+                      {!isIncoming && (
+                        <button
+                          type="button"
+                          disabled={busyShareId === share.id}
+                          onClick={() => void handleInlineRevoke(share)}
+                          className="p-1.5 rounded-lg border border-hair bg-app text-muted hover:text-[var(--imp-color-danger)] hover:border-[var(--imp-color-danger)]/40 transition-colors disabled:opacity-50"
+                          title={isRu ? 'Отозвать доступ' : 'Revoke access'}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {section === 'projects' && (
+        <div
+          data-testid="coworking-projects-section"
+          className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 flex flex-col gap-5"
+        >
+          {/* Account Granular Sharing Card */}
+          <section className="rounded-2xl border border-hair bg-panel p-4 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="h-9 w-9 rounded-xl bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/30 flex items-center justify-center text-primary">
+                  <Shield className="h-4.5 w-4.5" />
+                </div>
+                <div>
+                  <div className="text-sm font-semibold text-body">
+                    {isRu ? 'Гранулярный доступ к аккаунту Imperal' : 'Granular Imperal Account Access'}
+                  </div>
+                  <div className="text-xs text-muted">
+                    {ownerEmail || ownerNickname || 'Imperal Account'} ·{' '}
+                    {isRu
+                      ? `активных доступов: ${accountShares.length}`
+                      : `${accountShares.length} active grants`}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={openAccountShare}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/10 text-primary text-xs font-semibold hover:bg-[var(--imp-color-primary)]/18 transition-colors"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                <span>{isRu ? 'Делегировать доступ' : 'Delegate access'}</span>
+              </button>
+            </div>
+
+            {agencies.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                <span className="text-[11px] text-muted inline-flex items-center gap-1">
+                  <Building2 className="h-3 w-3 text-primary" />
+                  <span>{isRu ? 'Организации / Агентства:' : 'Agencies:'}</span>
+                </span>
+                {agencies.map((a) => (
+                  <span
+                    key={a.agency_id}
+                    className="px-2 py-0.5 rounded-md border border-hair bg-app text-[11px] text-body"
+                  >
+                    {a.display_name || a.agency_id}
+                  </span>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Projects Grid with People & Agent Invitations */}
+          <section className="flex flex-col gap-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-subtle flex items-center gap-1.5">
+                <Folder className="h-3.5 w-3.5 text-primary" />
+                <span>{isRu ? 'Проекты (люди и агенты)' : 'Projects (people & agents)'}</span>
+              </h2>
+              <span className="text-xs font-mono text-muted">{projects.length}</span>
+            </div>
+
+            {projects.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-hair p-5 text-xs text-muted text-center">
+                {isRu
+                  ? 'Создайте проект в левой панели «Разговор», чтобы приглашать в него участников команды и агентов.'
+                  : 'Create a project in the Chat sidebar to invite teammates and agents into it.'}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {projects.map((proj) => {
+                  const projShares = sharesCountByResource('project', proj.id);
+                  return (
+                    <div
+                      key={proj.id}
+                      data-testid={`coworking-project-card-${proj.id}`}
+                      className="rounded-xl border border-hair bg-panel p-3.5 flex flex-col gap-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <Folder className="h-4 w-4 text-primary shrink-0" />
+                            <span className="text-xs font-semibold text-body truncate">
+                              {proj.name}
+                            </span>
+                            {(proj.shared || projShares.length > 0) && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--imp-color-primary)]/12 text-[10px] font-medium text-primary">
+                                <Users className="h-2.5 w-2.5" />
+                                <span>Shared · {Math.max(projShares.length, proj.member_count ? proj.member_count - 1 : 0)}</span>
+                              </span>
+                            )}
+                          </div>
+                          {proj.description && (
+                            <p className="text-[11px] text-muted mt-0.5 line-clamp-2">
+                              {proj.description}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          data-testid={`coworking-share-project-btn-${proj.id}`}
+                          onClick={() =>
+                            setShareModalTarget({
+                              resource_type: 'project',
+                              resource_id: proj.id,
+                              resource_label: proj.name,
+                              subtitle: isRu
+                                ? 'Пригласите коллег и агентов в проект'
+                                : 'Invite teammates and agents into this project',
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-hair bg-app text-[11px] font-medium text-body hover:border-[var(--imp-color-primary)] transition-colors shrink-0"
+                        >
+                          <Share2 className="h-3 w-3 text-primary" />
+                          <span>{isRu ? 'Поделиться' : 'Share'}</span>
+                        </button>
+                      </div>
+
+                      {projShares.length > 0 && (
+                        <div className="flex items-center gap-1 flex-wrap pt-1 border-t border-hair/60">
+                          {projShares.map((s) => (
+                            <span
+                              key={s.id}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-hair bg-app text-[10px] text-body"
+                            >
+                              {s.grantee_kind === 'agent' ? (
+                                <Bot className="h-2.5 w-2.5 text-primary" />
+                              ) : (
+                                <User className="h-2.5 w-2.5 text-primary" />
+                              )}
+                              <span>{s.grantee_label || s.grantee_id}</span>
+                              <span className="text-muted">({s.right})</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <div className="text-[11px] text-muted flex items-center gap-1.5">
+            <Globe className="h-3.5 w-3.5 text-primary shrink-0" />
+            <span>
+              {isRu
+                ? 'Все права централизованы в Imperal Cloud (Tenant Vault) и едины для Desktop, iOS и веб-панели.'
+                : 'All access grants are centralized in Imperal Cloud (Tenant Vault) across Desktop, iOS, and Web Panel.'}
+            </span>
+          </div>
+        </div>
+      )}
+
+      <ShareModal
+        open={Boolean(shareModalTarget)}
+        target={shareModalTarget}
+        shares={shares}
+        syncMode={sharesSyncMode}
+        agencies={agencies}
+        roles={roles}
+        availableAgents={availableAgents}
+        onClose={() => setShareModalTarget(null)}
+        onShareCreated={handleShareCreated}
+        onShareUpdated={handleShareUpdated}
+        onShareDeleted={handleShareDeleted}
+      />
+    </div>
+  );
+};

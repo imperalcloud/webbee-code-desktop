@@ -39,7 +39,7 @@ impl Default for DesktopEnabledModules {
             dev: false,
             agents: true,
             ops: false,
-            coworking: false,
+            coworking: true,
             apps: true,
             automations: true,
         }

@@ -21,9 +21,10 @@ export interface DesktopNavItem {
 
 export const DESKTOP_NAV_ITEMS: DesktopNavItem[] = [
   { id: 'conversation', labelKey: 'nav.conversation', shortcut: '⌘1', group: 'space', moduleKey: 'conversations' },
-  { id: 'agents', labelKey: 'nav.agents', shortcut: '⌘2', group: 'space', moduleKey: 'agents' },
-  { id: 'apps', labelKey: 'nav.apps', shortcut: '⌘3', group: 'ecosystem', moduleKey: 'apps' },
-  { id: 'automations', labelKey: 'nav.automations', shortcut: '⌘4', group: 'ecosystem', moduleKey: 'automations' },
+  { id: 'coworking', labelKey: 'nav.coworking', shortcut: '⌘2', group: 'space', moduleKey: 'coworking' },
+  { id: 'agents', labelKey: 'nav.agents', shortcut: '⌘3', group: 'space', moduleKey: 'agents' },
+  { id: 'apps', labelKey: 'nav.apps', shortcut: '⌘4', group: 'ecosystem', moduleKey: 'apps' },
+  { id: 'automations', labelKey: 'nav.automations', shortcut: '⌘5', group: 'ecosystem', moduleKey: 'automations' },
   { id: 'settings', labelKey: 'nav.settings', shortcut: '⌘,', group: 'ecosystem' },
 ];
 

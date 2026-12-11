@@ -22,6 +22,9 @@ import {
 } from 'lucide-react';
 import { formatUnixRelative, type ResolvedLocale } from '../lib/ui-helpers';
 import type {
+  ConfirmationGate,
+  DecisionRequestOptions,
+  GateDecision,
   OrchestraAgentSession,
   OrchestraRoomSummary,
 } from '../features/verification/types';
@@ -73,6 +76,13 @@ export interface UnifiedSessionsHubProps {
   onOpenAgentsRoom?: () => void;
   onOpenPendingControl?: () => void;
   pendingAttentionCount?: number;
+  pendingConfirmations?: ConfirmationGate[];
+  pendingGateId?: string | null;
+  onDecideConfirmation?: (
+    confirmationId: string,
+    decision: GateDecision,
+    options?: DecisionRequestOptions
+  ) => Promise<{ ok: boolean; panelOnly?: boolean; alreadyResolved?: boolean; error?: string }>;
   className?: string;
 }
 
@@ -192,12 +202,56 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
   onOpenAgentsRoom,
   onOpenPendingControl,
   pendingAttentionCount = 0,
+  pendingConfirmations = [],
+  pendingGateId = null,
+  onDecideConfirmation,
   className = '',
 }) => {
   const isRu = locale === 'ru';
   const isSheet = variant === 'sheet';
   const [activeTab, setActiveTab] = useState<SessionsHubTab>(initialTab);
   const [stateFilter, setStateFilter] = useState<'all' | 'work' | 'attention'>('all');
+  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
+  const [gateFeedback, setGateFeedback] = useState<Record<string, string>>({});
+
+  const handleGateDecision = async (
+    gate: ConfirmationGate,
+    decision: 'approve' | 'reject' | 'answer'
+  ) => {
+    if (!onDecideConfirmation) return;
+    const answerText = (answerDrafts[gate.confirmation_id] || '').trim();
+    if (decision === 'answer' && !answerText) return;
+    const res = await onDecideConfirmation(gate.confirmation_id, decision, {
+      actionId: gate.action_id,
+      answer: decision === 'answer' ? answerText : undefined,
+    });
+    if (res.alreadyResolved) {
+      setGateFeedback((prev) => ({
+        ...prev,
+        [gate.confirmation_id]: isRu
+          ? 'Уже решено на другом устройстве (409)'
+          : 'Already resolved on another device (409)',
+      }));
+    } else if (res.panelOnly) {
+      setGateFeedback((prev) => ({
+        ...prev,
+        [gate.confirmation_id]: isRu
+          ? 'Требуется подтверждение в веб-панели'
+          : 'Requires Web Panel release',
+      }));
+    } else if (!res.ok && res.error) {
+      setGateFeedback((prev) => ({
+        ...prev,
+        [gate.confirmation_id]: res.error || 'Error',
+      }));
+    } else {
+      setAnswerDrafts((prev) => {
+        const next = { ...prev };
+        delete next[gate.confirmation_id];
+        return next;
+      });
+    }
+  };
 
   const sortedAgents = useMemo(() => {
     const base = [...agents].sort((a, b) => {
@@ -505,6 +559,125 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                   >
                     {label}
                   </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Decision v1 Pending Action Cards (approve / reject / answer via /v1/confirmations/{id}/decide) */}
+          {pendingConfirmations.length > 0 && onDecideConfirmation && (
+            <div
+              data-testid="sessions-hub-pending-decisions"
+              className="flex flex-col gap-1.5"
+            >
+              <div className="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--imp-color-warning)] flex items-center justify-between gap-1">
+                <span className="inline-flex items-center gap-1">
+                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                  <span>{isRu ? 'Ожидают решения' : 'Pending decisions'}</span>
+                </span>
+                <span className="font-mono">{pendingConfirmations.length}</span>
+              </div>
+              {pendingConfirmations.slice(0, 4).map((gate) => {
+                const isBusy = pendingGateId === gate.confirmation_id;
+                const feedback = gateFeedback[gate.confirmation_id];
+                const isQuestionGate =
+                  gate.kind === 'question' ||
+                  gate.kind === 'answer' ||
+                  gate.kind === 'input';
+                return (
+                  <div
+                    key={gate.confirmation_id}
+                    data-testid={`sessions-hub-decision-card-${gate.confirmation_id}`}
+                    className="rounded-[var(--imp-radius-md)] border border-[var(--imp-color-warning)]/40 bg-[var(--imp-color-warning)]/8 px-3 py-2 flex flex-col gap-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11px] font-semibold text-[var(--imp-color-text)] truncate">
+                          {gate.action}
+                        </div>
+                        {gate.summary && (
+                          <div className="text-[10px] text-[var(--imp-color-text-muted)] line-clamp-2 mt-0.5">
+                            {gate.summary}
+                          </div>
+                        )}
+                      </div>
+                      {gate.app_id && (
+                        <span className="shrink-0 rounded bg-[var(--imp-color-surface-card)] border border-[var(--imp-color-border-subtle)] px-1.5 py-0.5 text-[9px] font-mono text-[var(--imp-color-text-muted)]">
+                          {gate.app_id}
+                        </span>
+                      )}
+                    </div>
+
+                    {feedback && (
+                      <div className="text-[10px] text-[var(--imp-color-warning)]">
+                        {feedback}
+                      </div>
+                    )}
+
+                    {gate.human_only && gate.requires_panel_release ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] text-[var(--imp-color-text-muted)]">
+                          {isRu ? 'Подтверждается в веб-панели' : 'Web Panel release required'}
+                        </span>
+                        {onOpenPendingControl && (
+                          <button
+                            type="button"
+                            onClick={onOpenPendingControl}
+                            className="px-2 py-1 rounded-[var(--imp-radius-sm)] border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/12 text-[var(--imp-color-primary)] text-[10px] font-semibold"
+                          >
+                            {isRu ? 'Открыть' : 'Open'}
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-1.5">
+                        {isQuestionGate && (
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="text"
+                              value={answerDrafts[gate.confirmation_id] || ''}
+                              onChange={(e) =>
+                                setAnswerDrafts((prev) => ({
+                                  ...prev,
+                                  [gate.confirmation_id]: e.target.value,
+                                }))
+                              }
+                              placeholder={isRu ? 'Введите ответ…' : 'Type answer…'}
+                              className="flex-1 min-w-0 rounded-[var(--imp-radius-sm)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-2 py-1 text-[11px] text-[var(--imp-color-text)]"
+                            />
+                            <button
+                              type="button"
+                              disabled={isBusy || !(answerDrafts[gate.confirmation_id] || '').trim()}
+                              onClick={() => void handleGateDecision(gate, 'answer')}
+                              className="px-2 py-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] text-[10px] font-semibold disabled:opacity-50"
+                            >
+                              {isRu ? 'Ответить' : 'Answer'}
+                            </button>
+                          </div>
+                        )}
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            data-testid={`decision-approve-${gate.confirmation_id}`}
+                            disabled={isBusy}
+                            onClick={() => void handleGateDecision(gate, 'approve')}
+                            className="flex-1 px-2 py-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-success)]/18 border border-[var(--imp-color-success)]/40 text-[var(--imp-color-success)] text-[10px] font-semibold hover:bg-[var(--imp-color-success)]/25 disabled:opacity-50"
+                          >
+                            {isRu ? 'Одобрить' : 'Approve'}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`decision-reject-${gate.confirmation_id}`}
+                            disabled={isBusy}
+                            onClick={() => void handleGateDecision(gate, 'reject')}
+                            className="flex-1 px-2 py-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-danger)]/14 border border-[var(--imp-color-danger)]/35 text-[var(--imp-color-danger)] text-[10px] font-semibold hover:bg-[var(--imp-color-danger)]/22 disabled:opacity-50"
+                          >
+                            {isRu ? 'Отклонить' : 'Reject'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>

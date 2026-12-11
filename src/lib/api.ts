@@ -2067,6 +2067,231 @@ class ApiClient {
   async unlinkTelegram(): Promise<{ ok?: boolean; linked?: boolean }> {
     return this.request('/v1/connectors/telegram/unlink', { method: 'POST' });
   }
+
+  // ─── Centralized Global Granular Share & Coworking (/v1/shares, /v1/agencies, /v1/roles) ───
+
+  async listShares(params?: {
+    resource_type?: string;
+    resource_id?: string;
+    direction?: string;
+    silent?: boolean;
+  }): Promise<{
+    ok: boolean;
+    status: number;
+    unsupported: boolean;
+    version: number;
+    shares: Array<Record<string, unknown>>;
+    error?: string | null;
+  }> {
+    const qs = new URLSearchParams();
+    if (params?.resource_type) qs.set('resource_type', params.resource_type);
+    if (params?.resource_id) qs.set('resource_id', params.resource_id);
+    if (params?.direction) qs.set('direction', params.direction);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    try {
+      const body = await this.request<Record<string, unknown>>(`/v1/shares${suffix}`, {
+        method: 'GET',
+        silent: params?.silent,
+      });
+      const shares = Array.isArray(body?.shares)
+        ? (body.shares as Array<Record<string, unknown>>)
+        : Array.isArray(body?.items)
+          ? (body.items as Array<Record<string, unknown>>)
+          : Array.isArray(body)
+            ? (body as Array<Record<string, unknown>>)
+            : [];
+      return {
+        ok: true,
+        status: 200,
+        unsupported: false,
+        version: typeof body?.version === 'number' ? body.version : 1,
+        shares,
+        error: null,
+      };
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        return {
+          ok: false,
+          status: err.status,
+          unsupported: err.status === 404 || err.status === 405 || err.status === 501,
+          version: 0,
+          shares: [],
+          error: err.detail,
+        };
+      }
+      return {
+        ok: false,
+        status: 0,
+        unsupported: false,
+        version: 0,
+        shares: [],
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async createShare(input: {
+    resource_type: string;
+    resource_id: string;
+    resource_label?: string | null;
+    grantee_kind: string;
+    grantee_id: string;
+    grantee_label?: string | null;
+    right: string;
+    constraints?: Record<string, unknown> | null;
+    expires_at?: string | null;
+  }): Promise<{
+    ok: boolean;
+    status: number;
+    unsupported: boolean;
+    share: Record<string, unknown> | null;
+    error?: string | null;
+  }> {
+    try {
+      const body = await this.request<Record<string, unknown>>('/v1/shares', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+      const share =
+        body && typeof body.share === 'object' && body.share !== null
+          ? (body.share as Record<string, unknown>)
+          : body;
+      return { ok: true, status: 201, unsupported: false, share, error: null };
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        return {
+          ok: false,
+          status: err.status,
+          unsupported: err.status === 404 || err.status === 405 || err.status === 501,
+          share: null,
+          error: err.detail,
+        };
+      }
+      return {
+        ok: false,
+        status: 0,
+        unsupported: false,
+        share: null,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async updateShare(
+    shareId: string,
+    patch: {
+      right?: string;
+      constraints?: Record<string, unknown> | null;
+      expires_at?: string | null;
+    }
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    unsupported: boolean;
+    share: Record<string, unknown> | null;
+    error?: string | null;
+  }> {
+    try {
+      const body = await this.request<Record<string, unknown>>(
+        `/v1/shares/${encodeURIComponent(shareId)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        }
+      );
+      const share =
+        body && typeof body.share === 'object' && body.share !== null
+          ? (body.share as Record<string, unknown>)
+          : body;
+      return { ok: true, status: 200, unsupported: false, share, error: null };
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        return {
+          ok: false,
+          status: err.status,
+          unsupported: err.status === 404 || err.status === 405 || err.status === 501,
+          share: null,
+          error: err.detail,
+        };
+      }
+      return {
+        ok: false,
+        status: 0,
+        unsupported: false,
+        share: null,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async deleteShare(shareId: string): Promise<{
+    ok: boolean;
+    status: number;
+    unsupported: boolean;
+    deleted_id: string | null;
+    error?: string | null;
+  }> {
+    try {
+      const body = await this.request<Record<string, unknown>>(
+        `/v1/shares/${encodeURIComponent(shareId)}`,
+        {
+          method: 'DELETE',
+        }
+      );
+      return {
+        ok: body?.ok !== false,
+        status: 200,
+        unsupported: false,
+        deleted_id: typeof body?.deleted_id === 'string' ? body.deleted_id : shareId,
+        error: null,
+      };
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        return {
+          ok: false,
+          status: err.status,
+          unsupported: err.status === 404 || err.status === 405 || err.status === 501,
+          deleted_id: null,
+          error: err.detail,
+        };
+      }
+      return {
+        ok: false,
+        status: 0,
+        unsupported: false,
+        deleted_id: null,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async listAgencies(opts?: { silent?: boolean }): Promise<Array<Record<string, unknown>>> {
+    const body = await this.request<unknown>('/v1/agencies', {
+      method: 'GET',
+      silent: opts?.silent,
+    });
+    if (Array.isArray(body)) return body as Array<Record<string, unknown>>;
+    if (body && typeof body === 'object') {
+      const obj = body as Record<string, unknown>;
+      if (Array.isArray(obj.agencies)) return obj.agencies as Array<Record<string, unknown>>;
+      if (Array.isArray(obj.items)) return obj.items as Array<Record<string, unknown>>;
+    }
+    return [];
+  }
+
+  async listRoles(opts?: { silent?: boolean }): Promise<Array<Record<string, unknown>>> {
+    const body = await this.request<unknown>('/v1/roles', {
+      method: 'GET',
+      silent: opts?.silent,
+    });
+    if (Array.isArray(body)) return body as Array<Record<string, unknown>>;
+    if (body && typeof body === 'object') {
+      const obj = body as Record<string, unknown>;
+      if (Array.isArray(obj.roles)) return obj.roles as Array<Record<string, unknown>>;
+      if (Array.isArray(obj.items)) return obj.items as Array<Record<string, unknown>>;
+    }
+    return [];
+  }
 }
 
 export const api = new ApiClient();

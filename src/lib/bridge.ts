@@ -54,7 +54,7 @@ const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
     dev: false,
     agents: true,
     ops: false,
-    coworking: false,
+    coworking: true,
     apps: true,
     automations: true,
   },
@@ -334,6 +334,70 @@ export async function invokeCommand<T = unknown>(
         error: 'недоступно: загрузка файлов требует подключения к шлюзу Imperal',
       } as unknown as T;
 
+    // ─── Unified File Bus v1 (/v1/files*) browser fallbacks ────────────
+    case 'files_upload_bytes':
+    case 'files_upload_local_path':
+      return {
+        ok: false,
+        status: 503,
+        mode: 'error',
+        unsupported: false,
+        payment_required: false,
+        file: null,
+        error: 'недоступно: загрузка файлов требует подключения к шлюзу Imperal',
+      } as unknown as T;
+
+    case 'files_list':
+      return {
+        ok: false,
+        status: 404,
+        unsupported: true,
+        files: [],
+        error: 'Unified File Bus requires gateway connection',
+      } as unknown as T;
+
+    case 'files_get':
+      return {
+        ok: false,
+        status: 404,
+        unsupported: true,
+        file: null,
+        error: 'Unified File Bus requires gateway connection',
+      } as unknown as T;
+
+    case 'files_get_content':
+      return {
+        ok: false,
+        status: 404,
+        unsupported: true,
+        file_id: '',
+        name: null,
+        mime: 'application/octet-stream',
+        size: 0,
+        data_base64: '',
+        error: 'Unified File Bus requires gateway connection',
+      } as unknown as T;
+
+    case 'files_signed_url':
+      return {
+        ok: false,
+        status: 404,
+        unsupported: true,
+        file_id: '',
+        url: null,
+        expires_at: null,
+        error: 'Unified File Bus requires gateway connection',
+      } as unknown as T;
+
+    case 'files_delete':
+      return {
+        ok: false,
+        status: 404,
+        unsupported: true,
+        deleted_id: null,
+        error: 'Unified File Bus requires gateway connection',
+      } as unknown as T;
+
     case 'chat_poll_turn_live':
       return {
         phase: 'error',
@@ -396,6 +460,40 @@ export async function invokeCommand<T = unknown>(
 
     case 'update_cloud_user_settings':
       throw new Error('недоступно: облачные настройки требуют подключения к шлюзу Imperal');
+
+    // ─── Centralized Global Share & Coworking (browser fallback) ───────
+    case 'list_shares':
+      return {
+        ok: false,
+        status: 404,
+        unsupported: true,
+        version: 0,
+        shares: [],
+        error: 'Cloud shares require gateway connection',
+      } as unknown as T;
+
+    case 'create_share':
+    case 'update_share':
+      return {
+        ok: false,
+        status: 404,
+        unsupported: true,
+        share: null,
+        error: 'Cloud shares require gateway connection',
+      } as unknown as T;
+
+    case 'delete_share':
+      return {
+        ok: false,
+        status: 404,
+        unsupported: true,
+        deleted_id: null,
+        error: 'Cloud shares require gateway connection',
+      } as unknown as T;
+
+    case 'list_agencies':
+    case 'list_roles':
+      return [] as unknown as T;
 
     // ─── Automations, Extensions & Voice (browser fallback returns unavailable) ───
     case 'list_automations':

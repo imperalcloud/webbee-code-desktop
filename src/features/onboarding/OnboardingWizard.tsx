@@ -24,7 +24,7 @@ export const DEFAULT_ENABLED_MODULES: DesktopEnabledModules = {
   dev: false,
   agents: true,
   ops: false,
-  coworking: false,
+  coworking: true,
   apps: true,
   automations: true,
 };

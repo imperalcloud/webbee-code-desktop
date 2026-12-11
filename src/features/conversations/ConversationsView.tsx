@@ -39,9 +39,34 @@ import {
   ChevronDown,
   GripVertical,
   Cloud,
+  HardDrive,
+  Share2,
+  Users,
 } from 'lucide-react';
+import type {
+  CloudAgency,
+  CloudRole,
+  CloudShareRecord,
+} from '../../types';
+import {
+  buildPreviewAgencies,
+  buildPreviewRoles,
+  buildPreviewShares,
+  computeShareSummaryForResource,
+  getDefaultCentralShareTransport,
+  loadLocalShares,
+  saveLocalShares,
+  syncCloudShares,
+  type CloudSharesSyncMode,
+} from '../coworking/centralShareStore';
+import {
+  ShareModal,
+  type ShareAgentOption,
+  type ShareTarget,
+} from '../coworking/ShareModal';
 import { invokeCommand, listenEvent, isTauriEnvironment, openExternalUrl } from '../../lib/bridge';
 import { api } from '../../lib/api';
+import { uploadFileToBus, uploadLocalPathToBus } from '../../lib/files';
 import {
   consumePendingNotificationTarget,
   notifyWebbeeAttention,
@@ -120,7 +145,6 @@ import type {
   AgentMode,
   AgentTimelineItem,
   ChatAttachmentRef,
-  ChatFileUploadResult,
   ChatSendResponse,
   ConversationMessage,
   ConversationSummary,
@@ -690,8 +714,26 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [projectsSyncMode, setProjectsSyncMode] = useState<CloudProjectsSyncMode | null>(() =>
     isPreviewRuntime() ? 'cloud' : null
   );
+  const projectsSyncModeRef = useRef<CloudProjectsSyncMode | null>(projectsSyncMode);
+  projectsSyncModeRef.current = projectsSyncMode;
+  const lastFocusSyncAtRef = useRef<number>(0);
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [editingProjectName, setEditingProjectName] = useState('');
+
+  // Centralized Cloud Granular Share state (conversations, projects, agents)
+  const [cloudShares, setCloudShares] = useState<CloudShareRecord[]>(() =>
+    isPreviewRuntime() ? buildPreviewShares(isRu) : loadLocalShares()
+  );
+  const [sharesSyncMode, setSharesSyncMode] = useState<CloudSharesSyncMode | null>(() =>
+    isPreviewRuntime() ? 'cloud' : null
+  );
+  const [shareAgencies, setShareAgencies] = useState<CloudAgency[]>(() =>
+    isPreviewRuntime() ? buildPreviewAgencies() : []
+  );
+  const [shareRoles, setShareRoles] = useState<CloudRole[]>(() =>
+    isPreviewRuntime() ? buildPreviewRoles() : []
+  );
+  const [shareModalTarget, setShareModalTarget] = useState<ShareTarget | null>(null);
 
   // Voice playback & reply preference state
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
@@ -1606,7 +1648,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               next[item.id] = item.project_id;
               changed = true;
             }
-          } else if (projectsSyncMode === 'cloud' && item.id in next) {
+          } else if (projectsSyncModeRef.current === 'cloud' && item.id in next) {
             delete next[item.id];
             changed = true;
           }
@@ -1884,13 +1926,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   }, []);
 
   const handleCreateNewChat = useCallback(
-    async (initialTitle?: string): Promise<ConversationSummary | null> => {
+    async (initialTitle?: string, overrideProjectId?: string | null): Promise<ConversationSummary | null> => {
+      const targetProjectId = overrideProjectId !== undefined ? overrideProjectId : selectedProjectId;
       const brandTitle = isMobileSurface ? 'Webbee Mobile' : 'Webbee Desktop';
       const title = (initialTitle || '').trim() || `${brandTitle} · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
       const attachSelectedProject = (convId: string) => {
-        if (!selectedProjectId || !convId) return;
+        if (!targetProjectId || !convId) return;
         setConvProjectMap((prev) => {
-          const next = { ...prev, [convId]: selectedProjectId };
+          const next = { ...prev, [convId]: targetProjectId };
           if (!isPreviewRuntime()) saveConversationProjectMap(next);
           return next;
         });
@@ -1898,24 +1941,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         if (isTauriEnvironment()) {
           void invokeCommand('update_conversation', {
             conversation_id: convId,
-            project_id: selectedProjectId,
+            project_id: targetProjectId,
           }).catch(() => {});
         } else {
-          void api.updateConversation(convId, { project_id: selectedProjectId }).catch(() => {});
+          void api.updateConversation(convId, { project_id: targetProjectId }).catch(() => {});
         }
       };
 
       if (isTauriEnvironment()) {
         const created = await invokeCommand<ConversationSummary>('create_conversation', {
           title,
-          project_id: selectedProjectId ?? undefined,
+          project_id: targetProjectId ?? undefined,
         });
         attachSelectedProject(created.id);
         await loadConversations(created.id);
         setSelectedConv(created);
         return created;
       }
-      const raw = await api.createConversation(title, undefined, selectedProjectId);
+      const raw = await api.createConversation(title, undefined, targetProjectId);
       const created: ConversationSummary = {
         id: String(raw.id || raw.conversation_id || ''),
         title: String(raw.title || title),
@@ -1924,7 +1967,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         surface: String(raw.primary_surface || raw.surface || clientSurface),
         updated_at: new Date().toISOString(),
         message_count: 0,
-        project_id: selectedProjectId,
+        project_id: targetProjectId,
       };
       if (!created.id) throw new Error('Server did not return conversation id');
       attachSelectedProject(created.id);
@@ -1967,17 +2010,92 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
   }, [loadConversations]);
 
+  const syncSharesFromCloud = useCallback(async () => {
+    if (isPreviewRuntime()) {
+      setSharesSyncMode('cloud');
+      return;
+    }
+    const transport = getDefaultCentralShareTransport();
+    const [shareRes, agenciesRes, rolesRes] = await Promise.all([
+      syncCloudShares(transport),
+      transport.listAgencies().catch(() => [] as CloudAgency[]),
+      transport.listRoles().catch(() => [] as CloudRole[]),
+    ]);
+    setSharesSyncMode(shareRes.mode);
+    setCloudShares(shareRes.shares);
+    setShareAgencies(agenciesRes);
+    setShareRoles(rolesRes);
+  }, []);
+
+  const availableShareAgents = useMemo<ShareAgentOption[]>(() => {
+    const out: ShareAgentOption[] = [];
+    const seen = new Set<string>();
+    for (const sess of agentSessions) {
+      const id = sess.remoteSessionId || sess.id;
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        label: sess.title || sess.project?.name || id,
+        detail: sess.project?.name || sess.kind,
+      });
+    }
+    return out;
+  }, [agentSessions]);
+
+  const handleCloudShareCreated = useCallback(
+    (created: CloudShareRecord, mode: CloudSharesSyncMode) => {
+      setSharesSyncMode(mode);
+      setCloudShares((prev) => {
+        const next = [created, ...prev.filter((s) => s.id !== created.id)];
+        if (!isPreviewRuntime()) saveLocalShares(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleCloudShareUpdated = useCallback(
+    (updated: CloudShareRecord, mode: CloudSharesSyncMode) => {
+      setSharesSyncMode(mode);
+      setCloudShares((prev) => {
+        const next = prev.map((s) => (s.id === updated.id ? updated : s));
+        if (!isPreviewRuntime()) saveLocalShares(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleCloudShareDeleted = useCallback(
+    (shareId: string, mode: CloudSharesSyncMode) => {
+      setSharesSyncMode(mode);
+      setCloudShares((prev) => {
+        const next = prev.filter((s) => s.id !== shareId);
+        if (!isPreviewRuntime()) saveLocalShares(next);
+        return next;
+      });
+    },
+    []
+  );
+
   useEffect(() => {
     if (isPreviewRuntime()) return;
     void syncProjectsFromCloud();
+    void syncSharesFromCloud();
     const onFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusSyncAtRef.current < 4000) return;
+      lastFocusSyncAtRef.current = now;
       void syncProjectsFromCloud();
+      void syncSharesFromCloud();
+      void loadConversations();
     };
     window.addEventListener('focus', onFocus);
     return () => {
       window.removeEventListener('focus', onFocus);
     };
-  }, [syncProjectsFromCloud]);
+  }, [syncProjectsFromCloud, syncSharesFromCloud, loadConversations]);
 
   const handleCreateChatProject = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -2827,19 +2945,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           [file.client_id]: { status: 'uploading' },
         }));
         try {
-          const res = isTauriEnvironment()
-            ? await invokeCommand<ChatFileUploadResult>('chat_upload_file', {
-                name: file.name,
-                mime_type: file.mime_type,
-                size: file.size,
-                data_base64: file.data_base64,
-              })
-            : await api.uploadChatFile({
-                name: file.name,
-                mime_type: file.mime_type,
-                size: file.size,
-                data_base64: file.data_base64,
-              });
+          const res = await uploadFileToBus({
+            name: file.name,
+            mime_type: file.mime_type,
+            size: file.size,
+            data_base64: file.data_base64,
+            scope: 'chat',
+            conversation_id: selectedConv?.id ?? null,
+          });
 
           if (res.payment_required || res.status === 402) {
             const msg = res.error || t('chat.attach_402');
@@ -2851,8 +2964,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             continue;
           }
 
-          if (res.ok && Array.isArray(res.items) && res.items.length > 0) {
-            const uploaded = res.items[0];
+          if (res.ok && res.file?.file_id) {
+            const uploaded = res.file;
             setUploadStatuses((prev) => ({
               ...prev,
               [file.client_id]: { status: 'ready' },
@@ -2866,17 +2979,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   client_id: file.client_id,
                   file_id: uploaded.file_id,
                   name: uploaded.name || file.name,
-                  mime_type: uploaded.mime_type || file.mime_type,
+                  mime_type: uploaded.mime || uploaded.mime_type || file.mime_type,
                   size: uploaded.size ?? file.size,
                 },
               ];
             });
           } else {
-            const reason =
-              res.error ||
-              res.rejected?.[0]?.reason ||
-              res.rejected?.[0]?.message ||
-              t('chat.attach_failed');
+            const reason = res.error || t('chat.attach_failed');
             setUploadStatuses((prev) => ({
               ...prev,
               [file.client_id]: { status: 'error', error: reason },
@@ -2964,8 +3073,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           [clientId]: { status: 'uploading' },
         }));
         try {
-          const res = await invokeCommand<ChatFileUploadResult>('chat_upload_local_file', {
-            path: filePath,
+          const res = await uploadLocalPathToBus(filePath, {
+            scope: 'chat',
+            conversation_id: selectedConv?.id ?? null,
           });
           if (res.payment_required || res.status === 402) {
             const msg = res.error || t('chat.attach_402');
@@ -2976,8 +3086,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             setError(msg);
             continue;
           }
-          if (res.ok && Array.isArray(res.items) && res.items.length > 0) {
-            const uploaded = res.items[0];
+          if (res.ok && res.file?.file_id) {
+            const uploaded = res.file;
             setUploadStatuses((prev) => ({
               ...prev,
               [clientId]: { status: 'ready' },
@@ -2990,17 +3100,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   client_id: clientId,
                   file_id: uploaded.file_id,
                   name: uploaded.name || filePath.split(/[/\\]/).pop() || 'file',
-                  mime_type: uploaded.mime_type,
+                  mime_type: uploaded.mime || uploaded.mime_type,
                   size: uploaded.size,
                 },
               ];
             });
           } else {
-            const reason =
-              res.error ||
-              res.rejected?.[0]?.reason ||
-              res.rejected?.[0]?.message ||
-              t('chat.attach_failed');
+            const reason = res.error || t('chat.attach_failed');
             setUploadStatuses((prev) => ({
               ...prev,
               [clientId]: { status: 'error', error: reason },
@@ -3351,6 +3457,20 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     const isAssigningProject = assigningProjectConvId === conv.id;
     const isConfirmingDelete = deletingConvId === conv.id;
     const isDragging = draggingConvId === conv.id;
+    const shareSummary = computeShareSummaryForResource(
+      'conversation',
+      conv.id,
+      cloudShares,
+      conv.share_summary
+    );
+    const shareRecipientsText = shareSummary?.recipients
+      ?.slice(0, 2)
+      .map((r) => r.label)
+      .join(', ');
+    const shareExtraCount =
+      shareSummary && shareSummary.recipients.length > 2
+        ? shareSummary.recipients.length - 2
+        : 0;
     const chInfo = classifyConversationChannel(
       conv as Partial<ConversationSummary> & Record<string, unknown>
     );
@@ -3441,6 +3561,31 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         <span className="truncate">{convProject.name}</span>
                       </span>
                     )}
+                    {shareSummary?.shared && (
+                      <span
+                        data-testid={`conv-shared-badge-${conv.id}`}
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 text-[9px] font-medium text-primary max-w-[145px] truncate"
+                        title={
+                          shareSummary.recipients.length > 0
+                            ? `${isRu ? 'Общий доступ' : 'Shared with'}: ${shareSummary.recipients
+                                .map((r) => `${r.label}${r.right ? ` (${r.right})` : ''}`)
+                                .join(', ')}`
+                            : isRu
+                              ? 'Общий доступ'
+                              : 'Shared'
+                        }
+                      >
+                        <Users className="h-2.5 w-2.5 shrink-0" />
+                        <span className="truncate">
+                          {isRu ? 'Shared' : 'Shared'}
+                          {shareRecipientsText
+                            ? ` · ${shareRecipientsText}${shareExtraCount > 0 ? ` +${shareExtraCount}` : ''}`
+                            : shareSummary.count > 0
+                              ? ` · ${shareSummary.count}`
+                              : ''}
+                        </span>
+                      </span>
+                    )}
                   </div>
                 </button>
               </div>
@@ -3496,6 +3641,30 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   aria-label={isRu ? 'Переместить в проект' : 'Move to project'}
                 >
                   <Folder className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  data-testid={`conv-share-btn-${conv.id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setAssigningProjectConvId(null);
+                    setDeletingConvId(null);
+                    setShareModalTarget({
+                      resource_type: 'conversation',
+                      resource_id: conv.id,
+                      resource_label: conv.title,
+                      subtitle: isRu ? 'История чата' : 'Chat history',
+                    });
+                  }}
+                  className={`p-1 rounded transition-colors ${
+                    shareSummary?.shared
+                      ? 'text-primary bg-[var(--imp-color-primary)]/12'
+                      : 'text-muted hover:text-primary hover:bg-card'
+                  }`}
+                  title={isRu ? 'Поделиться историей чата' : 'Share chat history'}
+                  aria-label={isRu ? 'Поделиться чатом' : 'Share chat'}
+                >
+                  <Share2 className="h-3 w-3" />
                 </button>
                 <button
                   type="button"
@@ -3812,6 +3981,20 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     <Cloud className="h-3 w-3" />
                   </span>
                 )}
+                {projectsSyncMode === 'fallback' && (
+                  <span
+                    data-testid="chat-projects-local-badge"
+                    title={
+                      isRu
+                        ? 'Локальный режим: облачный /v1/chat/projects ещё выкатывается, проекты перенесутся автоматически при первом подключении'
+                        : 'Local mode: cloud /v1/chat/projects is rolling out, local projects will auto-migrate on first sync'
+                    }
+                    className="inline-flex items-center gap-0.5 text-[9px] font-medium normal-case tracking-normal text-[var(--imp-color-warning)]"
+                  >
+                    <HardDrive className="h-2.5 w-2.5" />
+                    <span>{isRu ? 'Локально' : 'Local'}</span>
+                  </span>
+                )}
               </span>
               <button
                 type="button"
@@ -3884,6 +4067,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       : expandedProjects[proj.id] ?? true;
                   const isDropTarget = dragTargetProjectId === proj.id;
                   const isConfirmingProjDelete = deletingProjectId === proj.id;
+                  const projShareSummary = computeShareSummaryForResource(
+                    'project',
+                    proj.id,
+                    cloudShares
+                  );
+                  const isProjShared = Boolean(proj.shared || projShareSummary?.shared);
+                  const projShareCount = Math.max(
+                    projShareSummary?.count || 0,
+                    proj.shared ? Math.max(1, (proj.member_count || 1) - 1) : 0
+                  );
                   return (
                     <div
                       key={proj.id}
@@ -3984,6 +4177,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             />
                           )}
                           <span className="truncate font-medium text-body">{proj.name}</span>
+                          {isProjShared && (
+                            <span
+                              data-testid={`chat-project-shared-badge-${proj.id}`}
+                              className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 text-[9px] font-medium text-primary shrink-0"
+                              title={
+                                projShareSummary?.recipients?.length
+                                  ? `${isRu ? 'Общий проект' : 'Shared project'}: ${projShareSummary.recipients
+                                      .map((r) => r.label)
+                                      .join(', ')}`
+                                  : isRu
+                                    ? 'Общий проект'
+                                    : 'Shared project'
+                              }
+                            >
+                              <Users className="h-2.5 w-2.5 shrink-0" />
+                              {projShareCount > 0 && <span>{projShareCount}</span>}
+                            </span>
+                          )}
                           <span className="text-[10px] font-mono text-subtle px-1 rounded bg-panel border border-hair shrink-0">
                             {projectConvs.length}
                           </span>
@@ -4005,7 +4216,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                               setSelectedProjectId(proj.id);
                               setActiveAgentId(null);
                               void handleCreateNewChat(
-                                isRu ? `Чат · ${proj.name}` : `${proj.name} chat`
+                                isRu ? `Чат · ${proj.name}` : `${proj.name} chat`,
+                                proj.id
                               ).then((created) => {
                                 if (created?.id) {
                                   void handleAssignConversationProject(created.id, proj.id);
@@ -4017,6 +4229,33 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             aria-label={isRu ? 'Новый чат в проекте' : 'New chat in project'}
                           >
                             <Plus className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`chat-project-share-btn-${proj.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeletingProjectId(null);
+                              setShareModalTarget({
+                                resource_type: 'project',
+                                resource_id: proj.id,
+                                resource_label: proj.name,
+                                subtitle: isRu
+                                  ? 'Проект · приглашайте людей и агентов'
+                                  : 'Project · invite teammates and agents',
+                              });
+                            }}
+                            className={`p-0.5 rounded hover:bg-card ${
+                              isProjShared ? 'text-primary' : 'text-muted hover:text-primary'
+                            }`}
+                            title={
+                              isRu
+                                ? 'Поделиться проектом (люди и агенты)'
+                                : 'Share project (people & agents)'
+                            }
+                            aria-label={isRu ? 'Поделиться проектом' : 'Share project'}
+                          >
+                            <Share2 className="h-3 w-3" />
                           </button>
                           <button
                             type="button"
@@ -4147,6 +4386,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 filteredAgentSessions.map((sess) => {
                   const isActive = activeAgentId === sess.id;
                   const isConfirmingAgentClose = deletingAgentId === sess.id;
+                  const agentResourceId = sess.remoteSessionId || sess.id;
+                  const agentShareSummary = computeShareSummaryForResource(
+                    'agent',
+                    agentResourceId,
+                    cloudShares
+                  );
                   return (
                     <div
                       key={sess.id}
@@ -4199,23 +4444,62 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             <span className="uppercase font-mono text-[9px] text-primary/90">
                               {sess.mode}
                             </span>
+                            {agentShareSummary?.shared && (
+                              <span
+                                data-testid={`agent-shared-badge-${sess.id}`}
+                                className="inline-flex items-center gap-0.5 px-1 rounded bg-[var(--imp-color-primary)]/12 text-[9px] text-primary shrink-0"
+                                title={
+                                  agentShareSummary.recipients
+                                    .map((r) => r.label)
+                                    .join(', ')
+                                }
+                              >
+                                <Users className="h-2.5 w-2.5 shrink-0" />
+                                <span>{agentShareSummary.count}</span>
+                              </span>
+                            )}
                           </div>
                         </button>
-                        <button
-                          type="button"
-                          data-testid={`agent-delete-btn-${sess.id}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setDeletingAgentId((prev) => (prev === sess.id ? null : sess.id));
-                          }}
-                          className={`${
-                            isConfirmingAgentClose ? 'inline-flex' : 'hidden group-hover:inline-flex group-focus-within:inline-flex'
-                          } p-1 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card shrink-0`}
-                          title={t('machine.close_tab')}
-                          aria-label={t('machine.close_tab')}
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            data-testid={`agent-share-btn-${sess.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeletingAgentId(null);
+                              setShareModalTarget({
+                                resource_type: 'agent',
+                                resource_id: agentResourceId,
+                                resource_label: sess.title,
+                                subtitle: sess.project?.name || (isRu ? 'Агент Webbee Code' : 'Webbee Code Agent'),
+                              });
+                            }}
+                            className={`${
+                              agentShareSummary?.shared
+                                ? 'inline-flex text-primary'
+                                : 'hidden group-hover:inline-flex group-focus-within:inline-flex text-muted hover:text-primary'
+                            } p-1 rounded hover:bg-card shrink-0`}
+                            title={isRu ? 'Поделиться агентом с командой' : 'Share agent with team'}
+                            aria-label={isRu ? 'Поделиться агентом' : 'Share agent'}
+                          >
+                            <Share2 className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`agent-delete-btn-${sess.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeletingAgentId((prev) => (prev === sess.id ? null : sess.id));
+                            }}
+                            className={`${
+                              isConfirmingAgentClose ? 'inline-flex' : 'hidden group-hover:inline-flex group-focus-within:inline-flex'
+                            } p-1 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card shrink-0`}
+                            title={t('machine.close_tab')}
+                            aria-label={t('machine.close_tab')}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
                       </div>
                       {isConfirmingAgentClose && (
                         <div
@@ -4428,6 +4712,56 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
+            {selectedConv && (() => {
+              const headerShare = computeShareSummaryForResource(
+                'conversation',
+                selectedConv.id,
+                cloudShares,
+                selectedConv.share_summary
+              );
+              const names = headerShare?.recipients?.slice(0, 2).map((r) => r.label).join(', ');
+              return (
+                <button
+                  type="button"
+                  data-testid="chat-header-share-btn"
+                  onClick={() =>
+                    setShareModalTarget({
+                      resource_type: 'conversation',
+                      resource_id: selectedConv.id,
+                      resource_label: selectedConv.title,
+                      subtitle: isRu ? 'История чата' : 'Chat history',
+                    })
+                  }
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors max-w-[220px] ${
+                    headerShare?.shared
+                      ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/40 text-primary hover:bg-[var(--imp-color-primary)]/18'
+                      : 'bg-app border-hair text-muted hover:text-body hover:border-[var(--imp-color-primary)]'
+                  }`}
+                  title={
+                    headerShare?.recipients?.length
+                      ? `${isRu ? 'Общий доступ' : 'Shared with'}: ${headerShare.recipients
+                          .map((r) => `${r.label}${r.right ? ` (${r.right})` : ''}`)
+                          .join(', ')}`
+                      : isRu
+                        ? 'Поделиться историей чата с командой или агентом'
+                        : 'Share chat history with teammates or agents'
+                  }
+                >
+                  {headerShare?.shared ? (
+                    <Users className="h-3 w-3 shrink-0" />
+                  ) : (
+                    <Share2 className="h-3 w-3 shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {headerShare?.shared
+                      ? `${isRu ? 'Shared' : 'Shared'}${names ? ` · ${names}` : ` · ${headerShare.count}`}`
+                      : isRu
+                        ? 'Поделиться'
+                        : 'Share'}
+                  </span>
+                </button>
+              );
+            })()}
             {enableLocalCoding && (
               <button
                 type="button"
@@ -5059,6 +5393,20 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           </div>
         </div>
       )}
+
+      <ShareModal
+        open={Boolean(shareModalTarget)}
+        target={shareModalTarget}
+        shares={cloudShares}
+        syncMode={sharesSyncMode}
+        agencies={shareAgencies}
+        roles={shareRoles}
+        availableAgents={availableShareAgents}
+        onClose={() => setShareModalTarget(null)}
+        onShareCreated={handleCloudShareCreated}
+        onShareUpdated={handleCloudShareUpdated}
+        onShareDeleted={handleCloudShareDeleted}
+      />
     </div>
   );
 };

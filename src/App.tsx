@@ -107,11 +107,14 @@ function normalizeNavSection(raw?: string | null): NavSection {
     case 'webbee-code':
     case 'webbee_code':
     case 'ops':
-    case 'coworking':
     case 'dev':
     case 'machine':
     case 'workspace':
       return 'conversation';
+    case 'coworking':
+    case 'team':
+    case 'shares':
+      return 'coworking';
     case 'agents':
       return 'agents';
     case 'verify':
@@ -145,7 +148,7 @@ function resolveEnabledModules(raw?: Partial<DesktopEnabledModules>): DesktopEna
     code: false,
     dev: false,
     ops: false,
-    coworking: false,
+    coworking: raw?.coworking !== false,
   };
 }
 
@@ -157,8 +160,9 @@ function isNavSectionEnabled(nav: NavSection, modules: DesktopEnabledModules): b
     case 'dev':
     case 'machine':
     case 'ops':
-    case 'coworking':
       return false;
+    case 'coworking':
+      return modules.coworking;
     case 'agents':
       return modules.agents;
     case 'verify':

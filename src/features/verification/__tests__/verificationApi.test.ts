@@ -137,10 +137,12 @@ describe('VerificationApiClient', () => {
     }
   });
 
-  it('calls POST /v1/confirmations/{id}/reject and recognizes 409 already-resolved', async () => {
+  it('calls Decision v1 POST /v1/confirmations/{id}/decide without step and recognizes 409 already-resolved', async () => {
     let seenUrl = '';
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    let seenBody: Record<string, unknown> = {};
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       seenUrl = String(input);
+      seenBody = JSON.parse(String(init?.body ?? '{}'));
       return new Response(JSON.stringify({ detail: 'already decided' }), {
         status: 409,
         headers: { 'Content-Type': 'application/json' },
@@ -149,13 +151,71 @@ describe('VerificationApiClient', () => {
 
     const client = new VerificationApiClient('https://auth.imperal.io', 'jwt-token-123');
     try {
-      await client.decideConfirmation('cnf_42', 'reject');
+      await client.decideConfirmation('cnf_42', 'reject', { actionId: 'act_9' });
       expect.unreachable('should have thrown');
     } catch (err) {
-      expect(seenUrl).toBe('https://auth.imperal.io/v1/confirmations/cnf_42/reject');
+      expect(seenUrl).toBe('https://auth.imperal.io/v1/confirmations/cnf_42/decide');
+      expect(seenBody).toEqual({
+        confirmation_id: 'cnf_42',
+        decision: 'reject',
+        action_id: 'act_9',
+      });
+      expect(seenBody).not.toHaveProperty('step');
       expect(err).toBeInstanceOf(VerificationApiError);
       expect((err as VerificationApiError).isAlreadyResolved).toBe(true);
     }
+  });
+
+  it('supports Decision v1 approve/answer with device_assertion and falls back to legacy /confirm on 404', async () => {
+    const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      requests.push({ url, body });
+
+      if (url.endsWith('/cnf_ans/decide')) {
+        return new Response(
+          JSON.stringify({ ok: true, confirmation_id: 'cnf_ans', status: 'answered' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/cnf_legacy/decide')) {
+        return new Response(JSON.stringify({ detail: 'Not Found' }), { status: 404 });
+      }
+      if (url.endsWith('/cnf_legacy/confirm')) {
+        return new Response(
+          JSON.stringify({ ok: true, confirmation_id: 'cnf_legacy', status: 'confirmed' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+    const client = new VerificationApiClient('https://auth.imperal.io', 'jwt-token-123');
+    const answered = await client.decideConfirmation('cnf_ans', 'answer', {
+      actionId: 'act_q1',
+      answer: 'Proceed with main branch',
+      deviceAssertion: 'dev_sig_macos_1',
+    });
+    expect(answered.ok).toBe(true);
+    expect(answered.status).toBe('answered');
+    expect(requests[0].body).toEqual({
+      confirmation_id: 'cnf_ans',
+      decision: 'answer',
+      action_id: 'act_q1',
+      answer: 'Proceed with main branch',
+      device_assertion: 'dev_sig_macos_1',
+    });
+    expect(requests[0].body).not.toHaveProperty('step');
+
+    const fallback = await client.decideConfirmation('cnf_legacy', 'approve');
+    expect(fallback.ok).toBe(true);
+    expect(fallback.status).toBe('confirmed');
+    expect(requests.map((r) => r.url)).toEqual([
+      'https://auth.imperal.io/v1/confirmations/cnf_ans/decide',
+      'https://auth.imperal.io/v1/confirmations/cnf_legacy/decide',
+      'https://auth.imperal.io/v1/confirmations/cnf_legacy/confirm',
+    ]);
   });
 
   it('lists and revokes sessions via /v1/auth/sessions*', async () => {

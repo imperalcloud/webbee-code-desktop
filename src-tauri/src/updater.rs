@@ -397,6 +397,32 @@ fn staged_metadata_path() -> Result<PathBuf, String> {
     Ok(updates_dir()?.join("staged.json"))
 }
 
+pub fn update_log_path() -> Result<PathBuf, String> {
+    Ok(updates_dir()?.join("last-update.log"))
+}
+
+pub fn last_update_error_path() -> Result<PathBuf, String> {
+    Ok(updates_dir()?.join("last-error.txt"))
+}
+
+fn read_and_clear_last_update_error() -> Option<String> {
+    let path = last_update_error_path().ok()?;
+    let raw = fs::read_to_string(&path).ok()?;
+    let _ = fs::remove_file(&path);
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.chars().take(400).collect())
+    }
+}
+
+fn clear_last_update_error() {
+    if let Ok(path) = last_update_error_path() {
+        let _ = fs::remove_file(path);
+    }
+}
+
 fn save_staged_record(record: &StagedUpdateRecord) -> Result<(), String> {
     let path = staged_metadata_path()?;
     let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
@@ -929,15 +955,383 @@ pub fn resolve_macos_app_bundle(exe_path: &Path) -> Option<PathBuf> {
     }
 }
 
-#[cfg(unix)]
+/// Detects macOS launch locations that cannot be updated in-place (Gatekeeper App Translocation
+/// or running directly from a read-only mounted DMG under /Volumes/).
+pub fn check_macos_bundle_updatable(target_app: &Path) -> Result<(), String> {
+    let raw = target_app.to_string_lossy();
+    if raw.contains("/AppTranslocation/") {
+        return Err(
+            "Webbee Desktop is running in macOS App Translocation (read-only). Move Webbee Desktop.app to /Applications and relaunch to enable automatic updates."
+                .to_string(),
+        );
+    }
+    if raw.starts_with("/Volumes/") {
+        return Err(
+            "Webbee Desktop is running directly from a mounted disk image (/Volumes). Drag Webbee Desktop.app into /Applications first."
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 fn shell_quote(path: &Path) -> String {
     let s = path.to_string_lossy();
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-#[cfg(target_os = "windows")]
 fn ps_single_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
+}
+
+pub fn build_windows_update_script(
+    pid: u32,
+    staged_exe: &Path,
+    current_exe: &Path,
+    meta_path: &Path,
+    script_path: &Path,
+    log_path: &Path,
+    error_path: &Path,
+) -> String {
+    format!(
+        r#"$ErrorActionPreference = 'Continue'
+$targetPid = {pid}
+$src = {src}
+$dst = {dst}
+$meta = {meta}
+$selfScript = {self_script}
+$logFile = {log_file}
+$errFile = {err_file}
+
+function Write-UpdateLog([string]$msg) {{
+    try {{
+        $ts = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+        Add-Content -LiteralPath $logFile -Value "[$ts] $msg" -Encoding UTF8 -ErrorAction SilentlyContinue
+    }} catch {{}}
+}}
+
+Write-UpdateLog "Starting Windows update helper (pid=$targetPid, src=$src, dst=$dst)"
+
+for ($i = 0; $i -lt 160; $i++) {{
+    if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) {{ break }}
+    Start-Sleep -Milliseconds 250
+}}
+Start-Sleep -Milliseconds 400
+
+$backup = "$dst.old"
+$stagedLocal = "$dst.new"
+$replaced = $false
+$lastErr = ""
+
+for ($attempt = 0; $attempt -lt 30; $attempt++) {{
+    try {{
+        if (-not (Test-Path -LiteralPath $src)) {{
+            throw "Staged update binary missing: $src"
+        }}
+        if (Test-Path -LiteralPath $stagedLocal) {{
+            Remove-Item -LiteralPath $stagedLocal -Force -ErrorAction SilentlyContinue
+        }}
+        # Copy-Item works across different volumes (e.g. C:\Users\... -> D:\...)
+        Copy-Item -LiteralPath $src -Destination $stagedLocal -Force -ErrorAction Stop
+        if (Test-Path -LiteralPath $backup) {{
+            Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+        }}
+        if (Test-Path -LiteralPath $dst) {{
+            Move-Item -LiteralPath $dst -Destination $backup -Force -ErrorAction Stop
+        }}
+        Move-Item -LiteralPath $stagedLocal -Destination $dst -Force -ErrorAction Stop
+        Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue
+        $replaced = $true
+        Write-UpdateLog "Swap succeeded on attempt $attempt"
+        break
+    }} catch {{
+        $lastErr = $_.Exception.Message
+        Write-UpdateLog "Attempt $attempt failed: $lastErr"
+        if ((Test-Path -LiteralPath $backup) -and (-not (Test-Path -LiteralPath $dst))) {{
+            Move-Item -LiteralPath $backup -Destination $dst -Force -ErrorAction SilentlyContinue
+        }}
+        if (Test-Path -LiteralPath $stagedLocal) {{
+            Remove-Item -LiteralPath $stagedLocal -Force -ErrorAction SilentlyContinue
+        }}
+        if ($lastErr -match 'Access to the path|UnauthorizedAccess|denied') {{
+            break
+        }}
+        Start-Sleep -Milliseconds 300
+    }}
+}}
+
+if ((-not $replaced) -and ($lastErr -match 'Access to the path|UnauthorizedAccess|denied')) {{
+    Write-UpdateLog "Attempting elevated swap via UAC for $dst"
+    try {{
+        $elevatedCmd = "& {{ `$ErrorActionPreference='Stop'; Copy-Item -LiteralPath '$($src -replace "'","''")' -Destination '$($stagedLocal -replace "'","''")' -Force; if (Test-Path -LiteralPath '$($backup -replace "'","''")') {{ Remove-Item -LiteralPath '$($backup -replace "'","''")' -Force -ErrorAction SilentlyContinue }}; Move-Item -LiteralPath '$($dst -replace "'","''")' -Destination '$($backup -replace "'","''")' -Force; Move-Item -LiteralPath '$($stagedLocal -replace "'","''")' -Destination '$($dst -replace "'","''")' -Force; Remove-Item -LiteralPath '$($backup -replace "'","''")' -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath '$($src -replace "'","''")' -Force -ErrorAction SilentlyContinue }}"
+        $proc = Start-Process -FilePath "powershell.exe" -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList @("-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-Command",$elevatedCmd)
+        if ($proc -and $proc.ExitCode -eq 0) {{
+            $replaced = $true
+            $lastErr = ""
+            Write-UpdateLog "Elevated swap succeeded"
+        }} else {{
+            $lastErr = "Elevated update failed or was cancelled (exit=$($proc.ExitCode))"
+            Write-UpdateLog $lastErr
+        }}
+    }} catch {{
+        $lastErr = "Elevated update cancelled or failed: $($_.Exception.Message)"
+        Write-UpdateLog $lastErr
+    }}
+}}
+
+if ($replaced) {{
+    Remove-Item -LiteralPath $meta -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $errFile -Force -ErrorAction SilentlyContinue
+}} else {{
+    if (-not $lastErr) {{ $lastErr = "Could not replace $dst" }}
+    try {{ Set-Content -LiteralPath $errFile -Value $lastErr -Encoding UTF8 -ErrorAction SilentlyContinue }} catch {{}}
+    Write-UpdateLog "Update failed; relaunching previous binary. Error: $lastErr"
+}}
+
+try {{
+    Start-Process -FilePath $dst -WorkingDirectory (Split-Path -Parent $dst) | Out-Null
+    Write-UpdateLog "Relaunched $dst"
+}} catch {{
+    Write-UpdateLog "Failed to relaunch ${dst}: $($_.Exception.Message)"
+}}
+
+Remove-Item -LiteralPath $selfScript -Force -ErrorAction SilentlyContinue
+"#,
+        pid = pid,
+        src = ps_single_quote(&staged_exe.to_string_lossy()),
+        dst = ps_single_quote(&current_exe.to_string_lossy()),
+        meta = ps_single_quote(&meta_path.to_string_lossy()),
+        self_script = ps_single_quote(&script_path.to_string_lossy()),
+        log_file = ps_single_quote(&log_path.to_string_lossy()),
+        err_file = ps_single_quote(&error_path.to_string_lossy()),
+    )
+}
+
+pub fn build_macos_update_script(
+    pid: u32,
+    extracted_app: &Path,
+    target_app: &Path,
+    staged_archive: &Path,
+    extract_dir: &Path,
+    meta_path: &Path,
+    script_path: &Path,
+    log_path: &Path,
+    error_path: &Path,
+    relaunch_cmd: &str,
+) -> String {
+    format!(
+        r#"#!/bin/sh
+# Webbee Desktop macOS self-update helper — never aborts before relaunching the app.
+set +e
+PID={pid}
+NEW_APP={new_app}
+TARGET_APP={target_app}
+STAGE_APP="${{TARGET_APP}}.new.{pid}"
+BACKUP_APP="${{TARGET_APP}}.old.{pid}"
+ARCHIVE={archive}
+EXTRACT_DIR={extract_dir}
+META={meta}
+SELF_SCRIPT={self_script}
+LOG_FILE={log_file}
+ERR_FILE={err_file}
+RELAUNCH_CMD={relaunch_cmd}
+
+log() {{
+  printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo now)" "$1" >> "$LOG_FILE" 2>/dev/null || true
+}}
+
+log "Starting macOS update helper (pid=$PID, target=$TARGET_APP, new=$NEW_APP)"
+
+# Wait for the running app process to exit cleanly (up to 30s)
+i=0
+while kill -0 "$PID" 2>/dev/null; do
+  i=$((i + 1))
+  if [ "$i" -ge 120 ]; then
+    log "Timed out waiting for pid $PID to exit; continuing anyway"
+    break
+  fi
+  sleep 0.25
+done
+sleep 0.3
+
+REPLACED=0
+LAST_ERR=""
+
+if [ ! -d "$NEW_APP" ]; then
+  LAST_ERR="Extracted update bundle is missing: $NEW_APP"
+  log "$LAST_ERR"
+else
+  # Stage inside the same parent directory as TARGET_APP so mv is an atomic same-volume rename.
+  rm -rf "$STAGE_APP" "$BACKUP_APP" 2>/dev/null || true
+  if /usr/bin/ditto "$NEW_APP" "$STAGE_APP" >> "$LOG_FILE" 2>&1; then
+    if mv "$TARGET_APP" "$BACKUP_APP" >> "$LOG_FILE" 2>&1; then
+      if mv "$STAGE_APP" "$TARGET_APP" >> "$LOG_FILE" 2>&1; then
+        rm -rf "$BACKUP_APP" 2>/dev/null || true
+        REPLACED=1
+        log "Atomic bundle swap succeeded"
+      else
+        LAST_ERR="Failed to move staged bundle into $TARGET_APP"
+        log "$LAST_ERR — restoring backup"
+        mv "$BACKUP_APP" "$TARGET_APP" >> "$LOG_FILE" 2>&1 || true
+        rm -rf "$STAGE_APP" 2>/dev/null || true
+      fi
+    else
+      LAST_ERR="Permission denied moving $TARGET_APP to backup"
+      log "$LAST_ERR"
+      rm -rf "$STAGE_APP" 2>/dev/null || true
+    fi
+  else
+    LAST_ERR="Permission denied staging update next to $TARGET_APP"
+    log "$LAST_ERR"
+    rm -rf "$STAGE_APP" 2>/dev/null || true
+  fi
+
+  # Fallback: try direct in-place ditto if atomic rename failed (e.g. directory write restricted)
+  if [ "$REPLACED" -eq 0 ] && [ -w "$TARGET_APP" ]; then
+    log "Trying in-place ditto update into $TARGET_APP"
+    if /usr/bin/ditto "$NEW_APP" "$TARGET_APP" >> "$LOG_FILE" 2>&1; then
+      REPLACED=1
+      LAST_ERR=""
+      log "In-place ditto update succeeded"
+    else
+      LAST_ERR="In-place ditto update failed for $TARGET_APP"
+      log "$LAST_ERR"
+    fi
+  fi
+
+  # Fallback: request macOS administrator privileges via osascript when /Applications requires elevation
+  if [ "$REPLACED" -eq 0 ] && [ -x /usr/bin/osascript ]; then
+    log "Trying macOS administrator elevation via osascript"
+    if /usr/bin/osascript - "$NEW_APP" "$TARGET_APP" "$STAGE_APP" "$BACKUP_APP" >> "$LOG_FILE" 2>&1 <<'APPLESCRIPT'
+on run argv
+  set newApp to item 1 of argv
+  set targetApp to item 2 of argv
+  set stageApp to item 3 of argv
+  set backupApp to item 4 of argv
+  set cmd to "rm -rf " & quoted form of stageApp & " " & quoted form of backupApp & " && /usr/bin/ditto " & quoted form of newApp & " " & quoted form of stageApp & " && mv " & quoted form of targetApp & " " & quoted form of backupApp & " && mv " & quoted form of stageApp & " " & quoted form of targetApp & " && rm -rf " & quoted form of backupApp
+  do shell script cmd with administrator privileges
+end run
+APPLESCRIPT
+    then
+      REPLACED=1
+      LAST_ERR=""
+      log "Elevated macOS bundle swap succeeded"
+    else
+      LAST_ERR="macOS update could not replace $TARGET_APP (administrator permission required or cancelled)"
+      log "$LAST_ERR"
+    fi
+  fi
+fi
+
+if [ "$REPLACED" -eq 1 ]; then
+  /usr/bin/xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
+  rm -f "$META" "$ARCHIVE" "$ERR_FILE" 2>/dev/null || true
+  rm -rf "$EXTRACT_DIR" 2>/dev/null || true
+  log "Cleaned up staged artifacts after successful update"
+else
+  if [ -z "$LAST_ERR" ]; then
+    LAST_ERR="Could not replace $TARGET_APP"
+  fi
+  printf '%s\n' "$LAST_ERR" > "$ERR_FILE" 2>/dev/null || true
+  rm -rf "$EXTRACT_DIR" 2>/dev/null || true
+  log "Update did not complete; preserving staged archive and relaunching existing app. Error: $LAST_ERR"
+fi
+
+# Always relaunch the app so the user is never left with a closed window.
+if [ -n "$RELAUNCH_CMD" ]; then
+  "$RELAUNCH_CMD" "$TARGET_APP" >> "$LOG_FILE" 2>&1 || true
+else
+  if ! /usr/bin/open -n "$TARGET_APP" >> "$LOG_FILE" 2>&1; then
+    log "open -n failed; falling back to open without -n"
+    if ! /usr/bin/open "$TARGET_APP" >> "$LOG_FILE" 2>&1; then
+      log "open failed; launching binary directly"
+      BIN_PATH="$TARGET_APP/Contents/MacOS/webbee-code-desktop"
+      if [ -x "$BIN_PATH" ]; then
+        "$BIN_PATH" >/dev/null 2>&1 &
+      fi
+    fi
+  fi
+fi
+
+log "Relaunch triggered; removing helper script"
+rm -f "$SELF_SCRIPT" 2>/dev/null || true
+"#,
+        pid = pid,
+        new_app = shell_quote(extracted_app),
+        target_app = shell_quote(target_app),
+        archive = shell_quote(staged_archive),
+        extract_dir = shell_quote(extract_dir),
+        meta = shell_quote(meta_path),
+        self_script = shell_quote(script_path),
+        log_file = shell_quote(log_path),
+        err_file = shell_quote(error_path),
+        relaunch_cmd = shell_quote(Path::new(relaunch_cmd)),
+    )
+}
+
+pub fn build_linux_update_script(
+    pid: u32,
+    staged_path: &Path,
+    target_path: &Path,
+    meta_path: &Path,
+    script_path: &Path,
+    log_path: &Path,
+    error_path: &Path,
+) -> String {
+    format!(
+        r#"#!/bin/sh
+set +e
+PID={pid}
+SRC={src}
+DST={dst}
+TMP_DST="${{DST}}.new.{pid}"
+META={meta}
+SELF_SCRIPT={self_script}
+LOG_FILE={log_file}
+ERR_FILE={err_file}
+
+log() {{
+  printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo now)" "$1" >> "$LOG_FILE" 2>/dev/null || true
+}}
+
+log "Starting Linux update helper (pid=$PID, src=$SRC, dst=$DST)"
+
+i=0
+while kill -0 "$PID" 2>/dev/null; do
+  i=$((i + 1))
+  if [ "$i" -ge 120 ]; then break; fi
+  sleep 0.25
+done
+sleep 0.25
+
+REPLACED=0
+LAST_ERR=""
+if cp -f "$SRC" "$TMP_DST" >> "$LOG_FILE" 2>&1 && chmod 0755 "$TMP_DST" >> "$LOG_FILE" 2>&1 && mv -f "$TMP_DST" "$DST" >> "$LOG_FILE" 2>&1; then
+  REPLACED=1
+  log "Linux binary swap succeeded"
+else
+  LAST_ERR="Failed to replace $DST (check file permissions or update via package manager)"
+  log "$LAST_ERR"
+  rm -f "$TMP_DST" 2>/dev/null || true
+fi
+
+if [ "$REPLACED" -eq 1 ]; then
+  rm -f "$SRC" "$META" "$ERR_FILE" 2>/dev/null || true
+else
+  printf '%s\n' "$LAST_ERR" > "$ERR_FILE" 2>/dev/null || true
+fi
+
+nohup "$DST" >/dev/null 2>&1 &
+rm -f "$SELF_SCRIPT" 2>/dev/null || true
+"#,
+        pid = pid,
+        src = shell_quote(staged_path),
+        dst = shell_quote(target_path),
+        meta = shell_quote(meta_path),
+        self_script = shell_quote(script_path),
+        log_file = shell_quote(log_path),
+        err_file = shell_quote(error_path),
+    )
 }
 
 #[cfg(target_os = "windows")]
@@ -950,59 +1344,28 @@ fn spawn_platform_swap_and_relaunch(record: &StagedUpdateRecord) -> Result<(), S
     let updates_root = updates_dir()?;
     let script_path = updates_root.join(format!("apply-update-{}.ps1", std::process::id()));
     let meta_path = staged_metadata_path()?;
+    let log_path = update_log_path()?;
+    let error_path = last_update_error_path()?;
     let pid = std::process::id();
 
-    let script = format!(
-        r#"$ErrorActionPreference = 'Stop'
-$targetPid = {pid}
-$src = {src}
-$dst = {dst}
-$meta = {meta}
-$selfScript = {self_script}
+    clear_last_update_error();
 
-for ($i = 0; $i -lt 120; $i++) {{
-    if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) {{ break }}
-    Start-Sleep -Milliseconds 250
-}}
-
-$backup = "$dst.old"
-$replaced = $false
-for ($attempt = 0; $attempt -lt 30; $attempt++) {{
-    try {{
-        if (Test-Path -LiteralPath $backup) {{ Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue }}
-        if (Test-Path -LiteralPath $dst) {{ Move-Item -LiteralPath $dst -Destination $backup -Force }}
-        Move-Item -LiteralPath $src -Destination $dst -Force
-        if (Test-Path -LiteralPath $backup) {{ Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue }}
-        $replaced = $true
-        break
-    }} catch {{
-        if ((Test-Path -LiteralPath $backup) -and (-not (Test-Path -LiteralPath $dst))) {{
-            Move-Item -LiteralPath $backup -Destination $dst -Force -ErrorAction SilentlyContinue
-        }}
-        Start-Sleep -Milliseconds 300
-    }}
-}}
-
-if ($replaced) {{
-    Remove-Item -LiteralPath $meta -Force -ErrorAction SilentlyContinue
-    Start-Process -FilePath $dst
-}} else {{
-    Start-Process -FilePath $dst
-}}
-Remove-Item -LiteralPath $selfScript -Force -ErrorAction SilentlyContinue
-"#,
-        pid = pid,
-        src = ps_single_quote(&staged_exe.to_string_lossy()),
-        dst = ps_single_quote(&current_exe.to_string_lossy()),
-        meta = ps_single_quote(&meta_path.to_string_lossy()),
-        self_script = ps_single_quote(&script_path.to_string_lossy()),
+    let script = build_windows_update_script(
+        pid,
+        &staged_exe,
+        &current_exe,
+        &meta_path,
+        &script_path,
+        &log_path,
+        &error_path,
     );
 
     fs::write(&script_path, script)
         .map_err(|e| format!("Failed to write Windows updater helper script: {}", e))?;
 
+    // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP (never combine with DETACHED_PROCESS).
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
     std::process::Command::new("powershell.exe")
         .args([
@@ -1015,7 +1378,10 @@ Remove-Item -LiteralPath $selfScript -Force -ErrorAction SilentlyContinue
             "-File",
         ])
         .arg(&script_path)
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
         .spawn()
         .map_err(|e| format!("Failed to launch Windows updater helper: {}", e))?;
 
@@ -1025,12 +1391,14 @@ Remove-Item -LiteralPath $selfScript -Force -ErrorAction SilentlyContinue
 #[cfg(target_os = "macos")]
 fn spawn_platform_swap_and_relaunch(record: &StagedUpdateRecord) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
 
     let current_exe =
         std::env::current_exe().map_err(|e| format!("Cannot resolve current executable: {}", e))?;
     let target_app = resolve_macos_app_bundle(&current_exe).ok_or_else(|| {
         "Self-update on macOS requires running from Webbee Desktop.app bundle".to_string()
     })?;
+    check_macos_bundle_updatable(&target_app)?;
 
     let staged_archive = PathBuf::from(&record.artifact_path);
     let updates_root = updates_dir()?;
@@ -1065,63 +1433,42 @@ fn spawn_platform_swap_and_relaunch(record: &StagedUpdateRecord) -> Result<(), S
 
     let script_path = updates_root.join(format!("apply-update-{}.sh", std::process::id()));
     let meta_path = staged_metadata_path()?;
+    let log_path = update_log_path()?;
+    let error_path = last_update_error_path()?;
     let pid = std::process::id();
 
-    let script = format!(
-        r#"#!/bin/sh
-set -eu
-PID={pid}
-NEW_APP={new_app}
-TARGET_APP={target_app}
-BACKUP_APP="${{TARGET_APP}}.old"
-ARCHIVE={archive}
-EXTRACT_DIR={extract_dir}
-META={meta}
-SELF_SCRIPT={self_script}
+    clear_last_update_error();
 
-i=0
-while kill -0 "$PID" 2>/dev/null; do
-  i=$((i + 1))
-  if [ "$i" -ge 120 ]; then break; fi
-  sleep 0.25
-done
-
-rm -rf "$BACKUP_APP" 2>/dev/null || true
-if mv "$TARGET_APP" "$BACKUP_APP" 2>/dev/null; then
-  if mv "$NEW_APP" "$TARGET_APP" 2>/dev/null; then
-    rm -rf "$BACKUP_APP" 2>/dev/null || true
-  else
-    mv "$BACKUP_APP" "$TARGET_APP" 2>/dev/null || true
-    exit 1
-  fi
-else
-  /usr/bin/ditto "$NEW_APP" "$TARGET_APP"
-fi
-
-/usr/bin/xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
-rm -f "$META" "$ARCHIVE" "$SELF_SCRIPT" 2>/dev/null || true
-rm -rf "$EXTRACT_DIR" 2>/dev/null || true
-/usr/bin/open -n "$TARGET_APP"
-"#,
-        pid = pid,
-        new_app = shell_quote(&extracted_app),
-        target_app = shell_quote(&target_app),
-        archive = shell_quote(&staged_archive),
-        extract_dir = shell_quote(&extract_dir),
-        meta = shell_quote(&meta_path),
-        self_script = shell_quote(&script_path),
+    let script = build_macos_update_script(
+        pid,
+        &extracted_app,
+        &target_app,
+        &staged_archive,
+        &extract_dir,
+        &meta_path,
+        &script_path,
+        &log_path,
+        &error_path,
+        "",
     );
 
     fs::write(&script_path, script)
         .map_err(|e| format!("Failed to write macOS updater helper script: {}", e))?;
     let _ = fs::set_permissions(&script_path, fs::Permissions::from_mode(0o700));
 
-    std::process::Command::new("/bin/sh")
-        .arg(&script_path)
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.arg(&script_path)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
+        .stderr(std::process::Stdio::null());
+    // Detach into a new session so app.exit(0) / LaunchServices cannot terminate the helper.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    cmd.spawn()
         .map_err(|e| format!("Failed to launch macOS updater helper: {}", e))?;
 
     Ok(())
@@ -1130,6 +1477,7 @@ rm -rf "$EXTRACT_DIR" 2>/dev/null || true
 #[cfg(target_os = "linux")]
 fn spawn_platform_swap_and_relaunch(record: &StagedUpdateRecord) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
 
     let target_path = std::env::var_os("APPIMAGE")
         .map(PathBuf::from)
@@ -1143,48 +1491,38 @@ fn spawn_platform_swap_and_relaunch(record: &StagedUpdateRecord) -> Result<(), S
     let updates_root = updates_dir()?;
     let script_path = updates_root.join(format!("apply-update-{}.sh", std::process::id()));
     let meta_path = staged_metadata_path()?;
+    let log_path = update_log_path()?;
+    let error_path = last_update_error_path()?;
     let pid = std::process::id();
 
-    let script = format!(
-        r#"#!/bin/sh
-set -eu
-PID={pid}
-SRC={src}
-DST={dst}
-TMP_DST="${{DST}}.new"
-META={meta}
-SELF_SCRIPT={self_script}
+    clear_last_update_error();
 
-i=0
-while kill -0 "$PID" 2>/dev/null; do
-  i=$((i + 1))
-  if [ "$i" -ge 120 ]; then break; fi
-  sleep 0.25
-done
-
-cp -f "$SRC" "$TMP_DST"
-chmod 0755 "$TMP_DST"
-mv -f "$TMP_DST" "$DST"
-rm -f "$SRC" "$META" "$SELF_SCRIPT" 2>/dev/null || true
-nohup "$DST" >/dev/null 2>&1 &
-"#,
-        pid = pid,
-        src = shell_quote(&staged_path),
-        dst = shell_quote(&target_path),
-        meta = shell_quote(&meta_path),
-        self_script = shell_quote(&script_path),
+    let script = build_linux_update_script(
+        pid,
+        &staged_path,
+        &target_path,
+        &meta_path,
+        &script_path,
+        &log_path,
+        &error_path,
     );
 
     fs::write(&script_path, script)
         .map_err(|e| format!("Failed to write Linux updater helper script: {}", e))?;
     let _ = fs::set_permissions(&script_path, fs::Permissions::from_mode(0o700));
 
-    std::process::Command::new("/bin/sh")
-        .arg(&script_path)
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.arg(&script_path)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
+        .stderr(std::process::Stdio::null());
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    cmd.spawn()
         .map_err(|e| format!("Failed to launch Linux updater helper: {}", e))?;
 
     Ok(())
@@ -1196,7 +1534,19 @@ fn spawn_platform_swap_and_relaunch(_record: &StagedUpdateRecord) -> Result<(), 
 }
 
 fn restore_or_cleanup_staged_on_startup(app: &AppHandle) {
+    let prev_error = read_and_clear_last_update_error();
     let Some(record) = load_staged_record() else {
+        if let Some(err) = prev_error {
+            set_and_emit_status(
+                app,
+                UpdateStatus {
+                    status: UpdatePhase::Error,
+                    current_version: CURRENT_APP_VERSION.to_string(),
+                    error: Some(err),
+                    ..Default::default()
+                },
+            );
+        }
         return;
     };
     if record.platform_key != current_platform_key() || !is_newer_version(CURRENT_APP_VERSION, &record.version) {
@@ -1218,7 +1568,7 @@ fn restore_or_cleanup_staged_on_startup(app: &AppHandle) {
                 notes: record.notes,
                 downloaded_bytes: size,
                 total_bytes: Some(size),
-                error: None,
+                error: prev_error,
             },
         );
     } else {

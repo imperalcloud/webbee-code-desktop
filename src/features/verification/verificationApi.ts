@@ -25,6 +25,7 @@ import type {
   CanonicalAgentState,
   ConfirmationDecideResponse,
   ConfirmationGate,
+  DecisionRequestOptions,
   DeviceApproveResponse,
   DeviceDenyResponse,
   GateDecision,
@@ -165,6 +166,15 @@ export function normalizeConfirmationGate(raw: unknown): ConfirmationGate | null
   if (!confirmationId) return null;
 
   const requiresPanelRelease = Boolean(obj.requires_panel_release);
+  const kind = asString(obj.kind);
+  const level = asNumber(obj.level);
+  const codeGate = Boolean(obj.code_gate) || kind === 'code_gate';
+  const requiresDeviceAssertion =
+    Boolean(obj.requires_device_assertion) ||
+    codeGate ||
+    (typeof level === 'number' && level >= 2) ||
+    kind === 'money' ||
+    requiresPanelRelease;
   const paramsRaw = obj.params;
   const params =
     paramsRaw && typeof paramsRaw === 'object' && !Array.isArray(paramsRaw)
@@ -173,7 +183,11 @@ export function normalizeConfirmationGate(raw: unknown): ConfirmationGate | null
 
   return {
     confirmation_id: confirmationId,
+    action_id: asString(obj.action_id),
     action: asString(obj.action) ?? 'action',
+    kind,
+    level,
+    code_gate: codeGate || undefined,
     app_id: asString(obj.app_id),
     params,
     user_id: asString(obj.user_id) ?? '',
@@ -184,6 +198,7 @@ export function normalizeConfirmationGate(raw: unknown): ConfirmationGate | null
         : undefined,
     ttl: asNumber(obj.ttl),
     requires_panel_release: requiresPanelRelease,
+    requires_device_assertion: requiresDeviceAssertion || undefined,
     // Derived on host per Part 1 contract: requires_panel_release === true => human_only
     human_only: requiresPanelRelease || Boolean(obj.human_only),
     released_via: asString(obj.released_via),
@@ -545,32 +560,81 @@ export class VerificationApiClient {
   }
 
   /**
-   * POST /v1/confirmations/{confirmation_id}/{decision}
+   * Decision v1: POST /v1/confirmations/{confirmation_id}/decide
    *
-   * Gateway supports confirm | accept | reject | cancel.
-   * For denials, `/reject` is preferred (sets status="cancelled" + SSE event cleanly).
+   * Canonical contract:
+   * - Idempotency/binding key uses ONLY confirmation_id + action_id/decision (strictly NO `step`).
+   * - Supports `approve`, `reject`, and `answer` (with optional `answer` text and `device_assertion`).
+   * - Soft fallback to legacy `/v1/confirmations/{id}/{confirm|reject}` when gateway returns 404/405.
+   * - Preserves 409 `already_resolved` and 403 `panel_release_required` semantics cleanly.
    */
   async decideConfirmation(
     confirmationId: string,
-    decision: GateDecision
+    decision: GateDecision,
+    options?: DecisionRequestOptions
   ): Promise<ConfirmationDecideResponse> {
     const id = confirmationId.trim();
-    const actionPath: GateDecision = decision === 'cancel' ? 'reject' : decision;
-    const raw = await this.request<unknown>(
-      `/v1/confirmations/${encodeURIComponent(id)}/${actionPath}`,
-      {
-        method: 'POST',
-        body: JSON.stringify({}),
+    const canonicalDecision: 'approve' | 'reject' | 'answer' =
+      decision === 'answer'
+        ? 'answer'
+        : decision === 'approve' || decision === 'confirm' || decision === 'accept'
+          ? 'approve'
+          : 'reject';
+
+    const payload: Record<string, unknown> = {
+      confirmation_id: id,
+      decision: canonicalDecision,
+    };
+    if (options?.actionId?.trim()) {
+      payload.action_id = options.actionId.trim();
+    }
+    if (options?.answer?.trim()) {
+      payload.answer = options.answer.trim();
+    }
+    if (options?.deviceAssertion?.trim()) {
+      payload.device_assertion = options.deviceAssertion.trim();
+    }
+
+    let raw: unknown;
+    try {
+      raw = await this.request<unknown>(
+        `/v1/confirmations/${encodeURIComponent(id)}/decide`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+    } catch (err) {
+      if (
+        err instanceof VerificationApiError &&
+        (err.status === 404 || err.status === 405) &&
+        canonicalDecision !== 'answer'
+      ) {
+        const legacyActionPath = canonicalDecision === 'approve' ? 'confirm' : 'reject';
+        raw = await this.request<unknown>(
+          `/v1/confirmations/${encodeURIComponent(id)}/${legacyActionPath}`,
+          {
+            method: 'POST',
+            body: JSON.stringify({}),
+          }
+        );
+      } else {
+        throw err;
       }
-    );
+    }
+
     const obj = asRecord(raw);
     return {
       ok: obj.ok !== false,
       confirmation_id: asString(obj.confirmation_id) ?? id,
       status:
         asString(obj.status) ??
-        (actionPath === 'confirm' || actionPath === 'accept' ? 'confirmed' : 'cancelled'),
-      decision: actionPath,
+        (canonicalDecision === 'approve'
+          ? 'confirmed'
+          : canonicalDecision === 'answer'
+            ? 'answered'
+            : 'cancelled'),
+      decision: canonicalDecision,
       released_via: asString(obj.released_via),
       released_at:
         typeof obj.released_at === 'number' || typeof obj.released_at === 'string'

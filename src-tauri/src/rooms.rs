@@ -15,6 +15,25 @@ use crate::keychain;
 use crate::settings_store;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ShareRecipientSummary {
+    pub id: String,
+    pub label: String,
+    pub kind: String, // "user" | "agent"
+    #[serde(default)]
+    pub right: Option<String>, // "view" | "work" | "decide" | "manage"
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ConversationShareSummary {
+    pub shared: bool,
+    pub count: u64,
+    #[serde(default)]
+    pub direction: Option<String>, // "outgoing" | "incoming" | "both"
+    #[serde(default)]
+    pub recipients: Vec<ShareRecipientSummary>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ConversationSummary {
     pub id: String,
     pub title: String,
@@ -32,6 +51,8 @@ pub struct ConversationSummary {
     pub pinned: Option<bool>,
     #[serde(default)]
     pub project_id: Option<String>,
+    #[serde(default)]
+    pub share_summary: Option<ConversationShareSummary>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -72,7 +93,7 @@ fn build_voice_http_client() -> Result<Client, String> {
     Ok(VOICE_CLIENT.get().cloned().unwrap_or(built))
 }
 
-fn build_http_client() -> Result<Client, String> {
+pub(crate) fn build_http_client() -> Result<Client, String> {
     static SHARED_CLIENT: OnceLock<Client> = OnceLock::new();
     if let Some(c) = SHARED_CLIENT.get() {
         return Ok(c.clone());
@@ -103,7 +124,7 @@ fn build_sse_http_client() -> Result<Client, String> {
     Ok(SHARED_SSE_CLIENT.get_or_init(|| created).clone())
 }
 
-async fn resolve_gateway_and_token(
+pub(crate) async fn resolve_gateway_and_token(
     gateway_override: Option<String>,
 ) -> Result<(String, String), String> {
     let settings = settings_store::load_settings_sync();
@@ -130,7 +151,7 @@ async fn resolve_gateway_and_token(
     Ok((gw, creds.access_token))
 }
 
-async fn force_refresh_token(gw: &str) -> Option<String> {
+pub(crate) async fn force_refresh_token(gw: &str) -> Option<String> {
     keychain::refresh_credentials_if_needed(gw, true)
         .await
         .ok()
@@ -185,6 +206,7 @@ fn parse_conversation(v: &Value) -> Option<ConversationSummary> {
         .or_else(|| v.get("is_pinned"))
         .and_then(|x| x.as_bool());
     let project_id = first_non_empty_str(v, &["project_id", "folder_id"]);
+    let share_summary = parse_conversation_share_summary(v);
 
     Some(ConversationSummary {
         id,
@@ -200,6 +222,75 @@ fn parse_conversation(v: &Value) -> Option<ConversationSummary> {
         preview,
         pinned,
         project_id,
+        share_summary,
+    })
+}
+
+pub fn parse_conversation_share_summary(v: &Value) -> Option<ConversationShareSummary> {
+    if let Some(obj) = v.get("share_summary").and_then(|x| x.as_object()) {
+        let mut recipients: Vec<ShareRecipientSummary> = Vec::new();
+        if let Some(arr) = obj.get("recipients").and_then(|x| x.as_array()) {
+            for item in arr {
+                let id = first_non_empty_str(item, &["id", "grantee_id", "email", "user_id"])
+                    .unwrap_or_default();
+                let label = first_non_empty_str(
+                    item,
+                    &["label", "grantee_label", "display_name", "name", "email", "id"],
+                )
+                .unwrap_or_else(|| id.clone());
+                if label.is_empty() {
+                    continue;
+                }
+                let kind = first_non_empty_str(item, &["kind", "grantee_kind", "type"])
+                    .map(|k| if k.eq_ignore_ascii_case("agent") { "agent".to_string() } else { "user".to_string() })
+                    .unwrap_or_else(|| "user".to_string());
+                let right = first_non_empty_str(item, &["right", "role", "access"]);
+                recipients.push(ShareRecipientSummary {
+                    id: if id.is_empty() { label.clone() } else { id },
+                    label,
+                    kind,
+                    right,
+                });
+            }
+        }
+        let count = obj
+            .get("count")
+            .and_then(|x| x.as_u64())
+            .unwrap_or(recipients.len() as u64);
+        let shared = obj
+            .get("shared")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(count > 0 || !recipients.is_empty());
+        let direction = obj
+            .get("direction")
+            .and_then(|x| x.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        if shared || count > 0 || !recipients.is_empty() {
+            return Some(ConversationShareSummary {
+                shared,
+                count: count.max(recipients.len() as u64),
+                direction,
+                recipients,
+            });
+        }
+        return None;
+    }
+
+    let is_shared = v
+        .get("shared")
+        .or_else(|| v.get("is_shared"))
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false);
+    if !is_shared {
+        return None;
+    }
+    Some(ConversationShareSummary {
+        shared: true,
+        count: 1,
+        direction: None,
+        recipients: Vec::new(),
     })
 }
 
@@ -1394,7 +1485,7 @@ pub(crate) fn b64_encode(input: &[u8]) -> String {
     out
 }
 
-fn b64_decode(input: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn b64_decode(input: &str) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity((input.len() * 3) / 4);
     let mut buf: u32 = 0;
     let mut bits: u32 = 0;
@@ -1986,6 +2077,693 @@ pub async fn delete_chat_project(
             .get("unassigned_conversations")
             .and_then(|v| v.as_u64())
             .unwrap_or(0),
+        error: None,
+    })
+}
+
+// ─── Centralized Global Granular Share & Coworking (/v1/shares, /v1/agencies, /v1/roles) ───
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct CloudShareRecord {
+    pub id: String,
+    pub resource_type: String, // "conversation" | "project" | "agent" | "account"
+    pub resource_id: String,
+    #[serde(default)]
+    pub resource_label: Option<String>,
+    pub grantee_kind: String, // "user" | "agent"
+    pub grantee_id: String,
+    #[serde(default)]
+    pub grantee_label: Option<String>,
+    pub right: String, // "view" | "work" | "decide" | "manage"
+    #[serde(default)]
+    pub constraints: Option<Value>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    #[serde(default)]
+    pub granted_by: Option<String>,
+    #[serde(default)]
+    pub granted_by_label: Option<String>,
+    #[serde(default)]
+    pub responsible_user: Option<String>,
+    #[serde(default)]
+    pub direction: Option<String>, // "outgoing" | "incoming"
+    #[serde(default)]
+    pub status: Option<String>, // "active" | "pending" | "revoked" | "expired"
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SharesListResult {
+    pub ok: bool,
+    pub status: u16,
+    pub unsupported: bool,
+    pub version: u64,
+    pub shares: Vec<CloudShareRecord>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ShareMutationResult {
+    pub ok: bool,
+    pub status: u16,
+    pub unsupported: bool,
+    pub share: Option<CloudShareRecord>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ShareDeleteResult {
+    pub ok: bool,
+    pub status: u16,
+    pub unsupported: bool,
+    pub revoked_id: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct AgencySummary {
+    pub agency_id: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub domain: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct AgenciesListResult {
+    pub ok: bool,
+    pub status: u16,
+    pub agencies: Vec<AgencySummary>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct PlatformRoleSummary {
+    pub id: String,
+    pub name: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub default_scopes: Vec<String>,
+    #[serde(default)]
+    pub is_system: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct RolesListResult {
+    pub ok: bool,
+    pub status: u16,
+    pub roles: Vec<PlatformRoleSummary>,
+    pub error: Option<String>,
+}
+
+pub fn normalize_share_right(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "work" | "works" | "editor" | "edit" | "write" => "work".to_string(),
+        "decide" | "decides" | "approver" | "approve" => "decide".to_string(),
+        "manage" | "manages" | "admin" | "owner" => "manage".to_string(),
+        _ => "view".to_string(),
+    }
+}
+
+pub fn normalize_share_resource_type(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "project" | "projects" | "chat_project" => "project".to_string(),
+        "agent" | "agents" | "session" | "agent_session" => "agent".to_string(),
+        "account" | "workspace" | "agency" => "account".to_string(),
+        _ => "conversation".to_string(),
+    }
+}
+
+pub fn parse_cloud_share(v: &Value) -> Option<CloudShareRecord> {
+    let id = first_non_empty_str(v, &["id", "share_id"])?;
+    let resource_type = first_non_empty_str(v, &["resource_type", "scope", "target_type"])
+        .map(|s| normalize_share_resource_type(&s))
+        .unwrap_or_else(|| "conversation".to_string());
+    let resource_id = first_non_empty_str(v, &["resource_id", "target_id"])?;
+    let resource_label = first_non_empty_str(v, &["resource_label", "resource_name", "title"]);
+    let grantee_kind = first_non_empty_str(v, &["grantee_kind", "recipient_kind", "kind"])
+        .map(|k| if k.eq_ignore_ascii_case("agent") { "agent".to_string() } else { "user".to_string() })
+        .unwrap_or_else(|| "user".to_string());
+    let grantee_id = first_non_empty_str(v, &["grantee_id", "recipient_id", "email", "user_id"])?;
+    let grantee_label = first_non_empty_str(
+        v,
+        &["grantee_label", "recipient_label", "display_name", "name", "email"],
+    )
+    .or_else(|| Some(grantee_id.clone()));
+    let right = first_non_empty_str(v, &["right", "role", "access"])
+        .map(|r| normalize_share_right(&r))
+        .unwrap_or_else(|| "view".to_string());
+    let constraints = v.get("constraints").cloned().filter(|c| !c.is_null());
+    let expires_at = first_non_empty_str(v, &["expires_at", "expiration_date"]);
+    let granted_by = first_non_empty_str(v, &["granted_by", "owner_id", "issuer_id"]);
+    let granted_by_label = first_non_empty_str(v, &["granted_by_label", "owner_label", "issuer_label"]);
+    let responsible_user = first_non_empty_str(v, &["responsible_user", "responsible_id"]);
+    let direction = first_non_empty_str(v, &["direction"]);
+    let status = first_non_empty_str(v, &["status"]).or_else(|| Some("active".to_string()));
+    let created_at = first_non_empty_str(v, &["created_at", "createdAt"]);
+    let updated_at = first_non_empty_str(v, &["updated_at", "updatedAt"]).or_else(|| created_at.clone());
+
+    Some(CloudShareRecord {
+        id,
+        resource_type,
+        resource_id,
+        resource_label,
+        grantee_kind,
+        grantee_id,
+        grantee_label,
+        right,
+        constraints,
+        expires_at,
+        granted_by,
+        granted_by_label,
+        responsible_user,
+        direction,
+        status,
+        created_at,
+        updated_at,
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_shares(
+    resource_type: Option<String>,
+    resource_id: Option<String>,
+    direction: Option<String>,
+    gateway_url: Option<String>,
+) -> Result<SharesListResult, String> {
+    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let client = build_http_client()?;
+    let mut params: Vec<(String, String)> = Vec::new();
+    if let Some(rt) = resource_type.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        params.push(("resource_type".to_string(), normalize_share_resource_type(&rt)));
+    }
+    if let Some(rid) = resource_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        params.push(("resource_id".to_string(), rid));
+    }
+    if let Some(dir) = direction.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        params.push(("direction".to_string(), dir));
+    }
+    let url = format!("{}/v1/shares", gw);
+
+    let mut resp = client
+        .get(&url)
+        .query(&params)
+        .bearer_auth(&token)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch shares: {}", e))?;
+
+    if resp.status().as_u16() == 401 {
+        if let Some(fresh) = force_refresh_token(&gw).await {
+            resp = client
+                .get(&url)
+                .query(&params)
+                .bearer_auth(&fresh)
+                .header("Accept", "application/json")
+                .send()
+                .await
+                .map_err(|e| format!("Failed to fetch shares: {}", e))?;
+        }
+    }
+
+    let status = resp.status().as_u16();
+    let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+
+    if is_projects_endpoint_unsupported(status) {
+        return Ok(SharesListResult {
+            ok: false,
+            status,
+            unsupported: true,
+            version: 0,
+            shares: Vec::new(),
+            error: Some(extract_chat_project_error_detail(
+                &payload,
+                format!("Cloud shares endpoint unavailable (HTTP {})", status),
+            )),
+        });
+    }
+
+    if !(200..300).contains(&status) {
+        return Ok(SharesListResult {
+            ok: false,
+            status,
+            unsupported: false,
+            version: 0,
+            shares: Vec::new(),
+            error: Some(extract_chat_project_error_detail(
+                &payload,
+                format!("Gateway HTTP {} listing shares", status),
+            )),
+        });
+    }
+
+    let version = payload.get("version").and_then(|v| v.as_u64()).unwrap_or(1);
+    let raw_list = payload
+        .get("shares")
+        .and_then(|v| v.as_array())
+        .or_else(|| payload.get("items").and_then(|v| v.as_array()))
+        .or_else(|| payload.as_array());
+    let shares = raw_list
+        .map(|arr| arr.iter().filter_map(parse_cloud_share).collect())
+        .unwrap_or_default();
+
+    Ok(SharesListResult {
+        ok: true,
+        status,
+        unsupported: false,
+        version,
+        shares,
+        error: None,
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn create_share(
+    resource_type: String,
+    resource_id: String,
+    resource_label: Option<String>,
+    grantee_kind: String,
+    grantee_id: String,
+    grantee_label: Option<String>,
+    right: String,
+    constraints: Option<Value>,
+    expires_at: Option<String>,
+    gateway_url: Option<String>,
+) -> Result<ShareMutationResult, String> {
+    let rid = resource_id.trim().to_string();
+    let gid = grantee_id.trim().to_string();
+    if rid.is_empty() {
+        return Err("resource_id is required".to_string());
+    }
+    if gid.is_empty() {
+        return Err("grantee_id is required".to_string());
+    }
+
+    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let client = build_http_client()?;
+    let url = format!("{}/v1/shares", gw);
+
+    let mut body_map = serde_json::Map::new();
+    body_map.insert(
+        "resource_type".to_string(),
+        Value::String(normalize_share_resource_type(&resource_type)),
+    );
+    body_map.insert("resource_id".to_string(), Value::String(rid));
+    if let Some(rl) = resource_label.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        body_map.insert("resource_label".to_string(), Value::String(rl));
+    }
+    let gk = if grantee_kind.trim().eq_ignore_ascii_case("agent") {
+        "agent".to_string()
+    } else {
+        "user".to_string()
+    };
+    body_map.insert("grantee_kind".to_string(), Value::String(gk));
+    body_map.insert("grantee_id".to_string(), Value::String(gid));
+    if let Some(gl) = grantee_label.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        body_map.insert("grantee_label".to_string(), Value::String(gl));
+    }
+    body_map.insert("right".to_string(), Value::String(normalize_share_right(&right)));
+    if let Some(c) = constraints.filter(|v| !v.is_null()) {
+        body_map.insert("constraints".to_string(), c);
+    }
+    if let Some(exp) = expires_at.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        body_map.insert("expires_at".to_string(), Value::String(exp));
+    }
+    let body = Value::Object(body_map);
+
+    let mut resp = client
+        .post(&url)
+        .bearer_auth(&token)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to create share: {}", e))?;
+
+    if resp.status().as_u16() == 401 {
+        if let Some(fresh) = force_refresh_token(&gw).await {
+            resp = client
+                .post(&url)
+                .bearer_auth(&fresh)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| format!("Failed to create share: {}", e))?;
+        }
+    }
+
+    let status = resp.status().as_u16();
+    let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+
+    if is_projects_endpoint_unsupported(status) {
+        return Ok(ShareMutationResult {
+            ok: false,
+            status,
+            unsupported: true,
+            share: None,
+            error: Some(extract_chat_project_error_detail(
+                &payload,
+                format!("Cloud shares endpoint unavailable (HTTP {})", status),
+            )),
+        });
+    }
+
+    if !(200..300).contains(&status) {
+        return Ok(ShareMutationResult {
+            ok: false,
+            status,
+            unsupported: false,
+            share: None,
+            error: Some(extract_chat_project_error_detail(
+                &payload,
+                format!("Gateway HTTP {} creating share", status),
+            )),
+        });
+    }
+
+    let share = payload
+        .get("share")
+        .and_then(parse_cloud_share)
+        .or_else(|| parse_cloud_share(&payload));
+
+    Ok(ShareMutationResult {
+        ok: true,
+        status,
+        unsupported: false,
+        share,
+        error: None,
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn update_share(
+    share_id: String,
+    right: Option<String>,
+    constraints: Option<Value>,
+    expires_at: Option<String>,
+    gateway_url: Option<String>,
+) -> Result<ShareMutationResult, String> {
+    validate_safe_id(&share_id, "share_id")?;
+    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let client = build_http_client()?;
+    let url = format!("{}/v1/shares/{}", gw, share_id);
+
+    let mut body_map = serde_json::Map::new();
+    if let Some(r) = right.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        body_map.insert("right".to_string(), Value::String(normalize_share_right(&r)));
+    }
+    if let Some(c) = constraints {
+        body_map.insert("constraints".to_string(), c);
+    }
+    if let Some(exp) = expires_at {
+        let trimmed = exp.trim().to_string();
+        if trimmed.is_empty() {
+            body_map.insert("expires_at".to_string(), Value::Null);
+        } else {
+            body_map.insert("expires_at".to_string(), Value::String(trimmed));
+        }
+    }
+    let body = Value::Object(body_map);
+
+    let mut resp = client
+        .patch(&url)
+        .bearer_auth(&token)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to update share: {}", e))?;
+
+    if resp.status().as_u16() == 401 {
+        if let Some(fresh) = force_refresh_token(&gw).await {
+            resp = client
+                .patch(&url)
+                .bearer_auth(&fresh)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| format!("Failed to update share: {}", e))?;
+        }
+    }
+
+    let status = resp.status().as_u16();
+    let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+
+    if is_projects_endpoint_unsupported(status) {
+        return Ok(ShareMutationResult {
+            ok: false,
+            status,
+            unsupported: true,
+            share: None,
+            error: Some(extract_chat_project_error_detail(
+                &payload,
+                format!("Cloud shares endpoint unavailable (HTTP {})", status),
+            )),
+        });
+    }
+
+    if !(200..300).contains(&status) {
+        return Ok(ShareMutationResult {
+            ok: false,
+            status,
+            unsupported: false,
+            share: None,
+            error: Some(extract_chat_project_error_detail(
+                &payload,
+                format!("Gateway HTTP {} updating share", status),
+            )),
+        });
+    }
+
+    let share = payload
+        .get("share")
+        .and_then(parse_cloud_share)
+        .or_else(|| parse_cloud_share(&payload));
+
+    Ok(ShareMutationResult {
+        ok: true,
+        status,
+        unsupported: false,
+        share,
+        error: None,
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn delete_share(
+    share_id: String,
+    gateway_url: Option<String>,
+) -> Result<ShareDeleteResult, String> {
+    validate_safe_id(&share_id, "share_id")?;
+    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let client = build_http_client()?;
+    let url = format!("{}/v1/shares/{}", gw, share_id);
+
+    let mut resp = client
+        .delete(&url)
+        .bearer_auth(&token)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to revoke share: {}", e))?;
+
+    if resp.status().as_u16() == 401 {
+        if let Some(fresh) = force_refresh_token(&gw).await {
+            resp = client
+                .delete(&url)
+                .bearer_auth(&fresh)
+                .send()
+                .await
+                .map_err(|e| format!("Failed to revoke share: {}", e))?;
+        }
+    }
+
+    let status = resp.status().as_u16();
+    let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+
+    if is_projects_endpoint_unsupported(status) {
+        return Ok(ShareDeleteResult {
+            ok: false,
+            status,
+            unsupported: true,
+            revoked_id: None,
+            error: Some(extract_chat_project_error_detail(
+                &payload,
+                format!("Cloud shares endpoint unavailable (HTTP {})", status),
+            )),
+        });
+    }
+
+    if !(200..300).contains(&status) {
+        return Ok(ShareDeleteResult {
+            ok: false,
+            status,
+            unsupported: false,
+            revoked_id: None,
+            error: Some(extract_chat_project_error_detail(
+                &payload,
+                format!("Gateway HTTP {} revoking share", status),
+            )),
+        });
+    }
+
+    Ok(ShareDeleteResult {
+        ok: payload.get("ok").and_then(|v| v.as_bool()).unwrap_or(true),
+        status,
+        unsupported: false,
+        revoked_id: first_non_empty_str(&payload, &["revoked_id", "deleted_id"]).or(Some(share_id)),
+        error: None,
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_agencies(gateway_url: Option<String>) -> Result<AgenciesListResult, String> {
+    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let client = build_http_client()?;
+    let url = format!("{}/v1/agencies", gw);
+
+    let mut resp = client
+        .get(&url)
+        .bearer_auth(&token)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch agencies: {}", e))?;
+
+    if resp.status().as_u16() == 401 {
+        if let Some(fresh) = force_refresh_token(&gw).await {
+            resp = client
+                .get(&url)
+                .bearer_auth(&fresh)
+                .header("Accept", "application/json")
+                .send()
+                .await
+                .map_err(|e| format!("Failed to fetch agencies: {}", e))?;
+        }
+    }
+
+    let status = resp.status().as_u16();
+    let payload: Value = resp.json().await.unwrap_or_else(|_| json!([]));
+    if !(200..300).contains(&status) {
+        return Ok(AgenciesListResult {
+            ok: false,
+            status,
+            agencies: Vec::new(),
+            error: Some(extract_chat_project_error_detail(
+                &payload,
+                format!("Gateway HTTP {} listing agencies", status),
+            )),
+        });
+    }
+
+    let raw_list = payload
+        .as_array()
+        .or_else(|| payload.get("agencies").and_then(|v| v.as_array()));
+    let agencies = raw_list
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let agency_id = first_non_empty_str(item, &["agency_id", "id"])?;
+                    let display_name = first_non_empty_str(item, &["display_name", "name"])
+                        .unwrap_or_else(|| agency_id.clone());
+                    Some(AgencySummary {
+                        agency_id,
+                        display_name,
+                        domain: first_non_empty_str(item, &["domain"]),
+                        created_at: first_non_empty_str(item, &["created_at"]),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(AgenciesListResult {
+        ok: true,
+        status,
+        agencies,
+        error: None,
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_roles(gateway_url: Option<String>) -> Result<RolesListResult, String> {
+    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let client = build_http_client()?;
+    let url = format!("{}/v1/roles", gw);
+
+    let mut resp = client
+        .get(&url)
+        .bearer_auth(&token)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch roles: {}", e))?;
+
+    if resp.status().as_u16() == 401 {
+        if let Some(fresh) = force_refresh_token(&gw).await {
+            resp = client
+                .get(&url)
+                .bearer_auth(&fresh)
+                .header("Accept", "application/json")
+                .send()
+                .await
+                .map_err(|e| format!("Failed to fetch roles: {}", e))?;
+        }
+    }
+
+    let status = resp.status().as_u16();
+    let payload: Value = resp.json().await.unwrap_or_else(|_| json!([]));
+    if !(200..300).contains(&status) {
+        return Ok(RolesListResult {
+            ok: false,
+            status,
+            roles: Vec::new(),
+            error: Some(extract_chat_project_error_detail(
+                &payload,
+                format!("Gateway HTTP {} listing roles", status),
+            )),
+        });
+    }
+
+    let raw_list = payload
+        .as_array()
+        .or_else(|| payload.get("roles").and_then(|v| v.as_array()));
+    let roles = raw_list
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let id = first_non_empty_str(item, &["id"])?;
+                    let name = first_non_empty_str(item, &["name"])?;
+                    let display_name = first_non_empty_str(item, &["display_name", "name"])
+                        .unwrap_or_else(|| name.clone());
+                    let default_scopes = item
+                        .get("default_scopes")
+                        .and_then(|v| v.as_array())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|s| s.as_str().map(String::from))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let is_system = item.get("is_system").and_then(|v| v.as_bool()).unwrap_or(false);
+                    Some(PlatformRoleSummary {
+                        id,
+                        name,
+                        display_name,
+                        default_scopes,
+                        is_system,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(RolesListResult {
+        ok: true,
+        status,
+        roles,
         error: None,
     })
 }
@@ -2702,7 +3480,7 @@ pub struct ChatFileUploadResult {
     pub error: Option<String>,
 }
 
-fn build_upload_http_client() -> Result<Client, String> {
+pub(crate) fn build_upload_http_client() -> Result<Client, String> {
     Client::builder()
         .timeout(Duration::from_secs(90))
         .build()
@@ -3377,6 +4155,7 @@ mod tests {
                 preview: None,
                 pinned: None,
                 project_id: None,
+                share_summary: None,
             },
             ConversationSummary {
                 id: "c2".into(),
@@ -3392,6 +4171,7 @@ mod tests {
                 preview: None,
                 pinned: None,
                 project_id: None,
+                share_summary: None,
             },
             ConversationSummary {
                 id: "c3".into(),
@@ -3407,6 +4187,7 @@ mod tests {
                 preview: None,
                 pinned: None,
                 project_id: None,
+                share_summary: None,
             },
             ConversationSummary {
                 id: "c4".into(),
@@ -3422,6 +4203,7 @@ mod tests {
                 preview: None,
                 pinned: None,
                 project_id: None,
+                share_summary: None,
             },
             ConversationSummary {
                 id: "c5".into(),
@@ -3437,6 +4219,7 @@ mod tests {
                 preview: None,
                 pinned: None,
                 project_id: None,
+                share_summary: None,
             },
         ];
         let rooms = group_conversations_into_rooms(convs);

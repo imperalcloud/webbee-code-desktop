@@ -8,7 +8,13 @@
  * - Agents & Rooms: GET /v1/agents (fallback /v1/agents/rooms) + GET /v1/agents/live-sessions
  */
 
-export type GateDecision = 'confirm' | 'cancel' | 'accept' | 'reject';
+export type GateDecision = 'approve' | 'reject' | 'answer' | 'confirm' | 'cancel' | 'accept';
+
+export interface DecisionRequestOptions {
+  actionId?: string;
+  answer?: string;
+  deviceAssertion?: string;
+}
 
 export type VerificationSection = 'all' | 'approvals' | 'device' | 'sessions' | 'agents';
 
@@ -16,7 +22,11 @@ export type CanonicalAgentState = 'work' | 'wait' | 'fail' | 'idle';
 
 export interface ConfirmationGate {
   confirmation_id: string;
+  action_id?: string;
   action: string;
+  kind?: string;
+  level?: number;
+  code_gate?: boolean;
   app_id?: string;
   params?: Record<string, unknown>;
   user_id: string;
@@ -24,6 +34,7 @@ export interface ConfirmationGate {
   created_at?: number | string;
   ttl?: number;
   requires_panel_release: boolean;
+  requires_device_assertion?: boolean;
   /** Host-derived from requires_panel_release === true per room-nodes-contract-v2 Part 1. */
   human_only: boolean;
   released_via?: string;

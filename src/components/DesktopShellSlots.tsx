@@ -6,6 +6,7 @@ import {
   MessageSquare,
   Settings,
   ShoppingBag,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -15,6 +16,7 @@ import {
   type UIComponent,
 } from '@imperal/ui-kit';
 import { ConversationsView } from '../features/conversations/ConversationsView';
+import { CoworkingHubView } from '../features/coworking/CoworkingHubView';
 import { AgentsRoomView } from '../features/agents/AgentsRoomView';
 import { AppsView } from '../features/apps/AppsView';
 import { ExtAppView } from '../features/apps/ExtAppView';
@@ -35,6 +37,7 @@ import { StartLauncher } from './StartLauncher';
 
 const NAV_ICON: Partial<Record<NavSection, React.ReactNode>> = {
   conversation: <MessageSquare className="h-4 w-4 shrink-0" />,
+  coworking: <Users className="h-4 w-4 shrink-0" />,
   agents: <Bot className="h-4 w-4 shrink-0" />,
   apps: <ShoppingBag className="h-4 w-4 shrink-0" />,
   automations: <Clock className="h-4 w-4 shrink-0" />,
@@ -73,6 +76,10 @@ export const DesktopNavRailSlot: UIComponent = () => {
         return isRu
           ? 'Чаты, каналы, папки и локальные сессии Webbee Code'
           : 'Chats, channels, folders & local Webbee Code sessions';
+      case 'coworking':
+        return isRu
+          ? 'Команда, параллельные агенты и глобальный Share-доступ'
+          : 'Team collaboration, parallel agents & global Share access';
       case 'agents':
         return isRu ? 'Живой флот агентов и доски' : 'Live agent fleet & boards';
       case 'apps':
@@ -280,6 +287,16 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
             onNavigate={setActiveNav}
             newChatSignal={newChatSignal}
             enableLocalCoding={true}
+          />
+        )}
+
+        {activeNav === 'coworking' && enabledModules?.coworking !== false && (
+          <CoworkingHubView
+            ownerEmail={user.email}
+            ownerNickname={user.nickname}
+            ownerId={user.imperal_id || user.user_id || user.id}
+            onSessionSelect={(sid) => setActiveSessionId?.(sid)}
+            onNavigate={setActiveNav}
           />
         )}
 

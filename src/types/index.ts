@@ -227,6 +227,62 @@ export type AgentEventPayload = AgentStreamEvent;
 
 // ─── Rooms & Conversations Contracts ───────────────────────────────────────
 
+export type ShareResourceType = 'conversation' | 'project' | 'agent' | 'account';
+export type ShareGranteeKind = 'user' | 'agent';
+export type ShareRight = 'view' | 'work' | 'decide' | 'manage';
+export type ShareDirection = 'outgoing' | 'incoming';
+
+export interface ShareRecipientSummary {
+  id: string;
+  label: string;
+  kind: ShareGranteeKind;
+  right?: ShareRight | string | null;
+}
+
+export interface ConversationShareSummary {
+  shared: boolean;
+  count: number;
+  direction?: 'outgoing' | 'incoming' | 'both' | string | null;
+  recipients: ShareRecipientSummary[];
+}
+
+export interface CloudShareRecord {
+  id: string;
+  resource_type: ShareResourceType;
+  resource_id: string;
+  resource_label?: string | null;
+  grantee_kind: ShareGranteeKind;
+  grantee_id: string;
+  grantee_label?: string | null;
+  right: ShareRight;
+  constraints?: Record<string, unknown> | null;
+  expires_at?: string | null;
+  granted_by?: string | null;
+  granted_by_label?: string | null;
+  responsible_user?: string | null;
+  direction?: ShareDirection | string | null;
+  status?: 'active' | 'pending' | 'revoked' | 'expired' | string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface CloudAgency {
+  agency_id: string;
+  display_name: string;
+  domain?: string | null;
+  settings?: Record<string, unknown> | null;
+  created_at?: string | null;
+}
+
+export interface CloudRole {
+  id: string;
+  name: string;
+  display_name: string;
+  default_scopes?: string[];
+  confirmation_policy?: string | null;
+  is_system?: boolean;
+}
+
 export interface ConversationInfo {
   id: string;
   title: string;
@@ -240,6 +296,7 @@ export interface ConversationInfo {
   pinned?: boolean;
   archived?: boolean;
   project_id?: string | null;
+  share_summary?: ConversationShareSummary | null;
 }
 
 export interface RoomInfo {
@@ -947,3 +1004,81 @@ export interface OrchestraRoomState {
   rooms: OrchestraRoom[];
   error: string;
 }
+
+// ─── Unified File Bus v1 (/v1/files*) ───────────────────────────────────────
+
+export type FileBusScope = 'chat' | 'extension' | 'workspace' | 'shared' | (string & {});
+
+export interface FileRef {
+  file_id: string;
+  name: string;
+  mime: string;
+  /** Backwards-compatible alias synced with `mime`. */
+  mime_type?: string;
+  size: number;
+  sha256?: string | null;
+  scope?: FileBusScope;
+  url?: string | null;
+  source_app?: string | null;
+  conversation_id?: string | null;
+  created_at?: string | null;
+}
+
+export type FileBusMode = 'bus' | 'legacy' | 'error';
+
+export interface FileBusUploadResult {
+  ok: boolean;
+  status: number;
+  mode: FileBusMode;
+  unsupported?: boolean;
+  payment_required?: boolean;
+  file: FileRef | null;
+  error?: string | null;
+}
+
+export interface FileBusListResult {
+  ok: boolean;
+  status: number;
+  unsupported: boolean;
+  files: FileRef[];
+  error?: string | null;
+}
+
+export interface FileBusGetResult {
+  ok: boolean;
+  status: number;
+  unsupported: boolean;
+  file: FileRef | null;
+  error?: string | null;
+}
+
+export interface FileBusContentResult {
+  ok: boolean;
+  status: number;
+  unsupported: boolean;
+  file_id: string;
+  name?: string | null;
+  mime: string;
+  size: number;
+  data_base64: string;
+  error?: string | null;
+}
+
+export interface FileBusSignedUrlResult {
+  ok: boolean;
+  status: number;
+  unsupported: boolean;
+  file_id: string;
+  url: string | null;
+  expires_at?: string | null;
+  error?: string | null;
+}
+
+export interface FileBusDeleteResult {
+  ok: boolean;
+  status: number;
+  unsupported: boolean;
+  deleted_id: string | null;
+  error?: string | null;
+}
+

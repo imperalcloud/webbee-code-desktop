@@ -1205,6 +1205,9 @@ export const DesktopHeaderBar: React.FC = () => {
                     setActiveNav('agents');
                   }}
                   pendingAttentionCount={securityPendingCount}
+                  pendingConfirmations={verification.pendingConfirmations}
+                  pendingGateId={verification.pendingGateId}
+                  onDecideConfirmation={verification.decideConfirmation}
                   onOpenPendingControl={() => {
                     setOpenMenu(null);
                     setActiveNav('verify');

@@ -22,6 +22,7 @@ import {
   type ResolvedExtensionPanels,
 } from '../../lib/extensionPanels';
 import { beginGlobalLoading } from '../../lib/globalLoading';
+import { buildExtensionFileTransferParams, normalizeFileRef } from '../../lib/files';
 import { extractDeclarativeUiNode } from '../../lib/marketplaceFilters';
 import { UiAlert, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import { useOptionalDesktopShell } from '../../components/DesktopShellContext';
@@ -571,6 +572,15 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
       }
       if (action.params && typeof action.params === 'object') {
         Object.assign(mergedParams, action.params as Record<string, unknown>);
+      }
+      if (mergedParams.file_ref && typeof mergedParams.file_ref === 'object') {
+        const normalizedFile = normalizeFileRef(mergedParams.file_ref);
+        if (normalizedFile) {
+          Object.assign(
+            mergedParams,
+            buildExtensionFileTransferParams(normalizedFile, mergedParams)
+          );
+        }
       }
       void invokeAction(fnName, mergedParams);
     },
