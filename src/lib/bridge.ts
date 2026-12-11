@@ -227,7 +227,7 @@ export async function invokeCommand<T = unknown>(
     case 'check_for_updates_now':
       return {
         status: 'idle',
-        current_version: '0.2.2',
+        current_version: '0.2.3',
         available_version: null,
         notes: null,
         downloaded_bytes: 0,

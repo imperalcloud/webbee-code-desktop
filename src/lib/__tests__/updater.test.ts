@@ -31,7 +31,7 @@ describe('Portable mandatory updater helpers & bridge', () => {
   it('provides safe browser/vitest fallbacks for updater Tauri commands', async () => {
     const snap = await invokeCommand<AppUpdateStatus>('get_update_status');
     expect(snap.status).toBe('idle');
-    expect(snap.current_version).toBe('0.2.2');
+    expect(snap.current_version).toBe('0.2.3');
 
     const checked = await invokeCommand<AppUpdateStatus>('check_for_updates_now');
     expect(checked.status).toBe('idle');

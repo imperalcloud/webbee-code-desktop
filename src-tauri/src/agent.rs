@@ -23,7 +23,7 @@ use crate::workspace;
 const RESULT_MAX_BYTES: usize = 900 * 1024;
 const RESULT_SHRINK_BYTES: usize = 48 * 1024;
 const POST_RESULT_TIMEOUT_S: u64 = 30;
-const CLIENT_VERSION: &str = "desktop-0.2.2";
+const CLIENT_VERSION: &str = "desktop-0.2.3";
 /// What this client draws (frame pipeline spec v1 §D, kernel contract K2): the Guide inside the turn, proof labels
 /// under the answer, late finals acked once.
 const CLIENT_CAPABILITIES: &[&str] = &["answer_delta", "kernel_notes_field", "guide_inline", "proof_labels", "late_final"];

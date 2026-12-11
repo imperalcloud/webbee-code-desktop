@@ -23,7 +23,7 @@ export interface AppUpdateStatus {
 
 const INITIAL_STATUS: AppUpdateStatus = {
   status: 'idle',
-  current_version: '0.2.2',
+  current_version: '0.2.3',
   available_version: null,
   notes: null,
   downloaded_bytes: 0,
@@ -38,8 +38,8 @@ export function getPreviewUpdateStatus(): AppUpdateStatus | null {
   if (mode === 'ready') {
     return {
       status: 'ready',
-      current_version: '0.2.2',
-      available_version: '0.2.3',
+      current_version: '0.2.3',
+      available_version: '0.2.4',
       notes: 'Portable auto-update verified via SHA-256.',
       downloaded_bytes: 18_432_000,
       total_bytes: 18_432_000,
@@ -49,8 +49,8 @@ export function getPreviewUpdateStatus(): AppUpdateStatus | null {
   if (mode === 'applying') {
     return {
       status: 'applying',
-      current_version: '0.2.2',
-      available_version: '0.2.3',
+      current_version: '0.2.3',
+      available_version: '0.2.4',
       notes: null,
       downloaded_bytes: 18_432_000,
       total_bytes: 18_432_000,
