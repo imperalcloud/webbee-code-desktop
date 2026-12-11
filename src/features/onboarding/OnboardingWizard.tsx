@@ -6,6 +6,7 @@ import {
   MessageSquare,
   ShoppingBag,
   Sparkles,
+  Users,
   X,
 } from 'lucide-react';
 import { useI18n } from '../../lib/ui-helpers';
@@ -48,7 +49,7 @@ const PRESETS: Record<PresetId, DesktopEnabledModules> = {
     dev: false,
     agents: true,
     ops: false,
-    coworking: false,
+    coworking: true,
     apps: true,
     automations: false,
   },
@@ -57,6 +58,7 @@ const PRESETS: Record<PresetId, DesktopEnabledModules> = {
 
 const VISIBLE_MODULE_KEYS: Array<keyof DesktopEnabledModules> = [
   'conversations',
+  'coworking',
   'apps',
   'agents',
   'automations',
@@ -78,7 +80,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     code: false,
     dev: false,
     ops: false,
-    coworking: false,
+    coworking:
+      settings.coworking_module_migrated_v1 === false
+        ? true
+        : settings.enabled_modules?.coworking !== false,
   }));
   const [language, setLanguage] = useState<DesktopSettings['language']>(settings.language || 'en');
   const [theme, setTheme] = useState<DesktopSettings['theme']>(settings.theme || 'system');
@@ -110,6 +115,14 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       locked: true,
     },
     {
+      key: 'coworking',
+      label: isRu ? 'Коворкинг и шаринг' : 'Coworking & Sharing',
+      desc: isRu
+        ? 'Команда, общие проекты, права доступа и роли'
+        : 'Team workspaces, shared projects, permissions & roles',
+      icon: <Users className="h-4 w-4 text-primary" />,
+    },
+    {
       key: 'apps',
       label: isRu ? 'Приложения и Маркетплейс' : 'Apps & Marketplace',
       desc: isRu ? 'Установленные расширения и каталог (Start / ⌘K)' : 'Installed extensions & catalog (Start / ⌘K)',
@@ -138,10 +151,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         code: false,
         dev: false,
         ops: false,
-        coworking: false,
+        coworking: Boolean(modules.coworking),
       };
       await onComplete(normalizedModules, {
         onboarding_completed: true,
+        coworking_module_migrated_v1: true,
         enabled_modules: normalizedModules,
         language,
         theme,
@@ -202,15 +216,19 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     title: isRu ? 'Минимальный' : 'Minimal',
                     desc: isRu ? 'Разговоры и Приложения — ничего лишнего' : 'Conversations & Apps — ultra-clean setup',
                   },
-                  {
+                                    {
                     id: 'focused',
                     title: isRu ? 'С агентами' : 'With Agents',
-                    desc: isRu ? 'Разговоры, Приложения и Агенты' : 'Conversations, Apps & Agents',
+                    desc: isRu
+                      ? 'Разговоры, Коворкинг, Приложения и Агенты'
+                      : 'Conversations, Coworking, Apps & Agents',
                   },
                   {
                     id: 'full',
                     title: isRu ? 'Всё включено' : 'Full Cloud OS',
-                    desc: isRu ? 'Разговоры, Приложения, Агенты и Автоматизации' : 'Conversations, Apps, Agents & Automations',
+                    desc: isRu
+                      ? 'Разговоры, Коворкинг, Приложения, Агенты и Автоматизации'
+                      : 'Conversations, Coworking, Apps, Agents & Automations',
                   },
                 ] as const
               ).map((preset) => {

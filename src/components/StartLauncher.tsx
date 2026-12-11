@@ -17,6 +17,7 @@ import {
   ShoppingBag,
   Sparkles,
   Sun,
+  Users,
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
@@ -129,6 +130,8 @@ function DesktopActionIcon({
   switch (icon) {
     case 'chat':
       return <MessageSquare className={cls} />;
+    case 'coworking':
+      return <Users className={cls} />;
     case 'agents':
       return <Bot className={cls} />;
     case 'apps':
@@ -398,10 +401,24 @@ export const StartLauncher: React.FC = () => {
         },
       },
       {
+        id: 'nav-coworking',
+        label: isRu ? 'Коворкинг и шаринг' : 'Coworking & Sharing',
+        description: isRu
+          ? 'Команда, общие проекты, права доступа и роли'
+          : 'Team workspaces, shared projects, permissions & roles',
+        shortcut: isMac ? '⌘2' : 'Ctrl+2',
+        icon: 'coworking',
+        keywords: ['coworking', 'share', 'shares', 'team', 'roles', 'коворкинг', 'команда', 'шаринг', 'доступ'],
+        onRun: () => {
+          closeLauncher();
+          setActiveNav('coworking');
+        },
+      },
+      {
         id: 'nav-agents',
         label: isRu ? 'Агенты и комнаты' : 'Agents & Tandem Rooms',
         description: isRu ? 'Флот агентов, роли и доски' : 'Live agent fleet, tandem roles & boards',
-        shortcut: isMac ? '⌘2' : 'Ctrl+2',
+        shortcut: isMac ? '⌘3' : 'Ctrl+3',
         icon: 'agents',
         keywords: ['agents', 'tandem', 'rooms', 'агенты', 'тандем'],
         onRun: () => {
@@ -413,7 +430,7 @@ export const StartLauncher: React.FC = () => {
         id: 'nav-apps',
         label: isRu ? 'Приложения и Маркетплейс' : 'Apps & Marketplace',
         description: isRu ? 'Полный каталог расширений и MCP' : 'Full extension catalog & MCP servers',
-        shortcut: isMac ? '⌘3' : 'Ctrl+3',
+        shortcut: isMac ? '⌘4' : 'Ctrl+4',
         icon: 'apps',
         keywords: ['apps', 'marketplace', 'store', 'mcp', 'приложения', 'маркетплейс'],
         onRun: () => {
@@ -425,7 +442,7 @@ export const StartLauncher: React.FC = () => {
         id: 'nav-automations',
         label: isRu ? 'Автоматизации' : 'Automations',
         description: isRu ? 'Фоновые сценарии и расписания' : 'Background workflows & schedules',
-        shortcut: isMac ? '⌘4' : 'Ctrl+4',
+        shortcut: isMac ? '⌘5' : 'Ctrl+5',
         icon: 'automations',
         keywords: ['automations', 'workflows', 'cron', 'автоматизации'],
         onRun: () => {

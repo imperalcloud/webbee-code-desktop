@@ -95,6 +95,7 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   coding_remote_sync: true,
   compact_sidebar: true,
   onboarding_completed: false,
+  coworking_module_migrated_v1: true,
   enabled_modules: { ...DEFAULT_ENABLED_MODULES },
 };
 
@@ -140,7 +141,10 @@ function normalizeNavSection(raw?: string | null): NavSection {
   }
 }
 
-function resolveEnabledModules(raw?: Partial<DesktopEnabledModules>): DesktopEnabledModules {
+function resolveEnabledModules(
+  raw?: Partial<DesktopEnabledModules>,
+  coworkingMigrated = true
+): DesktopEnabledModules {
   return {
     ...DEFAULT_ENABLED_MODULES,
     ...(raw || {}),
@@ -148,7 +152,7 @@ function resolveEnabledModules(raw?: Partial<DesktopEnabledModules>): DesktopEna
     code: false,
     dev: false,
     ops: false,
-    coworking: raw?.coworking !== false,
+    coworking: coworkingMigrated ? raw?.coworking !== false : true,
   };
 }
 
@@ -445,8 +449,12 @@ export function App() {
   const hints = useSectionHints();
 
   const enabledModules = useMemo(
-    () => resolveEnabledModules(settings.enabled_modules),
-    [settings.enabled_modules]
+    () =>
+      resolveEnabledModules(
+        settings.enabled_modules,
+        settings.coworking_module_migrated_v1 !== false
+      ),
+    [settings.enabled_modules, settings.coworking_module_migrated_v1]
   );
 
   const [activeProject, setActiveProject] = useState<WorkspaceProject | null>(null);
@@ -549,7 +557,11 @@ export function App() {
           setSettings({
             ...DEFAULT_SETTINGS,
             ...loaded,
-            enabled_modules: resolveEnabledModules(loaded.enabled_modules),
+            coworking_module_migrated_v1: true,
+            enabled_modules: resolveEnabledModules(
+              loaded.enabled_modules,
+              loaded.coworking_module_migrated_v1 === true
+            ),
             ...(initialQuery.themeOverride ? { theme: initialQuery.themeOverride } : {}),
           });
           if (loaded.gateway_url) {
@@ -804,11 +816,12 @@ export function App() {
 
   const handleCompleteOnboarding = useCallback(
     async (nextModules: DesktopEnabledModules, patch?: Partial<DesktopSettings>) => {
-      const normalized = resolveEnabledModules(nextModules);
+      const normalized = resolveEnabledModules(nextModules, true);
       const nextSettings: DesktopSettings = {
         ...settings,
         ...(patch || {}),
         onboarding_completed: true,
+        coworking_module_migrated_v1: true,
         enabled_modules: normalized,
       };
       await handleSaveSettings(nextSettings);
@@ -842,10 +855,11 @@ export function App() {
       if (!e.altKey) return;
       const map: Record<string, NavSection> = {
         '1': 'conversation',
-        '2': 'agents',
-        '3': 'apps',
-        '4': 'automations',
-        '5': 'settings',
+        '2': 'coworking',
+        '3': 'agents',
+        '4': 'apps',
+        '5': 'automations',
+        '6': 'settings',
       };
       const target = map[e.key];
       if (target && isNavSectionEnabled(target, enabledModules)) {

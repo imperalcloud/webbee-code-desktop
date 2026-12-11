@@ -197,9 +197,10 @@ export function getInitialMacosChromeState(env?: MacosIntegrationEnv): MacosChro
 
 const DIGIT_SHORTCUT_TO_VIEW: Record<string, MacosNavView> = {
   '1': 'conversations',
-  '2': 'agents',
-  '3': 'apps',
-  '4': 'automations',
+  '2': 'coworking',
+  '3': 'agents',
+  '4': 'apps',
+  '5': 'automations',
 };
 
 function isEditableElement(target: EventTarget | null): boolean {

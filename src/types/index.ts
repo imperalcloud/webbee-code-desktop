@@ -459,6 +459,7 @@ export interface DesktopSettings {
   coding_remote_sync: boolean;
   compact_sidebar: boolean;
   onboarding_completed?: boolean;
+  coworking_module_migrated_v1?: boolean;
   enabled_modules?: DesktopEnabledModules;
 }
 

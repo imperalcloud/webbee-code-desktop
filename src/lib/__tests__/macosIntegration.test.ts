@@ -337,10 +337,12 @@ describe('macosIntegration module', () => {
     expect(win.dispatchKeydown({ key: '2', metaKey: true })).toBe(true);
     expect(win.dispatchKeydown({ key: '3', metaKey: true })).toBe(true);
     expect(win.dispatchKeydown({ key: '4', metaKey: true })).toBe(true);
+    expect(win.dispatchKeydown({ key: '5', metaKey: true })).toBe(true);
     expect(handlers.onSwitchView).toHaveBeenNthCalledWith(1, 'conversations');
-    expect(handlers.onSwitchView).toHaveBeenNthCalledWith(2, 'agents');
-    expect(handlers.onSwitchView).toHaveBeenNthCalledWith(3, 'apps');
-    expect(handlers.onSwitchView).toHaveBeenNthCalledWith(4, 'automations');
+    expect(handlers.onSwitchView).toHaveBeenNthCalledWith(2, 'coworking');
+    expect(handlers.onSwitchView).toHaveBeenNthCalledWith(3, 'agents');
+    expect(handlers.onSwitchView).toHaveBeenNthCalledWith(4, 'apps');
+    expect(handlers.onSwitchView).toHaveBeenNthCalledWith(5, 'automations');
 
     detach();
   });

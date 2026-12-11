@@ -48,6 +48,7 @@ const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   coding_remote_sync: true,
   compact_sidebar: true,
   onboarding_completed: false,
+  coworking_module_migrated_v1: true,
   enabled_modules: {
     conversations: true,
     code: true,

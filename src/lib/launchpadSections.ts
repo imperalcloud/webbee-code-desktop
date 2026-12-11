@@ -9,6 +9,7 @@ export interface LaunchpadDesktopAction {
   shortcut?: string;
   icon:
     | 'chat'
+    | 'coworking'
     | 'agents'
     | 'apps'
     | 'automations'

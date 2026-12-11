@@ -328,20 +328,24 @@ pub fn setup_macos_menu(app: &App) -> tauri::Result<()> {
     let view_conv = MenuItemBuilder::with_id("view-conversations", "Conversations")
         .accelerator("CmdOrCtrl+1")
         .build(app)?;
-    let view_agents = MenuItemBuilder::with_id("view-agents", "Agents")
+    let view_coworking = MenuItemBuilder::with_id("view-coworking", "Coworking")
         .accelerator("CmdOrCtrl+2")
         .build(app)?;
-    let view_apps = MenuItemBuilder::with_id("view-apps", "Apps & Marketplace")
+    let view_agents = MenuItemBuilder::with_id("view-agents", "Agents")
         .accelerator("CmdOrCtrl+3")
         .build(app)?;
-    let view_automations = MenuItemBuilder::with_id("view-automations", "Automations")
+    let view_apps = MenuItemBuilder::with_id("view-apps", "Apps & Marketplace")
         .accelerator("CmdOrCtrl+4")
+        .build(app)?;
+    let view_automations = MenuItemBuilder::with_id("view-automations", "Automations")
+        .accelerator("CmdOrCtrl+5")
         .build(app)?;
 
     let view_menu = SubmenuBuilder::new(app, "View")
         .item(&start_launcher_item)
         .separator()
         .item(&view_conv)
+        .item(&view_coworking)
         .item(&view_agents)
         .item(&view_apps)
         .item(&view_automations)

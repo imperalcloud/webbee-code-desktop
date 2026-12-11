@@ -72,6 +72,7 @@ pub struct DesktopSettings {
     pub coding_remote_sync: bool,
     pub compact_sidebar: bool,
     pub onboarding_completed: bool,
+    pub coworking_module_migrated_v1: bool,
     pub enabled_modules: DesktopEnabledModules,
 }
 
@@ -101,6 +102,7 @@ impl Default for DesktopSettings {
             coding_remote_sync: true,
             compact_sidebar: true,
             onboarding_completed: false,
+            coworking_module_migrated_v1: true,
             enabled_modules: DesktopEnabledModules::default(),
         }
     }
@@ -180,12 +182,36 @@ fn settings_file_path() -> Option<PathBuf> {
     }
 }
 
+pub fn migrate_legacy_settings(raw: &str, mut settings: DesktopSettings) -> (DesktopSettings, bool) {
+    let parsed_json = serde_json::from_str::<serde_json::Value>(raw).ok();
+    let has_migration_flag = parsed_json
+        .as_ref()
+        .and_then(|v| v.get("coworking_module_migrated_v1"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    if !has_migration_flag {
+        // Legacy OnboardingWizard hardcoded `coworking: false` without exposing a toggle.
+        // Unlock Coworking once on upgrade; users can still toggle it explicitly afterwards.
+        settings.enabled_modules.coworking = true;
+        settings.coworking_module_migrated_v1 = true;
+        return (settings, true);
+    }
+
+    settings.coworking_module_migrated_v1 = true;
+    (settings, false)
+}
+
 pub fn load_settings_sync() -> DesktopSettings {
     if let Some(path) = settings_file_path() {
         if let Ok(raw) = fs::read_to_string(&path) {
             if let Ok(parsed) = serde_json::from_str::<DesktopSettings>(&raw) {
                 if let Ok(clean) = sanitize_settings(parsed) {
-                    return clean;
+                    let (migrated, changed) = migrate_legacy_settings(&raw, clean);
+                    if changed {
+                        let _ = write_atomic_json(&path, &migrated);
+                    }
+                    return migrated;
                 }
             }
         }
@@ -225,7 +251,8 @@ pub async fn get_desktop_settings() -> Result<DesktopSettings, String> {
 
 #[tauri::command]
 pub async fn save_desktop_settings(settings: DesktopSettings) -> Result<DesktopSettings, String> {
-    let clean = sanitize_settings(settings)?;
+    let mut clean = sanitize_settings(settings)?;
+    clean.coworking_module_migrated_v1 = true;
     if let Some(path) = settings_file_path() {
         write_atomic_json(&path, &clean)?;
     }
@@ -269,5 +296,41 @@ mod tests {
         assert_eq!(clean.default_agent_mode, "default");
         assert_eq!(clean.terminal_font_size, 24);
         assert_eq!(clean.editor_font_size, 10);
+    }
+
+    #[test]
+    fn test_migrate_legacy_settings_unlocks_coworking_once() {
+        let legacy_raw = r#"{
+            "onboarding_completed": true,
+            "enabled_modules": {
+                "conversations": true,
+                "agents": true,
+                "coworking": false,
+                "apps": true,
+                "automations": true
+            }
+        }"#;
+        let parsed: DesktopSettings = serde_json::from_str(legacy_raw).unwrap();
+        let (migrated, changed) = migrate_legacy_settings(legacy_raw, parsed);
+        assert!(changed);
+        assert!(migrated.enabled_modules.coworking);
+        assert!(migrated.coworking_module_migrated_v1);
+
+        let explicit_off_raw = r#"{
+            "onboarding_completed": true,
+            "coworking_module_migrated_v1": true,
+            "enabled_modules": {
+                "conversations": true,
+                "agents": true,
+                "coworking": false,
+                "apps": true,
+                "automations": true
+            }
+        }"#;
+        let parsed2: DesktopSettings = serde_json::from_str(explicit_off_raw).unwrap();
+        let (kept, changed2) = migrate_legacy_settings(explicit_off_raw, parsed2);
+        assert!(!changed2);
+        assert!(!kept.enabled_modules.coworking);
+        assert!(kept.coworking_module_migrated_v1);
     }
 }
