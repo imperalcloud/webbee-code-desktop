@@ -770,6 +770,8 @@ export interface McpServerConfig {
   status: 'connected' | 'disconnected' | 'error' | 'configured';
   tool_count?: number;
   tools_count?: number;
+  tools?: string[];
+  last_message?: string;
   env?: Record<string, string>;
   headers?: Record<string, string>;
 }

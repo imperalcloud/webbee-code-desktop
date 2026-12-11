@@ -20,24 +20,52 @@ export function McpTab({ servers, setServers }: McpTabProps) {
     setTestingId(id);
     setStatusMessage(null);
     try {
-      const res = await invokeCommand<{ ok: boolean; message?: string; status?: string; tool_count?: number; error?: string }>('test_mcp_server', { id });
-      setServers(prev => prev.map(s => {
-        if (s.id === id) {
-          return {
-            ...s,
-            status: res.ok ? 'connected' : 'error',
-            tool_count: res.tool_count ?? s.tool_count,
-          };
-        }
-        return s;
-      }));
+      const res = await invokeCommand<{
+        ok: boolean;
+        message?: string;
+        status?: string;
+        tool_count?: number;
+        tools?: string[];
+        protocol_version?: string;
+        server_name?: string;
+        error?: string;
+      }>('test_mcp_server', { id });
+      const discoveredTools = Array.isArray(res.tools) ? res.tools : undefined;
+      const resolvedCount =
+        typeof res.tool_count === 'number'
+          ? res.tool_count
+          : discoveredTools
+            ? discoveredTools.length
+            : 0;
+      setServers(prev =>
+        prev.map(s => {
+          if (s.id === id) {
+            return {
+              ...s,
+              status: res.ok ? 'connected' : 'error',
+              tool_count: res.ok ? resolvedCount : 0,
+              tools: res.ok ? discoveredTools ?? s.tools : [],
+              last_message: res.message || res.error,
+            };
+          }
+          return s;
+        })
+      );
       if (res.ok) {
-        setStatusMessage({ type: 'success', text: `Server "${id}" connected successfully (${res.tool_count ?? 0} tools found).` });
+        setStatusMessage({
+          type: 'success',
+          text:
+            res.message ||
+            `Server "${id}" connected successfully (${resolvedCount} tools found).`,
+        });
       } else {
-        setStatusMessage({ type: 'error', text: `Test failed for "${id}": ${res.message || res.error || 'Unknown error'}` });
+        setStatusMessage({
+          type: 'error',
+          text: `Test failed for "${id}": ${res.message || res.error || 'Unknown error'}`,
+        });
       }
     } catch (e: unknown) {
-      setServers(prev => prev.map(s => s.id === id ? { ...s, status: 'error' } : s));
+      setServers(prev => prev.map(s => (s.id === id ? { ...s, status: 'error' } : s)));
       setStatusMessage({ type: 'error', text: `Failed to test server: ${String(e)}` });
     } finally {
       setTestingId(null);
@@ -90,22 +118,34 @@ export function McpTab({ servers, setServers }: McpTabProps) {
   };
 
   const handleQuickConnectImperal = async () => {
+    // Canonical imperal-mcp runs stdio JSON-RPC directly with NO subcommand (`args: []`).
+    // Passing legacy `['serve']` fails with argparse exit code 2.
+    const existing = servers.find(
+      s => s.id === 'mcp_imperal-mcp' || s.id === 'imperal-mcp' || s.name === 'imperal-mcp'
+    );
+    const targetId = existing?.id || 'mcp_imperal-mcp';
     const imperalMcp: McpServerConfig = {
-      id: 'imperal-mcp',
-      name: 'Imperal Cloud OS Hub',
+      id: targetId,
+      name: 'imperal-mcp',
       type: 'stdio',
       command: 'imperal-mcp',
-      args: ['serve'],
+      args: [],
       enabled: true,
       status: 'disconnected',
-      tool_count: 34,
+      tool_count: 0,
+      tools: [],
     };
 
-    const updated = [...servers.filter(s => s.id !== 'imperal-mcp'), imperalMcp];
+    const updated = [
+      ...servers.filter(
+        s => s.id !== targetId && s.id !== 'imperal-mcp' && s.id !== 'mcp_imperal-mcp' && s.name !== 'imperal-mcp'
+      ),
+      imperalMcp,
+    ];
     setServers(updated);
     try {
       await invokeCommand('save_mcp_servers', { servers: updated });
-      setStatusMessage({ type: 'success', text: 'Imperal Cloud OS Hub preset configured and saved.' });
+      await handleTestServer(targetId);
     } catch (e: unknown) {
       setStatusMessage({ type: 'error', text: `Failed to save Imperal preset: ${String(e)}` });
     }
@@ -114,35 +154,35 @@ export function McpTab({ servers, setServers }: McpTabProps) {
   return (
     <div className="max-w-4xl mx-auto flex flex-col gap-6">
       {/* Header Banner */}
-      <div className="relative overflow-hidden rounded-2xl border border-hair bg-card p-6">
-        <div className="flex items-start justify-between">
-          <div className="flex flex-col gap-2 max-w-xl">
+      <div className="relative overflow-hidden rounded-2xl border border-hair bg-card p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+          <div className="flex flex-col gap-2 max-w-xl min-w-0">
             <div className="flex items-center gap-2">
-              <Database className="h-4 w-4 text-primary" />
-              <span className="text-xs font-semibold uppercase tracking-wider text-primary">
+              <Database className="h-4 w-4 text-primary shrink-0" />
+              <span className="text-xs font-semibold uppercase tracking-wider text-body/85">
                 Model Context Protocol Hub
               </span>
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-body">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-body">
               Extensible Tool Servers
             </h1>
-            <p className="text-xs text-muted leading-relaxed">
+            <p className="text-xs text-body/75 leading-relaxed">
               Connect external tools, databases, and services to your Webbee Brain. Configured MCP servers are available directly in your agent terminal and workspace sessions.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               onClick={handleQuickConnectImperal}
-              className="flex items-center gap-1.5 rounded-lg border border-hair bg-panel px-3 py-2 text-xs font-medium text-body hover:border-primary transition-colors"
+              className="flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border border-hair bg-panel px-3 py-2 text-xs font-medium text-body hover:border-primary transition-colors"
             >
-              <Zap className="h-3.5 w-3.5 text-primary" />
+              <Zap className="h-3.5 w-3.5 text-primary shrink-0" />
               <span>Preset: Imperal Hub</span>
             </button>
             <button
               onClick={() => setShowAddForm(!showAddForm)}
-              className="flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-[var(--imp-color-text-on-primary)] hover:opacity-90 transition-opacity"
+              className="flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-[var(--imp-color-text-on-primary)] hover:opacity-90 transition-opacity"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5 shrink-0" />
               <span>Add Server</span>
             </button>
           </div>
@@ -223,14 +263,15 @@ export function McpTab({ servers, setServers }: McpTabProps) {
                   <h3 className="text-sm font-semibold text-body">{server.name}</h3>
                   <p className="text-[11px] font-mono text-muted mt-0.5">type: {server.type}</p>
                 </div>
-                <div className="flex items-center gap-1.5 text-xs font-medium">
+                <div className="flex items-center gap-1.5 text-xs font-medium shrink-0">
                   {server.status === 'connected' ? (
                     <span className="flex items-center gap-1 text-[var(--imp-color-success)]">
-                      <CheckCircle2 className="h-3 w-3" /> Ready ({server.tool_count} tools)
+                      <CheckCircle2 className="h-3 w-3 shrink-0" /> Ready ({server.tool_count ?? 0}{' '}
+                      {(server.tool_count ?? 0) === 1 ? 'tool' : 'tools'})
                     </span>
                   ) : server.status === 'error' ? (
                     <span className="flex items-center gap-1 text-[var(--imp-color-danger)]">
-                      <AlertCircle className="h-3 w-3" /> Error
+                      <AlertCircle className="h-3 w-3 shrink-0" /> Error
                     </span>
                   ) : (
                     <span className="text-muted">Disconnected</span>
@@ -241,6 +282,36 @@ export function McpTab({ servers, setServers }: McpTabProps) {
               <div className="mt-3 rounded-lg border border-hair bg-panel p-2 font-mono text-[11px] text-muted truncate">
                 {server.command} {server.args?.join(' ')}
               </div>
+
+              {server.last_message && (
+                <p
+                  className={`mt-2 text-[11px] leading-snug ${
+                    server.status === 'error'
+                      ? 'text-[var(--imp-color-danger)]'
+                      : 'text-body/75'
+                  }`}
+                >
+                  {server.last_message}
+                </p>
+              )}
+
+              {server.tools && server.tools.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-1">
+                  {server.tools.slice(0, 8).map(toolName => (
+                    <span
+                      key={toolName}
+                      className="rounded-md border border-hair bg-panel px-1.5 py-0.5 font-mono text-[10px] text-muted"
+                    >
+                      {toolName}
+                    </span>
+                  ))}
+                  {server.tools.length > 8 && (
+                    <span className="rounded-md border border-hair bg-panel px-1.5 py-0.5 font-mono text-[10px] text-primary">
+                      +{server.tools.length - 8} more
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-between pt-3 mt-4 border-t border-hair">

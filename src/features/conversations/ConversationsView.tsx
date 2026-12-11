@@ -38,6 +38,7 @@ import {
   ChevronRight,
   ChevronDown,
   GripVertical,
+  Cloud,
 } from 'lucide-react';
 import { invokeCommand, listenEvent, isTauriEnvironment, openExternalUrl } from '../../lib/bridge';
 import { api } from '../../lib/api';
@@ -102,8 +103,12 @@ import {
   saveConversationProjectMap,
   loadPinnedConversationMap,
   savePinnedConversationMap,
-  makeChatProjectId,
+  syncCloudChatProjects,
+  createCloudChatProject,
+  updateCloudChatProject,
+  deleteCloudChatProject,
   type ChatProject,
+  type CloudProjectsSyncMode,
 } from './chatProjectsStore';
 import {
   mobileAudioPlayer,
@@ -682,6 +687,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [creatingProject, setCreatingProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
+  const [projectsSyncMode, setProjectsSyncMode] = useState<CloudProjectsSyncMode | null>(() =>
+    isPreviewRuntime() ? 'cloud' : null
+  );
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [editingProjectName, setEditingProjectName] = useState('');
 
   // Voice playback & reply preference state
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
@@ -1587,6 +1597,26 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         (b.updated_at || '').localeCompare(a.updated_at || '')
       );
       setConversations(sorted);
+      setConvProjectMap((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const item of sorted) {
+          if (item.project_id) {
+            if (next[item.id] !== item.project_id) {
+              next[item.id] = item.project_id;
+              changed = true;
+            }
+          } else if (projectsSyncMode === 'cloud' && item.id in next) {
+            delete next[item.id];
+            changed = true;
+          }
+        }
+        if (changed) {
+          saveConversationProjectMap(next);
+          return next;
+        }
+        return prev;
+      });
       const targetSelectId = selectId || pendingNotificationConvIdRef.current || undefined;
       setSelectedConv((prev) => {
         if (targetSelectId) {
@@ -1876,13 +1906,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       };
 
       if (isTauriEnvironment()) {
-        const created = await invokeCommand<ConversationSummary>('create_conversation', { title });
+        const created = await invokeCommand<ConversationSummary>('create_conversation', {
+          title,
+          project_id: selectedProjectId ?? undefined,
+        });
         attachSelectedProject(created.id);
         await loadConversations(created.id);
         setSelectedConv(created);
         return created;
       }
-      const raw = await api.createConversation(title);
+      const raw = await api.createConversation(title, undefined, selectedProjectId);
       const created: ConversationSummary = {
         id: String(raw.id || raw.conversation_id || ''),
         title: String(raw.title || title),
@@ -1918,28 +1951,92 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     [convProjectMap]
   );
 
-  const handleCreateChatProject = (e?: React.FormEvent) => {
+  const syncProjectsFromCloud = useCallback(async () => {
+    if (isPreviewRuntime()) {
+      setProjectsSyncMode('cloud');
+      return;
+    }
+    const res = await syncCloudChatProjects();
+    setProjectsSyncMode(res.mode);
+    if (res.mode === 'cloud') {
+      setChatProjects(res.projects);
+      setConvProjectMap(res.convProjectMap);
+      if (res.migratedCount > 0) {
+        void loadConversations();
+      }
+    }
+  }, [loadConversations]);
+
+  useEffect(() => {
+    if (isPreviewRuntime()) return;
+    void syncProjectsFromCloud();
+    const onFocus = () => {
+      void syncProjectsFromCloud();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [syncProjectsFromCloud]);
+
+  const handleCreateChatProject = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = newProjectName.trim();
     if (!trimmed) return;
-    const project: ChatProject = {
-      id: makeChatProjectId(),
-      name: trimmed,
-      createdAt: new Date().toISOString(),
-    };
+    setNewProjectName('');
+    setCreatingProject(false);
+    const result = isPreviewRuntime()
+      ? {
+          mode: 'cloud' as const,
+          project: {
+            id: `proj_${Date.now().toString(16)}`,
+            name: trimmed,
+            createdAt: new Date().toISOString(),
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+            role: 'owner' as const,
+            shared: false,
+            member_count: 1,
+          },
+        }
+      : await createCloudChatProject({ name: trimmed });
+    setProjectsSyncMode(result.mode);
+    const project = result.project;
     setChatProjects((prev) => {
-      const next = [project, ...prev];
+      const next = [project, ...prev.filter((p) => p.id !== project.id)];
       if (!isPreviewRuntime()) saveChatProjects(next);
       return next;
     });
     setExpandedProjects((prev) => ({ ...prev, [project.id]: true }));
     setSelectedProjectId(project.id);
     setSelectedRoomId('all');
-    setNewProjectName('');
-    setCreatingProject(false);
   };
 
-  const handleDeleteChatProject = (projectId: string) => {
+  const handleRenameChatProject = async (projectId: string) => {
+    const trimmed = editingProjectName.trim();
+    setEditingProjectId(null);
+    if (!trimmed) return;
+    setChatProjects((prev) => {
+      const next = prev.map((p) =>
+        p.id === projectId ? { ...p, name: trimmed, updated_at: new Date().toISOString() } : p
+      );
+      if (!isPreviewRuntime()) saveChatProjects(next);
+      return next;
+    });
+    if (isPreviewRuntime()) return;
+    const res = await updateCloudChatProject(projectId, { name: trimmed });
+    setProjectsSyncMode(res.mode);
+    if (res.mode === 'cloud' && res.project) {
+      const updatedProj = res.project;
+      setChatProjects((prev) => {
+        const next = prev.map((p) => (p.id === projectId ? updatedProj : p));
+        saveChatProjects(next);
+        return next;
+      });
+    }
+  };
+
+  const handleDeleteChatProject = async (projectId: string) => {
     setDeletingProjectId(null);
     setChatProjects((prev) => {
       const next = prev.filter((p) => p.id !== projectId);
@@ -1954,6 +2051,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       if (!isPreviewRuntime()) saveConversationProjectMap(next);
       return next;
     });
+    setConversations((prev) =>
+      prev.map((c) => (c.project_id === projectId ? { ...c, project_id: null } : c))
+    );
     setExpandedProjects((prev) => {
       if (!(projectId in prev)) return prev;
       const next = { ...prev };
@@ -1963,6 +2063,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     if (selectedProjectId === projectId) {
       setSelectedProjectId(null);
     }
+    if (isPreviewRuntime()) return;
+    const res = await deleteCloudChatProject(projectId);
+    setProjectsSyncMode(res.mode);
   };
 
   const handleTogglePinConversation = async (conv: ConversationSummary) => {
@@ -2011,6 +2114,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         await invokeCommand('update_conversation', {
           conversation_id: convId,
           project_id: projectId,
+          clear_project: projectId === null,
         });
       } else {
         await api.updateConversation(convId, { project_id: projectId });
@@ -3695,6 +3799,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               <span className="inline-flex items-center gap-1">
                 <Folder className="h-3 w-3 text-primary" />
                 <span>{isRu ? 'Проекты' : 'Projects'}</span>
+                {projectsSyncMode === 'cloud' && (
+                  <span
+                    data-testid="chat-projects-cloud-badge"
+                    title={
+                      isRu
+                        ? 'Синхронизировано с Imperal Cloud (Desktop + Mobile + Panel)'
+                        : 'Synced with Imperal Cloud (Desktop + Mobile + Panel)'
+                    }
+                    className="inline-flex items-center text-[var(--imp-color-success)]"
+                  >
+                    <Cloud className="h-3 w-3" />
+                  </span>
+                )}
               </span>
               <button
                 type="button"
@@ -3800,6 +3917,50 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             <ChevronRight className="h-3 w-3" />
                           )}
                         </button>
+                        {editingProjectId === proj.id ? (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void handleRenameChatProject(proj.id);
+                            }}
+                            className="flex-1 min-w-0 flex items-center gap-1"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="text"
+                              data-testid={`chat-project-rename-input-${proj.id}`}
+                              value={editingProjectName}
+                              onChange={(e) => setEditingProjectName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') {
+                                  setEditingProjectId(null);
+                                  setEditingProjectName('');
+                                }
+                              }}
+                              autoFocus
+                              className="flex-1 min-w-0 bg-panel border border-[var(--imp-color-primary)]/45 rounded px-1.5 py-0.5 text-xs text-body focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              disabled={!editingProjectName.trim()}
+                              className="p-0.5 rounded text-primary hover:bg-card disabled:opacity-40"
+                              title={isRu ? 'Сохранить' : 'Save'}
+                            >
+                              <Check className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingProjectId(null);
+                                setEditingProjectName('');
+                              }}
+                              className="p-0.5 rounded text-muted hover:text-body hover:bg-card"
+                              title={isRu ? 'Отмена' : 'Cancel'}
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </form>
+                        ) : (
                         <button
                           type="button"
                           onClick={() => {
@@ -3827,6 +3988,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             {projectConvs.length}
                           </span>
                         </button>
+                        )}
                         <div
                           className={`${
                             isConfirmingProjDelete
@@ -3855,6 +4017,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             aria-label={isRu ? 'Новый чат в проекте' : 'New chat in project'}
                           >
                             <Plus className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`chat-project-rename-btn-${proj.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeletingProjectId(null);
+                              setEditingProjectId(proj.id);
+                              setEditingProjectName(proj.name);
+                            }}
+                            className="p-0.5 rounded text-muted hover:text-primary hover:bg-card"
+                            title={isRu ? 'Переименовать проект' : 'Rename project'}
+                            aria-label={isRu ? 'Переименовать проект' : 'Rename project'}
+                          >
+                            <Pencil className="h-3 w-3" />
                           </button>
                           <button
                             type="button"

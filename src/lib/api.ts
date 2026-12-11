@@ -368,12 +368,30 @@ class ApiClient {
       .filter((x): x is NonNullable<typeof x> => x !== null);
   }
 
-  async createConversation(title: string, _roomId?: string): Promise<Record<string, unknown>> {
-    const body = { title, primary_surface: getClientSurface() };
-    return this.request('/v1/conversations', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    });
+  async createConversation(
+    title: string,
+    _roomId?: string,
+    projectId?: string | null
+  ): Promise<Record<string, unknown>> {
+    const cleanPid = typeof projectId === 'string' && projectId.trim() ? projectId.trim() : null;
+    const body: Record<string, unknown> = { title, primary_surface: getClientSurface() };
+    if (cleanPid) {
+      body.project_id = cleanPid;
+    }
+    try {
+      return await this.request('/v1/conversations', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+    } catch (err) {
+      if (cleanPid && err instanceof ApiRequestError && err.status === 422) {
+        return this.request('/v1/conversations', {
+          method: 'POST',
+          body: JSON.stringify({ title, primary_surface: getClientSurface() }),
+        });
+      }
+      throw err;
+    }
   }
 
   async sendChatMessage(params: {
@@ -1368,6 +1386,199 @@ class ApiClient {
       method: 'DELETE',
     });
     return { ok: true };
+  }
+
+  async listChatProjects(opts?: {
+    include_archived?: boolean;
+    silent?: boolean;
+  }): Promise<{
+    ok: boolean;
+    status: number;
+    unsupported: boolean;
+    version: number;
+    projects: Array<Record<string, unknown>>;
+    error?: string | null;
+  }> {
+    const qs = opts?.include_archived ? '?include_archived=true' : '?include_archived=false';
+    try {
+      const body = await this.request<Record<string, unknown>>(`/v1/chat/projects${qs}`, {
+        method: 'GET',
+        silent: opts?.silent,
+      });
+      const projects = Array.isArray(body?.projects)
+        ? (body.projects as Array<Record<string, unknown>>)
+        : Array.isArray(body)
+          ? (body as Array<Record<string, unknown>>)
+          : [];
+      return {
+        ok: true,
+        status: 200,
+        unsupported: false,
+        version: typeof body?.version === 'number' ? body.version : 1,
+        projects,
+        error: null,
+      };
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        return {
+          ok: false,
+          status: err.status,
+          unsupported: err.status === 404 || err.status === 405 || err.status === 501,
+          version: 0,
+          projects: [],
+          error: err.detail,
+        };
+      }
+      return {
+        ok: false,
+        status: 0,
+        unsupported: false,
+        version: 0,
+        projects: [],
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async createChatProject(input: {
+    name: string;
+    description?: string | null;
+    icon?: string | null;
+    color?: string | null;
+  }): Promise<{
+    ok: boolean;
+    status: number;
+    unsupported: boolean;
+    project: Record<string, unknown> | null;
+    error?: string | null;
+  }> {
+    const payload: Record<string, unknown> = { name: input.name.trim() };
+    if (input.description !== undefined) payload.description = input.description;
+    if (input.icon !== undefined) payload.icon = input.icon;
+    if (input.color !== undefined) payload.color = input.color;
+    try {
+      const body = await this.request<Record<string, unknown>>('/v1/chat/projects', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      const proj =
+        body && typeof body.project === 'object' && body.project !== null
+          ? (body.project as Record<string, unknown>)
+          : body;
+      return { ok: true, status: 201, unsupported: false, project: proj, error: null };
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        return {
+          ok: false,
+          status: err.status,
+          unsupported: err.status === 404 || err.status === 405 || err.status === 501,
+          project: null,
+          error: err.detail,
+        };
+      }
+      return {
+        ok: false,
+        status: 0,
+        unsupported: false,
+        project: null,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async updateChatProject(
+    projectId: string,
+    patch: {
+      name?: string;
+      description?: string | null;
+      icon?: string | null;
+      color?: string | null;
+      archived?: boolean;
+    }
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    unsupported: boolean;
+    project: Record<string, unknown> | null;
+    error?: string | null;
+  }> {
+    try {
+      const body = await this.request<Record<string, unknown>>(
+        `/v1/chat/projects/${encodeURIComponent(projectId)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        }
+      );
+      const proj =
+        body && typeof body.project === 'object' && body.project !== null
+          ? (body.project as Record<string, unknown>)
+          : body;
+      return { ok: true, status: 200, unsupported: false, project: proj, error: null };
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        return {
+          ok: false,
+          status: err.status,
+          unsupported: err.status === 404 || err.status === 405 || err.status === 501,
+          project: null,
+          error: err.detail,
+        };
+      }
+      return {
+        ok: false,
+        status: 0,
+        unsupported: false,
+        project: null,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async deleteChatProject(projectId: string): Promise<{
+    ok: boolean;
+    status: number;
+    unsupported: boolean;
+    deleted_id: string | null;
+    unassigned_conversations: number;
+    error?: string | null;
+  }> {
+    try {
+      const body = await this.request<Record<string, unknown>>(
+        `/v1/chat/projects/${encodeURIComponent(projectId)}`,
+        {
+          method: 'DELETE',
+        }
+      );
+      return {
+        ok: Boolean(body?.ok ?? true),
+        status: 200,
+        unsupported: false,
+        deleted_id: typeof body?.deleted_id === 'string' ? body.deleted_id : projectId,
+        unassigned_conversations:
+          typeof body?.unassigned_conversations === 'number' ? body.unassigned_conversations : 0,
+        error: null,
+      };
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        return {
+          ok: false,
+          status: err.status,
+          unsupported: err.status === 404 || err.status === 405 || err.status === 501,
+          deleted_id: null,
+          unassigned_conversations: 0,
+          error: err.detail,
+        };
+      }
+      return {
+        ok: false,
+        status: 0,
+        unsupported: false,
+        deleted_id: null,
+        unassigned_conversations: 0,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
   }
 
   async getActiveTasks(opts?: { silent?: boolean }): Promise<

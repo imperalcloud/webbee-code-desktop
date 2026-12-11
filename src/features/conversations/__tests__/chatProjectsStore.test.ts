@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  CHAT_PROJECTS_MIGRATED_V1_KEY,
+  createCloudChatProject,
+  deleteCloudChatProject,
+  isChatProjectsMigratedV1,
   loadChatProjects,
   loadConversationProjectMap,
   loadPinnedConversationMap,
@@ -7,10 +11,13 @@ import {
   saveChatProjects,
   saveConversationProjectMap,
   savePinnedConversationMap,
+  syncCloudChatProjects,
+  updateCloudChatProject,
   type ChatProject,
+  type ChatProjectsTransport,
 } from '../chatProjectsStore';
 
-describe('chatProjectsStore — project tree, thread assignment (drag-and-drop) & pins', () => {
+describe('chatProjectsStore — cloud sync, one-time migration, fallback & local cache', () => {
   const storage = new Map<string, string>();
 
   beforeEach(() => {
@@ -44,13 +51,25 @@ describe('chatProjectsStore — project tree, thread assignment (drag-and-drop) 
     ];
     saveChatProjects(projects);
 
-    expect(loadChatProjects()).toEqual([
-      { id: idA, name: 'Imperal Cloud', createdAt: '2026-12-10T10:00:00Z' },
-      { id: idB, name: 'Desktop UX', createdAt: '2026-12-10T11:00:00Z' },
-    ]);
+    const loaded = loadChatProjects();
+    expect(loaded).toHaveLength(2);
+    expect(loaded[0]).toMatchObject({
+      id: idA,
+      name: 'Imperal Cloud',
+      createdAt: '2026-12-10T10:00:00Z',
+      created_at: '2026-12-10T10:00:00Z',
+      role: 'owner',
+      shared: false,
+      member_count: 1,
+    });
+    expect(loaded[1]).toMatchObject({
+      id: idB,
+      name: 'Desktop UX',
+      createdAt: '2026-12-10T11:00:00Z',
+    });
   });
 
-  it('persists conversation-to-project drag-and-drop assignments and unassignments', () => {
+  it('persists conversation-to-project assignments and unassignments', () => {
     saveConversationProjectMap({
       conv_1: 'proj_alpha',
       conv_2: 'proj_beta',
@@ -60,7 +79,6 @@ describe('chatProjectsStore — project tree, thread assignment (drag-and-drop) 
       conv_2: 'proj_beta',
     });
 
-    // Simulate dragging conv_1 out of proj_alpha (removing from project) and moving conv_2 to proj_alpha
     const nextMap = { ...loadConversationProjectMap() };
     delete nextMap.conv_1;
     nextMap.conv_2 = 'proj_alpha';
@@ -82,5 +100,162 @@ describe('chatProjectsStore — project tree, thread assignment (drag-and-drop) 
     expect(loadChatProjects()).toEqual([]);
     expect(loadConversationProjectMap()).toEqual({});
     expect(loadPinnedConversationMap()).toEqual({});
+  });
+
+  it('falls back softly to localStorage when gateway returns 404/405/501 without losing local projects', async () => {
+    saveChatProjects([
+      { id: 'proj_local1', name: 'Local Draft', createdAt: '2026-12-10T09:00:00Z' },
+    ]);
+    saveConversationProjectMap({ conv_a: 'proj_local1' });
+
+    const transport: ChatProjectsTransport = {
+      listProjects: vi.fn().mockResolvedValue({
+        ok: false,
+        status: 404,
+        unsupported: true,
+        version: 0,
+        projects: [],
+        error: 'Not Found',
+      }),
+      createProject: vi.fn().mockResolvedValue({
+        ok: false,
+        status: 404,
+        unsupported: true,
+        project: null,
+        error: 'Not Found',
+      }),
+      updateProject: vi.fn().mockResolvedValue({
+        ok: false,
+        status: 404,
+        unsupported: true,
+        project: null,
+      }),
+      deleteProject: vi.fn().mockResolvedValue({
+        ok: false,
+        status: 404,
+        unsupported: true,
+        deleted_id: null,
+        unassigned_conversations: 0,
+      }),
+      assignConversationProject: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const synced = await syncCloudChatProjects(transport);
+    expect(synced.mode).toBe('fallback');
+    expect(synced.projects).toHaveLength(1);
+    expect(synced.projects[0].id).toBe('proj_local1');
+    expect(synced.convProjectMap).toEqual({ conv_a: 'proj_local1' });
+    expect(isChatProjectsMigratedV1()).toBe(false);
+
+    const created = await createCloudChatProject({ name: 'Offline Folder' }, transport);
+    expect(created.mode).toBe('fallback');
+    expect(created.project.name).toBe('Offline Folder');
+  });
+
+  it('migrates local projects once on first 200 response, remaps conversations, and deduplicates by name', async () => {
+    saveChatProjects([
+      { id: 'proj_local_new', name: 'Release Ops', createdAt: '2026-12-10T09:00:00Z' },
+      { id: 'proj_local_dup', name: 'imperal cloud', createdAt: '2026-12-10T09:05:00Z' },
+    ]);
+    saveConversationProjectMap({
+      conv_1: 'proj_local_new',
+      conv_2: 'proj_local_dup',
+    });
+
+    const createSpy = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 201,
+      unsupported: false,
+      project: {
+        id: 'proj_cloud_new001',
+        name: 'Release Ops',
+        description: null,
+        icon: null,
+        color: null,
+        archived: false,
+        owner_id: 'imp_u_1',
+        role: 'owner',
+        shared: false,
+        member_count: 1,
+        created_at: '2026-12-11T09:00:00Z',
+        updated_at: '2026-12-11T09:00:00Z',
+      },
+    });
+    const assignSpy = vi.fn().mockResolvedValue(undefined);
+
+    const transport: ChatProjectsTransport = {
+      listProjects: vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        unsupported: false,
+        version: 1,
+        projects: [
+          {
+            id: 'proj_cloud_existing',
+            name: 'Imperal Cloud',
+            description: null,
+            icon: null,
+            color: null,
+            archived: false,
+            owner_id: 'imp_u_1',
+            role: 'owner',
+            shared: false,
+            member_count: 1,
+            created_at: '2026-12-10T00:00:00Z',
+            updated_at: '2026-12-10T00:00:00Z',
+          },
+        ],
+      }),
+      createProject: createSpy,
+      updateProject: vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        unsupported: false,
+        project: {
+          id: 'proj_cloud_new001',
+          name: 'Release Ops v2',
+          created_at: '2026-12-11T09:00:00Z',
+          updated_at: '2026-12-11T09:10:00Z',
+        },
+      }),
+      deleteProject: vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        unsupported: false,
+        deleted_id: 'proj_cloud_new001',
+        unassigned_conversations: 1,
+      }),
+      assignConversationProject: assignSpy,
+    };
+
+    const synced = await syncCloudChatProjects(transport);
+    expect(synced.mode).toBe('cloud');
+    expect(synced.migratedCount).toBe(1);
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    expect(assignSpy).toHaveBeenCalledWith('conv_1', 'proj_cloud_new001');
+    expect(assignSpy).toHaveBeenCalledWith('conv_2', 'proj_cloud_existing');
+    expect(synced.convProjectMap).toEqual({
+      conv_1: 'proj_cloud_new001',
+      conv_2: 'proj_cloud_existing',
+    });
+    expect(storage.get(CHAT_PROJECTS_MIGRATED_V1_KEY)).toBe('1');
+    expect(isChatProjectsMigratedV1()).toBe(true);
+
+    const syncedAgain = await syncCloudChatProjects(transport);
+    expect(syncedAgain.mode).toBe('cloud');
+    expect(syncedAgain.migratedCount).toBe(0);
+    expect(createSpy).toHaveBeenCalledTimes(1);
+
+    const updated = await updateCloudChatProject(
+      'proj_cloud_new001',
+      { name: 'Release Ops v2' },
+      transport
+    );
+    expect(updated.mode).toBe('cloud');
+    expect(updated.project?.name).toBe('Release Ops v2');
+
+    const deleted = await deleteCloudChatProject('proj_cloud_new001', transport);
+    expect(deleted.mode).toBe('cloud');
+    expect(deleted.unassignedConversations).toBe(1);
   });
 });
