@@ -1,4 +1,5 @@
 import { ApiRequestError } from './api';
+import { tokenKind } from './deviceInfo';
 import type { DesktopWalletSummary } from '../components/DesktopShellContext';
 import type { UserAccount } from '../types';
 
@@ -30,6 +31,28 @@ export interface AuthBootstrapClient {
 export interface BootAuthResult {
   user: UserAccount | null;
   wallet: DesktopWalletSummary | null;
+  /** Why the stored sign-in was not used, when the user must sign in again for a reason worth saying. */
+  reauthReason?: 'unmarked_token';
+}
+
+/** Set once the app asked for a fresh sign-in because of an unmarked token: never ask twice (an older gateway
+ *  that cannot mark the token yet would otherwise send the user to the login screen on every start). */
+export const UNMARKED_REAUTH_KEY = 'imp_unmarked_token_reauth_v1';
+
+function storageGet(key: string): string | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function storageSet(key: string, value: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+  } catch {
+    // storage unavailable: the check simply runs again next start
+  }
 }
 
 export function isAuthRejectionError(err: unknown): boolean {
@@ -42,6 +65,15 @@ export async function resolveBootAuthSession(
   const creds = await client.getStoredCredentials();
   if (!creds || !creds.token) {
     return { user: null, wallet: null };
+  }
+
+  // 2026-12-12 money-gate fix: a token without a kind marker came from the old sign-in, which the gateway could
+  // not tell from the browser panel, so it could release money; agents running inside this app use the same
+  // token. Such a sign-in is replaced once by a fresh one that names this app (desktop / ios).
+  if (tokenKind(creds.token) === null && storageGet(UNMARKED_REAUTH_KEY) === null) {
+    storageSet(UNMARKED_REAUTH_KEY, new Date().toISOString());
+    client.setToken(null);
+    return { user: null, wallet: null, reauthReason: 'unmarked_token' };
   }
 
   try {

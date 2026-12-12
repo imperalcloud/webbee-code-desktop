@@ -1247,12 +1247,12 @@ export const DesktopHeaderBar: React.FC = () => {
                     ? '2-Step Confirmation Gate: ВЫКЛ (Webbee действует на автомате)'
                     : '2-Step Confirmation Gate: OFF (Webbee acts automatically)'
               }
-              className={`h-6 px-1.5 inline-flex items-center justify-center gap-1 rounded-lg text-[10px] font-semibold transition-colors whitespace-nowrap ${
+              className={`h-6 px-1.5 inline-flex items-center justify-center gap-1 rounded-lg border text-[10px] font-semibold transition-colors whitespace-nowrap ${
                 openMenu === 'twostep'
-                  ? 'bg-[var(--imp-color-primary)]/16 text-primary'
+                  ? 'border-[var(--imp-color-primary)]/30 bg-[var(--imp-color-primary)]/16 text-primary'
                   : twoStep.enabled
-                    ? 'bg-[var(--imp-color-primary)]/12 text-primary hover:bg-[var(--imp-color-primary)]/20'
-                    : 'bg-[var(--imp-color-success)]/14 text-[var(--imp-color-success)] hover:bg-[var(--imp-color-success)]/22'
+                    ? 'border-transparent bg-[var(--imp-color-primary)]/12 text-primary hover:bg-[var(--imp-color-primary)]/20'
+                    : 'border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)] hover:brightness-105'
               }`}
             >
               {twoStep.enabled ? (
@@ -1277,7 +1277,7 @@ export const DesktopHeaderBar: React.FC = () => {
                       className={`h-8 w-8 rounded-lg inline-flex items-center justify-center shrink-0 ${
                         twoStep.enabled
                           ? 'bg-[var(--imp-color-primary)]/14 text-primary'
-                          : 'bg-[var(--imp-color-success)]/14 text-[var(--imp-color-success)]'
+                          : 'border border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)]'
                       }`}
                     >
                       {twoStep.enabled ? (
@@ -1309,10 +1309,10 @@ export const DesktopHeaderBar: React.FC = () => {
                     data-testid="twostep-mode-on-btn"
                     disabled={twoStepBusy}
                     onClick={() => void updateTwoStepSettings({ enabled: true })}
-                    className={`min-h-[34px] px-2.5 py-1.5 rounded-lg inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold transition-colors ${
+                    className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold transition-colors ${
                       twoStep.enabled
-                        ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] shadow-xs'
-                        : 'text-muted hover:text-body hover:bg-card'
+                        ? 'border-transparent bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] shadow-xs'
+                        : 'border-transparent text-muted hover:text-body hover:bg-card'
                     }`}
                   >
                     <Lock className="h-3.5 w-3.5 shrink-0" />
@@ -1323,10 +1323,10 @@ export const DesktopHeaderBar: React.FC = () => {
                     data-testid="twostep-mode-off-btn"
                     disabled={twoStepBusy}
                     onClick={() => void updateTwoStepSettings({ enabled: false })}
-                    className={`min-h-[34px] px-2.5 py-1.5 rounded-lg inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold transition-colors ${
+                    className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold transition-colors ${
                       !twoStep.enabled
-                        ? 'bg-[var(--imp-color-success)] text-[var(--imp-color-text-on-primary)] shadow-xs'
-                        : 'text-muted hover:text-body hover:bg-card'
+                        ? 'border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)] shadow-xs'
+                        : 'border-transparent text-muted hover:text-body hover:bg-card'
                     }`}
                   >
                     <Zap className="h-3.5 w-3.5 shrink-0" />

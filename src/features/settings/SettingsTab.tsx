@@ -25,6 +25,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { invokeCommand } from '../../lib/bridge';
+import { HISTORY_WIDTH, UI_SCALE } from '../../lib/uiLayout';
 import { api, type AuthSessionItem } from '../../lib/api';
 import {
   notifyWebbeeAttention,
@@ -1298,6 +1299,108 @@ export function SettingsTab({
                         className="h-4 w-4 accent-[var(--imp-color-primary)]"
                       />
                     </label>
+                  </div>
+                </div>
+
+                {/* UI Scaling & Resizable History Sidebar */}
+                <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-body">{t('settings.ui_scale')}</h3>
+                      <p className="text-xs text-muted mt-0.5">{t('settings.ui_scale_desc')}</p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        data-testid="settings-ui-scale-value"
+                        className="px-2 py-0.5 rounded-md bg-[var(--imp-color-primary)]/12 text-primary font-mono text-xs font-semibold"
+                      >
+                        {Math.round((draft.ui_scale ?? UI_SCALE.default) * 100)}%
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="settings-ui-scale-reset"
+                        onClick={() => patchDraft('ui_scale', 1)}
+                        disabled={Math.abs((draft.ui_scale ?? UI_SCALE.default) - UI_SCALE.default) < 0.001}
+                        className="px-2.5 py-1 rounded-lg border border-hair bg-app text-[11px] font-medium text-muted hover:text-body disabled:opacity-45 transition-colors"
+                      >
+                        {t('settings.ui_scale_reset')}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {UI_SCALE.presets.map((scaleVal) => {
+                      const pct = Math.round(scaleVal * 100);
+                      const active = Math.abs((draft.ui_scale ?? UI_SCALE.default) - scaleVal) < 0.015;
+                      return (
+                        <button
+                          key={pct}
+                          type="button"
+                          data-testid={`settings-ui-scale-preset-${pct}`}
+                          aria-pressed={active}
+                          onClick={() => patchDraft('ui_scale', scaleVal)}
+                          className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-colors ${
+                            active
+                              ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-semibold'
+                              : 'border-hair bg-app text-muted hover:text-body'
+                          }`}
+                        >
+                          {pct}%
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <input
+                    type="range"
+                    data-testid="settings-ui-scale-range"
+                    min={UI_SCALE.min}
+                    max={UI_SCALE.max}
+                    step={UI_SCALE.step}
+                    value={draft.ui_scale ?? UI_SCALE.default}
+                    onChange={(e) => patchDraft('ui_scale', Number(e.target.value))}
+                    className="w-full accent-[var(--imp-color-primary)]"
+                  />
+
+                  <div className="pt-3 border-t border-hair flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold text-body">
+                          {t('settings.history_width')}
+                        </div>
+                        <div className="text-[11px] text-muted mt-0.5">
+                          {t('settings.history_width_desc')}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          data-testid="settings-history-width-value"
+                          className="px-2 py-0.5 rounded-md bg-[var(--imp-color-primary)]/12 text-primary font-mono text-xs font-semibold"
+                        >
+                          {Math.round(draft.history_sidebar_width ?? HISTORY_WIDTH.default)} px
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="settings-history-width-reset"
+                          onClick={() => patchDraft('history_sidebar_width', HISTORY_WIDTH.default)}
+                          disabled={Math.round(draft.history_sidebar_width ?? HISTORY_WIDTH.default) === HISTORY_WIDTH.default}
+                          className="px-2.5 py-1 rounded-lg border border-hair bg-app text-[11px] font-medium text-muted hover:text-body disabled:opacity-45 transition-colors"
+                        >
+                          {HISTORY_WIDTH.default} px
+                        </button>
+                      </div>
+                    </div>
+
+                    <input
+                      type="range"
+                      data-testid="settings-history-width-range"
+                      min={HISTORY_WIDTH.min}
+                      max={HISTORY_WIDTH.max}
+                      step={HISTORY_WIDTH.step}
+                      value={draft.history_sidebar_width ?? HISTORY_WIDTH.default}
+                      onChange={(e) => patchDraft('history_sidebar_width', Number(e.target.value))}
+                      className="w-full accent-[var(--imp-color-primary)]"
+                    />
                   </div>
                 </div>
 

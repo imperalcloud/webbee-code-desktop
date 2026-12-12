@@ -1,6 +1,7 @@
 import { gatewayFetch, invokeCommand, isTauriEnvironment } from './bridge';
 import { beginGlobalLoading } from './globalLoading';
 import { getClientSurface } from '../features/mobile/platform';
+import { pairingClientInfo } from './deviceInfo';
 // Imperal Cloud Gateway API Client
 import {
   UserAccount,
@@ -197,9 +198,12 @@ class ApiClient {
   }
 
   async loginWithPassword(email: string, password: string): Promise<AuthTokenResponse> {
+    // 2026-12-12: the app names itself (kind, OS, computer, version), as in pairing by code, so the gateway mints a
+    // desktop / ios token that stays out of the money gate and lists the sign-in in the Security Center.
+    const client = await pairingClientInfo();
     return this.request<AuthTokenResponse>('/v1/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, ...client }),
     });
   }
 
@@ -210,11 +214,14 @@ class ApiClient {
 
   async startDeviceFlow(): Promise<DeviceAuthResponse> {
     const { verifier, challenge } = await this.generatePkce();
+    // device pairing step 1: the app says what it is, so its session reads "Webbee Desktop" (not "Terminal")
+    const client = await pairingClientInfo();
     const res = await this.request<DeviceAuthResponse>('/v1/auth/cli/device/authorize', {
       method: 'POST',
       body: JSON.stringify({
         code_challenge: challenge,
         code_challenge_method: 'S256',
+        ...client,
       }),
     });
     res.code_verifier = verifier;

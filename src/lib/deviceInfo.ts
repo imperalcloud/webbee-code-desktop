@@ -1,0 +1,99 @@
+/**
+ * What this app tells the gateway when it signs in (pairing by code AND password sign-in, 2026-12-12): its kind,
+ * its OS and version, its computer name and the app version, so the token, the refresh and the session in the
+ * Security Center name it ("Webbee Desktop 0.2.4 (macOS 26.2)", label "Val's MacBook Pro") instead of "Terminal"
+ * or nothing at all. The kind opens no gate: only a browser panel session releases money, and a sign-in that names
+ * itself desktop / ios is kept out of the money gate on the gateway.
+ */
+import { getVersion } from '@tauri-apps/api/app';
+import { invokeCommand } from './bridge';
+
+export type PairingKind = 'desktop' | 'ios';
+
+export interface PairingClientInfo {
+  client_kind: PairingKind;
+  device_name?: string;
+  os_name?: string;
+  os_version?: string;
+  app_version?: string;
+}
+
+/** OS name and version from a user agent; nothing when it says neither. */
+export function osFromUserAgent(ua: string): { kind: PairingKind; os_name?: string; os_version?: string } {
+  const ios = /\b(iPhone|iPad|iPod)\b.*?OS (\d+)[_.](\d+)/.exec(ua);
+  if (ios) return { kind: 'ios', os_name: ios[1] === 'iPad' ? 'iPadOS' : 'iOS', os_version: `${ios[2]}.${ios[3]}` };
+  if (/\b(iPhone|iPad|iPod)\b/.test(ua)) return { kind: 'ios', os_name: 'iOS' };
+  const mac = /Mac OS X (\d+)[_.](\d+)/.exec(ua);
+  if (mac) {
+    // WKWebView on macOS 11+ freezes its user agent at "Mac OS X 10_15_7": that number is not the real version,
+    // so it is never sent; the real one comes from the OS (get_desktop_info).
+    const frozen = mac[1] === '10' && mac[2] === '15';
+    return frozen ? { kind: 'desktop', os_name: 'macOS' } : { kind: 'desktop', os_name: 'macOS', os_version: `${mac[1]}.${mac[2]}` };
+  }
+  // "Windows NT 10.0" is also Windows 11: the user agent cannot tell them apart, so only the OS name is sent.
+  if (/Windows NT/.test(ua)) return { kind: 'desktop', os_name: 'Windows' };
+  if (/Linux/.test(ua)) return { kind: 'desktop', os_name: 'Linux' };
+  return { kind: 'desktop' };
+}
+
+interface NativeIdentity {
+  os_name?: string;
+  os_version?: string;
+  device_name?: string;
+}
+
+/** The OS's own answer (Rust get_desktop_info), or nothing outside the Tauri shell or on an older core. */
+async function nativeIdentity(): Promise<NativeIdentity> {
+  try {
+    const info = await invokeCommand<NativeIdentity & { mode?: string }>('get_desktop_info');
+    if (!info || info.mode !== 'native_desktop') return {};
+    const clean = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
+    return {
+      os_name: clean(info.os_name, 40),
+      os_version: clean(info.os_version, 40),
+      device_name: clean(info.device_name, 80),
+    };
+  } catch {
+    return {};
+  }
+}
+
+/** The sign-in request's client fields; a field this app cannot know is left out, never guessed. */
+export async function pairingClientInfo(): Promise<PairingClientInfo> {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const fromUa = osFromUserAgent(ua);
+  const native = fromUa.kind === 'desktop' ? await nativeIdentity() : {};
+  let app_version: string | undefined;
+  try {
+    app_version = await getVersion();
+  } catch {
+    app_version = undefined;                 // outside the Tauri shell (tests, a browser preview)
+  }
+  const os_name = native.os_name ?? fromUa.os_name;
+  const os_version = native.os_version ?? fromUa.os_version;
+  return {
+    client_kind: fromUa.kind,
+    ...(native.device_name ? { device_name: native.device_name } : {}),
+    ...(os_name ? { os_name } : {}),
+    ...(os_version ? { os_version } : {}),
+    ...(app_version ? { app_version } : {}),
+  };
+}
+
+/**
+ * The kind marker inside an access token (claim token_use), or null when it carries none. A desktop or iPhone
+ * token without a marker was minted by the old password sign-in, which the gateway could not tell from the browser
+ * panel; such a token must be replaced by one sign-in that names this app (see App startup).
+ */
+export function tokenKind(accessToken: string | null | undefined): string | null {
+  if (!accessToken) return null;
+  const part = accessToken.split('.')[1];
+  if (!part) return null;
+  try {
+    const json = atob(part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '='));
+    const claims = JSON.parse(json) as { token_use?: unknown };
+    return typeof claims.token_use === 'string' && claims.token_use ? claims.token_use : null;
+  } catch {
+    return null;
+  }
+}

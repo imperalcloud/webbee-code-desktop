@@ -71,6 +71,8 @@ pub struct DesktopSettings {
     pub notifications_sound: bool,
     pub coding_remote_sync: bool,
     pub compact_sidebar: bool,
+    pub ui_scale: f32,
+    pub history_sidebar_width: u16,
     pub onboarding_completed: bool,
     pub coworking_module_migrated_v1: bool,
     pub enabled_modules: DesktopEnabledModules,
@@ -101,6 +103,8 @@ impl Default for DesktopSettings {
             notifications_sound: true,
             coding_remote_sync: true,
             compact_sidebar: true,
+            ui_scale: 1.0,
+            history_sidebar_width: 288,
             onboarding_completed: false,
             coworking_module_migrated_v1: true,
             enabled_modules: DesktopEnabledModules::default(),
@@ -162,6 +166,18 @@ pub fn sanitize_settings(mut s: DesktopSettings) -> Result<DesktopSettings, Stri
     }
     s.editor_font_size = s.editor_font_size.clamp(10, 24);
     s.terminal_shell = s.terminal_shell.trim().to_string();
+    if !s.ui_scale.is_finite() || s.ui_scale <= 0.0 {
+        s.ui_scale = 1.0;
+    } else {
+        s.ui_scale = (s.ui_scale * 100.0).round() / 100.0;
+        s.ui_scale = s.ui_scale.clamp(0.75, 1.5);
+    }
+    if s.history_sidebar_width == 0 {
+        s.history_sidebar_width = 288;
+    } else {
+        // the same bounds as src/lib/uiLayout.ts HISTORY_WIDTH (the settings slider and the drag handle)
+        s.history_sidebar_width = s.history_sidebar_width.clamp(240, 460);
+    }
     Ok(s)
 }
 

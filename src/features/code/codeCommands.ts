@@ -107,6 +107,45 @@ export function filterSlashSuggestions(input: string): SlashCommandSuggestion[] 
   return CODE_SLASH_SUGGESTIONS.filter((s) => s.cmd.startsWith(lower));
 }
 
+export const AGENT_MODEL_TIER_ORDER: readonly ModelTier[] = [
+  '',
+  'webbeesmart',
+  'supersmart',
+  'ultrasmart',
+];
+
+export function getNextAgentModelTier(current: ModelTier): ModelTier {
+  const idx = AGENT_MODEL_TIER_ORDER.indexOf(current);
+  return AGENT_MODEL_TIER_ORDER[(idx + 1) % AGENT_MODEL_TIER_ORDER.length];
+}
+
+export function isAgentModelCycleShortcut(
+  e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>
+): boolean {
+  return (
+    (e.ctrlKey || e.metaKey) &&
+    !(e.ctrlKey && e.metaKey) &&
+    !e.shiftKey &&
+    !e.altKey &&
+    e.key.toLowerCase() === 'b'
+  );
+}
+
+export function handleAgentModelCycleShortcut(
+  e: Pick<
+    KeyboardEvent,
+    'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey' | 'preventDefault' | 'stopPropagation'
+  >,
+  currentTier: ModelTier,
+  onTierChange: (nextTier: ModelTier) => void | Promise<void>
+): boolean {
+  if (!isAgentModelCycleShortcut(e)) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  void onTierChange(getNextAgentModelTier(currentTier));
+  return true;
+}
+
 export function formatCodeHelpMarkdown(isRu: boolean): string {
   const header = isRu ? '**Команды терминала Webbee Code:**' : '**Webbee Code Terminal Commands:**';
   const lines = CODE_SLASH_SUGGESTIONS.map(
@@ -116,13 +155,13 @@ export function formatCodeHelpMarkdown(isRu: boolean): string {
   const keys = isRu
     ? [
         '- `Shift+Tab` — переключить режим (`Default / Plan / Autopilot`)',
-        '- `Ctrl+B` — переключить уровень модели',
+        '- `Ctrl+B / ⌘B` — переключить уровень модели',
         '- `Ctrl+T` — новая вкладка сессии',
         '- `⌘J / Ctrl+J` — открыть или скрыть встроенный PTY-терминал',
       ]
     : [
         '- `Shift+Tab` — cycle consent mode (`Default / Plan / Autopilot`)',
-        '- `Ctrl+B` — cycle model tier',
+        '- `Ctrl+B / ⌘B` — cycle model tier',
         '- `Ctrl+T` — open a new session tab',
         '- `⌘J / Ctrl+J` — toggle embedded local PTY terminal',
       ];

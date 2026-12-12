@@ -83,6 +83,9 @@ import {
   proofLines,
   strictRaised,
 } from '../../lib/proofs';
+import { nextUsage, spendNote } from '../../lib/usageSplit';
+import { clampHistoryWidth } from '../../lib/uiLayout';
+import { SidebarResizeHandle } from '../../components/SidebarResizeHandle';
 import {
   buildChannelGroups,
   classifyConversationChannel,
@@ -108,6 +111,7 @@ import {
   UnifiedPromptComposer,
   type UnifiedTtsReplyMode,
 } from '../../components/UnifiedPromptComposer';
+import { createAttachmentPreviewUrl } from '../../components/FileAttachmentStrip';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
 import {
   AgentActivityGroup,
@@ -197,6 +201,13 @@ interface PendingUploadFileParam {
 
 interface UploadedAttachmentEntry extends ChatAttachmentRef {
   client_id: string;
+  status: 'queued' | 'uploading' | 'ready' | 'error';
+  progress?: number;
+  previewUrl?: string;
+  error?: string;
+  fileObj?: File;
+  localPath?: string;
+  dataBase64?: string;
 }
 
 type UploadStatusMap = Record<string, { status: 'uploading' | 'ready' | 'error'; error?: string }>;
@@ -573,6 +584,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     },
     [propOnUpdateSettings, shell]
   );
+
+  // The history sidebar's width: the stored setting, followed live while its edge is dragged (src/lib/uiLayout.ts).
+  const storedHistoryWidth = clampHistoryWidth(effectiveSettings.history_sidebar_width);
+  const [historyWidth, setHistoryWidth] = useState(storedHistoryWidth);
+  useEffect(() => setHistoryWidth(storedHistoryWidth), [storedHistoryWidth]);
 
   const [rooms, setRooms] = useState<RoomGroup[]>([]);
   const [selectedRoomId, setSelectedRoomId] = useState<string>('all');
@@ -1214,11 +1230,18 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             }
             break;
           case 'usage':
-            next = {
-              ...target,
-              usage: { tokens: evt.tokens ?? target.usage.tokens, credits: evt.credits ?? target.usage.credits },
-            };
+            // billing spec K.3: a charged frame brings the turn's split (in / cache / write / out, service)
+            next = { ...target, usage: nextUsage(evt as Record<string, unknown>, target.usage) };
             break;
+          case 'spend_warning':
+          case 'spend_limit': {
+            // billing spec I.2: the kernel warns at 50 / 80% and pauses at 100% (the turn ends with its question)
+            const line = spendNote(evt as Record<string, unknown>, t);
+            if (line) {
+              next = { ...target, timeline: [...target.timeline, { id: makeId('spend'), kind: 'note', text: line, timestamp: now }] };
+            }
+            break;
+          }
           case 'note':
             if (evt.text) {
               next = {
@@ -2404,13 +2427,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const handleSendText = useCallback(
     async (rawText: string, attachments?: Array<{ name: string; size?: number; type?: string }>, usedVoiceInput = false) => {
       const text = rawText.trim();
-      const readyAttachments: ChatAttachmentRef[] = uploadedAttachments.map((a) => ({
+      const readyEntries = uploadedAttachments.filter(
+        (a) => a.status === 'ready' && Boolean(a.file_id)
+      );
+      const readyAttachments: ChatAttachmentRef[] = readyEntries.map((a) => ({
         file_id: a.file_id,
         name: a.name,
         mime_type: a.mime_type,
         size: a.size,
       }));
-      if (uploadingFiles) {
+      const hasPendingUploads =
+        uploadingFiles ||
+        uploadedAttachments.some((a) => a.status === 'uploading' || a.status === 'queued');
+      if (hasPendingUploads) {
         setError(t('chat.attach_waiting'));
         return;
       }
@@ -2481,7 +2510,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         }
 
         if (readyAttachments.length > 0) {
-          setUploadedAttachments([]);
+          setUploadedAttachments((prev) => prev.filter((a) => a.status === 'error'));
           setUploadStatuses({});
           setAttachOpen(false);
           setUploadRevision((r) => r + 1);
@@ -2917,6 +2946,118 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     return unassignedConversations;
   }, [selectedRoomId, selectedProjectId, visibleChannelConversations, unassignedConversations, getConvProjectId]);
 
+  const upsertAttachmentEntry = useCallback(
+    (clientId: string, patch: Partial<UploadedAttachmentEntry> & { name?: string }) => {
+      setUploadedAttachments((prev) => {
+        const idx = prev.findIndex((item) => item.client_id === clientId);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...next[idx], ...patch };
+          return next;
+        }
+        return [
+          ...prev,
+          {
+            client_id: clientId,
+            file_id: '',
+            name: patch.name || 'attachment',
+            status: patch.status || 'queued',
+            ...patch,
+          },
+        ].slice(0, 20);
+      });
+    },
+    []
+  );
+
+  const uploadSingleBase64Attachment = useCallback(
+    async (file: PendingUploadFileParam & { previewUrl?: string }) => {
+      upsertAttachmentEntry(file.client_id, {
+        name: file.name,
+        size: file.size,
+        mime_type: file.mime_type,
+        status: 'uploading',
+        progress: 10,
+        previewUrl: file.previewUrl,
+        error: undefined,
+        dataBase64: file.data_base64,
+      });
+      setUploadStatuses((prev) => ({
+        ...prev,
+        [file.client_id]: { status: 'uploading' },
+      }));
+      try {
+        const res = await uploadFileToBus({
+          name: file.name,
+          mime_type: file.mime_type,
+          size: file.size,
+          data_base64: file.data_base64,
+          scope: 'chat',
+          conversation_id: selectedConv?.id ?? null,
+          onProgress: (pct) =>
+            upsertAttachmentEntry(file.client_id, { status: 'uploading', progress: pct }),
+        });
+
+        if (res.payment_required || res.status === 402) {
+          const msg = res.error || t('chat.attach_402');
+          setUploadStatuses((prev) => ({
+            ...prev,
+            [file.client_id]: { status: 'error', error: t('chat.attach_402') },
+          }));
+          upsertAttachmentEntry(file.client_id, {
+            status: 'error',
+            progress: undefined,
+            error: t('chat.attach_402'),
+          });
+          setError(msg);
+          return;
+        }
+
+        if (res.ok && res.file?.file_id) {
+          const uploaded = res.file;
+          setUploadStatuses((prev) => ({
+            ...prev,
+            [file.client_id]: { status: 'ready' },
+          }));
+          upsertAttachmentEntry(file.client_id, {
+            file_id: uploaded.file_id,
+            name: uploaded.name || file.name,
+            mime_type: uploaded.mime || uploaded.mime_type || file.mime_type,
+            size: uploaded.size ?? file.size,
+            status: 'ready',
+            progress: 100,
+            error: undefined,
+          });
+        } else {
+          const reason = res.error || t('chat.attach_failed');
+          setUploadStatuses((prev) => ({
+            ...prev,
+            [file.client_id]: { status: 'error', error: reason },
+          }));
+          upsertAttachmentEntry(file.client_id, {
+            status: 'error',
+            progress: undefined,
+            error: reason,
+          });
+          setError(reason);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setUploadStatuses((prev) => ({
+          ...prev,
+          [file.client_id]: { status: 'error', error: msg },
+        }));
+        upsertAttachmentEntry(file.client_id, {
+          status: 'error',
+          progress: undefined,
+          error: msg,
+        });
+        setError(msg);
+      }
+    },
+    [selectedConv?.id, t, upsertAttachmentEntry]
+  );
+
   const handleFileUploadAction = useCallback(
     async (action: UIAction) => {
       const rawFiles = Array.isArray(action.params?.files)
@@ -2940,116 +3081,179 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
       setUploadingFiles(true);
       for (const file of acceptedBatch) {
-        setUploadStatuses((prev) => ({
-          ...prev,
-          [file.client_id]: { status: 'uploading' },
-        }));
-        try {
-          const res = await uploadFileToBus({
-            name: file.name,
-            mime_type: file.mime_type,
-            size: file.size,
-            data_base64: file.data_base64,
-            scope: 'chat',
-            conversation_id: selectedConv?.id ?? null,
-          });
-
-          if (res.payment_required || res.status === 402) {
-            const msg = res.error || t('chat.attach_402');
-            setUploadStatuses((prev) => ({
-              ...prev,
-              [file.client_id]: { status: 'error', error: t('chat.attach_402') },
-            }));
-            setError(msg);
-            continue;
-          }
-
-          if (res.ok && res.file?.file_id) {
-            const uploaded = res.file;
-            setUploadStatuses((prev) => ({
-              ...prev,
-              [file.client_id]: { status: 'ready' },
-            }));
-            setUploadedAttachments((prev) => {
-              if (prev.length >= 20) return prev;
-              if (prev.some((x) => x.file_id === uploaded.file_id)) return prev;
-              return [
-                ...prev,
-                {
-                  client_id: file.client_id,
-                  file_id: uploaded.file_id,
-                  name: uploaded.name || file.name,
-                  mime_type: uploaded.mime || uploaded.mime_type || file.mime_type,
-                  size: uploaded.size ?? file.size,
-                },
-              ];
-            });
-          } else {
-            const reason = res.error || t('chat.attach_failed');
-            setUploadStatuses((prev) => ({
-              ...prev,
-              [file.client_id]: { status: 'error', error: reason },
-            }));
-            setError(reason);
-          }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          setUploadStatuses((prev) => ({
-            ...prev,
-            [file.client_id]: { status: 'error', error: msg },
-          }));
-          setError(msg);
-        }
+        await uploadSingleBase64Attachment(file);
       }
       setUploadingFiles(false);
     },
-    [uploadedAttachments.length, t]
+    [uploadedAttachments.length, t, uploadSingleBase64Attachment]
   );
 
-  const handleRemoveUploadedAttachment = useCallback((fileId: string) => {
-    setUploadedAttachments((prev) => prev.filter((item) => item.file_id !== fileId));
+  const handleRemoveUploadedAttachment = useCallback((idOrFileId: string) => {
+    setUploadedAttachments((prev) =>
+      prev.filter((item) => item.file_id !== idOrFileId && item.client_id !== idOrFileId)
+    );
   }, []);
+
+  const uploadSingleBrowserFile = useCallback(
+    async (clientId: string, file: File) => {
+      const MAX_BROWSER_UPLOAD_BYTES = 29 * 1024 * 1024;
+      if (file.size > MAX_BROWSER_UPLOAD_BYTES) {
+        const msg = isRu
+          ? `Файл превышает лимит 29 МБ: ${file.name || 'file'}`
+          : `File exceeds 29 MB limit: ${file.name || 'file'}`;
+        upsertAttachmentEntry(clientId, {
+          status: 'error',
+          progress: undefined,
+          error: isRu ? 'Превышен лимит 29 МБ' : 'Exceeds 29 MB limit',
+        });
+        setError(msg);
+        return;
+      }
+
+      upsertAttachmentEntry(clientId, { status: 'uploading', progress: 8, error: undefined });
+      try {
+        const b64 = await blobToBase64(file);
+        await uploadSingleBase64Attachment({
+          client_id: clientId,
+          name: file.name || 'attachment',
+          size: file.size,
+          mime_type: file.type || 'application/octet-stream',
+          data_base64: b64,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        upsertAttachmentEntry(clientId, {
+          status: 'error',
+          progress: undefined,
+          error: msg,
+        });
+        setError(msg);
+      }
+    },
+    [isRu, uploadSingleBase64Attachment, upsertAttachmentEntry]
+  );
 
   const handleUploadBrowserFiles = useCallback(
     async (fileList: FileList | File[]) => {
       const files = Array.from(fileList);
       if (files.length === 0) return;
-      const MAX_BROWSER_UPLOAD_BYTES = 29 * 1024 * 1024;
-      const encoded: PendingUploadFileParam[] = [];
-      const rejectedNames: string[] = [];
-      for (const f of files.slice(0, 10)) {
-        if (f.size > MAX_BROWSER_UPLOAD_BYTES) {
-          rejectedNames.push(f.name || 'file');
-          continue;
-        }
-        try {
-          const b64 = await blobToBase64(f);
-          encoded.push({
-            client_id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-            name: f.name || 'attachment',
-            size: f.size,
-            mime_type: f.type || 'application/octet-stream',
-            data_base64: b64,
-          });
-        } catch {
-          rejectedNames.push(f.name || 'file');
-        }
+      if (files.length > 10) {
+        setError(t('chat.attach_limit_10'));
       }
-      if (rejectedNames.length > 0) {
-        setError(
-          isRu
-            ? `Файл превышает лимит 29 МБ или не удалось прочитать: ${rejectedNames.join(', ')}`
-            : `File exceeds 29 MB limit or could not be read: ${rejectedNames.join(', ')}`
-        );
+      const remainingSlots = Math.max(0, 20 - uploadedAttachments.length);
+      if (remainingSlots === 0) {
+        setError(t('chat.attach_limit_20'));
+        return;
       }
-      if (encoded.length === 0) return;
-      await handleFileUploadAction({
-        action: 'call',
-        function: 'chat_upload_file',
-        params: { files: encoded },
-      });
+      const batch = files.slice(0, Math.min(10, remainingSlots));
+      const prepared = await Promise.all(
+        batch.map(async (f) => {
+          const clientId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          const previewUrl = await createAttachmentPreviewUrl(f);
+          return { clientId, file: f, previewUrl };
+        })
+      );
+
+      for (const item of prepared) {
+        upsertAttachmentEntry(item.clientId, {
+          file_id: '',
+          name: item.file.name || 'attachment',
+          size: item.file.size,
+          mime_type: item.file.type || 'application/octet-stream',
+          status: 'queued',
+          progress: 0,
+          previewUrl: item.previewUrl,
+          fileObj: item.file,
+        });
+      }
+
+      setUploadingFiles(true);
+      for (const item of prepared) {
+        await uploadSingleBrowserFile(item.clientId, item.file);
+      }
+      setUploadingFiles(false);
     },
-    [handleFileUploadAction, isRu]
+    [t, uploadedAttachments.length, uploadSingleBrowserFile, upsertAttachmentEntry]
+  );
+
+  const uploadSingleLocalPath = useCallback(
+    async (clientId: string, filePath: string) => {
+      const fileName = filePath.split(/[/\\]/).pop() || 'file';
+      upsertAttachmentEntry(clientId, {
+        name: fileName,
+        status: 'uploading',
+        progress: 12,
+        error: undefined,
+        localPath: filePath,
+      });
+      setUploadStatuses((prev) => ({
+        ...prev,
+        [clientId]: { status: 'uploading' },
+      }));
+      try {
+        const res = await uploadLocalPathToBus(filePath, {
+          scope: 'chat',
+          conversation_id: selectedConv?.id ?? null,
+          onProgress: (pct) =>
+            upsertAttachmentEntry(clientId, { status: 'uploading', progress: pct }),
+        });
+        if (res.payment_required || res.status === 402) {
+          const msg = res.error || t('chat.attach_402');
+          setUploadStatuses((prev) => ({
+            ...prev,
+            [clientId]: { status: 'error', error: t('chat.attach_402') },
+          }));
+          upsertAttachmentEntry(clientId, {
+            status: 'error',
+            progress: undefined,
+            error: t('chat.attach_402'),
+          });
+          setError(msg);
+          return;
+        }
+        if (res.ok && res.file?.file_id) {
+          const uploaded = res.file;
+          setUploadStatuses((prev) => ({
+            ...prev,
+            [clientId]: { status: 'ready' },
+          }));
+          upsertAttachmentEntry(clientId, {
+            file_id: uploaded.file_id,
+            name: uploaded.name || fileName,
+            mime_type: uploaded.mime || uploaded.mime_type,
+            size: uploaded.size,
+            status: 'ready',
+            progress: 100,
+            error: undefined,
+          });
+        } else {
+          const reason = res.error || t('chat.attach_failed');
+          setUploadStatuses((prev) => ({
+            ...prev,
+            [clientId]: { status: 'error', error: reason },
+          }));
+          upsertAttachmentEntry(clientId, {
+            status: 'error',
+            progress: undefined,
+            error: reason,
+          });
+          setError(reason);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setUploadStatuses((prev) => ({
+          ...prev,
+          [clientId]: { status: 'error', error: msg },
+        }));
+        upsertAttachmentEntry(clientId, {
+          status: 'error',
+          progress: undefined,
+          error: msg,
+        });
+        setError(msg);
+      }
+    },
+    [selectedConv?.id, t, upsertAttachmentEntry]
   );
 
   const handleUploadLocalPaths = useCallback(
@@ -3065,66 +3269,61 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         return;
       }
       const batch = cleanPaths.slice(0, Math.min(10, remainingSlots));
+      const prepared = batch.map((filePath) => ({
+        clientId: `local_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        filePath,
+        name: filePath.split(/[/\\]/).pop() || 'file',
+      }));
+      for (const item of prepared) {
+        upsertAttachmentEntry(item.clientId, {
+          file_id: '',
+          name: item.name,
+          status: 'queued',
+          progress: 0,
+          localPath: item.filePath,
+        });
+      }
       setUploadingFiles(true);
-      for (const filePath of batch) {
-        const clientId = `local_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-        setUploadStatuses((prev) => ({
-          ...prev,
-          [clientId]: { status: 'uploading' },
-        }));
-        try {
-          const res = await uploadLocalPathToBus(filePath, {
-            scope: 'chat',
-            conversation_id: selectedConv?.id ?? null,
-          });
-          if (res.payment_required || res.status === 402) {
-            const msg = res.error || t('chat.attach_402');
-            setUploadStatuses((prev) => ({
-              ...prev,
-              [clientId]: { status: 'error', error: t('chat.attach_402') },
-            }));
-            setError(msg);
-            continue;
-          }
-          if (res.ok && res.file?.file_id) {
-            const uploaded = res.file;
-            setUploadStatuses((prev) => ({
-              ...prev,
-              [clientId]: { status: 'ready' },
-            }));
-            setUploadedAttachments((prev) => {
-              if (prev.length >= 20 || prev.some((x) => x.file_id === uploaded.file_id)) return prev;
-              return [
-                ...prev,
-                {
-                  client_id: clientId,
-                  file_id: uploaded.file_id,
-                  name: uploaded.name || filePath.split(/[/\\]/).pop() || 'file',
-                  mime_type: uploaded.mime || uploaded.mime_type,
-                  size: uploaded.size,
-                },
-              ];
-            });
-          } else {
-            const reason = res.error || t('chat.attach_failed');
-            setUploadStatuses((prev) => ({
-              ...prev,
-              [clientId]: { status: 'error', error: reason },
-            }));
-            setError(reason);
-          }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          setUploadStatuses((prev) => ({
-            ...prev,
-            [clientId]: { status: 'error', error: msg },
-          }));
-          setError(msg);
-        }
+      for (const item of prepared) {
+        await uploadSingleLocalPath(item.clientId, item.filePath);
       }
       setUploadingFiles(false);
     },
-    [uploadedAttachments.length, t]
+    [uploadedAttachments.length, t, uploadSingleLocalPath, upsertAttachmentEntry]
+  );
+
+  const handleRetryAttachment = useCallback(
+    async (idOrClientId: string) => {
+      const target = uploadedAttachments.find(
+        (a) => a.client_id === idOrClientId || a.file_id === idOrClientId
+      );
+      if (!target) return;
+      setUploadingFiles(true);
+      try {
+        if (target.fileObj) {
+          await uploadSingleBrowserFile(target.client_id, target.fileObj);
+        } else if (target.localPath) {
+          await uploadSingleLocalPath(target.client_id, target.localPath);
+        } else if (target.dataBase64) {
+          await uploadSingleBase64Attachment({
+            client_id: target.client_id,
+            name: target.name,
+            size: target.size ?? 0,
+            mime_type: target.mime_type,
+            data_base64: target.dataBase64,
+            previewUrl: target.previewUrl,
+          });
+        }
+      } finally {
+        setUploadingFiles(false);
+      }
+    },
+    [
+      uploadedAttachments,
+      uploadSingleBase64Attachment,
+      uploadSingleBrowserFile,
+      uploadSingleLocalPath,
+    ]
   );
 
   const isPhysicalPointInChatCanvas = useCallback((pos?: { x: number; y: number } | null): boolean => {
@@ -3820,8 +4019,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         className={`${
           drawerOpen
             ? 'fixed inset-y-0 left-0 z-40 flex w-[min(84vw,18.5rem)] max-w-full shadow-2xl imp-mobile-drawer'
-            : 'hidden lg:flex lg:w-64'
+            : 'hidden lg:flex relative'
         } shrink-0 flex-col border-r border-hair bg-panel min-h-0 overflow-x-hidden`}
+        style={drawerOpen ? undefined : { width: historyWidth }}
         aria-label={t('nav.conversation')}
       >
         <div className="p-3 border-b border-hair flex items-center justify-between gap-1.5">
@@ -4610,6 +4810,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             </div>
           )}
         </div>
+        {!drawerOpen && (
+          <SidebarResizeHandle
+            width={historyWidth}
+            onPreview={setHistoryWidth}
+            onCommit={(w) => effectiveUpdateSettings({ history_sidebar_width: w })}
+          />
+        )}
       </aside>
 
       {/* Center Canvas: Isolated Local/Remote Agent Pane OR Panel Hub Cloud Chat */}
@@ -5166,14 +5373,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           placeholder={isRu ? 'Спроси о чём угодно...' : 'Ask anything...'}
           hideSendWhenEmpty={Boolean(onOpenLiveVoice)}
           attachments={uploadedAttachments.map((att) => ({
-            id: att.file_id,
+            id: att.file_id || att.client_id,
+            fileId: att.file_id || undefined,
             name: att.name,
             size: att.size,
+            mimeType: att.mime_type,
+            status: att.status,
+            progress: att.progress,
+            previewUrl: att.previewUrl,
+            error: att.error,
           }))}
           onRemoveAttachment={handleRemoveUploadedAttachment}
+          onRetryAttachment={(id) => void handleRetryAttachment(id)}
           onAttachFiles={(files) => void handleUploadBrowserFiles(files)}
           attachActive={attachOpen}
-          attachDisabled={sending || uploadingFiles}
+          attachDisabled={sending}
           attachTitle={t('chat.attach_file')}
           removeAttachmentTitle={t('chat.attach_remove')}
           queue={chatQueue}

@@ -16,6 +16,8 @@ import { UserAccount } from '../../types';
 
 interface LoginScreenProps {
   onSuccess: (account: UserAccount) => void;
+  /** Shown above the form when the app itself asked for a fresh sign-in (e.g. an old unmarked session). */
+  notice?: string | null;
 }
 
 const GRID_BG_SVG = encodeURIComponent(
@@ -28,7 +30,7 @@ const GRID_BG_SVG = encodeURIComponent(
   </svg>`
 );
 
-export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
+export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) => {
   const platformCaps = usePlatformCapabilities();
   const [mode, setMode] = useState<'password' | 'device'>('password');
   const [loading, setLoading] = useState(false);
@@ -234,6 +236,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
               Sign in to continue
             </p>
           </div>
+
+          {notice && !error && (
+            <div
+              role="status"
+              data-testid="login-notice"
+              className="mb-5 flex items-start gap-2.5 rounded-xl border border-[var(--imp-color-primary,#4f86f7)]/35 bg-[var(--imp-color-primary,#4f86f7)]/10 p-3 text-xs text-body"
+            >
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--imp-color-primary,#4f86f7)]" />
+              <p className="leading-relaxed">{notice}</p>
+            </div>
+          )}
 
           {error && (
             <div

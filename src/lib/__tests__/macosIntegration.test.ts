@@ -217,6 +217,9 @@ describe('macosIntegration module', () => {
       onSwitchView: vi.fn(),
       onSystemThemeChange: vi.fn(),
       onFullscreenChange: vi.fn(),
+      onZoomIn: vi.fn(),
+      onZoomOut: vi.fn(),
+      onZoomReset: vi.fn(),
     };
 
     let currentMs = 1000;
@@ -305,6 +308,9 @@ describe('macosIntegration module', () => {
       onSwitchView: vi.fn(),
       onSystemThemeChange: vi.fn(),
       onFullscreenChange: vi.fn(),
+      onZoomIn: vi.fn(),
+      onZoomOut: vi.fn(),
+      onZoomReset: vi.fn(),
     };
 
     let t = 5000;

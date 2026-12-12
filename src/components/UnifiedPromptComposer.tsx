@@ -15,6 +15,10 @@ import {
 } from 'lucide-react';
 import { VoiceEqualizer } from '../features/mobile/VoiceEqualizer';
 import {
+  FileAttachmentStrip,
+  type FileAttachmentStatus,
+} from './FileAttachmentStrip';
+import {
   VOICE_SPEED_OPTIONS,
   formatVoiceSpeed,
   type VoicePlaybackSpeed,
@@ -29,6 +33,11 @@ export interface UnifiedComposerAttachment {
   name: string;
   size?: number;
   mimeType?: string;
+  status?: FileAttachmentStatus;
+  progress?: number;
+  previewUrl?: string;
+  error?: string;
+  fileId?: string;
 }
 
 export interface UnifiedComposerQueueItem {
@@ -91,12 +100,14 @@ export interface UnifiedPromptComposerProps {
   /** Attachments strip & file pick/drop/paste support */
   attachments?: UnifiedComposerAttachment[];
   onRemoveAttachment?: (id: string) => void;
+  onRetryAttachment?: (id: string) => void;
   onAttachFiles?: (files: FileList) => void;
   onAttachClick?: () => void;
   attachActive?: boolean;
   attachDisabled?: boolean;
   attachTitle?: string;
   removeAttachmentTitle?: string;
+  retryAttachmentTitle?: string;
 
   /** Queued follow-up messages shown above the pill */
   queue?: UnifiedComposerQueueItem[];
@@ -139,13 +150,6 @@ export interface UnifiedPromptComposerProps {
   queueTestId?: string;
 }
 
-function formatFileSizeShort(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 function formatTimerMmSs(seconds: number): string {
   const safe = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
   const mm = Math.floor(safe / 60);
@@ -174,12 +178,14 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
   onKeyDown,
   attachments = [],
   onRemoveAttachment,
+  onRetryAttachment,
   onAttachFiles,
   onAttachClick,
   attachActive = false,
   attachDisabled = false,
   attachTitle,
   removeAttachmentTitle,
+  retryAttachmentTitle,
   queue = [],
   onRemoveQueued,
   onClearQueue,
@@ -326,39 +332,19 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
       <div className="mx-auto max-w-3xl relative">
         {aboveSlot}
 
-        {/* Attachment Chips Strip */}
+        {/* Cross-Surface Typed File Attachment Cards Strip */}
         {attachments.length > 0 && (
-          <div
-            data-testid={`${testIdPrefix}-attachments`}
-            className="mb-2 flex flex-wrap items-center gap-1.5"
-            aria-label={attachTitle || (isRu ? 'Вложения' : 'Attachments')}
-          >
-            {attachments.map((att) => (
-              <span
-                key={att.id}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-hair bg-panel px-2.5 py-1 text-xs text-body"
-              >
-                <Paperclip className="h-3 w-3 text-[var(--imp-color-primary)] shrink-0" />
-                <span className="truncate max-w-[180px] font-medium">{att.name}</span>
-                {typeof att.size === 'number' && att.size > 0 && (
-                  <span className="text-[10px] text-muted tabular-nums">
-                    ({formatFileSizeShort(att.size)})
-                  </span>
-                )}
-                {onRemoveAttachment && (
-                  <button
-                    type="button"
-                    onClick={() => onRemoveAttachment(att.id)}
-                    className="p-0.5 text-muted hover:text-[var(--imp-color-danger)] rounded transition-colors"
-                    title={removeAttachmentTitle || (isRu ? 'Убрать вложение' : 'Remove attachment')}
-                    aria-label={`${removeAttachmentTitle || (isRu ? 'Убрать' : 'Remove')} ${att.name}`}
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
-              </span>
-            ))}
-          </div>
+          <FileAttachmentStrip
+            items={attachments}
+            onRemove={onRemoveAttachment}
+            onRetry={onRetryAttachment}
+            onAddMore={allowAttachments && !attachDisabled ? triggerAttach : undefined}
+            addMoreDisabled={attachDisabled}
+            isRu={isRu}
+            removeTitle={removeAttachmentTitle}
+            retryTitle={retryAttachmentTitle}
+            testIdPrefix={testIdPrefix}
+          />
         )}
 
         {/* Queued Follow-Up Messages Strip */}

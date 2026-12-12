@@ -1,6 +1,7 @@
 import type {
   AgentMode,
   AgentTimelineItem,
+  AgentUsage,
   DesktopSettings,
   LiveTodoItem,
   ModelTier,
@@ -27,7 +28,7 @@ export interface PersistedAgentSession {
   marathon: boolean;
   timeline: AgentTimelineItem[];
   todos: LiveTodoItem[];
-  usage: { tokens: number; credits: number };
+  usage: AgentUsage;
   /** Last active gateway session/run id for stream routing and session continuity. */
   activeRunId: string | null;
   createdAt: string;

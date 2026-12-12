@@ -25,6 +25,85 @@ pub struct DesktopInfo {
     pub platform: String,
     pub panel_url: String,
     pub mode: String,
+    /// 2026-12-12: what the gateway names this device by ("Webbee Desktop 0.2.4 (macOS 26.2)", label = computer
+    /// name). Read from the OS itself: the WebView user agent is frozen at "Mac OS X 10_15_7" on every macOS 11+.
+    /// A value the OS does not give is left out, never guessed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
+}
+
+/// One short line of a command's stdout, or nothing (missing tool, error, empty answer).
+fn command_line(program: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(program).args(args).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().next()?.trim();
+    if line.is_empty() {
+        None
+    } else {
+        Some(line.chars().take(80).collect())
+    }
+}
+
+/// The OS name, its version and the computer's name, each only when the OS says it.
+pub fn device_identity() -> (Option<String>, Option<String>, Option<String>) {
+    #[cfg(target_os = "macos")]
+    {
+        let version = command_line("/usr/bin/sw_vers", &["-productVersion"]);
+        let name = command_line("/usr/sbin/scutil", &["--get", "ComputerName"]);
+        return (Some("macOS".to_string()), version, name);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let key = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        let reg_value = |name: &str| -> Option<String> {
+            let out = std::process::Command::new("reg").args(["query", key, "/v", name]).output().ok()?;
+            let text = String::from_utf8_lossy(&out.stdout).to_string();
+            text.lines()
+                .find(|l| l.trim_start().starts_with(name))
+                .and_then(|l| l.split_whitespace().last().map(|s| s.to_string()))
+        };
+        // Windows 11 still reports "10.0" in its kernel version: the build number tells them apart.
+        let build = reg_value("CurrentBuild");
+        let display = reg_value("DisplayVersion");
+        let major = match build.as_deref().and_then(|b| b.parse::<u32>().ok()) {
+            Some(b) if b >= 22000 => Some("11"),
+            Some(_) => Some("10"),
+            None => None,
+        };
+        let version = match (major, display) {
+            (Some(m), Some(d)) => Some(format!("{} {}", m, d)),
+            (Some(m), None) => Some(m.to_string()),
+            (None, d) => d,
+        };
+        let name = std::env::var("COMPUTERNAME").ok().filter(|s| !s.trim().is_empty());
+        return (Some("Windows".to_string()), version, name);
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+        let field = |key: &str| -> Option<String> {
+            release.lines().find_map(|l| {
+                l.strip_prefix(&format!("{}=", key))
+                    .map(|v| v.trim_matches('"').to_string())
+                    .filter(|v| !v.is_empty())
+            })
+        };
+        let os_name = field("NAME").or_else(|| Some("Linux".to_string()));
+        let version = field("VERSION_ID");
+        let name = std::fs::read_to_string("/etc/hostname")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| command_line("hostname", &[]));
+        return (os_name, version, name);
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -614,12 +693,16 @@ pub fn open_cloud_panel(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub fn get_desktop_info() -> DesktopInfo {
+    let (os_name, os_version, device_name) = device_identity();
     DesktopInfo {
         app_name: "Webbee Desktop".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: std::env::consts::OS.to_string(),
         panel_url: PANEL_URL.to_string(),
         mode: "native_desktop".to_string(),
+        os_name,
+        os_version,
+        device_name,
     }
 }
 

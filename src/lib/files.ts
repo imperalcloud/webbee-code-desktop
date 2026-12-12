@@ -40,13 +40,19 @@ export interface UploadFileInput {
   conversation_id?: string | null;
   source_app?: string | null;
   sha256?: string | null;
+  onProgress?: (percent: number) => void;
 }
 
 export interface FileBusTransport {
   uploadBytes: (input: UploadFileInput) => Promise<FileBusUploadResult>;
   uploadLocalPath?: (
     path: string,
-    opts?: { scope?: FileBusScope; conversation_id?: string | null; source_app?: string | null }
+    opts?: {
+      scope?: FileBusScope;
+      conversation_id?: string | null;
+      source_app?: string | null;
+      onProgress?: (percent: number) => void;
+    }
   ) => Promise<FileBusUploadResult>;
   listFiles: (params?: {
     scope?: FileBusScope;
@@ -292,6 +298,13 @@ export function createHttpFileBusTransport(
       }
 
       const { baseUrl, headers } = resolveAuth();
+      const reportProgress = (pct: number) => {
+        if (!input.onProgress) return;
+        const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+        input.onProgress(clamped);
+      };
+      reportProgress(5);
+
       try {
         const bytes = base64ToUint8Array(input.data_base64);
         const form = new FormData();
@@ -304,14 +317,52 @@ export function createHttpFileBusTransport(
         if (input.source_app) form.append('source_app', input.source_app);
         if (input.sha256) form.append('sha256', input.sha256);
 
-        const resp = await doFetch(`${baseUrl}/v1/files`, {
-          method: 'POST',
-          headers,
-          body: form,
-        });
+        let status = 0;
+        let payload: Record<string, unknown> = {};
 
-        const status = resp.status;
-        const payload = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+        if (
+          input.onProgress &&
+          !options?.fetchImpl &&
+          typeof XMLHttpRequest !== 'undefined'
+        ) {
+          const xhrRes = await new Promise<{ status: number; bodyText: string }>((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', `${baseUrl}/v1/files`, true);
+            for (const [k, v] of Object.entries(headers)) {
+              xhr.setRequestHeader(k, v);
+            }
+            xhr.upload.addEventListener('progress', (ev) => {
+              if (ev.lengthComputable && ev.total > 0) {
+                reportProgress(10 + (ev.loaded / ev.total) * 80);
+              }
+            });
+            xhr.addEventListener('load', () => {
+              resolve({ status: xhr.status, bodyText: xhr.responseText || '' });
+            });
+            xhr.addEventListener('error', () => {
+              reject(new Error('Network error uploading file'));
+            });
+            xhr.addEventListener('abort', () => {
+              reject(new Error('File upload aborted'));
+            });
+            xhr.send(form);
+          });
+          status = xhrRes.status;
+          try {
+            payload = (JSON.parse(xhrRes.bodyText || '{}') || {}) as Record<string, unknown>;
+          } catch {
+            payload = {};
+          }
+        } else {
+          reportProgress(25);
+          const resp = await doFetch(`${baseUrl}/v1/files`, {
+            method: 'POST',
+            headers,
+            body: form,
+          });
+          status = resp.status;
+          payload = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+        }
 
         if (status === 402) {
           return {
@@ -327,6 +378,7 @@ export function createHttpFileBusTransport(
         if (status >= 200 && status < 300) {
           const ref = normalizeFileRef(payload.file ?? payload.data ?? payload);
           if (ref) {
+            reportProgress(100);
             return { ok: true, status, mode: 'bus', file: ref, error: null };
           }
           return {
@@ -371,6 +423,7 @@ export function createHttpFileBusTransport(
       }
 
       // Soft fallback to legacy File Reader (`receive_files`) while gateway rolls out /v1/files
+      reportProgress(65);
       const legacy = await doLegacyUpload({
         name: input.name,
         mime_type: mime,
@@ -400,6 +453,7 @@ export function createHttpFileBusTransport(
           source_app: input.source_app || 'file-reader',
           conversation_id: input.conversation_id ?? null,
         });
+        if (ref) reportProgress(100);
         return {
           ok: Boolean(ref),
           status: legacy.status,
@@ -735,8 +789,9 @@ export function createHttpFileBusTransport(
 export function getDefaultFileBusTransport(): FileBusTransport {
   if (isTauriEnvironment()) {
     return {
-      uploadBytes: (input) =>
-        invokeCommand<FileBusUploadResult>('files_upload_bytes', {
+      uploadBytes: async (input) => {
+        input.onProgress?.(20);
+        const res = await invokeCommand<FileBusUploadResult>('files_upload_bytes', {
           name: input.name,
           mime_type: input.mime || input.mime_type || 'application/octet-stream',
           size: input.size,
@@ -744,14 +799,21 @@ export function getDefaultFileBusTransport(): FileBusTransport {
           scope: input.scope ?? 'chat',
           conversation_id: input.conversation_id ?? undefined,
           source_app: input.source_app ?? undefined,
-        }),
-      uploadLocalPath: (path, opts) =>
-        invokeCommand<FileBusUploadResult>('files_upload_local_path', {
+        });
+        if (res.ok) input.onProgress?.(100);
+        return res;
+      },
+      uploadLocalPath: async (path, opts) => {
+        opts?.onProgress?.(20);
+        const res = await invokeCommand<FileBusUploadResult>('files_upload_local_path', {
           path,
           scope: opts?.scope ?? 'chat',
           conversation_id: opts?.conversation_id ?? undefined,
           source_app: opts?.source_app ?? undefined,
-        }),
+        });
+        if (res.ok) opts?.onProgress?.(100);
+        return res;
+      },
       listFiles: (params) =>
         invokeCommand<FileBusListResult>('files_list', {
           scope: params?.scope,
@@ -794,7 +856,12 @@ export async function uploadFileToBus(
  */
 export async function uploadLocalPathToBus(
   path: string,
-  opts?: { scope?: FileBusScope; conversation_id?: string | null; source_app?: string | null },
+  opts?: {
+    scope?: FileBusScope;
+    conversation_id?: string | null;
+    source_app?: string | null;
+    onProgress?: (percent: number) => void;
+  },
   transport: FileBusTransport = getDefaultFileBusTransport()
 ): Promise<FileBusUploadResult> {
   if (!transport.uploadLocalPath) {

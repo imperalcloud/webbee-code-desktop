@@ -34,6 +34,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { invokeCommand } from '../../lib/bridge';
+import { uploadFileToBus } from '../../lib/files';
 import {
   ORCHESTRA_ROLES,
   OrchestraRoomError,
@@ -46,10 +47,12 @@ import {
   sanitizeOrchestraRoomId,
 } from '../../lib/orchestraRooms';
 import { planItemNote } from '../../lib/proofs';
+import { usageChip, usageReport } from '../../lib/usageSplit';
 import { UiMarkdown, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import {
   filterSlashSuggestions,
   formatCodeHelpMarkdown,
+  handleAgentModelCycleShortcut,
   parseCodeSlashCommand,
 } from '../code/codeCommands';
 import { TerminalTab } from '../terminal/TerminalTab';
@@ -58,6 +61,7 @@ import {
   type UnifiedComposerAttachment,
   type UnifiedTtsReplyMode,
 } from '../../components/UnifiedPromptComposer';
+import { createAttachmentPreviewUrl } from '../../components/FileAttachmentStrip';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
 import { mobileAudioPlayer } from '../mobile/mobileVoice';
 import {
@@ -141,7 +145,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
   const [prompt, setPrompt] = useState('');
   const [agentAttachments, setAgentAttachments] = useState<
-    Array<UnifiedComposerAttachment & { textContent?: string }>
+    Array<UnifiedComposerAttachment & { textContent?: string; rawFile?: File }>
   >([]);
   const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
   const [openRoleRoomId, setOpenRoleRoomId] = useState<string | null>(null);
@@ -451,7 +455,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
   const slashSuggestions = useMemo(() => filterSlashSuggestions(prompt), [prompt]);
 
-  // Keyboard parity: Cmd/Ctrl+J toggle embedded PTY, Ctrl+T new agent session, Ctrl+B cycle model tier
+  // Keyboard parity: Cmd/Ctrl+J toggle embedded PTY, Ctrl+T new agent session, Ctrl+B / Cmd+B cycle model tier
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
@@ -464,20 +468,23 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         onCreateNewAgent();
         return;
       }
-      if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
-        e.preventDefault();
-        const tierOrder: ModelTier[] = ['', 'webbeesmart', 'supersmart', 'ultrasmart'];
-        const nextTier = tierOrder[(tierOrder.indexOf(session.modelTier) + 1) % tierOrder.length];
-        void onTierChange(nextTier);
-      }
+      handleAgentModelCycleShortcut(e, session.modelTier, onTierChange);
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [session.modelTier, onCreateNewAgent, onTierChange]);
 
   const handleSubmit = async (customText?: string) => {
     const text = (customText ?? prompt).trim();
-    if (!text) return;
+    const hasPendingAttachments = !customText && agentAttachments.length > 0;
+    if (!text && !hasPendingAttachments) return;
+    if (
+      hasPendingAttachments &&
+      agentAttachments.some((a) => a.status === 'uploading' || a.status === 'queued')
+    ) {
+      appendNote(t('chat.attach_waiting'), 'note');
+      return;
+    }
 
     const slashCmd = parseCodeSlashCommand(text);
     if (slashCmd) {
@@ -599,11 +606,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           }
           return;
         case 'cost':
-          appendNote(
-            isRu
-              ? `Расход этой сессии: ${session.usage.tokens.toLocaleString()} токенов · ${session.usage.credits} кредитов.`
-              : `This session usage: ${session.usage.tokens.toLocaleString()} tokens · ${session.usage.credits} credits.`
-          );
+          appendNote(usageReport(session.usage, t));
           return;
         case 'status': {
           const ramTxt =
@@ -619,7 +622,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             `- **git:** \`${session.project?.git_branch || '-'}\``,
             `- **mode:** \`${session.mode}\` · **tier:** \`${session.modelTier || 'auto'}\` · **marathon:** \`${session.marathon ? 'on' : 'off'}\``,
             `- **facts:** \`${settings.show_kernel_notes ? 'on' : 'off'}\` · **RAM limit:** \`${ramTxt}\``,
-            `- **usage:** ${session.usage.tokens.toLocaleString()} tokens · ${session.usage.credits} credits`,
+            `- **usage:** ${usageReport(session.usage, t)}`,
           ];
           appendNote(lines.join('\n'), 'assistant');
           return;
@@ -644,45 +647,145 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
     let outboundTask = text;
     if (agentAttachments.length > 0 && !customText) {
-      const blocks = agentAttachments.map((att) => {
+      const readyOnly = agentAttachments.filter((a) => a.status !== 'error');
+      const blocks = readyOnly.map((att) => {
+        const refTag = att.fileId ? ` · file_id=${att.fileId}` : '';
         if (att.textContent) {
-          return `[Attached file: ${att.name}]\n\`\`\`\n${att.textContent}\n\`\`\``;
+          return `[Attached file: ${att.name}${refTag}]\n\`\`\`\n${att.textContent}\n\`\`\``;
         }
-        return `[Attached file: ${att.name}${att.size ? ` (${Math.max(1, Math.round(att.size / 1024))} KB)` : ''}]`;
+        return `[Attached file: ${att.name}${att.size ? ` (${Math.max(1, Math.round(att.size / 1024))} KB)` : ''}${refTag}]`;
       });
-      outboundTask = `${text}\n\n${blocks.join('\n\n')}`.trim();
+      outboundTask = [text, ...blocks].filter(Boolean).join('\n\n').trim();
       setAgentAttachments([]);
     }
+    if (!outboundTask) return;
     await onSendTask(outboundTask);
   };
 
-  const handleAttachAgentFiles = useCallback(async (files: FileList) => {
-    const incoming = Array.from(files).slice(0, 10);
-    if (incoming.length === 0) return;
-    const prepared = await Promise.all(
-      incoming.map(async (file) => {
-        let textContent: string | undefined;
-        const isTextLike =
-          file.type.startsWith('text/') ||
-          /\.(ts|tsx|js|jsx|json|md|txt|rs|py|css|html|yml|yaml|toml|sh|sql|csv|xml|svg)$/i.test(file.name);
-        if (isTextLike && file.size <= 32 * 1024) {
-          try {
-            textContent = await file.text();
-          } catch {
-            textContent = undefined;
-          }
-        }
-        return {
-          id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          name: file.name,
+  const uploadSingleAgentFile = useCallback(
+    async (attId: string, file: File) => {
+      const updateItem = (patch: Partial<UnifiedComposerAttachment>) => {
+        setAgentAttachments((prev) =>
+          prev.map((item) => (item.id === attId ? { ...item, ...patch } : item))
+        );
+      };
+
+      if (file.size > 29 * 1024 * 1024) {
+        updateItem({
+          status: 'error',
+          progress: 0,
+          error: isRu ? 'Превышен лимит 29 МБ' : 'Exceeds 29 MB limit',
+        });
+        return;
+      }
+
+      updateItem({ status: 'uploading', progress: 10, error: undefined });
+
+      if (isPreviewRuntime()) {
+        updateItem({ status: 'uploading', progress: 65 });
+        await new Promise((r) => setTimeout(r, 120));
+        updateItem({
+          status: 'ready',
+          progress: 100,
+          fileId: `preview_${attId}`,
+        });
+        return;
+      }
+
+      try {
+        const dataBase64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const raw = typeof reader.result === 'string' ? reader.result : '';
+            const idx = raw.indexOf(',');
+            resolve(idx >= 0 ? raw.slice(idx + 1) : raw);
+          };
+          reader.onerror = () => reject(new Error('Failed to read file'));
+          reader.readAsDataURL(file);
+        });
+
+        const res = await uploadFileToBus({
+          name: file.name || 'attachment',
+          mime_type: file.type || 'application/octet-stream',
           size: file.size,
-          mimeType: file.type || undefined,
-          textContent,
-        };
-      })
-    );
-    setAgentAttachments((prev) => [...prev, ...prepared].slice(0, 12));
-  }, []);
+          data_base64: dataBase64,
+          scope: 'chat',
+          conversation_id: session.remoteSessionId ?? null,
+          onProgress: (pct) => updateItem({ status: 'uploading', progress: pct }),
+        });
+
+        if (res.ok && res.file?.file_id) {
+          updateItem({
+            status: 'ready',
+            progress: 100,
+            fileId: res.file.file_id,
+            error: undefined,
+          });
+        } else {
+          updateItem({
+            status: 'error',
+            error: res.error || t('chat.attach_failed'),
+          });
+        }
+      } catch (err) {
+        updateItem({
+          status: 'error',
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+    [isRu, session.remoteSessionId, t]
+  );
+
+  const handleAttachAgentFiles = useCallback(
+    async (files: FileList) => {
+      const incoming = Array.from(files).slice(0, 10);
+      if (incoming.length === 0) return;
+      const prepared = await Promise.all(
+        incoming.map(async (file) => {
+          let textContent: string | undefined;
+          const isTextLike =
+            file.type.startsWith('text/') ||
+            /\.(ts|tsx|js|jsx|json|md|txt|rs|py|css|html|yml|yaml|toml|sh|sql|csv|xml|svg)$/i.test(
+              file.name
+            );
+          if (isTextLike && file.size <= 32 * 1024) {
+            try {
+              textContent = await file.text();
+            } catch {
+              textContent = undefined;
+            }
+          }
+          const previewUrl = await createAttachmentPreviewUrl(file);
+          return {
+            id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: file.name,
+            size: file.size,
+            mimeType: file.type || undefined,
+            status: 'queued' as const,
+            progress: 0,
+            previewUrl,
+            textContent,
+            rawFile: file,
+          };
+        })
+      );
+      setAgentAttachments((prev) => [...prev, ...prepared].slice(0, 20));
+      for (const item of prepared) {
+        void uploadSingleAgentFile(item.id, item.rawFile);
+      }
+    },
+    [uploadSingleAgentFile]
+  );
+
+  const handleRetryAgentAttachment = useCallback(
+    (id: string) => {
+      const target = agentAttachments.find((item) => item.id === id);
+      if (!target?.rawFile) return;
+      void uploadSingleAgentFile(id, target.rawFile);
+    },
+    [agentAttachments, uploadSingleAgentFile]
+  );
 
   const agentVoice = useVoiceDictation({
     isRu,
@@ -826,7 +929,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
           {(session.usage.tokens > 0 || session.usage.credits > 0) && (
             <span className="hidden xl:inline-flex items-center px-2 py-1 rounded-lg bg-app border border-hair font-mono text-[10px] text-muted">
-              {session.usage.tokens.toLocaleString()} tok
+              {usageChip(session.usage, t)}
             </span>
           )}
 
@@ -1522,6 +1625,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         onRemoveAttachment={(id) =>
           setAgentAttachments((prev) => prev.filter((item) => item.id !== id))
         }
+        onRetryAttachment={handleRetryAgentAttachment}
         onAttachFiles={(files) => void handleAttachAgentFiles(files)}
         attachTitle={t('chat.attach_file')}
         removeAttachmentTitle={t('chat.attach_remove')}
@@ -1684,8 +1788,10 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       type="button"
                       data-testid="agent-tier-trigger"
                       aria-label={t('machine.model_tier')}
+                      aria-keyshortcuts="Control+B Meta+B"
                       aria-expanded={tierPopoverOpen}
                       aria-haspopup="listbox"
+                      title={`${t('machine.model_tier')} (Ctrl+B / ⌘B)`}
                       onClick={() => setTierPopoverOpen((v) => !v)}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-hair bg-app hover:border-[var(--imp-color-primary)]/50 text-[11px] font-medium text-body transition-colors"
                     >

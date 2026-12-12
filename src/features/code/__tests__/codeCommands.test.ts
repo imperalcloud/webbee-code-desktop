@@ -1,9 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  AGENT_MODEL_TIER_ORDER,
   filterSlashSuggestions,
   formatCodeHelpMarkdown,
+  getNextAgentModelTier,
+  handleAgentModelCycleShortcut,
+  isAgentModelCycleShortcut,
   parseCodeSlashCommand,
 } from '../codeCommands';
+import { attachMacosIntegration } from '../../../lib/macosIntegration';
+import type { ModelTier } from '../../../types';
 
 describe('codeCommands (Webbee Code terminal parity)', () => {
   it('returns null for normal prompts without leading slash', () => {
@@ -63,7 +69,129 @@ describe('codeCommands (Webbee Code terminal parity)', () => {
     const ru = formatCodeHelpMarkdown(true);
     expect(en).toContain('/terminal');
     expect(en).toContain('Shift+Tab');
+    expect(en).toContain('Ctrl+B / ⌘B');
     expect(ru).toContain('/terminal');
     expect(ru).toContain('Горячие клавиши');
+    expect(ru).toContain('Ctrl+B / ⌘B');
+  });
+
+  it('cycles agent model tiers in terminal order via Ctrl+B and Cmd+B', () => {
+    expect(AGENT_MODEL_TIER_ORDER).toEqual(['', 'webbeesmart', 'supersmart', 'ultrasmart']);
+    expect(getNextAgentModelTier('')).toBe('webbeesmart');
+    expect(getNextAgentModelTier('webbeesmart')).toBe('supersmart');
+    expect(getNextAgentModelTier('supersmart')).toBe('ultrasmart');
+    expect(getNextAgentModelTier('ultrasmart')).toBe('');
+
+    expect(
+      isAgentModelCycleShortcut({ key: 'b', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false })
+    ).toBe(true);
+    expect(
+      isAgentModelCycleShortcut({ key: 'B', ctrlKey: false, metaKey: true, shiftKey: false, altKey: false })
+    ).toBe(true);
+    expect(
+      isAgentModelCycleShortcut({ key: 'b', ctrlKey: true, metaKey: true, shiftKey: false, altKey: false })
+    ).toBe(false);
+    expect(
+      isAgentModelCycleShortcut({ key: 'b', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false })
+    ).toBe(false);
+    expect(
+      isAgentModelCycleShortcut({ key: 'b', ctrlKey: true, metaKey: false, shiftKey: false, altKey: true })
+    ).toBe(false);
+    expect(
+      isAgentModelCycleShortcut({ key: 't', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false })
+    ).toBe(false);
+  });
+
+  it('intercepts Ctrl+B / Cmd+B in capture phase before macOS global toggleSidebar', () => {
+    const listeners = {
+      capture: [] as Array<(e: KeyboardEvent) => void>,
+      bubble: [] as Array<(e: KeyboardEvent) => void>,
+    };
+    const fakeWin = {
+      navigator: { platform: 'MacIntel', userAgent: 'Mozilla/5.0 (Macintosh)' },
+      addEventListener: (type: string, fn: EventListenerOrEventListenerObject, capture?: boolean) => {
+        if (type !== 'keydown' || typeof fn !== 'function') return;
+        if (capture) listeners.capture.push(fn as (e: KeyboardEvent) => void);
+        else listeners.bubble.push(fn as (e: KeyboardEvent) => void);
+      },
+      removeEventListener: vi.fn(),
+    } as unknown as Window;
+
+    const onToggleSidebar = vi.fn();
+    const detachMacos = attachMacosIntegration(
+      { onToggleSidebar },
+      {
+        env: {
+          win: fakeWin,
+          doc: null,
+          isTauri: () => false,
+          isMacos: () => true,
+        },
+        dedupWindowMs: 0,
+      }
+    );
+
+    let currentTier: ModelTier = '';
+    const onTierChange = vi.fn((next: ModelTier) => {
+      currentTier = next;
+    });
+
+    const agentCaptureListener = (e: KeyboardEvent) => {
+      handleAgentModelCycleShortcut(e, currentTier, onTierChange);
+    };
+    fakeWin.addEventListener('keydown', agentCaptureListener as EventListener, true);
+
+    const dispatchKey = (opts: { key: string; ctrlKey?: boolean; metaKey?: boolean }) => {
+      let defaultPrevented = false;
+      let stopped = false;
+      const evt = {
+        key: opts.key,
+        ctrlKey: Boolean(opts.ctrlKey),
+        metaKey: Boolean(opts.metaKey),
+        shiftKey: false,
+        altKey: false,
+        target: null,
+        get defaultPrevented() {
+          return defaultPrevented;
+        },
+        preventDefault: () => {
+          defaultPrevented = true;
+        },
+        stopPropagation: () => {
+          stopped = true;
+        },
+      } as unknown as KeyboardEvent;
+
+      for (const fn of listeners.capture) {
+        fn(evt);
+        if (stopped) break;
+      }
+      if (!stopped) {
+        for (const fn of listeners.bubble) {
+          fn(evt);
+        }
+      }
+      return { defaultPrevented, stopped };
+    };
+
+    const r1 = dispatchKey({ key: 'b', ctrlKey: true });
+    expect(r1).toEqual({ defaultPrevented: true, stopped: true });
+    expect(currentTier).toBe('webbeesmart');
+
+    const r2 = dispatchKey({ key: 'b', metaKey: true });
+    expect(r2).toEqual({ defaultPrevented: true, stopped: true });
+    expect(currentTier).toBe('supersmart');
+
+    const r3 = dispatchKey({ key: 'B', metaKey: true });
+    expect(r3).toEqual({ defaultPrevented: true, stopped: true });
+    expect(currentTier).toBe('ultrasmart');
+
+    const r4 = dispatchKey({ key: 'b', ctrlKey: true });
+    expect(r4).toEqual({ defaultPrevented: true, stopped: true });
+    expect(currentTier).toBe('');
+
+    expect(onTierChange).toHaveBeenCalledTimes(4);
+    expect(onToggleSidebar).not.toHaveBeenCalled();
+    detachMacos();
   });
 });

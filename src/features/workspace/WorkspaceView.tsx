@@ -10,6 +10,7 @@ import {
 import { invokeCommand, listenEvent } from '../../lib/bridge';
 import { useI18n } from '../../lib/ui-helpers';
 import { finalEndsRun, finalNotes, guideLine, parseMode, parseProof, proofLines, strictRaised } from '../../lib/proofs';
+import { nextUsage, spendNote } from '../../lib/usageSplit';
 import { FileExplorerPane } from './FileExplorerPane';
 import { CodeDiffViewer, OpenFileTab } from './CodeDiffViewer';
 import { AgentChatPane } from './AgentChatPane';
@@ -18,6 +19,7 @@ import type {
   AgentEventPayload,
   AgentMode,
   AgentTimelineItem,
+  AgentUsage,
   DesktopSettings,
   FileReadResult,
   GitStatusInfo,
@@ -67,7 +69,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const [timeline, setTimeline] = useState<AgentTimelineItem[]>([]);
   const [todos, setTodos] = useState<LiveTodoItem[]>([]);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
-  const [usage, setUsage] = useState<{ tokens: number; credits: number }>({ tokens: 0, credits: 0 });
+  const [usage, setUsage] = useState<AgentUsage>({ tokens: 0, credits: 0 });
   const activeRunIdRef = useRef<string | null>(null);
   // this turn's proof mode (the strict line is said once per turn); the kernel-notes switch as the listener reads it
   const proofModeRef = useRef<string>('');
@@ -323,11 +325,19 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
           break;
 
         case 'usage':
-          setUsage({
-            tokens: evt.tokens ?? 0,
-            credits: evt.credits ?? 0,
-          });
+          // billing spec K.3: a charged frame brings the turn's split (in / cache / write / out, service)
+          setUsage((prev) => nextUsage(evt as Record<string, unknown>, prev));
           break;
+
+        case 'spend_warning':
+        case 'spend_limit': {
+          // billing spec I.2: the kernel warns at 50 / 80% and pauses at 100% (the turn ends with its question)
+          const line = spendNote(evt as Record<string, unknown>, t);
+          if (line) {
+            setTimeline((prev) => [...prev, { id: makeId('spend'), kind: 'note', text: line, timestamp: now }]);
+          }
+          break;
+        }
 
         case 'note':
           if (evt.text) {

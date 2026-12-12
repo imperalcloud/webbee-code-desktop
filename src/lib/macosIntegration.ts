@@ -56,6 +56,9 @@ export interface MacosIntegrationHandlers {
   onSwitchView?: (view: MacosNavView) => void;
   onSystemThemeChange?: (theme: ResolvedTheme) => void;
   onFullscreenChange?: (isFullscreen: boolean) => void;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  onZoomReset?: () => void;
 }
 
 export interface MacosIntegrationEnv {

@@ -29,10 +29,12 @@ import { api } from '../../lib/api';
 import { invokeCommand, listenEvent } from '../../lib/bridge';
 import { UiMarkdown, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import { finalEndsRun, finalNotes, guideLine, parseMode, parseProof, proofLines, strictRaised, planItemNote } from '../../lib/proofs';
+import { nextUsage, spendNote, usageChip, usageReport } from '../../lib/usageSplit';
 import { TerminalTab } from '../terminal/TerminalTab';
 import {
   filterSlashSuggestions,
   formatCodeHelpMarkdown,
+  handleAgentModelCycleShortcut,
   parseCodeSlashCommand,
 } from './codeCommands';
 import type {
@@ -40,6 +42,7 @@ import type {
   AgentMode,
   AgentSession,
   AgentTimelineItem,
+  AgentUsage,
   DesktopSettings,
   GitStatusInfo,
   LiveTodoItem,
@@ -73,7 +76,7 @@ interface CodeSessionTab {
   timeline: AgentTimelineItem[];
   todos: LiveTodoItem[];
   pendingConfirm: PendingConfirm | null;
-  usage: { tokens: number; credits: number };
+  usage: AgentUsage;
   activeRunId: string | null;
   /** This turn's proof mode as the Guide last set it (the strict line is said once per turn). */
   proofMode?: string;
@@ -413,11 +416,18 @@ export const WebbeeCodeView: React.FC<WebbeeCodeViewProps> = ({
             }
             break;
           case 'usage':
-            next = {
-              ...target,
-              usage: { tokens: evt.tokens ?? target.usage.tokens, credits: evt.credits ?? target.usage.credits },
-            };
+            // billing spec K.3: a charged frame brings the turn's split (in / cache / write / out, service)
+            next = { ...target, usage: nextUsage(evt as Record<string, unknown>, target.usage) };
             break;
+          case 'spend_warning':
+          case 'spend_limit': {
+            // billing spec I.2: the kernel warns at 50 / 80% and pauses at 100% (the turn ends with its question)
+            const line = spendNote(evt as Record<string, unknown>, t);
+            if (line) {
+              next = { ...target, timeline: [...target.timeline, { id: makeId('spend'), kind: 'note', text: line, timestamp: now }] };
+            }
+            break;
+          }
           case 'note':
             if (evt.text) {
               next = {
@@ -756,12 +766,7 @@ export const WebbeeCodeView: React.FC<WebbeeCodeViewProps> = ({
           }
           return;
         case 'cost':
-          appendTabNote(
-            tabId,
-            isRu
-              ? `Расход этой вкладки: ${activeTab.usage.tokens.toLocaleString()} токенов · ${activeTab.usage.credits} кредитов.`
-              : `This tab usage: ${activeTab.usage.tokens.toLocaleString()} tokens · ${activeTab.usage.credits} credits.`
-          );
+          appendTabNote(tabId, usageReport(activeTab.usage, t));
           return;
         case 'status': {
           const ramTxt =
@@ -776,7 +781,7 @@ export const WebbeeCodeView: React.FC<WebbeeCodeViewProps> = ({
             `- **git:** \`${curProj?.git_branch || '-'}\``,
             `- **mode:** \`${activeTab.mode}\` · **tier:** \`${activeTab.modelTier || 'auto'}\` · **marathon:** \`${activeTab.marathon ? 'on' : 'off'}\``,
             `- **facts:** \`${settings.show_kernel_notes ? 'on' : 'off'}\` · **RAM limit:** \`${ramTxt}\``,
-            `- **usage:** ${activeTab.usage.tokens.toLocaleString()} tokens · ${activeTab.usage.credits} credits`,
+            `- **usage:** ${usageReport(activeTab.usage, t)}`,
           ];
           appendTabNote(tabId, lines.join('\n'), 'assistant');
           return;
@@ -969,7 +974,7 @@ export const WebbeeCodeView: React.FC<WebbeeCodeViewProps> = ({
     onUpdateSettings({ marathon_mode: next });
   };
 
-  // Terminal-parity keyboard shortcuts inside Webbee Code (Ctrl+T new tab, Ctrl+B cycle tier, Cmd/Ctrl+J toggle PTY)
+  // Terminal-parity keyboard shortcuts inside Webbee Code (Ctrl+T new tab, Ctrl+B / Cmd+B cycle tier, Cmd/Ctrl+J toggle PTY)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
@@ -982,16 +987,11 @@ export const WebbeeCodeView: React.FC<WebbeeCodeViewProps> = ({
         handleNewLocalTab();
         return;
       }
-      if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
-        if (!activeTab) return;
-        e.preventDefault();
-        const tierOrder: ModelTier[] = ['', 'webbeesmart', 'supersmart', 'ultrasmart'];
-        const nextTier = tierOrder[(tierOrder.indexOf(activeTab.modelTier) + 1) % tierOrder.length];
-        void handleTierChange(nextTier);
-      }
+      if (!activeTab) return;
+      handleAgentModelCycleShortcut(e, activeTab.modelTier, handleTierChange);
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [activeTab, handleNewLocalTab]);
 
   if (!activeTab) return null;
@@ -1236,7 +1236,7 @@ export const WebbeeCodeView: React.FC<WebbeeCodeViewProps> = ({
         <div className="flex items-center gap-2 text-[11px] font-mono text-muted">
           {(activeTab.usage.tokens > 0 || activeTab.usage.credits > 0) && (
             <span className="px-2 py-0.5 rounded bg-panel border border-hair">
-              {activeTab.usage.tokens.toLocaleString()} tok
+              {usageChip(activeTab.usage, t)}
             </span>
           )}
           <span className="inline-flex items-center gap-1.5">
@@ -1645,6 +1645,7 @@ export const WebbeeCodeView: React.FC<WebbeeCodeViewProps> = ({
                   value={activeTab.modelTier}
                   onChange={(e) => void handleTierChange(e.target.value as ModelTier)}
                   aria-label={t('machine.model_tier')}
+                  title={`${t('machine.model_tier')} (Ctrl+B / ⌘B)`}
                   className="bg-app border border-hair rounded-lg px-2.5 py-1 text-[11px] text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
                 >
                   {TIER_OPTIONS.map((opt) => (

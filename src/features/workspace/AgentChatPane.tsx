@@ -20,12 +20,14 @@ import {
 import type {
   AgentMode,
   AgentTimelineItem,
+  AgentUsage,
   LiveTodoItem,
   ModelTier,
   PendingConfirm,
   WorkspaceProject,
 } from '../../types';
 import { UiMarkdown, useI18n } from '../../lib/ui-helpers';
+import { usageChip } from '../../lib/usageSplit';
 
 interface AgentChatPaneProps {
   project: WorkspaceProject | null;
@@ -37,7 +39,7 @@ interface AgentChatPaneProps {
   modelTier: ModelTier;
   marathon: boolean;
   showThinking: boolean;
-  usage: { tokens: number; credits: number };
+  usage: AgentUsage;
   onModeChange: (mode: AgentMode) => void;
   onTierChange: (tier: ModelTier) => void;
   onMarathonToggle: () => void;
@@ -146,7 +148,7 @@ export const AgentChatPane: React.FC<AgentChatPaneProps> = ({
         <div className="flex items-center gap-1.5 shrink-0">
           {(usage.tokens > 0 || usage.credits > 0) && (
             <span className="hidden xl:inline-flex items-center px-2 py-0.5 rounded-full bg-app border border-hair text-[10px] font-mono text-muted">
-              {usage.tokens.toLocaleString()} tok
+              {usageChip(usage, t)}
             </span>
           )}
           <button

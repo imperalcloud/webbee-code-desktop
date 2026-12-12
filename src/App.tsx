@@ -51,6 +51,7 @@ import {
   type NotificationClickTarget,
 } from './lib/notifications';
 import { resolveDesktopOrchestraSessionId } from './lib/orchestraRooms';
+import { applyUiScale, stepUiScale, zoomKeyDirection } from './lib/uiLayout';
 import { I18nProvider, resolveLocale } from './lib/ui-helpers';
 import {
   applyDocumentTheme,
@@ -578,6 +579,9 @@ export function App() {
       });
   }, [initialQuery.themeOverride]);
 
+  // Shown on the login screen when the app itself asked for a fresh sign-in (old unmarked session, 2026-12-12).
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
+
   // Check stored credentials on startup
   useEffect(() => {
     if (isPreviewLoading) {
@@ -591,8 +595,13 @@ export function App() {
     let cancelled = false;
     async function checkAuth() {
       try {
-        const { user: bootUser, wallet: bootWallet } = await resolveBootAuthSession(api);
+        const { user: bootUser, wallet: bootWallet, reauthReason } = await resolveBootAuthSession(api);
         if (cancelled) return;
+        if (reauthReason === 'unmarked_token') {
+          setLoginNotice(
+            'Please sign in once more. This version names your device in the Security Center and keeps payments safe.'
+          );
+        }
         if (bootWallet) {
           setWallet(bootWallet);
         }
@@ -757,6 +766,36 @@ export function App() {
     setSettings(defaults || DEFAULT_SETTINGS);
   }, []);
 
+  // Interface scale: the stored value drives the window's zoom; ⌘+ / ⌘- / ⌘0 (and the macOS menu) step it and
+  // store it, so the settings screen, the keys and the next launch all show the same scale (src/lib/uiLayout.ts).
+  useEffect(() => {
+    void applyUiScale(settings.ui_scale);
+  }, [settings.ui_scale]);
+
+  const handleZoom = useCallback(
+    (direction: 1 | -1 | 0) => {
+      setSettings((prev) => {
+        const ui_scale = stepUiScale(prev.ui_scale, direction);
+        if (ui_scale === prev.ui_scale) return prev;
+        const next = { ...prev, ui_scale };
+        invokeCommand<DesktopSettings>('save_desktop_settings', { settings: next }).catch(() => {});
+        return next;
+      });
+    },
+    []
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const direction = zoomKeyDirection(e);
+      if (direction === null) return;
+      e.preventDefault();
+      handleZoom(direction);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleZoom]);
+
   const handleToggleTheme = useCallback(() => {
     const nextTheme = resolvedTheme === 'dark' ? 'light' : 'dark';
     handlePatchSettings({ theme: nextTheme });
@@ -839,6 +878,9 @@ export function App() {
         triggerNewChat();
       },
       onToggleSidebar: handleToggleSidebar,
+      onZoomIn: () => handleZoom(1),
+      onZoomOut: () => handleZoom(-1),
+      onZoomReset: () => handleZoom(0),
       onOpenCommandPalette: toggleStartLauncher,
       onSwitchView: (view) => {
         const next = mapMacosViewToNav(view);
@@ -1187,7 +1229,13 @@ export function App() {
       <I18nProvider language={settings.language}>
         <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
           <GlobalLoadingBar />
-          <LoginScreen onSuccess={(account) => setUser(account)} />
+          <LoginScreen
+            notice={loginNotice}
+            onSuccess={(account) => {
+              setLoginNotice(null);
+              setUser(account);
+            }}
+          />
         </ImperalUIProvider>
       </I18nProvider>
     );

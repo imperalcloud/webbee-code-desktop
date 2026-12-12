@@ -47,6 +47,8 @@ const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   notifications_sound: true,
   coding_remote_sync: true,
   compact_sidebar: true,
+  ui_scale: 1,
+  history_sidebar_width: 288,
   onboarding_completed: false,
   coworking_module_migrated_v1: true,
   enabled_modules: {

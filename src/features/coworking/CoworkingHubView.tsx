@@ -25,9 +25,7 @@ import {
   DButton,
   DBadge,
   DMessageFeed,
-  DMessageComposer,
   type FeedMessage,
-  type UIAction,
   type UINode,
 } from '@imperal/ui-kit';
 import type {
@@ -40,7 +38,14 @@ import type {
   ShareRight,
 } from '../../types';
 import { api } from '../../lib/api';
+import { uploadFileToBus } from '../../lib/files';
 import { UiAlert, UiEmpty, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
+import {
+  UnifiedPromptComposer,
+  type UnifiedComposerAttachment,
+} from '../../components/UnifiedPromptComposer';
+import { createAttachmentPreviewUrl } from '../../components/FileAttachmentStrip';
+import { useVoiceDictation } from '../../hooks/useVoiceDictation';
 import {
   buildPreviewAgencies,
   buildPreviewRoles,
@@ -114,9 +119,15 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
   const [shareModalTarget, setShareModalTarget] = useState<ShareTarget | null>(null);
   const [busyShareId, setBusyShareId] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
-  const [composerResetKey, setComposerResetKey] = useState(0);
+  const [coworkingDraft, setCoworkingDraft] = useState('');
+  const [coworkingAttachments, setCoworkingAttachments] = useState<
+    Array<UnifiedComposerAttachment & { fileObj?: File }>
+  >([]);
+  const [coworkingQueue, setCoworkingQueue] = useState<Array<{ id: string; text: string }>>([]);
+  const [coworkingDragOver, setCoworkingDragOver] = useState(false);
 
   const feedEndRef = useRef<HTMLDivElement>(null);
+  const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const fetchAll = useCallback(async () => {
     setLoading(true);
@@ -245,94 +256,288 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
     onSessionSelect?.(sess.id);
   };
 
-  const handleSendText = async (rawText: string) => {
-    const trimmed = rawText.trim();
-    if (!trimmed || !activeSession || sending) return;
+  const uploadCoworkingFile = useCallback(
+    async (attId: string, file: File) => {
+      const MAX_BYTES = 29 * 1024 * 1024;
+      if (file.size > MAX_BYTES) {
+        setCoworkingAttachments((prev) =>
+          prev.map((item) =>
+            item.id === attId
+              ? {
+                  ...item,
+                  status: 'error',
+                  progress: undefined,
+                  error: isRu ? 'Превышен лимит 29 МБ' : 'Exceeds 29 MB limit',
+                }
+              : item
+          )
+        );
+        return;
+      }
+      setCoworkingAttachments((prev) =>
+        prev.map((item) =>
+          item.id === attId
+            ? { ...item, status: 'uploading', progress: 5, error: undefined }
+            : item
+        )
+      );
+      try {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+          reader.onerror = () => reject(new Error(isRu ? 'Ошибка чтения файла' : 'Failed to read file'));
+          reader.readAsDataURL(file);
+        });
+        const commaIdx = dataUrl.indexOf(',');
+        const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+        const res = await uploadFileToBus({
+          name: file.name || 'attachment',
+          mime_type: file.type || 'application/octet-stream',
+          size: file.size,
+          data_base64: base64,
+          scope: 'chat',
+          conversation_id: activeSession?.id ?? null,
+          source_app: 'coworking',
+          onProgress: (pct) => {
+            setCoworkingAttachments((prev) =>
+              prev.map((item) =>
+                item.id === attId ? { ...item, status: 'uploading', progress: pct } : item
+              )
+            );
+          },
+        });
+        if (res.ok && res.file?.file_id) {
+          setCoworkingAttachments((prev) =>
+            prev.map((item) =>
+              item.id === attId
+                ? {
+                    ...item,
+                    status: 'ready',
+                    progress: 100,
+                    fileId: res.file!.file_id,
+                    error: undefined,
+                  }
+                : item
+            )
+          );
+        } else {
+          setCoworkingAttachments((prev) =>
+            prev.map((item) =>
+              item.id === attId
+                ? {
+                    ...item,
+                    status: 'error',
+                    progress: undefined,
+                    error: res.error || (isRu ? 'Ошибка загрузки' : 'Upload failed'),
+                  }
+                : item
+            )
+          );
+        }
+      } catch (err) {
+        setCoworkingAttachments((prev) =>
+          prev.map((item) =>
+            item.id === attId
+              ? {
+                  ...item,
+                  status: 'error',
+                  progress: undefined,
+                  error: err instanceof Error ? err.message : String(err),
+                }
+              : item
+          )
+        );
+      }
+    },
+    [activeSession?.id, isRu]
+  );
 
-    const sessionId = activeSession.id;
-    const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const userMsg: CoworkingMessage = {
-      id: `user-${Date.now()}`,
-      sender: ownerNickname || ownerEmail || (isRu ? 'Вы' : 'You'),
-      isUser: true,
-      text: trimmed,
-      time: nowTime,
-    };
+  const handleAttachCoworkingFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      const incoming = Array.from(fileList).slice(0, 10);
+      if (incoming.length === 0) return;
+      const entries = await Promise.all(
+        incoming.map(async (file) => {
+          const id = `cw_att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          const previewUrl = await createAttachmentPreviewUrl(file);
+          return {
+            id,
+            name: file.name || 'attachment',
+            size: file.size,
+            mimeType: file.type || 'application/octet-stream',
+            status: 'queued' as const,
+            progress: 0,
+            previewUrl,
+            fileObj: file,
+          };
+        })
+      );
+      setCoworkingAttachments((prev) => [...prev, ...entries].slice(0, 20));
+      for (const entry of entries) {
+        void uploadCoworkingFile(entry.id, entry.fileObj);
+      }
+    },
+    [uploadCoworkingFile]
+  );
 
-    setMessagesBySession((prev) => ({
-      ...prev,
-      [sessionId]: [...(prev[sessionId] || []), userMsg],
-    }));
-    setComposerResetKey((k) => k + 1);
-    setSending(true);
+  const handleRetryCoworkingAttachment = useCallback(
+    (id: string) => {
+      const target = coworkingAttachments.find((a) => a.id === id);
+      if (target?.fileObj) {
+        void uploadCoworkingFile(id, target.fileObj);
+      }
+    },
+    [coworkingAttachments, uploadCoworkingFile]
+  );
 
-    try {
-      if (isPreviewRuntime()) {
+  const handleSendText = useCallback(
+    async (rawText: string) => {
+      const trimmed = rawText.trim();
+      const hasUploading = coworkingAttachments.some(
+        (a) => a.status === 'uploading' || a.status === 'queued'
+      );
+      if (hasUploading) {
+        setActionNotice(
+          isRu ? 'Подождите завершения загрузки файлов…' : 'Wait for file uploads to finish…'
+        );
+        return;
+      }
+      const readyFiles = coworkingAttachments.filter((a) => a.status !== 'error');
+      if ((!trimmed && readyFiles.length === 0) || !activeSession) return;
+
+      if (sending) {
+        if (trimmed) {
+          setCoworkingQueue((prev) => [
+            ...prev,
+            { id: `cwq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, text: trimmed },
+          ]);
+          setCoworkingDraft('');
+        }
+        return;
+      }
+
+      const attachmentLines = readyFiles.map(
+        (f) =>
+          `📎 ${f.name}${f.fileId ? ` (file_id: ${f.fileId})` : ''}${
+            typeof f.size === 'number' ? ` · ${Math.max(1, Math.round(f.size / 1024))} KB` : ''
+          }`
+      );
+      const outboundText =
+        attachmentLines.length > 0
+          ? `${trimmed}${trimmed ? '\n\n' : ''}${attachmentLines.join('\n')}`
+          : trimmed;
+
+      const sessionId = activeSession.id;
+      const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const userMsg: CoworkingMessage = {
+        id: `user-${Date.now()}`,
+        sender: ownerNickname || ownerEmail || (isRu ? 'Вы' : 'You'),
+        isUser: true,
+        text: outboundText,
+        time: nowTime,
+      };
+
+      setMessagesBySession((prev) => ({
+        ...prev,
+        [sessionId]: [...(prev[sessionId] || []), userMsg],
+      }));
+      setCoworkingDraft('');
+      if (readyFiles.length > 0) {
+        setCoworkingAttachments((prev) => prev.filter((a) => a.status === 'error'));
+      }
+      if (composerTextareaRef.current) {
+        composerTextareaRef.current.style.height = 'auto';
+      }
+      setSending(true);
+
+      try {
+        if (isPreviewRuntime()) {
+          setMessagesBySession((prev) => ({
+            ...prev,
+            [sessionId]: [
+              ...(prev[sessionId] || []),
+              {
+                id: `agent-${Date.now()}`,
+                sender: activeSession.title || 'Webbee Agent',
+                isUser: false,
+                text: isRu
+                  ? `Принято в совместной сессии «${activeSession.title}». Задача поставлена в параллельное выполнение для всей команды.`
+                  : `Received in shared session "${activeSession.title}". Task queued in parallel for the team.`,
+                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              },
+            ],
+          }));
+          return;
+        }
+
+        const agentMsgId = `agent-${Date.now()}`;
         setMessagesBySession((prev) => ({
           ...prev,
           [sessionId]: [
             ...(prev[sessionId] || []),
             {
-              id: `agent-${Date.now()}`,
+              id: agentMsgId,
               sender: activeSession.title || 'Webbee Agent',
               isUser: false,
-              text: isRu
-                ? `Принято в совместной сессии «${activeSession.title}». Задача поставлена в параллельное выполнение для всей команды.`
-                : `Received in shared session "${activeSession.title}". Task queued in parallel for the team.`,
+              text: '',
               time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             },
           ],
         }));
-        return;
+
+        await api.streamSessionMessage(sessionId, outboundText, {
+          onChunk: (chunk: string) => {
+            setMessagesBySession((prev) => {
+              const list = prev[sessionId] || [];
+              return {
+                ...prev,
+                [sessionId]: list.map((m) =>
+                  m.id === agentMsgId ? { ...m, text: m.text + chunk } : m
+                ),
+              };
+            });
+          },
+        });
+      } catch (err) {
+        setMessagesBySession((prev) => ({
+          ...prev,
+          [sessionId]: [
+            ...(prev[sessionId] || []),
+            {
+              id: `err-${Date.now()}`,
+              sender: 'System',
+              isUser: false,
+              text: err instanceof Error ? err.message : String(err),
+              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              error: true,
+            },
+          ],
+        }));
+      } finally {
+        setSending(false);
       }
+    },
+    [activeSession, coworkingAttachments, isRu, ownerEmail, ownerNickname, sending]
+  );
 
-      const agentMsgId = `agent-${Date.now()}`;
-      setMessagesBySession((prev) => ({
-        ...prev,
-        [sessionId]: [
-          ...(prev[sessionId] || []),
-          {
-            id: agentMsgId,
-            sender: activeSession.title || 'Webbee Agent',
-            isUser: false,
-            text: '',
-            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          },
-        ],
-      }));
+  useEffect(() => {
+    if (sending || coworkingQueue.length === 0 || !activeSession) return;
+    const [nextItem, ...rest] = coworkingQueue;
+    setCoworkingQueue(rest);
+    void handleSendText(nextItem.text);
+  }, [sending, coworkingQueue, activeSession, handleSendText]);
 
-      await api.streamSessionMessage(sessionId, trimmed, {
-        onChunk: (chunk: string) => {
-          setMessagesBySession((prev) => {
-            const list = prev[sessionId] || [];
-            return {
-              ...prev,
-              [sessionId]: list.map((m) =>
-                m.id === agentMsgId ? { ...m, text: m.text + chunk } : m
-              ),
-            };
-          });
-        },
+  const coworkingVoice = useVoiceDictation({
+    isRu,
+    onAutoSend: (spoken) => handleSendText(spoken),
+    onInsertText: (spoken) => {
+      setCoworkingDraft((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
+      window.requestAnimationFrame(() => {
+        composerTextareaRef.current?.focus();
       });
-    } catch (err) {
-      setMessagesBySession((prev) => ({
-        ...prev,
-        [sessionId]: [
-          ...(prev[sessionId] || []),
-          {
-            id: `err-${Date.now()}`,
-            sender: 'System',
-            isUser: false,
-            text: err instanceof Error ? err.message : String(err),
-            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            error: true,
-          },
-        ],
-      }));
-    } finally {
-      setSending(false);
-    }
-  };
+    },
+    onError: (msg) => setActionNotice(msg),
+  });
 
   const handleShareCreated = (created: CloudShareRecord, mode: CloudSharesSyncMode) => {
     setSharesSyncMode(mode);
@@ -462,35 +667,6 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
         ? 'Команда и агенты работают параллельно в едином облачном пространстве.'
         : 'Team members and agents work in parallel in one shared cloud space.',
     },
-  };
-
-  const composerNode: UINode = {
-    id: `coworking-composer-${composerResetKey}`,
-    type: 'MessageComposer',
-    props: {
-      placeholder: activeSession
-        ? isRu
-          ? `Написать команде и агенту «${activeSession.title}»...`
-          : `Message team & agent "${activeSession.title}"...`
-        : isRu
-          ? 'Выберите агента для совместной работы...'
-          : 'Select an agent to collaborate...',
-      disabled: !activeSession || sending,
-      submit_label: isRu ? 'Отправить' : 'Send',
-      on_submit: { action: 'call', function: 'coworking_send' },
-    },
-  };
-
-  const handleComposerAction = (action: UIAction) => {
-    const text =
-      typeof action.params?.text === 'string'
-        ? action.params.text
-        : typeof action.params?.message === 'string'
-          ? action.params.message
-          : '';
-    if (text.trim()) {
-      void handleSendText(text);
-    }
   };
 
   const openAccountShare = () => {
@@ -811,8 +987,43 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
             )}
           </aside>
 
-          {/* Center Canvas: Live Tandem Session Feed & Composer */}
-          <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-app">
+          {/* Center Canvas: Live Tandem Session Feed & Canonical UnifiedPromptComposer */}
+          <div
+            className="flex-1 min-w-0 min-h-0 flex flex-col bg-app relative"
+            onDragOver={(e) => {
+              if (!activeSession) return;
+              if (e.dataTransfer?.types?.includes('Files')) {
+                e.preventDefault();
+                setCoworkingDragOver(true);
+              }
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setCoworkingDragOver(false);
+              }
+            }}
+            onDrop={(e) => {
+              if (!activeSession) return;
+              if (e.dataTransfer?.files?.length) {
+                e.preventDefault();
+                setCoworkingDragOver(false);
+                void handleAttachCoworkingFiles(e.dataTransfer.files);
+              }
+            }}
+          >
+            {coworkingDragOver && (
+              <div
+                data-testid="coworking-drop-overlay"
+                className="pointer-events-none absolute inset-3 z-40 rounded-2xl border-2 border-dashed border-[var(--imp-color-primary)] bg-app/88 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-center shadow-2xl"
+              >
+                <div className="text-sm font-semibold text-body">
+                  {isRu ? 'Отпустите файлы для загрузки в коворкинг' : 'Drop files to attach in Coworking'}
+                </div>
+                <div className="text-xs text-muted">
+                  {isRu ? 'Файлы загрузятся в Imperal File Bus с превью и прогрессом' : 'Files upload via Imperal File Bus with previews & progress'}
+                </div>
+              </div>
+            )}
             {activeSession ? (
               <>
                 <div className="px-4 py-2.5 border-b border-hair bg-panel/40 flex flex-wrap items-center justify-between gap-2 shrink-0">
@@ -856,9 +1067,74 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                   <div ref={feedEndRef} />
                 </div>
 
-                <div className="p-3 border-t border-hair bg-panel/50 shrink-0">
-                  <DMessageComposer node={composerNode} onAction={handleComposerAction} />
-                </div>
+                <UnifiedPromptComposer
+                  mode="agent"
+                  features={{
+                    voice: true,
+                    liveVoice: false,
+                    attachments: true,
+                    queueWhileRunning: true,
+                    settingsPopover: true,
+                  }}
+                  value={coworkingDraft}
+                  onChange={setCoworkingDraft}
+                  onSubmit={() => void handleSendText(coworkingDraft)}
+                  textareaRef={composerTextareaRef}
+                  running={sending}
+                  isRu={isRu}
+                  testIdPrefix="coworking-composer"
+                  fieldTestId="coworking-composer-field"
+                  queueTestId="coworking-message-queue"
+                  sendLabel={isRu ? 'Отправить' : 'Send'}
+                  placeholder={
+                    isRu
+                      ? `Написать команде и агенту «${activeSession.title || activeSession.id}»...`
+                      : `Message team & agent "${activeSession.title || activeSession.id}"...`
+                  }
+                  attachments={coworkingAttachments}
+                  onRemoveAttachment={(id) =>
+                    setCoworkingAttachments((prev) => prev.filter((item) => item.id !== id))
+                  }
+                  onRetryAttachment={handleRetryCoworkingAttachment}
+                  onAttachFiles={(files) => void handleAttachCoworkingFiles(files)}
+                  attachTitle={t('chat.attach_file')}
+                  removeAttachmentTitle={t('chat.attach_remove')}
+                  queue={coworkingQueue}
+                  onRemoveQueued={(id) =>
+                    setCoworkingQueue((prev) => prev.filter((item) => item.id !== id))
+                  }
+                  onClearQueue={() => setCoworkingQueue([])}
+                  voice={{
+                    recording: coworkingVoice.recording,
+                    transcribing: coworkingVoice.transcribing,
+                    elapsedSec: coworkingVoice.elapsedSec,
+                    bands: coworkingVoice.bands,
+                    autoSend: coworkingVoice.autoSend,
+                    onToggleRecord: () => void coworkingVoice.toggleRecord(),
+                    onFinishAndSend: () => void coworkingVoice.finishAndSend(),
+                    onCancelRecord: coworkingVoice.cancelRecord,
+                    onToggleAutoSend: coworkingVoice.toggleAutoSend,
+                    recordTitle: t('chat.voice_record'),
+                    stopTitle: t('chat.voice_stop'),
+                    transcribingTitle: t('chat.voice_transcribing'),
+                  }}
+                  preferences={{
+                    sendShortcut: coworkingVoice.sendShortcut,
+                    onChangeSendShortcut: coworkingVoice.setSendShortcut,
+                    ttsSpeed: coworkingVoice.ttsSpeed,
+                    onChangeTtsSpeed: coworkingVoice.setTtsSpeed,
+                  }}
+                  bottomBarStart={
+                    <span className="inline-flex items-center gap-1.5 text-[11px] text-muted px-1">
+                      <Users className="h-3 w-3 text-primary shrink-0" />
+                      <span className="truncate max-w-[220px]">
+                        {isRu
+                          ? `Тандем: ${activeSession.title || activeSession.id}`
+                          : `Tandem: ${activeSession.title || activeSession.id}`}
+                      </span>
+                    </span>
+                  }
+                />
               </>
             ) : (
               <div className="flex-1 flex items-center justify-center p-6">

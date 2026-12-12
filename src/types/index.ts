@@ -4,6 +4,25 @@ export type ThemeMode = 'dark' | 'light' | 'system';
 export type LanguageMode = 'ru' | 'en' | 'auto';
 export type AgentMode = 'default' | 'plan' | 'autopilot';
 export type ModelTier = '' | 'webbeesmart' | 'supersmart' | 'ultrasmart';
+
+/** What the money door charged for a turn (billing spec K.3): the kernel's `usage` frame. */
+export interface UsageSplit {
+  fresh_in: number;
+  cache_read: number;
+  cache_write: number;
+  out: number;
+  service_credits: number;
+}
+
+/** A session's or tab's usage, as the kernel's `usage` frames say it: the running turn's totals, the whole
+ * session's totals (the kernel keeps them across turns), and the last charged turn's split. */
+export interface AgentUsage {
+  tokens: number;
+  credits: number;
+  session_tokens?: number;
+  session_credits?: number;
+  split?: UsageSplit;
+}
 export type NavSection =
   | 'conversation'
   | 'code'
@@ -458,6 +477,8 @@ export interface DesktopSettings {
   notifications_sound: boolean;
   coding_remote_sync: boolean;
   compact_sidebar: boolean;
+  ui_scale?: number;
+  history_sidebar_width?: number;
   onboarding_completed?: boolean;
   coworking_module_migrated_v1?: boolean;
   enabled_modules?: DesktopEnabledModules;
