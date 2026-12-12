@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   AGENT_MODEL_TIER_ORDER,
+  agentModelTierLook,
   filterSlashSuggestions,
   formatCodeHelpMarkdown,
   getNextAgentModelTier,
@@ -193,5 +194,12 @@ describe('codeCommands (Webbee Code terminal parity)', () => {
     expect(onTierChange).toHaveBeenCalledTimes(4);
     expect(onToggleSidebar).not.toHaveBeenCalled();
     detachMacos();
+  });
+
+  it('names and colours tiers as the terminal does', () => {
+    expect(agentModelTierLook('')).toEqual({ label: 'Auto', color: '#00afd7', bold: false });
+    expect(agentModelTierLook('webbeesmart').color).toBe('#5fd7af');
+    expect(agentModelTierLook('supersmart').color).toBe('#5f87ff');
+    expect(agentModelTierLook('ultrasmart')).toEqual({ label: 'UltraSmart', color: '#ff5fd7', bold: true });
   });
 });

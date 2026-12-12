@@ -33,6 +33,9 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
+import { AgentMessageCard } from '../../components/AgentMessageCard';
+import { TierLabel } from '../../components/TierLabel';
+import { isAgentMessage } from '../../lib/agentMessage';
 import { invokeCommand } from '../../lib/bridge';
 import { uploadFileToBus } from '../../lib/files';
 import {
@@ -50,6 +53,8 @@ import { planItemNote } from '../../lib/proofs';
 import { usageChip, usageReport } from '../../lib/usageSplit';
 import { UiMarkdown, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import {
+  AGENT_MODE_LOOK,
+  agentModelTierLook,
   filterSlashSuggestions,
   formatCodeHelpMarkdown,
   handleAgentModelCycleShortcut,
@@ -1399,6 +1404,9 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     />
                   );
                 }
+                if (item.kind === 'user' && isAgentMessage(item.text)) {
+                  return <AgentMessageCard key={item.id} content={item.text || ''} isRu={isRu} />;
+                }
                 if (item.kind === 'user') {
                   const isSpeaking = speakingMsgId === item.id;
                   return (
@@ -1765,11 +1773,20 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   type="button"
                   onClick={() => void onModeChange(m)}
                   title={`${modeMeta[m].desc} (Shift+Tab)`}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
-                    session.mode === m
-                      ? 'bg-primary text-[var(--imp-color-text-on-primary)]'
-                      : 'text-muted hover:text-body'
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] transition-colors ${
+                    session.mode === m ? '' : 'text-muted hover:text-body font-medium'
                   }`}
+                  style={
+                    session.mode === m
+                      ? {
+                          // terminal parity: the active mode in its own colour (default cyan, plan violet, autopilot amber bold)
+                          color: AGENT_MODE_LOOK[m].color,
+                          background: `${AGENT_MODE_LOOK[m].color}24`,
+                          boxShadow: `inset 0 0 0 1px ${AGENT_MODE_LOOK[m].color}66`,
+                          fontWeight: AGENT_MODE_LOOK[m].bold ? 700 : 600,
+                        }
+                      : undefined
+                  }
                 >
                   {modeMeta[m].icon}
                   <span>{modeMeta[m].label}</span>
@@ -1795,8 +1812,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       onClick={() => setTierPopoverOpen((v) => !v)}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-hair bg-app hover:border-[var(--imp-color-primary)]/50 text-[11px] font-medium text-body transition-colors"
                     >
-                      <Sparkles className="h-3 w-3 text-primary shrink-0" />
-                      <span>{activeTier.label}</span>
+                      <Sparkles className="h-3 w-3 shrink-0" style={{ color: agentModelTierLook(activeTier.value).color }} />
+                      <TierLabel tier={activeTier.value} label={activeTier.label} />
                       <ChevronDown className="h-3 w-3 opacity-70 shrink-0" />
                     </button>
 
@@ -1826,7 +1843,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                               }`}
                             >
                               <span className="min-w-0">
-                                <span className="block truncate">{opt.label}</span>
+                                <TierLabel tier={opt.value} label={opt.label} className="block truncate" />
                                 <span className="block text-[10px] text-muted truncate">
                                   {isRu ? opt.hintRu : opt.hintEn}
                                 </span>

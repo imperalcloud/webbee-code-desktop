@@ -206,13 +206,6 @@ const DIGIT_SHORTCUT_TO_VIEW: Record<string, MacosNavView> = {
   '5': 'automations',
 };
 
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!target || typeof target !== 'object') return false;
-  const el = target as { tagName?: string; isContentEditable?: boolean };
-  const tag = (el.tagName || '').toUpperCase();
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
-}
-
 /**
  * Imperatively attach all macOS native menu listeners, traffic-light chrome
  * attributes, live system theme syncing, and keyboard shortcut fallbacks.
@@ -389,7 +382,9 @@ export function attachMacosIntegration(
         return;
       }
 
-      if (key === 'b' && !isEditableElement(e.target)) {
+      // ⌘B cycles the model tier everywhere, also while typing in a prompt (a plain textarea has no bold);
+      // an open agent pane catches it first and changes its own session's tier.
+      if (key === 'b') {
         e.preventDefault();
         if (shouldFire('toggleSidebar')) handlers.onToggleSidebar?.();
         return;

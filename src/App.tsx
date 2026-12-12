@@ -40,6 +40,8 @@ import {
 import { registerDesktopShellComponents } from './components/DesktopShellSlots';
 import { OrchestraRoomFooter } from './components/OrchestraRoomFooter';
 import { GlobalLoadingBar } from './components/GlobalLoadingBar';
+import { TierChangeNotice } from './components/TierChangeNotice';
+import { getNextAgentModelTier } from './features/code/codeCommands';
 import { ImperalLogo } from './components/BrandIcons';
 import { useSectionHints } from './components/SectionHintBar';
 import { api } from './lib/api';
@@ -65,6 +67,7 @@ import type {
   DesktopSettings,
   ExtensionApp,
   McpServerConfig,
+  ModelTier,
   NavSection,
   UserAccount,
   WorkspaceProject,
@@ -801,8 +804,17 @@ export function App() {
     handlePatchSettings({ theme: nextTheme });
   }, [resolvedTheme, handlePatchSettings]);
 
+  // ⌘B / Ctrl+B (and the menu event of the same name): the left rail stays narrow, so the key cycles the default
+  // model tier like the terminal; an open agent pane catches the key first and cycles its own session's tier.
+  const [tierNotice, setTierNotice] = useState<{ tier: ModelTier | null; stamp: number }>({ tier: null, stamp: 0 });
   const handleToggleSidebar = useCallback(() => {
-    // Left desktop rail stays permanently narrow with hover tooltips.
+    setSettings((prev) => {
+      const default_model_tier = getNextAgentModelTier(prev.default_model_tier);
+      const next = { ...prev, default_model_tier };
+      invokeCommand<DesktopSettings>('save_desktop_settings', { settings: next }).catch(() => {});
+      setTierNotice({ tier: default_model_tier, stamp: Date.now() });
+      return next;
+    });
   }, []);
 
   const toggleStartLauncher = useCallback(() => {
@@ -1269,6 +1281,7 @@ export function App() {
     <I18nProvider language={settings.language}>
       <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
         <GlobalLoadingBar />
+        <TierChangeNotice tier={tierNotice.tier} stamp={tierNotice.stamp} isRu={resolvedLocale === 'ru'} />
         <DesktopShellProvider
           key={user.user_id || user.imperal_id || user.id || 'anon'}
           value={{

@@ -74,6 +74,8 @@ import {
   type NotificationClickTarget,
 } from '../../lib/notifications';
 import { useI18n, formatIsoShort, isPreviewRuntime, UiMarkdown } from '../../lib/ui-helpers';
+import { AgentMessageCard } from '../../components/AgentMessageCard';
+import { isAgentMessage } from '../../lib/agentMessage';
 import {
   finalEndsRun,
   finalNotes,
@@ -83,7 +85,8 @@ import {
   proofLines,
   strictRaised,
 } from '../../lib/proofs';
-import { nextUsage, spendNote } from '../../lib/usageSplit';
+import { nextUsage, spendNote, turnFooterLine } from '../../lib/usageSplit';
+import { friendlyChatError, runFrame } from '../../lib/runFrames';
 import { clampHistoryWidth } from '../../lib/uiLayout';
 import { SidebarResizeHandle } from '../../components/SidebarResizeHandle';
 import {
@@ -654,7 +657,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   const [loadingList, setLoadingList] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorRaw] = useState<string | null>(null);
+  // every chat error passes one door: out of credits (402) reads as the top-up message, not raw gateway text
+  const setError = useCallback(
+    (v: string | null) => setErrorRaw(v ? friendlyChatError(v, t) : v),
+    [t]
+  );
 
   // Live streaming turn state
   const [sending, setSending] = useState(false);
@@ -1229,10 +1237,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               next = { ...target, todos: evt.todos, timeline };
             }
             break;
-          case 'usage':
-            // billing spec K.3: a charged frame brings the turn's split (in / cache / write / out, service)
-            next = { ...target, usage: nextUsage(evt as Record<string, unknown>, target.usage) };
+          case 'usage': {
+            // billing spec K.3: a charged frame brings the turn's split (in / cache / write / out, service); it also
+            // closes the turn with its footer line in the feed, like the terminal (spec 2026-12-12 section 8)
+            const usage = nextUsage(evt as Record<string, unknown>, target.usage);
+            const footer = turnFooterLine(evt as Record<string, unknown>, usage, t);
+            next = footer
+              ? { ...target, usage, timeline: [...target.timeline, { id: makeId('turn'), kind: 'note', text: footer, timestamp: now }] }
+              : { ...target, usage };
             break;
+          }
           case 'spend_warning':
           case 'spend_limit': {
             // billing spec I.2: the kernel warns at 50 / 80% and pauses at 100% (the turn ends with its question)
@@ -1272,6 +1286,25 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               ],
             };
             break;
+          default: {
+            // spec 2026-12-12 section 7: pause / stop with reason, run end, paid action, decision, job, agent message,
+            // progress, stream end, reconnecting -- shown as in the terminal; a run-ending frame stops the spinner
+            const res = runFrame(evt as Record<string, unknown>, t);
+            if (!res) break;
+            const settled = res.endsRun ? target.timeline.map((m) => (m.streaming ? { ...m, streaming: false } : m)) : target.timeline;
+            const lines = res.lines.map((l, i) => ({
+              id: makeId(`run${i}`),
+              kind: l.kind,
+              text: l.text,
+              timestamp: now,
+              ...(l.kind === 'assistant' ? { streaming: false } : {}),
+            }));
+            if (!lines.length && !res.endsRun) break;
+            next = res.endsRun
+              ? { ...target, timeline: [...settled, ...lines], running: false, pendingConfirm: null, proofMode: '', updatedAt: new Date(now).toISOString() }
+              : { ...target, timeline: [...settled, ...lines] };
+            break;
+          }
         }
 
         if (next === target) return prev;
@@ -5090,6 +5123,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   const gap = pos === 'first' || pos === 'single' ? 'mt-2' : 'mt-0.5';
                   const time = m.created_at ? formatIsoShort(m.created_at) : '';
                   const isLastMessage = m.id === lastUserOrAsstId && isAssistant && !sending;
+
+                  if (isAgentMessage(m.content, m.surface)) {
+                    return (
+                      <div key={m.id || `msg_${idx}`} className="flex justify-start mt-2">
+                        <AgentMessageCard content={m.content || ''} time={time} isRu={isRu} />
+                      </div>
+                    );
+                  }
 
                   return (
                     <div

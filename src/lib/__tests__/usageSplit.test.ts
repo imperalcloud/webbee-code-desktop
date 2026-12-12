@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { EN_MESSAGES } from '../i18n/en';
 import { RU_VIEWS_MESSAGES } from '../i18n/ruViews';
-import { compactCount, nextUsage, spendNote, usageChip, usageReport } from '../usageSplit';
+import { compactCount, nextUsage, spendNote, turnFooterLine, usageChip, usageReport } from '../usageSplit';
 import type { AgentUsage } from '../../types';
 
 const zero: AgentUsage = { tokens: 0, credits: 0 };
@@ -64,5 +64,17 @@ describe('agent usage (billing spec K.3; session total, owner 12-12)', () => {
     const keys = Object.keys(EN_MESSAGES).filter((k) => k.startsWith('machine.usage_'));
     expect(keys.length).toBe(12);
     for (const k of keys) expect(RU_VIEWS_MESSAGES[k], k).toBeTruthy();
+  });
+});
+
+describe('turn footer (terminal parity, spec 2026-12-12 section 8)', () => {
+  it('a charged frame closes the turn with its line; a live counter adds none', () => {
+    const u = nextUsage(charged, zero);
+    expect(turnFooterLine(charged, u, en)).toBe(
+      'in 3.1k · cache 12k · write 0 · out 100 · 214 cr · service 71 cr · session 48.2k tok'
+    );
+    expect(turnFooterLine(charged, u, ru)).toContain('вход 3.1k');
+    const live = { type: 'usage', tokens: 900, credits: 3 };
+    expect(turnFooterLine(live, nextUsage(live, zero), en)).toBeNull();
   });
 });

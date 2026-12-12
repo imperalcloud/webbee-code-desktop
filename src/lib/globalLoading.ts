@@ -164,6 +164,17 @@ export function useGlobalLoadingProgress(forcedActive = false): GlobalLoadingPro
   };
 }
 
+/**
+ * Count a screen's own busy state into the one global bar while `active` is true, so a screen never draws a
+ * second bar of its own (spec 2026-12-12 section 2: one loading bar).
+ */
+export function useGlobalLoadingWhile(active: boolean): void {
+  useEffect(() => {
+    if (!active) return;
+    return beginGlobalLoading();
+  }, [active]);
+}
+
 export function useGlobalLoading(): boolean {
   return useGlobalLoadingProgress(false).visible;
 }

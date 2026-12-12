@@ -26,7 +26,7 @@ import { buildExtensionFileTransferParams, normalizeFileRef } from '../../lib/fi
 import { extractDeclarativeUiNode } from '../../lib/marketplaceFilters';
 import { UiAlert, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import { useOptionalDesktopShell } from '../../components/DesktopShellContext';
-import { GlobalLoadingBar } from '../../components/GlobalLoadingBar';
+import { useGlobalLoadingWhile } from '../../lib/globalLoading';
 import type { ExtensionApp } from '../../types';
 
 export interface ExtAppViewProps {
@@ -592,10 +592,10 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
   const hasSplitSidebar = Boolean(leftUi && (panels.center || panels.overlay));
   const hasRightDrawer = Boolean(panels.right && (panels.left || panels.center || panels.overlay));
   const tools = runtimeMeta?.tools || appMeta?.tools || [];
+  useGlobalLoadingWhile(Boolean(loading || actionBusy || rightLoading));
 
   return (
     <div data-testid="ext-app-view" className="relative flex flex-col h-full w-full bg-app overflow-hidden">
-      <GlobalLoadingBar inline active={loading || actionBusy || rightLoading} />
       <header className="px-4 sm:px-6 py-3 border-b border-hair bg-panel flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <button

@@ -336,6 +336,10 @@ describe('macosIntegration module', () => {
     expect(win.dispatchKeydown({ key: 'b', metaKey: true })).toBe(true);
     expect(handlers.onToggleSidebar).toHaveBeenCalledTimes(1);
 
+    // ⌘B cycles the tier also while the caret is in a prompt field
+    expect(win.dispatchKeydown({ key: 'b', metaKey: true, target: { tagName: 'TEXTAREA' } as unknown as EventTarget })).toBe(true);
+    expect(handlers.onToggleSidebar).toHaveBeenCalledTimes(2);
+
     expect(win.dispatchKeydown({ key: 'k', metaKey: true })).toBe(true);
     expect(handlers.onOpenCommandPalette).toHaveBeenCalledTimes(1);
 

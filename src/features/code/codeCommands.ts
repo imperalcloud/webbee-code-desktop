@@ -114,6 +114,32 @@ export const AGENT_MODEL_TIER_ORDER: readonly ModelTier[] = [
   'ultrasmart',
 ];
 
+/** Tier names and colours as the terminal shows them (webbee tui.py:37-96); '' is the adaptive default. */
+export const AGENT_MODEL_TIER_LOOK: Record<string, { label: string; color: string; bold: boolean }> = {
+  '': { label: 'Auto', color: '#00afd7', bold: false },
+  webbeesmart: { label: 'WebbeeSmart', color: '#5fd7af', bold: false },
+  supersmart: { label: 'SuperSmart', color: '#5f87ff', bold: false },
+  ultrasmart: { label: 'UltraSmart', color: '#ff5fd7', bold: true },
+};
+
+/** The terminal's shimmer stops per tier (webbee tui.py _TIER_GLOW): dark, base, light. Auto has none. */
+export const AGENT_MODEL_TIER_GLOW: Record<string, readonly [string, string, string]> = {
+  webbeesmart: ['#2f7a66', '#5fd7af', '#c8fff0'],
+  supersmart: ['#33499e', '#5f87ff', '#d3e0ff'],
+  ultrasmart: ['#9c2f95', '#ff5fd7', '#ffddf7'],
+};
+
+/** Mode colours as the terminal shows them (tui.py): default cyan, plan violet, autopilot amber and bold. */
+export const AGENT_MODE_LOOK: Record<string, { color: string; bold: boolean }> = {
+  default: { color: '#00afd7', bold: false },
+  plan: { color: '#af87ff', bold: false },
+  autopilot: { color: '#e8a317', bold: true },
+};
+
+export function agentModelTierLook(tier: ModelTier | string | null | undefined) {
+  return AGENT_MODEL_TIER_LOOK[tier ?? ''] ?? { label: String(tier), color: '#00afd7', bold: false };
+}
+
 export function getNextAgentModelTier(current: ModelTier): ModelTier {
   const idx = AGENT_MODEL_TIER_ORDER.indexOf(current);
   return AGENT_MODEL_TIER_ORDER[(idx + 1) % AGENT_MODEL_TIER_ORDER.length];

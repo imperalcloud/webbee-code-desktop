@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { TierLabel } from './TierLabel';
+import { AGENT_MODE_LOOK, agentModelTierLook } from '../features/code/codeCommands';
 import {
   AlertTriangle,
   Check,
@@ -227,7 +229,8 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
         ? 'bg-amber-500/16 border-amber-400/45 text-amber-200 hover:border-amber-300/70'
         : 'bg-app border-hair text-body hover:border-primary/60';
 
-  const modelLabel = modelTier ? modelTier : 'auto';
+  const modelLabel = agentModelTierLook(modelTier).label;
+  const modeLook = AGENT_MODE_LOOK[agentMode] ?? AGENT_MODE_LOOK.default;
 
   return (
     <>
@@ -291,8 +294,9 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
               <>
                 <span className="flex items-center gap-1.5 min-w-0">
                   <SlidersHorizontal className="h-3.5 w-3.5 text-primary shrink-0" />
-                  <span className="font-mono text-[11px] text-body truncate">
-                    {modelLabel} · {agentMode}
+                  <span className="text-[11px] truncate">
+                    <TierLabel tier={modelTier} /> <span className="text-muted">·</span>{' '}
+                    <span style={{ color: modeLook.color, fontWeight: modeLook.bold ? 700 : 500 }}>{agentMode}</span>
                   </span>
                 </span>
                 {projectName && (

@@ -230,8 +230,12 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
   const resizeTextarea = useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
+    // Fractional line heights round scrollHeight down by a pixel, which made an empty field scroll; round up and
+    // allow scrolling only once the text is taller than the 160 px cap (spec 2026-12-12 section 2).
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    const full = Math.ceil(el.scrollHeight);
+    el.style.height = `${Math.min(full, 160)}px`;
+    el.style.overflowY = full > 160 ? 'auto' : 'hidden';
   }, [textareaRef]);
 
   useEffect(() => {
@@ -611,7 +615,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                         (isRu ? 'Распознаём речь…' : 'Transcribing speech…')
                       : placeholder
                   }
-                  className="flex-1 min-w-0 bg-transparent text-body text-sm leading-relaxed resize-none focus:outline-none min-h-[36px] sm:min-h-[34px] max-h-[160px] py-1.5 px-1 placeholder:text-subtle select-text"
+                  className="flex-1 min-w-0 bg-transparent text-body text-sm leading-relaxed resize-none overflow-y-hidden focus:outline-none min-h-[36px] sm:min-h-[34px] max-h-[160px] py-1.5 px-1 placeholder:text-subtle select-text"
                 />
 
                 {inlineActionsSlot}
