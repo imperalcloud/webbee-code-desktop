@@ -161,6 +161,7 @@ export const RU_VIEWS_MESSAGES: Record<string, string> = {
   'run.decision_pending': 'Ждёт твоего решения: {title} - одобри в панели или в приложении Webbee на телефоне',
   'run.decision_resolved': 'Решение {status}: {title}',
   'run.no_credits_title': 'Кредиты закончились',
+  'projects.cloud_not_saved': 'Проект сохранён на этом устройстве, облако его пока не приняло',
   'run.no_credits_chat': 'Пополни баланс (Баланс) и отправь сообщение ещё раз.',
   'run.no_credits_body': 'Выполнение на паузе. Пополни баланс (Баланс), затем отправь любое сообщение - работа продолжится, ничего не потеряно.',
   'run.sent_to': 'отправлено',

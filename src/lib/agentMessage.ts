@@ -69,3 +69,12 @@ export function shortSession(session: string, max = 14): string {
   const tail = session.split('-').pop() || session;
   return tail.length > max ? `${tail.slice(0, max - 1)}…` : tail;
 }
+
+/** The local-folder line the desktop puts before a message for the agent ("[Active local folder: name (path)]"):
+ * the agent needs it, the person does not read it as their words. Split off for display; the text sent is unchanged. */
+export function splitLocalFolderNote(content: string | null | undefined): { folder: string | null; text: string } {
+  const raw = content ?? '';
+  const m = /^\[Active local folder: ([^\]\n]*?)(?: \([^)\n]*\))?\]\n?/.exec(raw);
+  if (!m) return { folder: null, text: raw };
+  return { folder: m[1].trim() || null, text: raw.slice(m[0].length) };
+}

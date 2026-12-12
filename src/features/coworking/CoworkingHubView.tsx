@@ -8,8 +8,6 @@ import {
   Folder,
   MessageSquare,
   Globe,
-  Cloud,
-  HardDrive,
   RefreshCw,
   Trash2,
   User,
@@ -39,7 +37,7 @@ import type {
 } from '../../types';
 import { api } from '../../lib/api';
 import { uploadFileToBus } from '../../lib/files';
-import { UiAlert, UiEmpty, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
+import { UiAlert, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import {
   UnifiedPromptComposer,
   type UnifiedComposerAttachment,
@@ -59,8 +57,12 @@ import {
   type CloudSharesSyncMode,
 } from './centralShareStore';
 import { ShareModal, type ShareAgentOption, type ShareTarget } from './ShareModal';
+import { CloudSyncBadge, combineSync } from '../../components/CloudSyncBadge';
+import { ProjectSpace } from './ProjectSpace';
 import {
+  createCloudChatProject,
   loadChatProjects,
+  saveChatProjects,
   syncCloudChatProjects,
   type ChatProject,
 } from '../conversations/chatProjectsStore';
@@ -110,9 +112,18 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
   const [sharesSyncMode, setSharesSyncMode] = useState<CloudSharesSyncMode | null>(() =>
     isPreviewRuntime() ? 'cloud' : null
   );
+  // the reasons the cloud gave, and the projects' own state: one badge shows the worst of both with its reason
+  const [sharesSyncError, setSharesSyncError] = useState<string | null>(null);
+  const [projectsSyncMode, setProjectsSyncMode] = useState<CloudSharesSyncMode | null>(() =>
+    isPreviewRuntime() ? 'cloud' : null
+  );
+  const [projectsSyncError, setProjectsSyncError] = useState<string | null>(null);
   const [agencies, setAgencies] = useState<CloudAgency[]>([]);
   const [roles, setRoles] = useState<CloudRole[]>([]);
   const [projects, setProjects] = useState<ChatProject[]>(() => loadChatProjects());
+  // the project open in the space (owner 12-12: projects live in Coworking's own left column)
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [projectFilter, setProjectFilter] = useState('');
 
   const [shareTypeFilter, setShareTypeFilter] = useState<'all' | ShareResourceType>('all');
   const [shareDirectionFilter, setShareDirectionFilter] = useState<'all' | 'outgoing' | 'incoming'>('all');
@@ -205,6 +216,9 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
 
       setShares(shareRes.shares);
       setSharesSyncMode(shareRes.mode);
+      setSharesSyncError(shareRes.mode === 'cloud' ? null : shareRes.error ?? null);
+      setProjectsSyncMode(projRes ? projRes.mode : 'error');
+      setProjectsSyncError(projRes ? (projRes.mode === 'cloud' ? projRes.error ?? null : projRes.error ?? null) : null);
       setAgencies(agenciesRes);
       setRoles(rolesRes);
 
@@ -252,6 +266,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
   }, [activeMessages.length]);
 
   const handleSelectSession = (sess: AgentSession) => {
+    setSelectedProjectId(null);
     setActiveSession(sess);
     onSessionSelect?.(sess.id);
   };
@@ -669,6 +684,61 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
     },
   };
 
+  const [newProjectName, setNewProjectName] = useState('');
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [projectStartError, setProjectStartError] = useState<string | null>(null);
+
+  const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? null;
+
+  const inviteToProject = (project: ChatProject, grantee?: 'user' | 'agent') => {
+    setShareModalTarget({
+      resource_type: 'project',
+      resource_id: project.id,
+      resource_label: project.name,
+      subtitle:
+        grantee === 'agent'
+          ? isRu
+            ? 'Агент увидит чаты и файлы проекта'
+            : "The agent will see the project's chats and files"
+          : grantee === 'user'
+            ? isRu
+              ? 'Человек получит проект на всех своих устройствах'
+              : 'The person gets the project on all their devices'
+            : isRu
+              ? 'Позови людей и агентов в проект'
+              : 'Invite people and agents to the project',
+      ...(grantee ? { grantee } : {}),
+    });
+  };
+
+  const startProject = async () => {
+    const name = newProjectName.trim();
+    if (!name || creatingProject) return;
+    setCreatingProject(true);
+    setProjectStartError(null);
+    try {
+      const res = await createCloudChatProject({ name });
+      setProjects((prev) => {
+        const next = [res.project, ...prev.filter((p) => p.id !== res.project.id)];
+        saveChatProjects(next);
+        return next;
+      });
+      setNewProjectName('');
+      setSelectedProjectId(res.project.id);
+      if (res.mode === 'cloud') {
+        inviteToProject(res.project);
+      } else {
+        // kept on this device and pushed up on the next sync; inviting needs the cloud project first
+        setProjectStartError(
+          (isRu ? 'Проект сохранён на этом устройстве, облако его пока не приняло' : 'The project is kept on this device, the cloud did not save it yet') +
+            (res.error ? `: ${res.error}` : '')
+        );
+      }
+    } finally {
+      setCreatingProject(false);
+    }
+  };
+
   const openAccountShare = () => {
     setShareModalTarget({
       resource_type: 'account',
@@ -720,28 +790,21 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-sm font-semibold text-body truncate">{t('coworking.title')}</h1>
-              {sharesSyncMode === 'cloud' ? (
-                <span
-                  data-testid="coworking-sync-badge-cloud"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--imp-color-success)]/12 text-[var(--imp-color-success)] border border-[var(--imp-color-success)]/30"
-                >
-                  <Cloud className="h-2.5 w-2.5" />
-                  <span>{isRu ? 'Облачный Vault' : 'Cloud Vault'}</span>
-                </span>
-              ) : (
-                <span
-                  data-testid="coworking-sync-badge-local"
-                  title={
-                    isRu
-                      ? 'Источник правды — сервер Imperal (/v1/shares). Сейчас используется локальный кэш до деплоя шлюза; синхронизация включится автоматически.'
-                      : 'Server (/v1/shares) is the source of truth. Showing local cache while gateway rolls out; sync activates automatically.'
-                  }
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/30"
-                >
-                  <HardDrive className="h-2.5 w-2.5" />
-                  <span>{isRu ? 'Локальный кэш (ждёт /v1/shares)' : 'Local cache (awaiting /v1/shares)'}</span>
-                </span>
-              )}
+              {(() => {
+                const sync = combineSync([
+                  { mode: sharesSyncMode, error: sharesSyncError },
+                  { mode: projectsSyncMode, error: projectsSyncError },
+                ]);
+                return (
+                  <CloudSyncBadge
+                    mode={sync.mode}
+                    error={sync.error}
+                    isRu={isRu}
+                    onRetry={() => void fetchAll()}
+                    testId={sync.mode === 'cloud' ? 'coworking-sync-badge-cloud' : sync.mode ? 'coworking-sync-badge-local' : undefined}
+                  />
+                );
+              })()}
             </div>
             <p className="text-[11px] text-muted truncate">{t('coworking.subtitle')}</p>
           </div>
@@ -751,9 +814,9 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
           <div className="inline-flex items-center rounded-xl border border-hair bg-app p-0.5">
             {(
               [
-                { id: 'workspace', label: isRu ? 'Команда и агенты' : 'Team & Agents', count: sessions.length + localAgents.length },
-                { id: 'shares', label: isRu ? 'Центр доступов' : 'Share Center', count: shares.filter((s) => s.status !== 'revoked').length },
-                { id: 'projects', label: isRu ? 'Проекты и аккаунт' : 'Projects & Account', count: projects.length },
+                { id: 'workspace', label: isRu ? 'Проекты и агенты' : 'Projects & agents', count: sessions.length + localAgents.length },
+                { id: 'shares', label: isRu ? 'Кто имеет доступ' : 'Who has access', count: shares.filter((s) => s.status !== 'revoked').length },
+                { id: 'projects', label: isRu ? 'Доступ к моему аккаунту' : 'Access to my account', count: projects.length },
               ] as Array<{ id: HubSection; label: string; count: number }>
             ).map((tab) => (
               <button
@@ -780,7 +843,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 transition-opacity"
           >
             <Share2 className="h-3.5 w-3.5" />
-            <span>{isRu ? 'Поделиться аккаунтом' : 'Share account'}</span>
+            <span>{isRu ? 'Дать доступ к моему аккаунту' : 'Give access to my account'}</span>
           </button>
 
           <button
@@ -788,7 +851,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
             onClick={() => void fetchAll()}
             disabled={loading}
             className="p-2 rounded-lg border border-hair bg-app text-muted hover:text-body transition-colors"
-            title={isRu ? 'Обновить' : 'Refresh'}
+            title={isRu ? 'Обновить проекты, агентов и доступы' : 'Refresh projects, agents and access'}
             aria-label={isRu ? 'Обновить' : 'Refresh'}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -817,11 +880,97 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
           {/* Left Rail: Cloud & Local Parallel Agents + Quick Share */}
           <aside className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-hair bg-panel/60 overflow-y-auto p-3 flex flex-col gap-3">
+            <div data-testid="coworking-projects-sidebar">
+              <div className="flex items-center justify-between mb-1.5 px-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-subtle flex items-center gap-1.5">
+                  <Users className="h-3 w-3 text-primary" />
+                  <span>{isRu ? 'Проекты' : 'Projects'}</span>
+                  {/* the same projects status, words and place as in Chats */}
+                  {projectsSyncMode && (
+                    <CloudSyncBadge
+                      mode={projectsSyncMode}
+                      error={projectsSyncError}
+                      isRu={isRu}
+                      compact
+                      what={{ ru: 'Проекты', en: 'Projects' }}
+                      onRetry={projectsSyncMode === 'cloud' ? undefined : () => void fetchAll()}
+                    />
+                  )}
+                </span>
+                <button
+                  type="button"
+                  data-testid="coworking-project-new-btn"
+                  onClick={() => {
+                    setSelectedProjectId(null);
+                    setActiveSession(null);
+                  }}
+                  className="text-[11px] text-primary hover:underline"
+                >
+                  {isRu ? '+ Новый проект' : '+ New project'}
+                </button>
+              </div>
+              {projects.length > 6 && (
+                <input
+                  value={projectFilter}
+                  onChange={(e) => setProjectFilter(e.target.value)}
+                  placeholder={isRu ? 'Найти проект' : 'Find a project'}
+                  className="w-full mb-1.5 rounded-lg border border-hair bg-app px-2.5 py-1 text-xs text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                />
+              )}
+              {projects.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-hair p-3 text-[11px] text-muted">
+                  {isRu ? 'Проектов пока нет - создай первый справа.' : 'No projects yet - create the first one on the right.'}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-1">
+                  {projects
+                    .filter((p) => !p.archived)
+                    .filter((p) => !projectFilter.trim() || p.name.toLowerCase().includes(projectFilter.trim().toLowerCase()))
+                    .map((p) => {
+                      const members = shares.filter(
+                        (sh) => sh.resource_type === 'project' && sh.resource_id === p.id && sh.status !== 'revoked'
+                      );
+                      const selected = selectedProjectId === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          data-testid={`coworking-project-row-${p.id}`}
+                          onClick={() => {
+                            setActiveSession(null);
+                            setSelectedProjectId(p.id);
+                          }}
+                          className={`w-full text-left rounded-xl border px-2.5 py-2 transition-colors ${
+                            selected
+                              ? 'border-[var(--imp-color-primary)]/45 bg-[var(--imp-color-primary)]/10'
+                              : 'border-hair bg-app/70 hover:bg-card'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-medium text-body truncate flex-1">{p.name}</span>
+                            {p.pending_cloud && (
+                              <span
+                                className="h-2 w-2 rounded-full bg-amber-400 shrink-0"
+                                title={isRu ? 'Только на этом устройстве' : 'This device only'}
+                              />
+                            )}
+                          </div>
+                          <div className="text-[10px] text-muted mt-0.5">
+                            {isRu
+                              ? `${members.filter((m) => m.grantee_kind !== 'agent').length + 1} чел. · ${members.filter((m) => m.grantee_kind === 'agent').length} агент.`
+                              : `${members.filter((m) => m.grantee_kind !== 'agent').length + 1} people · ${members.filter((m) => m.grantee_kind === 'agent').length} agents`}
+                          </div>
+                        </button>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
             <div>
               <div className="flex items-center justify-between mb-1.5 px-1">
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-subtle flex items-center gap-1">
                   <Radio className="h-3 w-3 text-primary" />
-                  <span>{isRu ? 'Облачные агенты' : 'Cloud agents'}</span>
+                  <span>{isRu ? 'Агенты в облаке' : 'Agents in the cloud'}</span>
                 </span>
                 <span className="text-[10px] font-mono text-subtle">{sessions.length}</span>
               </div>
@@ -885,14 +1034,15 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                             onClick={() =>
                               setShareModalTarget({
                                 resource_type: 'agent',
+                                grantee: 'user',
                                 resource_id: sess.id,
                                 resource_label: sess.title || sess.id,
                                 subtitle: sess.repo_key || (isRu ? 'Облачный агент Webbee' : 'Cloud Webbee Agent'),
                               })
                             }
                             className="p-1.5 rounded-lg border border-hair bg-panel text-muted hover:text-primary hover:border-[var(--imp-color-primary)]/40 transition-colors shrink-0"
-                            title={isRu ? 'Поделиться агентом с командой' : 'Share agent with team'}
-                            aria-label={isRu ? 'Поделиться агентом' : 'Share agent'}
+                            title={isRu ? 'Дать людям доступ к этому агенту' : 'Give people access to this agent'}
+                            aria-label={isRu ? 'Дать людям доступ к этому агенту' : 'Give people access to this agent'}
                           >
                             <Share2 className="h-3 w-3" />
                           </button>
@@ -925,7 +1075,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
               <div className="flex items-center justify-between mb-1.5 px-1">
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-subtle flex items-center gap-1">
                   <Terminal className="h-3 w-3 text-primary" />
-                  <span>{isRu ? 'Локальные агенты ПК' : 'Local machine agents'}</span>
+                  <span>{isRu ? 'Агенты на этом компьютере' : 'Agents on this computer'}</span>
                 </span>
                 <span className="text-[10px] font-mono text-subtle">{localAgents.length}</span>
               </div>
@@ -958,6 +1108,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                           onClick={() =>
                             setShareModalTarget({
                               resource_type: 'agent',
+                              grantee: 'user',
                               resource_id: targetId,
                               resource_label: la.title,
                               subtitle: la.project?.path || (isRu ? 'Локальный агент Webbee Code' : 'Local Webbee Code Agent'),
@@ -982,7 +1133,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                 className="mt-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-hair bg-app text-xs font-medium text-body hover:border-[var(--imp-color-primary)] transition-colors"
               >
                 <Bot className="h-3.5 w-3.5 text-primary" />
-                <span>{isRu ? 'Открыть комнату агентов' : 'Open Agents Room'}</span>
+                <span>{isRu ? 'Смотреть всех агентов за работой' : 'See all agents at work'}</span>
               </button>
             )}
           </aside>
@@ -1024,7 +1175,15 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                 </div>
               </div>
             )}
-            {activeSession ? (
+            {selectedProject ? (
+              <ProjectSpace
+                project={selectedProject}
+                shares={shares}
+                ownerLabel={ownerNickname || ownerEmail || (isRu ? 'Я' : 'Me')}
+                isRu={isRu}
+                onInvite={(grantee) => inviteToProject(selectedProject, grantee)}
+              />
+            ) : activeSession ? (
               <>
                 <div className="px-4 py-2.5 border-b border-hair bg-panel/40 flex flex-wrap items-center justify-between gap-2 shrink-0">
                   <div className="flex items-center gap-2 min-w-0">
@@ -1050,6 +1209,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                     onClick={() =>
                       setShareModalTarget({
                         resource_type: 'agent',
+                        grantee: 'user',
                         resource_id: activeSession.id,
                         resource_label: activeSession.title || activeSession.id,
                         subtitle: activeSession.repo_key || undefined,
@@ -1137,16 +1297,60 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                 />
               </>
             ) : (
-              <div className="flex-1 flex items-center justify-center p-6">
-                <UiEmpty
-                  icon="Users"
-                  title={isRu ? 'Командный коворкинг с агентами' : 'Team Coworking with Agents'}
-                  description={
-                    isRu
-                      ? 'Выберите активного агента слева, чтобы работать с ним параллельно в команде, или перейдите в «Центр доступов», чтобы управлять шарингом чатов, проектов, агентов и аккаунта.'
-                      : 'Select an active agent on the left to collaborate in parallel, or open Share Center to manage access to chats, projects, agents, and your account.'
-                  }
-                />
+              <div data-testid="coworking-project-start" className="flex-1 flex items-center justify-center p-6">
+                {/* spec 2026-12-12 section 4: the project space starts here - a project, then people and agents */}
+                <div className="w-full max-w-md flex flex-col gap-3 text-center">
+                  <Users className="h-8 w-8 mx-auto text-primary" aria-hidden="true" />
+                  <div className="text-base font-semibold text-body">
+                    {isRu ? 'Проект для людей и агентов' : 'A project for people and agents'}
+                  </div>
+                  <div className="text-sm text-muted">
+                    {isRu
+                      ? 'Назови проект и позови людей и агентов: у всех появятся его чаты, файлы и лента.'
+                      : 'Name a project and invite people and agents: everyone gets its chats, files and feed.'}
+                  </div>
+                  <form
+                    className="flex gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void startProject();
+                    }}
+                  >
+                    <input
+                      data-testid="coworking-new-project-name"
+                      value={newProjectName}
+                      onChange={(e) => setNewProjectName(e.target.value)}
+                      placeholder={isRu ? 'Название проекта' : 'Project name'}
+                      className="flex-1 min-w-0 rounded-lg border border-hair bg-app px-3 py-2 text-sm text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!newProjectName.trim() || creatingProject}
+                      className="shrink-0 rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-[var(--imp-color-text-on-primary)] disabled:opacity-50"
+                    >
+                      {isRu ? 'Создать проект' : 'Create project'}
+                    </button>
+                  </form>
+                  {projectStartError && <div className="text-xs text-red-400 text-left">{projectStartError}</div>}
+                  <div className="flex items-center justify-center gap-2 text-xs">
+                    {projects.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => inviteToProject(projects[0])}
+                        className="rounded-lg border border-hair px-2.5 py-1.5 text-body hover:border-[var(--imp-color-primary)]/50"
+                      >
+                        {isRu ? `Пригласить в «${projects[0].name}»` : `Invite to “${projects[0].name}”`}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSection('shares')}
+                      className="rounded-lg border border-hair px-2.5 py-1.5 text-muted hover:text-body"
+                    >
+                      {isRu ? 'Кто имеет доступ' : 'Who has access'}
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -1226,7 +1430,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                     id: 'coworking-empty-share-account',
                     type: 'Button',
                     props: {
-                      label: isRu ? 'Поделиться аккаунтом' : 'Share account',
+                      label: isRu ? 'Дать доступ к моему аккаунту' : 'Give access to my account',
                       variant: 'primary',
                       size: 'sm',
                       on_click: { action: 'call', function: 'share_account' },
@@ -1487,6 +1691,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
         target={shareModalTarget}
         shares={shares}
         syncMode={sharesSyncMode}
+        syncError={sharesSyncError}
         agencies={agencies}
         roles={roles}
         availableAgents={availableAgents}

@@ -1,15 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { CloudSyncBadge } from '../../components/CloudSyncBadge';
 import {
   Bot,
   Check,
   Clock,
-  Cloud,
   Copy,
   Crown,
   Eye,
   Folder,
   Globe,
-  HardDrive,
   MessageSquare,
   Shield,
   Trash2,
@@ -47,6 +46,9 @@ export interface ShareTarget {
   resource_id: string;
   resource_label: string;
   subtitle?: string;
+  /** Who is being given access, when the button already said it ("Add an agent" / "Invite a person"): the modal
+   * then shows only that form and that kind's current access, no Person/Agent switch (owner 12-12). */
+  grantee?: ShareGranteeKind;
 }
 
 export interface ShareModalProps {
@@ -54,6 +56,7 @@ export interface ShareModalProps {
   target: ShareTarget | null;
   shares: CloudShareRecord[];
   syncMode: CloudSharesSyncMode | null;
+  syncError?: string | null;
   agencies?: CloudAgency[];
   roles?: CloudRole[];
   availableAgents?: ShareAgentOption[];
@@ -82,6 +85,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   target,
   shares,
   syncMode,
+  syncError,
   agencies = [],
   roles = [],
   availableAgents = [],
@@ -106,13 +110,19 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
+  const lockedKind = target?.grantee;
+  useEffect(() => {
+    setGranteeKind(lockedKind ?? 'user');
+  }, [lockedKind, target?.resource_id]);
+
   const resourceShares = useMemo(() => {
     if (!target) return [];
     return shares.filter(
       (s) =>
         s.resource_type === target.resource_type &&
         s.resource_id === target.resource_id &&
-        s.status !== 'revoked'
+        s.status !== 'revoked' &&
+        (!target.grantee || (target.grantee === 'agent') === (s.grantee_kind === 'agent'))
     );
   }, [shares, target]);
 
@@ -320,28 +330,14 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                     },
                   }}
                 />
-                {syncMode === 'cloud' ? (
-                  <span
-                    data-testid="share-modal-sync-cloud"
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--imp-color-success)]/35 bg-[var(--imp-color-success)]/10 px-1.5 py-0.5 text-[10px] font-medium text-[var(--imp-color-success)]"
-                  >
-                    <Cloud className="h-3 w-3" />
-                    <span>{isRu ? 'Облако' : 'Cloud'}</span>
-                  </span>
-                ) : (
-                  <span
-                    data-testid="share-modal-sync-local"
-                    title={
-                      isRu
-                        ? 'Локальный кеш Share: автоматически мигрирует в Imperal Cloud, как только /v1/shares активируется на шлюзе.'
-                        : 'Local Share cache: automatically migrates to Imperal Cloud once /v1/shares is active on gateway.'
-                    }
-                    className="inline-flex items-center gap-1 rounded-md border border-hair bg-app px-1.5 py-0.5 text-[10px] font-medium text-muted"
-                  >
-                    <HardDrive className="h-3 w-3" />
-                    <span>{isRu ? 'Кеш · авто-миграция' : 'Cached · auto-sync'}</span>
-                  </span>
-                )}
+                <CloudSyncBadge
+                  mode={syncMode}
+                  error={syncError}
+                  isRu={isRu}
+                  compact
+                  what={{ ru: 'Доступы', en: 'Access rights' }}
+                  testId={syncMode === 'cloud' ? 'share-modal-sync-cloud' : syncMode ? 'share-modal-sync-local' : undefined}
+                />
               </div>
               {target.subtitle && (
                 <p className="text-[11px] text-muted mt-0.5 truncate">{target.subtitle}</p>
@@ -368,10 +364,20 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-subtle">
-              {isRu ? 'Кому выдать доступ' : 'Grant access to'}
+              {lockedKind === 'agent'
+                ? isRu
+                  ? 'Какого агента позвать'
+                  : 'Which agent to add'
+                : lockedKind === 'user'
+                  ? isRu
+                    ? 'Кого пригласить (email)'
+                    : 'Who to invite (email)'
+                  : isRu
+                    ? 'Кому выдать доступ'
+                    : 'Grant access to'}
             </span>
             <div
-              className="inline-flex rounded-lg border border-hair bg-app p-0.5"
+              className={`${lockedKind ? 'hidden' : 'inline-flex'} rounded-lg border border-hair bg-app p-0.5`}
               role="tablist"
               aria-label={isRu ? 'Тип получателя' : 'Recipient type'}
             >

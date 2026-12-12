@@ -292,6 +292,7 @@ export const EN_MESSAGES: Record<string, string> = {
   'run.decision_pending': 'Waiting for your decision: {title} - approve it in the panel or the Webbee app on your phone',
   'run.decision_resolved': 'Decision {status}: {title}',
   'run.no_credits_title': 'Out of credits',
+  'projects.cloud_not_saved': 'The project is kept on this device, the cloud did not save it yet',
   'run.no_credits_chat': 'Top up your balance (Billing) and send the message again.',
   'run.no_credits_body': 'The run is paused. Top up your balance (Billing), then send any message to continue - nothing was lost.',
   'run.sent_to': 'sent to',

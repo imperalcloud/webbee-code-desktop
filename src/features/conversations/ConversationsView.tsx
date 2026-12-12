@@ -38,8 +38,6 @@ import {
   ChevronRight,
   ChevronDown,
   GripVertical,
-  Cloud,
-  HardDrive,
   Share2,
   Users,
 } from 'lucide-react';
@@ -75,7 +73,8 @@ import {
 } from '../../lib/notifications';
 import { useI18n, formatIsoShort, isPreviewRuntime, UiMarkdown } from '../../lib/ui-helpers';
 import { AgentMessageCard } from '../../components/AgentMessageCard';
-import { isAgentMessage } from '../../lib/agentMessage';
+import { CloudSyncBadge } from '../../components/CloudSyncBadge';
+import { isAgentMessage, splitLocalFolderNote } from '../../lib/agentMessage';
 import {
   finalEndsRun,
   finalNotes,
@@ -137,6 +136,8 @@ import {
   savePinnedConversationMap,
   syncCloudChatProjects,
   createCloudChatProject,
+  OPEN_CHAT_PROJECT_EVENT,
+  takePendingOpenProject,
   updateCloudChatProject,
   deleteCloudChatProject,
   type ChatProject,
@@ -185,6 +186,9 @@ export interface ConversationsViewProps {
   openThreadsSignal?: number;
   /** Reports the active conversation title back to MobileUltraShell's single top row. */
   onActiveTitleChange?: (title: string | null) => void;
+  /** Shows one project only (Coworking's project space, owner 12-12): its chats, new chats go into it; the
+   * channel and project pickers are hidden. The same chat view, not a copy. */
+  lockedChatProjectId?: string | null;
 }
 
 interface SseStreamEventPayload {
@@ -571,6 +575,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   hideMobileSubBar = false,
   openThreadsSignal = 0,
   onActiveTitleChange,
+  lockedChatProjectId = null,
 }) => {
   const { t, locale } = useI18n();
   const isRu = locale === 'ru';
@@ -732,12 +737,30 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
     return loadPinnedConversationMap();
   });
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(lockedChatProjectId ?? null);
+  useEffect(() => {
+    if (lockedChatProjectId) setSelectedProjectId(lockedChatProjectId);
+  }, [lockedChatProjectId, selectedProjectId]);
+  // the left rail opens a project here (now, or on mount when the chats view was not shown yet)
+  useEffect(() => {
+    const open = (projectId: string | null) => {
+      if (!projectId) return;
+      takePendingOpenProject();
+      setSelectedProjectId(projectId);
+      setExpandedProjects((prev) => ({ ...prev, [projectId]: true }));
+      setSelectedRoomId('all');
+    };
+    open(takePendingOpenProject());
+    const onOpen = (e: Event) => open((e as CustomEvent<{ projectId?: string }>).detail?.projectId ?? null);
+    window.addEventListener(OPEN_CHAT_PROJECT_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_CHAT_PROJECT_EVENT, onOpen);
+  }, []);
   const [creatingProject, setCreatingProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [projectsSyncMode, setProjectsSyncMode] = useState<CloudProjectsSyncMode | null>(() =>
     isPreviewRuntime() ? 'cloud' : null
   );
+  const [projectsSyncError, setProjectsSyncError] = useState<string | null>(null);
   const projectsSyncModeRef = useRef<CloudProjectsSyncMode | null>(projectsSyncMode);
   projectsSyncModeRef.current = projectsSyncMode;
   const lastFocusSyncAtRef = useRef<number>(0);
@@ -2057,6 +2080,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
     const res = await syncCloudChatProjects();
     setProjectsSyncMode(res.mode);
+    setProjectsSyncError(res.error ?? null);
+    if (res.mode === 'cloud' && res.error) setError(`${t('projects.cloud_not_saved')}: ${res.error}`);
     if (res.mode === 'cloud') {
       setChatProjects(res.projects);
       setConvProjectMap(res.convProjectMap);
@@ -2175,6 +2200,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         }
       : await createCloudChatProject({ name: trimmed });
     setProjectsSyncMode(result.mode);
+    if (result.mode === 'error') {
+      // kept on this device and pushed up on the next sync; the person sees why the cloud did not take it now
+      setError(`${t('projects.cloud_not_saved')}: ${result.error ?? ''}`.trim());
+    }
     const project = result.project;
     setChatProjects((prev) => {
       const next = [project, ...prev.filter((p) => p.id !== project.id)];
@@ -2291,10 +2320,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           clear_project: projectId === null,
         });
       } else {
-        await api.updateConversation(convId, { project_id: projectId });
+        await api.updateConversation(convId, { project_id: projectId ?? '' });
       }
-    } catch {
-      // Keep local project grouping durable even if backend ignores project_id
+    } catch (err) {
+      // the local grouping stays; the person sees that the cloud did not take it
+      setError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -4131,7 +4161,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             />
           </div>
 
-          <div className="flex flex-col gap-1" aria-label={t('chat.rooms')} data-testid="channels-filter-bar">
+          <div className={`${lockedChatProjectId ? 'hidden' : 'flex'} flex-col gap-1`} aria-label={t('chat.rooms')} data-testid="channels-filter-bar">
             <div className="flex items-center justify-between px-0.5 text-[10px] font-semibold uppercase tracking-wider text-subtle">
               <span>{t('chat.rooms')}</span>
               <span className="font-mono">
@@ -4196,37 +4226,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
         <div className="flex-1 overflow-y-auto p-2 flex flex-col gap-2">
           {/* Chat Projects (create, work in, group conversations) */}
-          <div className="flex flex-col gap-1" data-testid="chat-projects-section">
+          <div className={`${lockedChatProjectId ? 'hidden' : 'flex'} flex-col gap-1`} data-testid="chat-projects-section">
             <div className="px-1.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-subtle">
               <span className="inline-flex items-center gap-1">
                 <Folder className="h-3 w-3 text-primary" />
                 <span>{isRu ? 'Проекты' : 'Projects'}</span>
-                {projectsSyncMode === 'cloud' && (
-                  <span
-                    data-testid="chat-projects-cloud-badge"
-                    title={
-                      isRu
-                        ? 'Синхронизировано с Imperal Cloud (Desktop + Mobile + Panel)'
-                        : 'Synced with Imperal Cloud (Desktop + Mobile + Panel)'
-                    }
-                    className="inline-flex items-center text-[var(--imp-color-success)]"
-                  >
-                    <Cloud className="h-3 w-3" />
-                  </span>
-                )}
-                {projectsSyncMode === 'fallback' && (
-                  <span
-                    data-testid="chat-projects-local-badge"
-                    title={
-                      isRu
-                        ? 'Локальный режим: облачный /v1/chat/projects ещё выкатывается, проекты перенесутся автоматически при первом подключении'
-                        : 'Local mode: cloud /v1/chat/projects is rolling out, local projects will auto-migrate on first sync'
-                    }
-                    className="inline-flex items-center gap-0.5 text-[9px] font-medium normal-case tracking-normal text-[var(--imp-color-warning)]"
-                  >
-                    <HardDrive className="h-2.5 w-2.5" />
-                    <span>{isRu ? 'Локально' : 'Local'}</span>
-                  </span>
+                {projectsSyncMode && (
+                  <CloudSyncBadge
+                    mode={projectsSyncMode}
+                    error={projectsSyncError}
+                    isRu={isRu}
+                    compact
+                    what={{ ru: 'Проекты', en: 'Projects' }}
+                    onRetry={projectsSyncMode === 'cloud' ? undefined : () => void syncProjectsFromCloud()}
+                    testId={projectsSyncMode === 'cloud' ? 'chat-projects-cloud-badge' : 'chat-projects-local-badge'}
+                  />
                 )}
               </span>
               <button
@@ -4793,7 +4807,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       : t('chat.history')}
                 </span>
                 <div className="flex items-center gap-1 shrink-0">
-                  {selectedProjectId && (
+                  {selectedProjectId && !lockedChatProjectId && (
                     <button
                       type="button"
                       onClick={() => setSelectedProjectId(null)}
@@ -4979,12 +4993,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   }`}
                   title={
                     headerShare?.recipients?.length
-                      ? `${isRu ? 'Общий доступ' : 'Shared with'}: ${headerShare.recipients
+                      ? `${isRu ? 'Этот чат открыт для' : 'This chat is shared with'}: ${headerShare.recipients
                           .map((r) => `${r.label}${r.right ? ` (${r.right})` : ''}`)
                           .join(', ')}`
                       : isRu
-                        ? 'Поделиться историей чата с командой или агентом'
-                        : 'Share chat history with teammates or agents'
+                        ? 'Дать людям или агентам доступ только к этому чату - не к проекту и не к другим чатам'
+                        : 'Give people or agents access to this chat only - not to the project or other chats'
                   }
                 >
                   {headerShare?.shared ? (
@@ -4994,10 +5008,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   )}
                   <span className="truncate">
                     {headerShare?.shared
-                      ? `${isRu ? 'Shared' : 'Shared'}${names ? ` · ${names}` : ` · ${headerShare.count}`}`
+                      ? `${isRu ? 'Этот чат открыт для' : 'This chat is shared with'}${names ? ` ${names}` : ` ${headerShare.count}`}`
                       : isRu
-                        ? 'Поделиться'
-                        : 'Share'}
+                        ? 'Поделиться только этим чатом'
+                        : 'Share this chat only'}
                   </span>
                 </button>
               );
@@ -5251,9 +5265,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           </div>
 
                           {isUser ? (
-                            <div className="whitespace-pre-wrap break-words text-[13.5px]">
-                              {m.content}
-                            </div>
+                            (() => {
+                              const { folder, text } = splitLocalFolderNote(m.content);
+                              return (
+                                <>
+                                  {folder && (
+                                    <div className="mb-1 inline-flex items-center gap-1 rounded bg-white/15 px-1.5 py-0.5 text-[10.5px] opacity-90">
+                                      📁 {folder}
+                                    </div>
+                                  )}
+                                  <div className="whitespace-pre-wrap break-words text-[13.5px]">{text}</div>
+                                </>
+                              );
+                            })()
                           ) : (
                             <div className="text-[13.5px]">
                               <UiMarkdown content={m.content || ''} />

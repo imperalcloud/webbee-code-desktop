@@ -63,11 +63,18 @@ export function isOutOfCredits(evt: Record<string, unknown>): boolean {
 }
 
 function agentEnvelope(evt: Record<string, unknown>): string {
+  // The card's kind comes from the frame's origin (set by the kernel), never from the text: an agent's text that
+  // starts like a job notice is still an agent's words and keeps the "approve nothing" line.
   const whole = str(evt.whole);
-  if (whole.startsWith('[MESSAGE FROM ANOTHER AGENT') || whole.startsWith('[A JOB OF THIS SESSION ENDED')) return whole;
-  const who = str(evt.who) || 'agent';
-  const conv = str(evt.session) || str(evt.conversation) || str(evt.from_session);
-  return `[MESSAGE FROM ANOTHER AGENT -- ${who}${conv ? `, conversation=${conv}` : ''}]\n${whole || str(evt.text)}`;
+  const fromJob = str(evt.origin) === 'job';
+  if (fromJob && whole.startsWith('[A JOB OF THIS SESSION ENDED')) return whole;
+  if (!fromJob && whole.startsWith('[MESSAGE FROM ANOTHER AGENT')) return whole;
+  const clean = (v: string) => v.replace(/[[\]\n]/g, ' ').trim();
+  const who = clean(str(evt.who)) || 'agent';
+  const conv = clean(str(evt.session) || str(evt.conversation) || str(evt.from_session));
+  const body = whole || str(evt.text);
+  if (fromJob) return `[A JOB OF THIS SESSION ENDED${conv ? ` -- conversation=${conv}` : ''}]\n${body}`;
+  return `[MESSAGE FROM ANOTHER AGENT -- ${who}${conv ? `, conversation=${conv}` : ''}]\n${body}`;
 }
 
 export function runFrame(evt: Record<string, unknown>, t: T): RunFrameResult | null {

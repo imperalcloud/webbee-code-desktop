@@ -1860,7 +1860,25 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             </div>
 
             {/* Tandem Room & Granular Share Access Control (replaces redundant Marathon & Facts buttons) */}
-            <div ref={roomPopoverRef} className="relative">
+            <div ref={roomPopoverRef} className="relative flex items-center gap-1.5">
+              {/* owner 12-12: the access to this agent has its own plain button, not a second tab hidden in a chip */}
+              <button
+                type="button"
+                data-testid="agent-share-access-btn"
+                onClick={() => {
+                  setTandemTab('share');
+                  setRoomPopoverOpen(true);
+                }}
+                title={
+                  isRu
+                    ? 'Дать людям доступ к этому агенту: смотреть, писать ему, управлять'
+                    : 'Give people access to this agent: watch, message it, manage it'
+                }
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-hair bg-app text-[11px] font-medium text-muted hover:text-body hover:border-[var(--imp-color-primary)]/40 transition-colors"
+              >
+                <Share2 className="h-3 w-3 text-primary shrink-0" />
+                <span>{isRu ? 'Поделиться доступом к этому агенту' : 'Share access to this agent'}</span>
+              </button>
               <button
                 type="button"
                 data-testid="agent-tandem-control-btn"
@@ -1873,8 +1891,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   roomChip.kind === 'active'
                     ? roomChip.text
                     : isRu
-                      ? 'Комнаты Tandem, роль и гранулярный доступ'
-                      : 'Tandem rooms, role & granular share access'
+                      ? 'Комнаты, где этот агент работает вместе с другими, и его роль'
+                      : 'Rooms where this agent works together with others, and its role'
                 }
                 className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border text-[11px] font-medium transition-colors max-w-[220px] ${
                   roomChip.kind === 'active'
@@ -1918,7 +1936,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                         }`}
                       >
                         <Users className="h-3 w-3" />
-                        <span>{isRu ? 'Комнаты Tandem' : 'Tandem Rooms'}</span>
+                        <span>{isRu ? 'Работать вместе в комнате' : 'Work together in a room'}</span>
                       </button>
                       <button
                         type="button"
@@ -1931,7 +1949,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                         }`}
                       >
                         <Share2 className="h-3 w-3" />
-                        <span>{isRu ? 'Доступ' : 'Share Access'}</span>
+                        <span>{isRu ? 'Доступ к этому агенту' : 'Access to this agent'}</span>
                       </button>
                     </div>
 

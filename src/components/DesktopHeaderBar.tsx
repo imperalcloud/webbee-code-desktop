@@ -43,6 +43,7 @@ import {
 } from './ByollmQuickControl';
 import { DESKTOP_NAV_ITEMS, useDesktopShell } from './DesktopShellContext';
 import { UnifiedSecurityCenter } from './UnifiedSecurityCenter';
+import { NotificationBell } from './NotificationBell';
 import {
   UnifiedSessionsHub,
   type SessionsHubBackgroundTask,
@@ -251,6 +252,7 @@ export const DesktopHeaderBar: React.FC = () => {
     byollm,
     cloudByollm,
     setCloudByollm,
+    onPatchSettings,
   } = useDesktopShell();
 
   const [openMenu, setOpenMenu] = useState<OpenMenuKind>(() => getInitialPreviewMenu());
@@ -1216,6 +1218,13 @@ export const DesktopHeaderBar: React.FC = () => {
               </div>
             )}
           </div>
+
+          {/* Notification bell as in the panel, with the sound switch in its header (owner 12-12) */}
+          <NotificationBell
+            isRu={isRu}
+            soundOn={settings.notifications_sound !== false}
+            onToggleSound={(next) => onPatchSettings({ notifications_sound: next })}
+          />
 
           {/* 3. Canonical 2-Step Confirmation Gate Toggle (Global Autopilot vs Ask-Before-Act, synced with /v1/me/settings) */}
           <div className="relative">

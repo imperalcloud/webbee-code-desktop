@@ -258,4 +258,42 @@ describe('chatProjectsStore — cloud sync, one-time migration, fallback & local
     expect(deleted.mode).toBe('cloud');
     expect(deleted.unassignedConversations).toBe(1);
   });
+
+  it('a project the cloud refused stays with its chats and is pushed up on the next sync (spec 2026-12-12 s.4)', async () => {
+    storage.set(CHAT_PROJECTS_MIGRATED_V1_KEY, '1');
+    saveChatProjects([{ id: 'proj_local_p', name: 'Launch', createdAt: '2026-12-12T09:00:00Z', pending_cloud: true }]);
+    saveConversationProjectMap({ conv_9: 'proj_local_p' });
+    const list = vi.fn().mockResolvedValue({ ok: true, status: 200, unsupported: false, version: 1, projects: [] });
+    const assign = vi.fn().mockResolvedValue(undefined);
+    const base = {
+      listProjects: list,
+      updateProject: vi.fn(),
+      deleteProject: vi.fn(),
+      assignConversationProject: assign,
+    } as unknown as ChatProjectsTransport;
+
+    // the cloud still refuses: the project and its chat stay, the error is returned to be shown
+    const refused = await syncCloudChatProjects({
+      ...base,
+      createProject: vi.fn().mockResolvedValue({ ok: false, status: 500, unsupported: false, error: 'boom' }),
+    });
+    expect(refused.projects.map((p) => p.id)).toEqual(['proj_local_p']);
+    expect(refused.convProjectMap).toEqual({ conv_9: 'proj_local_p' });
+    expect(refused.error).toBe('boom');
+
+    // the cloud takes it: the chat moves to the cloud id, nothing is lost
+    const taken = await syncCloudChatProjects({
+      ...base,
+      createProject: vi.fn().mockResolvedValue({
+        ok: true,
+        status: 201,
+        unsupported: false,
+        project: { id: 'proj_cloud_l', name: 'Launch', created_at: '2026-12-12T09:01:00Z', updated_at: '2026-12-12T09:01:00Z' },
+      }),
+    });
+    expect(taken.projects.map((p) => p.id)).toEqual(['proj_cloud_l']);
+    expect(taken.convProjectMap).toEqual({ conv_9: 'proj_cloud_l' });
+    expect(assign).toHaveBeenCalledWith('conv_9', 'proj_cloud_l');
+    expect(taken.error).toBeNull();
+  });
 });

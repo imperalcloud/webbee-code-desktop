@@ -1572,7 +1572,8 @@ pub fn build_update_conversation_payload(
         payload.insert("archived".to_string(), Value::Bool(a));
     }
     if clear_project == Some(true) {
-        payload.insert("project_id".to_string(), Value::Null);
+        // "" = no project: the gateway's own value (it refused null with 400, spec 2026-12-12 section 4)
+        payload.insert("project_id".to_string(), Value::String(String::new()));
     } else if let Some(pid) = project_id {
         payload.insert("project_id".to_string(), pid);
     }
@@ -1673,8 +1674,16 @@ pub struct ChatProjectDeleteResult {
     pub error: Option<String>,
 }
 
-pub fn is_projects_endpoint_unsupported(status: u16) -> bool {
-    matches!(status, 404 | 405 | 501)
+/// The door is not rolled out on this gateway: 405 / 501, or a 404 that is the framework's own "Not Found" for a
+/// missing route. A 404 the gateway answers itself (e.g. `{"detail": {"code": "user_not_found", ...}}`) is a real
+/// answer and is shown, never mistaken for "not rolled out" (spec 2026-12-12 section 4).
+pub fn is_projects_endpoint_unsupported(status: u16, payload: &Value) -> bool {
+    match status {
+        405 | 501 => true,
+        404 => matches!(payload.get("detail"), None | Some(Value::Null))
+            || payload.get("detail").and_then(|d| d.as_str()) == Some("Not Found"),
+        _ => false,
+    }
 }
 
 pub fn parse_chat_project(v: &Value) -> Option<ChatProject> {
@@ -1776,7 +1785,7 @@ pub async fn list_chat_projects(
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
 
-    if is_projects_endpoint_unsupported(status) {
+    if is_projects_endpoint_unsupported(status, &payload) {
         return Ok(ChatProjectsListResult {
             ok: false,
             status,
@@ -1875,7 +1884,7 @@ pub async fn create_chat_project(
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
 
-    if is_projects_endpoint_unsupported(status) {
+    if is_projects_endpoint_unsupported(status, &payload) {
         return Ok(ChatProjectMutationResult {
             ok: false,
             status,
@@ -1972,7 +1981,7 @@ pub async fn update_chat_project(
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
 
-    if is_projects_endpoint_unsupported(status) {
+    if is_projects_endpoint_unsupported(status, &payload) {
         return Ok(ChatProjectMutationResult {
             ok: false,
             status,
@@ -2040,7 +2049,7 @@ pub async fn delete_chat_project(
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
 
-    if is_projects_endpoint_unsupported(status) {
+    if is_projects_endpoint_unsupported(status, &payload) {
         return Ok(ChatProjectDeleteResult {
             ok: false,
             status,
@@ -2294,7 +2303,7 @@ pub async fn list_shares(
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
 
-    if is_projects_endpoint_unsupported(status) {
+    if is_projects_endpoint_unsupported(status, &payload) {
         return Ok(SharesListResult {
             ok: false,
             status,
@@ -2419,7 +2428,7 @@ pub async fn create_share(
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
 
-    if is_projects_endpoint_unsupported(status) {
+    if is_projects_endpoint_unsupported(status, &payload) {
         return Ok(ShareMutationResult {
             ok: false,
             status,
@@ -2512,7 +2521,7 @@ pub async fn update_share(
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
 
-    if is_projects_endpoint_unsupported(status) {
+    if is_projects_endpoint_unsupported(status, &payload) {
         return Ok(ShareMutationResult {
             ok: false,
             status,
@@ -2583,7 +2592,7 @@ pub async fn delete_share(
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
 
-    if is_projects_endpoint_unsupported(status) {
+    if is_projects_endpoint_unsupported(status, &payload) {
         return Ok(ShareDeleteResult {
             ok: false,
             status,
@@ -4978,3 +4987,23 @@ mod tests {
         assert_eq!(parsed.member_count, 1);
     }
 }
+
+#[cfg(test)]
+mod door_missing_tests {
+    use super::is_projects_endpoint_unsupported;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_missing_route_is_not_rolled_out() {
+        assert!(is_projects_endpoint_unsupported(404, &json!({"detail": "Not Found"})));
+        assert!(is_projects_endpoint_unsupported(404, &json!({})));
+        assert!(is_projects_endpoint_unsupported(405, &json!({"detail": "Method Not Allowed"})));
+        assert!(!is_projects_endpoint_unsupported(
+            404,
+            &json!({"detail": {"code": "user_not_found", "message": "No such user"}})
+        ));
+        assert!(!is_projects_endpoint_unsupported(404, &json!({"detail": "Project not found"})));
+        assert!(!is_projects_endpoint_unsupported(422, &json!({})));
+    }
+}
+

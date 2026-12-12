@@ -44,6 +44,52 @@ export class ApiRequestError extends Error {
   }
 }
 
+/**
+ * The door is not rolled out on this gateway: 405 / 501, or a 404 that is the framework's own "Not Found" for a
+ * missing route. A 404 the gateway answers itself (a code, or its own words such as "no such user") is a real
+ * answer and is shown, never mistaken for "not rolled out" (spec 2026-12-12 section 4; Rust twin in rooms.rs).
+ */
+export function isDoorMissing(err: ApiRequestError): boolean {
+  if (err.status === 405 || err.status === 501) return true;
+  if (err.status !== 404 || err.errorCode) return false;
+  const d = (err.detail || '').trim();
+  return d === 'Not Found' || d === '404 Not Found' || d === '404' || d === '';
+}
+
+/** One bell record as the panel shows it (gateway imperal:notifications list). */
+export interface BellNotification {
+  message: string;
+  timestamp: string;
+  extension_id: string;
+  channel: string;
+  chips: Array<{ label: string; kind: string; value?: number }>;
+  status?: string;
+}
+
+export function normalizeBellNotification(raw: unknown): BellNotification | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const message = typeof r.message === 'string' ? r.message.trim() : '';
+  if (!message) return null;
+  const meta = r.meta && typeof r.meta === 'object' ? (r.meta as Record<string, unknown>) : {};
+  const chips = (Array.isArray(meta.chips) ? meta.chips : [])
+    .filter((c): c is Record<string, unknown> => Boolean(c) && typeof c === 'object')
+    .filter((c) => typeof c.label === 'string' && c.label)
+    .map((c) => ({
+      label: String(c.label),
+      kind: typeof c.kind === 'string' ? c.kind : '',
+      ...(typeof c.value === 'number' ? { value: c.value } : {}),
+    }));
+  return {
+    message,
+    timestamp: typeof r.timestamp === 'string' ? r.timestamp : '',
+    extension_id: typeof r.extension_id === 'string' ? r.extension_id : '',
+    channel: typeof r.channel === 'string' ? r.channel : '',
+    chips,
+    ...(typeof meta.status === 'string' ? { status: meta.status } : {}),
+  };
+}
+
 export interface DeviceAuthResponse {
   device_code: string;
   user_code: string;
@@ -162,6 +208,7 @@ class ApiClient {
           if (rawDetail && typeof rawDetail === 'object') {
             errDetail = String(rawDetail.message || rawDetail.error || errDetail);
             if (typeof rawDetail.error_code === 'string') errorCode = rawDetail.error_code;
+            else if (typeof rawDetail.code === 'string') errorCode = rawDetail.code;
             if (typeof rawDetail.hint === 'string') hint = rawDetail.hint;
           } else {
             errDetail = String(rawDetail || body?.message || body?.error || errDetail);
@@ -262,6 +309,42 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify({ refresh_token: refreshToken }),
     });
+  }
+
+  /**
+   * The person's bell, the same list the panel shows (gateway /v1/me/notifications, records of the last 24 h,
+   * newest first) and how many are unseen. `available: false` while the door is not rolled out on this gateway.
+   */
+  async listMyNotifications(limit = 30): Promise<{ available: boolean; items: BellNotification[]; unseen: number }> {
+    try {
+      const body = await this.request<{ items?: unknown[]; unseen?: number }>(
+        `/v1/me/notifications?limit=${Math.max(1, Math.min(limit, 200))}`,
+        { silent: true }
+      );
+      const items = (Array.isArray(body?.items) ? body.items : [])
+        .map(normalizeBellNotification)
+        .filter((n): n is BellNotification => n !== null);
+      return { available: true, items, unseen: Math.max(0, Number(body?.unseen) || 0) };
+    } catch (err) {
+      if (err instanceof ApiRequestError && isDoorMissing(err)) return { available: false, items: [], unseen: 0 };
+      throw err;
+    }
+  }
+
+  /** Marks the bell seen: the same mark the panel writes, so seeing it here clears the badge there too. */
+  async markMyNotificationsSeen(): Promise<void> {
+    try {
+      await this.request('/v1/me/notifications/seen', { method: 'POST', silent: true });
+    } catch (err) {
+      if (err instanceof ApiRequestError && isDoorMissing(err)) return;
+      throw err;
+    }
+  }
+
+  /** The gateway request with this client's sign-in, for feature modules that keep their own doors in their own
+   * file (e.g. lib/projectSources.ts) instead of growing this class. */
+  async gateway<T = unknown>(path: string, options: RequestInit & { silent?: boolean } = {}): Promise<T> {
+    return this.request<T>(path, options);
   }
 
   async getMe(opts?: { silent?: boolean }): Promise<UserAccount> {
@@ -1430,7 +1513,7 @@ class ApiClient {
         return {
           ok: false,
           status: err.status,
-          unsupported: err.status === 404 || err.status === 405 || err.status === 501,
+          unsupported: isDoorMissing(err),
           version: 0,
           projects: [],
           error: err.detail,
@@ -1478,7 +1561,7 @@ class ApiClient {
         return {
           ok: false,
           status: err.status,
-          unsupported: err.status === 404 || err.status === 405 || err.status === 501,
+          unsupported: isDoorMissing(err),
           project: null,
           error: err.detail,
         };
@@ -1527,7 +1610,7 @@ class ApiClient {
         return {
           ok: false,
           status: err.status,
-          unsupported: err.status === 404 || err.status === 405 || err.status === 501,
+          unsupported: isDoorMissing(err),
           project: null,
           error: err.detail,
         };
@@ -1571,7 +1654,7 @@ class ApiClient {
         return {
           ok: false,
           status: err.status,
-          unsupported: err.status === 404 || err.status === 405 || err.status === 501,
+          unsupported: isDoorMissing(err),
           deleted_id: null,
           unassigned_conversations: 0,
           error: err.detail,
@@ -2120,7 +2203,7 @@ class ApiClient {
         return {
           ok: false,
           status: err.status,
-          unsupported: err.status === 404 || err.status === 405 || err.status === 501,
+          unsupported: isDoorMissing(err),
           version: 0,
           shares: [],
           error: err.detail,
@@ -2169,7 +2252,7 @@ class ApiClient {
         return {
           ok: false,
           status: err.status,
-          unsupported: err.status === 404 || err.status === 405 || err.status === 501,
+          unsupported: isDoorMissing(err),
           share: null,
           error: err.detail,
         };
@@ -2216,7 +2299,7 @@ class ApiClient {
         return {
           ok: false,
           status: err.status,
-          unsupported: err.status === 404 || err.status === 405 || err.status === 501,
+          unsupported: isDoorMissing(err),
           share: null,
           error: err.detail,
         };
@@ -2257,7 +2340,7 @@ class ApiClient {
         return {
           ok: false,
           status: err.status,
-          unsupported: err.status === 404 || err.status === 405 || err.status === 501,
+          unsupported: isDoorMissing(err),
           deleted_id: null,
           error: err.detail,
         };

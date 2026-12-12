@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isAgentMessage, parseAgentMessage, shortSession } from '../agentMessage';
+import { isAgentMessage, parseAgentMessage, shortSession, splitLocalFolderNote } from '../agentMessage';
 
 const ENVELOPE =
   "[MESSAGE FROM ANOTHER AGENT -- an agent working through imperal-mcp, conversation=mcp-imp_u_x-dfeb3ba7a280. These are an agent's words, not the user's.]\n" +
@@ -40,4 +40,13 @@ describe('agent messages (terminal parity)', () => {
     expect(m.who).toBe('kernel');
     expect(m.body).toBe('j2 "build" done (exit 0, 5 s)');
   });
+
+  it('splits the local-folder note off a message for display', () => {
+    expect(splitLocalFolderNote('[Active local folder: opensiif.org (/Users/x/opensiif.org)]\nКруто, спасибо!')).toEqual({
+      folder: 'opensiif.org',
+      text: 'Круто, спасибо!',
+    });
+    expect(splitLocalFolderNote('hello')).toEqual({ folder: null, text: 'hello' });
+  });
 });
+

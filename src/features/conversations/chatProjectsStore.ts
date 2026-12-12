@@ -35,6 +35,8 @@ export interface ChatProject {
   updated_at?: string;
   /** Backwards-compatible alias kept synced with `created_at`. */
   createdAt: string;
+  /** Made on this device while the cloud did not take it: the next sync pushes it up instead of dropping it. */
+  pending_cloud?: boolean;
 }
 
 export type CloudProjectsSyncMode = 'cloud' | 'fallback' | 'error';
@@ -133,6 +135,7 @@ export function normalizeChatProject(raw: unknown): ChatProject | null {
         : 1,
   };
 
+  if (item.pending_cloud === true) project.pending_cloud = true;
   if (typeof item.description === 'string') project.description = item.description;
   else if (item.description === null) project.description = null;
 
@@ -181,6 +184,35 @@ export function saveChatProjects(projects: ChatProject[]): void {
   } catch {
     // ignore storage quota errors
   }
+  // every view that lists projects (the left rail, chats, coworking) refreshes from one signal
+  try {
+    window.dispatchEvent?.(new CustomEvent(CHAT_PROJECTS_CHANGED_EVENT));
+  } catch {
+    // no DOM events outside the app (tests)
+  }
+}
+
+/** Fired after the project list is saved. */
+export const CHAT_PROJECTS_CHANGED_EVENT = 'imperal:chat-projects-changed';
+/** Asks the chats view to open a project (from the left rail). */
+export const OPEN_CHAT_PROJECT_EVENT = 'imperal:open-chat-project';
+
+let pendingOpenProjectId: string | null = null;
+
+/** Open a project in the chats view: the view takes it now if mounted, else on mount (takePendingOpenProject). */
+export function requestOpenChatProject(projectId: string): void {
+  pendingOpenProjectId = projectId;
+  try {
+    window.dispatchEvent?.(new CustomEvent(OPEN_CHAT_PROJECT_EVENT, { detail: { projectId } }));
+  } catch {
+    // outside the app
+  }
+}
+
+export function takePendingOpenProject(): string | null {
+  const id = pendingOpenProjectId;
+  pendingOpenProjectId = null;
+  return id;
 }
 
 export function loadConversationProjectMap(): Record<string, string> {
@@ -463,6 +495,51 @@ export async function syncCloudChatProjects(
     nextMap = pruned;
   }
 
+  // Projects made here while the cloud refused them are pushed up now; one that still fails stays, marked, with
+  // its chats, and the error is returned to be shown -- never wiped by the cloud list (spec 2026-12-12 section 4).
+  let pendingError: string | null = null;
+  for (const lp of localProjects) {
+    if (!lp.pending_cloud || seenIds.has(lp.id)) continue;
+    const sameName = cloudByLowerName.get(lp.name.toLowerCase());
+    let cloudId = sameName?.id ?? '';
+    if (!cloudId) {
+      try {
+        const created = await transport.createProject({
+          name: lp.name,
+          description: lp.description ?? undefined,
+          icon: lp.icon ?? undefined,
+          color: lp.color ?? undefined,
+        });
+        const normalized = created.ok && created.project ? normalizeChatProject(created.project) : null;
+        if (normalized) {
+          seenIds.add(normalized.id);
+          cloudProjects.push(normalized);
+          cloudByLowerName.set(normalized.name.toLowerCase(), normalized);
+          cloudId = normalized.id;
+          migratedCount += 1;
+        } else {
+          pendingError = created.error ?? `HTTP ${created.status}`;
+        }
+      } catch (err) {
+        pendingError = err instanceof Error ? err.message : String(err);
+      }
+    }
+    if (!cloudId) {
+      cloudProjects.push(lp);
+      for (const [convId, pid] of Object.entries(localMap)) if (pid === lp.id) nextMap[convId] = lp.id;
+      continue;
+    }
+    for (const [convId, pid] of Object.entries(localMap)) {
+      if (pid !== lp.id) continue;
+      nextMap[convId] = cloudId;
+      try {
+        await transport.assignConversationProject(convId, cloudId);
+      } catch {
+        // the chat keeps its local grouping; the next sync tries again
+      }
+    }
+  }
+
   saveChatProjects(cloudProjects);
   saveConversationProjectMap(nextMap);
 
@@ -472,7 +549,7 @@ export async function syncCloudChatProjects(
     convProjectMap: nextMap,
     migratedCount,
     version: listRes.version || 1,
-    error: null,
+    error: pendingError,
   };
 }
 
@@ -500,6 +577,7 @@ export async function createCloudChatProject(
     created_at: nowIso,
     updated_at: nowIso,
     createdAt: nowIso,
+    pending_cloud: true,
   };
 
   try {
