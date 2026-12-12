@@ -152,6 +152,11 @@ function DesktopActionIcon({
   }
 }
 
+/** The store catalog kept between openings (owner 12-12: dynamic loading and a cache): the pages loaded so far and
+ * the server's total. Re-opening shows it at once; page 1 is refreshed in the background. */
+const STORE_PAGE_SIZE = 60;
+let storeCache: { apps: ExtensionApp[]; total: number; page: number; at: number } | null = null;
+
 export const StartLauncher: React.FC = () => {
   const { locale } = useI18n();
   const isRu = locale === 'ru';
@@ -174,8 +179,14 @@ export const StartLauncher: React.FC = () => {
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [activeIndex, setActiveIndex] = useState<number>(0);
   const [installed, setInstalled] = useState<InstalledExtensionItem[]>([]);
+  // the counts show the real numbers or nothing: the installed apps once they arrived (never the 10 built-in
+  // shortcuts added in), the store's own total from the server (not the 60 apps of the first page)
+  const [installedLoaded, setInstalledLoaded] = useState(false);
+  const [storeTotal, setStoreTotal] = useState<number | null>(() => storeCache?.total ?? null);
+  const [storePage, setStorePage] = useState<number>(() => storeCache?.page ?? 0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [catalog, setCatalog] = useState<ExtensionApp[]>(() =>
-    filterMarketplaceCatalogApps(apps)
+    storeCache?.apps.length ? storeCache.apps : filterMarketplaceCatalogApps(apps)
   );
   const [loading, setLoading] = useState(false);
   const [installingId, setInstallingId] = useState<string | null>(null);
@@ -329,28 +340,62 @@ export const StartLauncher: React.FC = () => {
             )
           : api.getInstalledExtensions()
         ).catch(() => []),
-        api.getMarketplaceAppsPage({ page: 1, per_page: 60, sort: 'installs' }).catch(() => ({
+        api.getMarketplaceAppsPage({ page: 1, per_page: STORE_PAGE_SIZE, sort: 'installs' }).catch(() => ({
           apps: fallbackApps,
           total: fallbackApps.length,
         })),
       ]);
       const cleanCatalog = filterMarketplaceCatalogApps(page.apps || fallbackApps);
       setCatalog(cleanCatalog);
-      if (cleanCatalog.length > 0) {
-        const prevIds = fallbackApps.map((a) => a.app_id).join(',');
-        const nextIds = cleanCatalog.map((a) => a.app_id).join(',');
-        if (prevIds !== nextIds) {
-          setApps(cleanCatalog);
-        }
-      }
+      // the app-wide catalog (loaded whole by App) is NOT replaced by this first page any more
+      const total = typeof (page as { total?: unknown }).total === 'number' ? (page as { total: number }).total : null;
+      const storeCount = total != null && total >= cleanCatalog.length ? total : cleanCatalog.length;
+      setStoreTotal(storeCount);
+      // keep the further pages already loaded: page 1 refreshes them, it does not cut them off
+      const keep = storeCache && storeCache.page > 1 ? storeCache.apps.filter((a) => !cleanCatalog.some((c) => c.app_id === a.app_id)) : [];
+      const merged = [...cleanCatalog, ...keep];
+      if (keep.length) setCatalog(merged);
+      setStorePage(storeCache && storeCache.page > 1 ? storeCache.page : 1);
+      storeCache = { apps: merged, total: storeCount, page: storeCache && storeCache.page > 1 ? storeCache.page : 1, at: Date.now() };
 
       const parsedInstalled = parseInstalled(rawExt);
       const reconciled = reconcileInstalledExtensions(parsedInstalled, cleanCatalog);
       setInstalled(reconciled);
+      setInstalledLoaded(true);
     } finally {
       setLoading(false);
     }
   }, [isRu, setApps]);
+
+  const loadMoreStore = useCallback(async () => {
+    if (loadingMore || storeTotal == null || catalog.length >= storeTotal || storePage < 1) return;
+    setLoadingMore(true);
+    try {
+      const next = storePage + 1;
+      const page = await api.getMarketplaceAppsPage({ page: next, per_page: STORE_PAGE_SIZE, sort: 'installs' });
+      const more = filterMarketplaceCatalogApps(page.apps || []);
+      setCatalog((prev) => {
+        const seen = new Set(prev.map((a) => a.app_id));
+        const merged = [...prev, ...more.filter((a) => !seen.has(a.app_id))];
+        storeCache = { apps: merged, total: storeTotal, page: next, at: Date.now() };
+        return merged;
+      });
+      setStorePage(next);
+      // an empty page means the server has no more, whatever its total said
+      if (more.length === 0) setStoreTotal(catalog.length);
+    } catch {
+      // the next scroll tries again
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, storeTotal, catalog.length, storePage]);
+
+  // a search looks through the whole store: the remaining pages load one after another while a query is typed
+  useEffect(() => {
+    if (tab === 'store' && query.trim() && storeTotal != null && catalog.length < storeTotal && !loadingMore) {
+      void loadMoreStore();
+    }
+  }, [tab, query, storeTotal, catalog.length, loadingMore, loadMoreStore]);
 
   useEffect(() => {
     if (!startLauncherOpen) {
@@ -566,7 +611,7 @@ export const StartLauncher: React.FC = () => {
     });
   }, [cleanCatalog, query, categoryFilter]);
 
-  const visibleCount = tab === 'my_apps' ? flatMyAppsItems.length : Math.min(filteredStoreCatalog.length, 40);
+  const visibleCount = tab === 'my_apps' ? flatMyAppsItems.length : filteredStoreCatalog.length;
 
   useEffect(() => {
     if (visibleCount === 0) {
@@ -830,7 +875,7 @@ export const StartLauncher: React.FC = () => {
               <Package className="h-3.5 w-3.5 text-primary" />
               <span>{isRu ? 'Мои приложения' : 'My apps'}</span>
               <span className="text-[10px] font-mono text-muted">
-                {installed.length + desktopActions.length}
+                {installedLoaded ? installed.length : '…'}
               </span>
             </button>
             <button
@@ -845,7 +890,10 @@ export const StartLauncher: React.FC = () => {
             >
               <ShoppingBag className="h-3.5 w-3.5 text-primary" />
               <span>{isRu ? 'Магазин' : 'Store'}</span>
-              <span className="text-[10px] font-mono text-muted">{cleanCatalog.length}</span>
+              <span className="text-[10px] font-mono text-muted" title={isRu ? `Загружено ${catalog.length} из ${storeTotal ?? '…'}` : `${catalog.length} of ${storeTotal ?? '…'} loaded`}>
+                {storeTotal ?? '…'}
+              </span>
+              {loadingMore && <RefreshCw className="h-3 w-3 animate-spin text-primary" aria-label={isRu ? 'Загружаю ещё' : 'Loading more'} />}
             </button>
           </div>
 
@@ -881,7 +929,14 @@ export const StartLauncher: React.FC = () => {
         </div>
 
         {/* Sectioned Content List / Grid */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-3.5">
+        <div
+          className="flex-1 min-h-0 overflow-y-auto p-3.5"
+          onScroll={(e) => {
+            // the next store page loads as the list nears its end
+            const el = e.currentTarget;
+            if (tab === 'store' && el.scrollTop + el.clientHeight > el.scrollHeight - 240) void loadMoreStore();
+          }}
+        >
           {loading && installed.length === 0 && cleanCatalog.length === 0 ? (
             <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-muted">
               <RefreshCw className="h-4 w-4 animate-spin text-primary" />
@@ -1019,7 +1074,7 @@ export const StartLauncher: React.FC = () => {
             </div>
           ) : (
             <div className="flex flex-col gap-1.5">
-              {filteredStoreCatalog.slice(0, 40).map((app, idx) => {
+              {filteredStoreCatalog.map((app, idx) => {
                 const isInst = installedIds.has(app.app_id.toLowerCase()) || Boolean(app.installed);
                 const busy = installingId === app.app_id;
                 const isSelected = idx === activeIndex;

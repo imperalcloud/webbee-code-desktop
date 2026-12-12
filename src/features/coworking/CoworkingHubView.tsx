@@ -59,11 +59,14 @@ import {
 import { ShareModal, type ShareAgentOption, type ShareTarget } from './ShareModal';
 import { CloudSyncBadge, combineSync } from '../../components/CloudSyncBadge';
 import { ProjectSpace } from './ProjectSpace';
+import { ProjectRow } from '../../components/ProjectRow';
 import {
   createCloudChatProject,
+  deleteCloudChatProject,
   loadChatProjects,
   saveChatProjects,
   syncCloudChatProjects,
+  updateCloudChatProject,
   type ChatProject,
 } from '../conversations/chatProjectsStore';
 import { loadPersistedAgentSessions } from '../conversations/agentSessionsStore';
@@ -690,6 +693,38 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
 
   const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? null;
 
+  const renameProject = async (projectId: string, name: string) => {
+    setProjects((prev) => {
+      const next = prev.map((p) => (p.id === projectId ? { ...p, name, updated_at: new Date().toISOString() } : p));
+      saveChatProjects(next);
+      return next;
+    });
+    if (isPreviewRuntime()) return;
+    const res = await updateCloudChatProject(projectId, { name });
+    if (res.mode === 'cloud' && res.project) {
+      const updated = res.project;
+      setProjects((prev) => {
+        const next = prev.map((p) => (p.id === projectId ? updated : p));
+        saveChatProjects(next);
+        return next;
+      });
+    } else if (res.mode === 'error') {
+      setProjectStartError(res.error ?? null);
+    }
+  };
+
+  const removeProject = async (projectId: string) => {
+    setProjects((prev) => {
+      const next = prev.filter((p) => p.id !== projectId);
+      saveChatProjects(next);
+      return next;
+    });
+    if (selectedProjectId === projectId) setSelectedProjectId(null);
+    if (isPreviewRuntime()) return;
+    const res = await deleteCloudChatProject(projectId);
+    if (res.mode === 'error') setProjectStartError(res.error ?? null);
+  };
+
   const inviteToProject = (project: ChatProject, grantee?: 'user' | 'agent') => {
     setShareModalTarget({
       resource_type: 'project',
@@ -931,36 +966,40 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                         (sh) => sh.resource_type === 'project' && sh.resource_id === p.id && sh.status !== 'revoked'
                       );
                       const selected = selectedProjectId === p.id;
+                      const people = members.filter((m) => m.grantee_kind !== 'agent').length;
+                      const agentsIn = members.filter((m) => m.grantee_kind === 'agent').length;
                       return (
-                        <button
+                        <div
                           key={p.id}
-                          type="button"
                           data-testid={`coworking-project-row-${p.id}`}
-                          onClick={() => {
-                            setActiveSession(null);
-                            setSelectedProjectId(p.id);
-                          }}
-                          className={`w-full text-left rounded-xl border px-2.5 py-2 transition-colors ${
-                            selected
-                              ? 'border-[var(--imp-color-primary)]/45 bg-[var(--imp-color-primary)]/10'
-                              : 'border-hair bg-app/70 hover:bg-card'
+                          className={`rounded-xl border transition-colors ${
+                            selected ? 'border-[var(--imp-color-primary)]/35 bg-[var(--imp-color-primary)]/8' : 'border-hair/60 bg-app/40'
                           }`}
                         >
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-medium text-body truncate flex-1">{p.name}</span>
-                            {p.pending_cloud && (
-                              <span
-                                className="h-2 w-2 rounded-full bg-amber-400 shrink-0"
-                                title={isRu ? 'Только на этом устройстве' : 'This device only'}
-                              />
-                            )}
-                          </div>
-                          <div className="text-[10px] text-muted mt-0.5">
-                            {isRu
-                              ? `${members.filter((m) => m.grantee_kind !== 'agent').length + 1} чел. · ${members.filter((m) => m.grantee_kind === 'agent').length} агент.`
-                              : `${members.filter((m) => m.grantee_kind !== 'agent').length + 1} people · ${members.filter((m) => m.grantee_kind === 'agent').length} agents`}
-                          </div>
-                        </button>
+                          {/* the same project row as in Chats (components/ProjectRow) */}
+                          <ProjectRow
+                            id={p.id}
+                            name={p.name}
+                            isRu={isRu}
+                            active={selected}
+                            expanded={selected}
+                            shared={members.length > 0}
+                            sharedCount={members.length}
+                            sharedTitle={
+                              isRu
+                                ? `В проекте: ${people + 1} чел. и ${agentsIn} агент.`
+                                : `In the project: ${people + 1} people and ${agentsIn} agents`
+                            }
+                            pendingCloud={p.pending_cloud}
+                            onSelect={() => {
+                              setActiveSession(null);
+                              setSelectedProjectId(p.id);
+                            }}
+                            onShare={p.pending_cloud ? undefined : () => inviteToProject(p)}
+                            onRename={(name) => void renameProject(p.id, name)}
+                            onDelete={() => void removeProject(p.id)}
+                          />
+                        </div>
                       );
                     })}
                 </div>

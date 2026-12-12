@@ -773,20 +773,35 @@ export class VerificationApiClient {
     agents: OrchestraAgentSession[];
     rooms: OrchestraRoomSummary[];
   }> {
+    // The rooms come from their own door (/v1/agents/rooms); /v1/agents is the live graph of agents and has no
+    // rooms list - reading rooms from it left the Rooms tab always empty. Each room is joined with the graph so it
+    // shows who is in it and what they are doing (owner 12-12).
     const loadGraph = async (): Promise<{
       agents: OrchestraAgentSession[];
       rooms: OrchestraRoomSummary[];
     }> => {
-      try {
-        const raw = await this.request<unknown>('/v1/agents', { method: 'GET' });
-        return normalizeAgentsRoomPayload(raw);
-      } catch (err) {
-        if (err instanceof VerificationApiError && (err.status === 404 || err.status === 405)) {
-          const fallbackRaw = await this.request<unknown>('/v1/agents/rooms', { method: 'GET' });
-          return normalizeAgentsRoomPayload(fallbackRaw);
-        }
-        throw err;
-      }
+      const [graphRaw, roomsRaw] = await Promise.all([
+        this.request<unknown>('/v1/agents', { method: 'GET' }).catch((err) => {
+          if (err instanceof VerificationApiError && (err.status === 404 || err.status === 405)) return null;
+          throw err;
+        }),
+        this.request<unknown>('/v1/agents/rooms', { method: 'GET' }).catch(() => null),
+      ]);
+      // no graph (older gateway): the agents come from the rooms payload, as before
+      const graph = graphRaw
+        ? normalizeAgentsRoomPayload(graphRaw)
+        : roomsRaw
+          ? normalizeAgentsRoomPayload(roomsRaw)
+          : { agents: [], rooms: [] };
+      const nodes =
+        graphRaw && typeof graphRaw === 'object' && Array.isArray((graphRaw as { nodes?: unknown[] }).nodes)
+          ? ((graphRaw as { nodes: unknown[] }).nodes as Array<Record<string, unknown>>)
+          : [];
+      const roomList =
+        roomsRaw && typeof roomsRaw === 'object' && Array.isArray((roomsRaw as { rooms?: unknown[] }).rooms)
+          ? ((roomsRaw as { rooms: unknown[] }).rooms as Array<Record<string, unknown>>)
+          : null;
+      return { agents: graph.agents, rooms: roomList ? buildLiveRooms(roomList, nodes) : graph.rooms };
     };
 
     const [graphRes, liveRes] = await Promise.allSettled([
@@ -1022,3 +1037,47 @@ export function createPreviewVerificationSnapshot(): VerificationSnapshot {
 }
 
 export const buildPreviewVerificationSnapshot = createPreviewVerificationSnapshot;
+
+/** Rooms joined with the live agent graph: members with their role and state, how many work, how many wait or
+ * failed, and the last moment anyone in the room moved. Pure; unknown shapes are skipped, never thrown. */
+export function buildLiveRooms(
+  rooms: Array<Record<string, unknown>>,
+  nodes: Array<Record<string, unknown>>
+): OrchestraRoomSummary[] {
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const n of nodes) if (n && typeof n.id === 'string') byId.set(n.id, n);
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  const out: OrchestraRoomSummary[] = [];
+  for (const r of rooms) {
+    const roomId = str(r.id) || str(r.room_id);
+    if (!r || !roomId) continue;
+    const members = (Array.isArray(r.members) ? r.members : [])
+      .filter((m): m is Record<string, unknown> => Boolean(m) && typeof m === 'object')
+      .map((m) => {
+        const session = str(m.session) || str(m.session_id) || str(m.id);
+        const node = byId.get(session);
+        const moved = typeof node?.moved_at === 'number' ? (node.moved_at as number) : undefined;
+        return {
+          session,
+          name: str(node?.title) || str(node?.name) || str(m.title) || str(m.name) || session,
+          role: str(m.role) || 'member',
+          state: str(node?.state) || str(m.state) || 'idle',
+          ...(str(node?.task) || str(m.task) ? { task: str(node?.task) || str(m.task) } : {}),
+          ...(moved != null ? { moved_at: moved } : {}),
+        };
+      })
+      .filter((m) => m.session);
+    const last = members.reduce((acc, m) => Math.max(acc, m.moved_at ?? 0), 0);
+    out.push({
+      id: roomId,
+      name: str(r.name) || roomId,
+      ...(str(r.goal) ? { goal: str(r.goal) } : {}),
+      member_count: members.length,
+      members,
+      working: members.filter((m) => m.state === 'work').length,
+      attention: members.filter((m) => m.state === 'wait' || m.state === 'fail').length,
+      ...(last ? { last_activity: last } : {}),
+    });
+  }
+  return out;
+}

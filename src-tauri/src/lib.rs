@@ -71,6 +71,7 @@ pub fn run() {
             byollm::wait_openrouter_oauth_loopback,
             byollm::cancel_openrouter_oauth_loopback,
             tray::tray_refresh_byollm,
+            tray::tray_set_security_state,
             updater::get_update_status,
             updater::check_for_updates_now,
             updater::restart_to_update,

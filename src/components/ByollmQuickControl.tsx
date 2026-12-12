@@ -12,10 +12,11 @@ import {
   RefreshCw,
   Search,
   Shield,
-  Sparkles,
-  Zap,
 } from 'lucide-react';
-import { getProviderMeta } from '../features/byollm/byollmMeta';
+import { AiEngineSwitch } from './AiEngineSwitch';
+import {
+  IMPERAL_AI_LABEL,
+  isOwnKeyActive, getProviderMeta } from '../features/byollm/byollmMeta';
 import type {
   ByollmConfig,
   ByollmSlotKey,
@@ -179,7 +180,11 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
     [config?.providers]
   );
 
-  const isByollmActive = Boolean(config?.enabled && connectedProviders.length > 0);
+  // one rule for every view (byollmMeta.isOwnKeyActive): on, a main model chosen, its provider has a key
+  const isByollmActive = isOwnKeyActive(config);
+  // the variant being looked at before Save: its settings are shown at once (owner 12-12), nothing is switched
+  const [previewOwnKey, setPreviewOwnKey] = useState<boolean | null>(null);
+  const showOwnKeySettings = previewOwnKey ?? isByollmActive;
   const fallbackMode: FallbackMode = config?.fallback_mode === 'error' ? 'error' : 'platform';
   const hasLocalConfigured = Boolean(localByollm?.enabled && localByollm.is_local);
 
@@ -288,8 +293,6 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
     }
   };
 
-  const touchBtnClass = isSheet ? 'min-h-[44px]' : 'min-h-[34px]';
-
   return (
     <div
       data-testid="byollm-quick-control"
@@ -303,7 +306,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
           </span>
           <div className="min-w-0">
             <div className="font-semibold text-[var(--imp-color-text)] truncate">
-              {isRu ? 'AI-движок и BYOLLM' : 'AI Engine & BYOLLM'}
+              {isRu ? 'Кто отвечает: Imperal AI или твой ключ' : 'Who answers: Imperal AI or your key'}
             </div>
             <div className="text-[10px] text-[var(--imp-color-text-muted)] truncate">
               {isByollmActive
@@ -312,7 +315,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                   : 'Routing via your own providers'
                 : isRu
                   ? 'Управляемое облако Imperal'
-                  : 'Managed Imperal Cloud routing'}
+                  : `${IMPERAL_AI_LABEL}: Imperal picks the models`}
             </div>
           </div>
         </div>
@@ -330,68 +333,26 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                 isByollmActive ? 'bg-[var(--imp-color-success)]' : 'bg-[var(--imp-color-primary)]'
               }`}
             />
-            <span>{isByollmActive ? 'BYOLLM' : 'Cloud'}</span>
+            <span>{isByollmActive ? (isRu ? 'Свой ключ' : 'Own key') : IMPERAL_AI_LABEL}</span>
           </span>
         </div>
       </div>
 
-      {/* Primary 1-Click Mode Switcher */}
-      <div className="grid grid-cols-2 gap-1.5">
-        <button
-          type="button"
-          data-testid="byollm-mode-cloud"
-          disabled={busy}
-          onClick={() => void onToggleEnabled(false)}
-          className={`${touchBtnClass} rounded-[var(--imp-radius-md)] border px-2.5 py-2 text-left transition-colors ${
-            !isByollmActive
-              ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-[var(--imp-color-text)]'
-              : 'border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-1">
-            <span className="font-semibold text-[11px] inline-flex items-center gap-1">
-              <Sparkles className="h-3 w-3 text-[var(--imp-color-primary)] shrink-0" />
-              <span>Imperal Cloud</span>
-            </span>
-            {!isByollmActive && <Check className="h-3.5 w-3.5 text-[var(--imp-color-primary)] shrink-0" />}
-          </div>
-          <div className="text-[10px] text-[var(--imp-color-text-muted)] mt-0.5 truncate">
-            {isRu ? 'Автоподбор моделей' : 'Managed routing'}
-          </div>
-        </button>
+      {/* the one switch: Imperal AI | own key (components/AiEngineSwitch, the same in Settings) */}
+      <AiEngineSwitch
+        compact
+        active={isByollmActive}
+        connectedCount={connectedProviders.length}
+        busy={busy}
+        isRu={isRu}
+        onChooseImperal={() => void onToggleEnabled(false)}
+        onChooseOwnKey={() => void onToggleEnabled(true)}
+        onPreviewChange={setPreviewOwnKey}
+      />
 
-        <button
-          type="button"
-          data-testid="byollm-mode-byollm"
-          disabled={busy}
-          onClick={() => void onToggleEnabled(true)}
-          className={`${touchBtnClass} rounded-[var(--imp-radius-md)] border px-2.5 py-2 text-left transition-colors ${
-            isByollmActive
-              ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-[var(--imp-color-text)]'
-              : 'border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-1">
-            <span className="font-semibold text-[11px] inline-flex items-center gap-1">
-              <Zap className="h-3 w-3 text-[var(--imp-color-success)] shrink-0" />
-              <span>BYOLLM</span>
-            </span>
-            {isByollmActive && <Check className="h-3.5 w-3.5 text-[var(--imp-color-primary)] shrink-0" />}
-          </div>
-          <div className="text-[10px] text-[var(--imp-color-text-muted)] mt-0.5 truncate">
-            {connectedProviders.length > 0
-              ? isRu
-                ? `${connectedProviders.length} провайдер(а)`
-                : `${connectedProviders.length} connected`
-              : isRu
-                ? 'Подключить ключ →'
-                : 'Connect key →'}
-          </div>
-        </button>
-      </div>
-
-      {/* 4-Slot Routing Matrix (b866bf6 contract: main, fast, reasoning, answer_checker) */}
-      <div className="flex flex-col gap-1.5 min-w-0">
+      {/* 4-Slot Routing Matrix (b866bf6 contract: main, fast, reasoning, answer_checker) - only while the own key is
+          really in use: with Imperal AI the slots do nothing, so they are not shown (spec step 4) */}
+      <div className={`${showOwnKeySettings ? 'flex' : 'hidden'} flex-col gap-1.5 min-w-0`}>
         <div className="flex items-center justify-between px-0.5">
           <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--imp-color-text-subtle)]">
             {isRu ? 'Слоты моделей (4)' : 'Model Routing Slots (4)'}
@@ -474,8 +435,8 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                           <span className="text-[10px] text-[var(--imp-color-text-subtle)] truncate">
                             {isChecker
                               ? isRu
-                                ? 'Платформа (рек.)'
-                                : 'Platform (rec.)'
+                                ? `${IMPERAL_AI_LABEL} (рекомендуется)`
+                                : `${IMPERAL_AI_LABEL} (recommended)`
                               : slotMeta.optional
                                 ? isRu
                                   ? 'Как основная'
@@ -719,8 +680,8 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
         </div>
       </div>
 
-      {/* Failover Policy (Segmented 2-Way Toggle) */}
-      <div className="rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/80 p-2.5 flex flex-col gap-1.5">
+      {/* Failover Policy (Segmented 2-Way Toggle) - meaningful only with the own key on */}
+      <div className={`rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/80 p-2.5 ${showOwnKeySettings ? 'flex' : 'hidden'} flex-col gap-1.5`}>
         <div className="flex items-center justify-between gap-2">
           <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--imp-color-text-subtle)] inline-flex items-center gap-1">
             <Shield className="h-3 w-3 text-[var(--imp-color-primary)]" />
@@ -729,8 +690,8 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
           <span className="text-[10px] text-[var(--imp-color-text-muted)]">
             {fallbackMode === 'platform'
               ? isRu
-                ? 'Резерв: облако Imperal'
-                : 'Fallback: Imperal Cloud'
+                ? `Резерв: ${IMPERAL_AI_LABEL}`
+                : `Fallback: ${IMPERAL_AI_LABEL}`
               : isRu
                 ? 'Строго: только ваши ключи'
                 : 'Strict: error on failure'}
@@ -739,8 +700,8 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
         <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--imp-color-surface-card)] border border-[var(--imp-color-border-subtle)] p-0.5">
           {(
             [
-              ['platform', isRu ? 'Резерв Imperal' : 'Platform failover'],
-              ['error', isRu ? 'Строгий BYOLLM' : 'Strict (no fallback)'],
+              ['platform', isRu ? `Если ключ не сработает - ответит ${IMPERAL_AI_LABEL}` : `If the key fails, ${IMPERAL_AI_LABEL} answers`],
+              ['error', isRu ? 'Только мой ключ, без замены' : 'Only my key, no replacement'],
             ] as const
           ).map(([modeVal, label]) => {
             const active = fallbackMode === modeVal;
@@ -778,7 +739,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
           </div>
         ) : (
           <div className="flex flex-wrap gap-1">
-            {connectedProviders.map(([id, info]) => {
+            {connectedProviders.map(([id]) => {
               const meta = getProviderMeta(id);
               return (
                 <span
@@ -787,11 +748,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                 >
                   <span className="h-1.5 w-1.5 rounded-full bg-[var(--imp-color-success)]" />
                   <span className="font-medium">{meta?.label || id}</span>
-                  {info?.key_hint && (
-                    <span className="font-mono text-[var(--imp-color-text-subtle)]">
-                      · {info.key_hint.slice(-4)}
-                    </span>
-                  )}
+                  <span className="text-[var(--imp-color-text-subtle)]">· {isRu ? 'ключ подключён' : 'key connected'}</span>
                 </span>
               );
             })}

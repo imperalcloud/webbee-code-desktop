@@ -26,6 +26,7 @@ import { useAppUpdater } from '../lib/updater';
 import {
   buildCloudByollmModelsPayload,
   getProviderMeta,
+  isOwnKeyActive,
   normalizeCloudByollmConfig,
 } from '../features/byollm/byollmMeta';
 import { useVerificationCenter } from '../features/verification';
@@ -44,13 +45,14 @@ import {
 import { DESKTOP_NAV_ITEMS, useDesktopShell } from './DesktopShellContext';
 import { UnifiedSecurityCenter } from './UnifiedSecurityCenter';
 import { NotificationBell } from './NotificationBell';
+import { requestOpenAgentsTarget } from '../lib/agentsNavigation';
 import {
   UnifiedSessionsHub,
   type SessionsHubBackgroundTask,
   type SessionsHubConnectedSession,
 } from './UnifiedSessionsHub';
 
-type OpenMenuKind = 'app' | 'byollm' | 'sessions' | 'twostep' | 'security' | 'tray' | null;
+type OpenMenuKind = 'app' | 'byollm' | 'sessions' | 'twostep' | 'security' | 'tray' | 'bell' | null;
 
 interface TwoStepGateState {
   enabled: boolean;
@@ -545,6 +547,24 @@ export const DesktopHeaderBar: React.FC = () => {
   }, [activeTasks, verification.agents, agentStatus.running]);
 
   const securityPendingCount = verification.pendingConfirmations.length;
+
+  // The tray's Security Center line shows the same state in colour (owner 12-12): red - something to decide now
+  // (a paid action or one only a person may release, or a high-level gate); yellow - something waiting; green -
+  // all good. Sent after each refresh of the Security Center data; unchanged states are not re-sent.
+  const securityLevel = useMemo(() => {
+    if (verification.loading && verification.confirmations.length === 0) return null;
+    const pending = verification.pendingConfirmations;
+    const urgent = pending.filter(
+      (c) => c.requires_panel_release || c.human_only || (typeof c.level === 'number' && c.level >= 3)
+    ).length;
+    if (urgent > 0) return { level: 'urgent', count: urgent };
+    if (pending.length > 0) return { level: 'attention', count: pending.length };
+    return { level: 'ok', count: 0 };
+  }, [verification.loading, verification.confirmations.length, verification.pendingConfirmations]);
+  useEffect(() => {
+    if (!securityLevel || !isTauriEnvironment()) return;
+    invokeCommand('tray_set_security_state', { level: securityLevel.level, count: securityLevel.count }).catch(() => {});
+  }, [securityLevel?.level, securityLevel?.count]);
   const hasWaitingAgent = useMemo(
     () => verification.agents.some((a) => a.state === 'wait' || a.state === 'fail'),
     [verification.agents]
@@ -581,9 +601,7 @@ export const DesktopHeaderBar: React.FC = () => {
   const connectedCloudProviders = Object.entries(effectiveCloudByollm?.providers || {}).filter(
     ([id, p]) => Boolean(p?.has_key || (id === 'openai_compatible' && p?.base_url))
   );
-  const isByollmActive = Boolean(
-    effectiveCloudByollm?.enabled && connectedCloudProviders.length > 0
-  );
+  const isByollmActive = isOwnKeyActive(effectiveCloudByollm);
 
   const activeProviderId = isByollmActive
     ? effectiveCloudByollm?.models?.main_model?.provider || connectedCloudProviders[0]?.[0] || ''
@@ -1194,17 +1212,19 @@ export const DesktopHeaderBar: React.FC = () => {
                       verification.refresh(),
                     ]);
                   }}
-                  onSelectAgent={() => {
+                  onSelectAgent={(agent) => {
                     setOpenMenu(null);
                     setActiveNav('agents');
+                    if (agent?.id) requestOpenAgentsTarget({ kind: 'agent', id: agent.id });
                   }}
                   onAttachConnectedSession={() => {
                     setOpenMenu(null);
                     setActiveNav('conversation');
                   }}
-                  onOpenAgentsRoom={() => {
+                  onOpenAgentsRoom={(roomId) => {
                     setOpenMenu(null);
                     setActiveNav('agents');
+                    if (roomId) requestOpenAgentsTarget({ kind: 'room', id: roomId });
                   }}
                   pendingAttentionCount={securityPendingCount}
                   pendingConfirmations={verification.pendingConfirmations}
@@ -1224,6 +1244,8 @@ export const DesktopHeaderBar: React.FC = () => {
             isRu={isRu}
             soundOn={settings.notifications_sound !== false}
             onToggleSound={(next) => onPatchSettings({ notifications_sound: next })}
+            open={openMenu === 'bell'}
+            onOpenChange={(next) => setOpenMenu(next ? 'bell' : null)}
           />
 
           {/* 3. Canonical 2-Step Confirmation Gate Toggle (Global Autopilot vs Ask-Before-Act, synced with /v1/me/settings) */}
@@ -1439,11 +1461,15 @@ export const DesktopHeaderBar: React.FC = () => {
               className={`h-6 inline-flex items-center justify-center gap-1 rounded-lg transition-colors ${
                 securityPendingCount > 0 ? 'px-1.5' : 'w-6'
               } ${
-                openMenu === 'security'
-                  ? 'bg-[var(--imp-color-warning)]/20 text-[var(--imp-color-warning)]'
-                  : securityPendingCount > 0
-                    ? 'bg-[var(--imp-color-warning)]/16 text-[var(--imp-color-warning)] hover:bg-[var(--imp-color-warning)]/24'
-                    : 'text-[var(--imp-color-warning)] hover:bg-[var(--imp-color-warning)]/14'
+                // one colour rule with the tray (owner 12-12): green all good, yellow waiting, red urgent, grey loading
+                // fixed status colours, the same on every theme (owner 12-12), like the tray's coloured marks
+                securityLevel?.level === 'urgent'
+                  ? 'bg-red-500/15 text-red-500 hover:bg-red-500/25'
+                  : securityLevel?.level === 'attention'
+                    ? 'bg-amber-500/15 text-amber-500 hover:bg-amber-500/25'
+                    : securityLevel?.level === 'ok'
+                      ? `text-emerald-500 hover:bg-emerald-500/15 ${openMenu === 'security' ? 'bg-emerald-500/15' : ''}`
+                      : 'text-muted hover:bg-card'
               }`}
             >
               <ShieldCheck className="h-3.5 w-3.5 shrink-0" />

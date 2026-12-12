@@ -1,3 +1,4 @@
+import { isLiveConfirmation } from './liveConfirmations';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildPreviewVerificationSnapshot,
@@ -332,10 +333,7 @@ export function useVerificationCenter(
 
   const pendingConfirmations = useMemo(
     () =>
-      snapshot.confirmations.filter((g) => {
-        const s = (g.status || 'pending').toLowerCase();
-        return s === 'pending' || s === 'active' || s === 'open' || s === 'awaiting';
-      }),
+      snapshot.confirmations.filter((g) => isLiveConfirmation(g)),
     [snapshot.confirmations]
   );
 

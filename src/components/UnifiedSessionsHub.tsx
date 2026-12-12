@@ -73,7 +73,7 @@ export interface UnifiedSessionsHubProps {
   onRefresh?: () => Promise<void> | void;
   onSelectAgent?: (agent: OrchestraAgentSession) => void;
   onAttachConnectedSession?: (session: SessionsHubConnectedSession) => void;
-  onOpenAgentsRoom?: () => void;
+  onOpenAgentsRoom?: (roomId?: string) => void;
   onOpenPendingControl?: () => void;
   pendingAttentionCount?: number;
   pendingConfirmations?: ConfirmationGate[];
@@ -474,7 +474,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               icon: <Users className="h-3.5 w-3.5 shrink-0" />,
               label: isRu ? 'Комнаты' : 'Rooms',
               badge: rooms.length,
-              alert: false,
+              alert: rooms.some((r) => (r.attention ?? 0) > 0),
             },
             {
               id: 'tasks' as const,
@@ -875,31 +875,64 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
             </div>
           ) : (
             <div className="flex flex-col gap-1.5 max-h-[280px] overflow-y-auto pr-0.5">
-              {rooms.map((room) => (
-                <button
-                  key={room.id}
-                  type="button"
-                  onClick={() => onOpenAgentsRoom?.()}
-                  className={`w-full text-left rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:border-[var(--imp-color-primary)]/45 px-3 py-2.5 flex items-center justify-between gap-2 transition-colors ${
-                    isSheet ? 'min-h-[52px]' : ''
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="font-semibold text-[var(--imp-color-text)] truncate">
-                      {room.name || room.id}
+              {rooms.map((room) => {
+                const stateDot = (st: string) =>
+                  st === 'work' ? 'bg-emerald-400' : st === 'wait' ? 'bg-amber-400' : st === 'fail' ? 'bg-red-400' : 'bg-[var(--imp-color-text-subtle)]';
+                const since = room.last_activity
+                  ? (() => {
+                      const sec = Math.max(0, Math.floor(Date.now() / 1000 - (room.last_activity > 1e12 ? room.last_activity / 1000 : room.last_activity)));
+                      if (sec < 60) return isRu ? 'только что' : 'just now';
+                      if (sec < 3600) return isRu ? `${Math.floor(sec / 60)} мин назад` : `${Math.floor(sec / 60)} min ago`;
+                      if (sec < 86400) return isRu ? `${Math.floor(sec / 3600)} ч назад` : `${Math.floor(sec / 3600)} h ago`;
+                      return isRu ? `${Math.floor(sec / 86400)} д назад` : `${Math.floor(sec / 86400)} d ago`;
+                    })()
+                  : '';
+                return (
+                  <button
+                    key={room.id}
+                    type="button"
+                    onClick={() => onOpenAgentsRoom?.(room.id)}
+                    title={isRu ? 'Открыть эту комнату в разделе агентов' : 'Open this room in Agents'}
+                    className={`w-full text-left rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:border-[var(--imp-color-primary)]/45 px-3 py-2.5 flex flex-col gap-1.5 transition-colors ${
+                      isSheet ? 'min-h-[52px]' : ''
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[var(--imp-color-text)] truncate">{room.name || room.id}</div>
+                        {room.goal && <div className="text-[11px] text-[var(--imp-color-text-muted)] truncate mt-0.5">{room.goal}</div>}
+                      </div>
+                      <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[var(--imp-color-surface-2)] px-2 py-0.5 text-[10px] font-mono text-[var(--imp-color-text)]">
+                        <Users className="h-2.5 w-2.5 text-[var(--imp-color-primary)]" />
+                        <span>{room.member_count ?? 0}</span>
+                      </span>
                     </div>
-                    {room.goal && (
-                      <div className="text-[11px] text-[var(--imp-color-text-muted)] truncate mt-0.5">
-                        {room.goal}
+                    {(room.members?.length ?? 0) > 0 && (
+                      <div className="flex flex-col gap-0.5">
+                        {room.members!.slice(0, 5).map((m) => (
+                          <div key={m.session} className="flex items-center gap-1.5 text-[11px] min-w-0">
+                            <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${stateDot(m.state)}`} />
+                            <span className="text-[var(--imp-color-text)] truncate max-w-[120px]">{m.name}</span>
+                            <span className="text-[var(--imp-color-text-subtle)] shrink-0">· {m.role}</span>
+                            {m.task && <span className="text-[var(--imp-color-text-muted)] truncate">· {m.task}</span>}
+                          </div>
+                        ))}
+                        {(room.members!.length > 5) && (
+                          <div className="text-[10px] text-[var(--imp-color-text-subtle)]">
+                            {isRu ? `и ещё ${room.members!.length - 5}` : `and ${room.members!.length - 5} more`}
+                          </div>
+                        )}
                       </div>
                     )}
-                  </div>
-                  <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[var(--imp-color-surface-2)] px-2 py-0.5 text-[10px] font-mono text-[var(--imp-color-text)]">
-                    <Users className="h-2.5 w-2.5 text-[var(--imp-color-primary)]" />
-                    <span>{room.member_count ?? 0}</span>
-                  </span>
-                </button>
-              ))}
+                    <div className="flex items-center gap-2 text-[10px] text-[var(--imp-color-text-muted)]">
+                      {(room.working ?? 0) > 0 && <span className="text-emerald-400">{isRu ? `работают: ${room.working}` : `working: ${room.working}`}</span>}
+                      {(room.attention ?? 0) > 0 && <span className="text-amber-400">{isRu ? `ждут тебя или упали: ${room.attention}` : `waiting or failed: ${room.attention}`}</span>}
+                      {!room.working && !room.attention && <span>{isRu ? 'сейчас тихо' : 'quiet now'}</span>}
+                      {since && <span className="ml-auto">{isRu ? `движение: ${since}` : `last move: ${since}`}</span>}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -983,7 +1016,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
             <button
               type="button"
               data-testid="sessions-hub-open-agents-btn"
-              onClick={onOpenAgentsRoom}
+              onClick={() => onOpenAgentsRoom?.()}
               className={`${
                 isSheet ? 'min-h-[44px]' : 'min-h-[32px]'
               } rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] px-2 text-[11px] font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5 transition-colors`}

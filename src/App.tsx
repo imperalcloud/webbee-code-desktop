@@ -26,7 +26,9 @@ import { streamBrowserLiveVoiceTurn, type LiveVoiceTurnHooks } from './features/
 import { usePlatformCapabilities } from './features/mobile/platform';
 import { TerminalTab } from './features/terminal/TerminalTab';
 import { ByollmTab } from './features/byollm/ByollmTab';
-import { normalizeCloudByollmConfig } from './features/byollm/byollmMeta';
+import {
+  IMPERAL_AI_LABEL,
+  isOwnKeyActive, normalizeCloudByollmConfig } from './features/byollm/byollmMeta';
 import { McpTab } from './features/mcp/McpTab';
 import { MarketplaceTab } from './features/marketplace/MarketplaceTab';
 import {
@@ -926,13 +928,13 @@ export function App() {
   }, [enabledModules]);
 
   const mobileActiveModelLabel = useMemo(() => {
-    if (cloudByollm?.enabled) {
+    if (cloudByollm && isOwnKeyActive(cloudByollm)) {
       const m = (cloudByollm.models?.main_model?.model || '').split('/').pop()?.trim();
       if (m) return m;
       const p = cloudByollm.models?.main_model?.provider;
       if (p) return p;
     }
-    return 'Imperal LLM';
+    return IMPERAL_AI_LABEL;
   }, [cloudByollm]);
 
   const [mobileVoiceOpen, setMobileVoiceOpen] = useState(false);

@@ -47,8 +47,17 @@ export const NotificationBell: React.FC<{
   isRu: boolean;
   soundOn: boolean;
   onToggleSound: (next: boolean) => void;
-}> = ({ isRu, soundOn, onToggleSound }) => {
-  const [open, setOpen] = useState(false);
+  /** owned by the header: one card of the header is open at a time (owner 12-12) */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}> = ({ isRu, soundOn, onToggleSound, open: openProp, onOpenChange }) => {
+  const [openLocal, setOpenLocal] = useState(false);
+  const open = openProp ?? openLocal;
+  const setOpen = (next: boolean | ((v: boolean) => boolean)) => {
+    const value = typeof next === 'function' ? next(open) : next;
+    if (onOpenChange) onOpenChange(value);
+    else setOpenLocal(value);
+  };
   const [items, setItems] = useState<BellNotification[]>([]);
   const [unseen, setUnseen] = useState(0);
   const [available, setAvailable] = useState(true);

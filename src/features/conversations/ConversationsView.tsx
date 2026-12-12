@@ -35,8 +35,6 @@ import {
   Folder,
   FolderPlus,
   Pin,
-  ChevronRight,
-  ChevronDown,
   GripVertical,
   Share2,
   Users,
@@ -74,6 +72,7 @@ import {
 import { useI18n, formatIsoShort, isPreviewRuntime, UiMarkdown } from '../../lib/ui-helpers';
 import { AgentMessageCard } from '../../components/AgentMessageCard';
 import { CloudSyncBadge } from '../../components/CloudSyncBadge';
+import { ProjectRow } from '../../components/ProjectRow';
 import { isAgentMessage, splitLocalFolderNote } from '../../lib/agentMessage';
 import {
   finalEndsRun,
@@ -688,7 +687,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [deletingConvId, setDeletingConvId] = useState<string | null>(null);
-  const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null);
+  const [, setDeletingProjectId] = useState<string | null>(null);
   const [deletingAgentId, setDeletingAgentId] = useState<string | null>(null);
   const [assigningProjectConvId, setAssigningProjectConvId] = useState<string | null>(null);
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>((): Record<string, boolean> => {
@@ -764,8 +763,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const projectsSyncModeRef = useRef<CloudProjectsSyncMode | null>(projectsSyncMode);
   projectsSyncModeRef.current = projectsSyncMode;
   const lastFocusSyncAtRef = useRef<number>(0);
-  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
-  const [editingProjectName, setEditingProjectName] = useState('');
+  // the row edits its own name now (components/ProjectRow); the handler keeps its old signature
+  const [, setEditingProjectId] = useState<string | null>(null);
+  const [editingProjectName] = useState('');
 
   // Centralized Cloud Granular Share state (conversations, projects, agents)
   const [cloudShares, setCloudShares] = useState<CloudShareRecord[]>(() =>
@@ -2215,8 +2215,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     setSelectedRoomId('all');
   };
 
-  const handleRenameChatProject = async (projectId: string) => {
-    const trimmed = editingProjectName.trim();
+  const handleRenameChatProject = async (projectId: string, newName?: string) => {
+    const trimmed = (newName ?? editingProjectName).trim();
     setEditingProjectId(null);
     if (!trimmed) return;
     setChatProjects((prev) => {
@@ -4313,7 +4313,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       ? projectConvs.length > 0 || Boolean(expandedProjects[proj.id])
                       : expandedProjects[proj.id] ?? true;
                   const isDropTarget = dragTargetProjectId === proj.id;
-                  const isConfirmingProjDelete = deletingProjectId === proj.id;
                   const projShareSummary = computeShareSummaryForResource(
                     'project',
                     proj.id,
@@ -4337,235 +4336,48 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             : 'border-hair/60 bg-app/40'
                       }`}
                     >
-                      <div className="group flex items-center justify-between gap-1 px-1.5 py-1.5 text-xs">
-                        <button
-                          type="button"
-                          data-testid={`chat-project-toggle-${proj.id}`}
-                          onClick={() =>
-                            setExpandedProjects((prev) => ({
-                              ...prev,
-                              [proj.id]: !isExpanded,
-                            }))
-                          }
-                          className="p-0.5 rounded text-muted hover:text-body hover:bg-card shrink-0"
-                          aria-label={isExpanded ? (isRu ? 'Свернуть проект' : 'Collapse project') : (isRu ? 'Раскрыть проект' : 'Expand project')}
-                          aria-expanded={isExpanded}
-                        >
-                          {isExpanded ? (
-                            <ChevronDown className="h-3 w-3" />
-                          ) : (
-                            <ChevronRight className="h-3 w-3" />
-                          )}
-                        </button>
-                        {editingProjectId === proj.id ? (
-                          <form
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              void handleRenameChatProject(proj.id);
-                            }}
-                            className="flex-1 min-w-0 flex items-center gap-1"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <input
-                              type="text"
-                              data-testid={`chat-project-rename-input-${proj.id}`}
-                              value={editingProjectName}
-                              onChange={(e) => setEditingProjectName(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Escape') {
-                                  setEditingProjectId(null);
-                                  setEditingProjectName('');
-                                }
-                              }}
-                              autoFocus
-                              className="flex-1 min-w-0 bg-panel border border-[var(--imp-color-primary)]/45 rounded px-1.5 py-0.5 text-xs text-body focus:outline-none"
-                            />
-                            <button
-                              type="submit"
-                              disabled={!editingProjectName.trim()}
-                              className="p-0.5 rounded text-primary hover:bg-card disabled:opacity-40"
-                              title={isRu ? 'Сохранить' : 'Save'}
-                            >
-                              <Check className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingProjectId(null);
-                                setEditingProjectName('');
-                              }}
-                              className="p-0.5 rounded text-muted hover:text-body hover:bg-card"
-                              title={isRu ? 'Отмена' : 'Cancel'}
-                            >
-                              <X className="h-3 w-3" />
-                            </button>
-                          </form>
-                        ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setExpandedProjects((prev) => ({ ...prev, [proj.id]: true }));
-                            setSelectedProjectId((prev) => (prev === proj.id ? null : proj.id));
-                            if (selectedRoomId === 'agents') setSelectedRoomId('all');
-                          }}
-                          className="flex-1 min-w-0 flex items-center gap-1.5 text-left"
-                        >
-                          {isExpanded ? (
-                            <FolderOpen
-                              className={`h-3.5 w-3.5 shrink-0 ${
-                                isProjActive || isDropTarget ? 'text-primary' : 'text-primary/80'
-                              }`}
-                            />
-                          ) : (
-                            <Folder
-                              className={`h-3.5 w-3.5 shrink-0 ${
-                                isProjActive || isDropTarget ? 'text-primary' : 'text-muted'
-                              }`}
-                            />
-                          )}
-                          <span className="truncate font-medium text-body">{proj.name}</span>
-                          {isProjShared && (
-                            <span
-                              data-testid={`chat-project-shared-badge-${proj.id}`}
-                              className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 text-[9px] font-medium text-primary shrink-0"
-                              title={
-                                projShareSummary?.recipients?.length
-                                  ? `${isRu ? 'Общий проект' : 'Shared project'}: ${projShareSummary.recipients
-                                      .map((r) => r.label)
-                                      .join(', ')}`
-                                  : isRu
-                                    ? 'Общий проект'
-                                    : 'Shared project'
-                              }
-                            >
-                              <Users className="h-2.5 w-2.5 shrink-0" />
-                              {projShareCount > 0 && <span>{projShareCount}</span>}
-                            </span>
-                          )}
-                          <span className="text-[10px] font-mono text-subtle px-1 rounded bg-panel border border-hair shrink-0">
-                            {projectConvs.length}
-                          </span>
-                        </button>
-                        )}
-                        <div
-                          className={`${
-                            isConfirmingProjDelete
-                              ? 'flex'
-                              : 'hidden group-hover:flex group-focus-within:flex'
-                          } items-center gap-0.5 shrink-0`}
-                        >
-                          <button
-                            type="button"
-                            data-testid={`chat-project-new-chat-${proj.id}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setExpandedProjects((prev) => ({ ...prev, [proj.id]: true }));
-                              setSelectedProjectId(proj.id);
-                              setActiveAgentId(null);
-                              void handleCreateNewChat(
-                                isRu ? `Чат · ${proj.name}` : `${proj.name} chat`,
-                                proj.id
-                              ).then((created) => {
-                                if (created?.id) {
-                                  void handleAssignConversationProject(created.id, proj.id);
-                                }
-                              });
-                            }}
-                            className="p-0.5 rounded text-muted hover:text-primary hover:bg-card"
-                            title={isRu ? 'Новый чат в этом проекте' : 'New chat in this project'}
-                            aria-label={isRu ? 'Новый чат в проекте' : 'New chat in project'}
-                          >
-                            <Plus className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`chat-project-share-btn-${proj.id}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDeletingProjectId(null);
-                              setShareModalTarget({
-                                resource_type: 'project',
-                                resource_id: proj.id,
-                                resource_label: proj.name,
-                                subtitle: isRu
-                                  ? 'Проект · приглашайте людей и агентов'
-                                  : 'Project · invite teammates and agents',
-                              });
-                            }}
-                            className={`p-0.5 rounded hover:bg-card ${
-                              isProjShared ? 'text-primary' : 'text-muted hover:text-primary'
-                            }`}
-                            title={
-                              isRu
-                                ? 'Поделиться проектом (люди и агенты)'
-                                : 'Share project (people & agents)'
-                            }
-                            aria-label={isRu ? 'Поделиться проектом' : 'Share project'}
-                          >
-                            <Share2 className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`chat-project-rename-btn-${proj.id}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDeletingProjectId(null);
-                              setEditingProjectId(proj.id);
-                              setEditingProjectName(proj.name);
-                            }}
-                            className="p-0.5 rounded text-muted hover:text-primary hover:bg-card"
-                            title={isRu ? 'Переименовать проект' : 'Rename project'}
-                            aria-label={isRu ? 'Переименовать проект' : 'Rename project'}
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`chat-project-delete-btn-${proj.id}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDeletingProjectId((prev) => (prev === proj.id ? null : proj.id));
-                            }}
-                            className="p-0.5 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card"
-                            title={isRu ? 'Удалить проект (чаты сохранятся)' : 'Delete project (keeps chats)'}
-                            aria-label={isRu ? 'Удалить проект' : 'Delete project'}
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Inline Project Delete Confirmation */}
-                      {isConfirmingProjDelete && (
-                        <div
-                          data-testid={`chat-project-delete-confirm-${proj.id}`}
-                          className="mx-1.5 mb-1.5 pt-1.5 border-t border-[var(--imp-color-danger)]/30 flex items-center justify-between gap-1.5 text-[11px]"
-                        >
-                          <span className="text-[var(--imp-color-danger)] font-medium truncate">
-                            {isRu ? 'Удалить проект?' : 'Delete project?'}
-                          </span>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setDeletingProjectId(null)}
-                              className="px-1.5 py-0.5 rounded border border-hair bg-app text-muted hover:text-body"
-                            >
-                              {isRu ? 'Отмена' : 'Cancel'}
-                            </button>
-                            <button
-                              type="button"
-                              data-testid={`chat-project-delete-confirm-yes-${proj.id}`}
-                              onClick={() => {
-                                handleDeleteChatProject(proj.id);
-                                setDeletingProjectId(null);
-                              }}
-                              className="px-1.5 py-0.5 rounded bg-[var(--imp-color-danger)] text-white font-semibold hover:opacity-90"
-                            >
-                              {isRu ? 'Удалить' : 'Delete'}
-                            </button>
-                          </div>
-                        </div>
-                      )}
+                      {/* the one project row of the app (components/ProjectRow, the same in Coworking) */}
+                      <ProjectRow
+                        id={proj.id}
+                        name={proj.name}
+                        isRu={isRu}
+                        active={isProjActive}
+                        expanded={isExpanded}
+                        dropTarget={isDropTarget}
+                        count={projectConvs.length}
+                        shared={isProjShared}
+                        sharedCount={projShareCount}
+                        sharedTitle={
+                          projShareSummary?.recipients?.length
+                            ? `${isRu ? 'Общий проект' : 'Shared project'}: ${projShareSummary.recipients.map((r) => r.label).join(', ')}`
+                            : undefined
+                        }
+                        pendingCloud={proj.pending_cloud}
+                        onToggle={() => setExpandedProjects((prev) => ({ ...prev, [proj.id]: !isExpanded }))}
+                        onSelect={() => {
+                          setExpandedProjects((prev) => ({ ...prev, [proj.id]: true }));
+                          setSelectedProjectId((prev) => (prev === proj.id ? null : proj.id));
+                          if (selectedRoomId === 'agents') setSelectedRoomId('all');
+                        }}
+                        onNewChat={() => {
+                          setExpandedProjects((prev) => ({ ...prev, [proj.id]: true }));
+                          setSelectedProjectId(proj.id);
+                          setActiveAgentId(null);
+                          void handleCreateNewChat(isRu ? `Чат · ${proj.name}` : `${proj.name} chat`, proj.id).then((created) => {
+                            if (created?.id) void handleAssignConversationProject(created.id, proj.id);
+                          });
+                        }}
+                        onShare={() =>
+                          setShareModalTarget({
+                            resource_type: 'project',
+                            resource_id: proj.id,
+                            resource_label: proj.name,
+                            subtitle: isRu ? 'Пригласить людей и агентов в этот проект' : 'Invite people and agents to this project',
+                          })
+                        }
+                        onRename={(name) => void handleRenameChatProject(proj.id, name)}
+                        onDelete={() => handleDeleteChatProject(proj.id)}
+                      />
 
                       {/* Tree Branch: Nested Conversations inside this Project */}
                       {isExpanded && (

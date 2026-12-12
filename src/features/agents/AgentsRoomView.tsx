@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { OPEN_AGENTS_TARGET_EVENT, takePendingAgentsTarget, type AgentsTarget } from '../../lib/agentsNavigation';
 import {
   AlertTriangle,
   Bot,
@@ -144,6 +145,19 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
   const [orchestraVersion, setOrchestraVersion] = useState<number>(0);
   const [orchestraError, setOrchestraError] = useState<string | null>(null);
   const [selectedOrchestraRoomId, setSelectedOrchestraRoomId] = useState<string | null>(null);
+  // a card in Sessions & Agents (tray / header) or elsewhere opens this page with its agent or room chosen
+  useEffect(() => {
+    const apply = (t: AgentsTarget | null) => {
+      if (!t) return;
+      takePendingAgentsTarget();
+      if (t.kind === 'agent') setSelectedNodeId(t.id);
+      else setSelectedOrchestraRoomId(t.id);
+    };
+    apply(takePendingAgentsTarget());
+    const onOpen = (e: Event) => apply((e as CustomEvent<AgentsTarget>).detail ?? null);
+    window.addEventListener(OPEN_AGENTS_TARGET_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_AGENTS_TARGET_EVENT, onOpen);
+  }, []);
   const [showCreateOrchestraRoom, setShowCreateOrchestraRoom] = useState(false);
   const [newOrchestraRoomName, setNewOrchestraRoomName] = useState('');
   const [newOrchestraRoomGoal, setNewOrchestraRoomGoal] = useState('');

@@ -568,3 +568,17 @@ export const REASONING_EFFORT_OPTIONS: Array<{
   { value: 'medium', labelEn: 'Medium', labelRu: 'Средний' },
   { value: 'high', labelEn: 'High', labelRu: 'Высокий' },
 ];
+
+/** The platform's one name on every surface (spec step 4: it had seven - "Imperal Cloud", "Platform AI", ...). */
+export const IMPERAL_AI_LABEL = 'Imperal AI';
+
+/**
+ * Is the person's own key really in use? One rule for every view (header, quick control, settings, tray, phone):
+ * switched on, a main model chosen, and that model's provider holds a key. Before, three views each had their own.
+ */
+export function isOwnKeyActive(config: CloudByollmConfig | null | undefined): boolean {
+  if (!config || !config.enabled) return false;
+  const main = config.models?.main_model;
+  if (!main || !main.provider || !main.model) return false;
+  return Boolean(config.providers?.[main.provider as keyof typeof config.providers]?.has_key);
+}

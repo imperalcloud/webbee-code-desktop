@@ -1,3 +1,4 @@
+import { isLiveConfirmation } from '../features/verification/liveConfirmations';
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
@@ -94,10 +95,7 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
 
   const pendingConfirmations = useMemo(
     () =>
-      confirmations.filter((g) => {
-        const st = (g.status || 'pending').toLowerCase();
-        return st === 'pending' || st === 'active' || st === 'open';
-      }),
+      confirmations.filter((g) => isLiveConfirmation(g)),
     [confirmations]
   );
 

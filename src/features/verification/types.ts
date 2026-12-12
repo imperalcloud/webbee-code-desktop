@@ -107,6 +107,11 @@ export interface OrchestraRoomSummary {
   master_session?: string;
   master_session_id?: string;
   member_count?: number;
+  /** who is in the room and what each one is doing now (rooms joined with the live agent graph) */
+  members?: Array<{ session: string; name: string; role: string; state: string; task?: string; moved_at?: number }>;
+  working?: number;
+  attention?: number;
+  last_activity?: number;
 }
 
 export interface VerificationSectionErrors {

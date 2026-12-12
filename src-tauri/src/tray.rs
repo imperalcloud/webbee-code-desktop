@@ -101,6 +101,9 @@ fn is_main_provider_connected(snap: &TrayByollmSnapshot) -> bool {
 pub struct TrayState {
     pub snapshot: Arc<Mutex<TrayByollmSnapshot>>,
     pub generation: Arc<std::sync::atomic::AtomicU64>,
+    /// Security Center state for the tray item: (level, count), level = ok | attention | urgent | unknown.
+    /// Kept apart from the BYOLLM snapshot so the 60 s poll never resets it (owner 12-12: green / yellow / red).
+    pub security: Arc<Mutex<(String, u32)>>,
 }
 
 impl Default for TrayState {
@@ -111,6 +114,7 @@ impl Default for TrayState {
                 ..Default::default()
             })),
             generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            security: Arc::new(Mutex::new(("unknown".to_string(), 0))),
         }
     }
 }
@@ -582,7 +586,7 @@ fn format_checker_line(checker: &TrayCheckerInfo) -> String {
             ok_mark
         )
     } else {
-        "Checker: Imperal Platform AI".to_string()
+        "Checker: Imperal AI".to_string()
     }
 }
 
@@ -596,16 +600,15 @@ fn format_status_text(snap: &TrayByollmSnapshot) -> String {
         } else {
             "AI Routing: Sign in to Webbee".to_string()
         }
-    } else if snap.enabled {
+    } else if snap.enabled && main_ready {
+        // one rule with the app (byollmMeta.isOwnKeyActive): on + main model + its provider holds a key
         format!(
-            "AI Routing: BYOLLM Active ({}){}",
+            "Who answers: your key ({}){}",
             provider_label(&snap.main_provider),
             offline_suffix
         )
-    } else if main_ready {
-        format!("AI Routing: Platform AI (BYOLLM ready){}", offline_suffix)
     } else {
-        format!("AI Routing: Platform AI{}", offline_suffix)
+        format!("Who answers: Imperal AI{}", offline_suffix)
     }
 }
 
@@ -620,12 +623,11 @@ fn format_model_text(snap: &TrayByollmSnapshot) -> String {
         format!("Error: {}", truncate_menu_text(err, 64))
     } else if let Some(ref st) = snap.last_status {
         format!("Status: {}", truncate_menu_text(st, 64))
-    } else if snap.enabled && !snap.main_model.is_empty() {
-        format_slot_line("Main", &snap.main_slot, "Imperal Managed")
-    } else if !snap.main_model.is_empty() {
-        format!("Saved BYOLLM: {}", truncate_menu_text(&snap.main_model, 48))
+    } else if snap.enabled && is_main_provider_connected(snap) && !snap.main_model.is_empty() {
+        format_slot_line("Main", &snap.main_slot, "Imperal AI")
     } else {
-        "Model: Imperal Managed".to_string()
+        // with Imperal AI the saved own-key model does nothing, so it is not shown
+        "Model: chosen by Imperal AI".to_string()
     }
 }
 
@@ -656,23 +658,23 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
 
     let can_toggle = snap.signed_in && (snap.enabled || main_ready);
     let toggle_label = if snap.enabled {
-        "Switch to Platform AI (Disable BYOLLM)"
+        "Change who answers (Imperal AI / my key)…"
     } else if can_toggle {
-        "Enable BYOLLM"
+        "Change who answers (Imperal AI / my key)…"
     } else {
-        "Configure BYOLLM to Enable…"
+        "Set up my own key…"
     };
 
     let fallback_label = if snap.fallback_mode == "error" {
-        "Fallback: Strict Error (Switch to Platform)"
+        "If my key fails: show the error (change…)"
     } else {
-        "Fallback: Imperal Platform (Switch to Strict)"
+        "If my key fails: Imperal AI answers (change…)"
     };
 
     let checker_toggle_label = if snap.answer_checker.mode == "custom" {
-        "Answer Checker: Custom → Switch to Platform"
+        "Answer checker: my model (change…)"
     } else if !snap.answer_checker.model.is_empty() {
-        "Answer Checker: Platform → Switch to Custom"
+        "Answer checker: Imperal AI (change…)"
     } else {
         "Answer Checker: Platform (Configure Custom…)"
     };
@@ -780,10 +782,14 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
         true,
         None::<&str>,
     )?;
+    let (sec_level, sec_count) = app
+        .try_state::<TrayState>()
+        .and_then(|st| st.security.lock().ok().map(|g| g.clone()))
+        .unwrap_or_else(|| ("unknown".to_string(), 0));
     let open_security_item = MenuItem::with_id(
         app,
         MENU_OPEN_SECURITY,
-        "Security Center (2-Step & Devices)…",
+        security_menu_text(&sec_level, sec_count),
         true,
         None::<&str>,
     )?;
@@ -813,8 +819,7 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
         .item(&providers_item)
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&toggle_item)
-        .item(&fallback_item)
-        .item(&categories_submenu)
+        .items(&own_key_items(snap.enabled && main_ready, &fallback_item, &categories_submenu))
         .item(&test_item)
         .item(&open_byollm_item)
         .item(&PredefinedMenuItem::separator(app)?)
@@ -827,6 +832,20 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&quit_item)
         .build()
+}
+
+/// The own-key items (failover, model slots) only while the own key is really in use; with Imperal AI they do
+/// nothing, so the menu does not show them (spec 2026-12-12 step 4).
+fn own_key_items<'a, R: tauri::Runtime>(
+    active: bool,
+    fallback_item: &'a MenuItem<R>,
+    categories_submenu: &'a tauri::menu::Submenu<R>,
+) -> Vec<&'a dyn tauri::menu::IsMenuItem<R>> {
+    if active {
+        vec![fallback_item, categories_submenu]
+    } else {
+        Vec::new()
+    }
 }
 
 fn apply_snapshot_to_tray(app: &AppHandle, snap: TrayByollmSnapshot) {
@@ -883,8 +902,9 @@ fn open_byollm_in_app(app: &AppHandle) {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
-        let _ = win.emit("tray-open-byollm", ());
-        let _ = win.emit("navigate-section", "byollm");
+        // owner 12-12: from the tray, the compact "who answers" panel of the header opens with its settings at
+        // once (choose -> its settings -> Save), not the full Settings page
+        let _ = win.emit("tray-open-byollm-popover", ());
     } else {
         let _ = crate::desktop::open_desktop_tools(app.clone(), Some("byollm".to_string()));
     }
@@ -952,7 +972,12 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                 MENU_OPEN_MAIN => {
                     let _ = crate::desktop::focus_panel_window(app.clone());
                 }
+                // owner 12-12: the tray never switches who answers (or failover, or the checker) by itself - a menu
+                // cannot ask "Save?"; these items open the settings, where the change is made with Save
                 MENU_OPEN_BYOLLM
+                | MENU_TOGGLE_BYOLLM
+                | MENU_TOGGLE_FALLBACK
+                | MENU_TOGGLE_CHECKER
                 | MENU_PROVIDERS_INFO
                 | MENU_SLOT_MAIN
                 | MENU_SLOT_FAST
@@ -1026,174 +1051,6 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                         }
                     });
                 }
-                MENU_TOGGLE_CHECKER => {
-                    let app_clone = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let my_gen = bump_generation(&app_clone);
-                        let prev = get_cached_snapshot(&app_clone);
-                        let current = fetch_byollm_snapshot(prev).await;
-                        let signed_in = current.signed_in;
-                        if !signed_in || current.offline {
-                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
-                                apply_snapshot_to_tray(&app_clone, current);
-                            }
-                            if !signed_in {
-                                open_byollm_in_app(&app_clone);
-                            }
-                            return;
-                        }
-                        let payload = if current.answer_checker.mode == "custom" {
-                            serde_json::json!({
-                                "models": {
-                                    "answer_checker": { "mode": "platform" }
-                                }
-                            })
-                        } else if !current.answer_checker.model.is_empty()
-                            && !current.answer_checker.provider.is_empty()
-                        {
-                            serde_json::json!({
-                                "models": {
-                                    "answer_checker": {
-                                        "mode": "custom",
-                                        "provider": current.answer_checker.provider,
-                                        "model": current.answer_checker.model,
-                                        "reasoning_effort": if current.answer_checker.reasoning_effort.is_empty() {
-                                            "auto"
-                                        } else {
-                                            current.answer_checker.reasoning_effort.as_str()
-                                        }
-                                    }
-                                }
-                            })
-                        } else {
-                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
-                                apply_snapshot_to_tray(&app_clone, current);
-                            }
-                            open_byollm_in_app(&app_clone);
-                            return;
-                        };
-                        match update_byollm_config(payload).await {
-                            Ok(val) => {
-                                let mut snap = parse_snapshot(&val);
-                                snap.last_status = Some(format!(
-                                    "Checker: {}",
-                                    if snap.answer_checker.mode == "custom" {
-                                        "Custom"
-                                    } else {
-                                        "Platform AI"
-                                    }
-                                ));
-                                if should_apply_poll(my_gen, current_generation(&app_clone)) {
-                                    apply_snapshot_to_tray(&app_clone, snap);
-                                }
-                                let _ = app_clone.emit("byollm-config-changed", val);
-                            }
-                            Err(err) => {
-                                let mut failed = current;
-                                failed.last_error = Some(truncate_menu_text(&err, 72));
-                                if should_apply_poll(my_gen, current_generation(&app_clone)) {
-                                    apply_snapshot_to_tray(&app_clone, failed);
-                                }
-                            }
-                        }
-                    });
-                }
-                MENU_TOGGLE_BYOLLM => {
-                    let app_clone = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let my_gen = bump_generation(&app_clone);
-                        let prev = get_cached_snapshot(&app_clone);
-                        let current = fetch_byollm_snapshot(prev).await;
-                        if !current.signed_in {
-                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
-                                apply_snapshot_to_tray(&app_clone, current);
-                            }
-                            open_byollm_in_app(&app_clone);
-                            return;
-                        }
-                        if current.offline {
-                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
-                                apply_snapshot_to_tray(&app_clone, current);
-                            }
-                            return;
-                        }
-                        let next_enabled = !current.enabled;
-                        if next_enabled
-                            && (!is_main_provider_connected(&current) || current.main_model.is_empty())
-                        {
-                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
-                                apply_snapshot_to_tray(&app_clone, current);
-                            }
-                            open_byollm_in_app(&app_clone);
-                            return;
-                        }
-                        match update_byollm_config(serde_json::json!({ "enabled": next_enabled }))
-                            .await
-                        {
-                            Ok(val) => {
-                                let snap = parse_snapshot(&val);
-                                if should_apply_poll(my_gen, current_generation(&app_clone)) {
-                                    apply_snapshot_to_tray(&app_clone, snap);
-                                }
-                                let _ = app_clone.emit("byollm-config-changed", val);
-                            }
-                            Err(err) => {
-                                let mut failed = current;
-                                failed.last_error = Some(truncate_menu_text(&err, 72));
-                                if should_apply_poll(my_gen, current_generation(&app_clone)) {
-                                    apply_snapshot_to_tray(&app_clone, failed);
-                                }
-                                open_byollm_in_app(&app_clone);
-                            }
-                        }
-                    });
-                }
-                MENU_TOGGLE_FALLBACK => {
-                    let app_clone = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let my_gen = bump_generation(&app_clone);
-                        let prev = get_cached_snapshot(&app_clone);
-                        let current = fetch_byollm_snapshot(prev).await;
-                        if !current.signed_in {
-                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
-                                apply_snapshot_to_tray(&app_clone, current);
-                            }
-                            open_byollm_in_app(&app_clone);
-                            return;
-                        }
-                        if current.offline {
-                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
-                                apply_snapshot_to_tray(&app_clone, current);
-                            }
-                            return;
-                        }
-                        let next_mode = if current.fallback_mode == "error" {
-                            "platform"
-                        } else {
-                            "error"
-                        };
-                        match update_byollm_config(
-                            serde_json::json!({ "fallback_mode": next_mode }),
-                        )
-                        .await
-                        {
-                            Ok(val) => {
-                                let snap = parse_snapshot(&val);
-                                if should_apply_poll(my_gen, current_generation(&app_clone)) {
-                                    apply_snapshot_to_tray(&app_clone, snap);
-                                }
-                                let _ = app_clone.emit("byollm-config-changed", val);
-                            }
-                            Err(err) => {
-                                let mut failed = current;
-                                failed.last_error = Some(truncate_menu_text(&err, 72));
-                                if should_apply_poll(my_gen, current_generation(&app_clone)) {
-                                    apply_snapshot_to_tray(&app_clone, failed);
-                                }
-                            }
-                        }
-                    });
-                }
                 MENU_QUIT => {
                     app.exit(0);
                 }
@@ -1249,6 +1106,37 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The Security Center line: a coloured mark the menu shows in colour, and what it means in words.
+pub fn security_menu_text(level: &str, count: u32) -> String {
+    match level {
+        "ok" => "🟢 Security Center - all good".to_string(),
+        "attention" => format!("🟡 Security Center - {} waiting for you", count.max(1)),
+        "urgent" => format!("🔴 Security Center - urgent: {} to decide now", count.max(1)),
+        _ => "Security Center (2-Step & Devices)…".to_string(),
+    }
+}
+
+/// The desktop tells the tray how the Security Center stands after each refresh of its data.
+#[tauri::command]
+pub fn tray_set_security_state(app: AppHandle, level: String, count: u32) -> Result<(), String> {
+    let level = match level.as_str() {
+        "ok" | "attention" | "urgent" => level,
+        _ => "unknown".to_string(),
+    };
+    if let Some(st) = app.try_state::<TrayState>() {
+        if let Ok(mut g) = st.security.lock() {
+            if g.0 == level && g.1 == count {
+                return Ok(());
+            }
+            *g = (level, count);
+        }
+    }
+    if let Some(snap) = get_cached_snapshot(&app) {
+        apply_snapshot_to_tray(&app, snap);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn tray_refresh_byollm(app: AppHandle) -> Result<TrayByollmSnapshot, String> {
     let started_gen = current_generation(&app);
@@ -1263,6 +1151,14 @@ pub async fn tray_refresh_byollm(app: AppHandle) -> Result<TrayByollmSnapshot, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn security_line_says_the_state_in_colour_and_words() {
+        assert!(security_menu_text("ok", 0).starts_with("🟢"));
+        assert_eq!(security_menu_text("attention", 2), "🟡 Security Center - 2 waiting for you");
+        assert!(security_menu_text("urgent", 1).starts_with("🔴"));
+        assert_eq!(security_menu_text("weird", 0), "Security Center (2-Step & Devices)…");
+    }
 
     #[test]
     fn test_parse_snapshot_all_four_categories_and_providers() {

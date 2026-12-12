@@ -32,6 +32,7 @@ import { ImperalLogo } from './BrandIcons';
 import { DesktopHeaderBar } from './DesktopHeaderBar';
 import { DESKTOP_NAV_ITEMS, useDesktopShell } from './DesktopShellContext';
 import { RailTooltip } from './RailTooltip';
+import { IMPERAL_AI_LABEL, getProviderMeta, isOwnKeyActive } from '../features/byollm/byollmMeta';
 import { SectionHintBar } from './SectionHintBar';
 import { StartLauncher } from './StartLauncher';
 
@@ -365,8 +366,9 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
 };
 
 export const DesktopRightDockSlot: UIComponent = () => {
-  const { t } = useI18n();
-  const { activeNav, activeProject, agentStatus, user, byollm, setActiveNav } = useDesktopShell();
+  const { t, locale } = useI18n();
+  const isRu = locale === 'ru';
+  const { activeNav, activeProject, agentStatus, user, cloudByollm, setActiveNav } = useDesktopShell();
 
   return (
     <div className="flex flex-col gap-3 text-xs">
@@ -396,9 +398,12 @@ export const DesktopRightDockSlot: UIComponent = () => {
       </div>
 
       <div className="rounded-xl border border-hair bg-app p-3 flex flex-col gap-1">
-        <div className="text-[11px] font-semibold text-body">AI / BYOLLM</div>
-        <div className="text-[11px] text-muted font-mono truncate">
-          {byollm.provider} {byollm.model ? `· ${byollm.model}` : ''}
+        {/* the account's engine (gateway /v1/me/llm), not the old local-only config */}
+        <div className="text-[11px] font-semibold text-body">{isRu ? 'Кто отвечает' : 'Who answers'}</div>
+        <div className="text-[11px] text-muted truncate">
+          {isOwnKeyActive(cloudByollm)
+            ? `${isRu ? 'Свой ключ' : 'Own key'}: ${getProviderMeta(cloudByollm?.models?.main_model?.provider || '')?.label || cloudByollm?.models?.main_model?.provider} · ${(cloudByollm?.models?.main_model?.model || '').split('/').pop()}`
+            : IMPERAL_AI_LABEL}
         </div>
         <div className="text-[10px] text-subtle truncate">{user.email}</div>
       </div>
