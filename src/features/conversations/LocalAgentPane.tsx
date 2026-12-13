@@ -966,10 +966,20 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
                 accessOpen ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body' : 'border-hair bg-app hover:border-[var(--imp-color-primary)] text-muted hover:text-body'
               }`}
-              title={isRu ? 'Что расшарено этому агенту и его паспорт OSIIF' : 'What is shared with this agent and its OSIIF passport'}
+              title={
+                agentShares && agentShares.length
+                  ? (isRu ? 'Доступы агента: ' : 'Agent’s access: ') +
+                    agentShares.map((sh) => `${sh.resource_label || sh.resource_id} - ${rightWord(sh.right, isRu)}`).join(', ')
+                  : isRu ? 'Что расшарено этому агенту и его паспорт OSIIF' : 'What is shared with this agent and its OSIIF passport'
+              }
             >
-              <ShieldCheck className="h-3 w-3 text-primary" />
+              <ShieldCheck className={`h-3 w-3 ${agentShares && agentShares.length ? 'text-emerald-500' : 'text-primary'}`} />
               <span className="hidden sm:inline">{isRu ? 'Доступ' : 'Access'}</span>
+              {agentShares && agentShares.length > 0 && (
+                <span className="min-w-[16px] h-4 px-1 rounded-full bg-emerald-500/15 text-emerald-500 text-[10px] font-semibold inline-flex items-center justify-center">
+                  {agentShares.length}
+                </span>
+              )}
             </button>
             {accessOpen && (
               <div className="absolute right-0 top-full mt-2 z-50 w-[min(360px,calc(100vw-24px))] max-h-[70vh] overflow-y-auto rounded-2xl border border-hair bg-panel shadow-2xl p-3">

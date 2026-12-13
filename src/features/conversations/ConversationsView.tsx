@@ -37,6 +37,7 @@ import {
   GripVertical,
   Share2,
   Users,
+  ShieldCheck,
 } from 'lucide-react';
 import type {
   CloudAgency,
@@ -4528,6 +4529,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     agentResourceId,
                     cloudShares
                   );
+                  // what this agent may touch: shares given TO it, by any of its ids (owner 12-13)
+                  const agentIds = new Set([sess.remoteSessionId, sess.id, sess.activeRunId].filter(Boolean) as string[]);
+                  const agentAccess = cloudShares.filter(
+                    (sh) =>
+                      sh.grantee_kind === 'agent' &&
+                      agentIds.has(sh.grantee_id) &&
+                      !['revoked', 'declined', 'expired'].includes(String(sh.status || ''))
+                  );
                   return (
                     <div
                       key={sess.id}
@@ -4592,6 +4601,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                               >
                                 <Users className="h-2.5 w-2.5 shrink-0" />
                                 <span>{agentShareSummary.count}</span>
+                              </span>
+                            )}
+                            {agentAccess.length > 0 && (
+                              <span
+                                data-testid={`agent-access-badge-${sess.id}`}
+                                className="inline-flex items-center gap-0.5 px-1 rounded bg-emerald-500/12 text-[9px] text-emerald-500 shrink-0"
+                                title={
+                                  (isRu ? 'Доступы агента: ' : 'Agent’s access: ') +
+                                  agentAccess.map((sh) => `${sh.resource_label || sh.resource_id} (${sh.right})`).join(', ')
+                                }
+                              >
+                                <ShieldCheck className="h-2.5 w-2.5 shrink-0" />
+                                <span>{agentAccess.length}</span>
                               </span>
                             )}
                           </div>
