@@ -112,6 +112,7 @@ export const LocalTasksPanel: React.FC<{
   const [logText, setLogText] = useState('');
   const [notes, setNotes] = useState<string[]>([]);
   const [cloudCancelMissing, setCloudCancelMissing] = useState(false);
+  const [showOld, setShowOld] = useState(false);
   const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
 
   // whose is it: the agent session by its id or by the reduced id a job folder carries
@@ -219,14 +220,20 @@ export const LocalTasksPanel: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, sessionInfo]);
 
-  const visible = rows.filter(
-    (r) =>
-      (phaseFilter === 'all' || (phaseFilter === 'running' ? r.phase === 'running' : r.phase !== 'running')) &&
-      (whereFilter === 'all' || r.where === whereFilter) &&
-      (sessionFilter === 'all' || r.sessionKey === sessionFilter)
+  // what ended more than a day ago is kept on the machine (14 days) but not shown until asked: the list shows what
+  // matters now (owner 12-13: 276 old terminal jobs buried the one that runs)
+  const dayAgo = Date.now() / 1000 - 24 * 3600;
+  const isOld = (r: Row) => r.phase !== 'running' && (r.started ?? 0) < dayAgo;
+  const inScope = rows.filter(
+    (r) => (whereFilter === 'all' || r.where === whereFilter) && (sessionFilter === 'all' || r.sessionKey === sessionFilter)
   );
-  const runningN = rows.filter((r) => r.phase === 'running').length;
-  const endedLocal = rows.filter((r) => r.kind === 'job' && r.phase !== 'running');
+  const oldN = inScope.filter(isOld).length;
+  const shown = showOld ? inScope : inScope.filter((r) => !isOld(r));
+  const visible = shown.filter(
+    (r) => phaseFilter === 'all' || (phaseFilter === 'running' ? r.phase === 'running' : r.phase !== 'running')
+  );
+  const runningN = shown.filter((r) => r.phase === 'running').length;
+  const endedLocal = shown.filter((r) => r.kind === 'job' && r.phase !== 'running');
 
   const toggleLog = async (name: string) => {
     if (openLog === name) {
@@ -265,13 +272,13 @@ export const LocalTasksPanel: React.FC<{
       <div className="flex flex-wrap items-center gap-1.5">
         <div className="inline-flex rounded-lg bg-[var(--imp-color-surface-0)] border border-[var(--imp-color-border-subtle)] p-0.5">
           <button type="button" className={seg(phaseFilter === 'all')} onClick={() => setPhaseFilter('all')}>
-            {isRu ? 'Все' : 'All'} {rows.length}
+            {isRu ? 'Все' : 'All'} {shown.length}
           </button>
           <button type="button" className={seg(phaseFilter === 'running')} onClick={() => setPhaseFilter('running')}>
             {isRu ? 'Идут' : 'Running'} {runningN}
           </button>
           <button type="button" className={seg(phaseFilter === 'ended')} onClick={() => setPhaseFilter('ended')}>
-            {isRu ? 'Завершены' : 'Ended'} {rows.length - runningN}
+            {isRu ? 'Завершены' : 'Ended'} {shown.length - runningN}
           </button>
         </div>
         <div className="inline-flex rounded-lg bg-[var(--imp-color-surface-0)] border border-[var(--imp-color-border-subtle)] p-0.5">
@@ -313,17 +320,18 @@ export const LocalTasksPanel: React.FC<{
               : 'Nothing matches this filter.'}
         </div>
       ) : (
-        <div className="flex flex-col gap-1.5 max-h-[360px] overflow-y-auto pr-0.5">
+        <div className="flex flex-col gap-1.5 max-h-[360px] overflow-y-auto overflow-x-hidden pr-0.5 min-w-0">
           {visible.map((r) => {
             const owner = labelOf(r.sessionKey, r.ownerLabel === 'terminal', r.ownerLabel !== 'terminal' ? r.ownerLabel : undefined);
             const agent = sessionInfo.get(r.sessionKey)?.agent;
             return (
               <div
                 key={r.key}
-                className={`rounded-[var(--imp-radius-md)] border px-3 py-2 flex flex-col gap-1 min-w-0 ${
+                className={`w-full min-w-0 shrink-0 overflow-hidden rounded-[var(--imp-radius-md)] border px-3 py-2 flex flex-col gap-1 ${
                   r.kind === 'command' ? 'border-amber-500/30 bg-amber-500/5' : 'border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]'
                 }`}
               >
+                {/* 1: what it is and how long */}
                 <div className="flex items-center gap-2 min-w-0">
                   <span className={`h-2 w-2 rounded-full shrink-0 ${DOT[r.phase]}`} />
                   {r.kind === 'tool' ? (
@@ -333,42 +341,45 @@ export const LocalTasksPanel: React.FC<{
                   ) : (
                     <Terminal className="h-3 w-3 text-[var(--imp-color-text-muted)] shrink-0" />
                   )}
-                  <span className={`text-[11px] truncate flex-1 text-[var(--imp-color-text)] ${r.kind === 'cloud' ? 'font-medium' : 'font-mono'}`} title={r.command || r.title}>
+                  <span
+                    className={`min-w-0 flex-1 truncate text-[11px] text-[var(--imp-color-text)] ${r.kind === 'cloud' ? 'font-medium' : 'font-mono'}`}
+                    title={r.command || r.title}
+                  >
                     {r.title}
                   </span>
                   {r.started && r.phase === 'running' && (
                     <span className="text-[10px] text-[var(--imp-color-text-subtle)] shrink-0">{sinceText(r.started, isRu)}</span>
                   )}
                 </div>
+                {/* 2: whose, where, state */}
                 <div className="flex items-center gap-1.5 text-[10px] text-[var(--imp-color-text-muted)] min-w-0">
-                  {/* whose and where */}
                   <button
                     type="button"
                     disabled={!agent || !onOpenAgent}
                     onClick={() => agent && onOpenAgent?.(agent)}
-                    title={agent ? (isRu ? 'Открыть эту сессию' : 'Open this session') : r.sessionKey || ''}
-                    className="inline-flex items-center gap-1 shrink-0 max-w-[45%] rounded px-1 -mx-1 font-medium text-[var(--imp-color-text)] enabled:hover:bg-[var(--imp-color-surface-2)]"
+                    title={agent ? (isRu ? `Открыть сессию: ${owner}` : `Open the session: ${owner}`) : owner}
+                    className="inline-flex items-center gap-1 min-w-0 max-w-[55%] rounded px-1 -mx-1 font-medium text-[var(--imp-color-text)] enabled:hover:bg-[var(--imp-color-surface-2)]"
                   >
                     <Bot className="h-2.5 w-2.5 shrink-0" />
                     <span className="truncate">{owner}</span>
                   </button>
-                  <span>·</span>
-                  <span className="inline-flex items-center gap-0.5 shrink-0">
+                  <span className="shrink-0">·</span>
+                  <span className="inline-flex items-center gap-0.5 shrink-0" title={r.where === 'here' ? (isRu ? 'Идёт на этом компьютере' : 'Runs on this computer') : isRu ? 'Идёт в облаке Imperal' : 'Runs in the Imperal cloud'}>
                     {r.where === 'here' ? <Laptop className="h-2.5 w-2.5" /> : <Cloud className="h-2.5 w-2.5" />}
-                    {r.where === 'here' ? (isRu ? 'этот компьютер' : 'this computer') : isRu ? 'облако' : 'cloud'}
                   </span>
-                  <span>·</span>
                   <span className="truncate min-w-0" title={r.stateText}>
                     {r.stateText}
                   </span>
-                  {/* what can be done with it */}
-                  <div className="ml-auto flex items-center gap-1 shrink-0">
+                </div>
+                {/* 3: what can be done - its own line, wraps when a two-step question opens */}
+                {(r.jobName || r.reqId || (r.kind === 'cloud' && r.phase === 'running' && !cloudCancelMissing)) && (
+                  <div className="flex flex-wrap items-center justify-end gap-1 min-w-0">
                     {r.kind === 'command' && r.sessionId && (
                       <button
                         type="button"
                         onClick={async () => setNotes(await sendToBackground(r.sessionId!, isRu))}
                         title={isRu ? 'Команда продолжит работать в фоне, агент пойдёт дальше' : 'The command runs on in the background, the agent goes on'}
-                        className="inline-flex items-center gap-1 rounded-md border border-[var(--imp-color-border-subtle)] px-1.5 py-0.5 text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]"
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--imp-color-border-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]"
                       >
                         <MoveDownRight className="h-3 w-3" />
                         {isRu ? 'В фон' : 'Background'}
@@ -379,7 +390,7 @@ export const LocalTasksPanel: React.FC<{
                       <button
                         type="button"
                         onClick={() => void toggleLog(r.jobName!)}
-                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 hover:bg-[var(--imp-color-surface-2)] text-[var(--imp-color-text)]"
+                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] hover:bg-[var(--imp-color-surface-2)] text-[var(--imp-color-text)]"
                         title={isRu ? 'Показать вывод этой задачи' : 'Show this job’s output'}
                       >
                         {openLog === r.jobName ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
@@ -390,7 +401,7 @@ export const LocalTasksPanel: React.FC<{
                       <DangerButton
                         onConfirm={() => void stopHeld(r.reqId!)}
                         title={isRu ? 'Остановить эту команду (агент узнает, что её остановил ты)' : 'Stop this command (the agent learns you stopped it)'}
-                        question={isRu ? 'Остановить команду?' : 'Stop the command?'}
+                        question={isRu ? 'Остановить?' : 'Stop it?'}
                         confirmLabel={isRu ? 'Остановить' : 'Stop'}
                         icon={<Square className="h-3 w-3" />}
                       />
@@ -399,7 +410,7 @@ export const LocalTasksPanel: React.FC<{
                       <DangerButton
                         onConfirm={() => void cancelJob(r.jobName!)}
                         title={isRu ? 'Остановить эту фоновую задачу' : 'Stop this background job'}
-                        question={isRu ? 'Остановить задачу?' : 'Stop the job?'}
+                        question={isRu ? 'Остановить?' : 'Stop it?'}
                         confirmLabel={isRu ? 'Остановить' : 'Stop'}
                         icon={<Square className="h-3 w-3" />}
                       />
@@ -408,7 +419,7 @@ export const LocalTasksPanel: React.FC<{
                       <DangerButton
                         onConfirm={() => void forgetJob(r.jobName!)}
                         title={isRu ? 'Убрать из списка (вывод удалится с компьютера)' : 'Take off the list (its output is deleted)'}
-                        question={isRu ? 'Убрать задачу и её вывод?' : 'Remove the job and its output?'}
+                        question={isRu ? 'Убрать с выводом?' : 'Remove with its output?'}
                         confirmLabel={isRu ? 'Убрать' : 'Remove'}
                         icon={<Trash2 className="h-3 w-3" />}
                       />
@@ -423,7 +434,7 @@ export const LocalTasksPanel: React.FC<{
                       />
                     )}
                   </div>
-                </div>
+                )}
                 {r.jobName && openLog === r.jobName && (
                   <pre className="mt-1 max-h-[180px] overflow-auto rounded bg-[var(--imp-color-surface-2)] p-2 text-[10px] leading-snug font-mono text-[var(--imp-color-text)] whitespace-pre-wrap break-all">
                     {logText}
@@ -435,8 +446,8 @@ export const LocalTasksPanel: React.FC<{
         </div>
       )}
 
-      {(notes.length > 0 || endedLocal.length > 1) && (
-        <div className="flex items-center gap-2 text-[10px] text-[var(--imp-color-text-muted)] px-0.5">
+      {(notes.length > 0 || endedLocal.length > 1 || oldN > 0) && (
+        <div className="flex flex-wrap items-center gap-2 text-[10px] text-[var(--imp-color-text-muted)] px-0.5 min-w-0">
           <div className="flex-1 min-w-0">
             {notes.map((n) => (
               <div key={n} className="truncate">
@@ -444,13 +455,28 @@ export const LocalTasksPanel: React.FC<{
               </div>
             ))}
           </div>
+          {oldN > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowOld((v) => !v)}
+              className="rounded-md px-1.5 py-0.5 hover:bg-[var(--imp-color-surface-2)] text-[var(--imp-color-text)]"
+              title={isRu ? 'Задачи, завершённые больше суток назад (хранятся 14 дней)' : 'Jobs that ended over a day ago (kept 14 days)'}
+            >
+              {showOld ? (isRu ? 'Скрыть старые' : 'Hide old ones') : isRu ? `Показать старые (${oldN})` : `Show old ones (${oldN})`}
+            </button>
+          )}
           {endedLocal.length > 1 && (
             <DangerButton
               onConfirm={() => void Promise.all(endedLocal.map((r) => forgetJob(r.jobName!)))}
-              title={isRu ? `Убрать все завершённые задачи этого компьютера (${endedLocal.length})` : `Remove all ended jobs of this computer (${endedLocal.length})`}
-              question={isRu ? `Убрать ${endedLocal.length} завершённых?` : `Remove ${endedLocal.length} ended?`}
+              title={isRu ? 'Убрать все показанные завершённые задачи этого компьютера' : 'Remove all shown ended jobs of this computer'}
+              question={isRu ? `Убрать ${endedLocal.length}?` : `Remove ${endedLocal.length}?`}
               confirmLabel={isRu ? 'Убрать' : 'Remove'}
-              icon={<Trash2 className="h-3 w-3" />}
+              icon={
+                <span className="inline-flex items-center gap-1 text-[10px] px-0.5">
+                  <Trash2 className="h-3 w-3" />
+                  {isRu ? `Убрать завершённые (${endedLocal.length})` : `Remove ended (${endedLocal.length})`}
+                </span>
+              }
             />
           )}
         </div>

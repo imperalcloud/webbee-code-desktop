@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
 import { invokeCommand, isTauriEnvironment } from './bridge';
+import { isPreviewRuntime } from './ui-helpers';
 
 export interface HeldCommand {
   req_id: string;
@@ -209,9 +210,28 @@ export interface LocalWork {
   tools: RunningTool[];
 }
 
+/** Sample work for the browser preview (no machine behind it), so the Tasks list can be seen and checked. */
+function previewWork(): LocalWork {
+  const now = Date.now() / 1000;
+  const job = (n: number, title: string, state: string, ago: number, code: number | null, sid = 'ses_desktop_demo'): LocalJob => ({
+    name: `${sid}-${n}`, id: `j${n}`, n, session_part: sid, session_id: sid === 'ses_desktop_demo' ? sid : '',
+    title, command: title, state, exit_code: code, started: now - ago, reported: state === 'running' ? '' : state, poll: '',
+  });
+  return {
+    held: [{ req_id: 'r1', session_id: 'ses_desktop_demo', command: 'pnpm test --run', title: 'pnpm test --run', started: now - 72 }],
+    tools: [{ req_id: 'r2', session_id: 'ses_desktop_demo', tool: 'grep_code', what: 'useLocalWork', started: now - 2 }],
+    jobs: [
+      job(4, 'Vite preview on 127.0.0.1:1421 for visual QA of the Coworking hub', 'running', 3 * 3600, null, 'ses_terminal_demo'),
+      job(3, 'cargo test --lib jobs', 'done', 1800, 0),
+      job(2, 'set -euo pipefail; ssh -o BatchMode=yes build-host make release', 'failed', 5400, 2, 'ses_terminal_demo'),
+      job(1, 'Wazuh 30d password-auth scan', 'done', 3 * 86400, 0, 'ses_terminal_demo'),
+    ],
+  };
+}
+
 /** Everything that runs on this computer now, refreshed every 2 s and at once when it changed. */
 export function useLocalWork(enabled = true): LocalWork {
-  const [work, setWork] = useState<LocalWork>({ held: [], jobs: [], tools: [] });
+  const [work, setWork] = useState<LocalWork>(() => (isPreviewRuntime() ? previewWork() : { held: [], jobs: [], tools: [] }));
   useEffect(() => {
     if (!enabled || !isTauriEnvironment()) return;
     let stop = false;
