@@ -78,10 +78,6 @@ pub fn run() {
             keychain::save_credentials,
             keychain::clear_credentials,
             keychain::refresh_stored_credentials,
-            byollm::get_byollm_config,
-            byollm::save_byollm_config,
-            byollm::test_local_llm_proxy,
-            byollm::detect_local_llm_servers,
             byollm::start_openrouter_oauth_loopback,
             byollm::wait_openrouter_oauth_loopback,
             byollm::cancel_openrouter_oauth_loopback,
@@ -138,8 +134,6 @@ pub fn run() {
             rooms::get_conversation_messages,
             rooms::create_conversation,
             rooms::chat_send_message,
-            rooms::chat_upload_file,
-            chat_files::chat_upload_local_file,
             chat_files::files_upload_bytes,
             chat_files::files_upload_local_path,
             chat_files::files_list,
@@ -203,6 +197,10 @@ pub fn run() {
         ])
         .setup(|app| {
             keychain::set_app_handle(app.handle().clone());
+            // the old on-device "local LLM" setting (metadata only) is gone with its mode (owner 12-13)
+            if let Some(home) = dirs::home_dir() {
+                let _ = std::fs::remove_file(home.join(".imperal").join("desktop-byollm.json"));
+            }
             desktop::create_main_panel_window(app)?;
             macos_notifications::init(app.handle().clone());
             if let Err(err) = tray::setup_tray(app) {
@@ -256,8 +254,6 @@ pub fn run() {
             rooms::get_conversation_messages,
             rooms::create_conversation,
             rooms::chat_send_message,
-            rooms::chat_upload_file,
-            chat_files::chat_upload_local_file,
             chat_files::files_upload_bytes,
             chat_files::files_upload_local_path,
             chat_files::files_list,

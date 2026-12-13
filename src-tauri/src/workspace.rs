@@ -14,8 +14,51 @@ use std::os::unix::fs::OpenOptionsExt;
 
 /// Creates a child process command that suppresses console popup windows on Windows GUI builds.
 #[allow(unused_mut)]
+/// The git this app runs (owner 12-13: "Diff cannot find git, though it is there"). An app started from Finder /
+/// the Linux menu gets a short PATH without Homebrew, and macOS's /usr/bin/git is only a stub that fails without
+/// the Xcode command line tools. One rule for every git call: the first git in PATH or in the usual places that
+/// really answers `git --version`; found once per run.
+pub(crate) fn git_program() -> &'static std::path::Path {
+    static GIT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    GIT.get_or_init(|| {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(path) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path) {
+                candidates.push(dir.join(if cfg!(windows) { "git.exe" } else { "git" }));
+            }
+        }
+        for extra in [
+            "/opt/homebrew/bin/git",
+            "/usr/local/bin/git",
+            "/usr/bin/git",
+            "/bin/git",
+            "/snap/bin/git",
+            "C:\\Program Files\\Git\\cmd\\git.exe",
+            "C:\\Program Files (x86)\\Git\\cmd\\git.exe",
+        ] {
+            candidates.push(PathBuf::from(extra));
+        }
+        for c in candidates {
+            if !c.is_file() {
+                continue;
+            }
+            let mut probe = Command::new(&c);
+            probe.arg("--version").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                probe.creation_flags(0x0800_0000);
+            }
+            if probe.status().map(|st| st.success()).unwrap_or(false) {
+                return c;
+            }
+        }
+        PathBuf::from("git")
+    })
+}
+
 pub(crate) fn hidden_command(program: &str) -> Command {
-    let mut cmd = Command::new(program);
+    let mut cmd = if program == "git" { Command::new(git_program()) } else { Command::new(program) };
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;

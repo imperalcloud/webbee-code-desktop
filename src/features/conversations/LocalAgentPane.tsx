@@ -34,17 +34,15 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
-  Square,
   Terminal as TerminalIcon,
   Users,
-  Volume2,
   X,
   XCircle,
   Zap,
 } from 'lucide-react';
 import { AgentMessageCard } from '../../components/AgentMessageCard';
 import { TierLabel } from '../../components/TierLabel';
-import { WebbeeAvatar } from '../../components/WebbeeAvatar';
+import { ChatBubble } from '../../components/ChatBubble';
 import { AgentMsgFooter } from '../../components/AgentMsgFooter';
 import { isAgentMessage } from '../../lib/agentMessage';
 import { invokeCommand } from '../../lib/bridge';
@@ -62,7 +60,7 @@ import {
 } from '../../lib/orchestraRooms';
 import { planItemNote } from '../../lib/proofs';
 import { compactCount, usageChip, usageReport } from '../../lib/usageSplit';
-import { UiMarkdown, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
+import { isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import {
   AGENT_MODE_LOOK,
   agentModelTierLook,
@@ -131,6 +129,9 @@ const TIER_OPTIONS: Array<{ value: ModelTier; label: string; hintEn: string; hin
   { value: 'ultrasmart', label: 'UltraSmart', hintEn: 'Max intelligence', hintRu: 'Максимум' },
 ];
 
+/** Each agent keeps its own unsent text (owner 12-13: a line typed for one agent appeared in every other one). */
+const agentDrafts = new Map<string, string>();
+
 export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   session,
   settings,
@@ -157,9 +158,19 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 }) => {
   const { t, locale } = useI18n();
   const isRu = locale === 'ru';
-  const [copiedItemId, setCopiedItemId] = useState<string | null>(null);
 
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPromptState] = useState(() => agentDrafts.get(session.id) ?? '');
+  const setPrompt = useCallback(
+    (next: React.SetStateAction<string>) => {
+      setPromptState((prev) => {
+        const value = typeof next === 'function' ? (next as (p: string) => string)(prev) : next;
+        if (value) agentDrafts.set(session.id, value);
+        else agentDrafts.delete(session.id);
+        return value;
+      });
+    },
+    [session.id]
+  );
   const [agentAttachments, setAgentAttachments] = useState<
     Array<UnifiedComposerAttachment & { textContent?: string; rawFile?: File }>
   >([]);
@@ -464,7 +475,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   }, [remoteStatus, orchestraSessionId]);
   const remoteOn = Boolean(remoteRoute?.enabled && remoteRoute.places.length);
 
-  // Ctrl+Z (as in the terminal): the commands this agent waits for go to the background as jobs of its session
+  // Ctrl+B / ⌘B: the commands this agent waits for go to the background as jobs of its session (owner 12-13: Ctrl+Z is
+  // the field's undo, as in every app - it is never taken)
   const localWork = useLocalWork(session.running);
   const sessionIds = useMemo(
     () => new Set([session.remoteSessionId, session.activeRunId, session.id].filter(Boolean) as string[]),
@@ -485,17 +497,18 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   useEffect(() => {
     if (heldHere.length === 0) return;
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z')) return;
+      const mod = (e.ctrlKey || e.metaKey) && !(e.ctrlKey && e.metaKey);
+      if (!(mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b')) return;
       const el = document.activeElement as HTMLElement | null;
-      // the embedded terminal keeps its own Ctrl+Z; elsewhere (not Mac) Ctrl+Z in a filled field stays "undo"
+      // the embedded terminal keeps its own keys
       if (el?.closest('.xterm')) return;
-      if (!isMacPlatform && el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && (el as HTMLInputElement).value) return;
       e.preventDefault();
+      e.stopPropagation();
       void backgroundHeld();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [heldHere.length, backgroundHeld, isMacPlatform]);
+  }, [heldHere.length, backgroundHeld]);
 
   const paneRootRef = useRef<HTMLDivElement>(null);
   /** In this agent: nothing focused, the pane's prompt, or a non-typing element of the pane (not the terminal). */
@@ -509,7 +522,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     return !typing || h.getAttribute('data-prompt-field') === 'true';
   };
 
-  // Keyboard parity: Cmd/Ctrl+J toggle embedded PTY, Ctrl+T new agent session, Ctrl+B / Cmd+B cycle model tier
+  // Keyboard parity: Cmd/Ctrl+J toggle embedded PTY, Ctrl+T new agent session, Ctrl+Shift+M / Cmd+Shift+M model tier
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
@@ -522,7 +535,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         onCreateNewAgent();
         return;
       }
-      // Ctrl+B (model) and Shift+Tab (mode) follow one rule (owner 12-13): they act while you are in this agent -
+      // the model key and Shift+Tab (mode) follow one rule (owner 12-13): they act while you are in this agent -
       // its prompt or its feed - and never while you type somewhere else (search, share, terminal)
       if (!inAgentScope(document.activeElement)) return;
       if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -1585,82 +1598,35 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     />
                   );
                 }
+                if (item.kind === 'agent_out') {
+                  return <AgentMessageCard key={item.id} direction="out" to={item.to} content={item.text || ''} isRu={isRu} />;
+                }
                 if (item.kind === 'user' && isAgentMessage(item.text)) {
                   return <AgentMessageCard key={item.id} content={item.text || ''} isRu={isRu} />;
                 }
                 if (item.kind === 'user') {
-                  const isSpeaking = speakingMsgId === item.id;
+                  // the same bubble as every chat (components/ChatBubble)
                   return (
-                    <div
+                    <ChatBubble
                       key={item.id}
-                      className="group/msg self-end flex flex-col items-end max-w-[90%] sm:max-w-[82%] md:max-w-[75%]"
-                      onMouseEnter={() => setHoveredItemId(item.id)}
-                      onMouseLeave={() => setHoveredItemId((cur) => (cur === item.id ? null : cur))}
-                    >
-                    <div
-                      className="group relative self-end rounded-2xl rounded-br-sm px-3.5 py-2.5 bg-blue-600 text-white text-[13.5px] leading-relaxed shadow-sm select-text"
-                    >
-                      <div
-                        className={`${
-                          isSpeaking
-                            ? 'opacity-100'
-                            : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
-                        } transition-opacity absolute -top-3 left-2 flex items-center gap-0.5 rounded-lg border border-hair bg-panel px-1 py-0.5 shadow-md select-none`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(item.text || '').catch(() => {});
-                            setCopiedItemId(item.id);
-                            window.setTimeout(() => setCopiedItemId(null), 1500);
-                          }}
-                          className="p-1 rounded text-muted hover:text-body"
-                          title={isRu ? 'Копировать' : 'Copy'}
-                          aria-label={isRu ? 'Копировать' : 'Copy'}
-                        >
-                          {copiedItemId === item.id ? (
-                            <Check className="h-3 w-3 text-emerald-400" />
-                          ) : (
-                            <Copy className="h-3 w-3" />
+                      role="user"
+                      content={item.text || ''}
+                      isRu={isRu}
+                      speaking={speakingMsgId === item.id}
+                      onSpeak={onSpeakMessage ? () => void onSpeakMessage(item.id, item.text || '') : undefined}
+                      speakLabel={t('chat.voice_speak')}
+                      onHoverChange={(h) => setHoveredItemId((cur) => (h ? item.id : cur === item.id ? null : cur))}
+                      footer={
+                        <div className="flex flex-col items-end">
+                          {item.midTurn && (
+                            <span className="text-2xs text-subtle pr-1">
+                              {isRu ? 'передано во время работы - агент учтёт на следующем шаге' : 'handed over during the work - taken at the next step'}
+                            </span>
                           )}
-                        </button>
-                        {onSpeakMessage && (
-                          <button
-                            type="button"
-                            data-testid={`agent-msg-speak-${item.id}`}
-                            onClick={() => void onSpeakMessage(item.id, item.text || '')}
-                            className={`p-1 rounded transition-colors ${
-                              isSpeaking
-                                ? 'text-primary bg-[var(--imp-color-primary)]/12'
-                                : 'text-muted hover:text-body'
-                            }`}
-                            title={
-                              isSpeaking
-                                ? isRu
-                                  ? 'Остановить озвучку'
-                                  : 'Stop playback'
-                                : t('chat.voice_speak')
-                            }
-                            aria-label={
-                              isSpeaking
-                                ? isRu
-                                  ? 'Остановить озвучку'
-                                  : 'Stop playback'
-                                : t('chat.voice_speak')
-                            }
-                          >
-                            {isSpeaking ? (
-                              <Square className="h-3 w-3 fill-current" />
-                            ) : (
-                              <Volume2 className="h-3 w-3" />
-                            )}
-                          </button>
-                        )}
-                      </div>
-                      <div className="whitespace-pre-wrap break-words">{item.text}</div>
-                    </div>
-                      <AgentMsgFooter timestamp={item.timestamp} serverId={item.serverId} isRu={isRu} alignEnd hovered={hoveredItemId === item.id} />
-                    </div>
+                          <AgentMsgFooter timestamp={item.timestamp} serverId={item.serverId} isRu={isRu} alignEnd hovered={hoveredItemId === item.id} />
+                        </div>
+                      }
+                    />
                   );
                 }
                 if (item.kind === 'error') {
@@ -1678,91 +1644,33 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 }
                 if (item.kind === 'note') {
                   return (
-                    <div
-                      key={item.id}
-                      className="rounded-xl border border-hair bg-panel/70 px-3.5 py-2 text-xs text-muted select-text"
-                    >
+                    <div key={item.id} className="px-10 text-2xs text-subtle whitespace-pre-wrap break-words select-text">
                       {item.text}
                     </div>
                   );
                 }
-                const isSpeaking = speakingMsgId === item.id;
                 return (
-                  <div
+                  <ChatBubble
                     key={item.id}
-                    className="group/msg flex flex-col max-w-[90%] sm:max-w-[82%] md:max-w-[75%]"
-                    onMouseEnter={() => setHoveredItemId(item.id)}
-                    onMouseLeave={() => setHoveredItemId((cur) => (cur === item.id ? null : cur))}
-                  >
-                  <div className="flex items-end gap-2">
-                    <WebbeeAvatar size="sm" />
-                  <div
-                    className="group relative min-w-0 flex-1 rounded-2xl rounded-bl-sm border border-hair bg-panel px-4 py-3 text-[13.5px] text-body leading-relaxed select-text"
-                  >
-                    <div
-                      className={`${
-                        isSpeaking
-                          ? 'opacity-100'
-                          : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
-                      } transition-opacity absolute -top-3 right-2 flex items-center gap-0.5 rounded-lg border border-hair bg-panel px-1 py-0.5 shadow-md select-none`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(item.text || '').catch(() => {});
-                          setCopiedItemId(item.id);
-                          window.setTimeout(() => setCopiedItemId(null), 1500);
-                        }}
-                        className="p-1 rounded text-muted hover:text-body"
-                        title={isRu ? 'Копировать' : 'Copy'}
-                        aria-label={isRu ? 'Копировать' : 'Copy'}
-                      >
-                        {copiedItemId === item.id ? (
-                          <Check className="h-3 w-3 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3 w-3" />
-                        )}
-                      </button>
-                      {onSpeakMessage && (
-                        <button
-                          type="button"
-                          data-testid={`agent-msg-speak-${item.id}`}
-                          onClick={() => void onSpeakMessage(item.id, item.text || '')}
-                          className={`p-1 rounded transition-colors ${
-                            isSpeaking
-                              ? 'text-primary bg-[var(--imp-color-primary)]/12'
-                              : 'text-muted hover:text-body'
-                          }`}
-                          title={
-                            isSpeaking
-                              ? isRu
-                                ? 'Остановить озвучку'
-                                : 'Stop playback'
-                              : t('chat.voice_speak')
-                          }
-                          aria-label={
-                            isSpeaking
-                              ? isRu
-                                ? 'Остановить озвучку'
-                                : 'Stop playback'
-                              : t('chat.voice_speak')
-                          }
-                        >
-                          {isSpeaking ? (
-                            <Square className="h-3 w-3 fill-current" />
-                          ) : (
-                            <Volume2 className="h-3 w-3" />
-                          )}
-                        </button>
-                      )}
-                    </div>
-                    <UiMarkdown content={item.text ?? ''} />
-                  </div>
-                  </div>
-                    <div className="pl-9">
-                      <AgentMsgFooter timestamp={item.timestamp} serverId={item.serverId} isRu={isRu} hovered={hoveredItemId === item.id} />
-                    </div>
-                  </div>
+                    role="assistant"
+                    content={item.text ?? ''}
+                    isRu={isRu}
+                    speaking={speakingMsgId === item.id}
+                    onSpeak={onSpeakMessage ? () => void onSpeakMessage(item.id, item.text || '') : undefined}
+                    speakLabel={t('chat.voice_speak')}
+                    onHoverChange={(h) => setHoveredItemId((cur) => (h ? item.id : cur === item.id ? null : cur))}
+                    footer={
+                      <AgentMsgFooter
+                        timestamp={item.timestamp}
+                        serverId={item.serverId}
+                        isRu={isRu}
+                        hovered={hoveredItemId === item.id}
+                        checked={item.checked}
+                        details={item.details}
+                        usageLine={item.usageLine}
+                      />
+                    }
+                  />
                 );
               });
             })()
@@ -1807,7 +1715,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         </div>
       </div>
 
-      {/* A command the agent waits for can go to the background (owner 12-12: Ctrl+Z, shown when possible) */}
+      {/* A command the agent waits for can go to the background (Ctrl+B / ⌘B, shown when possible) */}
       {(heldHere.length > 0 || backgroundNotes.length > 0) && (
         <div className="px-3 sm:px-4 pb-1.5 flex flex-col gap-1" data-testid="agent-held-bar">
           {heldHere.map((h) => (
@@ -1828,7 +1736,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 className="ml-auto shrink-0 inline-flex items-center gap-1.5 rounded-md border border-hair bg-app px-2 py-0.5 text-body hover:border-[var(--imp-color-primary)]"
               >
                 {isRu ? 'В фон' : 'To background'}
-                <KeyCaps shortcut={isMacPlatform ? '⌃Z' : 'Ctrl+Z'} />
+                <KeyCaps shortcut={isMacPlatform ? '⌘B' : 'Ctrl+B'} />
               </button>
             </div>
           ))}
@@ -2035,7 +1943,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       aria-keyshortcuts="Control+B Meta+B"
                       aria-expanded={tierPopoverOpen}
                       aria-haspopup="listbox"
-                      title={`${t('machine.model_tier')} (Ctrl+B / ⌘B)`}
+                      title={`${t('machine.model_tier')} (${isMacPlatform ? '⌘⇧M' : 'Ctrl+Shift+M'})`}
                       onClick={() => setTierPopoverOpen((v) => !v)}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-hair bg-app hover:border-[var(--imp-color-primary)]/50 text-xs font-medium text-body transition-colors"
                     >

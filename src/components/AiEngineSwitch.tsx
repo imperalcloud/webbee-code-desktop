@@ -19,9 +19,14 @@ export const AiEngineSwitch: React.FC<{
   onChooseOwnKey: () => void;
   /** the variant being looked at (true = own key), so the screen can show its settings before Save */
   onPreviewChange?: (ownKey: boolean) => void;
-}> = ({ active, connectedCount, busy, isRu, compact, onChooseImperal, onChooseOwnKey, onPreviewChange }) => {
+  /** part of a bigger form (owner 12-13: every option is saved by ONE explicit Save): no own Save bar - the form
+   *  reads the choice through onPreviewChange and saves it with everything else */
+  embedded?: boolean;
+  /** changes when the form drops its unsaved changes: the choice goes back to what is saved */
+  resetKey?: number;
+}> = ({ active, connectedCount, busy, isRu, compact, onChooseImperal, onChooseOwnKey, onPreviewChange, embedded, resetKey }) => {
   const [draft, setDraft] = useState<boolean | null>(null);
-  useEffect(() => setDraft(null), [active]);
+  useEffect(() => setDraft(null), [active, resetKey]);
   useEffect(() => {
     onPreviewChange?.(draft ?? active);
   }, [draft, active, onPreviewChange]);
@@ -30,7 +35,7 @@ export const AiEngineSwitch: React.FC<{
 
   const choose = (ownKey: boolean) => {
     // no key yet: "own key" means "go set one up" - that changes nothing, so it needs no save
-    if (ownKey && connectedCount === 0 && !onPreviewChange) {
+    if (ownKey && connectedCount === 0 && !onPreviewChange && !embedded) {
       onChooseOwnKey();
       return;
     }
@@ -83,7 +88,7 @@ export const AiEngineSwitch: React.FC<{
         </button>
       </div>
 
-      {pending && (
+      {pending && !embedded && (
         <div data-testid="ai-engine-pending" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2">
           <span className={`${small} text-body`}>
             {draft

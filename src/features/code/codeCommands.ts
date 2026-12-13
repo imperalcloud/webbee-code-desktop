@@ -151,9 +151,9 @@ export function isAgentModelCycleShortcut(
   return (
     (e.ctrlKey || e.metaKey) &&
     !(e.ctrlKey && e.metaKey) &&
-    !e.shiftKey &&
+    e.shiftKey &&
     !e.altKey &&
-    e.key.toLowerCase() === 'b'
+    e.key.toLowerCase() === 'm'
   );
 }
 
@@ -181,13 +181,17 @@ export function formatCodeHelpMarkdown(isRu: boolean): string {
   const keys = isRu
     ? [
         '- `Shift+Tab` — переключить режим (`Default / Plan / Autopilot`)',
-        '- `Ctrl+B / ⌘B` — переключить уровень модели',
+        '- `Ctrl+Shift+M / ⌘⇧M` — переключить уровень модели',
+        '- `Ctrl+B / ⌘B` — отправить команду, которую ждёт агент, в фон',
+        '- `Ctrl+Z / ⌘Z` — отменить ввод в поле, как везде',
         '- `Ctrl+T` — новая вкладка сессии',
         '- `⌘J / Ctrl+J` — открыть или скрыть встроенный PTY-терминал',
       ]
     : [
         '- `Shift+Tab` — cycle consent mode (`Default / Plan / Autopilot`)',
-        '- `Ctrl+B / ⌘B` — cycle model tier',
+        '- `Ctrl+Shift+M / ⌘⇧M` — cycle model tier',
+        '- `Ctrl+B / ⌘B` — send the command the agent waits for to the background',
+        '- `Ctrl+Z / ⌘Z` — undo in the field, as everywhere',
         '- `Ctrl+T` — open a new session tab',
         '- `⌘J / Ctrl+J` — toggle embedded local PTY terminal',
       ];

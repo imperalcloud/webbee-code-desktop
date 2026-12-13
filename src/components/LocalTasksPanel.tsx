@@ -396,7 +396,7 @@ export const LocalTasksPanel: React.FC<{
                       >
                         <MoveDownRight className="h-3 w-3" />
                         {isRu ? 'В фон' : 'Background'}
-                        <KeyCaps shortcut={isMac ? '⌃Z' : 'Ctrl+Z'} />
+                        <KeyCaps shortcut={isMac ? '⌘B' : 'Ctrl+B'} />
                       </button>
                     )}
                     {r.jobName && (

@@ -38,12 +38,11 @@ import type {
   ByollmSlotKey,
   CloudByollmConfig,
   CloudByollmModelItem,
-  FallbackMode,
 } from '../types';
 import { WebbeeLogo } from './BrandIcons';
 import {
   ByollmQuickControl,
-  type ByollmQuickSlotUpdate,
+  type ByollmQuickChanges,
   type ByollmQuickTestResult,
 } from './ByollmQuickControl';
 import { DESKTOP_NAV_ITEMS, useDesktopShell } from './DesktopShellContext';
@@ -257,7 +256,6 @@ export const DesktopHeaderBar: React.FC = () => {
     onToggleTheme,
     onOpenCloudPanel,
     onLogout,
-    byollm,
     cloudByollm,
     setCloudByollm,
     onPatchSettings,
@@ -666,89 +664,6 @@ export const DesktopHeaderBar: React.FC = () => {
     [setCloudByollm]
   );
 
-  const handleQuickToggleByollm = useCallback(
-    async (nextEnabled: boolean) => {
-      if (byollmBusy) return;
-      setByollmError(null);
-      setByollmErrorHint(null);
-      if (nextEnabled && connectedCloudProviders.length === 0) {
-        goToSettingsTab('ai');
-        return;
-      }
-      if (
-        nextEnabled &&
-        (!effectiveCloudByollm?.models?.main_model?.provider ||
-          !effectiveCloudByollm?.models?.main_model?.model)
-      ) {
-        goToSettingsTab('ai');
-        return;
-      }
-      if (isPreviewRuntime()) {
-        applyByollmConfig({
-          ...(effectiveCloudByollm || PREVIEW_CLOUD_BYOLLM),
-          enabled: nextEnabled,
-        });
-        return;
-      }
-      setByollmBusy(true);
-      try {
-        const updated = await api.updateMyLlmConfig({ enabled: nextEnabled });
-        applyByollmConfig(updated);
-      } catch (e: unknown) {
-        const parsed = extractByollmError(
-          e,
-          'Could not toggle BYOLLM',
-          'Не удалось переключить BYOLLM',
-          isRu
-        );
-        setByollmError(parsed.message);
-        setByollmErrorHint(parsed.hint);
-      } finally {
-        setByollmBusy(false);
-      }
-    },
-    [
-      byollmBusy,
-      connectedCloudProviders.length,
-      effectiveCloudByollm,
-      goToSettingsTab,
-      applyByollmConfig,
-      isRu,
-    ]
-  );
-
-  const handleQuickToggleFailover = useCallback(
-    async (nextFallback: FallbackMode) => {
-      if (byollmBusy) return;
-      setByollmError(null);
-      setByollmErrorHint(null);
-      if (isPreviewRuntime()) {
-        applyByollmConfig({
-          ...(effectiveCloudByollm || PREVIEW_CLOUD_BYOLLM),
-          fallback_mode: nextFallback,
-        });
-        return;
-      }
-      setByollmBusy(true);
-      try {
-        const updated = await api.updateMyLlmConfig({ fallback_mode: nextFallback });
-        applyByollmConfig(updated);
-      } catch (e: unknown) {
-        const parsed = extractByollmError(
-          e,
-          'Could not update failover policy',
-          'Не удалось обновить политику failover',
-          isRu
-        );
-        setByollmError(parsed.message);
-        setByollmErrorHint(parsed.hint);
-      } finally {
-        setByollmBusy(false);
-      }
-    },
-    [byollmBusy, effectiveCloudByollm, applyByollmConfig, isRu]
-  );
-
   const handleLoadSlotModels = useCallback(
     async (slot: ByollmSlotKey, opts?: { refresh?: boolean }): Promise<CloudByollmModelItem[]> => {
       if (isPreviewRuntime()) {
@@ -762,9 +677,11 @@ export const DesktopHeaderBar: React.FC = () => {
     []
   );
 
-  const handleSelectSlotModel = useCallback(
-    async (slot: ByollmSlotKey, next: ByollmQuickSlotUpdate) => {
-      if (byollmBusy) return;
+  /** The quick control's ONE save (owner 12-13: choosing an option never stores it by itself): the engine, the
+   *  fallback and every changed model slot go to the gateway in one PUT /v1/me/llm. */
+  const handleSaveQuickChanges = useCallback(
+    async (changes: ByollmQuickChanges): Promise<boolean> => {
+      if (byollmBusy) return false;
       setByollmError(null);
       setByollmErrorHint(null);
 
@@ -776,74 +693,81 @@ export const DesktopHeaderBar: React.FC = () => {
         reasoning_model: { ...baseConfig.models.reasoning_model },
         answer_checker: { ...baseConfig.models.answer_checker },
       };
-
-      if (slot === 'answer_checker') {
-        if (next.checkerMode === 'platform' || (!next.provider && !next.model)) {
-          nextModels.answer_checker = {
-            ...nextModels.answer_checker,
-            mode: 'platform',
-            provider: '',
-            model: '',
-          };
+      const slotKeys = Object.keys(changes.slots) as ByollmSlotKey[];
+      for (const slot of slotKeys) {
+        const next = changes.slots[slot];
+        if (!next) continue;
+        if (slot === 'answer_checker') {
+          nextModels.answer_checker =
+            next.checkerMode === 'platform' || (!next.provider && !next.model)
+              ? { ...nextModels.answer_checker, mode: 'platform', provider: '', model: '' }
+              : {
+                  ...nextModels.answer_checker,
+                  mode: 'custom',
+                  provider: next.provider,
+                  model: next.model,
+                  reasoning_effort: next.reasoningEffort ?? 'auto',
+                };
         } else {
-          nextModels.answer_checker = {
-            ...nextModels.answer_checker,
-            mode: 'custom',
-            provider: next.provider,
-            model: next.model,
-            reasoning_effort: next.reasoningEffort ?? 'auto',
-          };
+          nextModels[slot] = { provider: next.provider, model: next.model, reasoning_effort: next.reasoningEffort ?? 'auto' };
         }
-      } else {
-        nextModels[slot] = {
-          provider: next.provider,
-          model: next.model,
-          reasoning_effort: next.reasoningEffort ?? 'auto',
-        };
+      }
+
+      if (changes.enabled) {
+        // the own key answers only with a connected key and a main model
+        if (connectedCloudProviders.length === 0) {
+          goToSettingsTab('ai');
+          return false;
+        }
+        if (!nextModels.main_model.provider || !nextModels.main_model.model) {
+          setByollmError(isRu ? 'Сначала выбери основную модель.' : 'Choose a main model first.');
+          setByollmErrorHint(null);
+          return false;
+        }
       }
 
       if (isPreviewRuntime()) {
-        applyByollmConfig({ ...baseConfig, models: nextModels });
-        return;
+        applyByollmConfig({
+          ...baseConfig,
+          ...(changes.enabled !== undefined ? { enabled: changes.enabled } : {}),
+          ...(changes.fallback ? { fallback_mode: changes.fallback } : {}),
+          models: nextModels,
+        });
+        return true;
       }
 
-      // Build gateway-safe payload; strip reasoning_effort when model does not support reasoning
-      const modelsPayload = buildCloudByollmModelsPayload(nextModels);
-      if (slot !== 'answer_checker' && next.reasoningEffort === undefined && modelsPayload[slot]) {
-        const slotObj = { ...(modelsPayload[slot] as unknown as Record<string, unknown>) };
-        delete slotObj.reasoning_effort;
-        (modelsPayload as Record<string, unknown>)[slot] = slotObj;
-      }
-      if (
-        slot === 'answer_checker' &&
-        next.reasoningEffort === undefined &&
-        modelsPayload.answer_checker
-      ) {
-        const checkerObj = {
-          ...(modelsPayload.answer_checker as unknown as Record<string, unknown>),
-        };
-        delete checkerObj.reasoning_effort;
-        (modelsPayload as Record<string, unknown>).answer_checker = checkerObj;
+      const payload: Parameters<typeof api.updateMyLlmConfig>[0] = {};
+      if (changes.enabled !== undefined) payload.enabled = changes.enabled;
+      if (changes.fallback) payload.fallback_mode = changes.fallback;
+      if (slotKeys.length > 0) {
+        // gateway-safe models; no reasoning_effort where the chosen model does not reason
+        const modelsPayload = buildCloudByollmModelsPayload(nextModels);
+        for (const slot of slotKeys) {
+          const next = changes.slots[slot];
+          if (next && next.reasoningEffort === undefined && modelsPayload[slot]) {
+            const slotObj = { ...(modelsPayload[slot] as unknown as Record<string, unknown>) };
+            delete slotObj.reasoning_effort;
+            (modelsPayload as Record<string, unknown>)[slot] = slotObj;
+          }
+        }
+        payload.models = modelsPayload;
       }
 
       setByollmBusy(true);
       try {
-        const updated = await api.updateMyLlmConfig({ models: modelsPayload });
+        const updated = await api.updateMyLlmConfig(payload);
         applyByollmConfig(updated);
+        return true;
       } catch (e: unknown) {
-        const parsed = extractByollmError(
-          e,
-          'Could not save model slot',
-          'Не удалось сохранить модель слота',
-          isRu
-        );
+        const parsed = extractByollmError(e, 'Could not save the AI settings', 'Не удалось сохранить настройки ИИ', isRu);
         setByollmError(parsed.message);
         setByollmErrorHint(parsed.hint);
+        return false;
       } finally {
         setByollmBusy(false);
       }
     },
-    [byollmBusy, effectiveCloudByollm, applyByollmConfig, isRu]
+    [byollmBusy, connectedCloudProviders.length, effectiveCloudByollm, goToSettingsTab, applyByollmConfig, isRu]
   );
 
   const handleTestSlot = useCallback(
@@ -1170,15 +1094,12 @@ export const DesktopHeaderBar: React.FC = () => {
             >
               <ByollmQuickControl
                 config={effectiveCloudByollm}
-                localByollm={byollm}
                 locale={isRu ? 'ru' : 'en'}
                 variant="popover"
                 busy={byollmBusy}
                 error={byollmError}
                 errorHint={byollmErrorHint}
-                onToggleEnabled={handleQuickToggleByollm}
-                onToggleFallback={handleQuickToggleFailover}
-                onSelectSlotModel={handleSelectSlotModel}
+                onSaveChanges={handleSaveQuickChanges}
                 onLoadSlotModels={handleLoadSlotModels}
                 onTestSlot={handleTestSlot}
                 onOpenFullSettings={() => goToSettingsTab('ai')}

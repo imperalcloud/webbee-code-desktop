@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use tauri::{
-    menu::{CheckMenuItem, Menu, MenuBuilder, MenuItem, PredefinedMenuItem, SubmenuBuilder},
+    menu::{Menu, MenuBuilder, MenuItem, PredefinedMenuItem, SubmenuBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     App, AppHandle, Emitter, Manager,
 };
@@ -24,7 +24,7 @@ const MENU_SLOT_MAIN: &str = "tray-byollm-slot-main";
 const MENU_SLOT_FAST: &str = "tray-byollm-slot-fast";
 const MENU_SLOT_REASONING: &str = "tray-byollm-slot-reasoning";
 const MENU_SLOT_CHECKER: &str = "tray-byollm-slot-checker";
-const MENU_EFFORT_PREFIX: &str = "tray-byollm-effort:";
+const MENU_EFFORT_OPEN: &str = "tray-byollm-effort";
 const MENU_OPEN_BYOLLM: &str = "tray-open-byollm";
 const MENU_OPEN_SECURITY: &str = "tray-open-security";
 const MENU_OPEN_SESSIONS: &str = "tray-open-sessions";
@@ -79,14 +79,6 @@ const MENU_REFRESH: &str = "tray-byollm-refresh";
 const MENU_QUIT: &str = "tray-quit";
 const MENU_VERSION: &str = "tray-version";
 const MENU_UPDATE: &str = "tray-update";
-
-const VALID_EFFORTS: &[(&str, &str)] = &[
-    ("auto", "Auto (Recommended)"),
-    ("off", "Off (Fastest)"),
-    ("low", "Low"),
-    ("medium", "Medium"),
-    ("high", "High (Deepest)"),
-];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TraySlotInfo {
@@ -472,46 +464,6 @@ async fn fetch_byollm_snapshot(prev: Option<TrayByollmSnapshot>) -> TrayByollmSn
     }
 }
 
-async fn update_byollm_config(body: serde_json::Value) -> Result<serde_json::Value, String> {
-    let (base, token) = resolve_gateway_auth()
-        .await
-        .ok_or_else(|| "Not signed in".to_string())?;
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .map_err(|e| truncate_menu_text(&format!("HTTP init failed: {}", e), 72))?;
-    let url = format!("{}/v1/me/llm", base);
-    let mut resp = client
-        .put(&url)
-        .header("Authorization", format!("Bearer {}", token))
-        .json(&body)
-        .send()
-        .await
-        .map_err(|_| "Gateway unreachable (offline)".to_string())?;
-    if resp.status().as_u16() == 401 {
-        if let Some((_, fresh_token)) = resolve_gateway_auth_with_refresh(true).await {
-            resp = client
-                .put(&url)
-                .header("Authorization", format!("Bearer {}", fresh_token))
-                .json(&body)
-                .send()
-                .await
-                .map_err(|_| "Gateway unreachable (offline)".to_string())?;
-        }
-    }
-    if !resp.status().is_success() {
-        let code = resp.status().as_u16();
-        let val = resp
-            .json::<serde_json::Value>()
-            .await
-            .unwrap_or_else(|_| serde_json::json!({}));
-        return Err(truncate_menu_text(&gateway_error_text(code, &val), 72));
-    }
-    resp.json::<serde_json::Value>()
-        .await
-        .map_err(|e| truncate_menu_text(&format!("Invalid JSON: {}", e), 72))
-}
-
 /// The person-readable reason of a gateway refusal. `detail` is a string, or (BYOLLM 422s since gateway b866bf6:
 /// incomplete_slot, model_not_eligible, tools_unsupported, structured_output_unsupported ...) an object
 /// `{error_code, message, hint}` -- its message, then its hint, so the tray says why and what to do.
@@ -799,22 +751,15 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
     } else {
         snap.main_slot.reasoning_effort.as_str()
     };
-    let can_set_effort = snap.signed_in && !snap.main_model.is_empty();
-    let mut effort_builder = SubmenuBuilder::new(app, "Main Reasoning Effort");
-    for (code, label) in VALID_EFFORTS {
-        let item_id = format!("{}{}", MENU_EFFORT_PREFIX, code);
-        let checked = active_effort == *code;
-        let check_item = CheckMenuItem::with_id(
-            app,
-            item_id,
-            *label,
-            can_set_effort,
-            checked,
-            None::<&str>,
-        )?;
-        effort_builder = effort_builder.item(&check_item);
-    }
-    let effort_submenu = effort_builder.build()?;
+    // owner 12-13: a menu cannot ask "Save?", so the tray never stores an option - this item opens the quick panel,
+    // where the effort is chosen and saved with one Save
+    let effort_item = MenuItem::with_id(
+        app,
+        MENU_EFFORT_OPEN,
+        format!("Main Reasoning Effort: {}…", effort_short_label(active_effort)),
+        snap.signed_in && !snap.main_model.is_empty(),
+        None::<&str>,
+    )?;
 
     let categories_submenu = SubmenuBuilder::new(app, "BYOLLM Categories & Effort")
         .item(&slot_main_item)
@@ -823,7 +768,7 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
         .item(&slot_checker_item)
         .separator()
         .item(&checker_toggle_item)
-        .item(&effort_submenu)
+        .item(&effort_item)
         .build()?;
 
     let test_enabled = snap.signed_in && main_ready && !snap.offline;
@@ -1112,51 +1057,6 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                 }
                 return;
             }
-            if let Some(effort_code) = id.strip_prefix(MENU_EFFORT_PREFIX) {
-                let target_effort = effort_code.to_string();
-                let app_clone = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let my_gen = bump_generation(&app_clone);
-                    let prev = get_cached_snapshot(&app_clone);
-                    let current = fetch_byollm_snapshot(prev).await;
-                    if !current.signed_in || current.offline || current.main_model.is_empty() {
-                        if should_apply_poll(my_gen, current_generation(&app_clone)) {
-                            apply_snapshot_to_tray(&app_clone, current);
-                        }
-                        return;
-                    }
-                    let payload = serde_json::json!({
-                        "models": {
-                            "main_model": {
-                                "provider": current.main_slot.provider,
-                                "model": current.main_slot.model,
-                                "reasoning_effort": target_effort,
-                            }
-                        }
-                    });
-                    match update_byollm_config(payload).await {
-                        Ok(val) => {
-                            let mut snap = parse_snapshot(&val);
-                            snap.last_status = Some(format!(
-                                "Main effort: {}",
-                                effort_short_label(&snap.main_slot.reasoning_effort)
-                            ));
-                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
-                                apply_snapshot_to_tray(&app_clone, snap);
-                            }
-                            let _ = app_clone.emit("byollm-config-changed", val);
-                        }
-                        Err(err) => {
-                            let mut failed = current;
-                            failed.last_error = Some(truncate_menu_text(&err, 72));
-                            if should_apply_poll(my_gen, current_generation(&app_clone)) {
-                                apply_snapshot_to_tray(&app_clone, failed);
-                            }
-                        }
-                    }
-                });
-                return;
-            }
             match id {
                 MENU_OPEN_MAIN => {
                     let _ = crate::desktop::focus_panel_window(app.clone());
@@ -1171,7 +1071,8 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                 | MENU_SLOT_MAIN
                 | MENU_SLOT_FAST
                 | MENU_SLOT_REASONING
-                | MENU_SLOT_CHECKER => {
+                | MENU_SLOT_CHECKER
+                | MENU_EFFORT_OPEN => {
                     open_byollm_in_app(app);
                 }
                 MENU_OPEN_SECURITY => {

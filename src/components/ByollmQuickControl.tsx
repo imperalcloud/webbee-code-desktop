@@ -18,7 +18,6 @@ import {
   IMPERAL_AI_LABEL,
   isOwnKeyActive, getProviderMeta } from '../features/byollm/byollmMeta';
 import type {
-  ByollmConfig,
   ByollmSlotKey,
   CloudByollmConfig,
   CloudByollmModelItem,
@@ -44,19 +43,25 @@ export interface ByollmQuickSlotUpdate {
   checkerMode?: 'platform' | 'custom';
 }
 
+/** What the person chose in the quick control and has not saved yet. */
+export interface ByollmQuickChanges {
+  enabled?: boolean;
+  fallback?: FallbackMode;
+  slots: Partial<Record<ByollmSlotKey, ByollmQuickSlotUpdate>>;
+}
+
 export interface ByollmQuickControlProps {
   config: CloudByollmConfig | null | undefined;
   /** Optional local endpoint probe info (Desktop only). */
-  localByollm?: ByollmConfig | null;
   locale?: 'en' | 'ru';
   /** 'popover' for Desktop/Panel header tray, 'sheet' for Mobile bottom sheet. */
   variant?: 'popover' | 'sheet';
   busy?: boolean;
   error?: string | null;
   errorHint?: string | null;
-  onToggleEnabled: (nextEnabled: boolean) => Promise<void> | void;
-  onToggleFallback: (nextFallback: FallbackMode) => Promise<void> | void;
-  onSelectSlotModel?: (slot: ByollmSlotKey, next: ByollmQuickSlotUpdate) => Promise<void> | void;
+  /** ONE explicit save of everything chosen (owner 12-13: no option is saved by just clicking it); resolves true
+   *  when saved, false when refused (then the choices stay as a draft) */
+  onSaveChanges?: (changes: ByollmQuickChanges) => Promise<boolean>;
   onLoadSlotModels?: (
     slot: ByollmSlotKey,
     opts?: { refresh?: boolean }
@@ -146,15 +151,12 @@ function formatPriceCompact(model: CloudByollmModelItem): string {
  */
 export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
   config,
-  localByollm,
   locale = 'en',
   variant = 'popover',
   busy = false,
   error = null,
   errorHint = null,
-  onToggleEnabled,
-  onToggleFallback,
-  onSelectSlotModel,
+  onSaveChanges,
   onLoadSlotModels,
   onTestSlot,
   onOpenFullSettings,
@@ -170,7 +172,11 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
   const [slotLoadError, setSlotLoadError] = useState<string | null>(null);
   const [testingSlot, setTestingSlot] = useState<ByollmSlotKey | null>(null);
   const [testResults, setTestResults] = useState<Partial<Record<ByollmSlotKey, ByollmQuickTestResult>>>({});
-  const [savingSlot, setSavingSlot] = useState<ByollmSlotKey | null>(null);
+  // the draft: what is chosen but not saved (owner 12-13: only an explicit Save stores anything)
+  const [draftSlots, setDraftSlots] = useState<Partial<Record<ByollmSlotKey, ByollmQuickSlotUpdate>>>({});
+  const [draftFallback, setDraftFallback] = useState<FallbackMode | null>(null);
+  const [resetKey, setResetKey] = useState(0);
+  const [savingDraft, setSavingDraft] = useState(false);
 
   const connectedProviders = useMemo(
     () =>
@@ -185,8 +191,29 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
   // the variant being looked at before Save: its settings are shown at once (owner 12-12), nothing is switched
   const [previewOwnKey, setPreviewOwnKey] = useState<boolean | null>(null);
   const showOwnKeySettings = previewOwnKey ?? isByollmActive;
-  const fallbackMode: FallbackMode = config?.fallback_mode === 'error' ? 'error' : 'platform';
-  const hasLocalConfigured = Boolean(localByollm?.enabled && localByollm.is_local);
+  const savedFallback: FallbackMode = config?.fallback_mode === 'error' ? 'error' : 'platform';
+  const fallbackMode: FallbackMode = draftFallback ?? savedFallback;
+  const engineChanged = previewOwnKey !== null && previewOwnKey !== isByollmActive;
+  const hasDraft = engineChanged || draftFallback !== null || Object.keys(draftSlots).length > 0;
+  const dropDraft = () => {
+    setDraftSlots({});
+    setDraftFallback(null);
+    setResetKey((k) => k + 1);
+  };
+  const saveDraft = async () => {
+    if (!onSaveChanges || savingDraft) return;
+    setSavingDraft(true);
+    try {
+      const ok = await onSaveChanges({
+        ...(engineChanged ? { enabled: Boolean(previewOwnKey) } : {}),
+        ...(draftFallback !== null ? { fallback: draftFallback } : {}),
+        slots: draftSlots,
+      });
+      if (ok) dropDraft();
+    } finally {
+      setSavingDraft(false);
+    }
+  };
 
   const loadModelsForSlot = useCallback(
     async (slot: ByollmSlotKey, refresh = false) => {
@@ -252,45 +279,28 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
     }
   };
 
-  const handlePickModel = async (
-    slot: ByollmSlotKey,
-    item: CloudByollmModelItem,
-    effortOverride?: ReasoningEffort
-  ) => {
-    if (!onSelectSlotModel) return;
-    setSavingSlot(slot);
-    try {
-      const supportsReasoning = Boolean(item.capabilities?.reasoning);
-      const update: ByollmQuickSlotUpdate = {
-        provider: item.provider,
-        model: item.id,
-        ...(supportsReasoning ? { reasoningEffort: effortOverride ?? 'auto' } : {}),
-        ...(slot === 'answer_checker' ? { checkerMode: 'custom' } : {}),
-      };
-      await onSelectSlotModel(slot, update);
-      setTestResults((prev) => {
-        const copy = { ...prev };
-        delete copy[slot];
-        return copy;
-      });
-    } finally {
-      setSavingSlot((curr) => (curr === slot ? null : curr));
-    }
+  const handlePickModel = (slot: ByollmSlotKey, item: CloudByollmModelItem, effortOverride?: ReasoningEffort) => {
+    const supportsReasoning = Boolean(item.capabilities?.reasoning);
+    const update: ByollmQuickSlotUpdate = {
+      provider: item.provider,
+      model: item.id,
+      ...(supportsReasoning ? { reasoningEffort: effortOverride ?? 'auto' } : {}),
+      ...(slot === 'answer_checker' ? { checkerMode: 'custom' } : {}),
+    };
+    setDraftSlots((prev) => ({ ...prev, [slot]: update }));
+    setTestResults((prev) => {
+      const copy = { ...prev };
+      delete copy[slot];
+      return copy;
+    });
   };
 
-  const handleClearOrPlatformSlot = async (slot: ByollmSlotKey) => {
-    if (!onSelectSlotModel) return;
-    setSavingSlot(slot);
-    try {
-      if (slot === 'answer_checker') {
-        await onSelectSlotModel(slot, { provider: '', model: '', checkerMode: 'platform' });
-      } else {
-        await onSelectSlotModel(slot, { provider: '', model: '' });
-      }
-      setExpandedSlot(null);
-    } finally {
-      setSavingSlot((curr) => (curr === slot ? null : curr));
-    }
+  const handleClearOrPlatformSlot = (slot: ByollmSlotKey) => {
+    setDraftSlots((prev) => ({
+      ...prev,
+      [slot]: slot === 'answer_checker' ? { provider: '', model: '', checkerMode: 'platform' } : { provider: '', model: '' },
+    }));
+    setExpandedSlot(null);
   };
 
   return (
@@ -345,9 +355,11 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
         connectedCount={connectedProviders.length}
         busy={busy}
         isRu={isRu}
-        onChooseImperal={() => void onToggleEnabled(false)}
-        onChooseOwnKey={() => void onToggleEnabled(true)}
+        onChooseImperal={() => {}}
+        onChooseOwnKey={() => {}}
         onPreviewChange={setPreviewOwnKey}
+        embedded
+        resetKey={resetKey}
       />
 
       {/* 4-Slot Routing Matrix (b866bf6 contract: main, fast, reasoning, answer_checker) - only while the own key is
@@ -357,7 +369,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
           <span className="text-2xs font-semibold uppercase tracking-wider text-[var(--imp-color-text-subtle)]">
             {isRu ? 'Слоты моделей (4)' : 'Model Routing Slots (4)'}
           </span>
-          {connectedProviders.length > 0 && onSelectSlotModel && (
+          {connectedProviders.length > 0 && onSaveChanges && (
             <span className="text-2xs text-[var(--imp-color-text-subtle)]">
               {isRu ? 'Нажмите для смены' : 'Tap to switch'}
             </span>
@@ -367,7 +379,20 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
         <div className="flex flex-col gap-1 min-w-0">
           {SLOT_ORDER.map((slotMeta) => {
             const isChecker = slotMeta.key === 'answer_checker';
-            const rawSlot = config?.models?.[slotMeta.key];
+            const draftSlot = draftSlots[slotMeta.key];
+            // a chosen but unsaved model is shown as chosen
+            const rawSlot = (draftSlot
+              ? isChecker
+                ? {
+                    mode: draftSlot.checkerMode === 'platform' || (!draftSlot.provider && !draftSlot.model) ? 'platform' : 'custom',
+                    provider: draftSlot.provider,
+                    model: draftSlot.model,
+                    reasoning_effort: draftSlot.reasoningEffort,
+                  }
+                : { provider: draftSlot.provider, model: draftSlot.model, reasoning_effort: draftSlot.reasoningEffort }
+              : config?.models?.[slotMeta.key]) as
+              | { provider?: string; model?: string; reasoning_effort?: string; mode?: string; verified?: boolean; verified_structured_output?: boolean }
+              | undefined;
             const checkerIsPlatform =
               isChecker && (!rawSlot || (rawSlot as { mode?: string }).mode !== 'custom');
             const slotProvider = checkerIsPlatform ? '' : rawSlot?.provider || '';
@@ -383,8 +408,8 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
             const isExpanded = expandedSlot === slotMeta.key;
             const testRes = testResults[slotMeta.key];
             const isTesting = testingSlot === slotMeta.key;
-            const isSaving = savingSlot === slotMeta.key;
-            const canPick = Boolean(onSelectSlotModel && connectedProviders.length > 0);
+            const isSaving = savingDraft;
+            const canPick = Boolean(onSaveChanges && connectedProviders.length > 0);
             const catalogForSlot = slotModels[slotMeta.key] || [];
             const activeCatalogEntry = catalogForSlot.find(
               (m) => m.provider === slotProvider && m.id === slotModel
@@ -571,7 +596,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                                 key={lvl}
                                 type="button"
                                 disabled={isSaving}
-                                onClick={() => void handlePickModel(slotMeta.key, activeCatalogEntry, lvl)}
+                                onClick={() => handlePickModel(slotMeta.key, activeCatalogEntry, lvl)}
                                 className={`py-1 rounded-md text-2xs font-medium transition-colors ${
                                   active
                                     ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
@@ -591,7 +616,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                       <button
                         type="button"
                         disabled={isSaving}
-                        onClick={() => void handleClearOrPlatformSlot(slotMeta.key)}
+                        onClick={() => handleClearOrPlatformSlot(slotMeta.key)}
                         className="w-full text-left px-2 py-1.5 rounded-lg border border-dashed border-[var(--imp-color-border-subtle)] text-xs text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]/40 transition-colors"
                       >
                         {isChecker
@@ -630,7 +655,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                               key={`${m.provider}:${m.id}`}
                               type="button"
                               disabled={isSaving}
-                              onClick={() => void handlePickModel(slotMeta.key, m)}
+                              onClick={() => handlePickModel(slotMeta.key, m)}
                               className={`w-full text-left rounded-lg border px-2 py-1.5 transition-colors flex items-start justify-between gap-2 ${
                                 selected
                                   ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12'
@@ -711,9 +736,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                 type="button"
                 data-testid={`byollm-failover-${modeVal}`}
                 disabled={busy}
-                onClick={() => {
-                  if (!active) void onToggleFallback(modeVal);
-                }}
+                onClick={() => setDraftFallback(modeVal === savedFallback ? null : modeVal)}
                 className={`${
                   isSheet ? 'min-h-[38px]' : 'py-1'
                 } px-2 rounded-md text-xs font-medium transition-colors ${
@@ -755,17 +778,39 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
           </div>
         )}
 
-        {hasLocalConfigured && localByollm && (
-          <div className="rounded-lg border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/70 px-2.5 py-1.5 text-2xs text-[var(--imp-color-text-muted)] flex items-center justify-between gap-2">
-            <span>
-              {isRu ? 'Local · проверка локального узла' : 'Local · endpoint probe active'}
-            </span>
-            <span className="font-mono text-[var(--imp-color-text-subtle)] truncate max-w-[120px]">
-              {localByollm.provider}
-            </span>
-          </div>
-        )}
       </div>
+
+      {/* one Save for everything chosen above (owner 12-13): nothing is stored by a click alone */}
+      {hasDraft && onSaveChanges && (
+        <div
+          data-testid="byollm-quick-draft"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--imp-radius-md)] border border-amber-500/40 bg-amber-500/10 px-2.5 py-2"
+        >
+          <span className="text-2xs text-[var(--imp-color-text)]">
+            {isRu ? 'Изменения не сохранены. Ничего не поменяется, пока не нажмёшь «Сохранить».' : 'Unsaved changes. Nothing changes until you press Save.'}
+          </span>
+          <span className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="byollm-quick-cancel"
+              disabled={savingDraft}
+              onClick={dropDraft}
+              className="rounded-lg border border-[var(--imp-color-border-subtle)] px-2.5 py-1 text-xs text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]"
+            >
+              {isRu ? 'Отменить' : 'Cancel'}
+            </button>
+            <button
+              type="button"
+              data-testid="byollm-quick-save"
+              disabled={savingDraft || busy}
+              onClick={() => void saveDraft()}
+              className="rounded-lg bg-[var(--imp-color-primary)] px-2.5 py-1 text-xs font-semibold text-[var(--imp-color-text-on-primary)] disabled:opacity-50"
+            >
+              {savingDraft ? (isRu ? 'Сохраняю…' : 'Saving…') : isRu ? 'Сохранить' : 'Save'}
+            </button>
+          </span>
+        </div>
+      )}
 
       {/* Global Error & 422 Hint Banner */}
       {error && (

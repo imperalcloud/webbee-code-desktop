@@ -13,8 +13,8 @@
 // (`receive_files`) and return a normalized `FileRef` with `mode = "legacy"`.
 
 use crate::rooms::{
-    b64_decode, b64_encode, build_http_client, build_upload_http_client, chat_upload_file,
-    force_refresh_token, resolve_gateway_and_token, ChatFileUploadResult,
+    b64_decode, b64_encode, build_http_client, build_upload_http_client,
+    force_refresh_token, resolve_gateway_and_token,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -469,60 +469,6 @@ async fn upload_raw_bytes_to_bus(
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
-
-    if is_file_bus_unsupported(status) {
-        // Soft fallback to legacy file-reader while gateway rolls out /v1/files
-        let b64 = b64_encode(&bytes);
-        let legacy = chat_upload_file(name.clone(), Some(mime.clone()), size, b64, gateway_url).await?;
-        if legacy.payment_required || legacy.status == 402 {
-            return Ok(FileBusUploadResult {
-                ok: false,
-                status: 402,
-                mode: "legacy".to_string(),
-                unsupported: true,
-                payment_required: true,
-                file: None,
-                error: legacy.error,
-            });
-        }
-        if legacy.ok {
-            if let Some(first) = legacy.items.first() {
-                let final_mime = first.mime_type.clone().unwrap_or_else(|| mime.clone());
-                return Ok(FileBusUploadResult {
-                    ok: true,
-                    status: legacy.status,
-                    mode: "legacy".to_string(),
-                    unsupported: true,
-                    payment_required: false,
-                    file: Some(FileRef {
-                        file_id: first.file_id.clone(),
-                        name: first.name.clone(),
-                        mime: final_mime.clone(),
-                        mime_type: final_mime,
-                        size: first.size.unwrap_or(size),
-                        sha256: Some(digest),
-                        scope: Some(scope),
-                        url: None,
-                        source_app,
-                        conversation_id,
-                        created_at: None,
-                    }),
-                    error: None,
-                });
-            }
-        }
-        return Ok(FileBusUploadResult {
-            ok: false,
-            status: legacy.status,
-            mode: "legacy".to_string(),
-            unsupported: true,
-            payment_required: false,
-            file: None,
-            error: legacy
-                .error
-                .or_else(|| Some("Legacy file-reader upload failed".to_string())),
-        });
-    }
 
     if status == 402 {
         return Ok(FileBusUploadResult {
@@ -1122,47 +1068,6 @@ fn urlencoding_simple(input: &str) -> String {
     out
 }
 
-#[tauri::command(rename_all = "snake_case")]
-pub async fn chat_upload_local_file(
-    path: String,
-    gateway_url: Option<String>,
-) -> Result<ChatFileUploadResult, String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return Err("Empty file path".to_string());
-    }
-
-    let p = Path::new(trimmed);
-    let meta = fs::metadata(p).map_err(|e| format!("Cannot read file metadata: {}", e))?;
-    if !meta.is_file() {
-        return Err("Only regular files can be attached to chat".to_string());
-    }
-
-    let name = p
-        .file_name()
-        .and_then(|n| n.to_str())
-        .map(|s| s.to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "file".to_string());
-
-    let size = meta.len();
-    if size > MAX_LOCAL_FILE_BYTES {
-        return Ok(ChatFileUploadResult {
-            ok: false,
-            status: 413,
-            payment_required: false,
-            items: Vec::new(),
-            rejected: vec![json!({ "name": name, "reason": FILE_TOO_LARGE })],
-            error: Some(FILE_TOO_LARGE.to_string()),
-        });
-    }
-
-    let bytes = fs::read(p).map_err(|e| format!("Cannot read file {}: {}", name, e))?;
-    let data_base64 = b64_encode(&bytes);
-    let mime_type = Some(guess_mime_from_path(p).to_string());
-
-    chat_upload_file(name, mime_type, size, data_base64, gateway_url).await
-}
 
 #[cfg(test)]
 mod tests {

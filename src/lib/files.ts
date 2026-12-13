@@ -246,24 +246,11 @@ export interface HttpFileBusTransportOptions {
   gatewayUrl?: string;
   accessToken?: string;
   fetchImpl?: typeof fetch;
-  legacyUpload?: (input: {
-    name: string;
-    mime_type: string;
-    size: number;
-    data_base64: string;
-  }) => Promise<{
-    ok: boolean;
-    status: number;
-    payment_required?: boolean;
-    items: Array<{ file_id: string; name?: string; mime_type?: string; size?: number }>;
-    rejected?: unknown[];
-    error?: string | null;
-  }>;
 }
 
 /**
- * Browser / Web HTTP transport against `/v1/files*` with automatic soft fallback
- * to legacy `file-reader` (`receive_files`) when gateway returns 404/405/501.
+ * Browser / Web HTTP transport against `/v1/files*` - the one file door of the system (owner 12-13: no second
+ * path through the file-reader extension).
  */
 export function createHttpFileBusTransport(
   options?: HttpFileBusTransportOptions
@@ -279,11 +266,6 @@ export function createHttpFileBusTransport(
     }
     return { baseUrl, headers };
   };
-  const doLegacyUpload =
-    options?.legacyUpload ??
-    ((payload: { name: string; mime_type: string; size: number; data_base64: string }) =>
-      api.uploadChatFile(payload));
-
   return {
     async uploadBytes(input: UploadFileInput): Promise<FileBusUploadResult> {
       const mime = (input.mime || input.mime_type || 'application/octet-stream').trim();
@@ -390,17 +372,15 @@ export function createHttpFileBusTransport(
           };
         }
 
-        if (!isUnsupportedStatus(status)) {
-          return {
-            ok: false,
-            status,
-            mode: 'error',
-            file: null,
-            error: extractErrorMessage(payload, `Gateway HTTP ${status} uploading file`),
-          };
-        }
+        return {
+          ok: false,
+          status,
+          mode: 'error',
+          file: null,
+          error: extractErrorMessage(payload, `Gateway HTTP ${status} uploading file`),
+        };
       } catch (err) {
-        if (err instanceof ApiRequestError && !isUnsupportedStatus(err.status)) {
+        if (err instanceof ApiRequestError) {
           return {
             ok: false,
             status: err.status,
@@ -410,67 +390,15 @@ export function createHttpFileBusTransport(
             error: err.detail,
           };
         }
-        // Network/CORS error on /v1/files falls through to legacy only if unsupported; otherwise surface error
-        if (!(err instanceof ApiRequestError)) {
-          return {
-            ok: false,
-            status: 0,
-            mode: 'error',
-            file: null,
-            error: err instanceof Error ? err.message : String(err),
-          };
-        }
-      }
-
-      // Soft fallback to legacy File Reader (`receive_files`) while gateway rolls out /v1/files
-      reportProgress(65);
-      const legacy = await doLegacyUpload({
-        name: input.name,
-        mime_type: mime,
-        size: input.size,
-        data_base64: input.data_base64,
-      });
-
-      if (legacy.payment_required || legacy.status === 402) {
         return {
           ok: false,
-          status: 402,
+          status: 0,
           mode: 'error',
-          payment_required: true,
           file: null,
-          error: legacy.error || 'File Reader subscription required (HTTP 402)',
+          error: err instanceof Error ? err.message : String(err),
         };
       }
 
-      if (legacy.ok && legacy.items.length > 0) {
-        const first = legacy.items[0];
-        const ref = normalizeFileRef({
-          file_id: first.file_id,
-          name: first.name || input.name,
-          mime: first.mime_type || mime,
-          size: first.size ?? input.size,
-          scope: input.scope || 'chat',
-          source_app: input.source_app || 'file-reader',
-          conversation_id: input.conversation_id ?? null,
-        });
-        if (ref) reportProgress(100);
-        return {
-          ok: Boolean(ref),
-          status: legacy.status,
-          mode: 'legacy',
-          unsupported: true,
-          file: ref,
-          error: ref ? null : 'Legacy file upload returned empty file_id',
-        };
-      }
-
-      return {
-        ok: false,
-        status: legacy.status,
-        mode: 'error',
-        file: null,
-        error: legacy.error || 'File upload failed',
-      };
     },
 
     async listFiles(params): Promise<FileBusListResult> {

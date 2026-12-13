@@ -199,7 +199,7 @@ export const EN_MESSAGES: Record<string, string> = {
   'machine.search': 'Search',
   'machine.git': 'Git',
   'machine.terminal': 'Terminal',
-  'machine.toggle_files_title': 'Toggle file explorer (Ctrl+B)',
+  'machine.toggle_files_title': 'Show or hide the file tree',
   'machine.toggle_terminal_title': 'Toggle integrated terminal (Ctrl+J)',
   'machine.collapse_pty': 'Hide PTY',
   'machine.expand_pty': 'Show PTY',

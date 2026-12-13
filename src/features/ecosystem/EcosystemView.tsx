@@ -3,15 +3,13 @@ import { ShoppingBag, Database, Cpu, ExternalLink } from 'lucide-react';
 import { MarketplaceTab } from '../marketplace/MarketplaceTab';
 import { McpTab } from '../mcp/McpTab';
 import { ByollmTab } from '../byollm/ByollmTab';
-import type { ByollmConfig, ExtensionApp, McpServerConfig } from '../../types';
+import type { ExtensionApp, McpServerConfig } from '../../types';
 
 interface EcosystemViewProps {
   apps: ExtensionApp[];
   setApps: React.Dispatch<React.SetStateAction<ExtensionApp[]>>;
   mcpServers: McpServerConfig[];
   setMcpServers: React.Dispatch<React.SetStateAction<McpServerConfig[]>>;
-  byollm: ByollmConfig;
-  setByollm: React.Dispatch<React.SetStateAction<ByollmConfig>>;
   userId?: string;
   onOpenCloudPanel: () => void;
 }
@@ -23,8 +21,6 @@ export const EcosystemView: React.FC<EcosystemViewProps> = ({
   setApps,
   mcpServers,
   setMcpServers,
-  byollm,
-  setByollm,
   userId,
   onOpenCloudPanel,
 }) => {
@@ -89,7 +85,7 @@ export const EcosystemView: React.FC<EcosystemViewProps> = ({
           <MarketplaceTab apps={apps} setApps={setApps} userId={userId} />
         )}
         {subTab === 'mcp' && <McpTab servers={mcpServers} setServers={setMcpServers} />}
-        {subTab === 'byollm' && <ByollmTab byollm={byollm} setByollm={setByollm} />}
+        {subTab === 'byollm' && <ByollmTab />}
       </div>
     </div>
   );

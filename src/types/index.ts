@@ -221,7 +221,7 @@ export interface AgentTimelineItem {
   id: string;
   /** the kernel's own id of this answer / turn (message_id or task_id of its frame), shown on hover to copy */
   serverId?: string;
-  kind: 'user' | 'assistant' | 'thinking' | 'tool' | 'confirm' | 'diff' | 'note' | 'error' | 'guide' | 'status' | 'plan';
+  kind: 'user' | 'assistant' | 'thinking' | 'tool' | 'confirm' | 'diff' | 'note' | 'error' | 'guide' | 'status' | 'plan' | 'agent_out';
   text?: string;
   timestamp: string | number;
   tool?: string;
@@ -237,6 +237,16 @@ export interface AgentTimelineItem {
   session_id?: string;
   resolved?: 'approved' | 'denied';
   streaming?: boolean;
+  /** a person's line handed to the agent while it worked (taken into the running turn) */
+  midTurn?: boolean;
+  /** an answer the kernel checked: true = every claim backed, false = some not (one word under it, owner 12-06) */
+  checked?: boolean;
+  /** the kernel's own notes on this answer, shown only on hover */
+  details?: string;
+  /** what this turn cost, shown only on hover under the answer */
+  usageLine?: string;
+  /** a message Webbee sent to another agent: to whom */
+  to?: string;
 }
 
 export interface PendingConfirm {
@@ -511,45 +521,6 @@ export interface DesktopInfo {
   mode: string;
 }
 
-export interface ByollmProfile {
-  id: string;
-  name: string;
-  provider: string;
-  model: string;
-  api_key?: string;
-  base_url?: string;
-  is_local: boolean;
-}
-
-export interface ByollmConfig {
-  enabled?: boolean;
-  mode?: 'imperal' | 'byollm';
-  fallback?: 'platform' | 'error';
-  purpose?: 'all' | 'chat' | 'code';
-  provider:
-    | 'imperal_cloud'
-    | 'anthropic'
-    | 'openai'
-    | 'gemini'
-    | 'openrouter'
-    | 'groq'
-    | 'local_ollama'
-    | 'local_lmstudio'
-    | 'local_vllm'
-    | 'ollama'
-    | 'lm_studio';
-  api_key?: string;
-  model: string;
-  base_url?: string;
-  is_local: boolean;
-  local_detected_models?: string[];
-  status: 'ready' | 'error' | 'untested';
-  active_profile?: string;
-  profiles?: ByollmProfile[] | Record<string, ByollmProfile>;
-  local_proxy_port?: number;
-  keychain_backed?: boolean;
-}
-
 // ─── Cloud Account-Synced BYOLLM (/v1/me/llm*) ─────────────────────────────
 
 export type CloudByollmProviderId =
@@ -716,16 +687,6 @@ export interface OpenRouterOAuthExchangeResponse {
   config: CloudByollmConfig;
 }
 
-export interface LocalProviderProbe {
-  id: 'ollama' | 'lm_studio';
-  label: string;
-  endpoint: string;
-  ok: boolean;
-  latency_ms: number;
-  models: string[];
-  error?: string | null;
-}
-
 export interface OAuthLoopbackSession {
   session_id: string;
   callback_url: string;
@@ -825,28 +786,8 @@ export interface ChatAttachmentRef {
   size?: number;
 }
 
-export interface ChatUploadedAttachment {
-  file_id: string;
-  name: string;
-  mime_type?: string;
-  size?: number;
-}
 
-export interface ChatFileUploadRejected {
-  name?: string;
-  reason?: string;
-  message?: string;
-  error?: string;
-}
 
-export interface ChatFileUploadResult {
-  ok: boolean;
-  status: number;
-  payment_required: boolean;
-  items: ChatUploadedAttachment[];
-  rejected: ChatFileUploadRejected[];
-  error?: string;
-}
 
 export interface McpServerConfig {
   id: string;

@@ -76,7 +76,6 @@ import {
   type MacosNavView,
 } from './lib/macosIntegration';
 import type {
-  ByollmConfig,
   CloudByollmConfig,
   DesktopEnabledModules,
   DesktopSettings,
@@ -540,12 +539,6 @@ export function App() {
     waiting: false,
   });
 
-  const [byollm, setByollm] = useState<ByollmConfig>({
-    provider: 'imperal_cloud',
-    model: '',
-    status: 'ready',
-    is_local: false,
-  });
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
   const [apps, setApps] = useState<ExtensionApp[]>([]);
 
@@ -844,12 +837,6 @@ export function App() {
   // Load ecosystem configs once signed in (skip disabled apps module until enabled)
   useEffect(() => {
     if (!user) return;
-    invokeCommand<ByollmConfig>('get_byollm_config')
-      .then((cfg) => {
-        if (cfg) setByollm((prev) => ({ ...prev, ...cfg }));
-      })
-      .catch(() => {});
-
     if (!isPreviewAuthenticated) {
       api
         .getMyLlmConfig()
@@ -1060,7 +1047,7 @@ export function App() {
     handlePatchSettings({ theme: nextTheme });
   }, [resolvedTheme, handlePatchSettings]);
 
-  // ⌘B / Ctrl+B (and the menu event of the same name): the left rail stays narrow, so the key cycles the default
+  // ⌘⇧M / Ctrl+Shift+M (and the menu event of the same name): the left rail stays narrow, so the key cycles the default
   // model tier like the terminal; an open agent pane catches the key first and cycles its own session's tier.
   const [tierNotice, setTierNotice] = useState<{ tier: ModelTier | null; stamp: number }>({ tier: null, stamp: 0 });
   const handleToggleSidebar = useCallback(() => {
@@ -1522,7 +1509,7 @@ export function App() {
                   theme={resolvedTheme}
                 />
               )}
-              {toolsTab === 'byollm' && <ByollmTab byollm={byollm} setByollm={setByollm} />}
+              {toolsTab === 'byollm' && <ByollmTab />}
               {toolsTab === 'mcp' && <McpTab servers={mcpServers} setServers={setMcpServers} />}
               {toolsTab === 'marketplace' && (
                 <MarketplaceTab apps={apps} setApps={setApps} userId={user?.user_id} />
@@ -1532,8 +1519,6 @@ export function App() {
                   user={user}
                   settings={settings}
                   resolvedTheme={resolvedTheme}
-                  byollm={byollm}
-                  setByollm={setByollm}
                   onSaveSettings={handleSaveSettings}
                   onResetSettings={handleResetSettings}
                   onLogout={handleLogout}
@@ -1635,8 +1620,6 @@ export function App() {
             onPatchSettings: handlePatchSettings,
             onResetSettings: handleResetSettings,
             onLogout: handleLogout,
-            byollm,
-            setByollm,
             cloudByollm,
             setCloudByollm,
             mcpServers,
@@ -1667,7 +1650,7 @@ export function App() {
               voiceOpen={mobileVoiceOpen}
               onVoiceOpenChange={setMobileVoiceOpen}
               renderByollm={() => (
-                <ByollmTab byollm={byollm} setByollm={setByollm} cloudOnly />
+                <ByollmTab />
               )}
               renderApps={() =>
                 (activeNav === 'ext_app' || activeNav === 'billing') &&
@@ -1696,8 +1679,6 @@ export function App() {
                   user={user}
                   settings={settings}
                   resolvedTheme={resolvedTheme}
-                  byollm={byollm}
-                  setByollm={setByollm}
                   initialSection={settingsSection === 'machine' ? 'account' : settingsSection}
                   mobileCompact
                   onSaveSettings={handleSaveSettings}

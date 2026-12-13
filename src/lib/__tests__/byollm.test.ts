@@ -39,24 +39,25 @@ describe('Desktop BYOLLM v3 — API client, validation & dual-run contracts', ()
       'openai',
       'google',
       'groq',
-      'local',
     ]);
+    // two modes only: Imperal AI or the person's own cloud key (owner 12-13) - no on-device mode
+    expect(ALL_PROVIDERS.some((p) => (p.id as string) === 'local')).toBe(false);
     expect(ALL_PROVIDERS.some((p) => p.id === 'openai_compatible')).toBe(true);
   });
 
   it('validates Stage 1 API key formats and strips accidental Bearer prefix', () => {
     expect(validateKeyFormat('openrouter', 'sk-or-v1-' + 'a'.repeat(40), false).ok).toBe(true);
     expect(validateKeyFormat('openrouter', 'Bearer sk-or-v1-' + 'a'.repeat(40), false).ok).toBe(true);
-    expect(validateKeyFormat('openrouter', 'not-a-key', false).ok).toBe(false);
+    expect(validateKeyFormat('openrouter', 'short1', false).ok).toBe(false);
     expect(validateKeyFormat('openrouter', 'sk-or-v1-abc def', false).ok).toBe(false);
 
     expect(validateKeyFormat('anthropic', 'sk-ant-api03-' + 'x'.repeat(40), false).ok).toBe(true);
-    expect(validateKeyFormat('anthropic', 'sk-proj-wrong', false).ok).toBe(false);
-
     expect(validateKeyFormat('groq', 'gsk_' + 'z'.repeat(40), false).ok).toBe(true);
-    expect(validateKeyFormat('groq', 'bad_prefix', false).ok).toBe(false);
 
     expect(validateKeyFormat('google', 'AIzaSy' + 'A'.repeat(30), false).ok).toBe(true);
+    // Google's newer key format: the live check decides, never a prefix rule
+    expect(validateKeyFormat('google', 'AQ.' + 'Ab8xYz'.repeat(8), false).ok).toBe(true);
+    expect(validateKeyFormat('openai', 'proj-' + 'k'.repeat(40), false).ok).toBe(true);
     expect(validateKeyFormat('google', 'short', false).ok).toBe(false);
   });
 
@@ -306,12 +307,6 @@ describe('Desktop BYOLLM v3 — API client, validation & dual-run contracts', ()
   });
 
   it('provides clean dual-run bridge fallbacks for new Tauri commands in non-Tauri env', async () => {
-    const probes = await invokeCommand<Array<{ id: string; ok: boolean; endpoint: string }>>(
-      'detect_local_llm_servers'
-    );
-    expect(Array.isArray(probes)).toBe(true);
-    expect(probes.map((p) => p.id)).toEqual(['ollama', 'lm_studio']);
-
     await expect(
       invokeCommand('start_openrouter_oauth_loopback')
     ).rejects.toThrow(/Tauri Desktop runtime/i);

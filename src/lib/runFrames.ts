@@ -10,11 +10,13 @@
  */
 type T = (key: string, fallback?: string) => string;
 
-export type RunLineKind = 'note' | 'error' | 'status' | 'assistant' | 'user';
+export type RunLineKind = 'note' | 'error' | 'status' | 'assistant' | 'user' | 'agent_out';
 
 export interface RunLine {
   kind: RunLineKind;
   text: string;
+  /** agent_out: the other agent */
+  to?: string;
 }
 
 export interface RunFrameResult {
@@ -157,9 +159,10 @@ export function runFrame(evt: Record<string, unknown>, t: T): RunFrameResult | n
     case 'agent_message_sent': {
       const to = str(evt.to);
       const ok = evt.ok !== false;
-      const head = `${ok ? '↗' : '✗'} ${t(ok ? 'run.sent_to' : 'run.not_sent_to')} ${to}`.trim();
-      const note = str(evt.note);
-      return { lines: [{ kind: ok ? 'note' : 'error', text: [head, str(evt.whole), note].filter(Boolean).join('\n') }], endsRun: false };
+      // sent: Webbee's own message as a card (owner 12-13: it showed as a grey line with the delivery receipt)
+      if (ok) return { lines: [{ kind: 'agent_out', text: str(evt.whole), to }], endsRun: false };
+      const head = `✗ ${t('run.not_sent_to')} ${to}`.trim();
+      return { lines: [{ kind: 'error', text: [head, str(evt.whole), str(evt.note)].filter(Boolean).join('\n') }], endsRun: false };
     }
     default:
       return null;

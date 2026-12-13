@@ -96,55 +96,6 @@ describe('Unified File Bus v1 (src/lib/files.ts)', () => {
     expect(res.file?.mime).toBe('application/pdf');
   });
 
-  it('falls back transparently to legacy file-reader when POST /v1/files returns 404', async () => {
-    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.endsWith('/v1/files')) {
-        return new Response(JSON.stringify({ detail: 'Not Found' }), { status: 404 });
-      }
-      return new Response('{}', { status: 404 });
-    }) as typeof fetch;
-
-    const legacyUpload = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      payment_required: false,
-      items: [
-        {
-          file_id: 'fil_legacy_77',
-          name: 'banner.png',
-          mime_type: 'image/png',
-          size: 512,
-        },
-      ],
-      rejected: [],
-    });
-
-    const transport = createHttpFileBusTransport({
-      gatewayUrl: 'https://auth.imperal.io',
-      accessToken: 'tok_test',
-      fetchImpl,
-      legacyUpload,
-    });
-
-    const res = await uploadFileToBus(
-      {
-        name: 'banner.png',
-        mime_type: 'image/png',
-        size: 512,
-        data_base64: 'iVBORw0KGgo=',
-        scope: 'chat',
-      },
-      transport
-    );
-
-    expect(res.ok).toBe(true);
-    expect(res.mode).toBe('legacy');
-    expect(res.file?.file_id).toBe('fil_legacy_77');
-    expect(res.file?.mime).toBe('image/png');
-    expect(legacyUpload).toHaveBeenCalledTimes(1);
-  });
-
   it('supports list, get, content download, signed-url, and delete over /v1/files*', async () => {
     const calls: string[] = [];
     const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

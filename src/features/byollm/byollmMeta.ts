@@ -8,7 +8,7 @@ import type {
   ReasoningEffort,
 } from '../../types';
 
-export type ProviderAvatarId = CloudByollmProviderId | 'local';
+export type ProviderAvatarId = CloudByollmProviderId;
 
 export interface ProviderMeta {
   id: ProviderAvatarId;
@@ -20,9 +20,7 @@ export interface ProviderMeta {
   primary: boolean;
   recommended?: boolean;
   supportsOAuth?: boolean;
-  isLocal?: boolean;
   requiresBaseUrl?: boolean;
-  keyPrefixHint?: string;
   keyPlaceholder?: string;
   consoleUrl?: string;
   consoleLabelEn?: string;
@@ -42,7 +40,6 @@ export const PRIMARY_PROVIDERS: ProviderMeta[] = [
     primary: true,
     recommended: true,
     supportsOAuth: true,
-    keyPrefixHint: 'sk-or-v1-...',
     keyPlaceholder: 'sk-or-v1-...',
     consoleUrl: 'https://openrouter.ai/keys',
     consoleLabelEn: 'Open OpenRouter Keys',
@@ -58,7 +55,6 @@ export const PRIMARY_PROVIDERS: ProviderMeta[] = [
     accentBg: 'color-mix(in srgb, #d97757 18%, transparent)',
     accentText: '#d97757',
     primary: true,
-    keyPrefixHint: 'sk-ant-...',
     keyPlaceholder: 'sk-ant-api03-...',
     consoleUrl: 'https://console.anthropic.com/settings/keys',
     consoleLabelEn: 'Open Anthropic Console',
@@ -74,7 +70,6 @@ export const PRIMARY_PROVIDERS: ProviderMeta[] = [
     accentBg: 'color-mix(in srgb, #10a37f 18%, transparent)',
     accentText: '#10a37f',
     primary: true,
-    keyPrefixHint: 'sk-...',
     keyPlaceholder: 'sk-proj-...',
     consoleUrl: 'https://platform.openai.com/api-keys',
     consoleLabelEn: 'Open OpenAI API Keys',
@@ -90,8 +85,7 @@ export const PRIMARY_PROVIDERS: ProviderMeta[] = [
     accentBg: 'color-mix(in srgb, #4285f4 18%, transparent)',
     accentText: '#4285f4',
     primary: true,
-    keyPrefixHint: 'AIza...',
-    keyPlaceholder: 'AIzaSy...',
+    keyPlaceholder: 'Google AI Studio API key',
     consoleUrl: 'https://aistudio.google.com/apikey',
     consoleLabelEn: 'Open Google AI Studio',
     consoleLabelRu: 'Открыть Google AI Studio',
@@ -106,25 +100,12 @@ export const PRIMARY_PROVIDERS: ProviderMeta[] = [
     accentBg: 'color-mix(in srgb, #f55036 18%, transparent)',
     accentText: '#f55036',
     primary: true,
-    keyPrefixHint: 'gsk_...',
     keyPlaceholder: 'gsk_...',
     consoleUrl: 'https://console.groq.com/keys',
     consoleLabelEn: 'Open Groq Console',
     consoleLabelRu: 'Открыть Groq Console',
     descriptionEn: 'Ultra-low-latency inference via Groq Cloud.',
     descriptionRu: 'Сверхбыстрый инференс через Groq Cloud.',
-  },
-  {
-    id: 'local',
-    label: 'Local',
-    shortLabel: 'Local',
-    monogram: 'LC',
-    accentBg: 'color-mix(in srgb, var(--imp-color-success) 18%, transparent)',
-    accentText: 'var(--imp-color-success)',
-    primary: true,
-    isLocal: true,
-    descriptionEn: 'Run Ollama or LM Studio on this machine with zero cloud key storage.',
-    descriptionRu: 'Запуск Ollama или LM Studio локально на этом компьютере без облачных ключей.',
   },
 ];
 
@@ -137,7 +118,6 @@ export const SECONDARY_PROVIDERS: ProviderMeta[] = [
     accentBg: 'color-mix(in srgb, #6366f1 18%, transparent)',
     accentText: '#6366f1',
     primary: false,
-    keyPrefixHint: 'sk-...',
     keyPlaceholder: 'sk-...',
     consoleUrl: 'https://dashscope.console.aliyun.com/apiKey',
     consoleLabelEn: 'Open Qwen DashScope Keys',
@@ -153,7 +133,6 @@ export const SECONDARY_PROVIDERS: ProviderMeta[] = [
     accentBg: 'color-mix(in srgb, #0ea5e9 18%, transparent)',
     accentText: '#0ea5e9',
     primary: false,
-    keyPrefixHint: 'sk-...',
     keyPlaceholder: 'sk-...',
     consoleUrl: 'https://platform.moonshot.ai/console/api-keys',
     consoleLabelEn: 'Open Moonshot Console',
@@ -169,7 +148,6 @@ export const SECONDARY_PROVIDERS: ProviderMeta[] = [
     accentBg: 'color-mix(in srgb, #8b5cf6 18%, transparent)',
     accentText: '#8b5cf6',
     primary: false,
-    keyPrefixHint: 'API key',
     keyPlaceholder: 'Paste Zhipu API key...',
     consoleUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
     consoleLabelEn: 'Open Zhipu Console',
@@ -403,92 +381,18 @@ export function validateKeyFormat(
     };
   }
 
-  switch (provider) {
-    case 'openrouter':
-      if (!key.startsWith('sk-or-') || key.length < 32) {
-        return {
-          ok: false,
-          cleaned: key,
-          message: isRu
-            ? 'Это не похоже на корректный API-ключ OpenRouter.'
-            : "This doesn't look like a valid OpenRouter API key.",
-          hint: isRu
-            ? 'Ключ OpenRouter начинается с sk-or-v1-... (минимум 32 символа).'
-            : 'Check that you copied the full key (expected sk-or-v1-...).',
-        };
-      }
-      return { ok: true, cleaned: key };
-    case 'anthropic':
-      if (!key.startsWith('sk-ant-') || key.length < 40) {
-        return {
-          ok: false,
-          cleaned: key,
-          message: isRu
-            ? 'Это не похоже на корректный API-ключ Anthropic.'
-            : "This doesn't look like a valid Anthropic API key.",
-          hint: isRu
-            ? 'Ключ Anthropic начинается с sk-ant-... (минимум 40 символов).'
-            : 'Check that you copied the full key (expected sk-ant-...).',
-        };
-      }
-      return { ok: true, cleaned: key };
-    case 'openai':
-      if (!key.startsWith('sk-') || key.length < 32) {
-        return {
-          ok: false,
-          cleaned: key,
-          message: isRu
-            ? 'Это не похоже на корректный API-ключ OpenAI.'
-            : "This doesn't look like a valid OpenAI API key.",
-          hint: isRu
-            ? 'Ключ OpenAI начинается с sk-... (минимум 32 символа).'
-            : 'Check that you copied the full key (expected sk-...).',
-        };
-      }
-      return { ok: true, cleaned: key };
-    case 'google':
-      if (!key.startsWith('AIza') || key.length < 30) {
-        return {
-          ok: false,
-          cleaned: key,
-          message: isRu
-            ? 'Это не похоже на корректный API-ключ Google AI Studio.'
-            : "This doesn't look like a valid Google AI Studio API key.",
-          hint: isRu
-            ? 'Ключ Google AI Studio начинается с AIza... (минимум 30 символов).'
-            : 'Check that you copied the full key (expected AIza...).',
-        };
-      }
-      return { ok: true, cleaned: key };
-    case 'groq':
-      if (!key.startsWith('gsk_') || key.length < 32) {
-        return {
-          ok: false,
-          cleaned: key,
-          message: isRu
-            ? 'Это не похоже на корректный API-ключ Groq.'
-            : "This doesn't look like a valid Groq API key.",
-          hint: isRu
-            ? 'Ключ Groq начинается с gsk_... (минимум 32 символа).'
-            : 'Check that you copied the full key (expected gsk_...).',
-        };
-      }
-      return { ok: true, cleaned: key };
-    default:
-      if (provider !== 'openai_compatible' && key.length < 16) {
-        return {
-          ok: false,
-          cleaned: key,
-          message: isRu
-            ? 'Ключ выглядит слишком коротким.'
-            : 'This API key looks too short.',
-          hint: isRu
-            ? 'Проверьте, что скопировали ключ целиком.'
-            : 'Check that you copied the full key.',
-        };
-      }
-      return { ok: true, cleaned: key };
+  // no prefix rules (owner 12-13: a fresh Gemini key in Google's new AQ. format was turned away here): providers
+  // change their key formats, only the live check at the provider says whether a key works
+  // the same rule as the gateway (byollm_ssrf: empty, spaces or shorter than 8 are refused, nothing else)
+  if (provider !== 'openai_compatible' && key.length < 8) {
+    return {
+      ok: false,
+      cleaned: key,
+      message: isRu ? 'Ключ выглядит слишком коротким.' : 'This API key looks too short.',
+      hint: isRu ? 'Проверьте, что скопировали ключ целиком.' : 'Check that you copied the full key.',
+    };
   }
+  return { ok: true, cleaned: key };
 }
 
 export function validateClientKeyFormat(

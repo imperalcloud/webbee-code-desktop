@@ -27,13 +27,6 @@ describe('Bridge Subsystem', () => {
     expect(servers).toEqual([]);
   });
 
-  it('returns unconfigured BYOLLM config in browser/test mode without fabricated model', async () => {
-    const config = await invokeCommand<{ provider: string; model: string; status: string }>('get_byollm_config');
-    expect(config).toHaveProperty('provider', 'imperal_cloud');
-    expect(config).toHaveProperty('model', '');
-    expect(config).toHaveProperty('status', 'unavailable');
-  });
-
   it('handles Zero-Trust unavailable test_mcp_server in browser/test mode', async () => {
     const result = await invokeCommand<{ ok: boolean; error?: string }>('test_mcp_server', { id: 'mcp-1' });
     expect(result.ok).toBe(false);
@@ -80,20 +73,6 @@ describe('Bridge Subsystem', () => {
 
     const offlineRes = await invokeCommand<{ ok: boolean }>('open_offline_fallback');
     expect(offlineRes.ok).toBe(true);
-  });
-
-  it('handles Zero-Trust unavailable chat_upload_file in browser/test mode', async () => {
-    const res = await invokeCommand<{
-      ok: boolean;
-      status: number;
-      payment_required: boolean;
-      items: unknown[];
-      error?: string;
-    }>('chat_upload_file', { name: 'a.txt', size: 3, data_base64: 'YWJj' });
-    expect(res.ok).toBe(false);
-    expect(res.status).toBe(503);
-    expect(res.payment_required).toBe(false);
-    expect(res.items).toEqual([]);
   });
 
   it('invokes Tauri IPC when running inside Tauri runtime', async () => {

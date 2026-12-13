@@ -471,63 +471,6 @@ describe('ApiClient Subsystem — OpenAPI Contract & Device Flow', () => {
     });
   });
 
-  it('uploads chat files via POST /v1/extensions/file-reader/call and handles 402/rejections', async () => {
-    api.setToken('eyJhbGciOiJub25lIn0.eyJ1c2VyX2lkIjoiaW1wX3VfMTIzIn0.');
-    let capturedUrl: string | undefined;
-    let capturedBody: string | undefined;
-    globalThis.fetch = vi.fn().mockImplementationOnce(async (url, opts) => {
-      capturedUrl = String(url);
-      capturedBody = opts?.body as string;
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          status: 'success',
-          data: {
-            items: [{ file_id: 'file_abc_1', name: 'notes.txt', mime_type: 'text/plain', size: 12 }],
-            rejected: [],
-          },
-        }),
-      } as unknown as Response;
-    });
-
-    const okRes = await api.uploadChatFile({
-      name: 'notes.txt',
-      mime_type: 'text/plain',
-      size: 12,
-      data_base64: 'aGVsbG8gd29ybGQ=',
-    });
-    expect(capturedUrl).toBe(`${DEFAULT_GATEWAY_URL}/v1/extensions/file-reader/call`);
-    const body = JSON.parse(capturedBody || '{}');
-    expect(body.user_id).toBe('imp_u_123');
-    expect(body.function).toBe('receive_files');
-    expect(body.params.files[0]).toEqual({
-      data_base64: 'aGVsbG8gd29ybGQ=',
-      name: 'notes.txt',
-      mime_type: 'text/plain',
-      size: 12,
-    });
-    expect(okRes.ok).toBe(true);
-    expect(okRes.items[0].file_id).toBe('file_abc_1');
-
-    // HTTP 402 File Reader subscription required
-    globalThis.fetch = vi.fn().mockResolvedValueOnce({
-      ok: false,
-      status: 402,
-      json: async () => ({ detail: 'Subscription required' }),
-    } as unknown as Response);
-    const payRes = await api.uploadChatFile({
-      name: 'notes.txt',
-      mime_type: 'text/plain',
-      size: 12,
-      data_base64: 'aGVsbG8=',
-    });
-    expect(payRes.ok).toBe(false);
-    expect(payRes.status).toBe(402);
-    expect(payRes.payment_required).toBe(true);
-    expect(payRes.error).toContain('Subscription required');
-  });
-
   it('caps attachments to 20 items in POST /v1/chat/send', async () => {
     let capturedBody: string | undefined;
     globalThis.fetch = vi.fn().mockImplementationOnce(async (_url, opts) => {

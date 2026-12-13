@@ -338,28 +338,17 @@ export const GuideDialogueMessage: React.FC<{
   const clean = text.trim();
   if (!clean) return null;
 
+  // a quiet line in Webbee's column (owner 12-13: the bordered Guide card repeated several times a turn and
+  // weighed the chat down); the compass says who speaks, the words stay readable
   return (
     <div
       data-testid="guide-dialogue-message"
       data-guide-phase={phase || undefined}
-      className={`rounded-2xl rounded-bl-sm border border-[var(--imp-color-accent)]/35 bg-[var(--imp-color-accent)]/10 px-3.5 py-2.5 text-body shadow-xs select-text ${
-        compact ? 'text-[13px] leading-relaxed' : 'text-[13.5px] leading-relaxed'
-      }`}
+      title={isRu ? 'Гид' : 'Guide'}
+      className={`flex items-start gap-2 pl-1 text-muted select-text ${compact ? 'text-[13px]' : 'text-[13.5px]'} leading-relaxed`}
     >
-      <div className="flex items-center gap-1.5 mb-1">
-        <Compass
-          className={`h-3.5 w-3.5 text-[var(--imp-color-accent)] shrink-0 ${
-            live ? 'animate-pulse' : ''
-          }`}
-        />
-        <span className="text-xs font-semibold tracking-tight text-[var(--imp-color-accent)]">
-          ✧ {isRu ? 'Гид' : 'Guide'}
-        </span>
-        {live && (
-          <span className="inline-flex h-1.5 w-1.5 rounded-full bg-[var(--imp-color-accent)] animate-pulse" />
-        )}
-      </div>
-      <div className="whitespace-pre-wrap break-words text-body">{clean}</div>
+      <Compass className={`h-3.5 w-3.5 mt-[3px] shrink-0 text-[var(--imp-color-accent)] ${live ? 'animate-pulse' : ''}`} aria-label={isRu ? 'Гид' : 'Guide'} />
+      <div className="whitespace-pre-wrap break-words">{clean}</div>
     </div>
   );
 };

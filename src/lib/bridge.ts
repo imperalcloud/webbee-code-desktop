@@ -77,12 +77,6 @@ const fallbackState = {
     user_id: '',
   },
   settings: { ...DEFAULT_DESKTOP_SETTINGS },
-  byollm: {
-    provider: 'imperal_cloud' as const,
-    model: '',
-    status: 'unavailable' as const,
-    is_local: false,
-  },
   mcpServers: [] as Array<{
     id: string;
     name: string;
@@ -133,44 +127,6 @@ export async function invokeCommand<T = unknown>(
       } as unknown as T;
 
     // ─── BYOLLM & MCP ──────────────────────────────────────────────────
-    case 'get_byollm_config':
-      return { ...fallbackState.byollm } as unknown as T;
-
-    case 'save_byollm_config':
-      Object.assign(fallbackState.byollm, (args.config as Record<string, unknown>) || args);
-      return { success: true } as unknown as T;
-
-    case 'test_local_llm_proxy':
-      return {
-        ok: false,
-        endpoint: (args.endpoint as string) || 'http://127.0.0.1:11434',
-        models: [],
-        latency_ms: 0,
-        error: 'недоступно',
-      } as unknown as T;
-
-    case 'detect_local_llm_servers':
-      return [
-        {
-          id: 'ollama',
-          label: 'Ollama',
-          endpoint: 'http://127.0.0.1:11434',
-          ok: false,
-          latency_ms: 0,
-          models: [],
-          error: 'Desktop runtime required',
-        },
-        {
-          id: 'lm_studio',
-          label: 'LM Studio',
-          endpoint: 'http://127.0.0.1:1234',
-          ok: false,
-          latency_ms: 0,
-          models: [],
-          error: 'Desktop runtime required',
-        },
-      ] as unknown as T;
-
     case 'start_openrouter_oauth_loopback':
       throw new Error('OpenRouter loopback OAuth requires Tauri Desktop runtime');
 
@@ -327,16 +283,6 @@ export async function invokeCommand<T = unknown>(
         ok: false,
         status: 503,
         error: 'недоступно: отправка сообщения требует подключения к шлюзу Imperal',
-      } as unknown as T;
-
-    case 'chat_upload_file':
-      return {
-        ok: false,
-        status: 503,
-        payment_required: false,
-        items: [],
-        rejected: [],
-        error: 'недоступно: загрузка файлов требует подключения к шлюзу Imperal',
       } as unknown as T;
 
     // ─── Unified File Bus v1 (/v1/files*) browser fallbacks ────────────

@@ -333,11 +333,16 @@ describe('macosIntegration module', () => {
     expect(win.dispatchKeydown({ key: 'n', metaKey: true })).toBe(true);
     expect(handlers.onNewConversation).toHaveBeenCalledTimes(1);
 
-    expect(win.dispatchKeydown({ key: 'b', metaKey: true })).toBe(true);
+    expect(win.dispatchKeydown({ key: 'm', metaKey: true, shiftKey: true })).toBe(true);
     expect(handlers.onToggleSidebar).toHaveBeenCalledTimes(1);
 
-    // ⌘B cycles the tier also while the caret is in a prompt field
-    expect(win.dispatchKeydown({ key: 'b', metaKey: true, target: { tagName: 'TEXTAREA' } as unknown as EventTarget })).toBe(true);
+    // ⌘⇧M cycles the tier also while the caret is in a prompt field
+    expect(win.dispatchKeydown({ key: 'M', metaKey: true, shiftKey: true, target: { tagName: 'TEXTAREA' } as unknown as EventTarget })).toBe(true);
+    expect(handlers.onToggleSidebar).toHaveBeenCalledTimes(2);
+
+    // ⌘B is "to the background" in an agent and ⌘Z is undo (owner 12-13): neither is taken here
+    expect(win.dispatchKeydown({ key: 'b', metaKey: true })).toBe(false);
+    expect(win.dispatchKeydown({ key: 'z', metaKey: true })).toBe(false);
     expect(handlers.onToggleSidebar).toHaveBeenCalledTimes(2);
 
     expect(win.dispatchKeydown({ key: 'k', metaKey: true })).toBe(true);

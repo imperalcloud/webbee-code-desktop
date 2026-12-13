@@ -39,6 +39,8 @@ export interface QueuedMessageItem {
   id: string;
   text: string;
   createdAt: number;
+  /** the id the kernel dedups and drops by (the terminal webbee's steer_iid) */
+  steerIid?: string;
 }
 
 export interface AgentSessionRuntimeState extends PersistedAgentSession {

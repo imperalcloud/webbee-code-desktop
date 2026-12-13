@@ -55,7 +55,6 @@ import {
 } from '../mobile/mobileVoice';
 import type {
   AgentMode,
-  ByollmConfig,
   DesktopSettings,
   ModelTier,
   SystemResourcesInfo,
@@ -79,8 +78,6 @@ export interface SettingsTabProps {
   user: UserAccount | null;
   settings: DesktopSettings;
   resolvedTheme: 'dark' | 'light';
-  byollm: ByollmConfig;
-  setByollm: React.Dispatch<React.SetStateAction<ByollmConfig>>;
   initialSection?: SettingsSection;
   onSaveSettings: (next: DesktopSettings) => Promise<void>;
   onResetSettings: () => Promise<void>;
@@ -118,8 +115,6 @@ export function SettingsTab({
   user,
   settings,
   resolvedTheme,
-  byollm,
-  setByollm,
   initialSection,
   onSaveSettings,
   onResetSettings,
@@ -957,7 +952,7 @@ export function SettingsTab({
             {/* AI & BYOLLM SECTION */}
             {section === 'ai' && (
               <>
-                <ByollmTab byollm={byollm} setByollm={setByollm} cloudOnly={mobileCompact} />
+                <ByollmTab />
 
                 {/* Default Agent Mode & Tier */}
                 <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">

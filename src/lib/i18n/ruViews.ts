@@ -68,7 +68,7 @@ export const RU_VIEWS_MESSAGES: Record<string, string> = {
   'machine.search': 'Поиск',
   'machine.git': 'Git',
   'machine.terminal': 'Терминал',
-  'machine.toggle_files_title': 'Показать/скрыть дерево файлов (Ctrl+B)',
+  'machine.toggle_files_title': 'Показать или скрыть дерево файлов',
   'machine.toggle_terminal_title': 'Показать/скрыть встроенный терминал (Ctrl+J)',
   'machine.collapse_pty': 'Свернуть PTY',
   'machine.expand_pty': 'Развернуть PTY',

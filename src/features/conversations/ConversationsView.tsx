@@ -1,7 +1,7 @@
 import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
 import { useStickToBottom } from '../../lib/stickToBottom';
-import { agentCloudId, turnAnswerIndex } from './agentSessionsStore';
+import { agentCloudId, turnAnswerIndex, type QueuedMessageItem } from './agentSessionsStore';
 import { useExclusivePopover } from '../../lib/popover';
 import { DEPLOY_AGENT_EVENT, takeDeployAgentRequest } from '../../lib/deployAgentRequest';
 import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '../../components/SidebarSection';
@@ -32,7 +32,6 @@ import {
   Hash,
   Radio,
   Copy,
-  Square,
   Plus,
   Bot,
   Smartphone,
@@ -78,6 +77,7 @@ import {
 } from '../../lib/notifications';
 import { useI18n, formatIsoShort, formatIsoExact, isPreviewRuntime, UiMarkdown } from '../../lib/ui-helpers';
 import { AgentMessageCard } from '../../components/AgentMessageCard';
+import { ChatBubble } from '../../components/ChatBubble';
 import { CloudSyncBadge } from '../../components/CloudSyncBadge';
 import { ProjectRow } from '../../components/ProjectRow';
 import { WebbeeAvatar } from '../../components/WebbeeAvatar';
@@ -803,7 +803,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [telegramBusy, setTelegramBusy] = useState(false);
   const [telegramError, setTelegramError] = useState<string | null>(null);
   const [telegramCopied, setTelegramCopied] = useState(false);
-  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
@@ -1058,9 +1057,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               waiting: t('machine.waiting_reply'),
               kernel: t('machine.kernel_notes'),
             });
-            const timeline = notes.length
-              ? [...answered, { id: makeId('proof'), kind: 'note' as const, text: notes.join('\n'), timestamp: now }]
-              : answered;
+            // the check is one word under the answer, the kernel's notes only on hover (owner 12-06: no kernel debug
+            // in the chat; 12-13: the "proof: L1 read ..." line was noise)
+            const proof = parseProof((evt as Record<string, unknown>).proof);
+            const meta = {
+              ...(proof ? { checked: proof.wrong.length === 0 } : {}),
+              ...(notes.length ? { details: notes.join('\n') } : {}),
+            };
+            const lastAnswer = answered.map((m) => m.kind).lastIndexOf('assistant');
+            const timeline =
+              lastAnswer >= 0 && Object.keys(meta).length ? answered.map((m, i) => (i === lastAnswer ? { ...m, ...meta } : m)) : answered;
             next = finalEndsRun(evt as Record<string, unknown>)
               ? { ...target, timeline, running: false, pendingConfirm: null, proofMode: '', updatedAt: new Date(now).toISOString() }
               : { ...target, timeline, updatedAt: new Date(now).toISOString() };
@@ -1270,9 +1276,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             // closes the turn with its footer line in the feed, like the terminal (spec 2026-12-12 section 8)
             const usage = nextUsage(evt as Record<string, unknown>, target.usage);
             const footer = turnFooterLine(evt as Record<string, unknown>, usage, t);
-            next = footer
-              ? { ...target, usage, timeline: [...target.timeline, { id: makeId('turn'), kind: 'note', text: footer, timestamp: now }] }
-              : { ...target, usage };
+            // the turn's cost sits under its answer, seen on hover (not a line of its own)
+            const lastAnswer = target.timeline.map((m) => m.kind).lastIndexOf('assistant');
+            next =
+              footer && lastAnswer >= 0
+                ? { ...target, usage, timeline: target.timeline.map((m, i) => (i === lastAnswer ? { ...m, usageLine: footer } : m)) }
+                : { ...target, usage };
             break;
           }
           case 'spend_warning':
@@ -1325,6 +1334,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               kind: l.kind,
               text: l.text,
               timestamp: now,
+              ...(l.to ? { to: l.to } : {}),
               ...(l.kind === 'assistant' ? { streaming: false } : {}),
             }));
             if (!lines.length && !res.endsRun) break;
@@ -1389,12 +1399,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const handleDeployAgentInPickedFolder = useCallback(async () => {
     if (!enableLocalCoding) return;
     const proj = await pickProjectFromOs();
-    if (!proj) {
-      handleDeployNewAgent(activeProject ?? null);
-      return;
-    }
+    // the folder window was closed with Cancel: no agent is made (owner 12-13: Cancel still made one)
+    if (!proj) return;
     handleDeployNewAgent(proj);
-  }, [enableLocalCoding, pickProjectFromOs, handleDeployNewAgent, activeProject]);
+  }, [enableLocalCoding, pickProjectFromOs, handleDeployNewAgent]);
 
   // a request from another screen (Agents room "New agent") runs this one start
   useEffect(() => {
@@ -1457,17 +1465,38 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     [updateAgentSession]
   );
 
+  /** Hands a follow-up to the agent's running turn; true when the gateway took it - it is then shown in the chat
+   *  as the person's message, marked as given during the work. */
+  const injectIntoRunningAgent = useCallback(
+    async (session: AgentSessionRuntimeState, item: QueuedMessageItem): Promise<boolean> => {
+      const cloudId = agentCloudId(session);
+      if (!cloudId || !item.steerIid) return false;
+      const ok = await api.injectAgentMessage(cloudId, item.text, item.steerIid).catch(() => false);
+      if (!ok) return false;
+      updateAgentSession(session.id, (s) => ({
+        ...s,
+        queuedMessages: (s.queuedMessages || []).filter((q) => q.id !== item.id),
+        timeline: [
+          ...s.timeline,
+          { id: `user_${item.steerIid}`, kind: 'user', text: item.text, timestamp: Date.now(), midTurn: true },
+        ],
+      }));
+      return true;
+    },
+    [updateAgentSession]
+  );
+
   const handleAgentSendTask = useCallback(
     async (sessionId: string, text: string) => {
       const session = agentSessionsRef.current.find((s) => s.id === sessionId);
       if (!session) return;
       const now = Date.now();
       if (session.running) {
-        const queuedItem = {
-          id: `q_${now}_${Math.random().toString(36).slice(2, 6)}`,
-          text,
-          createdAt: now,
-        };
+        const steerIid = `${now.toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+        const queuedItem = { id: `q_${steerIid}`, text, createdAt: now, steerIid };
+        // the same path as the terminal webbee: the running turn takes it at its next step (owner 12-13: a
+        // follow-up during a marathon used to wait for the turn's end - for hours)
+        if (await injectIntoRunningAgent(session, queuedItem)) return;
         updateAgentSession(sessionId, (s) => ({
           ...s,
           queuedMessages: [...(s.queuedMessages || []), queuedItem],
@@ -1512,6 +1541,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   kind: l.kind,
                   text: l.text,
                   timestamp: now,
+                  ...(l.to ? { to: l.to } : {}),
                   ...(l.kind === 'assistant' ? { streaming: false } : {}),
                 }));
                 if (!lines.length && !res.endsRun) return s;
@@ -1700,7 +1730,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     [updateAgentSession, effectiveUpdateSettings]
   );
 
-  // Auto-dispatch queued messages FIFO when an agent session finishes its current turn
+  // Queued follow-ups: while the agent works they are handed to its running turn (a retry every 10 s when the
+  // gateway could not take one); when no turn runs, the next one starts with them (FIFO)
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      for (const sess of agentSessionsRef.current) {
+        const first = sess.queuedMessages?.[0];
+        if (!sess.running || !first || drainingAgentQueuesRef.current.has(sess.id)) continue;
+        drainingAgentQueuesRef.current.add(sess.id);
+        const item = first.steerIid ? first : { ...first, steerIid: first.id.replace(/^q_/, '') };
+        void injectIntoRunningAgent(sess, item).finally(() => drainingAgentQueuesRef.current.delete(sess.id));
+      }
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [injectIntoRunningAgent]);
+
   useEffect(() => {
     for (const sess of agentSessions) {
       if (
@@ -4832,6 +4876,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       {/* Center Canvas: Isolated Local/Remote Agent Pane OR Panel Hub Cloud Chat */}
       {activeAgent ? (
         <LocalAgentPane
+          // one pane per agent: its unsent text, attachments and open menus never show in another agent
+          key={activeAgent.id}
           session={activeAgent}
           settings={effectiveSettings}
           resolvedTheme={effectiveTheme}
@@ -5114,24 +5160,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   }
 
                   return (
-                    <div
+                    <ChatBubble
                       key={m.id || `msg_${idx}`}
-                      className={`group/msg flex ${isUser ? 'justify-end' : 'justify-start'} ${gap}`}
+                      role={isUser ? 'user' : 'assistant'}
+                      content={m.content || ''}
+                      radiusClass={radius}
+                      showAvatar={showAvatar}
+                      gapClass={gap}
+                      isRu={isRu}
+                      speaking={speakingMsgId === m.id}
+                      onSpeak={() => void handleSpeakMessage(m.id, m.content || '')}
+                      speakLabel={t('chat.voice_speak')}
                       // the hover line is driven by the app itself (a CSS-only group hover proved unreliable)
-                      onMouseEnter={() => setHoveredMsgId(m.id)}
-                      onMouseLeave={() => setHoveredMsgId((cur) => (cur === m.id ? null : cur))}
-                    >
-                      {isAssistant && (
-                        <div className="w-8 shrink-0 hidden sm:flex items-end justify-center mr-1">
-                          {showAvatar && (
-                            <div className="mb-0.5">
-                              <WebbeeAvatar size="sm" />
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      <div className="flex flex-col gap-1.5 max-w-[90%] sm:max-w-[82%] md:max-w-[75%]">
+                      onHoverChange={(h) => setHoveredMsgId((cur) => (h ? m.id : cur === m.id ? null : cur))}
+                      above={
+                        <>
                         {/* the kind of message above its bubble, as in the panel: function call, cloud agent... */}
                         {isAssistant && (
                           <MessageKindChip kind={messageKind(m.raw ?? (m as unknown as Record<string, unknown>))} isRu={isRu} />
@@ -5173,73 +5216,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             </div>
                           );
                         })()}
-
-                        <div
-                          className={`group relative px-3.5 py-2.5 text-sm leading-relaxed select-text ${radius} ${
-                            isUser
-                              ? 'bg-blue-600 text-white shadow-sm'
-                              : 'bg-panel border border-hair text-body'
-                          }`}
-                        >
-                          <div
-                            className={`${
-                              speakingMsgId === m.id
-                                ? 'opacity-100'
-                                : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
-                            } transition-opacity absolute -top-3 ${
-                              isUser ? 'left-2' : 'right-2'
-                            } flex items-center gap-0.5 rounded-lg border border-hair bg-panel px-1 py-0.5 shadow-md select-none`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                navigator.clipboard?.writeText(m.content || '').catch(() => {});
-                                setCopiedMsgId(m.id);
-                                setTimeout(() => setCopiedMsgId(null), 1500);
-                              }}
-                              className="p-1 rounded text-muted hover:text-body"
-                              title={isRu ? 'Копировать' : 'Copy'}
-                              aria-label={isRu ? 'Копировать' : 'Copy'}
-                            >
-                              {copiedMsgId === m.id ? (
-                                <Check className="h-3 w-3 text-emerald-400" />
-                              ) : (
-                                <Copy className="h-3 w-3" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleSpeakMessage(m.id, m.content || '')}
-                              className={`p-1 rounded transition-colors ${
-                                speakingMsgId === m.id
-                                  ? 'text-primary bg-[var(--imp-color-primary)]/12'
-                                  : 'text-muted hover:text-body'
-                              }`}
-                              title={
-                                speakingMsgId === m.id
-                                  ? isRu
-                                    ? 'Остановить озвучку'
-                                    : 'Stop playback'
-                                  : t('chat.voice_speak')
-                              }
-                              aria-label={
-                                speakingMsgId === m.id
-                                  ? isRu
-                                    ? 'Остановить озвучку'
-                                    : 'Stop playback'
-                                  : t('chat.voice_speak')
-                              }
-                            >
-                              {speakingMsgId === m.id ? (
-                                <Square className="h-3 w-3 fill-current" />
-                              ) : (
-                                <Volume2 className="h-3 w-3" />
-                              )}
-                            </button>
-                          </div>
-
-                          {isUser ? (
-                            (() => {
+                        </>
+                      }
+                      userContent={isUser ? (() => {
                               const { folder, text } = splitLocalFolderNote(m.content);
                               return (
                                 <>
@@ -5251,13 +5230,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                                   <div className="whitespace-pre-wrap break-words text-[13.5px]">{text}</div>
                                 </>
                               );
-                            })()
-                          ) : (
-                            <div className="text-[13.5px]">
-                              <UiMarkdown content={m.content || ''} />
-                            </div>
-                          )}
-
+                            })() : undefined}
+                      extra={
+                        <>
                           {Array.isArray(m.attachments) && m.attachments.length > 0 && (
                             <div className="mt-2 flex flex-wrap gap-1.5">
                               {m.attachments.map((att, aIdx) => (
@@ -5275,8 +5250,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                               ))}
                             </div>
                           )}
-                        </div>
-
+                        </>
+                      }
+                      footer={
+                        <>
                         {(time || m.surface) && (() => {
                           // the source only where it changes (started in Telegram, went on here), in words
                           // every message says from which device and when (as the panel does, owner 12-12)
@@ -5333,8 +5310,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             ))}
                           </div>
                         )}
-                      </div>
-                    </div>
+                        </>
+                      }
+                    />
                   );
                 })}
 
@@ -5489,7 +5467,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     props: {
                       accept: '*',
                       multiple: true,
-                      max_size_mb: 29,
+                      max_size_mb: MAX_FILE_MB,
                       max_files: 10,
                       variant: 'compact',
                       show_previews: true,

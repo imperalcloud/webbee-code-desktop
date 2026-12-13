@@ -1,4 +1,3 @@
-import { FILE_TOO_LARGE, MAX_FILE_BUS_BASE64_LEN } from './fileLimits';
 import { gatewayFetch, invokeCommand, isTauriEnvironment } from './bridge';
 import { beginGlobalLoading } from './globalLoading';
 import { getClientSurface } from '../features/mobile/platform';
@@ -10,9 +9,6 @@ import {
   MarketplaceCategoryCount,
   MarketplaceListResponse,
   MarketplaceReview,
-  ChatFileUploadResult,
-  ChatFileUploadRejected,
-  ChatUploadedAttachment,
   CloudByollmConfig,
   CloudByollmModelsResponse,
   CloudByollmTestRequest,
@@ -565,148 +561,6 @@ class ApiClient {
     }
   }
 
-  async uploadChatFile(params: {
-    name: string;
-    mime_type?: string;
-    size: number;
-    data_base64: string;
-    user_id?: string;
-  }): Promise<ChatFileUploadResult> {
-    if (params.data_base64.length > MAX_FILE_BUS_BASE64_LEN) {
-      return {
-        ok: false,
-        status: 413,
-        payment_required: false,
-        items: [],
-        rejected: [{ name: params.name, reason: FILE_TOO_LARGE }],
-        error: FILE_TOO_LARGE,
-      };
-    }
-
-    let userId = params.user_id?.trim() || this.extractUserIdFromToken();
-    if (!userId) {
-      const me = await this.getMe();
-      userId = me.user_id || me.imperal_id || me.id || '';
-    }
-    if (!userId) {
-      throw new Error('Could not resolve user_id for file upload');
-    }
-
-    const mime = (params.mime_type || '').trim() || 'application/octet-stream';
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    };
-    if (this.token) {
-      headers['Authorization'] = `Bearer ${this.token}`;
-    }
-
-    const resp = await gatewayFetch(`${this.baseUrl}/v1/extensions/file-reader/call`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        user_id: userId,
-        function: 'receive_files',
-        params: {
-          files: [
-            {
-              data_base64: params.data_base64,
-              name: params.name,
-              mime_type: mime,
-              size: params.size,
-            },
-          ],
-        },
-      }),
-    });
-
-    const status = resp.status;
-    const payload = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
-    const extractMsg = (): string | undefined => {
-      for (const k of ['detail', 'error', 'message', 'summary']) {
-        const v = payload[k];
-        if (typeof v === 'string' && v.trim()) return v.trim();
-      }
-      return undefined;
-    };
-
-    if (status === 402) {
-      return {
-        ok: false,
-        status: 402,
-        payment_required: true,
-        items: [],
-        rejected: [],
-        error: extractMsg() || 'File Reader subscription required (HTTP 402)',
-      };
-    }
-
-    if (status < 200 || status >= 300) {
-      return {
-        ok: false,
-        status,
-        payment_required: false,
-        items: [],
-        rejected: [],
-        error: extractMsg() || `Gateway HTTP ${status}`,
-      };
-    }
-
-    const extStatus = typeof payload.status === 'string' ? payload.status : undefined;
-    const data =
-      payload.data && typeof payload.data === 'object'
-        ? (payload.data as Record<string, unknown>)
-        : payload;
-
-    const rawItems = Array.isArray(data.items)
-      ? data.items
-      : Array.isArray(data.received)
-        ? data.received
-        : [];
-    const items: ChatUploadedAttachment[] = [];
-    for (const raw of rawItems) {
-      if (!raw || typeof raw !== 'object') continue;
-      const el = raw as Record<string, unknown>;
-      const fidRaw = el.file_id ?? el.id;
-      if (typeof fidRaw !== 'string' || !fidRaw.trim()) continue;
-      const itemNameRaw = el.name ?? el.filename;
-      items.push({
-        file_id: fidRaw.trim(),
-        name:
-          typeof itemNameRaw === 'string' && itemNameRaw.trim()
-            ? itemNameRaw.trim()
-            : params.name,
-        mime_type: typeof el.mime_type === 'string' ? el.mime_type : mime,
-        size: typeof el.size === 'number' ? el.size : params.size,
-      });
-    }
-
-    const rejected: ChatFileUploadRejected[] = Array.isArray(data.rejected)
-      ? (data.rejected as ChatFileUploadRejected[])
-      : [];
-    const rejectedReason = rejected[0]
-      ? [rejected[0].reason, rejected[0].message, rejected[0].error].find(
-          (v): v is string => typeof v === 'string' && v.trim().length > 0
-        )
-      : undefined;
-
-    const ok =
-      (extStatus ? extStatus === 'success' : true) &&
-      items.length > 0 &&
-      rejected.length === 0;
-
-    return {
-      ok,
-      status,
-      payment_required: false,
-      items,
-      rejected,
-      error: ok
-        ? undefined
-        : rejectedReason || extractMsg() || 'File upload rejected by File Reader',
-    };
-  }
-
   async pollChatTurnLive(
     assistantMessageId: string,
     after: string = '0-0'
@@ -927,6 +781,32 @@ class ApiClient {
       onError?.(errorObj);
       throw errorObj;
     }
+  }
+
+  /**
+   * A message to an agent that is working right now (owner 12-13: a follow-up during a marathon hung in the
+   * queue). The same door the terminal webbee uses: POST /v1/agent/sessions/{id}/inject {text, steer_iid}; the
+   * kernel takes it into the running turn at its next step. true only when the gateway accepted it.
+   */
+  async injectAgentMessage(sessionId: string, text: string, steerIid: string): Promise<boolean> {
+    const res = await this.request<{ ok?: boolean }>(`/v1/agent/sessions/${encodeURIComponent(sessionId)}/inject`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, steer_iid: steerIid }),
+      silent: true,
+    });
+    return Boolean(res?.ok);
+  }
+
+  /** Takes back a message the running agent has not picked up yet (POST /v1/agent/sessions/{id}/drop). */
+  async dropAgentMessage(sessionId: string, steerIid: string): Promise<boolean> {
+    const res = await this.request<{ ok?: boolean }>(`/v1/agent/sessions/${encodeURIComponent(sessionId)}/drop`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ steer_iid: steerIid }),
+      silent: true,
+    });
+    return Boolean(res?.ok);
   }
 
   async streamSessionMessage(

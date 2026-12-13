@@ -70,13 +70,14 @@ describe('codeCommands (Webbee Code terminal parity)', () => {
     const ru = formatCodeHelpMarkdown(true);
     expect(en).toContain('/terminal');
     expect(en).toContain('Shift+Tab');
+    expect(en).toContain('Ctrl+Shift+M / ⌘⇧M');
     expect(en).toContain('Ctrl+B / ⌘B');
     expect(ru).toContain('/terminal');
     expect(ru).toContain('Горячие клавиши');
-    expect(ru).toContain('Ctrl+B / ⌘B');
+    expect(ru).toContain('Ctrl+Shift+M / ⌘⇧M');
   });
 
-  it('cycles agent model tiers in terminal order via Ctrl+B and Cmd+B', () => {
+  it('cycles agent model tiers in terminal order via Ctrl+Shift+M and Cmd+Shift+M', () => {
     expect(AGENT_MODEL_TIER_ORDER).toEqual(['', 'webbeesmart', 'supersmart', 'ultrasmart']);
     expect(getNextAgentModelTier('')).toBe('webbeesmart');
     expect(getNextAgentModelTier('webbeesmart')).toBe('supersmart');
@@ -84,26 +85,30 @@ describe('codeCommands (Webbee Code terminal parity)', () => {
     expect(getNextAgentModelTier('ultrasmart')).toBe('');
 
     expect(
+      isAgentModelCycleShortcut({ key: 'm', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false })
+    ).toBe(true);
+    expect(
+      isAgentModelCycleShortcut({ key: 'M', ctrlKey: false, metaKey: true, shiftKey: true, altKey: false })
+    ).toBe(true);
+    expect(
+      isAgentModelCycleShortcut({ key: 'm', ctrlKey: true, metaKey: true, shiftKey: true, altKey: false })
+    ).toBe(false);
+    // Ctrl+B is "to the background", Ctrl+Z is undo, plain Ctrl+M is nothing here (owner 12-13)
+    expect(
       isAgentModelCycleShortcut({ key: 'b', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false })
-    ).toBe(true);
-    expect(
-      isAgentModelCycleShortcut({ key: 'B', ctrlKey: false, metaKey: true, shiftKey: false, altKey: false })
-    ).toBe(true);
-    expect(
-      isAgentModelCycleShortcut({ key: 'b', ctrlKey: true, metaKey: true, shiftKey: false, altKey: false })
     ).toBe(false);
     expect(
-      isAgentModelCycleShortcut({ key: 'b', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false })
+      isAgentModelCycleShortcut({ key: 'z', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false })
     ).toBe(false);
     expect(
-      isAgentModelCycleShortcut({ key: 'b', ctrlKey: true, metaKey: false, shiftKey: false, altKey: true })
+      isAgentModelCycleShortcut({ key: 'm', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false })
     ).toBe(false);
     expect(
       isAgentModelCycleShortcut({ key: 't', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false })
     ).toBe(false);
   });
 
-  it('intercepts Ctrl+B / Cmd+B in capture phase before macOS global toggleSidebar', () => {
+  it('intercepts Ctrl+Shift+M / Cmd+Shift+M in capture phase before the global model key', () => {
     const listeners = {
       capture: [] as Array<(e: KeyboardEvent) => void>,
       bubble: [] as Array<(e: KeyboardEvent) => void>,
@@ -149,7 +154,7 @@ describe('codeCommands (Webbee Code terminal parity)', () => {
         key: opts.key,
         ctrlKey: Boolean(opts.ctrlKey),
         metaKey: Boolean(opts.metaKey),
-        shiftKey: false,
+        shiftKey: true,
         altKey: false,
         target: null,
         get defaultPrevented() {
@@ -175,19 +180,19 @@ describe('codeCommands (Webbee Code terminal parity)', () => {
       return { defaultPrevented, stopped };
     };
 
-    const r1 = dispatchKey({ key: 'b', ctrlKey: true });
+    const r1 = dispatchKey({ key: 'm', ctrlKey: true });
     expect(r1).toEqual({ defaultPrevented: true, stopped: true });
     expect(currentTier).toBe('webbeesmart');
 
-    const r2 = dispatchKey({ key: 'b', metaKey: true });
+    const r2 = dispatchKey({ key: 'm', metaKey: true });
     expect(r2).toEqual({ defaultPrevented: true, stopped: true });
     expect(currentTier).toBe('supersmart');
 
-    const r3 = dispatchKey({ key: 'B', metaKey: true });
+    const r3 = dispatchKey({ key: 'M', metaKey: true });
     expect(r3).toEqual({ defaultPrevented: true, stopped: true });
     expect(currentTier).toBe('ultrasmart');
 
-    const r4 = dispatchKey({ key: 'b', ctrlKey: true });
+    const r4 = dispatchKey({ key: 'm', ctrlKey: true });
     expect(r4).toEqual({ defaultPrevented: true, stopped: true });
     expect(currentTier).toBe('');
 

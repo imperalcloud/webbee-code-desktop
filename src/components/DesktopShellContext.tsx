@@ -1,6 +1,5 @@
 import React, { createContext, useContext } from 'react';
 import type {
-  ByollmConfig,
   CloudByollmConfig,
   DesktopEnabledModules,
   DesktopSettings,
@@ -71,8 +70,6 @@ export interface DesktopShellContextValue {
   onPatchSettings: (patch: Partial<DesktopSettings>) => void;
   onResetSettings: () => Promise<void>;
   onLogout: () => void;
-  byollm: ByollmConfig;
-  setByollm: React.Dispatch<React.SetStateAction<ByollmConfig>>;
   cloudByollm?: CloudByollmConfig | null;
   setCloudByollm?: React.Dispatch<React.SetStateAction<CloudByollmConfig | null>>;
   mcpServers: McpServerConfig[];

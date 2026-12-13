@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import { InlineError, Skeleton } from '@imperal/ui-kit';
 import type {
-  ByollmConfig,
   CloudByollmConfig,
   CloudByollmModel,
   CloudByollmProviderId,
@@ -41,12 +40,6 @@ import {
 import { ModelPicker } from './ModelPicker';
 import { ProviderConnectPanel } from './ProviderConnectPanel';
 
-export interface ByollmTabProps {
-  byollm: ByollmConfig;
-  setByollm: React.Dispatch<React.SetStateAction<ByollmConfig>>;
-  /** Hide local on-device providers (Ollama / LM Studio), e.g. on iOS/mobile surfaces. */
-  cloudOnly?: boolean;
-}
 
 type ByollmSubTab = 'providers' | 'models' | 'fallback';
 type ByollmModelSlot = 'main_model' | 'fast_model' | 'reasoning_model' | 'answer_checker';
@@ -65,7 +58,7 @@ const emptyModelsBySlot = (): Record<ByollmModelSlot, CloudByollmModel[]> => ({
   answer_checker: [],
 });
 
-export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabProps) {
+export function ByollmTab() {
   const { locale } = useI18n();
   const isRu = locale === 'ru';
   const desktopShell = useOptionalDesktopShell();
@@ -307,16 +300,11 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
     );
   }, [cloudConfig.providers]);
 
-  const visiblePrimaryProviders = useMemo(
-    () => (cloudOnly ? PRIMARY_PROVIDERS.filter((p) => !p.isLocal) : PRIMARY_PROVIDERS),
-    [cloudOnly]
-  );
+  const visiblePrimaryProviders = PRIMARY_PROVIDERS;
 
   const activeProviderMeta: ProviderMeta = useMemo(() => {
-    const resolvedId: ProviderAvatarId =
-      cloudOnly && selectedAvatar === 'local' ? 'openrouter' : selectedAvatar;
-    return getProviderMeta(resolvedId) || visiblePrimaryProviders[0] || PRIMARY_PROVIDERS[0];
-  }, [cloudOnly, selectedAvatar, visiblePrimaryProviders]);
+    return getProviderMeta(selectedAvatar) || PRIMARY_PROVIDERS[0];
+  }, [selectedAvatar]);
 
   const findModel = useCallback(
     (slot: ByollmModelSlot, prov: string, modelId: string): CloudByollmModel | undefined =>
@@ -349,39 +337,39 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
     [loadModels, syncShellCloudConfig, refreshNativeTray]
   );
 
-  const handleToggleMasterEnabled = async () => {
-    const nextEnabled = !cloudConfig.enabled;
+  const handleSelectFallbackMode = (mode: FallbackMode) => {
+    if (cloudConfig.fallback_mode === mode || saving) return;
+    // only chosen here (owner 12-13): stored by Save together with everything else
+    setCloudConfig((prev) => ({ ...prev, fallback_mode: mode }));
+    setDirtyModels(true);
     setErrorMsg(null);
     setErrorHint(null);
     setNoticeMsg(null);
+  };
 
-    if (nextEnabled && connectedCloudProviders.length === 0) {
+  const handleSaveModelsAndPolicy = async () => {
+    setErrorMsg(null);
+    setErrorHint(null);
+    setNoticeMsg(null);
+    const nextEnabled = engineChanged ? Boolean(previewOwnKey) : cloudConfig.enabled;
+    if (nextEnabled && engineChanged && connectedCloudProviders.length === 0) {
       setSubTab('providers');
-      setErrorMsg(
-        isRu
-          ? 'Сначала подключите хотя бы одного провайдера (например, OpenRouter) и сохраните ключ.'
-          : 'Connect at least one provider (for example OpenRouter) and save its key first.'
-      );
+      setErrorMsg(isRu ? 'Сначала подключи ключ провайдера.' : 'Connect a provider key first.');
       return;
     }
-
     if (nextEnabled && (!cloudConfig.models.main_model.provider || !cloudConfig.models.main_model.model)) {
       setSubTab('models');
-      setErrorMsg(
-        isRu
-          ? 'Выберите основную модель на вкладке «Модели и роли», затем включите BYOLLM.'
-          : 'Select a Main model on the Models & Roles tab before enabling BYOLLM.'
-      );
+      setErrorMsg(isRu ? 'Сначала выбери основную модель.' : 'Choose a main model first.');
       return;
     }
-
     if (isPreviewRuntime()) {
       const nextPreview = { ...cloudConfig, enabled: nextEnabled };
       setCloudConfig(nextPreview);
       syncShellCloudConfig?.(nextPreview);
+      setDirtyModels(false);
+      setFormResetKey((k) => k + 1);
       return;
     }
-
     setSaving(true);
     try {
       const saved = await api.updateMyLlmConfig({
@@ -392,87 +380,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
       const normalized = normalizeCloudByollmConfig(saved);
       setCloudConfig(normalized);
       setDirtyModels(false);
-      syncShellCloudConfig?.(normalized);
-      refreshNativeTray();
-      setNoticeMsg(
-        nextEnabled
-          ? isRu
-            ? 'BYOLLM включён — запросы маршрутизируются через ваш провайдер.'
-            : 'BYOLLM enabled — requests now route through your configured provider.'
-          : isRu
-            ? 'BYOLLM отключён — активна управляемая маршрутизация Imperal AI.'
-            : 'BYOLLM disabled — Imperal AI managed routing is now active.'
-      );
-      setTimeout(() => setNoticeMsg(null), 4000);
-    } catch (e: unknown) {
-      if (e instanceof ApiRequestError) {
-        setErrorMsg(e.detail);
-        setErrorHint(e.hint || null);
-      } else {
-        setErrorMsg(String(e));
-      }
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleSelectFallbackMode = async (mode: FallbackMode) => {
-    if (cloudConfig.fallback_mode === mode || saving) return;
-    const prevMode = cloudConfig.fallback_mode;
-    setCloudConfig((prev) => ({ ...prev, fallback_mode: mode }));
-    setErrorMsg(null);
-    setErrorHint(null);
-    setNoticeMsg(null);
-
-    if (isPreviewRuntime()) {
-      syncShellCloudConfig?.({ ...cloudConfig, fallback_mode: mode });
-      return;
-    }
-
-    setSaving(true);
-    try {
-      const saved = await api.updateMyLlmConfig({ fallback_mode: mode });
-      const normalized = normalizeCloudByollmConfig(saved);
-      setCloudConfig(normalized);
-      syncShellCloudConfig?.(normalized);
-      refreshNativeTray();
-      setNoticeMsg(
-        mode === 'platform'
-          ? isRu
-            ? 'Фолбэк на платформу Imperal включён и сохранён.'
-            : 'Platform fallback policy saved.'
-          : isRu
-            ? 'Строгий режим без фолбэка сохранён.'
-            : 'Strict no-fallback policy saved.'
-      );
-      setTimeout(() => setNoticeMsg(null), 3500);
-    } catch (e: unknown) {
-      setCloudConfig((prev) => ({ ...prev, fallback_mode: prevMode }));
-      if (e instanceof ApiRequestError) {
-        setErrorMsg(e.detail);
-        setErrorHint(e.hint || null);
-      } else {
-        setErrorMsg(String(e));
-      }
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleSaveModelsAndPolicy = async () => {
-    setSaving(true);
-    setErrorMsg(null);
-    setErrorHint(null);
-    setNoticeMsg(null);
-    try {
-      const saved = await api.updateMyLlmConfig({
-        enabled: cloudConfig.enabled,
-        fallback_mode: cloudConfig.fallback_mode,
-        models: buildCloudByollmModelsPayload(cloudConfig.models),
-      });
-      const normalized = normalizeCloudByollmConfig(saved);
-      setCloudConfig(normalized);
-      setDirtyModels(false);
+      setFormResetKey((k) => k + 1);
       syncShellCloudConfig?.(normalized);
       refreshNativeTray();
       setNoticeMsg(
@@ -526,36 +434,20 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
 
   const renderAvatarButton = (p: ProviderMeta) => {
     const isSelected = selectedAvatar === p.id;
-    const isLocal = Boolean(p.isLocal);
-    const cloudInfo = !isLocal ? cloudConfig.providers?.[p.id as CloudByollmProviderId] : undefined;
-    const isConnected = isLocal
-      ? Boolean(byollm.is_local && byollm.enabled)
-      : Boolean(cloudInfo?.has_key) || (p.id === 'openai_compatible' && Boolean(cloudInfo?.base_url));
+    const cloudInfo = cloudConfig.providers?.[p.id as CloudByollmProviderId];
+    const isConnected = Boolean(cloudInfo?.has_key) || (p.id === 'openai_compatible' && Boolean(cloudInfo?.base_url));
 
     return (
       <button
         key={p.id}
         type="button"
-        // on-device models do not answer yet (the local mode only checks the connection): shown, but not usable
-        disabled={isLocal}
-        aria-disabled={isLocal}
-        onClick={() => !isLocal && setSelectedAvatar(p.id)}
+        onClick={() => setSelectedAvatar(p.id)}
         className={`group flex flex-col items-center gap-1.5 rounded-xl border p-2 sm:p-2.5 min-w-0 transition-all ${
-          isLocal
-            ? 'border-hair bg-card opacity-45 cursor-not-allowed grayscale'
-            : isSelected
+          isSelected
             ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/10'
             : 'border-hair bg-card hover:border-default'
         }`}
-        title={
-          isLocal
-            ? isRu
-              ? 'Скоро: модели Ollama / LM Studio на этом компьютере. Сейчас они ещё не могут отвечать в чатах.'
-              : 'Coming soon: Ollama / LM Studio models on this computer. They cannot answer in chats yet.'
-            : isRu
-              ? p.descriptionRu
-              : p.descriptionEn
-        }
+        title={isRu ? p.descriptionRu : p.descriptionEn}
       >
         <div className="relative">
           <div
@@ -583,10 +475,6 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
         {p.recommended ? (
           <span className="text-2xs font-semibold uppercase tracking-wider text-primary">
             {isRu ? 'Рек.' : 'Rec.'}
-          </span>
-        ) : isLocal ? (
-          <span className="text-2xs font-medium uppercase tracking-wider text-muted">
-            {isRu ? 'Скоро' : 'Coming soon'}
           </span>
         ) : (
           <span className="text-2xs text-muted">
@@ -717,24 +605,16 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
     return count;
   }, [mainSlot, fastSlot, reasoningSlot, checkerSlot]);
 
-  const handleSelectImperalMode = async () => {
-    setByollmPanelExpanded(false);
-    if (cloudConfig.enabled) {
-      await handleToggleMasterEnabled();
-    }
-  };
-
-  const handleSelectByollmMode = async () => {
-    setByollmPanelExpanded(true);
-    if (!cloudConfig.enabled) {
-      if (connectedCloudProviders.length === 0) {
-        setSubTab('providers');
-        return;
-      }
-      if (mainSlot.provider && mainSlot.model) {
-        await handleToggleMasterEnabled();
-      }
-    }
+  // the engine the person chose but has not saved (the switch only chooses; Save stores it with the rest)
+  const engineChanged = previewOwnKey !== null && previewOwnKey !== isOwnKeyActive(cloudConfig);
+  const hasUnsaved = dirtyModels || engineChanged;
+  const [formResetKey, setFormResetKey] = useState(0);
+  const handleDropChanges = () => {
+    setDirtyModels(false);
+    setFormResetKey((k) => k + 1);
+    setErrorMsg(null);
+    setErrorHint(null);
+    void loadCloudConfig();
   };
 
   return (
@@ -751,13 +631,9 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
               {isRu ? 'AI-провайдер (BYOLLM)' : 'AI Provider (BYOLLM)'}
             </h2>
             <p className="text-xs text-muted mt-0.5 leading-relaxed">
-              {cloudOnly
-                ? isRu
-                  ? 'Кто отвечает: Imperal AI или твой ключ API. Выбор один на панель, десктоп и телефон.'
-                  : 'Who answers: Imperal AI or your own API key. One choice for the panel, desktop and phone.'
-                : isRu
-                  ? 'Кто отвечает: Imperal AI или твой ключ API. Выбор один на панель, десктоп и телефон.'
-                  : 'Who answers: Imperal AI or your own API key. One choice for the panel, desktop and phone.'}
+              {isRu
+                ? 'Кто отвечает: Imperal AI или твой ключ API. Выбор один на панель, десктоп и телефон.'
+                : 'Who answers: Imperal AI or your own API key. One choice for the panel, desktop and phone.'}
             </p>
           </div>
           <button
@@ -779,9 +655,11 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
           connectedCount={connectedCloudProviders.length}
           busy={saving || loadingConfig}
           isRu={isRu}
-          onChooseImperal={() => void handleSelectImperalMode()}
-          onChooseOwnKey={() => void handleSelectByollmMode()}
+          onChooseImperal={() => {}}
+          onChooseOwnKey={() => {}}
           onPreviewChange={setPreviewOwnKey}
+          embedded
+          resetKey={formResetKey}
         />
 
         {previewOwnKey === false && (
@@ -794,8 +672,8 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
             </div>
             <div className="text-muted">
               {isRu
-                ? 'Уровень модели по умолчанию (WebbeeSmart / SuperSmart / UltraSmart) меняется в чате кнопкой тира или ⌘B.'
-                : 'The default model tier (WebbeeSmart / SuperSmart / UltraSmart) is changed in chat with the tier button or ⌘B.'}
+                ? 'Уровень модели по умолчанию (WebbeeSmart / SuperSmart / UltraSmart) меняется в чате кнопкой тира или ⌘⇧M / Ctrl+Shift+M.'
+                : 'The default model tier (WebbeeSmart / SuperSmart / UltraSmart) is changed in chat with the tier button or ⌘⇧M / Ctrl+Shift+M.'}
             </div>
             {desktopShell?.wallet?.balance != null && (
               <div className="text-body">
@@ -899,7 +777,15 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
           ))}
         </div>
 
-        {subTab !== 'providers' && (
+        {hasUnsaved && (
+          <span data-testid="byollm-unsaved" className="text-2xs text-amber-500 inline-flex items-center gap-2">
+            {isRu ? 'Есть несохранённые изменения' : 'Unsaved changes'}
+            <button type="button" onClick={handleDropChanges} className="underline underline-offset-2 text-muted hover:text-body">
+              {isRu ? 'Отменить' : 'Cancel'}
+            </button>
+          </span>
+        )}
+        {(subTab !== 'providers' || hasUnsaved) && (
           <button
             type="button"
             onClick={handleSaveModelsAndPolicy}
@@ -968,7 +854,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
                   </button>
                 </div>
 
-                <div className={`grid grid-cols-3 ${cloudOnly ? 'lg:grid-cols-5' : 'lg:grid-cols-6'} gap-2.5`}>
+                <div className={`grid grid-cols-3 lg:grid-cols-5 gap-2.5`}>
                   {visiblePrimaryProviders.map(renderAvatarButton)}
                 </div>
 
@@ -990,8 +876,6 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
               <ProviderConnectPanel
                 meta={activeProviderMeta}
                 cloudConfig={cloudConfig}
-                localConfig={byollm}
-                setLocalConfig={setByollm}
                 onCloudUpdated={handleCloudUpdated}
               />
 

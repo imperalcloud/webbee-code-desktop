@@ -4,21 +4,16 @@ import {
   ExternalLink,
   KeyRound,
   Play,
-  RefreshCw,
-  Shield,
   Trash2,
   X,
   Loader2,
-  Cpu,
 } from 'lucide-react';
 import { ActionProgress, InlineError } from '@imperal/ui-kit';
 import type {
-  ByollmConfig,
   CloudByollmConfig,
   CloudByollmModel,
   CloudByollmProviderId,
   CloudByollmTestResponse,
-  LocalProviderProbe,
   OAuthLoopbackResult,
   OAuthLoopbackSession,
 } from '../../types';
@@ -36,8 +31,6 @@ import {
 export interface ProviderConnectPanelProps {
   meta: ProviderMeta;
   cloudConfig: CloudByollmConfig | null;
-  localConfig: ByollmConfig;
-  setLocalConfig: React.Dispatch<React.SetStateAction<ByollmConfig>>;
   onCloudUpdated: (next: CloudByollmConfig, discoveredModels?: CloudByollmModel[]) => void;
   onClose?: () => void;
 }
@@ -54,16 +47,13 @@ async function openExternalBrowser(url: string): Promise<void> {
 export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
   meta,
   cloudConfig,
-  localConfig,
-  setLocalConfig,
   onCloudUpdated,
   onClose,
 }) => {
   const { locale } = useI18n();
   const isRu = locale === 'ru';
 
-  const isLocal = Boolean(meta.isLocal);
-  const cloudProvId = isLocal ? null : (meta.id as CloudByollmProviderId);
+  const cloudProvId = meta.id as CloudByollmProviderId;
   const existing = cloudProvId ? cloudConfig?.providers?.[cloudProvId] : undefined;
 
   const [apiKeyInput, setApiKeyInput] = useState('');
@@ -81,17 +71,6 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
   const [errorHint, setErrorHint] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Local mode state
-  const [localProbes, setLocalProbes] = useState<LocalProviderProbe[]>([]);
-  const [detectingLocal, setDetectingLocal] = useState(false);
-  const [testingLocal, setTestingLocal] = useState(false);
-  const [localTestRes, setLocalTestRes] = useState<{
-    ok: boolean;
-    latency_ms?: number;
-    models?: string[];
-    error?: string;
-  } | null>(null);
-
   useEffect(() => {
     activeProviderRef.current = meta.id;
     oauthCancelledRef.current = true;
@@ -108,7 +87,6 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
     setApiKeyInput('');
     setBaseUrlInput(existing?.base_url || '');
     setTestResult(null);
-    setLocalTestRes(null);
     setErrorMsg(null);
     setErrorHint(null);
     setSuccessMsg(null);
@@ -131,26 +109,6 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       }
     };
   }, []);
-
-  const runLocalDetect = async () => {
-    setDetectingLocal(true);
-    try {
-      const probes = await invokeCommand<LocalProviderProbe[]>('detect_local_llm_servers');
-      if (Array.isArray(probes)) {
-        setLocalProbes(probes);
-      }
-    } catch {
-      setLocalProbes([]);
-    } finally {
-      setDetectingLocal(false);
-    }
-  };
-
-  useEffect(() => {
-    if (isLocal) {
-      void runLocalDetect();
-    }
-  }, [isLocal]);
 
   const handleOpenRouterOAuth = async () => {
     setErrorMsg(null);
@@ -447,313 +405,6 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
     }
   };
 
-  // Local mode handlers
-  const handleTestLocal = async () => {
-    setTestingLocal(true);
-    setLocalTestRes(null);
-    try {
-      const res = await invokeCommand<{
-        ok: boolean;
-        endpoint: string;
-        latency_ms: number;
-        models: string[];
-        error?: string;
-      }>('test_local_llm_proxy', {
-        endpoint: localConfig.base_url || 'http://127.0.0.1:11434',
-      });
-      setLocalTestRes(res);
-      if (res.ok && res.models.length > 0 && !localConfig.model) {
-        setLocalConfig((prev) => ({ ...prev, model: res.models[0] }));
-      }
-    } catch (e: unknown) {
-      setLocalTestRes({ ok: false, error: String(e) });
-    } finally {
-      setTestingLocal(false);
-    }
-  };
-
-  const handleSaveLocal = async () => {
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    try {
-      await invokeCommand('save_byollm_config', {
-        config: {
-          enabled: true,
-          mode: 'byollm',
-          provider: localConfig.provider || 'ollama',
-          model: localConfig.model,
-          base_url: localConfig.base_url || 'http://127.0.0.1:11434',
-          is_local: true,
-          fallback: localConfig.fallback || 'platform',
-        },
-      });
-      setLocalConfig((prev) => ({ ...prev, enabled: true, mode: 'byollm', is_local: true }));
-      setSuccessMsg(
-        isRu
-          ? 'Локальная конфигурация сохранена на этом компьютере.'
-          : 'Local LLM configuration saved on this machine.'
-      );
-    } catch (e: unknown) {
-      setErrorMsg(String(e));
-    }
-  };
-
-  const handleDisableLocal = async () => {
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    try {
-      await invokeCommand('save_byollm_config', {
-        config: {
-          enabled: false,
-          mode: 'imperal',
-          provider: localConfig.provider || 'ollama',
-          model: localConfig.model,
-          base_url: localConfig.base_url || 'http://127.0.0.1:11434',
-          is_local: false,
-          fallback: localConfig.fallback || 'platform',
-        },
-      });
-      setLocalConfig((prev) => ({ ...prev, enabled: false, mode: 'imperal', is_local: false }));
-      setSuccessMsg(
-        isRu
-          ? 'Локальный режим отключён.'
-          : 'Local LLM mode disabled.'
-      );
-    } catch (e: unknown) {
-      setErrorMsg(String(e));
-    }
-  };
-
-  if (isLocal) {
-    const activeProbe = localProbes.find(
-      (p) => (localConfig.base_url || '').replace(/\/+$/, '') === p.endpoint
-    );
-    const availableLocalModels = Array.from(
-      new Set([
-        ...(localTestRes?.ok && Array.isArray(localTestRes.models) ? localTestRes.models : []),
-        ...(activeProbe?.models || []),
-      ])
-    ).filter(Boolean);
-
-    return (
-      <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div
-              className="h-10 w-10 rounded-full flex items-center justify-center text-xs font-bold shrink-0"
-              style={{ background: meta.accentBg, color: meta.accentText }}
-            >
-              <Cpu className="h-4 w-4" />
-            </div>
-            <div>
-              <h3 className="text-sm font-semibold text-body">
-                {isRu ? 'Локальные модели (Ollama / LM Studio)' : 'Local Models (Ollama / LM Studio)'}
-              </h3>
-              <p className="text-xs text-muted mt-0.5">
-                {isRu ? meta.descriptionRu : meta.descriptionEn}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={runLocalDetect}
-              disabled={detectingLocal}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-hair bg-app px-2.5 py-1.5 text-xs text-body hover:border-[var(--imp-color-primary)] disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${detectingLocal ? 'animate-spin' : ''}`} />
-              <span>{isRu ? 'Найти серверы' : 'Auto-detect'}</span>
-            </button>
-            {onClose && (
-              <button
-                type="button"
-                onClick={onClose}
-                className="p-1.5 rounded-lg text-muted hover:text-body hover:bg-app"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {localProbes.map((probe) => {
-            const active = (localConfig.base_url || '').replace(/\/+$/, '') === probe.endpoint;
-            return (
-              <button
-                key={probe.id}
-                type="button"
-                onClick={() =>
-                  setLocalConfig((prev) => ({
-                    ...prev,
-                    provider: probe.id === 'lm_studio' ? 'lm_studio' : 'ollama',
-                    is_local: true,
-                    base_url: probe.endpoint,
-                    model: probe.models[0] || prev.model,
-                  }))
-                }
-                className={`rounded-xl border p-3.5 text-left transition-colors ${
-                  active
-                    ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/8'
-                    : 'border-hair bg-app hover:border-default'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-body">{probe.label}</span>
-                  <UiBadge
-                    label={
-                      probe.ok
-                        ? isRu
-                          ? `Онлайн (${probe.models.length})`
-                          : `Online (${probe.models.length})`
-                        : isRu
-                          ? 'Не найден'
-                          : 'Offline'
-                    }
-                    variant={probe.ok ? 'success' : 'default'}
-                    size="sm"
-                    dot={probe.ok}
-                  />
-                </div>
-                <div className="text-xs font-mono text-muted mt-1">{probe.endpoint}</div>
-                {probe.models.length > 0 && (
-                  <div className="text-2xs font-mono text-muted mt-2 truncate">
-                    {probe.models.slice(0, 3).join(', ')}
-                  </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div>
-            <label className="block text-muted mb-1 font-medium">
-              {isRu ? 'Локальный URL' : 'Loopback Endpoint URL'}
-            </label>
-            <input
-              type="text"
-              value={localConfig.base_url || ''}
-              onChange={(e) => setLocalConfig((prev) => ({ ...prev, base_url: e.target.value }))}
-              placeholder="http://127.0.0.1:11434"
-              className="w-full rounded-lg border border-hair bg-app px-3 py-2 text-body font-mono focus:outline-none focus:border-[var(--imp-color-primary)]"
-            />
-          </div>
-          <div>
-            <label className="block text-muted mb-1 font-medium">
-              {isRu ? 'Идентификатор модели' : 'Model Identifier'}
-            </label>
-            {availableLocalModels.length > 0 && (
-              <select
-                value={availableLocalModels.includes(localConfig.model || '') ? localConfig.model || '' : ''}
-                onChange={(e) => {
-                  if (e.target.value) {
-                    setLocalConfig((prev) => ({ ...prev, model: e.target.value }));
-                  }
-                }}
-                className="w-full rounded-lg border border-hair bg-app px-3 py-2 text-body font-mono focus:outline-none focus:border-[var(--imp-color-primary)] mb-1.5"
-              >
-                <option value="">
-                  {isRu
-                    ? `Выбрать из найденных (${availableLocalModels.length})...`
-                    : `Pick detected model (${availableLocalModels.length})...`}
-                </option>
-                {availableLocalModels.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            )}
-            <input
-              type="text"
-              value={localConfig.model || ''}
-              onChange={(e) => setLocalConfig((prev) => ({ ...prev, model: e.target.value }))}
-              placeholder="qwen2.5-coder:32b"
-              className="w-full rounded-lg border border-hair bg-app px-3 py-2 text-body font-mono focus:outline-none focus:border-[var(--imp-color-primary)]"
-            />
-          </div>
-        </div>
-
-        {localTestRes && (
-          <UiAlert
-            variant={localTestRes.ok ? 'success' : 'error'}
-            title={
-              localTestRes.ok
-                ? isRu
-                  ? `Подключение подтверждено (${localTestRes.latency_ms ?? 0} мс)`
-                  : `Connection verified (${localTestRes.latency_ms ?? 0} ms)`
-                : isRu
-                  ? 'Локальный сервер недоступен'
-                  : 'Local server unreachable'
-            }
-            message={
-              localTestRes.ok
-                ? localTestRes.models?.length
-                  ? `${isRu ? 'Модели' : 'Models'}: ${localTestRes.models.slice(0, 6).join(', ')}`
-                  : isRu
-                    ? 'Сервер отвечает, но список моделей пуст.'
-                    : 'Server responded, but no models were listed.'
-                : localTestRes.error || 'Connection failed'
-            }
-          />
-        )}
-
-        {errorMsg && <InlineError>{errorMsg}</InlineError>}
-        {successMsg && <UiAlert variant="success" message={successMsg} />}
-
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <button
-            type="button"
-            onClick={handleTestLocal}
-            disabled={testingLocal}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-hair bg-app px-3 py-2 text-xs font-medium text-body hover:border-[var(--imp-color-primary)] disabled:opacity-50"
-          >
-            <Play className="h-3.5 w-3.5 text-primary" />
-            <span>
-              {testingLocal
-                ? isRu
-                  ? 'Проверка...'
-                  : 'Probing...'
-                : isRu
-                  ? 'Проверить подключение'
-                  : 'Test Local Connection'}
-            </span>
-          </button>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {localConfig.enabled && localConfig.is_local && (
-              <button
-                type="button"
-                onClick={handleDisableLocal}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-hair bg-app px-3 py-2 text-xs font-medium text-muted hover:text-body hover:border-default"
-              >
-                <span>{isRu ? 'Отключить локальный режим' : 'Disable Local'}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleSaveLocal}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-[var(--imp-color-text-on-primary)] hover:opacity-90"
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              <span>{isRu ? 'Сохранить локально' : 'Save Local Settings'}</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="flex items-start gap-2.5 rounded-xl border border-hair bg-app p-3 text-xs text-muted">
-          <Shield className="h-3.5 w-3.5 text-primary mt-0.5 shrink-0" />
-          <span>
-            {isRu
-              ? 'Локальный режим проверяет подключение к Ollama / LM Studio на этой машине (loopback / локальная сеть). Облачные ходы агента сейчас маршрутизируются через облачных провайдеров BYOLLM или Imperal AI.'
-              : 'Local mode verifies connectivity to Ollama / LM Studio on this machine (loopback / LAN). Cloud agent turns currently route through cloud BYOLLM providers or Imperal AI.'}
-          </span>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
       <div className="flex items-start justify-between gap-3">
@@ -941,13 +592,6 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
               }
               className="w-full rounded-lg border border-hair bg-app px-3 py-2 text-body font-mono focus:outline-none focus:border-[var(--imp-color-primary)]"
             />
-            {meta.keyPrefixHint && (
-              <p className="text-xs text-muted mt-1">
-                {isRu
-                  ? `Ожидаемый формат: ${meta.keyPrefixHint}`
-                  : `Expected format: ${meta.keyPrefixHint}`}
-              </p>
-            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

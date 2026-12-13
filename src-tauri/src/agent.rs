@@ -1179,7 +1179,7 @@ fn build_coding_context_json(
 ) -> Value {
     let root_path = workspace::find_repo_root(Path::new(workspace_root));
     let repo_key = workspace::compute_repo_key(&root_path);
-    let git_status = Command::new("git")
+    let git_status = crate::workspace::hidden_command("git")
         .args(["status", "-sb"])
         .current_dir(workspace_root)
         .output()

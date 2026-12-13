@@ -225,8 +225,6 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
     onResetSettings,
     onLogout,
     onOpenCloudPanel,
-    byollm,
-    setByollm,
     mcpServers,
     setMcpServers,
     apps,
@@ -384,8 +382,6 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
             user={user}
             settings={settings}
             resolvedTheme={resolvedTheme}
-            byollm={byollm}
-            setByollm={setByollm}
             initialSection={settingsSection}
             onSaveSettings={onSaveSettings}
             onResetSettings={onResetSettings}
