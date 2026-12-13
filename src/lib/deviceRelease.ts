@@ -18,13 +18,7 @@ export function needsDeviceRelease(gate: Pick<ConfirmationGate, 'requires_panel_
   return Boolean(gate && (gate.requires_panel_release || gate.requires_device_assertion || gate.human_only));
 }
 
-/** What the system dialog says: the action in plain words. */
-export function releaseReason(gate: ConfirmationGate, isRu: boolean): string {
-  const what = String(gate.action || '').replace(/[._]/g, ' ').trim() || (isRu ? 'действие' : 'an action');
-  return isRu ? `Webbee: разрешить «${what}»` : `Webbee: allow "${what}"`;
-}
-
-/** Touch ID, then this device's signature over exactly this decision. */
+/** Touch ID, then this device's signature over exactly this decision (the dialog text is built natively). */
 export async function signDecision(gate: ConfirmationGate, decision: string, isRu: boolean): Promise<DecisionRequestOptions> {
   const signed = await invokeCommand<{ device_assertion: string; nonce: string; ts: number; key_kind: string }>(
     'device_key_sign_decision',
@@ -33,7 +27,7 @@ export async function signDecision(gate: ConfirmationGate, decision: string, isR
       confirmation_id: gate.confirmation_id,
       action: gate.action || '',
       decision,
-      reason: releaseReason(gate, isRu),
+      lang: isRu ? 'ru' : 'en',
     }
   );
   return { deviceAssertion: signed.device_assertion, deviceNonce: signed.nonce, deviceTs: signed.ts, deviceKeyKind: signed.key_kind };
@@ -42,19 +36,41 @@ export async function signDecision(gate: ConfirmationGate, decision: string, isR
 let registeredFor = '';
 
 /**
- * Give the gateway this device's public key, once per account and run (door: POST
- * /v1/auth/sessions/current/device-key). A gateway without the door yet is no error: money then stays panel-only.
+ * Link this Mac for approvals, once per account (security review 12-13: a bare sign-in must not attach a key):
+ * the gateway gives a one-time challenge, the person confirms with Touch ID, the key signs the challenge and its
+ * own public key; the gateway keeps the key only with that proof. Already linked -> nothing asked.
+ * Doors: GET /v1/auth/sessions/current/device-key, POST .../device-key/challenge, POST .../device-key.
+ * A gateway without them yet is no error: money then stays in the web panel.
  */
-export async function registerDeviceKey(account: string): Promise<boolean> {
+export async function registerDeviceKey(account: string, isRu: boolean): Promise<boolean> {
   if (!canReleaseOnThisDevice() || !account || registeredFor === account) return false;
   try {
-    const key = await invokeCommand<{ public_key: string; key_kind: string }>('device_key_public', { account });
+    const mine = await invokeCommand<{ public_key: string }>('device_key_public', { account });
+    const have = await api
+      .gateway<{ has_device_key?: boolean; public_key?: string }>('/v1/auth/sessions/current/device-key', { method: 'GET', silent: true })
+      .catch(() => null);
+    if (have?.has_device_key && have.public_key === mine.public_key) {
+      registeredFor = account;
+      return true;
+    }
+    const ch = await api.gateway<{ challenge?: string }>('/v1/auth/sessions/current/device-key/challenge', { method: 'POST', silent: true });
+    if (!ch?.challenge) return false;
+    const proof = await invokeCommand<{ public_key: string; key_kind: string; proof: string }>('device_key_register_proof', {
+      account,
+      challenge: ch.challenge,
+      lang: isRu ? 'ru' : 'en',
+    });
     const info = await invokeCommand<{ device_name?: string | null }>('get_desktop_info').catch(() => null);
-    const deviceName = info?.device_name || undefined;
     await api.gateway('/v1/auth/sessions/current/device-key', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ public_key: key.public_key, key_kind: key.key_kind, device_name: deviceName }),
+      body: JSON.stringify({
+        public_key: proof.public_key,
+        key_kind: proof.key_kind,
+        challenge: ch.challenge,
+        proof: proof.proof,
+        device_name: info?.device_name || undefined,
+      }),
       silent: true,
     });
     registeredFor = account;

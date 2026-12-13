@@ -104,6 +104,46 @@ async fn ask_person(_reason: &str) -> Result<(), String> {
     Err("the device check (Touch ID / Windows Hello) is not on this system yet".into())
 }
 
+/// Only this app's own pages may use the device key - never a remote page (the web panel opens in the main
+/// window and may call app commands): a signature always starts here.
+fn local_caller<R: tauri::Runtime>(webview: &tauri::Webview<R>) -> Result<(), String> {
+    let url = webview.url().map_err(|e| e.to_string())?;
+    let host = url.host_str().unwrap_or("");
+    let local = url.scheme() == "tauri"
+        || host == "tauri.localhost"
+        || (cfg!(debug_assertions) && (host == "localhost" || host == "127.0.0.1"));
+    if local {
+        Ok(())
+    } else {
+        Err("the device key answers only this app's own window".into())
+    }
+}
+
+/// What the system dialog says, built from the very values that are signed (never a text from the window).
+pub fn dialog_text(action: &str, decision: &str, lang: &str) -> String {
+    let what: String = action
+        .chars()
+        .map(|c| if c == '.' || c == '_' { ' ' } else { c })
+        .filter(|c| !c.is_control())
+        .take(120)
+        .collect();
+    let what = what.trim();
+    let ru = lang == "ru";
+    let verb = match (decision, ru) {
+        ("approve", true) => "разрешить",
+        ("approve", false) => "allow",
+        ("reject", true) => "отклонить",
+        ("reject", false) => "reject",
+        (_, true) => "ответить на",
+        (_, false) => "answer",
+    };
+    if ru {
+        format!("Webbee: {} «{}»", verb, what)
+    } else {
+        format!("Webbee: {} \"{}\"", verb, what)
+    }
+}
+
 #[derive(Serialize)]
 pub struct DevicePublicKey {
     /// SubjectPublicKeyInfo, DER, base64
@@ -111,12 +151,52 @@ pub struct DevicePublicKey {
     pub key_kind: String,
 }
 
+fn public_of(key: &SigningKey) -> Result<String, String> {
+    let spki = key.verifying_key().to_public_key_der().map_err(|e| e.to_string())?;
+    Ok(b64().encode(spki.as_bytes()))
+}
+
 /// This device's public key for `account` (made on first use). Nothing secret leaves.
 #[tauri::command]
-pub fn device_key_public(account: String) -> Result<DevicePublicKey, String> {
+pub fn device_key_public<R: tauri::Runtime>(webview: tauri::Webview<R>, account: String) -> Result<DevicePublicKey, String> {
+    local_caller(&webview)?;
     let key = load_or_create(&account)?;
-    let spki = key.verifying_key().to_public_key_der().map_err(|e| e.to_string())?;
-    Ok(DevicePublicKey { public_key: b64().encode(spki.as_bytes()), key_kind: KEY_KIND.to_string() })
+    Ok(DevicePublicKey { public_key: public_of(&key)?, key_kind: KEY_KIND.to_string() })
+}
+
+#[derive(Serialize)]
+pub struct RegistrationProof {
+    pub public_key: String,
+    pub key_kind: String,
+    /// signature over "imperal-device-key-v1\n{challenge}\n{public_key}"
+    pub proof: String,
+}
+
+/// Linking this Mac for approvals: the person confirms with Touch ID, then the key signs the gateway's one-time
+/// challenge - so a bare sign-in (an agent holding the app's token) cannot attach a key of its own.
+#[tauri::command]
+pub async fn device_key_register_proof<R: tauri::Runtime>(
+    webview: tauri::Webview<R>,
+    account: String,
+    challenge: String,
+    lang: String,
+) -> Result<RegistrationProof, String> {
+    local_caller(&webview)?;
+    let ch = challenge.trim().to_string();
+    if ch.len() < 16 || ch.len() > 200 || !ch.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("not a challenge of the gateway".into());
+    }
+    let reason = if lang == "ru" {
+        "Webbee: подключить этот Mac для подтверждений".to_string()
+    } else {
+        "Webbee: link this Mac for approvals".to_string()
+    };
+    ask_person(&reason).await?;
+    let key = load_or_create(&account)?;
+    let public_key = public_of(&key)?;
+    let text = format!("imperal-device-key-v1\n{}\n{}", ch, public_key);
+    let sig: Signature = key.sign(text.as_bytes());
+    Ok(RegistrationProof { public_key, key_kind: KEY_KIND.to_string(), proof: b64().encode(sig.to_der().as_bytes()) })
 }
 
 #[derive(Serialize)]
@@ -128,20 +208,23 @@ pub struct DecisionAssertion {
     pub key_kind: String,
 }
 
-/// Sign one decision after the person confirmed it with Touch ID (or the Mac's password). `reason` is what the
-/// system dialog shows ("Release a payment of 25 credits to …").
+/// Sign one decision after the person confirmed it with Touch ID (or the Mac's password). The dialog names the
+/// same action and decision that are signed.
 #[tauri::command]
-pub async fn device_key_sign_decision(
+pub async fn device_key_sign_decision<R: tauri::Runtime>(
+    webview: tauri::Webview<R>,
     account: String,
     confirmation_id: String,
     action: String,
     decision: String,
-    reason: String,
+    lang: String,
 ) -> Result<DecisionAssertion, String> {
-    if confirmation_id.trim().is_empty() || decision.trim().is_empty() {
+    local_caller(&webview)?;
+    let (cid, action, decision) = (confirmation_id.trim().to_string(), action.trim().to_string(), decision.trim().to_string());
+    if cid.is_empty() || !matches!(decision.as_str(), "approve" | "reject" | "answer") {
         return Err("nothing to sign".into());
     }
-    ask_person(reason.trim()).await?;
+    ask_person(&dialog_text(&action, &decision, &lang)).await?;
     let key = load_or_create(&account)?;
     let mut raw = [0u8; 16];
     OsRng.fill_bytes(&mut raw);
@@ -150,7 +233,7 @@ pub async fn device_key_sign_decision(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let text = decision_text(confirmation_id.trim(), action.trim(), decision.trim(), &nonce, ts);
+    let text = decision_text(&cid, &action, &decision, &nonce, ts);
     let sig: Signature = key.sign(text.as_bytes());
     Ok(DecisionAssertion {
         device_assertion: b64().encode(sig.to_der().as_bytes()),
@@ -189,5 +272,11 @@ mod tests {
         assert_eq!(key.verifying_key(), again.verifying_key());
         assert_eq!(account_slot("imp_u_tE-J9c_NxX"), "imp_u_tE-J9c_NxX");
         assert_eq!(account_slot("../x y"), "xy");
+    }
+
+    #[test]
+    fn the_dialog_names_what_is_signed_and_nothing_from_outside() {
+        assert_eq!(dialog_text("billing.pay_invoice", "approve", "ru"), "Webbee: разрешить «billing pay invoice»");
+        assert_eq!(dialog_text("x\ny", "approve", "en"), "Webbee: allow \"xy\"");
     }
 }

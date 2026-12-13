@@ -804,7 +804,12 @@ export function App() {
   // this Mac's public key goes to its session once per sign-in: money "allow" then works with Touch ID here
   useEffect(() => {
     const account = user?.user_id || user?.imperal_id;
-    if (account) void registerDeviceKey(account);
+    if (account)
+      void registerDeviceKey(
+        account,
+        settings.language === 'ru' || (settings.language !== 'en' && /^ru/i.test(typeof navigator !== 'undefined' ? navigator.language : ''))
+      );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.user_id, user?.imperal_id]);
 
   // the outbox belongs to the signed-in account only

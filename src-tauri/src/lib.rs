@@ -82,6 +82,7 @@ pub fn run() {
             tray::tray_set_tasks_state,
             device_key::device_key_public,
             device_key::device_key_sign_decision,
+            device_key::device_key_register_proof,
             jobs::jobs_held,
             jobs::jobs_release,
             jobs::jobs_scan,
