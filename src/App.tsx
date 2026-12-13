@@ -423,6 +423,58 @@ export function App() {
       : null
   );
   const [authChecking, setAuthChecking] = useState(!isPreviewAuthenticated && !isPreviewLogin);
+  // the start opens the app already updated (owner 12-13): 'checking' -> 'downloading' / 'installing' -> restart,
+  // or 'open' when up to date, offline or the release list is slow (the one-button update stays for later)
+  const [updateGate, setUpdateGate] = useState<{ phase: 'checking' | 'downloading' | 'installing' | 'open'; version?: string; pct?: number }>(
+    () => ({ phase: isTauriEnvironment() && !isPreviewAuthenticated && !isPreviewLogin ? 'checking' : 'open' })
+  );
+  useEffect(() => {
+    if (updateGate.phase !== 'checking') return;
+    let done = false;
+    let off: (() => void) | undefined;
+    const open = () => {
+      if (done) return;
+      done = true;
+      setUpdateGate({ phase: 'open' });
+    };
+    const install = (version?: string) => {
+      setUpdateGate({ phase: 'installing', version });
+      // the app ends and the new version starts; a refusal (a password window closed) opens this version instead
+      void invokeCommand('restart_to_update').catch(open);
+    };
+    const quick = window.setTimeout(open, 10_000);
+    const ceiling = window.setTimeout(open, 5 * 60_000);
+    void invokeCommand<{ action: string; version?: string | null }>('launch_update_plan')
+      .then((plan) => {
+        window.clearTimeout(quick);
+        if (done) return;
+        const version = plan?.version ?? undefined;
+        if (plan?.action === 'install') return install(version);
+        if (plan?.action !== 'download') return open();
+        setUpdateGate({ phase: 'downloading', version, pct: 0 });
+        type St = { status: string; available_version?: string | null; downloaded_bytes: number; total_bytes?: number | null };
+        const follow = (st: St | null | undefined) => {
+          if (done || !st) return;
+          if (st.status === 'ready') install(st.available_version ?? version);
+          else if (st.status === 'error') open();
+          else if (st.status === 'downloading' && st.total_bytes)
+            setUpdateGate({ phase: 'downloading', version, pct: Math.round((st.downloaded_bytes / st.total_bytes) * 100) });
+        };
+        void listenEvent<St>('app-update-status', follow).then((fn) => {
+          off = fn;
+          // the download may have finished before the listener was there
+          void invokeCommand<St>('get_update_status').then(follow).catch(() => {});
+        });
+      })
+      .catch(open);
+    return () => {
+      window.clearTimeout(quick);
+      window.clearTimeout(ceiling);
+      off?.();
+    };
+    // once, at the start
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const [settings, setSettings] = useState<DesktopSettings>(() =>
     initialQuery.themeOverride
@@ -1333,7 +1385,7 @@ export function App() {
   }, [activeSessionId]);
 
   // Loading Splash
-  if (authChecking) {
+  if (authChecking || updateGate.phase !== 'open') {
     return (
       <I18nProvider language={settings.language}>
         <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
@@ -1378,7 +1430,20 @@ export function App() {
                   ))}
                 </div>
               </div>
-              {keychainWaiting ? (
+              {updateGate.phase === 'downloading' || updateGate.phase === 'installing' ? (
+                <div data-testid="launch-update" className="text-xs text-white/80 flex items-center gap-2.5">
+                  <span>
+                    {updateGate.phase === 'downloading'
+                      ? resolvedLocale === 'ru'
+                        ? `Обновляю Webbee Desktop до ${updateGate.version ?? ''} · ${updateGate.pct ?? 0}%`
+                        : `Updating Webbee Desktop to ${updateGate.version ?? ''} · ${updateGate.pct ?? 0}%`
+                      : resolvedLocale === 'ru'
+                        ? `Устанавливаю ${updateGate.version ?? ''} - Webbee Desktop перезапустится сам`
+                        : `Installing ${updateGate.version ?? ''} - Webbee Desktop restarts by itself`}
+                  </span>
+                  <PortalDots />
+                </div>
+              ) : keychainWaiting ? (
                 <div data-testid="keychain-waiting" className="flex max-w-[440px] flex-col items-center gap-2">
                   <span className="text-xs leading-relaxed text-white/80">
                     {resolvedLocale === 'ru'

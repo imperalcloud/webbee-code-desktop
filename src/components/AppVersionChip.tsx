@@ -14,8 +14,14 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
   const isRu = locale === 'ru';
   const { updateStatus, isReady, restarting, restartToUpdate } = useAppUpdater();
   const [note, setNote] = useState<string | null>(null);
+  const [mark, setMark] = useState<string | null>(null);
   const version = updateStatus.current_version;
-  const busy = restarting || updateStatus.status === 'checking' || updateStatus.status === 'downloading';
+  const downloading = updateStatus.status === 'downloading' || updateStatus.status === 'verifying';
+  const busy = restarting || updateStatus.status === 'checking' || downloading;
+  const pct = updateStatus.total_bytes
+    ? Math.min(100, Math.round((updateStatus.downloaded_bytes / updateStatus.total_bytes) * 100))
+    : null;
+  const nextVersion = updateStatus.available_version ?? '';
 
   const onClick = async () => {
     if (isReady) {
@@ -24,19 +30,34 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
     }
     if (!isTauriEnvironment()) return;
     setNote(isRu ? 'Проверяю…' : 'Checking…');
+    setMark('…');
     try {
-      const st = await invokeCommand<{ status: string; available_version?: string | null }>('check_for_updates_now');
-      setNote(
-        st?.status === 'ready'
-          ? isRu ? `Готово обновление ${st.available_version ?? ''}` : `Update ${st.available_version ?? ''} is ready`
-          : st?.status === 'error'
-            ? isRu ? 'Не удалось проверить' : 'Could not check'
-            : isRu ? 'Это последняя версия' : 'This is the latest version'
+      // every answer is said as it is: a download in progress was shown as "latest" before (owner 12-13)
+      const st = await invokeCommand<{ status: string; available_version?: string | null; error?: string | null }>(
+        'check_for_updates_now'
       );
-    } catch {
-      setNote(isRu ? 'Не удалось проверить' : 'Could not check');
+      const v = st?.available_version ?? '';
+      if (st?.status === 'ready') {
+        setNote(isRu ? `Готово обновление ${v} - нажми, чтобы установить` : `Update ${v} is ready - click to install`);
+        setMark(`↑${v}`);
+      } else if (st?.status === 'downloading' || st?.status === 'verifying' || st?.status === 'checking') {
+        setNote(isRu ? `Нашлась версия ${v} - скачиваю` : `Found ${v} - downloading`);
+        setMark(`↓${v}`);
+      } else if (st?.status === 'error') {
+        setNote((isRu ? 'Не удалось проверить: ' : 'Could not check: ') + (st.error ?? ''));
+        setMark('!');
+      } else {
+        setNote(isRu ? `Это последняя версия (${version})` : `This is the latest version (${version})`);
+        setMark('✓');
+      }
+    } catch (err) {
+      setNote((isRu ? 'Не удалось проверить: ' : 'Could not check: ') + (err instanceof Error ? err.message : String(err)));
+      setMark('!');
     }
-    window.setTimeout(() => setNote(null), 4000);
+    window.setTimeout(() => {
+      setNote(null);
+      setMark(null);
+    }, 6000);
   };
 
   const title = isReady
@@ -49,9 +70,13 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
 
   const actionLabel = isReady
     ? isRu ? `Перезапустить и установить ${updateStatus.available_version ?? ''}` : `Restart to install ${updateStatus.available_version ?? ''}`
-    : busy
-      ? isRu ? 'Проверяю…' : 'Checking…'
-      : isRu ? 'Проверить обновления' : 'Check for updates';
+    : downloading
+      ? isRu
+        ? `Скачиваю ${nextVersion}${pct != null ? ` · ${pct}%` : ''}`
+        : `Downloading ${nextVersion}${pct != null ? ` · ${pct}%` : ''}`
+      : busy
+        ? isRu ? 'Проверяю…' : 'Checking…'
+        : isRu ? 'Проверить обновления' : 'Check for updates';
 
   if (variant === 'about') {
     return (
@@ -82,7 +107,7 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
       data-testid="app-version-chip"
       onClick={() => void onClick()}
       disabled={busy}
-      title={note || title}
+      title={note || (downloading ? actionLabel : title)}
       aria-label={title}
       className={`relative hidden sm:inline-flex items-center h-5 px-1.5 rounded-md border text-2xs tabular-nums transition-colors whitespace-nowrap ${
         isReady
@@ -90,7 +115,7 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
           : 'border-hair text-subtle hover:text-body hover:border-[var(--imp-color-border-strong)]'
       }`}
     >
-      {note && note.length < 14 ? note : `v${version}`}
+      {downloading ? `v${version} ↓${pct != null ? `${pct}%` : ''}` : mark ? `v${version} ${mark}` : `v${version}`}
       {isReady && (
         <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--imp-color-primary)]" aria-hidden />
       )}

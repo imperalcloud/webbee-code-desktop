@@ -112,6 +112,7 @@ pub fn run() {
             updater::get_update_status,
             updater::check_for_updates_now,
             updater::restart_to_update,
+            updater::launch_update_plan,
             mcp::get_mcp_servers,
             mcp::save_mcp_servers,
             mcp::test_mcp_server,

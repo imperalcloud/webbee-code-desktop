@@ -263,28 +263,135 @@ mod key_store {
         }
     }
 
+    /// Where the key lives ("keyring" or "file") and a sealed check of it, kept next to the sealed sign-in: the key
+    /// source never changes silently and a different key is never taken for the old one (owner 12-13: on Linux each
+    /// update asked to sign in again - a locked keyring answered "no entry" / an error, a new key was made, the
+    /// sealed sign-in no longer opened).
+    const KEY_SOURCE_FILE: &str = "key.source";
+    const KEY_CHECK_FILE: &str = "key.check";
+    const KEY_CHECK_TEXT: &[u8] = b"webbee-desktop-key-check";
+    /// How long a locked or busy key store is asked again (the person may be unlocking it right now).
+    const LOCKED_RETRY_FOR: Duration = Duration::from_secs(60);
+
+    fn key_source() -> Option<String> {
+        let dir = store_dir()?;
+        fs::read_to_string(dir.join(KEY_SOURCE_FILE)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    }
+
+    /// True when `k` is the key the sign-in was sealed with (or nothing was sealed yet).
+    fn key_fits(k: &[u8; 32]) -> bool {
+        let Some(dir) = store_dir() else { return true };
+        if let Ok(check) = fs::read(dir.join(KEY_CHECK_FILE)) {
+            return open(k, &check).is_ok();
+        }
+        if dir.join(SEALED_FILE).exists() {
+            return read_sealed_in(&dir, k).is_some();
+        }
+        true
+    }
+
+    fn remember_key(source: &str, k: &[u8; 32]) {
+        let Some(dir) = store_dir() else { return };
+        let _ = write_private(&dir.join(KEY_SOURCE_FILE), source.as_bytes());
+        if let Ok(check) = seal(k, KEY_CHECK_TEXT) {
+            let _ = write_private(&dir.join(KEY_CHECK_FILE), &check);
+        }
+    }
+
+    fn decode_key(stored: &str) -> Option<[u8; 32]> {
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(stored.trim()).ok()?;
+        let mut k = [0u8; 32];
+        (bytes.len() == 32).then(|| {
+            k.copy_from_slice(&bytes);
+            k
+        })
+    }
+
+    enum StoreAnswer {
+        Key([u8; 32]),
+        Empty,
+        Unavailable(String),
+        Refused(String),
+    }
+
+    fn ask_store(entry: &keyring::Entry) -> StoreAnswer {
+        match entry.get_password() {
+            Ok(stored) => match decode_key(&stored) {
+                Some(k) => StoreAnswer::Key(k),
+                None => StoreAnswer::Empty,
+            },
+            Err(keyring::Error::NoEntry) => StoreAnswer::Empty,
+            Err(keyring::Error::NoStorageAccess(e)) => StoreAnswer::Unavailable(e.to_string()),
+            Err(keyring::Error::PlatformFailure(e)) => StoreAnswer::Unavailable(e.to_string()),
+            Err(e) => StoreAnswer::Refused(e.to_string()),
+        }
+    }
+
     fn obtain_key() -> KeyState {
+        let source = key_source();
+        #[cfg(target_os = "linux")]
+        if source.as_deref() == Some("file") {
+            return key_from_file(false);
+        }
         let entry = match keyring::Entry::new(KEY_SERVICE, KEY_ACCOUNT) {
             Ok(e) => e,
-            Err(e) => return no_key_store(&e.to_string()),
+            Err(e) => return no_key_store(&e.to_string(), source.as_deref()),
         };
-        match entry.get_password() {
-            Ok(stored) => {
-                use base64::Engine;
-                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(stored.trim()) {
-                    if bytes.len() == 32 {
-                        let mut k = [0u8; 32];
-                        k.copy_from_slice(&bytes);
+        let started = Instant::now();
+        loop {
+            match ask_store(&entry) {
+                StoreAnswer::Key(k) => {
+                    if key_fits(&k) {
+                        remember_key("keyring", &k);
                         return KeyState::Ready(k);
                     }
+                    // the keyring holds another key than the sign-in was sealed with: an earlier run may have kept
+                    // its key in the app's folder - the one that opens the sign-in wins
+                    #[cfg(target_os = "linux")]
+                    if let KeyState::Ready(fk) = key_from_file(true) {
+                        if key_fits(&fk) {
+                            remember_key("file", &fk);
+                            return KeyState::Ready(fk);
+                        }
+                    }
+                    wait_log("the keyring holds a different key than the saved sign-in; the person signs in once");
+                    remember_key("keyring", &k);
+                    return KeyState::Ready(k);
                 }
-                // an unreadable key opens nothing: a new one is made and the person signs in once
-                make_key(&entry)
+                StoreAnswer::Refused(r) => return KeyState::Refused(r),
+                answer => {
+                    // a key was kept in the keyring before: "no entry" or an error now means locked or busy -
+                    // asked again while the person unlocks it, never replaced by a new key
+                    if source.as_deref() == Some("keyring") && started.elapsed() < LOCKED_RETRY_FOR {
+                        std::thread::sleep(Duration::from_secs(2));
+                        continue;
+                    }
+                    return match answer {
+                        StoreAnswer::Empty if source.as_deref() == Some("keyring") => {
+                            wait_log("the keyring kept no key after 60 s; a new key is made and the person signs in once");
+                            make_key(&entry)
+                        }
+                        StoreAnswer::Empty => {
+                            // nothing kept yet: an earlier run may have its key in the app's folder
+                            #[cfg(target_os = "linux")]
+                            if let KeyState::Ready(fk) = key_from_file(true) {
+                                if key_fits(&fk) {
+                                    remember_key("file", &fk);
+                                    return KeyState::Ready(fk);
+                                }
+                            }
+                            make_key(&entry)
+                        }
+                        StoreAnswer::Unavailable(e) if source.as_deref() == Some("keyring") => {
+                            wait_log(&format!("the keyring did not answer for 60 s ({}); the start screen says so", e));
+                            KeyState::Refused(e)
+                        }
+                        StoreAnswer::Unavailable(e) => no_key_store(&e, source.as_deref()),
+                        StoreAnswer::Key(_) | StoreAnswer::Refused(_) => unreachable!(),
+                    };
+                }
             }
-            Err(keyring::Error::NoEntry) => make_key(&entry),
-            Err(keyring::Error::NoStorageAccess(e)) => no_key_store(&e.to_string()),
-            Err(keyring::Error::PlatformFailure(e)) => no_key_store(&e.to_string()),
-            Err(e) => KeyState::Refused(e.to_string()),
         }
     }
 
@@ -294,27 +401,35 @@ mod key_store {
         let mut k = [0u8; 32];
         rand_core::OsRng.fill_bytes(&mut k);
         match entry.set_password(&base64::engine::general_purpose::STANDARD.encode(k)) {
-            Ok(()) => KeyState::Ready(k),
-            Err(e) => no_key_store(&e.to_string()),
+            Ok(()) => {
+                remember_key("keyring", &k);
+                KeyState::Ready(k)
+            }
+            Err(e) => no_key_store(&e.to_string(), None),
         }
     }
 
     /// macOS and Windows always have a key store: a failure there is the person's refusal and the sign-in stays
-    /// sealed. Linux may have none at all: the key then lives next to the sealed file (0600) and the log says so.
-    fn no_key_store(reason: &str) -> KeyState {
+    /// sealed. Linux may have none at all: the key then lives next to the sealed file (0600), chosen once and kept.
+    fn no_key_store(reason: &str, source: Option<&str>) -> KeyState {
         #[cfg(target_os = "linux")]
         {
+            if source == Some("keyring") {
+                return KeyState::Refused(reason.to_string());
+            }
             wait_log(&format!("no OS key store ({}); the key is kept in the app's own folder", reason));
-            key_from_file()
+            key_from_file(false)
         }
         #[cfg(not(target_os = "linux"))]
         {
+            let _ = source;
             KeyState::Refused(reason.to_string())
         }
     }
 
+    /// The key in the app's folder (Linux without a key store). `existing_only`: look, never make one.
     #[cfg(target_os = "linux")]
-    fn key_from_file() -> KeyState {
+    fn key_from_file(existing_only: bool) -> KeyState {
         use rand_core::RngCore;
         let Some(path) = store_dir().map(|d| d.join(KEY_FILE)) else {
             return KeyState::Refused("no folder for the app".to_string());
@@ -323,13 +438,22 @@ mod key_store {
             if bytes.len() == 32 {
                 let mut k = [0u8; 32];
                 k.copy_from_slice(&bytes);
+                if !existing_only {
+                    remember_key("file", &k);
+                }
                 return KeyState::Ready(k);
             }
+        }
+        if existing_only {
+            return KeyState::Refused("no key in the app's folder".to_string());
         }
         let mut k = [0u8; 32];
         rand_core::OsRng.fill_bytes(&mut k);
         match write_private(&path, &k) {
-            Ok(()) => KeyState::Ready(k),
+            Ok(()) => {
+                remember_key("file", &k);
+                KeyState::Ready(k)
+            }
             Err(e) => KeyState::Refused(e),
         }
     }

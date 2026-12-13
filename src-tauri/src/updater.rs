@@ -1644,6 +1644,57 @@ fn restore_or_cleanup_staged_on_startup(app: &AppHandle) {
     }
 }
 
+/// What the start does about updates (owner 12-13: the app opens already updated, the person presses at most one
+/// button and only while working): "install" - a verified download waits on disk; "download" - a newer release is
+/// out and its download has started; "none" - up to date, offline or the release list did not answer quickly.
+#[derive(Debug, Clone, Serialize)]
+pub struct LaunchUpdatePlan {
+    pub action: String,
+    pub version: Option<String>,
+}
+
+#[tauri::command]
+pub async fn launch_update_plan(app: AppHandle) -> Result<LaunchUpdatePlan, String> {
+    let plan = |action: &str, version: Option<String>| LaunchUpdatePlan { action: action.to_string(), version };
+    let staged = runtime_state()
+        .lock()
+        .ok()
+        .and_then(|g| g.staged.clone())
+        .or_else(load_staged_record);
+    if let Some(rec) = staged {
+        if is_newer_version(CURRENT_APP_VERSION, &rec.version) && verify_staged_record_on_disk(&rec).is_ok() {
+            if let Ok(mut guard) = runtime_state().lock() {
+                guard.staged = Some(rec.clone());
+            }
+            return Ok(plan("install", Some(rec.version)));
+        }
+    }
+    // a quick look at the release list; the download runs through the same single flight as the background loop
+    let Ok(client) = build_http_client(6) else { return Ok(plan("none", None)) };
+    let manifest = match client.get(resolve_manifest_url()).send().await {
+        Ok(resp) if resp.status().is_success() => resp.json::<ReleaseManifest>().await.ok(),
+        _ => None,
+    };
+    let Some(manifest) = manifest else { return Ok(plan("none", None)) };
+    let version = manifest.version.trim().trim_start_matches(['v', 'V']).to_string();
+    if !is_newer_version(CURRENT_APP_VERSION, &version) {
+        return Ok(plan("none", None));
+    }
+    let key = current_update_key();
+    let has_build = if package_format_of(key).is_some() {
+        manifest.installers.contains_key(key)
+    } else {
+        manifest.platforms.contains_key(key)
+    };
+    if !has_build {
+        return Ok(plan("none", None));
+    }
+    tauri::async_runtime::spawn(async move {
+        let _ = check_and_stage_update(&app).await;
+    });
+    Ok(plan("download", Some(version)))
+}
+
 /// Starts the mandatory background update loop (cannot be disabled).
 pub fn start_mandatory_background_updater(app: AppHandle) {
     cleanup_previous_update_artifacts();
