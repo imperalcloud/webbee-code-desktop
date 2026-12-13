@@ -278,7 +278,8 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
   // the link comes from the gateway only (the same one the invitation email carries); the app never builds one
   // (owner 12-13: the self-built panel link always gave 404)
-  const shareLink = useMemo(() => {
+  // computed, not a hook: this runs after the component's early return (a hook here crashed the section, 12-13)
+  const shareLink = (() => {
     const pick = (o: unknown) => {
       const r = (o && typeof o === 'object' ? o : {}) as Record<string, unknown>;
       const v = r.link ?? r.open_url ?? r.url;
@@ -290,7 +291,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       if (l) return l;
     }
     return pick(target);
-  }, [shares, target]);
+  })();
 
   const handleCopyLink = async () => {
     if (!shareLink) return;
