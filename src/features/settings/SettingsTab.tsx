@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { ServerConnections } from '../../components/ServerConnections';
 import { CacheSettingsBlock } from './CacheSettingsBlock';
 import {
   User,
@@ -68,7 +69,8 @@ export type SettingsSection =
   | 'appearance'
   | 'voice'
   | 'machine'
-  | 'connection';
+  | 'connection'
+  | 'servers';
 
 export interface SettingsTabProps {
   user: UserAccount | null;
@@ -136,6 +138,7 @@ export function SettingsTab({
       if (tab === 'appearance') return 'appearance';
       if (tab === 'machine' || tab === 'ram' || tab === 'terminal') return 'machine';
       if (tab === 'connection') return 'connection';
+      if (tab === 'servers' || tab === 'ssh' || tab === 'connections') return 'servers';
     }
     return 'account';
   });
@@ -517,6 +520,12 @@ export function SettingsTab({
           },
         ]
       : []),
+    {
+      id: 'servers',
+      label: isRu ? 'Мои серверы (SSH)' : 'My servers (SSH)',
+      desc: isRu ? 'Где Webbee может выполнять команды' : 'Where Webbee can run commands',
+      icon: <Server className="h-4 w-4" />,
+    },
     {
       id: 'connection',
       label: t('settings.nav_connection'),
@@ -1813,6 +1822,8 @@ export function SettingsTab({
             )}
 
             {/* CONNECTION & SYNC SECTION */}
+            {section === 'servers' && <ServerConnections isRu={isRu} />}
+
             {section === 'connection' && (
               <>
                 <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">

@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { sendToBackground, sinceText, useLocalWork } from '../../lib/localJobs';
+import { KeyCaps } from '../../components/KeyCaps';
 import {
   AlertTriangle,
   Check,
@@ -463,6 +465,39 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   );
 
   const slashSuggestions = useMemo(() => filterSlashSuggestions(prompt), [prompt]);
+
+  // Ctrl+Z (as in the terminal): the commands this agent waits for go to the background as jobs of its session
+  const localWork = useLocalWork(session.running);
+  const sessionIds = useMemo(
+    () => new Set([session.remoteSessionId, session.activeRunId, session.id].filter(Boolean) as string[]),
+    [session.remoteSessionId, session.activeRunId, session.id]
+  );
+  const heldHere = useMemo(() => localWork.held.filter((h) => sessionIds.has(h.session_id)), [localWork.held, sessionIds]);
+  const [backgroundNotes, setBackgroundNotes] = useState<string[]>([]);
+  const isMacPlatform = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
+  const backgroundHeld = useCallback(async () => {
+    const sids = Array.from(new Set(heldHere.map((h) => h.session_id)));
+    const lines: string[] = [];
+    for (const sid of sids) lines.push(...(await sendToBackground(sid, isRu)));
+    if (lines.length) {
+      setBackgroundNotes(lines);
+      window.setTimeout(() => setBackgroundNotes([]), 12_000);
+    }
+  }, [heldHere, isRu]);
+  useEffect(() => {
+    if (heldHere.length === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z')) return;
+      const el = document.activeElement as HTMLElement | null;
+      // the embedded terminal keeps its own Ctrl+Z; elsewhere (not Mac) Ctrl+Z in a filled field stays "undo"
+      if (el?.closest('.xterm')) return;
+      if (!isMacPlatform && el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && (el as HTMLInputElement).value) return;
+      e.preventDefault();
+      void backgroundHeld();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [heldHere.length, backgroundHeld, isMacPlatform]);
 
   // Keyboard parity: Cmd/Ctrl+J toggle embedded PTY, Ctrl+T new agent session, Ctrl+B / Cmd+B cycle model tier
   useEffect(() => {
@@ -1669,6 +1704,39 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           <div ref={bottomRef} />
         </div>
       </div>
+
+      {/* A command the agent waits for can go to the background (owner 12-12: Ctrl+Z, shown when possible) */}
+      {(heldHere.length > 0 || backgroundNotes.length > 0) && (
+        <div className="px-3 sm:px-4 pb-1.5 flex flex-col gap-1" data-testid="agent-held-bar">
+          {heldHere.map((h) => (
+            <div
+              key={h.req_id}
+              className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/8 px-3 py-1.5 text-[11px] min-w-0"
+            >
+              <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+              <span className="text-muted shrink-0">{isRu ? 'Выполняется' : 'Running'}</span>
+              <code className="font-mono text-body truncate" title={h.command}>
+                {h.title}
+              </code>
+              <span className="text-muted shrink-0">· {sinceText(h.started, isRu)}</span>
+              <button
+                type="button"
+                onClick={() => void backgroundHeld()}
+                title={isRu ? 'Команда продолжит работать в фоне, агент пойдёт дальше. Её видно в «Задачах».' : 'The command runs on in the background and the agent goes on. It shows in Tasks.'}
+                className="ml-auto shrink-0 inline-flex items-center gap-1.5 rounded-md border border-hair bg-app px-2 py-0.5 text-body hover:border-[var(--imp-color-primary)]"
+              >
+                {isRu ? 'В фон' : 'To background'}
+                <KeyCaps shortcut={isMacPlatform ? '⌃Z' : 'Ctrl+Z'} />
+              </button>
+            </div>
+          ))}
+          {backgroundNotes.map((n) => (
+            <div key={n} className="text-[11px] text-muted px-1">
+              {n}
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Unified Prompt Composer shared across Chats & Agents (Webbee Code options in bottomBar) */}
       <UnifiedPromptComposer

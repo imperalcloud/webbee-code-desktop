@@ -51,8 +51,8 @@ export interface DesktopShellContextValue {
   toggleStartLauncher?: () => void;
   openBilling?: () => void;
   openWizard?: () => void;
-  openSettingsSection?: (section: 'account' | 'ai' | 'devices' | 'appearance' | 'voice' | 'machine' | 'connection') => void;
-  settingsSection?: 'account' | 'ai' | 'devices' | 'appearance' | 'voice' | 'machine' | 'connection';
+  openSettingsSection?: (section: 'account' | 'ai' | 'devices' | 'appearance' | 'voice' | 'machine' | 'connection' | 'servers') => void;
+  settingsSection?: 'account' | 'ai' | 'devices' | 'appearance' | 'voice' | 'machine' | 'connection' | 'servers';
   hintVisible?: boolean;
   onToggleHint?: () => void;
   onDismissHint?: () => void;

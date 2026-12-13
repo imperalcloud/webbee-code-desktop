@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { backoffMs, nextState } from '../connectivity';
-import { enqueueOutbox, isNetworkFailure, listOutbox, removeOutbox } from '../outbox';
+import { clearOutbox, enqueueOutbox, isNetworkFailure, listOutbox, removeOutbox, setOutboxOwner } from '../outbox';
 
 describe('connectivity (network spec 10c)', () => {
   it('backs off 1, 2, 4, 8 s up to 15 s with jitter', () => {
@@ -32,6 +32,7 @@ describe('outbox', () => {
     });
   });
   it('keeps a message with its key until it is sent; the same key replaces, never duplicates', () => {
+    setOutboxOwner('u1');
     enqueueOutbox({ key: 'k1', convId: 'c1', text: 'hi' });
     enqueueOutbox({ key: 'k1', convId: 'c1', text: 'hi' });
     enqueueOutbox({ key: 'k2', convId: 'c2', text: 'yo' });
@@ -39,6 +40,19 @@ describe('outbox', () => {
     expect(listOutbox('c1')).toHaveLength(1);
     removeOutbox('k1');
     expect(listOutbox().map((e) => e.key)).toEqual(['k2']);
+  });
+  it('another account never sees the messages; sign-out clears only its own', () => {
+    setOutboxOwner('u1');
+    enqueueOutbox({ key: 'a', convId: 'c1', text: 'mine' });
+    setOutboxOwner('u2');
+    expect(listOutbox()).toEqual([]);
+    enqueueOutbox({ key: 'b', convId: 'c9', text: 'theirs' });
+    clearOutbox();
+    expect(listOutbox()).toEqual([]);
+    setOutboxOwner('u1');
+    expect(listOutbox().map((e) => e.key)).toEqual(['a']);
+    setOutboxOwner(null);
+    expect(listOutbox()).toEqual([]);
   });
   it('tells a network failure from an answer of the gateway', () => {
     expect(isNetworkFailure('Failed to send chat message: error sending request for url')).toBe(true);
@@ -57,11 +71,12 @@ describe('the outbox worker sends every chat, whatever screen is open', () => {
       dispatchEvent: (e: { detail: { convId: string } }) => events.push(e.detail.convId),
     });
     vi.stubGlobal('CustomEvent', class { detail: unknown; constructor(_t: string, init: { detail: unknown }) { this.detail = init.detail; } });
-    const { enqueueOutbox, listOutbox, startOutboxWorker } = await import('../outbox');
+    const { enqueueOutbox, listOutbox, startOutboxWorker, setOutboxOwner } = await import('../outbox');
+    setOutboxOwner('u1');
     enqueueOutbox({ key: 'a', convId: 'chat-1', text: 'one' });
     enqueueOutbox({ key: 'b', convId: 'chat-2', text: 'two' });
     const sent: string[] = [];
-    const stop = startOutboxWorker(async (e) => { sent.push(e.convId); return true; }, () => () => {}, () => 'online');
+    const stop = startOutboxWorker(async (e) => { sent.push(e.convId); return 'sent'; }, () => () => {}, () => 'online');
     await new Promise((r) => setTimeout(r, 20));
     stop();
     expect(sent).toEqual(['chat-1', 'chat-2']);

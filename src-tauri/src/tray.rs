@@ -29,6 +29,9 @@ const MENU_OPEN_BYOLLM: &str = "tray-open-byollm";
 const MENU_OPEN_SECURITY: &str = "tray-open-security";
 const MENU_OPEN_SESSIONS: &str = "tray-open-sessions";
 const MENU_OPEN_MAIN: &str = "tray-open-main";
+const MENU_OPEN_SETTINGS: &str = "tray-open-settings";
+const MENU_OPEN_SERVERS: &str = "tray-open-servers";
+const MENU_OPEN_TASKS: &str = "tray-open-tasks";
 const MENU_OPEN_TOOLS: &str = "tray-open-tools";
 const MENU_REFRESH: &str = "tray-byollm-refresh";
 const MENU_QUIT: &str = "tray-quit";
@@ -104,6 +107,10 @@ pub struct TrayState {
     /// Security Center state for the tray item: (level, count), level = ok | attention | urgent | unknown.
     /// Kept apart from the BYOLLM snapshot so the 60 s poll never resets it (owner 12-12: green / yellow / red).
     pub security: Arc<Mutex<(String, u32)>>,
+    /// The user's servers (SSH) for the tray item: (known, total, unreachable); known = false until the first load.
+    pub servers: Arc<Mutex<(bool, u32, u32)>>,
+    /// The Tasks item: (known, running now, commands an agent waits for that can go to the background).
+    pub tasks: Arc<Mutex<(bool, u32, u32)>>,
 }
 
 impl Default for TrayState {
@@ -115,6 +122,8 @@ impl Default for TrayState {
             })),
             generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             security: Arc::new(Mutex::new(("unknown".to_string(), 0))),
+            servers: Arc::new(Mutex::new((false, 0, 0))),
+            tasks: Arc::new(Mutex::new((false, 0, 0))),
         }
     }
 }
@@ -800,8 +809,33 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
         true,
         None::<&str>,
     )?;
+    let (srv_known, srv_total, srv_bad) = app
+        .try_state::<TrayState>()
+        .and_then(|st| st.servers.lock().ok().map(|g| *g))
+        .unwrap_or((false, 0, 0));
+    let open_servers_item = MenuItem::with_id(
+        app,
+        MENU_OPEN_SERVERS,
+        servers_menu_text(srv_known, srv_total, srv_bad),
+        true,
+        None::<&str>,
+    )?;
+    let (tasks_known, tasks_running, tasks_held) = app
+        .try_state::<TrayState>()
+        .and_then(|st| st.tasks.lock().ok().map(|g| *g))
+        .unwrap_or((false, 0, 0));
+    let open_tasks_item = MenuItem::with_id(
+        app,
+        MENU_OPEN_TASKS,
+        tasks_menu_text(tasks_known, tasks_running, tasks_held),
+        true,
+        None::<&str>,
+    )?;
     let open_main_item =
         MenuItem::with_id(app, MENU_OPEN_MAIN, "Open Webbee", true, None::<&str>)?;
+    // owner 12-12: Settings straight from the menu-bar icon (Cmd+, as in every Mac app)
+    let open_settings_item =
+        MenuItem::with_id(app, MENU_OPEN_SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?;
     let open_tools_item = MenuItem::with_id(
         app,
         MENU_OPEN_TOOLS,
@@ -823,10 +857,15 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
         .item(&test_item)
         .item(&open_byollm_item)
         .item(&PredefinedMenuItem::separator(app)?)
+        // the agents' work and where it runs, together (owner 12-12); safety on its own below
+        .item(&open_tasks_item)
         .item(&open_sessions_item)
+        .item(&open_servers_item)
+        .item(&PredefinedMenuItem::separator(app)?)
         .item(&open_security_item)
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&open_main_item)
+        .item(&open_settings_item)
         .item(&open_tools_item)
         .item(&refresh_item)
         .item(&PredefinedMenuItem::separator(app)?)
@@ -910,6 +949,16 @@ fn open_byollm_in_app(app: &AppHandle) {
     }
 }
 
+/// Bring the main window forward on Settings, on one section when named (e.g. "servers").
+fn open_settings_in_app(app: &AppHandle, section: Option<&str>) {
+    if let Some(win) = app.get_webview_window(crate::desktop::MAIN_WINDOW_LABEL) {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = win.emit("tray-open-settings", section.unwrap_or("").to_string());
+    }
+}
+
 pub fn setup_tray(app: &App) -> tauri::Result<()> {
     app.manage(TrayState::default());
 
@@ -990,6 +1039,15 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                 }
                 MENU_OPEN_SESSIONS => {
                     open_tray_popover_in_app(app, "tray-open-sessions");
+                }
+                MENU_OPEN_SETTINGS => {
+                    open_settings_in_app(app, None);
+                }
+                MENU_OPEN_SERVERS => {
+                    open_settings_in_app(app, Some("servers"));
+                }
+                MENU_OPEN_TASKS => {
+                    open_tray_popover_in_app(app, "tray-open-tasks");
                 }
                 MENU_OPEN_TOOLS => {
                     let _ = crate::desktop::open_desktop_tools(app.clone(), Some("terminal".to_string()));
@@ -1114,6 +1172,64 @@ pub fn security_menu_text(level: &str, count: u32) -> String {
         "urgent" => format!("🔴 Security Center - urgent: {} to decide now", count.max(1)),
         _ => "Security Center (2-Step & Devices)…".to_string(),
     }
+}
+
+/// The tray item of the user's servers (SSH): how many, and red when one cannot be reached.
+pub fn servers_menu_text(known: bool, total: u32, unreachable: u32) -> String {
+    if !known {
+        return "My servers (SSH)…".to_string();
+    }
+    match (total, unreachable) {
+        (0, _) => "My servers (SSH) - add one…".to_string(),
+        (t, 0) => format!("🟢 My servers (SSH) - {}", t),
+        (t, b) => format!("🔴 My servers (SSH) - {} of {} cannot be reached", b, t),
+    }
+}
+
+/// The tray item of everything that runs: how many now, and how many an agent waits for (Ctrl+Z can send them on).
+pub fn tasks_menu_text(known: bool, running: u32, held: u32) -> String {
+    if !known || running == 0 {
+        return "Tasks - nothing running…".to_string();
+    }
+    if held > 0 {
+        format!("🟡 Tasks - {} running, {} can go to the background…", running, held)
+    } else {
+        format!("🟡 Tasks - {} running…", running)
+    }
+}
+
+/// The desktop tells the tray how many tasks run now (this computer and the cloud).
+#[tauri::command]
+pub fn tray_set_tasks_state(app: AppHandle, running: u32, held: u32) -> Result<(), String> {
+    if let Some(st) = app.try_state::<TrayState>() {
+        if let Ok(mut g) = st.tasks.lock() {
+            if *g == (true, running, held) {
+                return Ok(());
+            }
+            *g = (true, running, held);
+        }
+    }
+    if let Some(snap) = get_cached_snapshot(&app) {
+        apply_snapshot_to_tray(&app, snap);
+    }
+    Ok(())
+}
+
+/// The desktop tells the tray how many servers the user has and how many are unreachable.
+#[tauri::command]
+pub fn tray_set_servers_state(app: AppHandle, total: u32, unreachable: u32) -> Result<(), String> {
+    if let Some(st) = app.try_state::<TrayState>() {
+        if let Ok(mut g) = st.servers.lock() {
+            if *g == (true, total, unreachable) {
+                return Ok(());
+            }
+            *g = (true, total, unreachable);
+        }
+    }
+    if let Some(snap) = get_cached_snapshot(&app) {
+        apply_snapshot_to_tray(&app, snap);
+    }
+    Ok(())
 }
 
 /// The desktop tells the tray how the Security Center stands after each refresh of its data.
@@ -1309,5 +1425,18 @@ mod badge_tests {
         assert_eq!(badge_text(7).as_deref(), Some("7"));
         assert_eq!(badge_text(99).as_deref(), Some("99"));
         assert_eq!(badge_text(100).as_deref(), Some("99+"));
+    }
+}
+
+#[cfg(test)]
+mod servers_menu_tests {
+    use super::servers_menu_text;
+
+    #[test]
+    fn the_servers_item_says_how_many_and_which_fail() {
+        assert_eq!(servers_menu_text(false, 0, 0), "My servers (SSH)…");
+        assert_eq!(servers_menu_text(true, 0, 0), "My servers (SSH) - add one…");
+        assert_eq!(servers_menu_text(true, 3, 0), "🟢 My servers (SSH) - 3");
+        assert_eq!(servers_menu_text(true, 3, 1), "🔴 My servers (SSH) - 1 of 3 cannot be reached");
     }
 }

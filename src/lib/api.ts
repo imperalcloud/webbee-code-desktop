@@ -1680,6 +1680,9 @@ class ApiClient {
       progress?: number | null;
       started_at?: string | number;
       detail?: string;
+      session_id?: string;
+      session_title?: string;
+      project?: string;
     }>
   > {
     const parseTasks = (raw: unknown) => {
@@ -1700,7 +1703,19 @@ class ApiClient {
             id,
             title: String(item.title ?? item.name ?? item.label ?? item.workflow_type ?? id).trim(),
             status: String(item.status ?? item.state ?? 'running').toLowerCase(),
-            kind: typeof item.kind === 'string' ? item.kind : typeof item.type === 'string' ? item.type : undefined,
+            kind:
+              typeof item.origin === 'string'
+                ? item.origin
+                : typeof item.kind === 'string'
+                  ? item.kind
+                  : typeof item.type === 'string'
+                    ? item.type
+                    : undefined,
+            // whose it is (gateway unified task form, executor 12-13): the session and project by name
+            session_id: typeof item.session_id === 'string' ? item.session_id : undefined,
+            session_title: typeof item.session_title === 'string' ? item.session_title : undefined,
+            project:
+              typeof item.project_name === 'string' ? item.project_name : typeof item.project === 'string' ? item.project : undefined,
             progress: typeof item.progress === 'number' ? item.progress : null,
             started_at:
               typeof item.started_at === 'string' || typeof item.started_at === 'number'

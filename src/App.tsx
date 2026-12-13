@@ -43,7 +43,10 @@ import { registerDesktopShellComponents } from './components/DesktopShellSlots';
 import { OrchestraRoomFooter } from './components/OrchestraRoomFooter';
 import { GlobalLoadingBar } from './components/GlobalLoadingBar';
 import { TierChangeNotice } from './components/TierChangeNotice';
-import { startOutboxWorker } from './lib/outbox';
+import { listServerConnections } from './lib/serverConnections';
+import { startJobReporter } from './lib/localJobs';
+import { SERVER_CONNECTIONS_CHANGED } from './components/ServerConnections';
+import { clearOutbox, isNetworkFailure, setOutboxOwner, startOutboxWorker } from './lib/outbox';
 import { getConnectivity, subscribeConnectivity, startConnectivity } from './lib/connectivity';
 import { getNextAgentModelTier } from './features/code/codeCommands';
 import { ImperalLogo } from './components/BrandIcons';
@@ -505,12 +508,21 @@ export function App() {
   useEffect(() => {
     let unlistenTools: (() => void) | undefined;
     let unlistenTrayOpen: (() => void) | undefined;
+    let unlistenTraySettings: (() => void) | undefined;
     let unlistenTrayConfig: (() => void) | undefined;
     let unlistenNotificationClick: (() => void) | undefined;
     listenEvent<string>('desktop-tools-select-tab', (tab) => {
       if (tab) setToolsTab(tab);
     }).then((fn) => {
       unlistenTools = fn;
+    });
+    // the menu-bar icon's Settings… (owner 12-12): the main window on Settings, on a section when one is named
+    listenEvent<string>('tray-open-settings', (sec) => {
+      const known: SettingsSection[] = ['account', 'ai', 'devices', 'appearance', 'voice', 'machine', 'connection', 'servers'];
+      if (sec && (known as string[]).includes(sec)) setSettingsSection(sec as SettingsSection);
+      setActiveNav('settings');
+    }).then((fn) => {
+      unlistenTraySettings = fn;
     });
     listenEvent<void>('tray-open-byollm', () => {
       setSettingsSection('ai');
@@ -553,6 +565,7 @@ export function App() {
     return () => {
       unlistenTools?.();
       unlistenTrayOpen?.();
+      unlistenTraySettings?.();
       unlistenTrayConfig?.();
       unlistenNotificationClick?.();
       window.removeEventListener(WEBBEE_NOTIFICATION_CLICK_EVENT, onWindowNotificationClick);
@@ -753,19 +766,63 @@ export function App() {
     }
   }, [activeNav, enabledModules]);
 
+  // the tray's "My servers (SSH)" item: how many and whether one cannot be reached - after sign-in, every
+  // 5 minutes and whenever the list changes in Settings
+  useEffect(() => {
+    if (!user || !isTauriEnvironment()) return;
+    let stop = false;
+    const refresh = async () => {
+      try {
+        const res = await listServerConnections();
+        if (stop) return;
+        const items = res.state === 'ok' ? res.items : [];
+        await invokeCommand('tray_set_servers_state', {
+          total: items.length,
+          unreachable: items.filter((c) => c.status === 'error').length,
+        });
+      } catch {
+        // the tray keeps its last state
+      }
+    };
+    void refresh();
+    const timer = setInterval(() => void refresh(), 5 * 60_000);
+    window.addEventListener(SERVER_CONNECTIONS_CHANGED, refresh);
+    return () => {
+      stop = true;
+      clearInterval(timer);
+      window.removeEventListener(SERVER_CONNECTIONS_CHANGED, refresh);
+    };
+  }, [user]);
+
+  // the jobs this app sent to the background are reported to the kernel while someone is signed in
+  useEffect(() => {
+    if (!user) return;
+    return startJobReporter();
+  }, [user]);
+
+  // the outbox belongs to the signed-in account only
+  useEffect(() => {
+    setOutboxOwner(user?.user_id || user?.imperal_id || null);
+  }, [user?.user_id, user?.imperal_id]);
+
   // network spec 10c: one sender of waiting messages for all chats, independent of the open screen
   useEffect(() => {
     startConnectivity();
     return startOutboxWorker(
       async (entry) => {
-        const res = isTauriEnvironment()
-          ? await invokeCommand<{ ok?: boolean; status?: number }>('chat_send_message', {
-              text: entry.text,
-              conversation_id: entry.convId,
-              idempotency_key: entry.key,
-            })
-          : await api.sendChatMessage({ text: entry.text, conversation_id: entry.convId });
-        return Boolean(res && (res as { ok?: boolean }).ok !== false);
+        try {
+          const res = isTauriEnvironment()
+            ? await invokeCommand<{ ok?: boolean; status?: number }>('chat_send_message', {
+                text: entry.text,
+                conversation_id: entry.convId,
+                idempotency_key: entry.key,
+              })
+            : await api.sendChatMessage({ text: entry.text, conversation_id: entry.convId });
+          return res && (res as { ok?: boolean }).ok !== false ? 'sent' : 'drop';
+        } catch (err) {
+          // the network again: keep it; the gateway said no (4xx, a closed chat): drop it, never block the queue
+          return isNetworkFailure(err instanceof Error ? err.message : String(err)) ? 'retry' : 'drop';
+        }
       },
       subscribeConnectivity,
       getConnectivity
@@ -851,6 +908,9 @@ export function App() {
   }, []);
 
   const handleLogout = useCallback(async () => {
+    // this account's waiting messages never stay on the computer after sign-out
+    clearOutbox();
+    setOutboxOwner(null);
     await api.logout();
     setActiveSessionId(null);
     setActiveProject(null);

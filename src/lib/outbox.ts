@@ -7,6 +7,8 @@ import { useEffect, useState } from 'react';
 
 export interface OutboxEntry {
   key: string;
+  /** the account that wrote it: another account signed in on this computer never sees or sends it */
+  owner: string;
   convId: string;
   text: string;
   created_at: string;
@@ -15,16 +17,44 @@ export interface OutboxEntry {
 
 const KEY = 'webbee_desktop_outbox_v1';
 const MAX = 200;
+/** a message older than this is not sent any more (it would arrive out of context) */
+const MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 const listeners = new Set<() => void>();
+let owner: string | null = null;
 
-function read(): OutboxEntry[] {
+/** Who is signed in: the outbox shows and sends only this account's messages; null (signed out) shows none. */
+export function setOutboxOwner(id: string | null) {
+  owner = id || null;
+  listeners.forEach((l) => l());
+}
+
+function readAll(): OutboxEntry[] {
   try {
     const raw = typeof window !== 'undefined' ? window.localStorage.getItem(KEY) : null;
     const list = raw ? (JSON.parse(raw) as OutboxEntry[]) : [];
-    return Array.isArray(list) ? list.filter((e) => e && typeof e.key === 'string' && typeof e.convId === 'string') : [];
+    const now = Date.now();
+    return Array.isArray(list)
+      ? list.filter(
+          (e) =>
+            e &&
+            typeof e.key === 'string' &&
+            typeof e.convId === 'string' &&
+            typeof e.owner === 'string' &&
+            now - Date.parse(e.created_at || '') < MAX_AGE_MS
+        )
+      : [];
   } catch {
     return [];
   }
+}
+
+function read(): OutboxEntry[] {
+  return owner ? readAll().filter((e) => e.owner === owner) : [];
+}
+
+function writeOwn(list: OutboxEntry[]) {
+  const others = readAll().filter((e) => e.owner !== owner);
+  write([...others, ...list]);
 }
 
 function write(list: OutboxEntry[]) {
@@ -41,18 +71,24 @@ export function listOutbox(convId?: string): OutboxEntry[] {
   return convId ? all.filter((e) => e.convId === convId) : all;
 }
 
-export function enqueueOutbox(entry: Omit<OutboxEntry, 'attempts' | 'created_at'> & { created_at?: string }): void {
-  const all = read().filter((e) => e.key !== entry.key);
-  all.push({ ...entry, created_at: entry.created_at ?? new Date().toISOString(), attempts: 0 });
-  write(all);
+export function enqueueOutbox(entry: Omit<OutboxEntry, 'attempts' | 'created_at' | 'owner'> & { created_at?: string }): void {
+  if (!owner) return;
+  const own = read().filter((e) => e.key !== entry.key);
+  own.push({ ...entry, owner, created_at: entry.created_at ?? new Date().toISOString(), attempts: 0 });
+  writeOwn(own);
 }
 
 export function removeOutbox(key: string): void {
-  write(read().filter((e) => e.key !== key));
+  writeOwn(read().filter((e) => e.key !== key));
 }
 
 export function bumpOutbox(key: string): void {
-  write(read().map((e) => (e.key === key ? { ...e, attempts: e.attempts + 1 } : e)));
+  writeOwn(read().map((e) => (e.key === key ? { ...e, attempts: e.attempts + 1 } : e)));
+}
+
+/** Sign-out: this account's waiting messages are dropped from the computer. */
+export function clearOutbox(): void {
+  if (owner) writeOwn([]);
 }
 
 export function useOutboxCount(): number {
@@ -86,7 +122,8 @@ let draining = false;
  * whichever screen is open; a message that still cannot go stays and is tried again on the next online moment.
  */
 export function startOutboxWorker(
-  send: (entry: OutboxEntry) => Promise<boolean>,
+  /** 'sent' | 'retry' (the network again: keep it) | 'drop' (the gateway refused it for good, e.g. 4xx: remove) */
+  send: (entry: OutboxEntry) => Promise<'sent' | 'retry' | 'drop'>,
   subscribe: (fn: (s: string) => void) => () => void,
   current: () => string
 ): () => void {
@@ -99,14 +136,15 @@ export function startOutboxWorker(
       for (const entry of read()) {
         if (current() !== 'online') break;
         bumpOutbox(entry.key);
-        let ok = false;
+        let res: 'sent' | 'retry' | 'drop' = 'retry';
         try {
-          ok = await send(entry);
+          res = await send(entry);
         } catch {
-          ok = false;
+          res = 'retry';
         }
-        if (!ok) break;
+        if (res === 'retry') break;
         removeOutbox(entry.key);
+        if (res === 'drop') continue;
         try {
           window.dispatchEvent(new CustomEvent(OUTBOX_SENT_EVENT, { detail: { convId: entry.convId, key: entry.key } }));
         } catch {

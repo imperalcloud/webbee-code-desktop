@@ -1928,6 +1928,8 @@ async fn handle_stream_frame(
                 }
 
                 let is_read_only = is_plan_safe_tool(&tool);
+                // the Tasks list shows every tool the agent runs right now
+                crate::jobs::tool_started(&req_id, &sid_c, &tool, &args);
                 let result_val = if mode_c == "plan" && !is_read_only {
                     json!({
                         "ok": false,
@@ -1950,7 +1952,17 @@ async fn handle_stream_frame(
                     })
                 } else if tool == "bash" {
                     let _write_guard = lock_c.write().await;
-                    run_bash_async(&ws_c, &args).await
+                    // the job form (crate::jobs): the person can send it to the background with Ctrl+Z
+                    let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let held = if command.trim().is_empty() {
+                        None
+                    } else {
+                        crate::jobs::run_held(&ws_c, &command, bash_timeout_secs(&args), &req_id, &sid_c).await
+                    };
+                    match held {
+                        Some(v) => v,
+                        None => run_bash_async(&ws_c, &args).await,
+                    }
                 } else {
                     let _write_guard = lock_c.write().await;
                     let ws_owned = ws_c.clone();
@@ -1968,6 +1980,7 @@ async fn handle_stream_frame(
                     })
                 };
 
+                crate::jobs::tool_finished(&req_id);
                 emit_agent_frame(
                     &app_c,
                     json!({

@@ -11,6 +11,8 @@ pub mod settings_store;
 #[cfg(desktop)]
 pub mod agent;
 #[cfg(desktop)]
+pub mod jobs;
+#[cfg(desktop)]
 pub mod cache_store;
 #[cfg(desktop)]
 pub mod byollm;
@@ -75,6 +77,17 @@ pub fn run() {
             tray::tray_refresh_byollm,
             tray::tray_set_security_state,
             tray::set_app_badge,
+            tray::tray_set_tasks_state,
+            jobs::jobs_held,
+            jobs::jobs_release,
+            jobs::jobs_scan,
+            jobs::jobs_mark_reported,
+            jobs::jobs_cancel,
+            jobs::jobs_log,
+            jobs::jobs_stop_held,
+            jobs::jobs_forget,
+            jobs::jobs_running_tools,
+            tray::tray_set_servers_state,
             cache_store::cache_usage,
             cache_store::cache_clear,
             cache_store::cache_enforce,

@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { IdChip } from './IdChip';
+import { LocalTasksPanel, localRunningCount } from './LocalTasksPanel';
+import { useLocalWork } from '../lib/localJobs';
 import {
   Activity,
   Bot,
-  CheckCircle2,
   Clock,
   Globe,
   Laptop,
@@ -47,6 +48,9 @@ export interface SessionsHubBackgroundTask {
   progress?: number | null;
   started_at?: string | number;
   detail?: string;
+  session_id?: string;
+  session_title?: string;
+  project?: string;
 }
 
 export interface SessionsHubConnectedSession {
@@ -211,6 +215,12 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
   const isRu = locale === 'ru';
   const isSheet = variant === 'sheet';
   const [activeTab, setActiveTab] = useState<SessionsHubTab>(initialTab);
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+  // agent work on this computer: waited-for commands, running tools, background jobs (owner 12-12)
+  const localWork = useLocalWork(variant !== 'sheet');
+  const localRunning = localRunningCount(localWork);
   const [stateFilter, setStateFilter] = useState<'all' | 'work' | 'attention'>('all');
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
   const [gateFeedback, setGateFeedback] = useState<Record<string, string>>({});
@@ -481,8 +491,8 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               id: 'tasks' as const,
               icon: <Layers className="h-3.5 w-3.5 shrink-0" />,
               label: isRu ? 'Задачи' : 'Tasks',
-              badge: runningTasksCount || backgroundTasks.length,
-              alert: false,
+              badge: localRunning + (runningTasksCount || backgroundTasks.length),
+              alert: localWork.held.length > 0,
             },
           ] as const
         ).map((tab) => {
@@ -941,70 +951,13 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
       )}
 
       {activeTab === 'tasks' && (
-        <div className="flex flex-col gap-2 min-w-0">
-          {backgroundTasks.length === 0 ? (
-            <div className="rounded-[var(--imp-radius-md)] border border-dashed border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/60 px-3 py-5 text-center flex flex-col items-center gap-1.5">
-              <CheckCircle2 className="h-5 w-5 text-[var(--imp-color-success)]" />
-              <div className="font-medium text-[var(--imp-color-text)]">
-                {isRu ? 'Нет активных фоновых задач' : 'No active background tasks'}
-              </div>
-              <div className="text-[11px] text-[var(--imp-color-text-muted)] max-w-[260px]">
-                {isRu
-                  ? 'Запущенные марафоны, автоматизации и дочерние процессы появятся здесь.'
-                  : 'Running marathons, automations, and child processes will appear here.'}
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-1.5 max-h-[280px] overflow-y-auto pr-0.5">
-              {backgroundTasks.map((task) => {
-                const stLower = (task.status || '').toLowerCase();
-                const isRunning = ['running', 'active', 'working', 'pending', 'queued'].includes(
-                  stLower
-                );
-                const isFailed = ['failed', 'error'].includes(stLower);
-                return (
-                  <div
-                    key={task.id}
-                    className="rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-3 py-2 flex flex-col gap-1 min-w-0"
-                  >
-                    <div className="flex items-center justify-between gap-2 min-w-0">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className={`status-dot shrink-0 ${
-                            isFailed
-                              ? 'status-dot-fail'
-                              : isRunning
-                                ? 'status-dot-work'
-                                : 'status-dot-idle'
-                          }`}
-                        />
-                        <span className="font-medium text-[var(--imp-color-text)] truncate text-[11px]">
-                          {task.title}
-                        </span>
-                      </div>
-                      <span className="text-[10px] font-mono uppercase text-[var(--imp-color-text-subtle)] shrink-0">
-                        {task.status}
-                      </span>
-                    </div>
-                    {task.detail && (
-                      <div className="text-[10px] text-[var(--imp-color-text-muted)] truncate">
-                        {task.detail}
-                      </div>
-                    )}
-                    {typeof task.progress === 'number' && (
-                      <div className="h-1.5 w-full rounded-full bg-[var(--imp-color-surface-2)] overflow-hidden mt-0.5">
-                        <div
-                          className="h-full bg-[var(--imp-color-primary)] transition-all"
-                          style={{ width: `${Math.min(100, Math.max(0, task.progress))}%` }}
-                        />
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <LocalTasksPanel
+          work={localWork}
+          cloud={backgroundTasks}
+          agents={agents}
+          isRu={isRu}
+          onOpenAgent={onSelectAgent}
+        />
       )}
 
       {/* Footer Quick Navigation */}

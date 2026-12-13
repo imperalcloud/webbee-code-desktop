@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import { api, ApiRequestError } from '../lib/api';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from '../lib/bridge';
+import { useLocalWork } from '../lib/localJobs';
+import { localRunningCount } from './LocalTasksPanel';
 import { isPreviewRuntime, useI18n } from '../lib/ui-helpers';
 import { useAppUpdater } from '../lib/updater';
 import {
@@ -50,6 +52,7 @@ import { requestOpenAgentsTarget } from '../lib/agentsNavigation';
 import {
   UnifiedSessionsHub,
   type SessionsHubBackgroundTask,
+  type SessionsHubTab,
   type SessionsHubConnectedSession,
 } from './UnifiedSessionsHub';
 
@@ -273,6 +276,8 @@ export const DesktopHeaderBar: React.FC = () => {
     isPreviewRuntime() ? PREVIEW_CONNECTED_SESSIONS : []
   );
   const [tasksLoading, setTasksLoading] = useState(false);
+  // which tab the Sessions & Agents window opens on (the tray's Tasks item opens it on Tasks)
+  const [hubTab, setHubTab] = useState<SessionsHubTab>('agents');
   const [byollmBusy, setByollmBusy] = useState(false);
   const [byollmError, setByollmError] = useState<string | null>(null);
   const [byollmErrorHint, setByollmErrorHint] = useState<string | null>(null);
@@ -509,6 +514,7 @@ export const DesktopHeaderBar: React.FC = () => {
     if (isPreviewRuntime()) return;
     let unlistenSecurity: (() => void) | undefined;
     let unlistenSessions: (() => void) | undefined;
+    let unlistenTasks: (() => void) | undefined;
     let unlistenByollmPopover: (() => void) | undefined;
     void listenEvent<void>('tray-open-security', () => {
       setOpenMenu('security');
@@ -516,7 +522,15 @@ export const DesktopHeaderBar: React.FC = () => {
     }).then((fn) => {
       unlistenSecurity = fn;
     });
+    void listenEvent<void>('tray-open-tasks', () => {
+      setHubTab('tasks');
+      setOpenMenu('sessions');
+      void loadBackgroundActivity();
+    }).then((fn) => {
+      unlistenTasks = fn;
+    });
     void listenEvent<void>('tray-open-sessions', () => {
+      setHubTab('agents');
       setOpenMenu('sessions');
       void probePlatformConnection();
       void loadBackgroundActivity();
@@ -532,6 +546,7 @@ export const DesktopHeaderBar: React.FC = () => {
     return () => {
       unlistenSecurity?.();
       unlistenSessions?.();
+      unlistenTasks?.();
       unlistenByollmPopover?.();
     };
   }, [probePlatformConnection, loadBackgroundActivity, verification.refresh]);
@@ -546,6 +561,19 @@ export const DesktopHeaderBar: React.FC = () => {
     ).length;
     return runningTasks + activeAgents + (agentStatus.running ? 1 : 0);
   }, [activeTasks, verification.agents, agentStatus.running]);
+
+  // the tray's Tasks line: everything that runs now - this computer (agent commands, tools, jobs) and the cloud
+  const localWork = useLocalWork(!isPreviewRuntime());
+  useEffect(() => {
+    if (isPreviewRuntime()) return;
+    const cloudRunning = activeTasks.filter((task) =>
+      ['running', 'active', 'working', 'pending', 'queued'].includes(task.status.toLowerCase())
+    ).length;
+    invokeCommand('tray_set_tasks_state', {
+      running: localRunningCount(localWork) + cloudRunning,
+      held: localWork.held.length,
+    }).catch(() => {});
+  }, [localWork, activeTasks]);
 
   const securityPendingCount = verification.pendingConfirmations.length;
 
@@ -1197,6 +1225,7 @@ export const DesktopHeaderBar: React.FC = () => {
                   rooms={verification.rooms}
                   connectedSessions={connectedSessions}
                   backgroundTasks={activeTasks}
+                  initialTab={hubTab}
                   connection={{
                     state: platformConn.state,
                     gatewayUrl: settings.gateway_url,

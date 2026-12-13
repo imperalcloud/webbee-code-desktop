@@ -173,6 +173,7 @@ export const StartLauncher: React.FC = () => {
     triggerNewChat,
     onToggleTheme,
     onOpenCloudPanel,
+    openSettingsSection,
   } = useDesktopShell();
 
   const [tab, setTab] = useState<LaunchpadTab>('my_apps');
@@ -518,6 +519,18 @@ export const StartLauncher: React.FC = () => {
         onRun: () => {
           closeLauncher();
           setActiveNav('settings');
+        },
+      },
+      {
+        id: 'nav-servers',
+        label: isRu ? 'Мои серверы (SSH)' : 'My servers (SSH)',
+        description: isRu ? 'Серверы, где Webbee может выполнять команды: добавить, проверить, отключить' : 'Servers Webbee can run commands on: add, check, disconnect',
+        icon: 'settings',
+        keywords: ['ssh', 'server', 'servers', 'connections', 'cloud ssh', 'сервер', 'серверы', 'подключения', 'ключ'],
+        onRun: () => {
+          closeLauncher();
+          if (openSettingsSection) openSettingsSection('servers');
+          else setActiveNav('settings');
         },
       },
       {
