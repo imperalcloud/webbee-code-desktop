@@ -1283,8 +1283,25 @@ pub fn tray_set_servers_state(
     total: u32,
     unreachable: u32,
     servers: Option<Vec<TrayServer>>,
+    signed_out: Option<bool>,
 ) -> Result<(), String> {
     if let Some(st) = app.try_state::<TrayState>() {
+        // sign-out: nothing of the account stays in the menu (security review 12-13)
+        if signed_out.unwrap_or(false) {
+            if let Ok(mut g) = st.servers.lock() {
+                *g = (false, 0, 0);
+            }
+            if let Ok(mut g) = st.server_list.lock() {
+                g.clear();
+            }
+            if let Ok(mut g) = st.tasks.lock() {
+                *g = (false, 0, 0);
+            }
+            if let Some(snap) = get_cached_snapshot(&app) {
+                apply_snapshot_to_tray(&app, snap);
+            }
+            return Ok(());
+        }
         let list = servers.unwrap_or_default();
         let same_list = st.server_list.lock().map(|g| *g == list).unwrap_or(false);
         let same_count = st.servers.lock().map(|g| *g == (true, total, unreachable)).unwrap_or(false);

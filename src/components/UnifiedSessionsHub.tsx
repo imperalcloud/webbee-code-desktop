@@ -106,6 +106,15 @@ interface SurfaceBadgeInfo {
  */
 export function resolveEcosystemSurface(raw?: string | null): SurfaceBadgeInfo {
   const s = (raw || '').toLowerCase().trim();
+  // an AI agent working through imperal-mcp (Claude Code and other agent shells)
+  if (s === 'mcp' || s.includes('mcp') || s.includes('external agent') || s.includes('claude')) {
+    return {
+      id: 'mcp',
+      labelEn: 'AI agent',
+      labelRu: 'ИИ-агент',
+      icon: <Bot className="h-3 w-3 shrink-0" />,
+    };
+  }
   if (s.includes('watch')) {
     return {
       id: 'ios-watch',
@@ -224,6 +233,8 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
   const localWork = useLocalWork(variant !== 'sheet');
   const localRunning = localRunningCount(localWork);
   const [stateFilter, setStateFilter] = useState<'all' | 'work' | 'attention'>('all');
+  // where the agent works: AI agents (MCP), terminal, desktop, panel, phone, Telegram - only places that are present
+  const [surfaceFilter, setSurfaceFilter] = useState<string>('all');
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
   const [gateFeedback, setGateFeedback] = useState<Record<string, string>>({});
 
@@ -275,14 +286,26 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
       if (diff !== 0) return diff;
       return (a.title || a.name || a.id).localeCompare(b.title || b.name || b.id);
     });
+    const bySurface = surfaceFilter === 'all' ? base : base.filter((a) => resolveEcosystemSurface(a.surface || a.source).id === surfaceFilter);
     if (stateFilter === 'work') {
-      return base.filter((a) => a.state === 'work');
+      return bySurface.filter((a) => a.state === 'work');
     }
     if (stateFilter === 'attention') {
-      return base.filter((a) => a.state === 'wait' || a.state === 'fail');
+      return bySurface.filter((a) => a.state === 'wait' || a.state === 'fail');
     }
-    return base;
-  }, [agents, stateFilter]);
+    return bySurface;
+  }, [agents, stateFilter, surfaceFilter]);
+
+  const surfaceCounts = useMemo(() => {
+    const m = new Map<string, { info: SurfaceBadgeInfo; n: number }>();
+    for (const a of agents) {
+      const info = resolveEcosystemSurface(a.surface || a.source);
+      const cur = m.get(info.id);
+      m.set(info.id, { info, n: (cur?.n ?? 0) + 1 });
+    }
+    // AI agents first, then by how many
+    return Array.from(m.values()).sort((x, y) => (x.info.id === 'mcp' ? -1 : y.info.id === 'mcp' ? 1 : y.n - x.n));
+  }, [agents]);
 
   const workingAgentsCount = useMemo(
     () => agents.filter((a) => a.state === 'work').length,
@@ -580,6 +603,41 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
             </div>
           )}
 
+          {/* Where they work - only the places present, AI agents first */}
+          {surfaceCounts.length > 1 && (
+            <div className="flex items-center gap-1 flex-wrap" data-testid="sessions-hub-surface-filter">
+              <button
+                type="button"
+                onClick={() => setSurfaceFilter('all')}
+                className={`min-h-[22px] px-2 rounded-md text-[10px] font-medium border transition-colors ${
+                  surfaceFilter === 'all'
+                    ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/14 text-[var(--imp-color-text)]'
+                    : 'border-[var(--imp-color-border-subtle)] text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
+                }`}
+                title={isRu ? 'Агенты на всех местах' : 'Agents everywhere'}
+              >
+                {isRu ? 'Везде' : 'Everywhere'}
+              </button>
+              {surfaceCounts.map(({ info, n }) => (
+                <button
+                  key={info.id}
+                  type="button"
+                  onClick={() => setSurfaceFilter(surfaceFilter === info.id ? 'all' : info.id)}
+                  title={isRu ? `Только: ${info.labelRu}` : `Only: ${info.labelEn}`}
+                  className={`min-h-[22px] px-1.5 rounded-md text-[10px] font-medium border inline-flex items-center gap-1 transition-colors ${
+                    surfaceFilter === info.id
+                      ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/14 text-[var(--imp-color-text)]'
+                      : 'border-[var(--imp-color-border-subtle)] text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
+                  }`}
+                >
+                  <span className="text-[var(--imp-color-primary)]">{info.icon}</span>
+                  {isRu ? info.labelRu : info.labelEn}
+                  <span className="tabular-nums opacity-70">{n}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Decision v1 Pending Action Cards (approve / reject / answer via /v1/confirmations/{id}/decide) */}
           {pendingConfirmations.length > 0 && onDecideConfirmation && (
             <div
@@ -725,7 +783,8 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
             <div className="flex flex-col gap-1.5 max-h-[300px] overflow-y-auto pr-0.5 min-w-0">
               {sortedAgents.map((agent) => {
                 const st = getAgentStateMeta(agent.state);
-                const surface = resolveEcosystemSurface(agent.surface);
+                const surface = resolveEcosystemSurface(agent.surface || agent.source);
+                const isAiAgent = surface.id === 'mcp';
                 const progressPct =
                   typeof agent.progress === 'number'
                     ? Math.min(100, Math.max(0, Math.round(agent.progress)))
@@ -749,8 +808,9 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className={`status-dot shrink-0 ${st.dot}`} />
+                          {isAiAgent && <Bot className="h-3.5 w-3.5 shrink-0 text-[var(--imp-color-primary)]" />}
                           <span className="font-semibold text-[var(--imp-color-text)] truncate text-[12px]">
-                            {agent.title || agent.name || agent.id}
+                            {agent.title || agent.name || (isAiAgent ? (isRu ? `ИИ-агент …${agent.id.slice(-6)}` : `AI agent …${agent.id.slice(-6)}`) : agent.id)}
                           </span>
                         </div>
                         <IdChip id={agent.id} isRu={isRu} className="mt-1" />

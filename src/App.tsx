@@ -770,7 +770,12 @@ export function App() {
   // the tray's "My servers (SSH)" item: how many and whether one cannot be reached - after sign-in, every
   // 5 minutes and whenever the list changes in Settings
   useEffect(() => {
-    if (!user || !isTauriEnvironment()) return;
+    if (!isTauriEnvironment()) return;
+    if (!user) {
+      // signed out: the tray forgets the account's servers and tasks
+      invokeCommand('tray_set_servers_state', { total: 0, unreachable: 0, servers: [], signed_out: true }).catch(() => {});
+      return;
+    }
     let stop = false;
     const refresh = async () => {
       try {
