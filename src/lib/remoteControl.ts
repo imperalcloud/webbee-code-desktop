@@ -124,8 +124,11 @@ export async function getRemoteStatus(allowApp = true, fresh = false): Promise<R
     }
     if (!allowApp && !fresh) throw err;
   }
+  // the account is taken before the call: an answer that comes after a switch of account is dropped, never kept
+  const owner = cacheOwner;
   const status = parseRemoteStatus(await api.callExtension('coding-remote', 'get_status', {}), 'app');
-  if (cacheOwner) appCache = { at: Date.now(), owner: cacheOwner, status };
+  if (owner !== cacheOwner) throw new Error('the account changed while reading');
+  if (owner) appCache = { at: Date.now(), owner, status };
   return status;
 }
 
