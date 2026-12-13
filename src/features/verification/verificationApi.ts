@@ -825,7 +825,7 @@ export class VerificationApiClient {
     const live = liveRes.status === 'fulfilled' ? liveRes.value : [];
 
     return {
-      agents: mergeAgentSessions(graph.agents, live),
+      agents: withLiveState(mergeAgentSessions(graph.agents, live)),
       rooms: graph.rooms,
     };
   }
@@ -1075,6 +1075,20 @@ export const buildPreviewVerificationSnapshot = createPreviewVerificationSnapsho
  * do not"): a room member the live graph does not hold - an AI agent working through imperal-mcp - joins the list
  * with its name, role, task and state; its kind is told by its id (mcp-...).
  */
+/**
+ * An agent that moved in the last two minutes is working (owner 12-13: "I do not see you two in Working"): the
+ * stored state of an AI agent session lags while its steps go on; the last move is the fact.
+ */
+export function withLiveState(agents: OrchestraAgentSession[], nowSec = Date.now() / 1000): OrchestraAgentSession[] {
+  return agents.map((a) => {
+    const moved = a.moved_at ?? a.updatedAt;
+    if (a.state === 'idle' && typeof moved === 'number' && nowSec - (moved > 1e12 ? moved / 1000 : moved) < 120) {
+      return { ...a, state: 'work' };
+    }
+    return a;
+  });
+}
+
 export function withRoomMembers(agents: OrchestraAgentSession[], rooms: OrchestraRoomSummary[]): OrchestraAgentSession[] {
   const out = [...agents];
   const seen = new Set(agents.map((a) => a.id));

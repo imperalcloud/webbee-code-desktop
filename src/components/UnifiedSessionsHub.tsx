@@ -3,6 +3,7 @@ import { IdChip } from './IdChip';
 import { LocalTasksPanel, localRunningCount } from './LocalTasksPanel';
 import { ServersQuickList } from './ServersQuickList';
 import { RemoteControlPanel, remoteSummary } from './RemoteControlPanel';
+import { AgentReplyBox } from './AgentReplyBox';
 import { useRemoteStatus } from '../lib/remoteControl';
 import { useLocalWork } from '../lib/localJobs';
 import { canReleaseOnThisDevice, needsDeviceRelease } from '../lib/deviceRelease';
@@ -112,6 +113,18 @@ interface SurfaceBadgeInfo {
  * Resolves any gateway surface string into a canonical ecosystem surface badge
  * (web-panel, desktop, ios-phone, ios-ipad, ios-watch, android-phone, telegram, terminal).
  */
+/** The answers a question offers (kernel params options / choices / answers), at most six, as plain text. */
+export function gateOptions(gate: ConfirmationGate): string[] {
+  const p = (gate.params ?? {}) as Record<string, unknown>;
+  const raw = p.options ?? p.choices ?? p.answers ?? p.suggestions;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((o) => (typeof o === 'string' ? o : o && typeof o === 'object' ? String((o as Record<string, unknown>).label ?? (o as Record<string, unknown>).text ?? (o as Record<string, unknown>).value ?? '') : ''))
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .slice(0, 6);
+}
+
 export function resolveEcosystemSurface(raw?: string | null): SurfaceBadgeInfo {
   const s = (raw || '').toLowerCase().trim();
   // an AI agent working through imperal-mcp (Claude Code and other agent shells)
@@ -260,10 +273,11 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
 
   const handleGateDecision = async (
     gate: ConfirmationGate,
-    decision: 'approve' | 'reject' | 'answer'
+    decision: 'approve' | 'reject' | 'answer',
+    answerOverride?: string
   ) => {
     if (!onDecideConfirmation) return;
-    const answerText = (answerDrafts[gate.confirmation_id] || '').trim();
+    const answerText = (answerOverride ?? answerDrafts[gate.confirmation_id] ?? '').trim();
     if (decision === 'answer' && !answerText) return;
     const res = await onDecideConfirmation(gate.confirmation_id, decision, {
       actionId: gate.action_id,
@@ -547,7 +561,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                   {
                     id: 'servers' as const,
                     icon: <Server className="h-3.5 w-3.5 shrink-0" />,
-                    label: isRu ? 'Серверы' : 'Servers',
+                    label: 'Cloud SSH',
                     badge: 0,
                     alert: false,
                   },
@@ -601,14 +615,14 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               <div className="flex items-center gap-2 min-w-0">
                 <Radio className={`h-3.5 w-3.5 shrink-0 ${remoteAccountOn ? 'text-emerald-500' : 'text-[var(--imp-color-text-muted)]'}`} />
                 <span className="text-[11px] text-[var(--imp-color-text)] truncate flex-1">
-                  {isRu ? 'Управление издалека: ' : 'Control from afar: '}
+                  {isRu ? 'Удалённое управление: ' : 'Remote control: '}
                   <span className="font-medium">{remoteStatus ? remoteSummary(remoteStatus.account, isRu) : isRu ? 'настроить' : 'set up'}</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => setRemoteOpen((v) => !v)}
                   className="shrink-0 rounded-md border border-[var(--imp-color-border-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]"
-                  title={isRu ? 'Откуда видно и можно управлять всеми сессиями: Telegram, веб-панель' : 'Where every session is seen and steered from: Telegram, web panel'}
+                  title={isRu ? 'Удалённое управление всеми сессиями: Telegram, веб-панель' : 'Remote control of every session: Telegram, web panel'}
                 >
                   {remoteOpen ? (isRu ? 'Скрыть' : 'Hide') : isRu ? 'Настроить' : 'Set up'}
                 </button>
@@ -758,6 +772,23 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                       </div>
                     ) : (
                       <div className="flex flex-col gap-1.5">
+                        {/* the answers the agent offered, as buttons (owner 12-13) */}
+                        {isQuestionGate && gateOptions(gate).length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {gateOptions(gate).map((opt) => (
+                              <button
+                                key={opt}
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleGateDecision(gate, 'answer', opt)}
+                                className="px-2 py-0.5 rounded-md border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/10 text-[10px] font-medium text-[var(--imp-color-text)] hover:bg-[var(--imp-color-primary)]/20 disabled:opacity-50"
+                                title={isRu ? `Ответить: «${opt}»` : `Answer: "${opt}"`}
+                              >
+                                {opt}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         {isQuestionGate && (
                           <div className="flex items-center gap-1">
                             <input
@@ -848,8 +879,8 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                       : null;
 
                 return (
+                  <div key={agent.id} className="flex flex-col gap-1 min-w-0 shrink-0">
                   <button
-                    key={agent.id}
                     type="button"
                     data-testid={`sessions-hub-agent-${agent.id}`}
                     onClick={() => onSelectAgent?.(agent)}
@@ -936,6 +967,13 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                       </div>
                     )}
                   </button>
+                  {/* the agent waits on you: answer it right here (owner 12-13) */}
+                  {(agent.need || agent.state === 'wait') && (
+                    <div className="rounded-[var(--imp-radius-md)] border border-[var(--imp-color-warning)]/30 bg-[var(--imp-color-warning)]/5 px-3 py-2">
+                      <AgentReplyBox sessionId={agent.id} isRu={isRu} />
+                    </div>
+                  )}
+                  </div>
                 );
               })}
 
@@ -1089,8 +1127,8 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
         />
       )}
 
-      {/* Footer Quick Navigation */}
-      {(onOpenAgentsRoom || onOpenPendingControl) && (
+      {/* Footer Quick Navigation - only where it belongs (agents and rooms) */}
+      {(activeTab === 'agents' || activeTab === 'rooms') && (onOpenAgentsRoom || onOpenPendingControl) && (
         <div
           className={`grid gap-1.5 pt-1 border-t border-[var(--imp-color-border-subtle)] ${
             onOpenAgentsRoom && onOpenPendingControl ? 'grid-cols-2' : 'grid-cols-1'

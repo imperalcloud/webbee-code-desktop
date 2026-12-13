@@ -40,12 +40,12 @@ const MENU_REMOTE_OFF: &str = "tray-remote-off";
 /// The title of the "control from afar" submenu.
 pub fn remote_menu_text(known: bool, on: bool, places: &[String]) -> String {
     if !known {
-        return "Control from afar…".to_string();
+        return "Remote control…".to_string();
     }
     if on && !places.is_empty() {
-        format!("📡 Control from afar - {}", places.join(", "))
+        format!("📡 Remote control - {}", places.join(", "))
     } else {
-        "Control from afar - off".to_string()
+        "Remote control - off".to_string()
     }
 }
 

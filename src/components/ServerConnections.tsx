@@ -247,7 +247,7 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
   );
 };
 
-const AddServerForm: React.FC<{ isRu: boolean; onClose: () => void; onAdded: () => void }> = ({ isRu, onClose, onAdded }) => {
+export const AddServerForm: React.FC<{ isRu: boolean; onClose: () => void; onAdded: () => void }> = ({ isRu, onClose, onAdded }) => {
   const [label, setLabel] = useState('');
   const [endpoint, setEndpoint] = useState('');
   const [username, setUsername] = useState('');

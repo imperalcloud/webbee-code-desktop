@@ -3,11 +3,10 @@ import { Loader2, Plus, Settings2, Zap } from 'lucide-react';
 import {
   connectionStatusTone,
   listServerConnections,
-  queueServerTrayAction,
   testServerConnection,
   type ServerConnection,
 } from '../lib/serverConnections';
-import { SERVER_CONNECTIONS_CHANGED } from './ServerConnections';
+import { AddServerForm, SERVER_CONNECTIONS_CHANGED } from './ServerConnections';
 
 /**
  * Every SSH server at a glance in the app's own Sessions & Agents window (owner 12-13: "not only in the computer's
@@ -24,6 +23,7 @@ export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }
   const [state, setState] = useState<'loading' | 'ok' | 'not_on_plan' | 'error'>('loading');
   const [testing, setTesting] = useState<Record<string, boolean>>({});
   const [results, setResults] = useState<Record<string, string>>({});
+  const [adding, setAdding] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -121,14 +121,27 @@ export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }
           );
         })}
       </div>
+      {/* add right here - a short form, the key or password goes once to Imperal Vault */}
+      {adding && (
+        <AddServerForm
+          isRu={isRu}
+          onClose={() => setAdding(false)}
+          onAdded={() => {
+            setAdding(false);
+            void load();
+            try {
+              window.dispatchEvent(new CustomEvent(SERVER_CONNECTIONS_CHANGED));
+            } catch {
+              // no DOM events outside the app
+            }
+          }}
+        />
+      )}
       {state !== 'not_on_plan' && (
         <div className="grid grid-cols-2 gap-1.5 pt-1">
           <button
             type="button"
-            onClick={() => {
-              queueServerTrayAction({ kind: 'add' });
-              onManage?.();
-            }}
+            onClick={() => setAdding((v) => !v)}
             className="min-h-[30px] rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] text-[11px] font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5"
           >
             <Plus className="h-3.5 w-3.5 text-[var(--imp-color-primary)]" />

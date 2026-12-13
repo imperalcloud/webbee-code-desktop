@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { AgentReplyBox } from '../../components/AgentReplyBox';
 import { IdChip } from '../../components/IdChip';
 import { OPEN_AGENTS_TARGET_EVENT, takePendingAgentsTarget, type AgentsTarget } from '../../lib/agentsNavigation';
 import {
@@ -1537,6 +1538,10 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                 </div>
                 <div className="p-2.5 rounded-lg bg-app border border-hair text-body leading-relaxed">
                   {selectedNode.need}
+                </div>
+                {/* answer the agent right here, as in the tray (owner 12-13) */}
+                <div className="mt-2">
+                  <AgentReplyBox sessionId={selectedNode.id} isRu={isRu} />
                 </div>
               </div>
             )}

@@ -72,8 +72,8 @@ export const RemoteControlPanel: React.FC<{
         <div className="min-w-0">
           <div className="text-[12px] font-semibold text-[var(--imp-color-text)]">
             {sessionId
-              ? isRu ? 'Управлять этой сессией издалека' : 'Control this session from afar'
-              : isRu ? 'Управление издалека для всех сессий' : 'Control from afar for all sessions'}
+              ? isRu ? 'Удалённое управление этой сессией' : 'Remote control of this session'
+              : isRu ? 'Удалённое управление всеми сессиями' : 'Remote control of all sessions'}
           </div>
           <div className="text-[10px] text-[var(--imp-color-text-muted)] truncate">
             {sessionId ? sessionTitle || sessionId : isRu ? 'Действует для каждой сессии и новых, если у сессии нет своей настройки' : 'Applies to every session and new ones, unless a session has its own'}
@@ -178,7 +178,7 @@ export const RemoteControlPanel: React.FC<{
                     setNote((isRu ? 'Не выключилось: ' : 'Not turned off: ') + (e instanceof Error ? e.message : String(e)));
                   }
                 }}
-                title={isRu ? 'Выключить управление издалека везде - для всех сессий' : 'Turn off control from afar everywhere - every session'}
+                title={isRu ? 'Выключить удалённое управление везде - для всех сессий' : 'Turn off remote control everywhere - every session'}
                 question={isRu ? 'Выключить везде?' : 'Turn off everywhere?'}
                 confirmLabel={isRu ? 'Выключить' : 'Turn off'}
                 icon={

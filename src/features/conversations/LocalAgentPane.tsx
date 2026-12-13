@@ -962,12 +962,12 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               }`}
               title={
                 isRu
-                  ? `Управлять этой сессией издалека (Telegram, веб-панель). Сейчас: ${remoteSummary(remoteRoute, true)}`
-                  : `Control this session from afar (Telegram, web panel). Now: ${remoteSummary(remoteRoute, false)}`
+                  ? `Удалённое управление этой сессией (Telegram, веб-панель). Сейчас: ${remoteSummary(remoteRoute, true)}`
+                  : `Remote control of this session (Telegram, web panel). Now: ${remoteSummary(remoteRoute, false)}`
               }
             >
               <Radio className={`h-3 w-3 ${remoteOn ? 'text-emerald-500' : 'text-primary'}`} />
-              <span className="hidden sm:inline">{isRu ? 'Издалека' : 'From afar'}</span>
+              <span className="hidden sm:inline">{isRu ? 'Удалённо' : 'Remote'}</span>
             </button>
             {remoteOpen && (
               <div className="absolute right-0 top-full mt-2 z-50 w-[min(340px,calc(100vw-24px))] rounded-2xl border border-hair bg-panel shadow-2xl p-3">
