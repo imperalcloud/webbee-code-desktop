@@ -100,7 +100,7 @@ const EN_COPY: VerificationCopy = {
   tabs: {
     all: 'All',
     approvals: 'Approvals',
-    device: 'Device Code',
+    device: 'Connect a device',
     sessions: 'Devices',
     agents: 'Agents',
   },
@@ -118,8 +118,8 @@ const EN_COPY: VerificationCopy = {
     alreadyResolved: 'This confirmation was already resolved.',
   },
   device: {
-    title: 'Approve Device Sign-In',
-    subtitle: 'Enter the short code shown on your Webbee CLI, Desktop, or another device to authorize it.',
+    title: 'Connect a device',
+    subtitle: 'A new device shows a code and a QR. Enter the code here to let it sign in to your account.',
     inputLabel: 'Device verification code',
     inputPlaceholder: 'ABCD-1234',
     approveBtn: 'Approve Device',
@@ -182,7 +182,7 @@ const RU_COPY: VerificationCopy = {
   tabs: {
     all: 'Все',
     approvals: 'Подтверждения',
-    device: 'Код устройства',
+    device: 'Подключить устройство',
     sessions: 'Устройства',
     agents: 'Агенты',
   },
@@ -200,8 +200,8 @@ const RU_COPY: VerificationCopy = {
     alreadyResolved: 'Этот запрос уже был обработан ранее.',
   },
   device: {
-    title: 'Подтвердить вход устройства',
-    subtitle: 'Введите короткий код с Webbee CLI, Desktop или другого устройства, чтобы разрешить вход.',
+    title: 'Подключить устройство',
+    subtitle: 'Новое устройство показывает код и QR. Введи код здесь, чтобы разрешить ему войти в твой аккаунт.',
     inputLabel: 'Код подтверждения устройства',
     inputPlaceholder: 'ABCD-1234',
     approveBtn: 'Одобрить устройство',

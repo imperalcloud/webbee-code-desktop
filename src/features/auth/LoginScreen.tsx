@@ -13,6 +13,7 @@ import { openExternalUrl } from '../../lib/bridge';
 import { ImperalLogo } from '../../components/BrandIcons';
 import { usePlatformCapabilities } from '../mobile/platform';
 import { UserAccount } from '../../types';
+import { DevicePairingCard } from '../../components/DevicePairingCard';
 
 interface LoginScreenProps {
   onSuccess: (account: UserAccount) => void;
@@ -32,6 +33,7 @@ const GRID_BG_SVG = encodeURIComponent(
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) => {
   const platformCaps = usePlatformCapabilities();
+  const isRu = typeof navigator !== 'undefined' && /^ru/i.test(navigator.language || '');
   const [mode, setMode] = useState<'password' | 'device'>('password');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -352,44 +354,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                     <RefreshCw className="h-4 w-4 animate-spin" />
                   ) : (
                     <>
-                      <span>Start Browser Authorization</span>
+                      <span>{isRu ? 'Показать код и QR для входа' : 'Show a sign-in code and QR'}</span>
                       <ExternalLink className="h-3.5 w-3.5" />
                     </>
                   )}
                 </button>
               ) : (
-                <div className="space-y-4 rounded-xl border border-hair bg-app p-4 text-center">
-                  <p className="text-xs text-muted">Open verification page in your browser:</p>
-                  <a
-                    href={deviceFlow.verification_uri_complete || deviceFlow.verification_uri}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      void openExternalUrl(
-                        deviceFlow.verification_uri_complete || deviceFlow.verification_uri
-                      );
-                    }}
-                    className="min-h-[44px] inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--imp-color-primary,#4f86f7)] hover:underline"
-                  >
-                    <span>{deviceFlow.verification_uri}</span>
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-
-                  <div className="my-2 flex flex-col items-center">
-                    <span className="text-[10px] uppercase tracking-wider text-muted">
-                      Confirmation Code
-                    </span>
-                    <div className="mt-1 rounded-lg border border-hair bg-panel px-4 py-2 font-mono text-xl font-bold tracking-widest text-body">
-                      {deviceFlow.user_code}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-center gap-2 text-xs text-muted">
-                    <RefreshCw className="h-3.5 w-3.5 animate-spin text-[var(--imp-color-primary,#4f86f7)]" />
-                    <span>Waiting for authorization in browser...</span>
-                  </div>
-                </div>
+                <DevicePairingCard
+                  userCode={deviceFlow.user_code}
+                  verificationUri={deviceFlow.verification_uri}
+                  verificationUriComplete={deviceFlow.verification_uri_complete}
+                  isRu={isRu}
+                />
               )}
 
               <button
@@ -398,7 +374,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                 className="min-h-[40px] flex w-full items-center justify-center gap-1.5 rounded-xl border border-hair bg-app px-3 py-2 text-xs font-medium text-muted hover:text-body transition-colors"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                <span>Back to Email &amp; Password</span>
+                <span>{isRu ? 'Назад: вход по почте и паролю' : 'Back to email & password'}</span>
               </button>
             </div>
           )}
@@ -413,7 +389,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                 className="inline-flex min-h-[32px] items-center gap-1 text-muted hover:text-body transition-colors"
               >
                 <ExternalLink className="h-3 w-3" />
-                <span>Browser sign-in</span>
+                <span>{isRu ? 'Войти с другого устройства' : 'Sign in from another device'}</span>
               </button>
               <button
                 type="button"
