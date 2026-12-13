@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useExclusivePopover } from '../lib/popover';
 import { Bell, BellOff, Volume2, VolumeX } from 'lucide-react';
 import { api, type BellNotification } from '../lib/api';
 import { playWebbeeNotificationSound } from '../lib/notifications';
@@ -101,12 +102,8 @@ export const NotificationBell: React.FC<{
         setBellUnseenForBadge(0);
       }).catch(() => {});
     });
-    const onDown = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
   }, [open, load]);
+  useExclusivePopover('notifications', open, () => setOpen(false), boxRef);
 
   const label = isRu ? 'Уведомления' : 'Notifications';
   return (

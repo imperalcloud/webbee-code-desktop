@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useExclusivePopover } from '../lib/popover';
 import {
   ArrowUp,
   AudioLines,
@@ -242,23 +243,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
     resizeTextarea();
   }, [value, resizeTextarea]);
 
-  useEffect(() => {
-    if (!settingsOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
-        setSettingsOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSettingsOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [settingsOpen]);
+  useExclusivePopover('composer-settings', settingsOpen, () => setSettingsOpen(false), settingsRef);
 
   const isRecording = Boolean(allowVoice && voice?.recording);
   const isTranscribing = Boolean(allowVoice && voice?.transcribing);

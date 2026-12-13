@@ -1,4 +1,5 @@
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
+import { useExclusivePopover } from '../../lib/popover';
 import { DEPLOY_AGENT_EVENT, takeDeployAgentRequest } from '../../lib/deployAgentRequest';
 import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '../../components/SidebarSection';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -2161,6 +2162,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   }, []);
 
   const [surfaceMenuOpen, setSurfaceMenuOpen] = useState(false);
+  const surfaceMenuRef = useRef<HTMLDivElement>(null);
+  useExclusivePopover('chats-source-filter', surfaceMenuOpen, () => setSurfaceMenuOpen(false), surfaceMenuRef);
   const [projectsOpen, toggleProjects] = useSectionOpen('chats.projects');
   const [agentsOpen, toggleAgents] = useSectionOpen('chats.agents');
   const [chatsOpen, toggleChats] = useSectionOpen('chats.loose');
@@ -4258,7 +4261,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           </div>
 
           <div className={`${lockedChatProjectId ? 'hidden' : 'flex'} flex-col gap-1`} aria-label={t('chat.rooms')} data-testid="channels-filter-bar">
-            <div className="relative">
+            <div ref={surfaceMenuRef} className="relative">
             <button
               type="button"
               data-testid="surface-filter-btn"

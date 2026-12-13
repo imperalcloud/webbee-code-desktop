@@ -1,4 +1,5 @@
 import { AgentAccessPanel, rightWord, useAgentShares } from '../../components/AgentAccessPanel';
+import { useExclusivePopover } from '../../lib/popover';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sendToBackground, sinceText, useLocalWork } from '../../lib/localJobs';
 import { KeyCaps } from '../../components/KeyCaps';
@@ -222,23 +223,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     setConfirmingClear(false);
   }, [session.id]);
 
-  useEffect(() => {
-    if (!tierPopoverOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (tierPopoverRef.current && !tierPopoverRef.current.contains(e.target as Node)) {
-        setTierPopoverOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setTierPopoverOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [tierPopoverOpen]);
+  useExclusivePopover('agent-tier', tierPopoverOpen, () => setTierPopoverOpen(false), tierPopoverRef);
 
   const reloadOrchestraRooms = useCallback(async () => {
     if (isPreviewRuntime()) {
@@ -266,23 +251,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     void reloadOrchestraRooms();
   }, [reloadOrchestraRooms]);
 
-  useEffect(() => {
-    if (!roomPopoverOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (roomPopoverRef.current && !roomPopoverRef.current.contains(e.target as Node)) {
-        setRoomPopoverOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setRoomPopoverOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [roomPopoverOpen]);
+  useExclusivePopover('agent-rooms', roomPopoverOpen, () => setRoomPopoverOpen(false), roomPopoverRef);
 
   const roomChip = formatOrchestraRoomChip(roomState, settings.language);
   const roomMembershipMap = useMemo(
@@ -472,6 +441,10 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   // control from afar: the button's colour from the free door only (no paid call until the person opens it)
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [accessOpen, setAccessOpen] = useState(false);
+  const remoteRootRef = useRef<HTMLDivElement>(null);
+  const accessRootRef = useRef<HTMLDivElement>(null);
+  useExclusivePopover('agent-remote', remoteOpen, () => setRemoteOpen(false), remoteRootRef);
+  useExclusivePopover('agent-access', accessOpen, () => setAccessOpen(false), accessRootRef);
   // every id this agent is known by - a share may be given to any of them
   const agentIdList = useMemo(
     () => [session.remoteSessionId, session.id, session.activeRunId].filter(Boolean) as string[],
@@ -958,7 +931,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           {connectedSessionsSlot}
 
           {/* what this agent may touch: shares given to it and its OSIIF passport (owner 12-13) */}
-          <div className="relative">
+          <div ref={accessRootRef} className="relative">
             <button
               type="button"
               data-testid="agent-access-btn"
@@ -989,7 +962,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           </div>
 
           {/* control this session from afar: Telegram / web panel (owner 12-13) */}
-          <div className="relative">
+          <div ref={remoteRootRef} className="relative">
             <button
               type="button"
               data-testid="agent-remote-control-btn"

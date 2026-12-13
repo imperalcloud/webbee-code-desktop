@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useExclusivePopover } from '../lib/popover';
 import { AppVersionChip } from './AppVersionChip';
 import {
   ChevronDown,
@@ -611,23 +612,8 @@ export const DesktopHeaderBar: React.FC = () => {
     [verification.agents]
   );
 
-  useEffect(() => {
-    if (!openMenu) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpenMenu(null);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenMenu(null);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [openMenu]);
+  // the header's menus and tray buttons follow the app's one popover rule (lib/popover)
+  useExclusivePopover(`header-${openMenu ?? ''}`, Boolean(openMenu), () => setOpenMenu(null), rootRef);
 
   const balance = wallet?.balance ?? user.balance_tokens ?? user.balance;
   const enabledModules = settings.enabled_modules;

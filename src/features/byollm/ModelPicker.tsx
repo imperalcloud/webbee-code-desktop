@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useRef, useEffect } from 'react';
+import { useExclusivePopover } from '../../lib/popover';
 import { Search, ChevronDown, Check, Sparkles, Lock, X } from 'lucide-react';
 import type { CloudByollmModel } from '../../types';
 import { UiBadge, useI18n } from '../../lib/ui-helpers';
@@ -40,23 +41,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDocClick);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
+  useExclusivePopover('model-picker', open, () => setOpen(false), containerRef);
 
   useEffect(() => {
     if (open) {

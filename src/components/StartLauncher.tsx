@@ -1,4 +1,5 @@
 import { KeyCaps } from './KeyCaps';
+import { useExclusivePopover } from '../lib/popover';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
@@ -699,6 +700,8 @@ export const StartLauncher: React.FC = () => {
     [handleOpenApp]
   );
 
+  // one popover at a time with the rest of the app; its own outside-click and keyboard stay below
+  useExclusivePopover('start-launcher', Boolean(startLauncherOpen), closeLauncher, panelRef, { outside: false });
   useEffect(() => {
     if (!startLauncherOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
