@@ -46,7 +46,7 @@ import { TierChangeNotice } from './components/TierChangeNotice';
 import { listServerConnections, queueServerTrayAction } from './lib/serverConnections';
 import { startJobReporter } from './lib/localJobs';
 import { registerDeviceKey } from './lib/deviceRelease';
-import { getRemoteStatus, turnOffEverywhere } from './lib/remoteControl';
+import { getRemoteStatus, setRemoteOwner, turnOffEverywhere } from './lib/remoteControl';
 import { SERVER_CONNECTIONS_CHANGED } from './components/ServerConnections';
 import { clearOutbox, isNetworkFailure, setOutboxOwner, startOutboxWorker } from './lib/outbox';
 import { getConnectivity, subscribeConnectivity, startConnectivity } from './lib/connectivity';
@@ -848,9 +848,10 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.user_id, user?.imperal_id]);
 
-  // the outbox belongs to the signed-in account only
+  // the outbox and the remembered remote-control state belong to the signed-in account only
   useEffect(() => {
     setOutboxOwner(user?.user_id || user?.imperal_id || null);
+    setRemoteOwner(user?.user_id || user?.imperal_id || null);
   }, [user?.user_id, user?.imperal_id]);
 
   // network spec 10c: one sender of waiting messages for all chats, independent of the open screen
@@ -959,6 +960,7 @@ export function App() {
     // this account's waiting messages never stay on the computer after sign-out
     clearOutbox();
     setOutboxOwner(null);
+    setRemoteOwner(null);
     await api.logout();
     setActiveSessionId(null);
     setActiveProject(null);

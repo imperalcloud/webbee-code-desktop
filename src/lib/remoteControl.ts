@@ -102,19 +102,30 @@ function doorMissing(err: unknown): boolean {
 /** `allowApp`: the Coding Remote app is a paid call (10 credits) - only when the person opened the control, never
  * for a background refresh. */
 // the paid read (the app) is remembered for 5 minutes and cleared by any change made here
-let appCache: { at: number; status: RemoteStatus } | null = null;
+// kept per account only (security review 12-13): another account signed in here never reads it, sign-out clears it
+let appCache: { at: number; owner: string; status: RemoteStatus } | null = null;
+let cacheOwner = '';
 const APP_CACHE_MS = 5 * 60_000;
 
-export async function getRemoteStatus(allowApp = true): Promise<RemoteStatus> {
+/** The signed-in account; '' on sign-out (the remembered state is dropped). */
+export function setRemoteOwner(id: string | null) {
+  if ((id || '') !== cacheOwner) appCache = null;
+  cacheOwner = id || '';
+}
+
+/** `fresh`: never the remembered state - for anything that checks safety ("turn off everywhere"). */
+export async function getRemoteStatus(allowApp = true, fresh = false): Promise<RemoteStatus> {
   try {
     return parseRemoteStatus(await api.gateway('/v1/me/coding-remote', { method: 'GET', silent: true }), 'door');
   } catch (err) {
     if (!doorMissing(err)) throw err;
-    if (appCache && Date.now() - appCache.at < APP_CACHE_MS) return appCache.status;
-    if (!allowApp) throw err;
+    if (!fresh && appCache && cacheOwner && appCache.owner === cacheOwner && Date.now() - appCache.at < APP_CACHE_MS) {
+      return appCache.status;
+    }
+    if (!allowApp && !fresh) throw err;
   }
   const status = parseRemoteStatus(await api.callExtension('coding-remote', 'get_status', {}), 'app');
-  appCache = { at: Date.now(), status };
+  if (cacheOwner) appCache = { at: Date.now(), owner: cacheOwner, status };
   return status;
 }
 
@@ -148,7 +159,8 @@ export async function turnOffEverywhere(): Promise<void> {
     if (!doorMissing(err)) throw err;
     // fails closed (security review 12-13): any session left on is named, never reported as done
     await api.callExtension('coding-remote', 'set_mode', { mode: 'off' });
-    const st = await getRemoteStatus();
+    appCache = null;
+    const st = await getRemoteStatus(true, true);
     const failed: string[] = [];
     for (const t of st.tabs) {
       if (!t.route?.enabled) continue;
@@ -158,7 +170,7 @@ export async function turnOffEverywhere(): Promise<void> {
         failed.push(t.title || t.session_id);
       }
     }
-    const after = await getRemoteStatus();
+    const after = await getRemoteStatus(true, true);
     const stillOn = after.tabs.filter((t) => t.route?.enabled).map((t) => t.title || t.session_id);
     if (after.account.enabled || stillOn.length || failed.length) {
       announce();
@@ -223,6 +235,7 @@ export function useRemoteStatus(
     if (!enabled) return;
     reload();
     window.addEventListener(REMOTE_CHANGED_EVENT, reload);
+    // (announce() clears the remembered state before this event, so a reload after a change is fresh)
     return () => window.removeEventListener(REMOTE_CHANGED_EVENT, reload);
   }, [enabled, reload]);
   return { status, error, reload };
