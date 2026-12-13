@@ -157,9 +157,15 @@ export const RemoteControlPanel: React.FC<{
           <div className="flex items-start gap-1.5 rounded-lg border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-2.5 py-2 text-[10px] text-[var(--imp-color-text-muted)]">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500 shrink-0 mt-0.5" />
             <span>
-              {isRu
-                ? 'Писать и управлять можно только из твоего Telegram и твоей панели. Включить автопилот издалека нельзя - сессия спросит здесь. Каждое действие издалека видно в ленте сессии.'
-                : 'Only your own Telegram and your own panel can write and steer. Autopilot cannot be switched on from afar - the session asks here. Every action from afar shows in the session’s feed.'}
+              {/* the note says what is chosen now, in plain words (owner 12-13: "the text must be right") */}
+              {effective.length === 0
+                ? isRu
+                  ? 'Сейчас выключено: сессию никто не видит издалека и не может ей писать.'
+                  : 'Off now: nobody sees the session from afar or can write to it.'
+                : isRu
+                  ? `Сейчас сессию видно и ей можно писать из: ${effective.map((p) => placeName(p, true)).join(', ')} - только с твоего аккаунта. Включить автопилот издалека нельзя - спросят здесь. Каждое действие издалека видно в ленте сессии.`
+                  : `Now the session is seen and can be written to from: ${effective.map((p) => placeName(p, false)).join(', ')} - your own account only. Autopilot cannot be switched on from afar - it is asked here. Every action from afar shows in the session’s feed.`}
+              {dirty && (isRu ? ' Изменения применятся после «Сохранить».' : ' Changes apply on Save.')}
             </span>
           </div>
 
@@ -199,7 +205,7 @@ export const RemoteControlPanel: React.FC<{
           {note && <div className="text-[10px] text-[var(--imp-color-text-muted)]">{note}</div>}
           {status.via === 'app' && (
             <div className="text-[10px] text-[var(--imp-color-text-subtle)]">
-              {isRu ? 'Через приложение Coding Remote (10 кр за действие), пока шлюз не получил свою бесплатную дверь.' : 'Through the Coding Remote app (10 credits per action) until the gateway has its free door.'}
+              {isRu ? 'Облако сейчас отвечает через приложение Coding Remote: каждое действие здесь стоит 10 кредитов.' : 'The cloud answers through the Coding Remote app right now: each action here costs 10 credits.'}
             </div>
           )}
         </>
