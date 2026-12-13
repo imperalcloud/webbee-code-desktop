@@ -46,6 +46,7 @@ import { TierChangeNotice } from './components/TierChangeNotice';
 import { listServerConnections, queueServerTrayAction } from './lib/serverConnections';
 import { startJobReporter } from './lib/localJobs';
 import { registerDeviceKey } from './lib/deviceRelease';
+import { QuitGuard } from './components/QuitGuard';
 import { getRemoteStatus, setRemoteOwner, turnOffEverywhere } from './lib/remoteControl';
 import { SERVER_CONNECTIONS_CHANGED } from './components/ServerConnections';
 import { clearOutbox, isNetworkFailure, setOutboxOwner, startOutboxWorker } from './lib/outbox';
@@ -1417,6 +1418,8 @@ export function App() {
       <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
         <GlobalLoadingBar />
         <TierChangeNotice tier={tierNotice.tier} stamp={tierNotice.stamp} isRu={resolvedLocale === 'ru'} />
+        {/* closing hides, quitting asks what runs first (owner 12-13) */}
+        <QuitGuard isRu={resolvedLocale === 'ru'} />
         <DesktopShellProvider
           key={user.user_id || user.imperal_id || user.id || 'anon'}
           value={{

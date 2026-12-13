@@ -15,6 +15,8 @@ pub mod jobs;
 #[cfg(desktop)]
 pub mod device_key;
 #[cfg(desktop)]
+pub mod lifecycle;
+#[cfg(desktop)]
 pub mod cache_store;
 #[cfg(desktop)]
 pub mod byollm;
@@ -81,6 +83,9 @@ pub fn run() {
             tray::set_app_badge,
             tray::tray_set_tasks_state,
             tray::tray_set_remote_state,
+            lifecycle::app_quit_now,
+            lifecycle::app_hide_main,
+            lifecycle::app_quit_seen,
             device_key::device_key_public,
             device_key::device_key_sign_decision,
             device_key::device_key_register_proof,
@@ -198,8 +203,21 @@ pub fn run() {
             cache_store::start_background_enforcer();
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running webbee-code-desktop");
+        .build(tauri::generate_context!())
+        .expect("error while building webbee-code-desktop")
+        .run(|app, event| match event {
+            // any quit the person has not confirmed yet is held: the window asks first (owner 12-13)
+            tauri::RunEvent::ExitRequested { api, .. } => {
+                if !lifecycle::exit_allowed() {
+                    api.prevent_exit();
+                    lifecycle::ask_to_quit(app);
+                }
+            }
+            // the Dock icon brings the hidden window back
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => lifecycle::show_main(app),
+            _ => {}
+        });
 }
 
 #[cfg(mobile)]

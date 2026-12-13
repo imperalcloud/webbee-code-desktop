@@ -1210,7 +1210,8 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                     });
                 }
                 MENU_QUIT => {
-                    app.exit(0);
+                    // asks first: what is running, keep it in the background or quit (owner 12-13)
+                    crate::lifecycle::ask_to_quit(app);
                 }
                 _ => {}
             }

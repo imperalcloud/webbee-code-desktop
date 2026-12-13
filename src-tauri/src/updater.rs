@@ -1629,6 +1629,7 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), String> {
     set_and_emit_status(&app, applying);
 
     spawn_platform_swap_and_relaunch(&record)?;
+    crate::lifecycle::allow_exit();
     app.exit(0);
     Ok(())
 }

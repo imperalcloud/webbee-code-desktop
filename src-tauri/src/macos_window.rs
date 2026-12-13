@@ -252,8 +252,14 @@ pub fn attach_main_window_lifecycle(window: &WebviewWindow, saved: Option<&Windo
         WindowEvent::Moved(_) => {
             maybe_persist_geometry(&win_clone, &last_save, false);
         }
-        WindowEvent::CloseRequested { .. } => {
+        WindowEvent::CloseRequested { api, .. } => {
             maybe_persist_geometry(&win_clone, &last_save, true);
+            // closing the window is not quitting: Webbee stays in the menu bar and keeps working (owner 12-13)
+            if !crate::lifecycle::exit_allowed() {
+                api.prevent_close();
+                let _ = win_clone.hide();
+                let _ = app_handle.emit("app-window-hidden", ());
+            }
         }
         WindowEvent::ThemeChanged(theme) => {
             let _ = app_handle.emit("macos-theme-changed", theme_to_str(*theme));
@@ -288,6 +294,10 @@ pub fn setup_macos_menu(app: &App) -> tauri::Result<()> {
     let settings_item = MenuItemBuilder::with_id("open-settings", "Settings...")
         .accelerator("CmdOrCtrl+,")
         .build(app)?;
+    // our own Quit (Cmd+Q): it asks first what is running - the system's quit would close at once (owner 12-13)
+    let quit_item = MenuItemBuilder::with_id("app-quit", "Quit Webbee Desktop")
+        .accelerator("CmdOrCtrl+Q")
+        .build(app)?;
     let app_menu = SubmenuBuilder::new(app, "Webbee Desktop")
         .about(None)
         .separator()
@@ -299,7 +309,7 @@ pub fn setup_macos_menu(app: &App) -> tauri::Result<()> {
         .hide_others()
         .show_all()
         .separator()
-        .quit()
+        .item(&quit_item)
         .build()?;
 
     let new_conv_item = MenuItemBuilder::with_id("new-conversation", "New Conversation")
@@ -368,6 +378,7 @@ pub fn setup_macos_menu(app: &App) -> tauri::Result<()> {
 
     app.on_menu_event(|app_handle, event| {
         match event.id().as_ref() {
+            "app-quit" => crate::lifecycle::ask_to_quit(app_handle),
             "open-settings" => {
                 let _ = app_handle.emit("menu-open-settings", ());
             }
