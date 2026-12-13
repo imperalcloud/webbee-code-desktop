@@ -36,6 +36,7 @@ import { RailTooltip } from './RailTooltip';
 import { IMPERAL_AI_LABEL, getProviderMeta, isOwnKeyActive } from '../features/byollm/byollmMeta';
 import { SectionHintBar } from './SectionHintBar';
 import { StartLauncher } from './StartLauncher';
+import { AppVersionChip } from './AppVersionChip';
 
 const NAV_ICON: Partial<Record<NavSection, React.ReactNode>> = {
   conversation: <MessageSquare className="h-4 w-4 shrink-0" />,
@@ -195,6 +196,7 @@ export const DesktopNavRailSlot: UIComponent = () => {
             </span>
           </button>
         </RailTooltip>
+        <AppVersionChip />
       </div>
     </nav>
   );

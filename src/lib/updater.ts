@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invokeCommand, isTauriEnvironment, listenEvent } from './bridge';
 import { isPreviewRuntime } from './ui-helpers';
+// the version of this build, from the one place it is set (package.json, kept equal to tauri.conf.json and Cargo.toml)
+import { version as BUILD_VERSION } from '../../package.json';
 
 export type UpdatePhase =
   | 'idle'
@@ -23,7 +25,7 @@ export interface AppUpdateStatus {
 
 const INITIAL_STATUS: AppUpdateStatus = {
   status: 'idle',
-  current_version: '0.2.3',
+  current_version: BUILD_VERSION,
   available_version: null,
   notes: null,
   downloaded_bytes: 0,

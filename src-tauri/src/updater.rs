@@ -534,9 +534,11 @@ fn set_and_emit_status(app: &AppHandle, next: UpdateStatus) {
         guard.status = next.clone();
     }
     let _ = app.emit("app-update-status", &next);
+    // the menu-bar menu shows the version and the update line too (owner 12-13): redraw it on every change
+    crate::tray::refresh_tray_menu(app);
 }
 
-fn current_status_snapshot() -> UpdateStatus {
+pub(crate) fn current_status_snapshot() -> UpdateStatus {
     runtime_state()
         .lock()
         .map(|g| g.status.clone())

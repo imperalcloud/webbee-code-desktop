@@ -77,6 +77,8 @@ const MENU_OPEN_TASKS: &str = "tray-open-tasks";
 const MENU_OPEN_TOOLS: &str = "tray-open-tools";
 const MENU_REFRESH: &str = "tray-byollm-refresh";
 const MENU_QUIT: &str = "tray-quit";
+const MENU_VERSION: &str = "tray-version";
+const MENU_UPDATE: &str = "tray-update";
 
 const VALID_EFFORTS: &[(&str, &str)] = &[
     ("auto", "Auto (Recommended)"),
@@ -919,6 +921,15 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
     let refresh_item =
         MenuItem::with_id(app, MENU_REFRESH, "Refresh BYOLLM Status", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, MENU_QUIT, "Quit Webbee", true, None::<&str>)?;
+    let version_item = MenuItem::with_id(
+        app,
+        MENU_VERSION,
+        format!("Webbee Desktop {}", crate::updater::CURRENT_APP_VERSION),
+        false,
+        None::<&str>,
+    )?;
+    let (update_label, update_enabled) = update_menu_line();
+    let update_item = MenuItem::with_id(app, MENU_UPDATE, update_label, update_enabled, None::<&str>)?;
 
     MenuBuilder::new(app)
         .item(&status_item)
@@ -943,6 +954,9 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
         .item(&open_tools_item)
         .item(&refresh_item)
         .item(&PredefinedMenuItem::separator(app)?)
+        .item(&version_item)
+        .item(&update_item)
+        .item(&PredefinedMenuItem::separator(app)?)
         .item(&quit_item)
         .build()
 }
@@ -958,6 +972,32 @@ fn own_key_items<'a, R: tauri::Runtime>(
         vec![fallback_item, categories_submenu]
     } else {
         Vec::new()
+    }
+}
+
+/// Redraw the menu from the last known state (used when the update status changes).
+pub fn refresh_tray_menu(app: &AppHandle) {
+    let Some(snap) = get_cached_snapshot(app) else { return };
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        if let Ok(menu) = build_tray_menu(app, &snap) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
+/// The update line of the menu: what the app can do about updates right now, in plain words.
+fn update_menu_line() -> (String, bool) {
+    use crate::updater::UpdatePhase;
+    let st = crate::updater::current_status_snapshot();
+    match st.status {
+        UpdatePhase::Ready => (
+            format!("Restart to install {}", st.available_version.unwrap_or_default()),
+            true,
+        ),
+        UpdatePhase::Checking => ("Checking for updates…".to_string(), false),
+        UpdatePhase::Downloading => ("Downloading the update…".to_string(), false),
+        UpdatePhase::Applying => ("Installing the update…".to_string(), false),
+        _ => ("Check for updates".to_string(), true),
     }
 }
 
@@ -1207,6 +1247,24 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                                 }
                             }
                         }
+                    });
+                }
+                MENU_UPDATE => {
+                    // the same paths as the app's own update button: install a ready update, else look for one
+                    let app_clone = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let ready = matches!(
+                            crate::updater::current_status_snapshot().status,
+                            crate::updater::UpdatePhase::Ready
+                        );
+                        if ready {
+                            if let Err(err) = crate::updater::restart_to_update(app_clone.clone()).await {
+                                eprintln!("[tray] restart to update failed: {err}");
+                            }
+                        } else {
+                            let _ = crate::updater::check_and_stage_update(&app_clone).await;
+                        }
+                        refresh_tray_menu(&app_clone);
                     });
                 }
                 MENU_QUIT => {
