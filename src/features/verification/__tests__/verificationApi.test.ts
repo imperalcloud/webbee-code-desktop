@@ -467,3 +467,18 @@ describe('VerificationApiClient', () => {
     expect(preview.agents.length).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe('MCP sessions from live-sessions (gateway 12-13)', () => {
+  it('reads an AI agent with an ISO moved_at, its role and running state', async () => {
+    const { normalizeLiveSessionsPayload } = await import('../verificationApi');
+    const iso = new Date(Date.now() - 30_000).toISOString();
+    const [a] = normalizeLiveSessionsPayload({
+      sessions: [{ session_id: 'mcp-imp_u_x-a9daef', surface: 'mcp', kind: 'mcp', status: 'running', moved_at: iso, label: 'master', role: 'master', task: 'Webbee Desktop' }],
+    });
+    expect(a.surface).toBe('mcp');
+    expect(a.state).toBe('work');
+    expect(a.title).toBe('master');
+    expect(Math.abs((a.moved_at ?? 0) - Math.floor(Date.parse(iso) / 1000))).toBeLessThanOrEqual(1);
+  });
+});
+

@@ -378,16 +378,23 @@ export function normalizeLiveSessionsPayload(payload: unknown): OrchestraAgentSe
 
     const done = asNumber(obj.done);
     const all = asNumber(obj.all);
-    const updatedAt =
-      asNumber(obj.moved_at) ??
-      asNumber(obj.updated_at) ??
-      asNumber(obj.last_activity_at);
+    // epoch seconds, epoch ms or an ISO date (the gateway gives MCP sessions' moved_at as ISO, 12-13)
+    const when = (v: unknown): number | undefined => {
+      const n = asNumber(v);
+      if (n !== undefined) return n > 1e12 ? Math.floor(n / 1000) : n;
+      if (typeof v === 'string' && v.trim()) {
+        const t = Date.parse(v);
+        if (Number.isFinite(t)) return Math.floor(t / 1000);
+      }
+      return undefined;
+    };
+    const updatedAt = when(obj.moved_at) ?? when(obj.updated_at) ?? when(obj.last_activity_at);
 
     out.push({
       id,
       name: asString(obj.name) ?? asString(obj.agent_name),
       title: asString(obj.title) ?? asString(obj.label) ?? asString(obj.about),
-      surface: asString(obj.surface),
+      surface: asString(obj.surface) ?? (asString(obj.kind) === 'mcp' ? 'mcp' : undefined),
       state: normalizeAgentState(obj.state ?? obj.status),
       task:
         asString(obj.task) ??
