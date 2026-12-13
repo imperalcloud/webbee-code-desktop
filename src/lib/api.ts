@@ -934,11 +934,13 @@ class ApiClient {
     options: {
       signal?: AbortSignal;
       onChunk?: (chunk: string) => void;
+      /** every frame that is not text (pause, run end, paid action, decision, job, ...) - spec section 7 */
+      onFrame?: (frame: Record<string, unknown>) => void;
       onError?: (err: Error) => void;
       onDone?: () => void;
     } = {}
   ): Promise<string> {
-    const { signal, onChunk, onError, onDone } = options;
+    const { signal, onChunk, onFrame, onError, onDone } = options;
     const url = `${this.baseUrl}/v1/agent/sessions/${encodeURIComponent(sessionId)}/message`;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -1003,6 +1005,12 @@ class ApiClient {
                 if (dataStr === '[DONE]') continue;
                 try {
                   const parsed = JSON.parse(dataStr);
+                  const ftype = String(parsed.type || parsed.kind || '');
+                  // text pieces stream into the answer; every other frame goes to the run view as in the terminal
+                  if (ftype && !['token', 'delta', 'text', 'content', 'chunk'].includes(ftype) && onFrame) {
+                    onFrame({ ...parsed, kind: parsed.kind || parsed.type });
+                    continue;
+                  }
                   const delta = parsed.delta || parsed.text || parsed.content || '';
                   if (delta) {
                     fullText += delta;

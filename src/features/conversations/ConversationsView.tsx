@@ -1478,6 +1478,26 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 return { ...s, timeline };
               });
             },
+            onFrame: (frame) => {
+              // the remote session's whole stream, as for a local agent (spec section 7)
+              const res = runFrame(frame, t);
+              if (!res) return;
+              const now = Date.now();
+              updateAgentSession(sessionId, (s) => {
+                const settled = res.endsRun ? s.timeline.map((m) => (m.streaming ? { ...m, streaming: false } : m)) : s.timeline;
+                const lines = res.lines.map((l, i) => ({
+                  id: `run${i}_${now}`,
+                  kind: l.kind,
+                  text: l.text,
+                  timestamp: now,
+                  ...(l.kind === 'assistant' ? { streaming: false } : {}),
+                }));
+                if (!lines.length && !res.endsRun) return s;
+                return res.endsRun
+                  ? { ...s, timeline: [...settled, ...lines], running: false, updatedAt: new Date(now).toISOString() }
+                  : { ...s, timeline: [...settled, ...lines] };
+              });
+            },
             onDone: () => {
               let replyPreview = '';
               updateAgentSession(sessionId, (s) => {
