@@ -1,3 +1,4 @@
+import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
 import React, { useState, useEffect, useCallback } from 'react';
 import { ServerConnections } from '../../components/ServerConnections';
 import { CacheSettingsBlock } from './CacheSettingsBlock';
@@ -459,11 +460,8 @@ export function SettingsTab({
     }
     setSavingVoice(true);
     try {
-      const gatewayMode = nextPref.reply_mode === 'off' ? 'off' : 'on';
-      await invokeCommand('voice_set_reply_pref', {
-        reply_mode: gatewayMode,
-        voice: nextPref.voice || undefined,
-      });
+      // the account holds the mode for every device (off | always | when_spoken), the old door too
+      await saveAccountVoice({ reply_mode: nextPref.reply_mode as VoiceReplyMode, voice: nextPref.voice || undefined });
       setSavedToast(isRu ? 'Настройки голоса обновлены' : 'Voice preferences updated');
       setTimeout(() => setSavedToast(null), 2200);
     } catch (err) {

@@ -1,3 +1,4 @@
+import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   DButton,
@@ -2504,12 +2505,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         }
       }
       try {
-        // Gateway PUT /v1/voice/reply-pref accepts strictly {"mode": "on" | "off"}.
-        const gatewayMode = nextMode === 'off' ? 'off' : 'on';
-        await invokeCommand('voice_set_reply_pref', {
-          reply_mode: gatewayMode,
-          voice: voicePref.voice,
-        });
+        // the account holds the mode for every device (off | always | when_spoken), the old door too
+        await saveAccountVoice({ reply_mode: nextMode as VoiceReplyMode, voice: voicePref.voice });
       } catch {
         // Keep local toggle responsive even if offline
       }

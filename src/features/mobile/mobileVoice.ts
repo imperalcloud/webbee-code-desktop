@@ -1,3 +1,4 @@
+import { saveAccountVoice } from '../../lib/voicePrefs';
 /**
  * Mobile & iOS WKWebView Voice Engine for Webbee.
  *
@@ -58,13 +59,15 @@ export function loadSavedVoiceSpeed(): VoicePlaybackSpeed {
   }
 }
 
-export function saveVoiceSpeed(speed: VoicePlaybackSpeed): void {
+export function saveVoiceSpeed(speed: VoicePlaybackSpeed, opts?: { fromAccount?: boolean }): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(VOICE_SPEED_STORAGE_KEY, String(speed));
   } catch {
     // ignore storage quota errors
   }
+  // the account holds it for every device (spec section 9); this copy is only the cache
+  if (!opts?.fromAccount) void saveAccountVoice({ speed });
 }
 
 /**

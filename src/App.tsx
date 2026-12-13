@@ -46,6 +46,8 @@ import { TierChangeNotice } from './components/TierChangeNotice';
 import { listServerConnections, queueServerTrayAction } from './lib/serverConnections';
 import { startJobReporter } from './lib/localJobs';
 import { registerDeviceKey } from './lib/deviceRelease';
+import { loadAccountVoice } from './lib/voicePrefs';
+import { normalizeVoiceSpeed, saveVoiceSpeed } from './features/mobile/mobileVoice';
 import { QuitGuard } from './components/QuitGuard';
 import { getRemoteStatus, setRemoteOwner, turnOffEverywhere } from './lib/remoteControl';
 import { SERVER_CONNECTIONS_CHANGED } from './components/ServerConnections';
@@ -830,6 +832,25 @@ export function App() {
     return () => {
       void off.then((fn) => fn());
     };
+  }, [user]);
+
+  // the account's voice settings come to this device at sign-in (spec section 9: one truth for every device)
+  useEffect(() => {
+    if (!user) return;
+    void loadAccountVoice().then((v) => {
+      if (typeof v.speed === 'number') {
+        saveVoiceSpeed(normalizeVoiceSpeed(v.speed), { fromAccount: true });
+        window.dispatchEvent(new CustomEvent('webbee-voice-speed-changed', { detail: normalizeVoiceSpeed(v.speed) }));
+      }
+      if (v.reply_mode) {
+        try {
+          window.localStorage.setItem('webbee_voice_reply_mode_pref', v.reply_mode);
+        } catch {
+          // storage full: the views read the account on their own load
+        }
+        window.dispatchEvent(new CustomEvent('webbee-voice-reply-pref-changed', { detail: { reply_mode: v.reply_mode, voice: v.voice } }));
+      }
+    });
   }, [user]);
 
   // the jobs this app sent to the background are reported to the kernel while someone is signed in

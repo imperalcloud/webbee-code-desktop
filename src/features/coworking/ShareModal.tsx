@@ -82,6 +82,9 @@ function computeExpiryIso(preset: ExpiryPreset): string | null {
   return new Date(now + ms).toISOString();
 }
 
+/** The gateway answered that it has no per-person link door yet: the Link buttons stay hidden for this run. */
+let linkDoorMissing = false;
+
 export const ShareModal: React.FC<ShareModalProps> = ({
   open,
   target,
@@ -310,7 +313,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         silent: true,
       });
       url = String(res?.url || res?.link || '');
-    } catch {
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      // the gateway has no such door yet: the buttons go away until it has (owner 12-13: "Link does not work")
+      if (status === 404 || status === 405) linkDoorMissing = true;
       const r = sh as unknown as Record<string, unknown>;
       url = String(r.link || r.open_url || '');
     }
@@ -739,7 +745,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {s.direction !== 'incoming' && s.grantee_kind !== 'agent' && (s.status === 'pending' || s.status === 'active' || !s.status) && (
+                    {!linkDoorMissing && s.direction !== 'incoming' && s.grantee_kind !== 'agent' && (s.status === 'pending' || s.status === 'active' || !s.status) && (
                       <button
                         type="button"
                         onClick={() => void copyPersonLink(s)}
