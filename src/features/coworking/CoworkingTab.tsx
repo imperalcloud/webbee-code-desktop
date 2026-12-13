@@ -224,9 +224,8 @@ export function CoworkingTab({
   };
 
   const handleCopyShareLink = async () => {
-    const url = activeSession
-      ? `https://panel.imperal.io/workspace/coworking?session=${encodeURIComponent(activeSession.id)}`
-      : 'https://panel.imperal.io/workspace/coworking';
+    // a panel page that exists (the self-built coworking link gave 404, owner 12-13)
+    const url = 'https://panel.imperal.io/workspace/conversations';
     try {
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(url);

@@ -276,19 +276,27 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     onShareDeleted(shareId, res.mode);
   };
 
+  // the link comes from the gateway only (the same one the invitation email carries); the app never builds one
+  // (owner 12-13: the self-built panel link always gave 404)
+  const shareLink = useMemo(() => {
+    const pick = (o: unknown) => {
+      const r = (o && typeof o === 'object' ? o : {}) as Record<string, unknown>;
+      const v = r.link ?? r.open_url ?? r.url;
+      return typeof v === 'string' && /^https:\/\//.test(v) ? v : '';
+    };
+    const own = shares.filter((sh) => sh.resource_id === target?.resource_id && sh.status !== 'revoked');
+    for (const sh of own) {
+      const l = pick(sh);
+      if (l) return l;
+    }
+    return pick(target);
+  }, [shares, target]);
+
   const handleCopyLink = async () => {
-    const paramKey =
-      target.resource_type === 'conversation'
-        ? 'conversation'
-        : target.resource_type === 'project'
-          ? 'project'
-          : target.resource_type === 'agent'
-            ? 'agent'
-            : 'account';
-    const url = `https://panel.imperal.io/workspace/coworking?${paramKey}=${encodeURIComponent(target.resource_id)}`;
+    if (!shareLink) return;
     try {
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(url);
+        await navigator.clipboard.writeText(shareLink);
       }
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2000);
@@ -732,7 +740,13 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             <button
               type="button"
               onClick={() => void handleCopyLink()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-hair bg-app text-xs font-medium text-body hover:border-[var(--imp-color-primary)] transition-colors"
+              disabled={!shareLink}
+              title={
+                shareLink
+                  ? t('coworking.copy_link')
+                  : t('coworking.copy_link') + ' - ' + (locale === 'ru' ? 'ссылка появится, когда кто-то получит доступ' : 'the link appears once someone has access')
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-hair bg-app text-xs font-medium text-body hover:border-[var(--imp-color-primary)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {copiedLink ? (
                 <Check className="h-3.5 w-3.5 text-[var(--imp-color-success)]" />
