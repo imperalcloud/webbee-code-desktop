@@ -4584,10 +4584,28 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             if (sess.project) onSelectProject?.(sess.project);
                             setDrawerOpen(false);
                           }}
-                          className="flex-1 min-w-0 text-left"
+                          className="flex-1 min-w-0 text-left flex items-start gap-1"
                         >
-                          <div className="flex items-center gap-1.5">
+                          {/* same grid as a chat row (owner 12-13): the grip slot, icon, title; meta line under the icon */}
+                          <span className="w-3 shrink-0" aria-hidden="true" />
+                          <span className="flex-1 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {sess.kind === 'remote' ? (
+                              <Radio className="h-3.5 w-3.5 text-primary shrink-0" />
+                            ) : (
+                              <Terminal className="h-3.5 w-3.5 text-primary shrink-0" />
+                            )}
+                            <span className="text-xs font-medium text-body truncate">
+                              {sess.title}
+                            </span>
                             <span
+                              title={
+                                sess.pendingConfirm
+                                  ? isRu ? 'Ждёт тебя' : 'Waiting for you'
+                                  : sess.running
+                                    ? isRu ? 'Работает' : 'Working'
+                                    : isRu ? 'Свободен' : 'Idle'
+                              }
                               className={`status-dot shrink-0 ${
                                 sess.pendingConfirm
                                   ? 'status-dot-wait'
@@ -4596,27 +4614,18 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                                     : 'status-dot-idle'
                               }`}
                             />
-                            {sess.kind === 'remote' ? (
-                              <Radio className="h-3 w-3 text-primary shrink-0" />
-                            ) : (
-                              <Terminal className="h-3 w-3 text-primary shrink-0" />
-                            )}
-                            <span className="text-xs font-medium text-body truncate">
-                              {sess.title}
-                            </span>
                           </div>
                           <div className="text-2xs text-muted mt-0.5 flex items-center gap-1.5 truncate">
-                            {sess.project ? (
-                              <span className="inline-flex items-center gap-0.5 truncate max-w-[115px] font-mono">
-                                <Folder className="h-2.5 w-2.5 shrink-0" />
-                                <span className="truncate">{sess.project.name}</span>
-                              </span>
-                            ) : (
-                              <span>{isRu ? 'Без папки' : 'No folder'}</span>
-                            )}
+                            <span className="truncate" title={sess.project?.path}>
+                              {sess.project ? sess.project.name : isRu ? 'Без папки' : 'No folder'}
+                            </span>
                             <span>·</span>
-                            <span className="uppercase font-mono text-2xs text-primary/90">
-                              {sess.mode}
+                            <span className="shrink-0">
+                              {sess.mode === 'autopilot'
+                                ? isRu ? 'Автопилот' : 'Autopilot'
+                                : sess.mode === 'plan'
+                                  ? isRu ? 'План' : 'Plan'
+                                  : isRu ? 'Обычный' : 'Default'}
                             </span>
                             {agentShareSummary?.shared && (
                               <span
@@ -4646,6 +4655,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                               </span>
                             )}
                           </div>
+                          </span>
                         </button>
                         <div className="flex items-center gap-0.5 shrink-0">
                           <button

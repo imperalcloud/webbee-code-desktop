@@ -52,7 +52,7 @@ export const SidebarSectionHeader: React.FC<{
   action?: SidebarSectionAction;
   isRu?: boolean;
 }> = ({ icon, title, hint, count, open = true, onToggle, badge, extra, action, isRu }) => (
-  <div className="group/sh flex items-center gap-1.5 h-8 px-1.5 min-w-0">
+  <div className="group/sh flex items-center gap-1.5 h-9 px-1.5 min-w-0">
     <button
       type="button"
       onClick={onToggle}
@@ -64,8 +64,8 @@ export const SidebarSectionHeader: React.FC<{
       {onToggle && (
         <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-subtle transition-transform ${open ? 'rotate-90' : ''}`} />
       )}
-      {icon && <span className="shrink-0 text-primary [&>svg]:h-3.5 [&>svg]:w-3.5">{icon}</span>}
-      <span className="text-xs font-semibold truncate">{title}</span>
+      {icon && <span className="shrink-0 text-primary [&>svg]:h-4 [&>svg]:w-4">{icon}</span>}
+      <span className="text-sm font-semibold truncate">{title}</span>
       {typeof count === 'number' && (
         <span className="shrink-0 min-w-[20px] h-[18px] px-1.5 rounded-full bg-[var(--imp-color-surface-2)] text-2xs font-medium text-muted inline-flex items-center justify-center tabular-nums">
           {count}
@@ -93,3 +93,12 @@ export const SidebarSectionHeader: React.FC<{
 
 /** A divided block of a sidebar: hairline above every section but the first, even padding. */
 export const sidebarSectionClass = 'flex flex-col gap-0.5 py-2 border-t border-hair first:border-t-0 first:pt-1';
+
+/** One row of a sidebar list (chat, agent, room): no box, soft hover, primary tint when chosen. */
+export const sidebarRowClass = (active: boolean) =>
+  `group rounded-xl border px-2.5 py-2 transition-colors ${
+    active ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/40' : 'border-transparent hover:bg-card/70'
+  }`;
+
+/** What a sidebar section says when it is empty: quiet text, no frame. */
+export const sidebarEmptyClass = 'px-2.5 py-1.5 text-xs text-subtle leading-relaxed';

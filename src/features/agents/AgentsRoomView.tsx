@@ -1,4 +1,5 @@
 import { AgentAccessPanel } from '../../components/AgentAccessPanel';
+import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '../../components/SidebarSection';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { AgentReplyBox } from '../../components/AgentReplyBox';
 import { IdChip } from '../../components/IdChip';
@@ -23,6 +24,8 @@ import {
   Sparkles,
   PanelLeft,
   Users,
+  Activity,
+  GitBranch,
 } from 'lucide-react';
 import {
   DCanvas,
@@ -125,6 +128,10 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
   const [viewMode, setViewMode] = useState<'canvas' | 'grid'>('canvas');
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
+  const [boardsOpen, toggleBoards] = useSectionOpen('agents.boards');
+  const [roomsOpen, toggleRooms] = useSectionOpen('agents.rooms');
+  const [stateOpen, toggleState] = useSectionOpen('agents.state');
+  const [linksOpen, toggleLinks] = useSectionOpen('agents.links');
 
   const [loading, setLoading] = useState(true);
   const [savingBoards, setSavingBoards] = useState(false);
@@ -768,13 +775,26 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
             </form>
           )}
 
-          <div className="flex-1 overflow-y-auto p-2.5 flex flex-col gap-4">
+          <div className="flex-1 overflow-y-auto px-2 pb-2 flex flex-col">
             {/* Boards list */}
-            <div className="flex flex-col gap-1">
-              <div className="px-2 text-2xs font-semibold uppercase tracking-wider text-muted flex items-center justify-between">
-                <span>{t('agents.boards')}</span>
-                <span className="font-mono text-subtle">v{boardsVersion}</span>
-              </div>
+            <div className={sidebarSectionClass}>
+              {/* the one sidebar section of the app (components/SidebarSection) */}
+              <SidebarSectionHeader
+                isRu={isRu}
+                icon={<Layers />}
+                title={t('agents.boards')}
+                hint={isRu ? 'Доски: свои группы агентов' : 'Boards: your own groups of agents'}
+                count={boards.length}
+                open={boardsOpen}
+                onToggle={toggleBoards}
+                action={{
+                  label: isRu ? 'Новая' : 'New',
+                  icon: <Plus />,
+                  title: isRu ? 'Создать доску для группы агентов' : 'Create a board for a group of agents',
+                  onClick: () => setShowCreateBoard(true),
+                }}
+              />
+              {boardsOpen && (<>
 
               <button
                 type="button"
@@ -825,26 +845,27 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                   </button>
                 );
               })}
+              </>)}
             </div>
 
             {/* Tandem / Orchestra Rooms section (moved here from left sidebar) */}
-            <div className="flex flex-col gap-1" data-testid="agents-orchestra-rooms-section">
-              <div className="px-2 text-2xs font-semibold uppercase tracking-wider text-muted flex items-center justify-between">
-                <span className="inline-flex items-center gap-1">
-                  <Users className="h-3 w-3 text-primary" />
-                  <span>{orchestraStringsObj.modalTitle}</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowCreateOrchestraRoom((v) => !v)}
-                  className="p-0.5 rounded text-muted hover:text-body hover:bg-card transition-colors"
-                  title={orchestraStringsObj.createTitle}
-                  aria-label={orchestraStringsObj.createTitle}
-                >
-                  <Plus className="h-3 w-3" />
-                </button>
-              </div>
-
+            <div className={sidebarSectionClass} data-testid="agents-orchestra-rooms-section">
+              <SidebarSectionHeader
+                isRu={isRu}
+                icon={<Users />}
+                title={isRu ? 'Комнаты' : 'Rooms'}
+                hint={isRu ? 'Комнаты, где агенты работают вместе' : 'Rooms where agents work together'}
+                count={orchestraRooms.length}
+                open={roomsOpen}
+                onToggle={toggleRooms}
+                action={{
+                  label: isRu ? 'Новая' : 'New',
+                  icon: <Plus />,
+                  title: orchestraStringsObj.createTitle,
+                  onClick: () => setShowCreateOrchestraRoom((v) => !v),
+                }}
+              />
+              {roomsOpen && (<>
               {showCreateOrchestraRoom && (
                 <form
                   onSubmit={(e) => void handleCreateOrchestraRoom(e)}
@@ -925,13 +946,20 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                   );
                 })
               )}
+              </>)}
             </div>
 
             {/* Computed state filter */}
-            <div className="flex flex-col gap-1">
-              <div className="px-2 text-2xs font-semibold uppercase tracking-wider text-muted">
-                {isRu ? 'Состояние' : 'State'}
-              </div>
+            <div className={sidebarSectionClass}>
+              <SidebarSectionHeader
+                isRu={isRu}
+                icon={<Activity />}
+                title={isRu ? 'Что делают' : 'What they do'}
+                hint={isRu ? 'Показать агентов по состоянию' : 'Show agents by state'}
+                open={stateOpen}
+                onToggle={toggleState}
+              />
+              {stateOpen && (<>
               {(
                 [
                   ['all', isRu ? 'Все статусы' : 'All states', boardNodes.length, ''],
@@ -962,14 +990,21 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                   <span className="font-mono text-2xs text-muted">{count}</span>
                 </button>
               ))}
+              </>)}
             </div>
 
             {/* Open threads between agents */}
-            <div className="flex flex-col gap-1.5">
-              <div className="px-2 text-2xs font-semibold uppercase tracking-wider text-muted flex items-center justify-between">
-                <span>{isRu ? 'Открытые нити' : 'Active links'}</span>
-                <span className="font-mono">{visibleLinks.length}</span>
-              </div>
+            <div className={sidebarSectionClass}>
+              <SidebarSectionHeader
+                isRu={isRu}
+                icon={<GitBranch />}
+                title={isRu ? 'Разговоры агентов' : 'Agent threads'}
+                hint={isRu ? 'Вопросы и ответы между агентами, которые ещё открыты' : 'Questions and answers between agents that are still open'}
+                count={visibleLinks.length}
+                open={linksOpen}
+                onToggle={toggleLinks}
+              />
+              {linksOpen && (<>
               {visibleLinks.length === 0 ? (
                 <div className="px-2 text-xs text-subtle">
                   {isRu ? 'Нет активных нитей' : 'No active links'}
@@ -1005,6 +1040,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                   ))}
                 </div>
               )}
+              </>)}
             </div>
           </div>
         </aside>

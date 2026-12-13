@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { SidebarSectionHeader, sidebarSectionClass } from '../../components/SidebarSection';
+import { SidebarSectionHeader, sidebarEmptyClass, sidebarRowClass, sidebarSectionClass } from '../../components/SidebarSection';
 import {
   Users,
   Bot,
@@ -980,7 +980,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                 />
               )}
               {projects.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-hair p-3 text-xs text-muted">
+                <div className={sidebarEmptyClass}>
                   {isRu ? 'Проектов пока нет - создай первый справа.' : 'No projects yet - create the first one on the right.'}
                 </div>
               ) : (
@@ -1052,7 +1052,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
               )}
 
               {sessions.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-hair p-3 text-xs text-muted">
+                <div className={sidebarEmptyClass}>
                   {isRu
                     ? 'Нет активных облачных сессий. Запустите агента в разделе «Разговор» или «Агенты».'
                     : 'No active cloud sessions. Launch an agent in Chat or Agents.'}
@@ -1066,11 +1066,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                       <div
                         key={sess.id}
                         data-testid={`coworking-agent-row-${sess.id}`}
-                        className={`rounded-xl border p-2 transition-colors ${
-                          isSelected
-                            ? 'border-[var(--imp-color-primary)]/45 bg-[var(--imp-color-primary)]/10'
-                            : 'border-hair bg-app/70 hover:bg-card'
-                        }`}
+                        className={sidebarRowClass(isSelected)}
                       >
                         <div className="flex items-start justify-between gap-1.5">
                           <button
@@ -1078,19 +1074,22 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                             onClick={() => handleSelectSession(sess)}
                             className="flex-1 min-w-0 text-left"
                           >
-                            <div className="flex items-center gap-1.5">
+                            {/* same grid as every sidebar row: icon, title, state dot; meta line under it */}
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <Radio className="h-3.5 w-3.5 text-primary shrink-0" />
+                              <span className="text-xs font-medium text-body truncate" title={sess.id}>
+                                {sess.title || sess.id}
+                              </span>
                               <span
+                                title={sess.status === 'running' || sess.status === 'active' ? (isRu ? 'Работает' : 'Working') : isRu ? 'Свободен' : 'Idle'}
                                 className={`status-dot shrink-0 ${
                                   sess.status === 'running' || sess.status === 'active'
                                     ? 'status-dot-work'
                                     : 'status-dot-idle'
                                 }`}
                               />
-                              <span className="text-xs font-medium text-body truncate" title={sess.id}>
-                                {sess.title || sess.id}
-                              </span>
                             </div>
-                            <div className="text-2xs text-muted mt-0.5 truncate font-mono">
+                            <div className="text-2xs text-muted mt-0.5 truncate">
                               {sess.repo_key || sess.slot_id || 'cloud'}
                             </div>
                           </button>
@@ -1106,7 +1105,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                                 subtitle: sess.repo_key || (isRu ? 'Облачный агент Webbee' : 'Cloud Webbee Agent'),
                               })
                             }
-                            className="p-1.5 rounded-lg border border-hair bg-panel text-muted hover:text-primary hover:border-[var(--imp-color-primary)]/40 transition-colors shrink-0"
+                            className="p-1.5 rounded-lg text-muted opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-primary hover:bg-[var(--imp-color-primary)]/12 transition shrink-0"
                             title={isRu ? 'Дать людям доступ к этому агенту' : 'Give people access to this agent'}
                             aria-label={isRu ? 'Дать людям доступ к этому агенту' : 'Give people access to this agent'}
                           >
@@ -1146,7 +1145,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
               />
 
               {localAgents.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-hair p-2.5 text-xs text-muted">
+                <div className={sidebarEmptyClass}>
                   {isRu
                     ? 'Запустите локального агента в папке из раздела «Разговор» — его можно сразу расшарить команде.'
                     : 'Start a local folder agent in Chat to share it with your team.'}
@@ -1159,11 +1158,15 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                     return (
                       <div
                         key={la.id}
-                        className="rounded-xl border border-hair bg-app/70 p-2 flex items-center justify-between gap-2"
+                        className={`${sidebarRowClass(false)} flex items-center justify-between gap-2`}
                       >
                         <div className="min-w-0">
-                          <div className="text-xs font-medium text-body truncate">{la.title}</div>
-                          <div className="text-2xs text-muted truncate font-mono">
+                          <div className="flex items-center gap-1.5">
+                            <Terminal className="h-3.5 w-3.5 text-primary shrink-0" />
+                            <span className="text-xs font-medium text-body truncate">{la.title}</span>
+                            <span className={`status-dot shrink-0 ${la.running ? 'status-dot-work' : 'status-dot-idle'}`} />
+                          </div>
+                          <div className="text-2xs text-muted mt-0.5 truncate">
                             {la.project?.name || la.mode}
                             {sharedList.length > 0 ? ` · Shared (${sharedList.length})` : ''}
                           </div>
@@ -1179,8 +1182,8 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                               subtitle: la.project?.path || (isRu ? 'Локальный агент Webbee Code' : 'Local Webbee Code Agent'),
                             })
                           }
-                          className="p-1.5 rounded-lg border border-hair bg-panel text-muted hover:text-primary hover:border-[var(--imp-color-primary)]/40 transition-colors shrink-0"
-                          title={isRu ? 'Поделиться локальным агентом' : 'Share local agent'}
+                          className="p-1.5 rounded-lg text-muted opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-primary hover:bg-[var(--imp-color-primary)]/12 transition shrink-0"
+                          title={isRu ? 'Поделиться доступом к этому агенту' : 'Share access to this agent'}
                         >
                           <Share2 className="h-3 w-3" />
                         </button>
