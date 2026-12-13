@@ -9,7 +9,6 @@ import {
   MessageSquare,
   Globe,
   RefreshCw,
-  Trash2,
   User,
   UserPlus,
   Terminal,
@@ -49,6 +48,7 @@ import {
   buildPreviewRoles,
   buildPreviewShares,
   deleteCloudShare,
+  answerCloudShare,
   getDefaultCentralShareTransport,
   loadLocalShares,
   saveLocalShares,
@@ -60,6 +60,9 @@ import { ShareModal, type ShareAgentOption, type ShareTarget } from './ShareModa
 import { CloudSyncBadge, combineSync } from '../../components/CloudSyncBadge';
 import { ProjectSpace } from './ProjectSpace';
 import { ProjectRow } from '../../components/ProjectRow';
+import { IdChip } from '../../components/IdChip';
+import { ShareStatusBadge } from '../../components/ShareStatusBadge';
+import { DangerButton } from '../../components/DangerButton';
 import {
   createCloudChatProject,
   deleteCloudChatProject,
@@ -613,6 +616,26 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
     }
   };
 
+  const answerIncoming = async (share: CloudShareRecord, answer: 'accept' | 'decline') => {
+    setBusyShareId(share.id);
+    try {
+      const res = await answerCloudShare(share.id, answer);
+      if (!res.ok) {
+        setActionNotice(res.error || (isRu ? 'Не удалось ответить на доступ' : 'Could not answer the access'));
+        return;
+      }
+      setShares((prev) => prev.map((x) => (x.id === share.id ? res.share ?? { ...x, status: answer === 'accept' ? 'active' : 'declined' } : x)));
+      setActionNotice(
+        answer === 'accept'
+          ? isRu ? 'Доступ принят' : 'Access accepted'
+          : isRu ? 'Доступ отклонён' : 'Access declined'
+      );
+      if (answer === 'accept') void fetchAll();
+    } finally {
+      setBusyShareId(null);
+    }
+  };
+
   const handleInlineRevoke = async (share: CloudShareRecord) => {
     setBusyShareId(share.id);
     try {
@@ -875,10 +898,12 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
             type="button"
             data-testid="coworking-share-account-btn"
             onClick={openAccountShare}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 transition-opacity"
+            // the same quiet outline pill as "Invite to project" (owner 12-12: consistent, not a loud slab)
+            title={isRu ? 'Дать людям или агентам доступ к моему аккаунту - с выбранными правами' : 'Give people or agents access to my account - with the rights you choose'}
+            className="h-7 inline-flex items-center gap-1.5 rounded-full border border-dashed border-[var(--imp-color-primary)]/45 px-3 text-[11px] font-medium text-primary hover:bg-[var(--imp-color-primary)]/10 hover:border-solid transition-colors"
           >
-            <Share2 className="h-3.5 w-3.5" />
-            <span>{isRu ? 'Дать доступ к моему аккаунту' : 'Give access to my account'}</span>
+            <Share2 className="h-3 w-3" />
+            <span>{isRu ? 'Дать доступ к аккаунту' : 'Give access to my account'}</span>
           </button>
 
           <button
@@ -1063,6 +1088,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                                 {sess.title || sess.id}
                               </span>
                             </div>
+                            <IdChip id={sess.id} isRu={isRu} className="mt-1" />
                             <div className="text-[10px] text-muted mt-0.5 truncate font-mono">
                               {sess.repo_key || sess.slot_id || 'cloud'}
                             </div>
@@ -1526,6 +1552,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                               {share.grantee_label || share.grantee_id}
                             </span>
                           </span>
+                          <ShareStatusBadge status={share.status} isRu={isRu} />
                           {share.expires_at && (
                             <span className="inline-flex items-center gap-0.5 text-[10px]">
                               <Clock className="h-2.5 w-2.5" />
@@ -1551,16 +1578,35 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                         <option value="manage">{t('coworking.right_manage')}</option>
                       </select>
 
+                      {/* a share to me that waits: I accept or decline it here (owner 12-12) */}
+                      {isIncoming && (share.status || '').toLowerCase() === 'pending' && (
+                        <span className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={busyShareId === share.id}
+                            onClick={() => void answerIncoming(share, 'accept')}
+                            className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-semibold text-[var(--imp-color-text-on-primary)] disabled:opacity-50"
+                            title={isRu ? 'Принять доступ - ресурс появится у тебя' : 'Accept the access - it appears in your space'}
+                          >
+                            {isRu ? 'Принять' : 'Accept'}
+                          </button>
+                          <DangerButton
+                            disabled={busyShareId === share.id}
+                            onConfirm={() => void answerIncoming(share, 'decline')}
+                            title={isRu ? 'Отклонить доступ' : 'Decline the access'}
+                            question={isRu ? 'Отклонить этот доступ?' : 'Decline this access?'}
+                            confirmLabel={isRu ? 'Да, отклонить' : 'Yes, decline'}
+                          />
+                        </span>
+                      )}
                       {!isIncoming && (
-                        <button
-                          type="button"
+                        <DangerButton
                           disabled={busyShareId === share.id}
-                          onClick={() => void handleInlineRevoke(share)}
-                          className="p-1.5 rounded-lg border border-hair bg-app text-muted hover:text-[var(--imp-color-danger)] hover:border-[var(--imp-color-danger)]/40 transition-colors disabled:opacity-50"
+                          onConfirm={() => void handleInlineRevoke(share)}
                           title={isRu ? 'Отозвать доступ' : 'Revoke access'}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                          question={isRu ? `Отозвать доступ у ${share.grantee_label || share.grantee_id}?` : `Revoke access for ${share.grantee_label || share.grantee_id}?`}
+                          confirmLabel={isRu ? 'Да, отозвать' : 'Yes, revoke'}
+                        />
                       )}
                     </div>
                   </div>
@@ -1703,6 +1749,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                               )}
                               <span>{s.grantee_label || s.grantee_id}</span>
                               <span className="text-muted">({s.right})</span>
+                              <ShareStatusBadge status={s.status} isRu={isRu} />
                             </span>
                           ))}
                         </div>

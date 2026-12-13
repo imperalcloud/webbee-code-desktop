@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   DButton,
   DFileUpload,
-  DBadge,
   type UIAction,
 } from '@imperal/ui-kit';
 import {
@@ -20,7 +19,6 @@ import {
   Check,
   X,
   FolderOpen,
-  Sparkles,
   PanelLeftOpen,
   AlertCircle,
   Paperclip,
@@ -69,10 +67,14 @@ import {
   WEBBEE_NOTIFICATION_CLICK_EVENT,
   type NotificationClickTarget,
 } from '../../lib/notifications';
-import { useI18n, formatIsoShort, isPreviewRuntime, UiMarkdown } from '../../lib/ui-helpers';
+import { useI18n, formatIsoShort, formatIsoExact, isPreviewRuntime, UiMarkdown } from '../../lib/ui-helpers';
 import { AgentMessageCard } from '../../components/AgentMessageCard';
 import { CloudSyncBadge } from '../../components/CloudSyncBadge';
 import { ProjectRow } from '../../components/ProjectRow';
+import { WebbeeAvatar } from '../../components/WebbeeAvatar';
+import { ChatLoadingPlaceholder } from '../../components/ChatLoadingPlaceholder';
+import { MessageMetaRow, readMessageMeta } from '../../components/MessageMetaRow';
+import { MessageKindChip, messageKind } from '../../components/MessageKindChip';
 import { isAgentMessage, splitLocalFolderNote } from '../../lib/agentMessage';
 import {
   finalEndsRun,
@@ -90,7 +92,9 @@ import { SidebarResizeHandle } from '../../components/SidebarResizeHandle';
 import {
   buildChannelGroups,
   classifyConversationChannel,
-  formatSurfaceLabel,
+  messageOriginPhrase,
+  originHint,
+  originPhrase,
 } from '../../lib/channelGroups';
 
 function getChannelLabel(
@@ -314,32 +318,6 @@ function getMessageChips(msg?: ConversationMessage | null, fallbackChips?: NextS
   return fallbackChips && fallbackChips.length > 0 ? fallbackChips : [];
 }
 
-const WebbeeAvatar: React.FC<{ size?: 'sm' | 'lg'; pulsing?: boolean }> = ({
-  size = 'sm',
-  pulsing = false,
-}) => {
-  const [imgFailed, setImgFailed] = useState(false);
-  const dim = size === 'lg' ? 'h-14 w-14' : 'h-7 w-7';
-  const iconDim = size === 'lg' ? 'h-7 w-7' : 'h-3.5 w-3.5';
-  return (
-    <div
-      className={`${dim} rounded-full overflow-hidden bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/35 flex items-center justify-center text-primary shrink-0 shadow-xs ${
-        pulsing ? 'ring-2 ring-[var(--imp-color-primary)]/40 animate-pulse' : ''
-      }`}
-    >
-      {imgFailed ? (
-        <Sparkles className={iconDim} />
-      ) : (
-        <img
-          src="/icons/webbee.png"
-          alt="Webbee"
-          className="h-full w-full object-cover"
-          onError={() => setImgFailed(true)}
-        />
-      )}
-    </div>
-  );
-};
 
 const SURFACE_ICON: Record<string, React.ReactNode> = {
   agents: <Bot className="h-3.5 w-3.5 text-primary shrink-0" />,
@@ -661,6 +639,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   const [loadingList, setLoadingList] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  // switching chats (owner 12-12): a chat seen before shows its messages at once from memory and refreshes quietly;
+  // a new one shows a loading placeholder; a late answer of a chat left behind never overwrites the current one
+  const messageCacheRef = useRef<Map<string, ConversationMessage[]>>(new Map());
+  const latestConvIdRef = useRef<string | null>(null);
+  const [hoveredMsgId, setHoveredMsgId] = useState<string | null>(null);
+  useEffect(() => {
+    const id = latestConvIdRef.current;
+    if (id && messages.length > 0) messageCacheRef.current.set(id, messages);
+  }, [messages]);
   const [error, setErrorRaw] = useState<string | null>(null);
   // every chat error passes one door: out of credits (402) reads as the top-up message, not raw gateway text
   const setError = useCallback(
@@ -1043,10 +1030,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             break;
           case 'final': {
             const last = target.timeline[target.timeline.length - 1];
+            const serverId =
+              (typeof (evt as Record<string, unknown>).message_id === 'string' && ((evt as Record<string, unknown>).message_id as string)) ||
+              (typeof evt.task_id === 'string' && evt.task_id) ||
+              undefined;
             const answered = evt.text
               ? last && last.kind === 'assistant'
-                ? [...target.timeline.slice(0, -1), { ...last, text: evt.text, streaming: false }]
-                : [...target.timeline, { id: makeId('final'), kind: 'assistant' as const, text: evt.text, timestamp: now, streaming: false }]
+                ? [...target.timeline.slice(0, -1), { ...last, text: evt.text, streaming: false, ...(serverId ? { serverId } : {}) }]
+                : [...target.timeline, { id: makeId('final'), kind: 'assistant' as const, text: evt.text, timestamp: now, streaming: false, ...(serverId ? { serverId } : {}) }]
               : target.timeline.map((m) => (m.streaming ? { ...m, streaming: false } : m));
             const notes = finalNotes(evt, showKernelNotesRef.current, {
               guide: t('machine.guide'),
@@ -1834,7 +1825,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         setLoadingMessages(false);
         return previewMsgs;
       }
-      setLoadingMessages(true);
+      latestConvIdRef.current = convId;
+      const cached = messageCacheRef.current.get(convId);
+      if (cached) {
+        setMessages(cached);
+        setLoadingMessages(false);
+      } else {
+        setMessages([]);
+        setLoadingMessages(true);
+      }
       setError(null);
       try {
         const list = await invokeCommand<ConversationMessage[]>('get_conversation_messages', {
@@ -1842,14 +1841,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           limit: 100,
         });
         const safeList = Array.isArray(list) ? list : [];
-        setMessages(safeList);
+        messageCacheRef.current.set(convId, safeList);
+        if (messageCacheRef.current.size > 40) {
+          const oldest = messageCacheRef.current.keys().next().value;
+          if (oldest) messageCacheRef.current.delete(oldest);
+        }
+        if (latestConvIdRef.current === convId) setMessages(safeList);
         return safeList;
       } catch (err) {
-        setMessages([]);
-        setError(err instanceof Error ? err.message : String(err));
-        return [];
+        if (latestConvIdRef.current === convId) {
+          if (!cached) setMessages([]);
+          setError(err instanceof Error ? err.message : String(err));
+        }
+        return cached ?? [];
       } finally {
-        setLoadingMessages(false);
+        if (latestConvIdRef.current === convId) setLoadingMessages(false);
       }
     },
     [isRu]
@@ -2561,6 +2567,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               text: outboundText,
               conversation_id: conv.id,
               attachments: sendAttachments,
+              // one key per message for every retry (network spec 10c): the gateway runs it once
+              idempotency_key:
+                typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `m_${Date.now()}_${Math.random().toString(36).slice(2)}`,
             })
           : await api.sendChatMessage({
               text: outboundText,
@@ -3815,8 +3824,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     </span>
                   </div>
                   <div className="text-[10px] text-muted mt-0.5 flex items-center gap-1.5 flex-wrap">
-                    <span>{isRu ? chInfo.nameRu : chInfo.nameEn}</span>
-                    {conv.updated_at && <span>· {formatIsoShort(conv.updated_at)}</span>}
+                    {(() => {
+                      const where = originPhrase(chInfo.kind, isRu, chInfo.nameEn);
+                      return (
+                        <>
+                          {where && <span title={originHint(chInfo.kind, isRu)}>{where}</span>}
+                          {conv.updated_at && <span>{where ? '· ' : ''}{formatIsoShort(conv.updated_at)}</span>}
+                        </>
+                      );
+                    })()}
                     {!nested && !selectedProjectId && convProject && (
                       <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-app border border-hair text-[9px] text-primary max-w-[96px] truncate">
                         <Folder className="h-2.5 w-2.5 shrink-0" />
@@ -4756,25 +4772,25 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             <span className="text-xs font-semibold text-body truncate max-w-[160px] sm:max-w-[240px]">
               {selectedConv?.title || t('chat.title')}
             </span>
-            <span className="inline-flex shrink-0 items-center gap-1.5">
-              <DBadge
-                node={{
-                  id: 'chat-surface-badge',
-                  type: 'Badge',
-                  props: {
-                    label: selectedConv
-                      ? getChannelLabel(
-                          selectedConv as Partial<ConversationSummary> & Record<string, unknown>,
-                          isRu
-                        )
-                      : t('chat.surface_cloud'),
-                    color: 'green',
-                    size: 'sm',
-                    dot: true,
-                  },
-                }}
-              />
-            </span>
+            {/* when this chat was started, exactly, and from where (owner 12-12) */}
+            {selectedConv && (() => {
+              const ch = classifyConversationChannel(selectedConv as Partial<ConversationSummary> & Record<string, unknown>);
+              const where = originPhrase(ch.kind, isRu, ch.nameEn);
+              const raw = selectedConv as unknown as Record<string, unknown>;
+              const created =
+                (typeof raw.created_at === 'string' && raw.created_at) ||
+                (messages.length > 0 && messageCacheRef.current.get(selectedConv.id) === messages ? messages[0]?.created_at : '') ||
+                '';
+              const when = created ? formatIsoExact(created) : '';
+              if (!when && !where) return null;
+              return (
+                <span data-testid="chat-surface-badge" className="shrink-0 text-[11px] text-muted" title={originHint(ch.kind, isRu)}>
+                  {when ? (isRu ? `создан ${when}` : `created ${when}`) : ''}
+                  {when && where ? ' · ' : ''}
+                  {where}
+                </span>
+              );
+            })()}
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -4877,8 +4893,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
         {/* Message Feed Area — Panel Hub Bubbles & Chips */}
         <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 md:px-6 py-4">
-          <div className="mx-auto max-w-3xl flex flex-col gap-1.5">
-            {messages.length === 0 && !sending && !loadingMessages ? (
+          {/* the messages use the whole width of the chat window (owner 12-12), not the prompt's narrow column */}
+          <div className="w-full min-h-full flex flex-col gap-1.5">
+            {loadingMessages && messages.length === 0 ? (
+              <ChatLoadingPlaceholder isRu={isRu} />
+            ) : messages.length === 0 && !sending && !loadingMessages ? (
               <div data-testid="hub-chat-welcome" className="mx-auto max-w-md px-3 sm:px-4 py-4 sm:py-8 w-full">
                 <div className="text-center">
                   <div className="mx-auto mb-3 inline-flex items-center justify-center">
@@ -4938,16 +4957,17 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 </div>
               </div>
             ) : (
-              <div data-testid="hub-message-feed" className="flex flex-col gap-2 select-text">
+              <div data-testid="hub-message-feed" className="flex flex-col gap-3 select-text">
                 {messages.map((m, idx) => {
                   const isUser = m.role === 'user';
                   const isAssistant = !isUser;
                   const pos = getGroupPosition(messages, idx);
                   const showAvatar = isAssistant && (pos === 'last' || pos === 'single');
-                  const showTimestamp = pos === 'last' || pos === 'single';
                   const radius = getBubbleRadius(isUser ? 'user' : 'assistant', pos);
-                  const gap = pos === 'first' || pos === 'single' ? 'mt-2' : 'mt-0.5';
-                  const time = m.created_at ? formatIsoShort(m.created_at) : '';
+                  // more air between bubbles (owner 12-12): a new speaker starts further away, the same speaker too
+                  const gap = pos === 'first' || pos === 'single' ? 'mt-4' : 'mt-1.5';
+                  // the exact date and time of every message (owner 12-12)
+                  const time = m.created_at ? formatIsoExact(m.created_at) : '';
                   const isLastMessage = m.id === lastUserOrAsstId && isAssistant && !sending;
 
                   if (isAgentMessage(m.content, m.surface)) {
@@ -4961,7 +4981,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   return (
                     <div
                       key={m.id || `msg_${idx}`}
-                      className={`flex ${isUser ? 'justify-end' : 'justify-start'} ${gap}`}
+                      className={`group/msg flex ${isUser ? 'justify-end' : 'justify-start'} ${gap}`}
+                      // the hover line is driven by the app itself (a CSS-only group hover proved unreliable)
+                      onMouseEnter={() => setHoveredMsgId(m.id)}
+                      onMouseLeave={() => setHoveredMsgId((cur) => (cur === m.id ? null : cur))}
                     >
                       {isAssistant && (
                         <div className="w-8 shrink-0 hidden sm:flex items-end justify-center mr-1">
@@ -4974,6 +4997,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       )}
 
                       <div className="flex flex-col gap-1.5 max-w-[90%] sm:max-w-[82%] md:max-w-[75%]">
+                        {/* the kind of message above its bubble, as in the panel: function call, cloud agent... */}
+                        {isAssistant && (
+                          <MessageKindChip kind={messageKind(m.raw ?? (m as unknown as Record<string, unknown>))} isRu={isRu} />
+                        )}
                         {(() => {
                           if (!isAssistant) return null;
                           const persistedSteps = extractPersistedMessageSteps(m);
@@ -5115,17 +5142,28 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           )}
                         </div>
 
-                        {showTimestamp && (time || m.surface) && (
+                        {(time || m.surface) && (() => {
+                          // the source only where it changes (started in Telegram, went on here), in words
+                          // every message says from which device and when (as the panel does, owner 12-12)
+                          const where = m.surface ? messageOriginPhrase(m.surface, null, isRu) : '';
+                          return (
                           <div
                             className={`mt-1 flex items-center gap-1.5 text-[10px] text-subtle ${
                               isUser ? 'justify-end pr-1' : 'justify-start pl-1'
                             }`}
                           >
-                            {m.surface && <span>{formatSurfaceLabel({ surface: m.surface }, isRu)}</span>}
-                            {m.surface && time && <span>·</span>}
+                            {where && <span>{where}</span>}
+                            {where && time && <span>·</span>}
                             {time && <span className="tabular-nums">{time}</span>}
+                            {/* the details (model, tokens, credits, message id) join this line on hover, as in the panel */}
+                            <span
+                              className={`${hoveredMsgId === m.id ? 'opacity-100' : 'opacity-0'} focus-within:opacity-100 transition-opacity duration-200 inline-flex items-center gap-1.5`}
+                            >
+                              <MessageMetaRow meta={readMessageMeta(m.raw ?? (m as unknown as Record<string, unknown>), m.id)} isRu={isRu} inline />
+                            </span>
                           </div>
-                        )}
+                          );
+                        })()}
 
                         {isLastMessage && latestChips.length > 0 && (
                           <div

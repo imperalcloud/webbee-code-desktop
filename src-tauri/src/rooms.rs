@@ -74,6 +74,45 @@ pub struct ConversationMessage {
     pub surface: Option<String>,
     pub model: Option<String>,
     pub metadata: Option<Value>,
+    /// the whole message as the gateway sent it: id, time, ledger and charge fields reach the view (owner 12-12:
+    /// "всё как в панели" - time, message id, what each message cost)
+    #[serde(default)]
+    pub raw: Option<Value>,
+}
+
+/// Epoch milliseconds -> "YYYY-MM-DDTHH:MM:SS.mmmZ" (UTC), without a date library (civil-from-days).
+pub fn epoch_ms_to_iso(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let milli = ms.rem_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z", y, m, d, sod / 3600, (sod % 3600) / 60, sod % 60, milli)
+}
+
+/// A time the gateway may send as ISO text or as epoch seconds / milliseconds -> ISO text.
+pub fn message_time(m: &Value) -> Option<String> {
+    for key in ["created_at", "timestamp", "ts", "time", "sent_at"] {
+        match m.get(key) {
+            Some(Value::String(s)) if !s.trim().is_empty() => return Some(s.clone()),
+            Some(Value::Number(n)) => {
+                let f = n.as_f64()?;
+                let ms = if f > 1e12 { f } else { f * 1000.0 };
+                return Some(epoch_ms_to_iso(ms as i64));
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn build_voice_http_client() -> Result<Client, String> {
@@ -465,8 +504,11 @@ pub async fn get_conversation_messages(
             let id = m
                 .get("id")
                 .or_else(|| m.get("message_id"))
-                .and_then(|v| v.as_str())
-                .map(String::from)
+                .and_then(|v| match v {
+                    Value::String(s) => Some(s.clone()),
+                    Value::Number(n) => Some(n.to_string()),
+                    _ => None,
+                })
                 .unwrap_or_else(|| format!("msg_{}", idx));
             let role = m
                 .get("role")
@@ -485,11 +527,7 @@ pub async fn get_conversation_messages(
                 id,
                 role,
                 content,
-                created_at: m
-                    .get("created_at")
-                    .or_else(|| m.get("timestamp"))
-                    .and_then(|v| v.as_str())
-                    .map(String::from),
+                created_at: message_time(m),
                 surface: m.get("surface").and_then(|v| v.as_str()).map(String::from),
                 model: m
                     .get("model")
@@ -497,6 +535,7 @@ pub async fn get_conversation_messages(
                     .and_then(|v| v.as_str())
                     .map(String::from),
                 metadata: m.get("metadata").cloned(),
+                raw: Some(m.clone()),
             }
         })
         .collect();
@@ -714,6 +753,28 @@ pub fn build_desktop_chat_send_payload(
     body
 }
 
+/// Network spec 10c: send a request again while the connection could not be made at all (the request never left
+/// this machine, so a retry cannot duplicate it), waiting 0.4 s, 1.2 s, 3.6 s (+ up to 30% jitter) between tries.
+/// Any answer from the server - even an error - is returned as is.
+pub async fn send_with_connect_retry(
+    build: impl Fn() -> reqwest::RequestBuilder,
+) -> Result<reqwest::Response, reqwest::Error> {
+    let mut delay_ms: u64 = 400;
+    let mut attempt = 0;
+    loop {
+        match build().send().await {
+            Ok(r) => return Ok(r),
+            Err(e) if e.is_connect() && attempt < 3 => {
+                let jitter = (uuid::Uuid::new_v4().as_u128() % 1000) as u64 * delay_ms * 3 / 10 / 1000;
+                tokio::time::sleep(Duration::from_millis(delay_ms + jitter)).await;
+                delay_ms *= 3;
+                attempt += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn chat_send_message(
     text: String,
@@ -722,7 +783,12 @@ pub async fn chat_send_message(
     attachments: Option<Value>,
     voice_mode: Option<String>,
     gateway_url: Option<String>,
+    idempotency_key: Option<String>,
 ) -> Result<ChatSendResponse, String> {
+    // one key for every try of this one message (network spec 10c): the gateway runs a repeated key only once
+    let idem = idempotency_key
+        .filter(|k| !k.trim().is_empty() && k.len() <= 128)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     if let Some(arr) = attachments.as_ref().and_then(|v| v.as_array()) {
         if arr.len() > 20 {
             return Err("At most 20 attachments are allowed per message".to_string());
@@ -750,26 +816,30 @@ pub async fn chat_send_message(
         }
     }
 
-    let mut resp = client
-        .post(&url)
-        .bearer_auth(&active_token)
-        .header("Accept", "application/json")
-        .json(&active_body)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to send chat message: {}", e))?;
+    let mut resp = send_with_connect_retry(|| {
+        client
+            .post(&url)
+            .bearer_auth(&active_token)
+            .header("Accept", "application/json")
+            .header("Idempotency-Key", &idem)
+            .json(&active_body)
+    })
+    .await
+    .map_err(|e| format!("Failed to send chat message: {}", e))?;
 
     if resp.status().as_u16() == 401 {
         if let Some(fresh) = force_refresh_token(&gw).await {
             active_token = fresh;
-            resp = client
-                .post(&url)
-                .bearer_auth(&active_token)
-                .header("Accept", "application/json")
-                .json(&active_body)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to send chat message: {}", e))?;
+            resp = send_with_connect_retry(|| {
+                client
+                    .post(&url)
+                    .bearer_auth(&active_token)
+                    .header("Accept", "application/json")
+                    .header("Idempotency-Key", &idem)
+                    .json(&active_body)
+            })
+            .await
+            .map_err(|e| format!("Failed to send chat message: {}", e))?;
         }
     }
 
@@ -788,6 +858,7 @@ pub async fn chat_send_message(
             .post(&url)
             .bearer_auth(&active_token)
             .header("Accept", "application/json")
+            .header("Idempotency-Key", &idem)
             .json(&active_body)
             .send()
             .await
@@ -4369,6 +4440,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .await
         .expect("POST /v1/chat/send failed");
@@ -4462,6 +4534,7 @@ mod tests {
         let live_send_res = chat_send_message(
             "Проверь коротко: где я сейчас с тобой разговариваю и какие ещё поверхности у нас общие?".to_string(),
             Some(live_conv.id.clone()),
+            None,
             None,
             None,
             None,
@@ -4603,6 +4676,7 @@ mod tests {
         let missing_res = chat_send_message(
             "test missing conv".to_string(),
             Some("conv_does_not_exist_99999999".to_string()),
+            None,
             None,
             None,
             None,
@@ -4894,6 +4968,7 @@ mod tests {
             Some(attachments),
             None,
             None,
+            None,
         )
         .await
         .expect("POST /v1/chat/send with attachments failed");
@@ -5004,6 +5079,21 @@ mod door_missing_tests {
         ));
         assert!(!is_projects_endpoint_unsupported(404, &json!({"detail": "Project not found"})));
         assert!(!is_projects_endpoint_unsupported(422, &json!({})));
+    }
+}
+
+#[cfg(test)]
+mod message_time_tests {
+    use super::{epoch_ms_to_iso, message_time};
+    use serde_json::json;
+
+    #[test]
+    fn epoch_and_text_times_become_iso() {
+        assert_eq!(epoch_ms_to_iso(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(epoch_ms_to_iso(1_797_123_456_789), "2026-12-13T00:57:36.789Z");
+        assert_eq!(message_time(&json!({"ts": 1_797_123_456})).as_deref(), Some("2026-12-13T00:57:36.000Z"));
+        assert_eq!(message_time(&json!({"created_at": "2026-12-12T10:00:00Z"})).as_deref(), Some("2026-12-12T10:00:00Z"));
+        assert_eq!(message_time(&json!({})), None);
     }
 }
 

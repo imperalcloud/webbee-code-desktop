@@ -704,3 +704,21 @@ export async function deleteCloudShare(
     };
   }
 }
+
+/**
+ * The recipient's answer to a share (owner 12-12): accept turns a pending share into access, decline refuses it.
+ * Only the recipient may answer (gateway POST /v1/shares/{id}/accept | /decline).
+ */
+export async function answerCloudShare(
+  shareId: string,
+  answer: 'accept' | 'decline'
+): Promise<{ ok: boolean; share: CloudShareRecord | null; error?: string | null }> {
+  const { api, ApiRequestError } = await import('../../lib/api');
+  try {
+    const body = await api.gateway<unknown>(`/v1/shares/${encodeURIComponent(shareId)}/${answer}`, { method: 'POST' });
+    const raw = body && typeof body === 'object' && 'share' in (body as object) ? (body as { share: unknown }).share : body;
+    return { ok: true, share: normalizeShareRecord(raw), error: null };
+  } catch (err) {
+    return { ok: false, share: null, error: err instanceof ApiRequestError ? err.detail : err instanceof Error ? err.message : String(err) };
+  }
+}

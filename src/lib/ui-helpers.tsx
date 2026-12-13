@@ -193,3 +193,15 @@ export function formatIsoShort(iso?: string | null): string {
   }
   return d.toLocaleDateString([], { day: '2-digit', month: 'short' });
 }
+
+/** The exact moment, date and time, in the person's locale and time zone: "13 Dec 2026, 00:41". */
+export function formatIsoExact(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  try {
+    return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(d);
+  } catch {
+    return d.toISOString();
+  }
+}

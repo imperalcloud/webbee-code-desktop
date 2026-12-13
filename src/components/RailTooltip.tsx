@@ -1,3 +1,4 @@
+import { KeyCaps } from './KeyCaps';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -95,9 +96,7 @@ export const RailTooltip: React.FC<RailTooltipProps> = ({
             <span className="flex items-center gap-2">
               <span className="font-medium text-body">{label}</span>
               {shortcut && (
-                <kbd className="rounded border border-hair bg-app px-1 py-0.5 font-mono text-[10px] text-muted">
-                  {shortcut}
-                </kbd>
+                <KeyCaps shortcut={shortcut} />
               )}
             </span>
             {description && (

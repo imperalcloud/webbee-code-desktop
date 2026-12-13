@@ -78,3 +78,14 @@ describe('turn footer (terminal parity, spec 2026-12-12 section 8)', () => {
     expect(turnFooterLine(live, nextUsage(live, zero), en)).toBeNull();
   });
 });
+
+describe('the session split adds up every charged turn (owner 12-12)', () => {
+  it('sums in / cache / write / out over turns', () => {
+    const u1 = nextUsage(charged, zero);
+    const u2 = nextUsage({ ...charged, fresh_in: 900, cache_read: 3000, cache_write: 10, out: 50, service_credits: 1 }, u1);
+    expect(u2.session_split).toEqual({ fresh_in: 4000, cache_read: 15000, cache_write: 10, out: 150, service_credits: 72 });
+    const live = nextUsage({ type: 'usage', tokens: 10, credits: 1 }, u2);
+    expect(live.session_split).toEqual(u2.session_split);
+  });
+});
+

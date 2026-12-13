@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Bot, FolderOpen, MessageSquare, UserPlus, Users } from 'lucide-react';
 import { ProjectFiles } from './ProjectFiles';
+import { ShareStatusBadge } from '../../components/ShareStatusBadge';
 import type { CloudShareRecord, ConversationInfo } from '../../types';
 import { invokeCommand } from '../../lib/bridge';
 import { isPreviewRuntime } from '../../lib/ui-helpers';
@@ -103,29 +104,33 @@ export const ProjectSpace: React.FC<{
   return (
     <div data-testid="coworking-project-space" className="flex-1 min-h-0 flex flex-col">
       <div className="px-5 pt-4 pb-3 border-b border-hair flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="text-lg font-semibold text-body truncate">{project.name}</h2>
-              {project.pending_cloud && (
-                <span className="text-[10px] rounded px-1.5 py-0.5 bg-amber-500/15 text-amber-400">
-                  {isRu ? 'только на этом устройстве' : 'this device only'}
-                </span>
-              )}
-            </div>
-            {project.description && <div className="text-xs text-muted truncate">{project.description}</div>}
-          </div>
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="flex -space-x-2" aria-label={isRu ? 'Участники' : 'Members'}>
-              <Avatar label={ownerLabel} />
+        {/* name, then who is in it and how to invite - one quiet group (owner 12-12: "красиво, не наляписто") */}
+        <div className="flex items-center gap-3 min-w-0 flex-wrap">
+          <h2 className="text-lg font-semibold text-body truncate min-w-0">{project.name}</h2>
+          {project.pending_cloud && (
+            <span className="text-[10px] rounded px-1.5 py-0.5 bg-amber-500/15 text-amber-400 shrink-0">
+              {isRu ? 'только на этом устройстве' : 'this device only'}
+            </span>
+          )}
+          <div className="flex items-center gap-2 shrink-0">
+            <div
+              className="flex -space-x-1.5"
+              aria-label={isRu ? 'Кто в проекте' : 'Who is in the project'}
+              title={
+                isRu
+                  ? `В проекте: ${people.length + 1} чел. и ${agents.length} агент.`
+                  : `In the project: ${people.length + 1} people and ${agents.length} agents`
+              }
+            >
+              <Avatar label={ownerLabel} size={24} />
               {people.slice(0, 5).map((s) => (
-                <Avatar key={s.id} label={label(s)} />
+                <Avatar key={s.id} label={label(s)} size={24} />
               ))}
               {agents.slice(0, 3).map((s) => (
-                <Avatar key={s.id} label={label(s)} agent />
+                <Avatar key={s.id} label={label(s)} agent size={24} />
               ))}
               {people.length + agents.length > 8 && (
-                <span className="h-7 min-w-7 px-1.5 rounded-full bg-card text-[10px] text-muted inline-flex items-center justify-center ring-2 ring-[var(--imp-color-bg-panel,#111)]">
+                <span className="h-6 min-w-6 px-1 rounded-full bg-card text-[10px] text-muted inline-flex items-center justify-center ring-2 ring-[var(--imp-color-bg-panel,#111)]">
                   +{people.length + agents.length - 8}
                 </span>
               )}
@@ -135,14 +140,19 @@ export const ProjectSpace: React.FC<{
               data-testid="project-invite-btn"
               onClick={() => onInvite()}
               disabled={project.pending_cloud}
-              title={project.pending_cloud ? (isRu ? 'Сначала проект должен попасть в облако' : 'The project must reach the cloud first') : undefined}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-[var(--imp-color-text-on-primary)] disabled:opacity-50"
+              title={
+                project.pending_cloud
+                  ? isRu ? 'Сначала проект должен попасть в облако' : 'The project must reach the cloud first'
+                  : isRu ? 'Пригласить людей и агентов в этот проект' : 'Invite people and agents to this project'
+              }
+              className="h-6 inline-flex items-center gap-1 rounded-full border border-dashed border-[var(--imp-color-primary)]/45 px-2.5 text-[11px] font-medium text-primary hover:bg-[var(--imp-color-primary)]/10 hover:border-solid transition-colors disabled:opacity-50"
             >
-              <UserPlus className="h-3.5 w-3.5" />
-              {isRu ? 'Пригласить людей и агентов в этот проект' : 'Invite people and agents to this project'}
+              <UserPlus className="h-3 w-3" />
+              {isRu ? 'Пригласить в проект' : 'Invite to project'}
             </button>
           </div>
         </div>
+        {project.description && <div className="text-xs text-muted truncate -mt-2">{project.description}</div>}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1">
             {tabs.map((t) => (
@@ -202,11 +212,7 @@ export const ProjectSpace: React.FC<{
               <div key={s.id} className="flex items-center gap-2.5 rounded-xl border border-hair bg-app/70 px-3 py-2">
                 <Avatar label={label(s)} />
                 <span className="text-sm text-body truncate flex-1">{label(s)}</span>
-                {s.status === 'pending' && (
-                  <span className="text-[10px] rounded px-1.5 py-0.5 bg-amber-500/15 text-amber-400">
-                    {isRu ? 'приглашён' : 'invited'}
-                  </span>
-                )}
+                <ShareStatusBadge status={s.status} isRu={isRu} />
                 <span className="text-[11px] text-muted">{right(s.right)}</span>
               </div>
             ))}
@@ -235,6 +241,7 @@ export const ProjectSpace: React.FC<{
                 <div key={s.id} className="flex items-center gap-2.5 rounded-xl border border-hair bg-app/70 px-3 py-2">
                   <Avatar label={label(s)} agent />
                   <span className="text-sm text-body truncate flex-1">{label(s)}</span>
+                  <ShareStatusBadge status={s.status} isRu={isRu} />
                   <span className="text-[11px] text-muted">{right(s.right)}</span>
                 </div>
               ))

@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CloudSyncBadge } from '../../components/CloudSyncBadge';
+import { ShareStatusBadge } from '../../components/ShareStatusBadge';
+import { DangerButton } from '../../components/DangerButton';
 import {
   Bot,
   Check,
@@ -11,7 +13,6 @@ import {
   Globe,
   MessageSquare,
   Shield,
-  Trash2,
   User,
   Users,
   Wrench,
@@ -674,6 +675,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                     <div className="min-w-0">
                       <div className="text-xs font-medium text-body truncate flex items-center gap-1.5">
                         <span className="truncate">{s.grantee_label || s.grantee_id}</span>
+                        <ShareStatusBadge status={s.status} isRu={isRu} />
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-panel border border-hair text-muted shrink-0">
                           {s.grantee_kind === 'agent'
                             ? isRu
@@ -709,17 +711,14 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                       <option value="decide">{t('coworking.right_decide')}</option>
                       <option value="manage">{t('coworking.right_manage')}</option>
                     </select>
-                    <button
-                      type="button"
+                    <DangerButton
+                      testId={`share-revoke-btn-${s.id}`}
                       disabled={updatingId === s.id}
-                      data-testid={`share-revoke-btn-${s.id}`}
-                      onClick={() => void handleRevoke(s.id)}
-                      className="p-1.5 rounded-lg border border-hair bg-panel text-muted hover:text-[var(--imp-color-danger)] hover:border-[var(--imp-color-danger)]/40 transition-colors disabled:opacity-50"
+                      onConfirm={() => void handleRevoke(s.id)}
                       title={isRu ? 'Отозвать доступ' : 'Revoke access'}
-                      aria-label={isRu ? 'Отозвать доступ' : 'Revoke access'}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                      question={isRu ? `Отозвать доступ у ${s.grantee_label || s.grantee_id}?` : `Revoke access for ${s.grantee_label || s.grantee_id}?`}
+                      confirmLabel={isRu ? 'Да, отозвать' : 'Yes, revoke'}
+                    />
                   </div>
                 </div>
               ))}

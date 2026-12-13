@@ -92,6 +92,8 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   terminal_font_size: 13,
   terminal_scrollback: 5000,
   memory_limit_mb: 0,
+  cache_dir: '',
+  cache_max_mb: 2048,
   notify_mirror: 'off',
   editor_font_size: 13,
   editor_word_wrap: false,

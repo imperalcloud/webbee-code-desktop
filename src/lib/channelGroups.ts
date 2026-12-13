@@ -108,8 +108,8 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
   if (['web-panel', 'web_panel', 'panel', 'web'].includes(surface)) {
     return {
       id: 'room_panel',
-      nameEn: 'Web Panel',
-      nameRu: 'Веб-панель',
+      nameEn: 'Panel',
+      nameRu: 'Панель',
       kind: 'panel',
       order: CHANNEL_ORDER.panel,
     };
@@ -134,8 +134,8 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
   ) {
     return {
       id: 'channel:ios',
-      nameEn: 'iOS',
-      nameRu: 'iOS',
+      nameEn: 'iPhone',
+      nameRu: 'iPhone',
       kind: 'ios',
       order: CHANNEL_ORDER.ios,
     };
@@ -156,8 +156,8 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
 
   return {
     id: 'room_general',
-    nameEn: 'General',
-    nameRu: 'Общие',
+    nameEn: 'Other',
+    nameRu: 'Прочие',
     kind: 'general',
     order: CHANNEL_ORDER.general,
   };
@@ -264,4 +264,46 @@ export function formatSurfaceBadge(surface: string | null | undefined, isRu = fa
     return isRu ? 'Терминал' : 'Terminal';
   }
   return surface ? surface.trim() : '';
+}
+
+/**
+ * Where a chat or a message came from, as a person says it (owner 12-12: "Telegram, Desktop, General - непонятно
+ * что это"): "from Telegram", "on the desktop", "from iPhone"... A chat with no particular source says nothing ('').
+ */
+export function originPhrase(kind: string, isRu: boolean, roomName?: string): string {
+  switch (kind) {
+    case 'telegram':
+      return isRu ? 'из Telegram' : 'from Telegram';
+    case 'desktop':
+      return isRu ? 'с десктопа' : 'from the desktop';
+    case 'panel':
+      return isRu ? 'из панели' : 'from the panel';
+    case 'ios':
+      return isRu ? 'с iPhone' : 'from iPhone';
+    case 'mobile':
+      return isRu ? 'с Android' : 'from Android';
+    case 'terminal':
+      return isRu ? 'из терминала' : 'from the terminal';
+    case 'automation':
+      return isRu ? 'автоматизация' : 'automation';
+    case 'room':
+      return roomName ? (isRu ? `комната «${roomName}»` : `room “${roomName}”`) : '';
+    default:
+      return '';
+  }
+}
+
+/** The tooltip that says what the source means. */
+export function originHint(kind: string, isRu: boolean): string {
+  const where = originPhrase(kind, isRu);
+  if (!where) return isRu ? 'Чат без особого источника' : 'A chat with no particular source';
+  return isRu ? `Чат начат ${where}` : `Chat started ${where}`;
+}
+
+/** A message's source, or '' when it is the same as the message before it (no need to repeat it each time). */
+export function messageOriginPhrase(surface: string | null | undefined, prevSurface: string | null | undefined, isRu: boolean): string {
+  const kind = classifyConversationChannel({ surface: surface ?? '' } as Record<string, unknown>).kind;
+  const prevKind = prevSurface ? classifyConversationChannel({ surface: prevSurface } as Record<string, unknown>).kind : null;
+  if (prevKind === kind) return '';
+  return originPhrase(kind, isRu);
 }

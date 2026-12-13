@@ -35,13 +35,17 @@ import {
 } from '../../lib/projectSources';
 
 const KIND_LOOK: Record<string, { icon: React.ReactNode; en: string; ru: string }> = {
-  imperal: { icon: <Cloud className="h-4 w-4" />, en: 'Imperal files', ru: 'Файлы Imperal' },
+  imperal: { icon: <Cloud className="h-4 w-4" />, en: 'Imperal cloud', ru: 'Облако Imperal' },
   s3: { icon: <HardDrive className="h-4 w-4" />, en: 'S3 storage', ru: 'Хранилище S3' },
   webdav: { icon: <Cloud className="h-4 w-4" />, en: 'WebDAV / Nextcloud', ru: 'WebDAV / Nextcloud' },
   sftp: { icon: <Server className="h-4 w-4" />, en: 'Server folder (SFTP)', ru: 'Папка на сервере (SFTP)' },
 };
 
 function errText(err: unknown): string {
+  // the built-in cloud storage is not browsable through the storages' door yet (gateway): say so plainly
+  if (err instanceof ApiRequestError && err.errorCode === 'source_not_found') {
+    return 'Files in this storage cannot be opened yet - the gateway update for it is on its way. / Файлы этого хранилища пока не открываются - обновление шлюза уже в работе.';
+  }
   if (err instanceof ApiRequestError) return err.detail || err.message;
   return err instanceof Error ? err.message : String(err);
 }
@@ -336,7 +340,7 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; is
           >
             <div className="flex items-center gap-2 text-xs font-medium text-body">
               <span className="text-primary">{KIND_LOOK[s.kind]?.icon ?? <HardDrive className="h-4 w-4" />}</span>
-              <span className="truncate flex-1">{s.label}</span>
+              <span className="truncate flex-1">{s.kind === 'imperal' ? KIND_LOOK.imperal[isRu ? 'ru' : 'en'] : s.label}</span>
               <span
                 className={`h-2 w-2 rounded-full shrink-0 ${s.status === 'ok' ? 'bg-emerald-400' : s.status === 'failed' ? 'bg-red-400' : 'bg-amber-400'}`}
                 title={

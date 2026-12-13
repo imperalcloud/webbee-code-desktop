@@ -22,6 +22,8 @@ export interface AgentUsage {
   session_tokens?: number;
   session_credits?: number;
   split?: UsageSplit;
+  /** the session's split, summed from every charged turn (in / cache / write / out over the whole session) */
+  session_split?: UsageSplit;
 }
 export type NavSection =
   | 'conversation'
@@ -217,6 +219,8 @@ export interface AgentStreamEvent {
 
 export interface AgentTimelineItem {
   id: string;
+  /** the kernel's own id of this answer / turn (message_id or task_id of its frame), shown on hover to copy */
+  serverId?: string;
   kind: 'user' | 'assistant' | 'thinking' | 'tool' | 'confirm' | 'diff' | 'note' | 'error' | 'guide' | 'status' | 'plan';
   text?: string;
   timestamp: string | number;
@@ -355,6 +359,8 @@ export interface ConversationMessage {
   suggestions?: Array<string | ConversationNextStep> | null;
   attachments?: ChatAttachmentRef[] | null;
   metadata?: Record<string, unknown> | null;
+  /** the whole message as the gateway sent it (id, time, ledger and charge fields) */
+  raw?: Record<string, unknown> | null;
 }
 
 export interface ChatSendResponse {
@@ -469,6 +475,10 @@ export interface DesktopSettings {
   terminal_font_size: number;
   terminal_scrollback?: number;
   memory_limit_mb?: number;
+  /** cache folder; empty = ~/.imperal/cache */
+  cache_dir?: string;
+  /** how much the cache may take, MB (200..20480) */
+  cache_max_mb?: number;
   notify_mirror?: 'off' | 'tg' | 'panel' | 'both';
   editor_font_size: number;
   editor_word_wrap: boolean;

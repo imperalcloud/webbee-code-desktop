@@ -76,6 +76,10 @@ pub struct DesktopSettings {
     pub onboarding_completed: bool,
     pub coworking_module_migrated_v1: bool,
     pub enabled_modules: DesktopEnabledModules,
+    /// the cache folder; empty = ~/.imperal/cache (cache_store.rs)
+    pub cache_dir: String,
+    /// how much the cache may take, MB (kept in 200..20480; 0 = 2048)
+    pub cache_max_mb: u32,
 }
 
 impl Default for DesktopSettings {
@@ -108,6 +112,8 @@ impl Default for DesktopSettings {
             onboarding_completed: false,
             coworking_module_migrated_v1: true,
             enabled_modules: DesktopEnabledModules::default(),
+            cache_dir: String::new(),
+            cache_max_mb: 2048,
         }
     }
 }

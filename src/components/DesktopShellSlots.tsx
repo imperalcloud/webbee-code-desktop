@@ -153,19 +153,45 @@ export const DesktopNavRailSlot: UIComponent = () => {
           }
           side="right"
         >
+          {/* the panel's Start key 1:1 (owner 12-12; imperal-panel src/components/shell/StartButton.tsx): a raised
+              44 px keycap, diagonal primary gradient, lit top rim, gloss, glow on hover, lift on hover, press-in */}
           <button
             type="button"
             data-testid="sidebar-start-btn"
             onClick={() => toggleStartLauncher?.()}
             aria-expanded={Boolean(startLauncherOpen)}
-            aria-label={isRu ? 'Start — Приложения и Маркетплейс' : 'Start — Apps & Marketplace'}
-            className={`h-10 w-10 rounded-xl inline-flex items-center justify-center transition-all border ${
-              startLauncherOpen
-                ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] border-[var(--imp-color-primary)] shadow-md'
-                : 'bg-[var(--imp-color-primary)]/12 text-primary border-[var(--imp-color-primary)]/30 hover:bg-[var(--imp-color-primary)]/20 hover:border-[var(--imp-color-primary)]/60'
-            }`}
+            aria-haspopup="dialog"
+            aria-label={isRu ? 'Start — все приложения' : 'Start — open all apps'}
+            className={`group relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[14px]
+              transition-all duration-200 ease-out text-[var(--imp-color-text-on-primary)]
+              focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2
+              focus-visible:ring-[var(--imp-color-primary)] focus-visible:ring-offset-[var(--imp-color-surface-0)]
+              hover:-translate-y-[1.5px] hover:shadow-lg active:translate-y-0 active:scale-[0.96]
+              ${startLauncherOpen ? 'brightness-110 shadow-lg ring-2 ring-[var(--imp-color-primary)]/50' : ''}`}
+            style={{
+              backgroundImage:
+                'linear-gradient(135deg, color-mix(in srgb, var(--imp-color-primary) 88%, white) 0%, var(--imp-color-primary) 50%, color-mix(in srgb, var(--imp-color-primary) 80%, black) 100%)',
+              boxShadow: startLauncherOpen
+                ? '0 0 20px color-mix(in srgb, var(--imp-color-primary) 50%, transparent), inset 0 1px 0 0 rgba(255,255,255,0.45)'
+                : '0 4px 14px color-mix(in srgb, var(--imp-color-primary) 35%, transparent), inset 0 1px 0 0 rgba(255,255,255,0.3)',
+              border: '1px solid rgba(255,255,255,0.18)',
+            }}
           >
-            <ImperalLogo className="h-5 w-5 shrink-0" title="Imperal" />
+            <span
+              aria-hidden
+              className="pointer-events-none absolute -inset-1 opacity-0 blur-sm transition-opacity duration-300 group-hover:opacity-100"
+              style={{ background: 'radial-gradient(circle, color-mix(in srgb, var(--imp-color-primary) 60%, white) 0%, transparent 70%)' }}
+            />
+            <span
+              aria-hidden
+              className="pointer-events-none absolute inset-0 opacity-75 transition-opacity duration-200 group-hover:opacity-100"
+              style={{ background: 'radial-gradient(120% 90% at 50% -20%, rgba(255,255,255,0.45), transparent 60%)' }}
+            />
+            {/* the panel's mark 1:1 (imperal-panel components/brand/ImperalMark.tsx BrandLogo interactive): 28 px, a
+                coin flip on hover - rotateY 180deg over 0.7 s with 3D preserved */}
+            <span className="relative inline-flex transition-transform duration-700 hover:[transform:rotateY(180deg)]" style={{ transformStyle: 'preserve-3d' }}>
+              <ImperalLogo className="h-7 w-7 shrink-0" title="Imperal" />
+            </span>
           </button>
         </RailTooltip>
       </div>

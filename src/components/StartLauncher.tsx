@@ -1,3 +1,4 @@
+import { KeyCaps } from './KeyCaps';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
@@ -796,9 +797,7 @@ export const StartLauncher: React.FC = () => {
               <span className="text-xs font-semibold text-body truncate">
                 {isRu ? 'Палитра и приложения' : 'App Launchpad'}
               </span>
-              <kbd className="rounded border border-hair bg-app px-1.5 py-0.5 font-mono text-[10px] text-muted">
-                {shortcutHint}
-              </kbd>
+              <KeyCaps shortcut={shortcutHint} />
             </div>
             <div className="flex items-center gap-1">
               <button

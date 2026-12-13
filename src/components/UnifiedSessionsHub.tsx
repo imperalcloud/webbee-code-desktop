@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { IdChip } from './IdChip';
 import {
   Activity,
   Bot,
@@ -728,6 +729,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                             {agent.title || agent.name || agent.id}
                           </span>
                         </div>
+                        <IdChip id={agent.id} isRu={isRu} className="mt-1" />
                         {agent.task && (
                           <div className="text-[11px] text-[var(--imp-color-text-muted)] line-clamp-2 mt-0.5 leading-snug">
                             {agent.task}

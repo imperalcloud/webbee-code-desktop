@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { IdChip } from '../../components/IdChip';
 import { OPEN_AGENTS_TARGET_EVENT, takePendingAgentsTarget, type AgentsTarget } from '../../lib/agentsNavigation';
 import {
   AlertTriangle,
@@ -1442,6 +1443,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
               </div>
+              <IdChip id={selectedNode.id} isRu={locale === 'ru'} className="mt-1.5" />
               {editingNameId === selectedNode.id && (
                 <div className="mt-2 flex items-center gap-1">
                   <input

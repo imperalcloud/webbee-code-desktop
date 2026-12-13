@@ -11,6 +11,8 @@ pub mod settings_store;
 #[cfg(desktop)]
 pub mod agent;
 #[cfg(desktop)]
+pub mod cache_store;
+#[cfg(desktop)]
 pub mod byollm;
 #[cfg(desktop)]
 pub mod desktop;
@@ -72,6 +74,9 @@ pub fn run() {
             byollm::cancel_openrouter_oauth_loopback,
             tray::tray_refresh_byollm,
             tray::tray_set_security_state,
+            cache_store::cache_usage,
+            cache_store::cache_clear,
+            cache_store::cache_enforce,
             updater::get_update_status,
             updater::check_for_updates_now,
             updater::restart_to_update,
@@ -170,6 +175,7 @@ pub fn run() {
                 eprintln!("[tray] setup failed (non-fatal): {}", err);
             }
             updater::start_mandatory_background_updater(app.handle().clone());
+            cache_store::start_background_enforcer();
             Ok(())
         })
         .run(tauri::generate_context!())

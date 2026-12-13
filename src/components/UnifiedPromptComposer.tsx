@@ -329,11 +329,11 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
   return (
     <div
       data-composer-mode={mode}
-      className="relative shrink-0 bg-app px-3 pt-2 pb-3 sm:px-4 sm:pt-2.5 sm:pb-4 md:px-6
+      className="relative shrink-0 min-w-0 max-w-full overflow-x-clip bg-app px-3 pt-2 pb-3 sm:px-4 sm:pt-2.5 sm:pb-4 md:px-6
         before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6
         before:bg-gradient-to-t before:from-[var(--imp-color-surface-0)] before:to-transparent"
     >
-      <div className="mx-auto max-w-3xl relative">
+      <div className="mx-auto w-full max-w-3xl min-w-0 relative">
         {aboveSlot}
 
         {/* Cross-Surface Typed File Attachment Cards Strip */}
@@ -615,7 +615,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                         (isRu ? 'Распознаём речь…' : 'Transcribing speech…')
                       : placeholder
                   }
-                  className="flex-1 min-w-0 bg-transparent text-body text-sm leading-relaxed resize-none overflow-y-hidden focus:outline-none min-h-[36px] sm:min-h-[34px] max-h-[160px] py-1.5 px-1 placeholder:text-subtle select-text"
+                  className="flex-1 min-w-0 bg-transparent text-body text-sm leading-relaxed resize-none overflow-y-hidden overflow-x-hidden whitespace-pre-wrap break-words [overflow-wrap:anywhere] focus:outline-none min-h-[36px] sm:min-h-[34px] max-h-[160px] py-1.5 px-1 placeholder:text-subtle select-text"
                 />
 
                 {inlineActionsSlot}
@@ -892,7 +892,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                   {resolvedBottomStart}
                 </div>
                 {resolvedBottomEnd && (
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                     {resolvedBottomEnd}
                   </div>
                 )}

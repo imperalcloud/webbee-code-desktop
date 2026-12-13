@@ -31,6 +31,7 @@ export function nextUsage(evt: Record<string, unknown>, prev: AgentUsage): Agent
   const sCr = evt.session_credits != null ? num(evt.session_credits) : prev.session_credits;
   if (sTok != null) out.session_tokens = sTok;
   if (sCr != null) out.session_credits = sCr;
+  if (prev.session_split) out.session_split = prev.session_split;
   if (Boolean(evt.charged) && SPLIT_KEYS.some((k) => k in evt)) {
     out.split = {
       fresh_in: num(evt.fresh_in),
@@ -38,6 +39,15 @@ export function nextUsage(evt: Record<string, unknown>, prev: AgentUsage): Agent
       cache_write: num(evt.cache_write),
       out: num(evt.out),
       service_credits: num(evt.service_credits),
+    };
+    // each charged turn adds to the session's split (owner 12-12: in / cache / out for the whole session)
+    const base = prev.session_split ?? { fresh_in: 0, cache_read: 0, cache_write: 0, out: 0, service_credits: 0 };
+    out.session_split = {
+      fresh_in: base.fresh_in + out.split.fresh_in,
+      cache_read: base.cache_read + out.split.cache_read,
+      cache_write: base.cache_write + out.split.cache_write,
+      out: base.out + out.split.out,
+      service_credits: base.service_credits + out.split.service_credits,
     };
   }
   return out;

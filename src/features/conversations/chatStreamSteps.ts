@@ -465,8 +465,20 @@ export function appendChatStreamStep(
  * Gateway persists tool steps under `metadata.steps` and guide beats under `metadata.guide` (`string[]`).
  */
 export function extractPersistedMessageSteps(msg: ConversationMessage): ActivityGroupEntry[] {
-  const meta = msg.metadata && typeof msg.metadata === 'object' ? msg.metadata : null;
-  if (!meta) return [];
+  // the gateway keeps a turn's steps on the message itself (steps / actions / tool_calls / guide), the panel reads
+  // them there; older payloads nest them in metadata - both are read, metadata wins on a clash (owner 12-12: a
+  // function-call reply must show which actions ran)
+  const top = msg.raw && typeof msg.raw === 'object' ? (msg.raw as Record<string, unknown>) : {};
+  const nested = msg.metadata && typeof msg.metadata === 'object' ? (msg.metadata as Record<string, unknown>) : {};
+  const pickArr = (k: string) => (Array.isArray(nested[k]) ? nested[k] : Array.isArray(top[k]) ? top[k] : undefined);
+  const meta: Record<string, unknown> = {
+    ...nested,
+    ...(pickArr('guide') ? { guide: pickArr('guide') } : {}),
+    ...(pickArr('steps') ? { steps: pickArr('steps') } : {}),
+    ...(pickArr('actions') ? { actions: pickArr('actions') } : {}),
+    ...(pickArr('tool_calls') ? { tool_calls: pickArr('tool_calls') } : {}),
+  };
+  if (!Object.keys(meta).length) return [];
   const entries: ActivityGroupEntry[] = [];
 
   if (Array.isArray(meta.guide)) {

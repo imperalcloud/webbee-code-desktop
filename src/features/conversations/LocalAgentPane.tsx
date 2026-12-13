@@ -35,6 +35,9 @@ import {
 } from 'lucide-react';
 import { AgentMessageCard } from '../../components/AgentMessageCard';
 import { TierLabel } from '../../components/TierLabel';
+import { IdChip } from '../../components/IdChip';
+import { WebbeeAvatar } from '../../components/WebbeeAvatar';
+import { AgentMsgFooter } from '../../components/AgentMsgFooter';
 import { isAgentMessage } from '../../lib/agentMessage';
 import { invokeCommand } from '../../lib/bridge';
 import { uploadFileToBus } from '../../lib/files';
@@ -50,7 +53,7 @@ import {
   sanitizeOrchestraRoomId,
 } from '../../lib/orchestraRooms';
 import { planItemNote } from '../../lib/proofs';
-import { usageChip, usageReport } from '../../lib/usageSplit';
+import { compactCount, usageChip, usageReport } from '../../lib/usageSplit';
 import { UiMarkdown, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import {
   AGENT_MODE_LOOK,
@@ -195,6 +198,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     Array<{ id: string; recipient: string; rights: string[]; createdAt: string }>
   >([]);
   const [shareCopied, setShareCopied] = useState(false);
+  const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
   const roomPopoverRef = useRef<HTMLDivElement>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -860,6 +864,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           <span className="text-xs font-semibold text-body truncate max-w-[180px]">
             {session.title}
           </span>
+          {/* the agent's id, shown plainly and copied in one click for sharing (owner 12-12) */}
+          <IdChip id={orchestraSessionId || session.id} isRu={isRu} />
 
           {/* Folder / cwd binding pill */}
           <button
@@ -932,11 +938,48 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             <span className="hidden sm:inline">{isRu ? 'Терминал' : 'Shell'}</span>
           </button>
 
-          {(session.usage.tokens > 0 || session.usage.credits > 0) && (
-            <span className="hidden xl:inline-flex items-center px-2 py-1 rounded-lg bg-app border border-hair font-mono text-[10px] text-muted">
-              {usageChip(session.usage, t)}
-            </span>
-          )}
+          {/* the session at a glance (owner 12-12): how many steps the agent made, and what it spent - visible at
+              every width; the full split is in the tooltip */}
+          {(() => {
+            const steps = session.timeline.filter((it) => it.kind === 'tool').length;
+            const tok = session.usage.session_tokens ?? session.usage.tokens;
+            const cr = session.usage.session_credits ?? session.usage.credits;
+            if (!steps && !tok && !cr) return null;
+            return (
+              <span
+                data-testid="agent-session-glance"
+                title={`${isRu ? 'За эту сессию' : 'This session'}: ${steps} ${isRu ? 'шагов' : 'steps'} · ${usageChip(session.usage, t)}`}
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-app border border-hair text-[10px] text-muted tabular-nums"
+              >
+                {steps > 0 && (
+                  <span className="inline-flex items-center gap-1">
+                    <span className="text-body font-semibold">{steps}</span>
+                    {isRu ? 'шагов' : steps === 1 ? 'step' : 'steps'}
+                  </span>
+                )}
+                {steps > 0 && (tok > 0 || cr > 0) && <span aria-hidden="true">·</span>}
+                {session.usage.session_split ? (
+                  // the session's split, summed over its charged turns
+                  <span title={isRu ? 'За сессию: новые на входе · из кэша · на выходе' : 'This session: fresh input · from cache · output'}>
+                    {isRu ? 'вход' : 'in'} <span className="text-body font-semibold">{compactCount(session.usage.session_split.fresh_in)}</span>
+                    {' · '}
+                    {isRu ? 'кэш' : 'cache'} <span className="text-body font-semibold">{compactCount(session.usage.session_split.cache_read)}</span>
+                    {' · '}
+                    {isRu ? 'выход' : 'out'} <span className="text-body font-semibold">{compactCount(session.usage.session_split.out)}</span>
+                  </span>
+                ) : tok > 0 ? (
+                  <span>
+                    <span className="text-body font-semibold">{compactCount(tok)}</span> {isRu ? 'ток' : 'tok'}
+                  </span>
+                ) : null}
+                {cr > 0 && (
+                  <span>
+                    · <span className="text-body font-semibold">{cr.toLocaleString()}</span> {isRu ? 'кр' : 'cr'}
+                  </span>
+                )}
+              </span>
+            );
+          })()}
 
           {confirmingClear ? (
             <div
@@ -1267,7 +1310,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         data-testid="local-agent-timeline"
         className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4 select-text"
       >
-        <div className="max-w-3xl mx-auto flex flex-col gap-3">
+        {/* the agent's feed uses the whole window width, like every chat (owner 12-12) */}
+        <div className="w-full flex flex-col gap-5">
           {session.timeline.length === 0 ? (
             <div className="py-10 flex flex-col items-center text-center gap-4">
               <div className="h-12 w-12 rounded-2xl bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/30 flex items-center justify-center text-primary">
@@ -1412,7 +1456,12 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   return (
                     <div
                       key={item.id}
-                      className="group relative self-end max-w-[85%] rounded-2xl rounded-br-sm px-3.5 py-2.5 bg-blue-600 text-white text-[13.5px] leading-relaxed shadow-sm select-text"
+                      className="group/msg self-end flex flex-col items-end max-w-[90%] sm:max-w-[82%] md:max-w-[75%]"
+                      onMouseEnter={() => setHoveredItemId(item.id)}
+                      onMouseLeave={() => setHoveredItemId((cur) => (cur === item.id ? null : cur))}
+                    >
+                    <div
+                      className="group relative self-end rounded-2xl rounded-br-sm px-3.5 py-2.5 bg-blue-600 text-white text-[13.5px] leading-relaxed shadow-sm select-text"
                     >
                       <div
                         className={`${
@@ -1473,6 +1522,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       </div>
                       <div className="whitespace-pre-wrap break-words">{item.text}</div>
                     </div>
+                      <AgentMsgFooter timestamp={item.timestamp} serverId={item.serverId} isRu={isRu} alignEnd hovered={hoveredItemId === item.id} />
+                    </div>
                   );
                 }
                 if (item.kind === 'error') {
@@ -1502,7 +1553,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 return (
                   <div
                     key={item.id}
-                    className="group relative rounded-2xl rounded-bl-sm border border-hair bg-panel px-4 py-3 text-[13.5px] text-body leading-relaxed select-text"
+                    className="group/msg flex flex-col max-w-[90%] sm:max-w-[82%] md:max-w-[75%]"
+                    onMouseEnter={() => setHoveredItemId(item.id)}
+                    onMouseLeave={() => setHoveredItemId((cur) => (cur === item.id ? null : cur))}
+                  >
+                  <div className="flex items-end gap-2">
+                    <WebbeeAvatar size="sm" />
+                  <div
+                    className="group relative min-w-0 flex-1 rounded-2xl rounded-bl-sm border border-hair bg-panel px-4 py-3 text-[13.5px] text-body leading-relaxed select-text"
                   >
                     <div
                       className={`${
@@ -1562,6 +1620,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       )}
                     </div>
                     <UiMarkdown content={item.text ?? ''} />
+                  </div>
+                  </div>
+                    <div className="pl-9">
+                      <AgentMsgFooter timestamp={item.timestamp} serverId={item.serverId} isRu={isRu} hovered={hoveredItemId === item.id} />
+                    </div>
                   </div>
                 );
               });
@@ -1860,7 +1923,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             </div>
 
             {/* Tandem Room & Granular Share Access Control (replaces redundant Marathon & Facts buttons) */}
-            <div ref={roomPopoverRef} className="relative flex items-center gap-1.5">
+            <div ref={roomPopoverRef} className="relative flex flex-wrap items-center gap-1.5 min-w-0">
               {/* owner 12-12: the access to this agent has its own plain button, not a second tab hidden in a chip */}
               <button
                 type="button"
@@ -1877,7 +1940,9 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-hair bg-app text-[11px] font-medium text-muted hover:text-body hover:border-[var(--imp-color-primary)]/40 transition-colors"
               >
                 <Share2 className="h-3 w-3 text-primary shrink-0" />
-                <span>{isRu ? 'Поделиться доступом к этому агенту' : 'Share access to this agent'}</span>
+                {/* on a narrow window or at a large zoom only the icon stays; the tooltip keeps the words */}
+                <span className="hidden xl:inline">{isRu ? 'Поделиться доступом к этому агенту' : 'Share access to this agent'}</span>
+                <span className="hidden md:inline xl:hidden">{isRu ? 'Доступ' : 'Access'}</span>
               </button>
               <button
                 type="button"

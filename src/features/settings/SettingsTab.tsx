@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { CacheSettingsBlock } from './CacheSettingsBlock';
 import {
   User,
   Palette,
@@ -1668,6 +1669,19 @@ export function SettingsTab({
                       className="w-full accent-[var(--imp-color-primary)]"
                     />
                   </div>
+                </div>
+
+                {/* Disk space for the cache (owner 12-12) */}
+                <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
+                  <CacheSettingsBlock
+                    isRu={isRu}
+                    cacheDir={draft.cache_dir ?? ''}
+                    cacheMaxMb={draft.cache_max_mb ?? 2048}
+                    onChange={(patch) => {
+                      if (patch.cache_dir !== undefined) patchDraft('cache_dir', patch.cache_dir);
+                      if (patch.cache_max_mb !== undefined) patchDraft('cache_max_mb', patch.cache_max_mb);
+                    }}
+                  />
                 </div>
 
                 {/* Terminal & Editor Preferences */}
