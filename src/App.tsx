@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { HiveAtmosphere } from '@imperal/ui-kit';
 import {
   Cpu,
   Database,
@@ -45,7 +46,6 @@ import { GlobalLoadingBar } from './components/GlobalLoadingBar';
 import { TierChangeNotice } from './components/TierChangeNotice';
 import { listServerConnections, queueServerTrayAction } from './lib/serverConnections';
 import { startJobReporter } from './lib/localJobs';
-import { registerDeviceKey } from './lib/deviceRelease';
 import { loadAccountVoice } from './lib/voicePrefs';
 import { normalizeVoiceSpeed, saveVoiceSpeed } from './features/mobile/mobileVoice';
 import { QuitGuard } from './components/QuitGuard';
@@ -859,16 +859,8 @@ export function App() {
     return startJobReporter();
   }, [user]);
 
-  // this Mac's public key goes to its session once per sign-in: money "allow" then works with Touch ID here
-  useEffect(() => {
-    const account = user?.user_id || user?.imperal_id;
-    if (account)
-      void registerDeviceKey(
-        account,
-        settings.language === 'ru' || (settings.language !== 'en' && /^ru/i.test(typeof navigator !== 'undefined' ? navigator.language : ''))
-      );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.user_id, user?.imperal_id]);
+  // this Mac's key is linked to the session at the first decision that needs it (lib/deviceRelease.signDecision),
+  // never at start: reading the keychain at every launch asked for the macOS password for nothing
 
   // the outbox and the remembered remote-control state belong to the signed-in account only
   useEffect(() => {
@@ -1287,29 +1279,25 @@ export function App() {
       <I18nProvider language={settings.language}>
         <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
           <GlobalLoadingBar active />
-          <div
-            data-testid="app-loading-splash"
-            className="h-screen w-screen flex flex-col bg-app text-body"
-          >
-            <div data-macos-titlebar data-tauri-drag-region className="h-11 w-full shrink-0" />
-            <div className="flex-1 flex flex-col items-center justify-center gap-3.5 pb-11 px-4 text-center">
-              <div className="h-14 w-14 rounded-2xl bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/35 flex items-center justify-center text-primary shadow-sm">
-                <ImperalLogo className="h-8 w-8 animate-pulse" title="Imperal" />
+          {/* the same portal as the sign-in (owner 12-13): the living hive from the UI kit, the mark in its light */}
+          <div data-testid="app-loading-splash" className="relative h-screen w-screen flex flex-col text-body overflow-hidden">
+            <HiveAtmosphere density="rich" />
+            <div data-macos-titlebar data-tauri-drag-region className="relative z-10 h-11 w-full shrink-0" />
+            <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-5 pb-11 px-4 text-center">
+              <div className="relative flex items-center justify-center">
+                <div className="absolute h-40 w-40 rounded-full bg-[var(--imp-color-primary)]/20 blur-3xl animate-pulse" aria-hidden="true" />
+                <ImperalLogo className="relative h-[84px] w-[84px] text-white drop-shadow-[0_0_24px_rgba(79,134,247,0.45)]" title="Imperal" />
               </div>
               <div className="flex flex-col items-center gap-1">
-                <div className="text-sm font-semibold tracking-tight text-body">
+                <div className="text-base font-semibold tracking-tight text-white">
                   {platformCaps.isMobile ? 'Webbee Mobile' : 'Webbee Desktop'}
                 </div>
-                <div className="text-xs font-medium uppercase tracking-wider text-subtle">
-                  Imperal Cloud OS
-                </div>
+                <div className="text-xs font-medium uppercase tracking-[0.2em] text-white/50">Imperal Cloud OS</div>
               </div>
-              <div className="text-xs text-muted flex items-center gap-2 mt-0.5">
+              <div className="text-xs text-white/70 flex items-center gap-2">
                 <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary shrink-0" />
                 <span>
-                  {resolvedLocale === 'ru'
-                    ? 'Подключение к Imperal Cloud OS...'
-                    : 'Connecting to Imperal Cloud OS...'}
+                  {resolvedLocale === 'ru' ? 'Подключение к Imperal Cloud OS...' : 'Connecting to Imperal Cloud OS...'}
                 </span>
               </div>
             </div>

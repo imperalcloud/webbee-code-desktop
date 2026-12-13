@@ -20,6 +20,9 @@ export function needsDeviceRelease(gate: Pick<ConfirmationGate, 'requires_panel_
 
 /** Touch ID, then this device's signature over exactly this decision (the dialog text is built natively). */
 export async function signDecision(gate: ConfirmationGate, decision: string, isRu: boolean): Promise<DecisionRequestOptions> {
+  // the key is linked to this session only when it is first needed (owner 12-13: reading it at every start made
+  // macOS ask for the keychain password before anything happened)
+  if (gate.user_id) await registerDeviceKey(gate.user_id, isRu);
   const signed = await invokeCommand<{ device_assertion: string; nonce: string; ts: number; key_kind: string }>(
     'device_key_sign_decision',
     {
