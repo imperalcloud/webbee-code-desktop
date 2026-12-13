@@ -1,4 +1,5 @@
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
+import { AppVersionChip } from '../../components/AppVersionChip';
 import React, { useState, useEffect, useCallback } from 'react';
 import { ServerConnections } from '../../components/ServerConnections';
 import { CacheSettingsBlock } from './CacheSettingsBlock';
@@ -568,6 +569,8 @@ export function SettingsTab({
         </nav>
 
         <div className="hidden md:flex p-3 border-t border-hair flex-col gap-2">
+          {/* About: the version and updates (owner 12-13) */}
+          <AppVersionChip variant="about" />
           <button
             type="button"
             onClick={onOpenCloudPanel}

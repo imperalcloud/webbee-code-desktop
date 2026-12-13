@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppVersionChip } from './AppVersionChip';
 import {
   ChevronDown,
   Coins,
@@ -1081,6 +1082,9 @@ export const DesktopHeaderBar: React.FC = () => {
             </div>
           )}
         </div>
+
+        {/* the app's version, right by its name (owner 12-13); click checks for updates or installs a ready one */}
+        <AppVersionChip variant="header" />
 
         {/* Active Section Breadcrumb */}
         <span className="hidden lg:inline-block text-subtle text-xs select-none">/</span>
