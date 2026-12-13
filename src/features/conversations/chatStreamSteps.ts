@@ -296,17 +296,20 @@ export function appendChatStreamStep(
       (rawArgs && typeof rawArgs.reasoning === 'string' && rawArgs.reasoning.trim()) ||
       undefined;
 
-    // Dual-emit deduplication: gateway emits both tool_call (v1) and step_started (v2).
-    // Merge into the matching open tool step rather than creating duplicate rows.
-    let existingIdx = rawId ? steps.findIndex((s) => s.id === rawId) : -1;
-    if (existingIdx < 0 && (ev === 'step_started' || ev === 'tool_call')) {
+    // Dual-emit: the gateway sends every call twice - tool_call (v1, call_id) and step_started (v2, step_id).
+    // The two events of ONE call meet on an open step of the same tool whose slot for this version is still
+    // free; a second call of the same tool (owner 12-13: extension calls were lost) finds no free slot -> its own row.
+    const isV2 = ev === 'step_started';
+    const myId = rawId || undefined;
+    let existingIdx = myId
+      ? steps.findIndex((s) => s.id === myId || (isV2 ? s.stepId === myId : s.callId === myId))
+      : -1;
+    if (existingIdx < 0) {
       for (let i = steps.length - 1; i >= 0; i--) {
         const s = steps[i];
-        if (
-          s.kind === 'tool' &&
-          s.ok === undefined &&
-          (s.tool === displayTool || s.tool === rawTool || s.tool?.endsWith(`.${rawTool}`))
-        ) {
+        const sameTool = s.tool === displayTool || s.tool === rawTool || Boolean(rawTool && s.tool?.endsWith(`.${rawTool}`));
+        const slotFree = isV2 ? !s.stepId : !s.callId;
+        if (s.kind === 'tool' && s.ok === undefined && sameTool && slotFree && (isV2 ? Boolean(s.callId) : Boolean(s.stepId))) {
           existingIdx = i;
           break;
         }
@@ -320,6 +323,7 @@ export function appendChatStreamStep(
         tool: displayTool || prev.tool,
         args: rawArgs ?? prev.args,
         reasoning: reasoningVal ?? prev.reasoning,
+        ...(myId ? (isV2 ? { stepId: myId } : { callId: myId }) : {}),
       };
       return { phase: 'tool_call', changed: true };
     }
@@ -331,6 +335,7 @@ export function appendChatStreamStep(
       args: rawArgs,
       reasoning: reasoningVal,
       timestamp: nowMs,
+      ...(myId ? (isV2 ? { stepId: myId } : { callId: myId }) : {}),
     });
     return { phase: 'tool_call', changed: true };
   }
@@ -372,7 +377,7 @@ export function appendChatStreamStep(
       factsSummary;
 
     // Try exact id match first, then open matching tool, then latest tool if dual-emit already closed it.
-    let idx = rawId ? steps.findIndex((a) => a.id === rawId) : -1;
+    let idx = rawId ? steps.findIndex((a) => a.id === rawId || a.callId === rawId || a.stepId === rawId) : -1;
     if (idx < 0) {
       idx = findMatchingToolIndex(steps, { toolName: rawTool || undefined, preferOpen: true });
     }
@@ -610,4 +615,28 @@ export function splitActivitySegments(entries: ActivityGroupEntry[]): ActivityTi
 
   flushActivity();
   return segments;
+}
+
+
+/**
+ * The turn's "functions called" list at the end, merged into the steps by count (owner 12-13: extension calls were
+ * missing): a tool called twice appears twice; "notes.create" and "create" are the same call.
+ */
+export function mergeFunctionsCalled(steps: ActivityGroupEntry[], called: unknown[]): boolean {
+  const same = (a: string, b: string) => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+  const want = new Map<string, number>();
+  for (const fn of called) {
+    const name = typeof fn === 'string' ? fn : String((fn as { name?: string })?.name || '').trim();
+    if (!name) continue;
+    want.set(name, (want.get(name) || 0) + 1);
+  }
+  let changed = false;
+  for (const [name, n] of want) {
+    const have = steps.filter((s) => s.kind === 'tool' && s.tool && same(s.tool, name)).length;
+    for (let k = have; k < n; k += 1) {
+      steps.push({ id: `fn_${name}_${k}_${steps.length}`, kind: 'tool', tool: name, ok: true });
+      changed = true;
+    }
+  }
+  return changed;
 }

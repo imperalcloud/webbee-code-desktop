@@ -1,4 +1,5 @@
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
+import { useStickToBottom } from '../../lib/stickToBottom';
 import { agentCloudId, turnAnswerIndex } from './agentSessionsStore';
 import { useExclusivePopover } from '../../lib/popover';
 import { DEPLOY_AGENT_EVENT, takeDeployAgentRequest } from '../../lib/deployAgentRequest';
@@ -137,6 +138,7 @@ import {
   completePendingSteps,
   extractPersistedMessageSteps,
   formatChatPhaseLabel,
+  mergeFunctionsCalled,
   splitActivitySegments,
 } from './chatStreamSteps';
 import {
@@ -2045,11 +2047,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     onActiveTitleChange?.(selectedConv?.title?.trim() || null);
   }, [onActiveTitleChange, selectedConv?.title]);
 
-  useEffect(() => {
-    if (messages.length > 0 || streamingText || sending) {
-      feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [messages.length, streamingText, sending]);
+  // every feed opens on its last message and stays there while it grows (lib/stickToBottom)
+  const feedScrollRef = useRef<HTMLDivElement>(null);
+  useStickToBottom(feedScrollRef, selectedConv?.id ?? activeAgentId ?? null);
 
   useEffect(() => {
     return () => {
@@ -2788,20 +2788,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             const fnList = Array.isArray(data._functions_called)
               ? (data._functions_called as unknown[])
               : [];
-            for (const fn of fnList) {
-              const name =
-                typeof fn === 'string'
-                  ? fn
-                  : String((fn as { name?: string })?.name || 'action');
-              if (!turnSteps.some((a) => a.kind === 'tool' && a.tool === name)) {
-                turnSteps.push({
-                  id: `fn_${turnSteps.length}`,
-                  kind: 'tool',
-                  tool: name,
-                  ok: true,
-                });
-              }
-            }
+            // every call the turn made is in the card, by count - not only the ones streamed live
+            mergeFunctionsCalled(turnSteps, fnList);
             const meta = (data._action_meta as Record<string, unknown>) || {};
             const credits =
               typeof meta.tokens_charged === 'number'
@@ -5038,7 +5026,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         )}
 
         {/* Message Feed Area — Panel Hub Bubbles & Chips */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 md:px-6 py-4">
+        <div ref={feedScrollRef} className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 md:px-6 py-4">
           {/* the messages use the whole width of the chat window (owner 12-12), not the prompt's narrow column */}
           <div className="w-full min-h-full flex flex-col gap-1.5">
             {loadingMessages && messages.length === 0 ? (

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useStickToBottom } from '../../lib/stickToBottom';
 import { agentCloudId } from '../conversations/agentSessionsStore';
 import { SidebarSectionHeader, SidebarTop, sidebarEmptyClass, sidebarIconButtonClass, sidebarRowClass, sidebarSectionClass } from '../../components/SidebarSection';
 import {
@@ -270,9 +271,8 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
 
   const activeMessages = activeSession ? messagesBySession[activeSession.id] || [] : [];
 
-  useEffect(() => {
-    feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeMessages.length]);
+  const feedScrollRef = useRef<HTMLDivElement>(null);
+  useStickToBottom(feedScrollRef, activeSession?.id ?? null);
 
   const handleSelectSession = (sess: AgentSession) => {
     setSelectedProjectId(null);
@@ -1291,7 +1291,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                   </button>
                 </div>
 
-                <div className="flex-1 min-h-0 overflow-y-auto p-4">
+                <div ref={feedScrollRef} className="flex-1 min-h-0 overflow-y-auto p-4">
                   <DMessageFeed node={feedNode} />
                   <div ref={feedEndRef} />
                 </div>

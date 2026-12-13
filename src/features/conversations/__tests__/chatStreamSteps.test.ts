@@ -179,3 +179,28 @@ describe('chatStreamSteps — Imperal Gateway SSE & persisted steps contract', (
     expect(segments[4].kind === 'activity' ? segments[4].entries.map((e) => e.id) : []).toEqual(['t2']);
   });
 });
+
+describe('every call in the actions card (owner 12-13)', () => {
+  it('two calls of the same extension tool are two rows; dual-emit of one call stays one row', async () => {
+    const { appendChatStreamStep } = await import('../chatStreamSteps');
+    const steps: import('../../../components/FunctionCallBlock').ActivityGroupEntry[] = [];
+    appendChatStreamStep(steps, 'tool_call', { call_id: 'c1', app_id: 'notes', tool: 'create' }, false, 1);
+    appendChatStreamStep(steps, 'step_started', { step_id: 's1', app_id: 'notes', tool: 'create' }, false, 2);
+    appendChatStreamStep(steps, 'tool_call', { call_id: 'c2', app_id: 'notes', tool: 'create' }, false, 3);
+    appendChatStreamStep(steps, 'step_started', { step_id: 's2', app_id: 'notes', tool: 'create' }, false, 4);
+    const tools = steps.filter((s) => s.kind === 'tool');
+    expect(tools).toHaveLength(2);
+    appendChatStreamStep(steps, 'tool_result', { call_id: 'c2', ok: true }, false, 5);
+    appendChatStreamStep(steps, 'step_finished', { step_id: 's1', ok: false }, false, 6);
+    expect(tools.map((t) => steps.find((s) => s.id === t.id)?.ok)).toEqual([false, true]);
+  });
+  it('the final functions list adds the calls the stream missed, by count', async () => {
+    const { mergeFunctionsCalled } = await import('../chatStreamSteps');
+    const steps: import('../../../components/FunctionCallBlock').ActivityGroupEntry[] = [
+      { id: 'a', kind: 'tool', tool: 'notes.create', ok: true },
+    ];
+    expect(mergeFunctionsCalled(steps, ['create', 'create', { name: 'web.search' }])).toBe(true);
+    expect(steps.filter((s) => s.kind === 'tool').map((s) => s.tool)).toEqual(['notes.create', 'create', 'web.search']);
+    expect(mergeFunctionsCalled(steps, ['create'])).toBe(false);
+  });
+});

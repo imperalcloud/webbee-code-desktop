@@ -1,4 +1,5 @@
 import { AgentAccessPanel, rightWord, useAgentShares } from '../../components/AgentAccessPanel';
+import { useStickToBottom } from '../../lib/stickToBottom';
 import { agentCloudId } from './agentSessionsStore';
 import { useExclusivePopover } from '../../lib/popover';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -210,9 +211,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [session.timeline.length, session.pendingConfirm?.req_id]);
+  const timelineScrollRef = useRef<HTMLDivElement>(null);
+  useStickToBottom(timelineScrollRef, session.id);
 
   // Reset transient panels when switching to another isolated agent session
   useEffect(() => {
@@ -1431,6 +1431,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
       {/* Agent Execution Timeline */}
       <div
+        ref={timelineScrollRef}
         data-testid="local-agent-timeline"
         className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4 select-text"
       >

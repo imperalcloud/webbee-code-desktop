@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
+import { useStickToBottom } from '../lib/stickToBottom';
 import {
   Brain,
   CheckCircle2,
@@ -28,6 +29,9 @@ export interface UnifiedFunctionCall {
 }
 
 export interface ActivityGroupEntry {
+  /** the gateway's two ids of one call (v1 call_id, v2 step_id): events of one call meet by them, never by tool name */
+  callId?: string;
+  stepId?: string;
   id: string;
   kind: 'thinking' | 'tool' | 'guide' | 'status' | 'plan';
   text?: string;
@@ -384,6 +388,9 @@ export const AgentActivityGroup: React.FC<{
 }) => {
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   const open = manualOpen !== null ? manualOpen : running || defaultOpen;
+  // the steps list follows its newest step (owner 12-13: had to scroll it by hand)
+  const bodyScrollRef = useRef<HTMLDivElement>(null);
+  useStickToBottom(bodyScrollRef, open ? 'open' : 'closed', open);
 
   // Guide messages belong to the conversational flow (GuideDialogueMessage), never hidden inside steps.
   const visibleEntries = entries.filter((e) => e.kind !== 'guide');
@@ -488,6 +495,7 @@ export const AgentActivityGroup: React.FC<{
 
       {open && (
         <div
+          ref={bodyScrollRef}
           data-testid="codex-activity-body"
           className={`border-t border-hair/70 bg-app/60 flex flex-col ${
             isTerminal
