@@ -1300,8 +1300,8 @@ export function App() {
                 </div>
                 <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 max-w-[520px]">
                   {(resolvedLocale === 'ru'
-                    ? [['shield', 'ICNLI-compliant'], ['net', 'Полностью децентрализована'], ['lock', 'Постквантовая защита'], ['code', 'Открытый протокол и приложения']]
-                    : [['shield', 'ICNLI-compliant'], ['net', 'Fully decentralized'], ['lock', 'Post-quantum protection'], ['code', 'Open protocol & open-source apps']]
+                    ? [['shield', 'ICNLI-compliant'], ['net', 'Полностью децентрализована'], ['lock', 'Постквантовая защита'], ['code', 'Часть open-source сообщества']]
+                    : [['shield', 'ICNLI-compliant'], ['net', 'Fully decentralized'], ['lock', 'Post-quantum protection'], ['code', 'Part of the open-source community']]
                   ).map(([icon, label], i) => (
                     <span
                       key={label}
