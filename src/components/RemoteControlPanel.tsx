@@ -84,6 +84,13 @@ export const RemoteControlPanel: React.FC<{
       </div>
       )}
 
+      {/* what remote control is, in one plain paragraph (owner 12-13) */}
+      <p className="text-[11px] leading-snug text-[var(--imp-color-text-muted)]">
+        {isRu
+          ? 'Удалённое управление - защищённый канал между твоими устройствами. Сессию, которая идёт в терминале или в этом приложении, видно в Telegram, веб-панели, телефоне или на этом десктопе - и оттуда же ей можно писать, останавливать её, отвечать на её вопросы. Канал только твой: вход по твоему аккаунту, каждое действие видно в ленте сессии.'
+          : 'Remote control is a protected channel between your own devices. A session running in the terminal or in this app can be seen in Telegram, the web panel, your phone or this desktop - and written to, stopped and answered from there. The channel is yours only: your own account signs in, and every action shows in the session’s feed.'}
+      </p>
+
       {!status && !error && (
         <div className="flex items-center gap-2 text-[var(--imp-color-text-muted)]">
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -160,11 +167,11 @@ export const RemoteControlPanel: React.FC<{
               {/* the note says what is chosen now, in plain words (owner 12-13: "the text must be right") */}
               {effective.length === 0
                 ? isRu
-                  ? 'Сейчас выключено: сессию никто не видит издалека и не может ей писать.'
-                  : 'Off now: nobody sees the session from afar or can write to it.'
+                  ? 'Сейчас выключено: сессию не видно с других устройств и ей нельзя писать оттуда.'
+                  : 'Off now: the session is not seen from other devices and cannot be written to from there.'
                 : isRu
-                  ? `Сейчас сессию видно и ей можно писать из: ${effective.map((p) => placeName(p, true)).join(', ')} - только с твоего аккаунта. Включить автопилот издалека нельзя - спросят здесь. Каждое действие издалека видно в ленте сессии.`
-                  : `Now the session is seen and can be written to from: ${effective.map((p) => placeName(p, false)).join(', ')} - your own account only. Autopilot cannot be switched on from afar - it is asked here. Every action from afar shows in the session’s feed.`}
+                  ? `Сейчас включено: ${effective.map((p) => placeName(p, true)).join(', ')}. Включить автопилот издалека нельзя - об этом всегда спросят здесь.`
+                  : `On now: ${effective.map((p) => placeName(p, false)).join(', ')}. Autopilot can never be switched on from afar - it is always asked here.`}
               {dirty && (isRu ? ' Изменения применятся после «Сохранить».' : ' Changes apply on Save.')}
             </span>
           </div>

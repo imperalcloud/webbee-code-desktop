@@ -188,6 +188,19 @@ export const LocalTasksPanel: React.FC<{
         ownerLabel: j.session_id ? undefined : 'terminal',
       });
     }
+    // an agent that works right now is work too: one row per working agent, with its current task
+    for (const a of agents.filter((x) => x.state === 'work')) {
+      out.push({
+        key: `agent:${a.id}`,
+        where: 'cloud',
+        kind: 'cloud',
+        title: a.task || a.title || a.name || a.id,
+        phase: 'running',
+        stateText: isRu ? 'агент работает' : 'agent at work',
+        started: a.moved_at ?? a.updatedAt,
+        sessionKey: a.id,
+      });
+    }
     for (const c of cloud) {
       out.push({
         key: `cloud:${c.id}`,
@@ -207,7 +220,7 @@ export const LocalTasksPanel: React.FC<{
     }
     // running first, then the newest
     return out.sort((a, b) => (a.phase === 'running' ? 0 : 1) - (b.phase === 'running' ? 0 : 1) || (b.started ?? 0) - (a.started ?? 0));
-  }, [work, cloud, isRu]);
+  }, [work, cloud, agents, isRu]);
 
   const sessions = useMemo(() => {
     const m = new Map<string, { label: string; n: number }>();
