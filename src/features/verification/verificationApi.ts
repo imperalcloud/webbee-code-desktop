@@ -805,7 +805,8 @@ export class VerificationApiClient {
         roomsRaw && typeof roomsRaw === 'object' && Array.isArray((roomsRaw as { rooms?: unknown[] }).rooms)
           ? ((roomsRaw as { rooms: unknown[] }).rooms as Array<Record<string, unknown>>)
           : null;
-      return { agents: graph.agents, rooms: roomList ? buildLiveRooms(roomList, nodes) : graph.rooms };
+      const rooms = roomList ? buildLiveRooms(roomList, nodes) : graph.rooms;
+      return { agents: withRoomMembers(graph.agents, rooms), rooms };
     };
 
     const [graphRes, liveRes] = await Promise.allSettled([
@@ -1069,6 +1070,35 @@ export const buildPreviewVerificationSnapshot = createPreviewVerificationSnapsho
 
 /** Rooms joined with the live agent graph: members with their role and state, how many work, how many wait or
  * failed, and the last moment anyone in the room moved. Pure; unknown shapes are skipped, never thrown. */
+/**
+ * Everyone in a room is an agent of the Agents list too (owner 12-13: "in the Agents Room I see you two, in Agents I
+ * do not"): a room member the live graph does not hold - an AI agent working through imperal-mcp - joins the list
+ * with its name, role, task and state; its kind is told by its id (mcp-...).
+ */
+export function withRoomMembers(agents: OrchestraAgentSession[], rooms: OrchestraRoomSummary[]): OrchestraAgentSession[] {
+  const out = [...agents];
+  const seen = new Set(agents.map((a) => a.id));
+  for (const room of rooms) {
+    for (const m of room.members ?? []) {
+      if (!m.session || seen.has(m.session)) continue;
+      seen.add(m.session);
+      out.push({
+        id: m.session,
+        name: m.role && m.role !== 'member' ? `${m.name} · ${m.role}` : m.name,
+        surface: m.session.startsWith('mcp-') ? 'mcp' : undefined,
+        state: normalizeAgentState(m.state),
+        task: m.task,
+        roomName: room.name,
+        moved_at: m.moved_at,
+        updatedAt: m.moved_at,
+        mode: m.role,
+        source: 'rooms',
+      });
+    }
+  }
+  return out;
+}
+
 export function buildLiveRooms(
   rooms: Array<Record<string, unknown>>,
   nodes: Array<Record<string, unknown>>

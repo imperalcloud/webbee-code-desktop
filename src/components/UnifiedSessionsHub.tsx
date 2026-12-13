@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { IdChip } from './IdChip';
 import { LocalTasksPanel, localRunningCount } from './LocalTasksPanel';
+import { ServersQuickList } from './ServersQuickList';
 import { useLocalWork } from '../lib/localJobs';
 import { canReleaseOnThisDevice, needsDeviceRelease } from '../lib/deviceRelease';
 import {
@@ -8,6 +9,7 @@ import {
   Bot,
   Clock,
   Fingerprint,
+  Server,
   Globe,
   Laptop,
   Layers,
@@ -33,7 +35,7 @@ import type {
   OrchestraRoomSummary,
 } from '../features/verification/types';
 
-export type SessionsHubTab = 'agents' | 'rooms' | 'tasks';
+export type SessionsHubTab = 'agents' | 'rooms' | 'tasks' | 'servers';
 
 export interface SessionsHubConnectionStatus {
   state: 'connecting' | 'connected' | 'degraded' | 'offline';
@@ -82,6 +84,8 @@ export interface UnifiedSessionsHubProps {
   onAttachConnectedSession?: (session: SessionsHubConnectedSession) => void;
   onOpenAgentsRoom?: (roomId?: string) => void;
   onOpenPendingControl?: () => void;
+  /** the Servers tab's "Manage servers" (Settings -> My servers); without it the tab is not shown */
+  onManageServers?: () => void;
   pendingAttentionCount?: number;
   pendingConfirmations?: ConfirmationGate[];
   pendingGateId?: string | null;
@@ -217,6 +221,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
   onAttachConnectedSession,
   onOpenAgentsRoom,
   onOpenPendingControl,
+  onManageServers,
   pendingAttentionCount = 0,
   pendingConfirmations = [],
   pendingGateId = null,
@@ -497,7 +502,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
       <div
         role="tablist"
         aria-label={isRu ? 'Разделы сессий и активности' : 'Sessions and activity sections'}
-        className="grid grid-cols-3 gap-1 rounded-[var(--imp-radius-md)] bg-[var(--imp-color-surface-0)] border border-[var(--imp-color-border-subtle)] p-1"
+        className={`grid ${onManageServers ? 'grid-cols-4' : 'grid-cols-3'} gap-1 rounded-[var(--imp-radius-md)] bg-[var(--imp-color-surface-0)] border border-[var(--imp-color-border-subtle)] p-1`}
       >
         {(
           [
@@ -522,6 +527,17 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               badge: localRunning + (runningTasksCount || backgroundTasks.length),
               alert: localWork.held.length > 0,
             },
+            ...(onManageServers
+              ? [
+                  {
+                    id: 'servers' as const,
+                    icon: <Server className="h-3.5 w-3.5 shrink-0" />,
+                    label: isRu ? 'Серверы' : 'Servers',
+                    badge: 0,
+                    alert: false,
+                  },
+                ]
+              : []),
           ] as const
         ).map((tab) => {
           const active = activeTab === tab.id;
@@ -1023,6 +1039,8 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
           )}
         </div>
       )}
+
+      {activeTab === 'servers' && onManageServers && <ServersQuickList isRu={isRu} onManage={onManageServers} />}
 
       {activeTab === 'tasks' && (
         <LocalTasksPanel

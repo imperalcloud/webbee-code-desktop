@@ -1226,6 +1226,11 @@ export const DesktopHeaderBar: React.FC = () => {
                   connectedSessions={connectedSessions}
                   backgroundTasks={activeTasks}
                   initialTab={hubTab}
+                  onManageServers={() => {
+                    setOpenMenu(null);
+                    if (openSettingsSection) openSettingsSection('servers');
+                    else setActiveNav('settings');
+                  }}
                   connection={{
                     state: platformConn.state,
                     gatewayUrl: settings.gateway_url,
