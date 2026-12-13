@@ -35,6 +35,7 @@ import {
   type CloudSharesSyncMode,
 } from './centralShareStore';
 import { useI18n } from '../../lib/ui-helpers';
+import { api } from '../../lib/api';
 
 export interface ShareAgentOption {
   id: string;
@@ -109,7 +110,8 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const [busy, setBusy] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [copiedLink, setCopiedLink] = useState(false);
+  // above the early return: hooks must not move (a hook below it crashed this window, 12-13)
+  const [linkState, setLinkState] = useState<Record<string, 'copied' | 'missing'>>({});
 
   const lockedKind = target?.grantee;
   useEffect(() => {
@@ -207,8 +209,30 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
   const handleCreate = async () => {
     if (!canSubmit) return;
-    setBusy(true);
     setError(null);
+    // one live access per person or agent per resource (owner 12-13, zero-trust: the gateway refuses it too) -
+    // a second grant becomes a change of the existing one, never a second record
+    const want = resolvedGranteeId.trim().toLowerCase();
+    const existing = shares.find(
+      (sh) =>
+        sh.resource_id === target.resource_id &&
+        sh.direction !== 'incoming' &&
+        !['revoked', 'declined', 'expired'].includes(String(sh.status || '')) &&
+        [sh.grantee_id, sh.grantee_label].some((v) => String(v || '').trim().toLowerCase() === want)
+    );
+    if (existing) {
+      const who = existing.grantee_label || existing.grantee_id;
+      if (existing.right === right) {
+        setError(isRu ? `У ${who} уже есть этот доступ.` : `${who} already has this access.`);
+        return;
+      }
+      await handleChangeRight(existing, right);
+      setError(isRu ? `У ${who} уже был доступ - право изменено.` : `${who} already had access - the right was changed.`);
+      setGranteeInput('');
+      setSelectedAgentId('');
+      return;
+    }
+    setBusy(true);
 
     const constraints: Record<string, unknown> = {};
     if (selectedAgencyId) constraints.agency_id = selectedAgencyId;
@@ -276,33 +300,31 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     onShareDeleted(shareId, res.mode);
   };
 
-  // the link comes from the gateway only (the same one the invitation email carries); the app never builds one
-  // (owner 12-13: the self-built panel link always gave 404)
-  // computed, not a hook: this runs after the component's early return (a hook here crashed the section, 12-13)
-  const shareLink = (() => {
-    const pick = (o: unknown) => {
-      const r = (o && typeof o === 'object' ? o : {}) as Record<string, unknown>;
-      const v = r.link ?? r.open_url ?? r.url;
-      return typeof v === 'string' && /^https:\/\//.test(v) ? v : '';
-    };
-    const own = shares.filter((sh) => sh.resource_id === target?.resource_id && sh.status !== 'revoked');
-    for (const sh of own) {
-      const l = pick(sh);
-      if (l) return l;
-    }
-    return pick(target);
-  })();
-
-  const handleCopyLink = async () => {
-    if (!shareLink) return;
+  // a person's own link (owner 12-13): asked from the gateway on click - the same link as the invitation email, and
+  // only that person can open it, signed in to their own account. The app never builds a link itself.
+  const copyPersonLink = async (sh: CloudShareRecord) => {
+    let url = '';
     try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(shareLink);
-      }
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2000);
+      const res = await api.gateway<{ url?: string; link?: string }>(`/v1/shares/${encodeURIComponent(sh.id)}/link`, {
+        method: 'POST',
+        silent: true,
+      });
+      url = String(res?.url || res?.link || '');
     } catch {
-      setCopiedLink(false);
+      const r = sh as unknown as Record<string, unknown>;
+      url = String(r.link || r.open_url || '');
+    }
+    if (!/^https:\/\//.test(url)) {
+      setLinkState((m) => ({ ...m, [sh.id]: 'missing' }));
+      setTimeout(() => setLinkState((m) => { const n = { ...m }; delete n[sh.id]; return n; }), 2500);
+      return;
+    }
+    try {
+      await navigator.clipboard?.writeText(url);
+      setLinkState((m) => ({ ...m, [sh.id]: 'copied' }));
+      setTimeout(() => setLinkState((m) => { const n = { ...m }; delete n[sh.id]; return n; }), 2000);
+    } catch {
+      setLinkState((m) => ({ ...m, [sh.id]: 'missing' }));
     }
   };
 
@@ -349,7 +371,8 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                   testId={syncMode === 'cloud' ? 'share-modal-sync-cloud' : syncMode ? 'share-modal-sync-local' : undefined}
                 />
               </div>
-              {target.subtitle && (
+              {/* the kind is already the badge next to the title: no second line repeating it (owner 12-13) */}
+              {target.subtitle && target.subtitle.trim().toLowerCase() !== String(resourceTypeLabel()).trim().toLowerCase() && (
                 <p className="text-[11px] text-muted mt-0.5 truncate">{target.subtitle}</p>
               )}
             </div>
@@ -467,6 +490,14 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 <div className="flex flex-wrap gap-1.5" data-testid="share-agent-quick-picks">
                   {availableAgents.map((ag) => {
                     const selected = selectedAgentId === ag.id;
+                    // an agent that already has access is not offered again (owner 12-13)
+                    const alreadyIn = shares.some(
+                      (sh) =>
+                        sh.resource_id === target.resource_id &&
+                        sh.grantee_id === ag.id &&
+                        !['revoked', 'declined', 'expired'].includes(String(sh.status || ''))
+                    );
+                    if (alreadyIn) return null;
                     return (
                       <button
                         key={ag.id}
@@ -708,6 +739,25 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {s.direction !== 'incoming' && s.grantee_kind !== 'agent' && (s.status === 'pending' || s.status === 'active' || !s.status) && (
+                      <button
+                        type="button"
+                        onClick={() => void copyPersonLink(s)}
+                        title={
+                          isRu
+                            ? `Скопировать ссылку для ${s.grantee_label || s.grantee_id}: открыть её сможет только этот человек, войдя своим аккаунтом`
+                            : `Copy the link for ${s.grantee_label || s.grantee_id}: only this person can open it, signed in to their own account`
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-hair bg-panel px-2 py-1 text-[11px] font-medium text-body hover:border-[var(--imp-color-primary)]"
+                      >
+                        {linkState[s.id] === 'copied' ? <Check className="h-3 w-3 text-[var(--imp-color-success)]" /> : <Copy className="h-3 w-3 text-primary" />}
+                        {linkState[s.id] === 'copied'
+                          ? isRu ? 'Скопировано' : 'Copied'
+                          : linkState[s.id] === 'missing'
+                            ? isRu ? 'Ссылки пока нет' : 'No link yet'
+                            : isRu ? 'Ссылка' : 'Link'}
+                      </button>
+                    )}
                     <select
                       aria-label={isRu ? 'Изменить право' : 'Change right'}
                       disabled={updatingId === s.id || s.direction === 'incoming'}
@@ -738,24 +788,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         {/* Footer */}
         <div className="pt-3 border-t border-hair flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void handleCopyLink()}
-              disabled={!shareLink}
-              title={
-                shareLink
-                  ? t('coworking.copy_link')
-                  : t('coworking.copy_link') + ' - ' + (locale === 'ru' ? 'ссылка появится, когда кто-то получит доступ' : 'the link appears once someone has access')
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-hair bg-app text-xs font-medium text-body hover:border-[var(--imp-color-primary)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {copiedLink ? (
-                <Check className="h-3.5 w-3.5 text-[var(--imp-color-success)]" />
-              ) : (
-                <Copy className="h-3.5 w-3.5 text-primary" />
-              )}
-              <span>{copiedLink ? t('coworking.copied') : t('coworking.copy_link')}</span>
-            </button>
+
             <span className="text-[11px] text-muted hidden sm:inline-flex items-center gap-1">
               <Shield className="h-3 w-3 text-primary" />
               <span>
