@@ -1294,14 +1294,14 @@ export function App() {
                 </div>
                 <div className="text-xs font-medium uppercase tracking-[0.28em] text-white/50">Imperal Cloud OS</div>
                 {/* what Imperal is (owner 12-13): ICNLI-compliant, decentralized, post-quantum keys (Sovereign Wire and the
-                    Vault CA), open core + protocol */}
+                    Vault CA), open protocol and open-source apps (the kernel is not open) */}
                 <div className="mt-1 text-sm text-white/80">
                   {resolvedLocale === 'ru' ? 'Экосистема для ИИ, агентов и людей' : 'The ecosystem for AI, agents and people'}
                 </div>
                 <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 max-w-[520px]">
                   {(resolvedLocale === 'ru'
-                    ? [['shield', 'ICNLI-compliant'], ['net', 'Полностью децентрализована'], ['lock', 'Постквантовая защита'], ['code', 'Открытое ядро и протокол']]
-                    : [['shield', 'ICNLI-compliant'], ['net', 'Fully decentralized'], ['lock', 'Post-quantum protection'], ['code', 'Open-source core & protocol']]
+                    ? [['shield', 'ICNLI-compliant'], ['net', 'Полностью децентрализована'], ['lock', 'Постквантовая защита'], ['code', 'Открытый протокол и приложения']]
+                    : [['shield', 'ICNLI-compliant'], ['net', 'Fully decentralized'], ['lock', 'Post-quantum protection'], ['code', 'Open protocol & open-source apps']]
                   ).map(([icon, label], i) => (
                     <span
                       key={label}
@@ -1323,7 +1323,7 @@ export function App() {
                 </div>
               </div>
               <div className="text-xs text-white/70 flex items-center gap-2.5">
-                <span>{resolvedLocale === 'ru' ? 'Подключение к Imperal Cloud OS' : 'Connecting to Imperal Cloud OS'}</span>
+                <span>{resolvedLocale === 'ru' ? 'Подключаем твой аккаунт' : 'Connecting your account'}</span>
                 <PortalDots />
               </div>
             </div>
