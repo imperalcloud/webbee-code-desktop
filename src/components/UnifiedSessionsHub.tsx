@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { IdChip } from './IdChip';
 import { LocalTasksPanel, localRunningCount } from './LocalTasksPanel';
 import { ServersQuickList } from './ServersQuickList';
+import { RemoteControlPanel, remoteSummary } from './RemoteControlPanel';
+import { useRemoteStatus } from '../lib/remoteControl';
 import { useLocalWork } from '../lib/localJobs';
 import { canReleaseOnThisDevice, needsDeviceRelease } from '../lib/deviceRelease';
 import {
@@ -86,6 +88,8 @@ export interface UnifiedSessionsHubProps {
   onOpenPendingControl?: () => void;
   /** the Servers tab's "Manage servers" (Settings -> My servers); without it the tab is not shown */
   onManageServers?: () => void;
+  /** changes when the computer's tray asks to open "control from afar" */
+  openRemoteSignal?: number;
   pendingAttentionCount?: number;
   pendingConfirmations?: ConfirmationGate[];
   pendingGateId?: string | null;
@@ -222,6 +226,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
   onOpenAgentsRoom,
   onOpenPendingControl,
   onManageServers,
+  openRemoteSignal = 0,
   pendingAttentionCount = 0,
   pendingConfirmations = [],
   pendingGateId = null,
@@ -237,6 +242,16 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
   // agent work on this computer: waited-for commands, running tools, background jobs (owner 12-12)
   const localWork = useLocalWork(variant !== 'sheet');
   const localRunning = localRunningCount(localWork);
+  // control from afar for the account: summary from the free door only
+  const [remoteOpen, setRemoteOpen] = useState(false);
+  const { status: remoteStatus } = useRemoteStatus(Boolean(onManageServers), false);
+  const remoteAccountOn = Boolean(remoteStatus?.account.enabled);
+  useEffect(() => {
+    if (openRemoteSignal) {
+      setActiveTab('agents');
+      setRemoteOpen(true);
+    }
+  }, [openRemoteSignal]);
   const [stateFilter, setStateFilter] = useState<'all' | 'work' | 'attention'>('all');
   // where the agent works: AI agents (MCP), terminal, desktop, panel, phone, Telegram - only places that are present
   const [surfaceFilter, setSurfaceFilter] = useState<string>('all');
@@ -551,7 +566,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               onClick={() => setActiveTab(tab.id)}
               className={`${
                 isSheet ? 'min-h-[44px]' : 'min-h-[32px]'
-              } rounded-[var(--imp-radius-sm)] px-2 py-1 text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors ${
+              } rounded-[var(--imp-radius-sm)] ${onManageServers ? 'px-1 gap-0.5' : 'px-2 gap-1'} py-1 text-[11px] font-medium inline-flex items-center justify-center transition-colors min-w-0 ${
                 active
                   ? 'bg-[var(--imp-color-surface-card)] text-[var(--imp-color-text)] shadow-xs border border-[var(--imp-color-border-subtle)]'
                   : 'text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
@@ -580,6 +595,28 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
       {/* Tab Content */}
       {activeTab === 'agents' && (
         <div className="flex flex-col gap-2 min-w-0">
+          {/* control from afar for the whole account (owner 12-13): one line, opens the control */}
+          {onManageServers && (
+            <div className="rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-3 py-2 flex flex-col gap-2 min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Radio className={`h-3.5 w-3.5 shrink-0 ${remoteAccountOn ? 'text-emerald-500' : 'text-[var(--imp-color-text-muted)]'}`} />
+                <span className="text-[11px] text-[var(--imp-color-text)] truncate flex-1">
+                  {isRu ? 'Управление издалека: ' : 'Control from afar: '}
+                  <span className="font-medium">{remoteStatus ? remoteSummary(remoteStatus.account, isRu) : isRu ? 'настроить' : 'set up'}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRemoteOpen((v) => !v)}
+                  className="shrink-0 rounded-md border border-[var(--imp-color-border-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]"
+                  title={isRu ? 'Откуда видно и можно управлять всеми сессиями: Telegram, веб-панель' : 'Where every session is seen and steered from: Telegram, web panel'}
+                >
+                  {remoteOpen ? (isRu ? 'Скрыть' : 'Hide') : isRu ? 'Настроить' : 'Set up'}
+                </button>
+              </div>
+              {remoteOpen && <RemoteControlPanel isRu={isRu} compact onDone={() => setRemoteOpen(false)} />}
+            </div>
+          )}
+
           {/* Quick State Filter Strip */}
           {totalLiveSessions > 0 && (
             <div className="flex items-center gap-1 flex-wrap">

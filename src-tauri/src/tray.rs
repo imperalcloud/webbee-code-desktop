@@ -34,6 +34,20 @@ const MENU_OPEN_SERVERS: &str = "tray-open-servers";
 const MENU_SERVERS_CHECK_ALL: &str = "tray-servers-check-all";
 const MENU_SERVERS_ADD: &str = "tray-servers-add";
 const MENU_SERVER_PREFIX: &str = "tray-server:";
+const MENU_REMOTE_SETUP: &str = "tray-remote-setup";
+const MENU_REMOTE_OFF: &str = "tray-remote-off";
+
+/// The title of the "control from afar" submenu.
+pub fn remote_menu_text(known: bool, on: bool, places: &[String]) -> String {
+    if !known {
+        return "Control from afar…".to_string();
+    }
+    if on && !places.is_empty() {
+        format!("📡 Control from afar - {}", places.join(", "))
+    } else {
+        "Control from afar - off".to_string()
+    }
+}
 
 /// One server as the tray shows it.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -139,6 +153,8 @@ pub struct TrayState {
     pub servers: Arc<Mutex<(bool, u32, u32)>>,
     /// Every server, for the tray's servers submenu (owner 12-13: "all SSH connections at a glance").
     pub server_list: Arc<Mutex<Vec<TrayServer>>>,
+    /// Control from afar for the account: (known, on, places - "Telegram", "Web panel").
+    pub remote: Arc<Mutex<(bool, bool, Vec<String>)>>,
     /// The Tasks item: (known, running now, commands an agent waits for that can go to the background).
     pub tasks: Arc<Mutex<(bool, u32, u32)>>,
 }
@@ -154,6 +170,7 @@ impl Default for TrayState {
             security: Arc::new(Mutex::new(("unknown".to_string(), 0))),
             servers: Arc::new(Mutex::new((false, 0, 0))),
             server_list: Arc::new(Mutex::new(Vec::new())),
+            remote: Arc::new(Mutex::new((false, false, Vec::new()))),
             tasks: Arc::new(Mutex::new((false, 0, 0))),
         }
     }
@@ -877,6 +894,16 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
         true,
         None::<&str>,
     )?;
+    let (r_known, r_on, r_places) = app
+        .try_state::<TrayState>()
+        .and_then(|st| st.remote.lock().ok().map(|g| g.clone()))
+        .unwrap_or((false, false, Vec::new()));
+    let remote_setup = MenuItem::with_id(app, MENU_REMOTE_SETUP, "Set up where sessions are seen and steered from…", true, None::<&str>)?;
+    let remote_off = MenuItem::with_id(app, MENU_REMOTE_OFF, "Turn off everywhere", r_known && r_on, None::<&str>)?;
+    let open_remote_item = SubmenuBuilder::new(app, remote_menu_text(r_known, r_on, &r_places))
+        .item(&remote_setup)
+        .item(&remote_off)
+        .build()?;
     let open_main_item =
         MenuItem::with_id(app, MENU_OPEN_MAIN, "Open Webbee", true, None::<&str>)?;
     // owner 12-12: Settings straight from the menu-bar icon (Cmd+, as in every Mac app)
@@ -907,6 +934,7 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
         .item(&open_tasks_item)
         .item(&open_sessions_item)
         .item(&open_servers_item)
+        .item(&open_remote_item)
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&open_security_item)
         .item(&PredefinedMenuItem::separator(app)?)
@@ -1023,6 +1051,17 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                 open_settings_in_app(app, Some("servers"));
                 if let Some(win) = app.get_webview_window(crate::desktop::MAIN_WINDOW_LABEL) {
                     let _ = win.emit("tray-server-check", server_id.to_string());
+                }
+                return;
+            }
+            if id == MENU_REMOTE_SETUP {
+                open_tray_popover_in_app(app, "tray-open-remote");
+                return;
+            }
+            if id == MENU_REMOTE_OFF {
+                // the safe direction acts at once: nothing is seen or steered from afar any more
+                if let Some(win) = app.get_webview_window(crate::desktop::MAIN_WINDOW_LABEL) {
+                    let _ = win.emit("tray-remote-off", ());
                 }
                 return;
             }
@@ -1276,6 +1315,32 @@ pub fn tray_set_tasks_state(app: AppHandle, running: u32, held: u32) -> Result<(
     Ok(())
 }
 
+/// The desktop tells the tray where sessions are seen and steered from.
+#[tauri::command]
+pub fn tray_set_remote_state(app: AppHandle, enabled: bool, places: Vec<String>) -> Result<(), String> {
+    let names: Vec<String> = places
+        .iter()
+        .map(|p| match p.as_str() {
+            "tg" => "Telegram".to_string(),
+            "panel" => "Web panel".to_string(),
+            other => other.chars().take(20).collect(),
+        })
+        .take(6)
+        .collect();
+    if let Some(st) = app.try_state::<TrayState>() {
+        if let Ok(mut g) = st.remote.lock() {
+            if *g == (true, enabled, names.clone()) {
+                return Ok(());
+            }
+            *g = (true, enabled, names);
+        }
+    }
+    if let Some(snap) = get_cached_snapshot(&app) {
+        apply_snapshot_to_tray(&app, snap);
+    }
+    Ok(())
+}
+
 /// The desktop tells the tray how many servers the user has and how many are unreachable.
 #[tauri::command]
 pub fn tray_set_servers_state(
@@ -1296,6 +1361,9 @@ pub fn tray_set_servers_state(
             }
             if let Ok(mut g) = st.tasks.lock() {
                 *g = (false, 0, 0);
+            }
+            if let Ok(mut g) = st.remote.lock() {
+                *g = (false, false, Vec::new());
             }
             if let Some(snap) = get_cached_snapshot(&app) {
                 apply_snapshot_to_tray(&app, snap);

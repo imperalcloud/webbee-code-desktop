@@ -80,6 +80,7 @@ pub fn run() {
             tray::tray_set_security_state,
             tray::set_app_badge,
             tray::tray_set_tasks_state,
+            tray::tray_set_remote_state,
             device_key::device_key_public,
             device_key::device_key_sign_decision,
             device_key::device_key_register_proof,

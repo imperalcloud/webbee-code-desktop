@@ -1,0 +1,180 @@
+/**
+ * Remote control of coding sessions (owner 12-13: "very important - intuitive, clear, convenient, safe"): our Coding
+ * Remote - a session is mirrored to the chosen places (Telegram, the web panel) and can be steered from there; this
+ * app already takes steering (pending-steer). One state for the account and, per session, its own or "as the
+ * account". Doors: the user's own /v1/me/coding-remote (free); until the gateway has them, the Coding Remote app
+ * (get_status / set_mode). Safety stays where it is: autopilot is never switched on from afar without a question
+ * here, steering only from the owner's own places, "turn off everywhere" is one click.
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { api } from './api';
+import { invokeCommand, isTauriEnvironment } from './bridge';
+
+export type RemotePlace = 'tg' | 'panel';
+export const REMOTE_PLACES: RemotePlace[] = ['tg', 'panel'];
+
+export interface RemoteRoute {
+  enabled: boolean;
+  places: RemotePlace[];
+}
+
+export interface RemoteTab {
+  session_id: string;
+  title: string;
+  live: boolean;
+  /** null: as the account */
+  route: RemoteRoute | null;
+}
+
+export interface RemoteStatus {
+  account: RemoteRoute;
+  tabs: RemoteTab[];
+  telegramLinked: boolean | null;
+  /** the door the state came from: the free user door, or the Coding Remote app */
+  via: 'door' | 'app';
+}
+
+export const REMOTE_CHANGED_EVENT = 'imperal:remote-control-changed';
+
+function rec(v: unknown): Record<string, unknown> {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+function placesOf(state: Record<string, unknown>): RemotePlace[] {
+  const lists = [state.mirror, state.steer].flatMap((l) => (Array.isArray(l) ? l : []));
+  const out = new Set<RemotePlace>();
+  for (const x of lists) {
+    const s = String(x).toLowerCase();
+    if (s === 'tg' || s === 'telegram') out.add('tg');
+    if (s === 'panel' || s === 'web') out.add('panel');
+  }
+  return REMOTE_PLACES.filter((p) => out.has(p));
+}
+
+/** PURE. The gateway's state ({enabled, mirror, steer}) as the places a session is seen and steered from. */
+export function routeOf(state: unknown): RemoteRoute {
+  const st = rec(state);
+  const places = placesOf(st);
+  return { enabled: Boolean(st.enabled) && places.length > 0, places };
+}
+
+/** PURE. The Coding Remote app's word for a set of places. */
+export function modeOf(route: RemoteRoute): 'tg' | 'panel' | 'both' | 'off' {
+  if (!route.enabled || route.places.length === 0) return 'off';
+  const tg = route.places.includes('tg');
+  const panel = route.places.includes('panel');
+  return tg && panel ? 'both' : tg ? 'tg' : 'panel';
+}
+
+/** PURE. Read a status from either door: the user door's body or the app's ActionResult. */
+export function parseRemoteStatus(raw: unknown, via: 'door' | 'app'): RemoteStatus {
+  let d = rec(raw);
+  for (let i = 0; i < 3 && !('state' in d) && (d.data || d.result); i++) d = rec(d.data ?? d.result);
+  const tabsRaw = Array.isArray(d.tabs) ? d.tabs : [];
+  return {
+    account: routeOf(d.state ?? { enabled: d.enabled, mirror: d.mirror, steer: d.steer }),
+    tabs: tabsRaw.map((t) => {
+      const r = rec(t);
+      return {
+        session_id: String(r.session_id ?? r.id ?? ''),
+        title: String(r.title ?? r.repo ?? r.label ?? r.session_id ?? ''),
+        live: Boolean(r.live ?? r.active ?? r.terminal_online),
+        route: r.route ? routeOf(r.route) : null,
+      };
+    }).filter((t) => t.session_id),
+    telegramLinked: typeof d.telegram_linked === 'boolean' ? d.telegram_linked : null,
+    via,
+  };
+}
+
+function doorMissing(err: unknown): boolean {
+  const s = (err as { status?: number })?.status;
+  return s === 404 || s === 405;
+}
+
+/** `allowApp`: the Coding Remote app is a paid call (10 credits) - only when the person opened the control, never
+ * for a background refresh. */
+export async function getRemoteStatus(allowApp = true): Promise<RemoteStatus> {
+  try {
+    return parseRemoteStatus(await api.gateway('/v1/me/coding-remote', { method: 'GET', silent: true }), 'door');
+  } catch (err) {
+    if (!doorMissing(err) || !allowApp) throw err;
+  }
+  return parseRemoteStatus(await api.callExtension('coding-remote', 'get_status', {}), 'app');
+}
+
+/** Save where a session (or, without one, the whole account) is seen and steered from. null route: as the account. */
+export async function saveRemoteRoute(route: RemoteRoute | null, sessionId?: string): Promise<void> {
+  const r = route ?? { enabled: false, places: [] };
+  try {
+    await api.gateway('/v1/me/coding-remote', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        enabled: r.enabled && r.places.length > 0,
+        mirror: r.places,
+        steer: r.places,
+        ...(sessionId ? { session_id: sessionId, inherit: route === null } : {}),
+      }),
+      silent: true,
+    });
+  } catch (err) {
+    if (!doorMissing(err)) throw err;
+    await api.callExtension('coding-remote', 'set_mode', { mode: modeOf(r), ...(sessionId ? { session_id: sessionId } : {}) });
+  }
+  announce();
+}
+
+/** One click, the safe direction: nothing is seen or steered from afar any more - the account and every session. */
+export async function turnOffEverywhere(): Promise<void> {
+  try {
+    await api.gateway('/v1/me/coding-remote/off', { method: 'POST', silent: true });
+  } catch (err) {
+    if (!doorMissing(err)) throw err;
+    await api.callExtension('coding-remote', 'set_mode', { mode: 'off' });
+    const st = await getRemoteStatus().catch(() => null);
+    for (const t of st?.tabs ?? []) {
+      if (t.route?.enabled) await api.callExtension('coding-remote', 'set_mode', { mode: 'off', session_id: t.session_id }).catch(() => {});
+    }
+  }
+  announce();
+}
+
+function announce() {
+  try {
+    window.dispatchEvent(new CustomEvent(REMOTE_CHANGED_EVENT));
+  } catch {
+    // no DOM events outside the app
+  }
+}
+
+export function placeName(p: RemotePlace, isRu: boolean): string {
+  return p === 'tg' ? 'Telegram' : isRu ? 'Веб-панель' : 'Web panel';
+}
+
+/** The state for a view, refreshed when it changes anywhere in the app; also tells the computer's tray. */
+export function useRemoteStatus(
+  enabled = true,
+  allowApp = true
+): { status: RemoteStatus | null; error: string | null; reload: () => void } {
+  const [status, setStatus] = useState<RemoteStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const reload = useCallback(() => {
+    getRemoteStatus(allowApp)
+      .then((s) => {
+        setStatus(s);
+        setError(null);
+        if (isTauriEnvironment()) {
+          invokeCommand('tray_set_remote_state', { enabled: s.account.enabled, places: s.account.places }).catch(() => {});
+        }
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [allowApp]);
+  useEffect(() => {
+    if (!enabled) return;
+    reload();
+    window.addEventListener(REMOTE_CHANGED_EVENT, reload);
+    return () => window.removeEventListener(REMOTE_CHANGED_EVENT, reload);
+  }, [enabled, reload]);
+  return { status, error, reload };
+}

@@ -46,6 +46,7 @@ import { TierChangeNotice } from './components/TierChangeNotice';
 import { listServerConnections, queueServerTrayAction } from './lib/serverConnections';
 import { startJobReporter } from './lib/localJobs';
 import { registerDeviceKey } from './lib/deviceRelease';
+import { getRemoteStatus, turnOffEverywhere } from './lib/remoteControl';
 import { SERVER_CONNECTIONS_CHANGED } from './components/ServerConnections';
 import { clearOutbox, isNetworkFailure, setOutboxOwner, startOutboxWorker } from './lib/outbox';
 import { getConnectivity, subscribeConnectivity, startConnectivity } from './lib/connectivity';
@@ -811,6 +812,22 @@ export function App() {
       clearInterval(timer);
       window.removeEventListener(SERVER_CONNECTIONS_CHANGED, refresh);
       unlisteners.forEach((u) => void u.then((fn) => fn()));
+    };
+  }, [user]);
+
+  // control from afar: the tray learns the account's state (free door only) and its "Turn off everywhere" acts here
+  useEffect(() => {
+    if (!user || !isTauriEnvironment()) return;
+    getRemoteStatus(false)
+      .then((s) => invokeCommand('tray_set_remote_state', { enabled: s.account.enabled, places: s.account.places }))
+      .catch(() => {});
+    const off = listenEvent<void>('tray-remote-off', () => {
+      void turnOffEverywhere()
+        .then(() => invokeCommand('tray_set_remote_state', { enabled: false, places: [] }))
+        .catch(() => {});
+    });
+    return () => {
+      void off.then((fn) => fn());
     };
   }, [user]);
 

@@ -278,6 +278,8 @@ export const DesktopHeaderBar: React.FC = () => {
   const [tasksLoading, setTasksLoading] = useState(false);
   // which tab the Sessions & Agents window opens on (the tray's Tasks item opens it on Tasks)
   const [hubTab, setHubTab] = useState<SessionsHubTab>('agents');
+  // the computer's tray "Control from afar…" opens the account control in this window
+  const [remoteSignal, setRemoteSignal] = useState(0);
   const [byollmBusy, setByollmBusy] = useState(false);
   const [byollmError, setByollmError] = useState<string | null>(null);
   const [byollmErrorHint, setByollmErrorHint] = useState<string | null>(null);
@@ -515,12 +517,20 @@ export const DesktopHeaderBar: React.FC = () => {
     let unlistenSecurity: (() => void) | undefined;
     let unlistenSessions: (() => void) | undefined;
     let unlistenTasks: (() => void) | undefined;
+    let unlistenRemote: (() => void) | undefined;
     let unlistenByollmPopover: (() => void) | undefined;
     void listenEvent<void>('tray-open-security', () => {
       setOpenMenu('security');
       void verification.refresh();
     }).then((fn) => {
       unlistenSecurity = fn;
+    });
+    void listenEvent<void>('tray-open-remote', () => {
+      setHubTab('agents');
+      setOpenMenu('sessions');
+      setRemoteSignal((n) => n + 1);
+    }).then((fn) => {
+      unlistenRemote = fn;
     });
     void listenEvent<void>('tray-open-tasks', () => {
       setHubTab('tasks');
@@ -547,6 +557,7 @@ export const DesktopHeaderBar: React.FC = () => {
       unlistenSecurity?.();
       unlistenSessions?.();
       unlistenTasks?.();
+      unlistenRemote?.();
       unlistenByollmPopover?.();
     };
   }, [probePlatformConnection, loadBackgroundActivity, verification.refresh]);
@@ -1226,6 +1237,7 @@ export const DesktopHeaderBar: React.FC = () => {
                   connectedSessions={connectedSessions}
                   backgroundTasks={activeTasks}
                   initialTab={hubTab}
+                  openRemoteSignal={remoteSignal}
                   onManageServers={() => {
                     setOpenMenu(null);
                     if (openSettingsSection) openSettingsSection('servers');
