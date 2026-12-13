@@ -80,6 +80,9 @@ pub struct ReleaseManifest {
     pub notes: Option<String>,
     #[serde(default)]
     pub platforms: HashMap<String, PlatformAsset>,
+    /// installer files (.deb, .rpm, .msi, .dmg) by "<platform>-<format>"; a Linux system package updates from here
+    #[serde(default)]
+    pub installers: HashMap<String, PlatformAsset>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -144,6 +147,60 @@ pub fn current_platform_key() -> &'static str {
     )))]
     {
         "unknown"
+    }
+}
+
+/// What this copy updates from: the platform key for the self-replacing builds (portable .exe, .app,
+/// AppImage) or "<platform>-deb" / "<platform>-rpm" for a Linux system package (owner 12-13: every build must
+/// update, the .deb only spun)
+pub fn current_update_key() -> &'static str {
+    static KEY: OnceLock<String> = OnceLock::new();
+    KEY.get_or_init(|| match linux_package_format() {
+        Some(format) => format!("{}-{}", current_platform_key(), format),
+        None => current_platform_key().to_string(),
+    })
+}
+
+/// "deb" or "rpm" when the system package manager owns the running binary; None for an AppImage and elsewhere
+fn linux_package_format() -> Option<&'static str> {
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()).is_some() {
+            return None;
+        }
+        let exe = std::env::current_exe().ok()?;
+        let owns = |tool: &str, flag: &str| {
+            std::process::Command::new(tool)
+                .arg(flag)
+                .arg(&exe)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        };
+        if owns("dpkg", "-S") {
+            return Some("deb");
+        }
+        if owns("rpm", "-qf") {
+            return Some("rpm");
+        }
+        None
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+fn package_format_of(update_key: &str) -> Option<&'static str> {
+    if update_key.ends_with("-deb") {
+        Some("deb")
+    } else if update_key.ends_with("-rpm") {
+        Some("rpm")
+    } else {
+        None
     }
 }
 
@@ -446,7 +503,9 @@ fn clear_staged_record() {
 }
 
 fn staged_artifact_extension(platform_key: &str) -> &'static str {
-    if platform_key.starts_with("windows-") {
+    if let Some(format) = package_format_of(platform_key) {
+        format
+    } else if platform_key.starts_with("windows-") {
         "exe"
     } else if platform_key.starts_with("darwin-") {
         "app.tar.gz"
@@ -503,7 +562,7 @@ fn verify_staged_record_for(
 }
 
 fn verify_staged_record_on_disk(record: &StagedUpdateRecord) -> Result<PathBuf, String> {
-    verify_staged_record_for(record, CURRENT_APP_VERSION, current_platform_key())
+    verify_staged_record_for(record, CURRENT_APP_VERSION, current_update_key())
 }
 
 /// Cleans up leftover `.old` portable binary from a completed Windows update
@@ -521,7 +580,7 @@ pub fn cleanup_previous_update_artifacts() {
 
     if let Some(record) = load_staged_record() {
         if !is_newer_version(CURRENT_APP_VERSION, &record.version)
-            || record.platform_key != current_platform_key()
+            || record.platform_key != current_update_key()
         {
             let _ = fs::remove_file(&record.artifact_path);
             clear_staged_record();
@@ -598,7 +657,7 @@ async fn download_and_verify_asset(
     }
 
     let dir = updates_dir()?;
-    let platform = current_platform_key();
+    let platform = current_update_key();
     let safe_ver = sanitize_version_for_filename(version);
     let ext = staged_artifact_extension(platform);
     let final_path = dir.join(format!("webbee-desktop-{}-{}.{}", safe_ver, platform, ext));
@@ -868,8 +927,14 @@ async fn check_and_stage_inner(app: &AppHandle) -> UpdateStatus {
         return idle;
     }
 
-    let platform = current_platform_key();
-    let Some(asset) = manifest.platforms.get(platform) else {
+    let platform = current_update_key();
+    // a system package updates from its own installer file, everything else from the platform build
+    let asset = if package_format_of(platform).is_some() {
+        manifest.installers.get(platform)
+    } else {
+        manifest.platforms.get(platform)
+    };
+    let Some(asset) = asset else {
         // Release exists, but binary for this OS/arch is not uploaded yet.
         if prev_staged.is_some() {
             return current_status_snapshot();
@@ -1551,7 +1616,7 @@ fn restore_or_cleanup_staged_on_startup(app: &AppHandle) {
         }
         return;
     };
-    if record.platform_key != current_platform_key() || !is_newer_version(CURRENT_APP_VERSION, &record.version) {
+    if record.platform_key != current_update_key() || !is_newer_version(CURRENT_APP_VERSION, &record.version) {
         let _ = fs::remove_file(&record.artifact_path);
         clear_staged_record();
         return;
@@ -1595,6 +1660,14 @@ pub fn start_mandatory_background_updater(app: AppHandle) {
 
 /// The folder the running app is installed in (on macOS the folder holding Webbee Desktop.app).
 fn install_dir() -> Option<std::path::PathBuf> {
+    // an AppImage runs from a read-only mount (/tmp/.mount_*); the file that gets replaced is $APPIMAGE itself
+    // (owner 12-13: the Linux update only spun - the check probed the read-only mount and refused)
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(img) = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from).filter(|p| !p.as_os_str().is_empty()) {
+            return img.parent().map(|p| p.to_path_buf());
+        }
+    }
     let exe = std::env::current_exe().ok()?;
     #[cfg(target_os = "macos")]
     {
@@ -1612,6 +1685,11 @@ fn install_dir() -> Option<std::path::PathBuf> {
 /// Can the update be written where the app lives? A test file is created and removed; no rights -> a plain
 /// message before anything quits (the old updater found out only after quitting and left the old version).
 pub fn install_dir_writable() -> Result<(), String> {
+    // macOS and Windows helpers ask for administrator rights themselves (osascript / UAC) when the folder is
+    // protected; only the Linux helper cannot, so only Linux is checked before quitting
+    if !cfg!(target_os = "linux") {
+        return Ok(());
+    }
     let Some(dir) = install_dir() else { return Ok(()) };
     let probe = dir.join(format!(".webbee-update-probe-{}", std::process::id()));
     match fs::write(&probe, b"") {
@@ -1620,9 +1698,9 @@ pub fn install_dir_writable() -> Result<(), String> {
             Ok(())
         }
         Err(_) => Err(format!(
-            "The update cannot be written to {} - no permission to write there. Move Webbee Desktop to your Applications folder (or give your account write access) and try again; nothing was closed.",
-            dir.display()
-        )),
+                "The update cannot be written to {} - no permission to write there. Move Webbee Desktop to a folder your account can write to (on a Mac: Applications) and try again; nothing was closed.",
+                dir.display()
+            )),
     }
 }
 
@@ -1651,29 +1729,200 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), String> {
     }
 
     verify_staged_record_on_disk(&record)?;
+
+    // a .deb / .rpm copy is replaced by its own package, installed with the system password prompt while the
+    // app is still open: a refusal or a failure leaves everything running
+    if let Some(format) = package_format_of(&record.platform_key) {
+        let exe = std::env::current_exe().map_err(|e| format!("Cannot find the running app: {}", e))?;
+        set_and_emit_status(&app, applying_status(&record));
+        let rec = record.clone();
+        let result = tauri::async_runtime::spawn_blocking(move || install_linux_package(&rec, format))
+            .await
+            .map_err(|e| format!("The package install stopped: {}", e))
+            .and_then(|r| r);
+        if let Err(err) = result {
+            set_and_emit_status(&app, ready_status(&record));
+            return Err(err);
+        }
+        let _ = fs::remove_file(&record.artifact_path);
+        clear_staged_record();
+        if let Ok(mut guard) = runtime_state().lock() {
+            guard.staged = None;
+        }
+        relaunch_after_exit(&exe)?;
+        quit_for_update(&app);
+        return Ok(());
+    }
+
     // spec section 10.2: say it BEFORE quitting when the new version cannot be written where the app lives
     install_dir_writable()?;
 
-    let applying = UpdateStatus {
+    set_and_emit_status(&app, applying_status(&record));
+    if let Err(err) = spawn_platform_swap_and_relaunch(&record) {
+        set_and_emit_status(&app, ready_status(&record));
+        return Err(err);
+    }
+    quit_for_update(&app);
+    Ok(())
+}
+
+fn applying_status(record: &StagedUpdateRecord) -> UpdateStatus {
+    let size = fs::metadata(&record.artifact_path).map(|m| m.len()).ok();
+    UpdateStatus {
         status: UpdatePhase::Applying,
         current_version: CURRENT_APP_VERSION.to_string(),
         available_version: Some(record.version.clone()),
         notes: record.notes.clone(),
-        downloaded_bytes: fs::metadata(&record.artifact_path).map(|m| m.len()).unwrap_or(0),
-        total_bytes: fs::metadata(&record.artifact_path).map(|m| m.len()).ok(),
+        downloaded_bytes: size.unwrap_or(0),
+        total_bytes: size,
         error: None,
-    };
-    set_and_emit_status(&app, applying);
+    }
+}
 
-    spawn_platform_swap_and_relaunch(&record)?;
+fn ready_status(record: &StagedUpdateRecord) -> UpdateStatus {
+    UpdateStatus { status: UpdatePhase::Ready, ..applying_status(record) }
+}
+
+/// Ends the app so the helper can swap and relaunch it; if a tray or a window keeps the app alive after exit
+/// (seen on Linux), it is ended for sure
+fn quit_for_update(app: &AppHandle) {
     crate::lifecycle::allow_exit();
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(2500));
+        std::process::exit(0);
+    });
     app.exit(0);
-    Ok(())
+}
+
+/// The root part of a package update. It runs on root's own copy: the copy is made into a fresh root-only
+/// folder and its SHA-256 is checked there, so nothing the user account can touch is installed unchecked.
+/// Exit 3 = the copy does not match the verified download.
+pub fn linux_package_install_script() -> &'static str {
+    r#"set -e
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+cp -- "$1" "$d/pkg"
+printf '%s  %s\n' "$2" "$d/pkg" | sha256sum -c --status || exit 3
+if [ "$3" = deb ]; then dpkg -i "$d/pkg"; else rpm -U --replacepkgs "$d/pkg"; fi"#
+}
+
+/// Installs the staged .deb / .rpm through pkexec (the desktop's own password window)
+#[cfg(target_os = "linux")]
+fn install_linux_package(record: &StagedUpdateRecord, format: &str) -> Result<(), String> {
+    let out = std::process::Command::new("pkexec")
+        .arg("/bin/sh")
+        .arg("-c")
+        .arg(linux_package_install_script())
+        .arg("webbee-update")
+        .arg(&record.artifact_path)
+        .arg(record.sha256.trim().to_ascii_lowercase())
+        .arg(format)
+        .stdin(std::process::Stdio::null())
+        .output();
+    let out = match out {
+        Ok(o) => o,
+        Err(_) => {
+            return Err(format!(
+                "Your system has no password window for installs (pkexec). Install the new version yourself: sudo {} - nothing was closed.",
+                if format == "deb" { "apt install ./Webbee-Desktop-linux-x86_64.deb" } else { "dnf install ./Webbee-Desktop-linux-x86_64.rpm" }
+            ))
+        }
+    };
+    if let Ok(log) = update_log_path() {
+        if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(log) {
+            let _ = writeln!(f, "package update {} exit {:?}", record.version, out.status.code());
+            let _ = f.write_all(&out.stdout);
+            let _ = f.write_all(&out.stderr);
+        }
+    }
+    match out.status.code() {
+        Some(0) => Ok(()),
+        Some(126) => Err("The password window was closed, so the update was not installed - nothing was closed.".to_string()),
+        Some(127) => Err("Your account is not allowed to install system packages - ask an administrator. Nothing was closed.".to_string()),
+        Some(3) => Err("The downloaded package changed after it was checked, so it was not installed - nothing was closed.".to_string()),
+        code => Err(format!(
+            "The package manager could not install the update (code {}). Details: ~/.imperal/updates/last-update.log - nothing was closed.",
+            code.map(|c| c.to_string()).unwrap_or_else(|| "none".to_string())
+        )),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn install_linux_package(_record: &StagedUpdateRecord, _format: &str) -> Result<(), String> {
+    Err("System packages are updated only on Linux".to_string())
+}
+
+/// Starts the freshly installed app once this one has ended. The path is taken before the install: after it
+/// Linux reports the running file as "(deleted)".
+fn relaunch_after_exit(exe: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.arg("-c")
+            .arg("i=0; while kill -0 \"$1\" 2>/dev/null && [ $i -lt 120 ]; do i=$((i+1)); sleep 0.25; done; exec \"$2\"")
+            .arg("webbee-relaunch")
+            .arg(std::process::id().to_string())
+            .arg(exe)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        cmd.spawn().map_err(|e| format!("The update is installed, but the app could not restart itself: {} - open it again.", e))?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = exe;
+        Err("Relaunch after a package install is Linux only".to_string())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_linux_package_update_key() {
+        assert_eq!(package_format_of("linux-x86_64-deb"), Some("deb"));
+        assert_eq!(package_format_of("linux-x86_64-rpm"), Some("rpm"));
+        assert_eq!(package_format_of("linux-x86_64"), None);
+        assert_eq!(staged_artifact_extension("linux-x86_64-deb"), "deb");
+        assert_eq!(staged_artifact_extension("linux-x86_64-rpm"), "rpm");
+        assert_eq!(staged_artifact_extension("linux-x86_64"), "AppImage");
+        let m: ReleaseManifest = serde_json::from_str(
+            r#"{"version":"0.2.6","platforms":{"linux-x86_64":{"url":"u","sha256":"a"}},
+               "installers":{"linux-x86_64-deb":{"platform":"linux-x86_64","format":"deb","url":"d","sha256":"b","size":1}}}"#,
+        )
+        .unwrap();
+        assert_eq!(m.installers.get("linux-x86_64-deb").unwrap().url, "d");
+    }
+
+    #[test]
+    fn test_linux_package_script_checks_root_copy() {
+        let script = linux_package_install_script();
+        let ok = std::process::Command::new("/bin/sh").arg("-n").arg("-c").arg(script).status().unwrap();
+        assert!(ok.success());
+        assert!(script.contains("sha256sum -c") && script.contains("mktemp -d"));
+        // a copy that differs from the verified hash is refused with exit 3, nothing is installed
+        let dir = std::env::temp_dir().join(format!("webbee-pkg-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let pkg = dir.join("p.deb");
+        fs::write(&pkg, b"not the verified file").unwrap();
+        let has_sha256sum = std::process::Command::new("sh").arg("-c").arg("command -v sha256sum").status().map(|s| s.success()).unwrap_or(false);
+        if has_sha256sum {
+            let st = std::process::Command::new("/bin/sh")
+                .arg("-c").arg(script).arg("t").arg(&pkg).arg("0".repeat(64)).arg("none")
+                .status().unwrap();
+            assert_eq!(st.code(), Some(3));
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn test_semver_comparison() {

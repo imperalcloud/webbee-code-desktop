@@ -1114,6 +1114,17 @@ export const DesktopHeaderBar: React.FC = () => {
             </span>
           </button>
         )}
+        {/* a failed update says why, right there (owner 12-13: it only spun; the reason hid in a tooltip) */}
+        {isUpdateReady && updateRestartError && !isRestartingToUpdate && (
+          <span
+            role="alert"
+            data-testid="desktop-update-error"
+            title={updateRestartError}
+            className="hidden md:inline max-w-[280px] truncate text-2xs text-[var(--imp-color-danger)] cursor-help"
+          >
+            {updateRestartError}
+          </span>
+        )}
 
         {/* 1. Canonical BYOLLM Quick Control Entry Point */}
         <div className={isUpdateReady ? 'relative hidden sm:block' : 'relative'}>
