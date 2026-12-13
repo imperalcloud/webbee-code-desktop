@@ -6,6 +6,8 @@ import {
   connectionStatusTone,
   HOST_KEY_CHANGED,
   listServerConnections,
+  SERVER_TRAY_ACTION_EVENT,
+  takeServerTrayAction,
   removeServerConnection,
   testServerConnection,
   type ServerConnection,
@@ -64,6 +66,23 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // what was clicked in the tray's servers submenu
+  const itemsRef = React.useRef(items);
+  itemsRef.current = items;
+  useEffect(() => {
+    const run = () => {
+      const a = takeServerTrayAction();
+      if (!a) return;
+      if (a.kind === 'add') setAdding(true);
+      else if (a.kind === 'check') void test(a.id);
+      else for (const c of itemsRef.current) void test(c.id);
+    };
+    if (!loading) run();
+    window.addEventListener(SERVER_TRAY_ACTION_EVENT, run);
+    return () => window.removeEventListener(SERVER_TRAY_ACTION_EVENT, run);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading]);
 
   const changed = () => {
     void load();

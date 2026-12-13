@@ -31,6 +31,34 @@ const MENU_OPEN_SESSIONS: &str = "tray-open-sessions";
 const MENU_OPEN_MAIN: &str = "tray-open-main";
 const MENU_OPEN_SETTINGS: &str = "tray-open-settings";
 const MENU_OPEN_SERVERS: &str = "tray-open-servers";
+const MENU_SERVERS_CHECK_ALL: &str = "tray-servers-check-all";
+const MENU_SERVERS_ADD: &str = "tray-servers-add";
+const MENU_SERVER_PREFIX: &str = "tray-server:";
+
+/// One server as the tray shows it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TrayServer {
+    pub id: String,
+    pub label: String,
+    pub address: String,
+    pub status: String,
+}
+
+/// One server's line: colour by status, name, where it is.
+pub fn server_line(s: &TrayServer) -> String {
+    let dot = match s.status.as_str() {
+        "connected" => "🟢",
+        "error" => "🔴",
+        _ => "🟡",
+    };
+    let name: String = s.label.chars().take(40).collect();
+    let addr: String = s.address.chars().take(48).collect();
+    if name.is_empty() || name == addr {
+        format!("{} {}", dot, addr)
+    } else {
+        format!("{} {} — {}", dot, name, addr)
+    }
+}
 const MENU_OPEN_TASKS: &str = "tray-open-tasks";
 const MENU_OPEN_TOOLS: &str = "tray-open-tools";
 const MENU_REFRESH: &str = "tray-byollm-refresh";
@@ -109,6 +137,8 @@ pub struct TrayState {
     pub security: Arc<Mutex<(String, u32)>>,
     /// The user's servers (SSH) for the tray item: (known, total, unreachable); known = false until the first load.
     pub servers: Arc<Mutex<(bool, u32, u32)>>,
+    /// Every server, for the tray's servers submenu (owner 12-13: "all SSH connections at a glance").
+    pub server_list: Arc<Mutex<Vec<TrayServer>>>,
     /// The Tasks item: (known, running now, commands an agent waits for that can go to the background).
     pub tasks: Arc<Mutex<(bool, u32, u32)>>,
 }
@@ -123,6 +153,7 @@ impl Default for TrayState {
             generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             security: Arc::new(Mutex::new(("unknown".to_string(), 0))),
             servers: Arc::new(Mutex::new((false, 0, 0))),
+            server_list: Arc::new(Mutex::new(Vec::new())),
             tasks: Arc::new(Mutex::new((false, 0, 0))),
         }
     }
@@ -813,13 +844,28 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
         .try_state::<TrayState>()
         .and_then(|st| st.servers.lock().ok().map(|g| *g))
         .unwrap_or((false, 0, 0));
-    let open_servers_item = MenuItem::with_id(
-        app,
-        MENU_OPEN_SERVERS,
-        servers_menu_text(srv_known, srv_total, srv_bad),
-        true,
-        None::<&str>,
-    )?;
+    let server_rows = app
+        .try_state::<TrayState>()
+        .and_then(|st| st.server_list.lock().ok().map(|g| g.clone()))
+        .unwrap_or_default();
+    let mut servers_builder = SubmenuBuilder::new(app, servers_menu_text(srv_known, srv_total, srv_bad));
+    for row in server_rows.iter().take(30) {
+        let item = MenuItem::with_id(
+            app,
+            format!("{}{}", MENU_SERVER_PREFIX, row.id),
+            server_line(row),
+            true,
+            None::<&str>,
+        )?;
+        servers_builder = servers_builder.item(&item);
+    }
+    if !server_rows.is_empty() {
+        let check_all = MenuItem::with_id(app, MENU_SERVERS_CHECK_ALL, "Check the connection to all", true, None::<&str>)?;
+        servers_builder = servers_builder.separator().item(&check_all);
+    }
+    let add_item = MenuItem::with_id(app, MENU_SERVERS_ADD, "Add a server…", true, None::<&str>)?;
+    let manage_item = MenuItem::with_id(app, MENU_OPEN_SERVERS, "Manage servers…", true, None::<&str>)?;
+    let open_servers_item = servers_builder.item(&add_item).item(&manage_item).build()?;
     let (tasks_known, tasks_running, tasks_held) = app
         .try_state::<TrayState>()
         .and_then(|st| st.tasks.lock().ok().map(|g| *g))
@@ -972,6 +1018,21 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
+            if let Some(server_id) = id.strip_prefix(MENU_SERVER_PREFIX) {
+                // a server's line: Settings -> My servers, and its connection is checked at once
+                open_settings_in_app(app, Some("servers"));
+                if let Some(win) = app.get_webview_window(crate::desktop::MAIN_WINDOW_LABEL) {
+                    let _ = win.emit("tray-server-check", server_id.to_string());
+                }
+                return;
+            }
+            if id == MENU_SERVERS_CHECK_ALL || id == MENU_SERVERS_ADD {
+                open_settings_in_app(app, Some("servers"));
+                if let Some(win) = app.get_webview_window(crate::desktop::MAIN_WINDOW_LABEL) {
+                    let _ = win.emit(if id == MENU_SERVERS_ADD { "tray-server-add" } else { "tray-servers-check-all" }, ());
+                }
+                return;
+            }
             if let Some(effort_code) = id.strip_prefix(MENU_EFFORT_PREFIX) {
                 let target_effort = effort_code.to_string();
                 let app_clone = app.clone();
@@ -1217,13 +1278,24 @@ pub fn tray_set_tasks_state(app: AppHandle, running: u32, held: u32) -> Result<(
 
 /// The desktop tells the tray how many servers the user has and how many are unreachable.
 #[tauri::command]
-pub fn tray_set_servers_state(app: AppHandle, total: u32, unreachable: u32) -> Result<(), String> {
+pub fn tray_set_servers_state(
+    app: AppHandle,
+    total: u32,
+    unreachable: u32,
+    servers: Option<Vec<TrayServer>>,
+) -> Result<(), String> {
     if let Some(st) = app.try_state::<TrayState>() {
+        let list = servers.unwrap_or_default();
+        let same_list = st.server_list.lock().map(|g| *g == list).unwrap_or(false);
+        let same_count = st.servers.lock().map(|g| *g == (true, total, unreachable)).unwrap_or(false);
+        if same_list && same_count {
+            return Ok(());
+        }
         if let Ok(mut g) = st.servers.lock() {
-            if *g == (true, total, unreachable) {
-                return Ok(());
-            }
             *g = (true, total, unreachable);
+        }
+        if let Ok(mut g) = st.server_list.lock() {
+            *g = list;
         }
     }
     if let Some(snap) = get_cached_snapshot(&app) {
@@ -1438,5 +1510,9 @@ mod servers_menu_tests {
         assert_eq!(servers_menu_text(true, 0, 0), "My servers (SSH) - add one…");
         assert_eq!(servers_menu_text(true, 3, 0), "🟢 My servers (SSH) - 3");
         assert_eq!(servers_menu_text(true, 3, 1), "🔴 My servers (SSH) - 1 of 3 cannot be reached");
+        let s = super::TrayServer { id: "c1".into(), label: "prod".into(), address: "root@1.2.3.4:22".into(), status: "connected".into() };
+        assert_eq!(super::server_line(&s), "🟢 prod — root@1.2.3.4:22");
+        let s = super::TrayServer { id: "c2".into(), label: "".into(), address: "5.6.7.8".into(), status: "error".into() };
+        assert_eq!(super::server_line(&s), "🔴 5.6.7.8");
     }
 }

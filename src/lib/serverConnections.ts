@@ -81,3 +81,23 @@ export function connectionStatusTone(status: string): 'ok' | 'wait' | 'bad' {
   if (status === 'error') return 'bad';
   return 'wait';
 }
+
+/** What was clicked in the tray's servers submenu, kept until the servers section takes it (it may mount later). */
+export type ServerTrayAction = { kind: 'check'; id: string } | { kind: 'check-all' } | { kind: 'add' };
+export const SERVER_TRAY_ACTION_EVENT = 'imperal:server-tray-action';
+let pendingTrayAction: ServerTrayAction | null = null;
+
+export function queueServerTrayAction(action: ServerTrayAction) {
+  pendingTrayAction = action;
+  try {
+    window.dispatchEvent(new CustomEvent(SERVER_TRAY_ACTION_EVENT));
+  } catch {
+    // no DOM events outside the app
+  }
+}
+
+export function takeServerTrayAction(): ServerTrayAction | null {
+  const a = pendingTrayAction;
+  pendingTrayAction = null;
+  return a;
+}

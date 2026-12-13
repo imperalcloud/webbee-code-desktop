@@ -43,7 +43,7 @@ import { registerDesktopShellComponents } from './components/DesktopShellSlots';
 import { OrchestraRoomFooter } from './components/OrchestraRoomFooter';
 import { GlobalLoadingBar } from './components/GlobalLoadingBar';
 import { TierChangeNotice } from './components/TierChangeNotice';
-import { listServerConnections } from './lib/serverConnections';
+import { listServerConnections, queueServerTrayAction } from './lib/serverConnections';
 import { startJobReporter } from './lib/localJobs';
 import { registerDeviceKey } from './lib/deviceRelease';
 import { SERVER_CONNECTIONS_CHANGED } from './components/ServerConnections';
@@ -780,6 +780,13 @@ export function App() {
         await invokeCommand('tray_set_servers_state', {
           total: items.length,
           unreachable: items.filter((c) => c.status === 'error').length,
+          // every server for the tray's submenu: colour, name, where
+          servers: items.map((c) => ({
+            id: c.id,
+            label: c.label || '',
+            address: `${c.username ? `${c.username}@` : ''}${c.endpoint}`,
+            status: c.status,
+          })),
         });
       } catch {
         // the tray keeps its last state
@@ -788,10 +795,17 @@ export function App() {
     void refresh();
     const timer = setInterval(() => void refresh(), 5 * 60_000);
     window.addEventListener(SERVER_CONNECTIONS_CHANGED, refresh);
+    // the tray's servers submenu: check one, check all, add one - done by the servers section
+    const unlisteners: Array<Promise<() => void>> = [
+      listenEvent<string>('tray-server-check', (id) => id && queueServerTrayAction({ kind: 'check', id })),
+      listenEvent<void>('tray-servers-check-all', () => queueServerTrayAction({ kind: 'check-all' })),
+      listenEvent<void>('tray-server-add', () => queueServerTrayAction({ kind: 'add' })),
+    ];
     return () => {
       stop = true;
       clearInterval(timer);
       window.removeEventListener(SERVER_CONNECTIONS_CHANGED, refresh);
+      unlisteners.forEach((u) => void u.then((fn) => fn()));
     };
   }, [user]);
 
