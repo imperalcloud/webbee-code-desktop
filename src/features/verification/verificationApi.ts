@@ -357,13 +357,15 @@ export function normalizeAgentsRoomPayload(payload: unknown): {
 
 export function normalizeLiveSessionsPayload(payload: unknown): OrchestraAgentSession[] {
   const root = asRecord(payload);
-  const rawList = Array.isArray(payload)
+  // the list under any of the names the gateway uses (owner 12-13: AI agents were sent and not read)
+  const named = ['sessions', 'items', 'rows', 'live_sessions', 'live', 'agents', 'data'].map((k) => root[k]);
+  const rawList: unknown[] = Array.isArray(payload)
     ? payload
-    : Array.isArray(root.sessions)
-      ? root.sessions
-      : Array.isArray(root.items)
-        ? root.items
-        : [];
+    : ((named.find((v) => Array.isArray(v)) as unknown[] | undefined) ??
+      (Object.values(root).find(
+        (v) => Array.isArray(v) && v.some((x) => x && typeof x === 'object' && ('session_id' in x || 'id' in x))
+      ) as unknown[] | undefined) ??
+      []);
 
   const out: OrchestraAgentSession[] = [];
   const seen = new Set<string>();
