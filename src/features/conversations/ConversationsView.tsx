@@ -1,5 +1,5 @@
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
-import { agentCloudId } from './agentSessionsStore';
+import { agentCloudId, turnAnswerIndex } from './agentSessionsStore';
 import { useExclusivePopover } from '../../lib/popover';
 import { DEPLOY_AGENT_EVENT, takeDeployAgentRequest } from '../../lib/deployAgentRequest';
 import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '../../components/SidebarSection';
@@ -1029,23 +1029,25 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           }
           case 'answer_delta':
             if (evt.text) {
-              const last = target.timeline[target.timeline.length - 1];
+              // the answer of this turn is one bubble, even when a status line came in between (owner 12-13: duplicates)
+              const ai = turnAnswerIndex(target.timeline);
               const timeline =
-                last && last.kind === 'assistant'
-                  ? [...target.timeline.slice(0, -1), { ...last, text: (last.text || '') + evt.text, streaming: true }]
+                ai >= 0
+                  ? target.timeline.map((m, i) => (i === ai ? { ...m, text: (m.text || '') + evt.text, streaming: true } : m))
                   : [...target.timeline, { id: makeId('asst'), kind: 'assistant' as const, text: evt.text, timestamp: now, streaming: true }];
               next = { ...target, timeline };
             }
             break;
           case 'final': {
-            const last = target.timeline[target.timeline.length - 1];
+            const ai = turnAnswerIndex(target.timeline);
             const serverId =
               (typeof (evt as Record<string, unknown>).message_id === 'string' && ((evt as Record<string, unknown>).message_id as string)) ||
               (typeof evt.task_id === 'string' && evt.task_id) ||
               undefined;
+            // the final answer replaces this turn's streamed bubble instead of adding a second one
             const answered = evt.text
-              ? last && last.kind === 'assistant'
-                ? [...target.timeline.slice(0, -1), { ...last, text: evt.text, streaming: false, ...(serverId ? { serverId } : {}) }]
+              ? ai >= 0
+                ? target.timeline.map((m, i) => (i === ai ? { ...m, text: evt.text as string, streaming: false, ...(serverId ? { serverId } : {}) } : m))
                 : [...target.timeline, { id: makeId('final'), kind: 'assistant' as const, text: evt.text, timestamp: now, streaming: false, ...(serverId ? { serverId } : {}) }]
               : target.timeline.map((m) => (m.streaming ? { ...m, streaming: false } : m));
             const notes = finalNotes(evt, showKernelNotesRef.current, {

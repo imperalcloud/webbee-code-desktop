@@ -231,3 +231,14 @@ export function savePersistedAgentSessions(sessions: AgentSessionRuntimeState[])
 export function agentCloudId(s: { remoteSessionId?: string | null; activeRunId?: string | null }): string | null {
   return (s.remoteSessionId && s.remoteSessionId.trim()) || (s.activeRunId && s.activeRunId.trim()) || null;
 }
+
+
+/** Where this turn's answer bubble is: the last assistant item after the person's last message, or -1. */
+export function turnAnswerIndex(timeline: Array<{ kind: string }>): number {
+  for (let i = timeline.length - 1; i >= 0; i -= 1) {
+    const k = timeline[i].kind;
+    if (k === 'user') return -1;
+    if (k === 'assistant') return i;
+  }
+  return -1;
+}

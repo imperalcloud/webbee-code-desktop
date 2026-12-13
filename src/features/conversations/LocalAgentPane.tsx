@@ -496,6 +496,18 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [heldHere.length, backgroundHeld, isMacPlatform]);
 
+  const paneRootRef = useRef<HTMLDivElement>(null);
+  /** In this agent: nothing focused, the pane's prompt, or a non-typing element of the pane (not the terminal). */
+  const inAgentScope = (el: Element | null): boolean => {
+    if (!el || el === document.body) return true;
+    const pane = paneRootRef.current;
+    if (!pane || !pane.contains(el)) return false;
+    if (el.closest('.xterm')) return false;
+    const h = el as HTMLElement;
+    const typing = h.tagName === 'INPUT' || h.tagName === 'TEXTAREA' || h.tagName === 'SELECT' || h.isContentEditable;
+    return !typing || h.getAttribute('data-prompt-field') === 'true';
+  };
+
   // Keyboard parity: Cmd/Ctrl+J toggle embedded PTY, Ctrl+T new agent session, Ctrl+B / Cmd+B cycle model tier
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -509,11 +521,20 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         onCreateNewAgent();
         return;
       }
+      // Ctrl+B (model) and Shift+Tab (mode) follow one rule (owner 12-13): they act while you are in this agent -
+      // its prompt or its feed - and never while you type somewhere else (search, share, terminal)
+      if (!inAgentScope(document.activeElement)) return;
+      if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const idx = MODE_ORDER.indexOf(session.mode);
+        void onModeChange(MODE_ORDER[(idx + 1) % MODE_ORDER.length]);
+        return;
+      }
       handleAgentModelCycleShortcut(e, session.modelTier, onTierChange);
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [session.modelTier, onCreateNewAgent, onTierChange]);
+  }, [session.modelTier, session.mode, onModeChange, onCreateNewAgent, onTierChange]);
 
   const handleSubmit = async (customText?: string) => {
     const text = (customText ?? prompt).trim();
@@ -867,6 +888,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
   return (
     <div
+      ref={paneRootRef}
       className="relative flex-1 min-w-0 min-h-0 flex flex-col bg-app overflow-hidden"
       data-testid="local-agent-pane"
       data-session-slot={session.slotId}
@@ -1525,27 +1547,38 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               }
               flushActivity(true);
 
+              // the agent's steps and guide sit in the answer's column, like in every chat (owner 12-13: agents and
+              // chats looked like two different things): avatar slot on the left, the answer's width, compact steps
+              const inAnswerColumn = (key: string, node: React.ReactNode) => (
+                <div key={key} className="flex justify-start">
+                  <div className="w-8 shrink-0 hidden sm:block mr-1" aria-hidden="true" />
+                  <div className="min-w-0 flex flex-col max-w-[90%] sm:max-w-[82%] md:max-w-[75%]">{node}</div>
+                </div>
+              );
               return blocks.map((block, blockIdx) => {
                 if (block.kind === 'activity') {
-                  return (
+                  const live = session.running && block.isLast;
+                  return inAnswerColumn(
+                    block.id,
                     <AgentActivityGroup
-                      key={block.id}
                       entries={block.entries}
-                      running={session.running && block.isLast}
+                      running={live}
                       isRu={isRu}
-                      defaultOpen={true}
+                      defaultOpen={live}
                       variant="terminal"
+                      compact
                     />
                   );
                 }
 
                 const item = block.item;
                 if (item.kind === 'guide') {
-                  return (
+                  return inAnswerColumn(
+                    item.id,
                     <GuideDialogueMessage
-                      key={item.id}
                       text={item.text || ''}
                       isRu={isRu}
+                      compact
                       live={session.running && blockIdx === blocks.length - 1}
                     />
                   );
@@ -1926,12 +1959,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             setPrompt(first.usage.includes(' ') ? `${first.cmd} ` : first.cmd);
             return;
           }
-          if (e.key === 'Tab' && e.shiftKey) {
-            e.preventDefault();
-            const idx = MODE_ORDER.indexOf(session.mode);
-            const nextMode = MODE_ORDER[(idx + 1) % MODE_ORDER.length];
-            void onModeChange(nextMode);
-          }
         }}
         queue={session.queuedMessages}
         onRemoveQueued={onRemoveQueued}
@@ -2059,26 +2086,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
             {/* Tandem Room & Granular Share Access Control (replaces redundant Marathon & Facts buttons) */}
             <div ref={roomPopoverRef} className="relative flex flex-wrap items-center gap-1.5 min-w-0">
-              {/* owner 12-12: the access to this agent has its own plain button, not a second tab hidden in a chip */}
-              <button
-                type="button"
-                data-testid="agent-share-access-btn"
-                onClick={() => {
-                  setTandemTab('share');
-                  setRoomPopoverOpen(true);
-                }}
-                title={
-                  isRu
-                    ? 'Дать людям доступ к этому агенту: смотреть, писать ему, управлять'
-                    : 'Give people access to this agent: watch, message it, manage it'
-                }
-                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-hair bg-app text-xs font-medium text-muted hover:text-body hover:border-[var(--imp-color-primary)]/40 transition-colors"
-              >
-                <Share2 className="h-3 w-3 text-primary shrink-0" />
-                {/* on a narrow window or at a large zoom only the icon stays; the tooltip keeps the words */}
-                <span className="hidden xl:inline">{isRu ? 'Поделиться доступом к этому агенту' : 'Share access to this agent'}</span>
-                <span className="hidden md:inline xl:hidden">{isRu ? 'Доступ' : 'Access'}</span>
-              </button>
+              {/* one control for the agent's team (owner 12-13: "share access" and "not in tandem" opened the same window):
+                  who may work with this agent, and the rooms it works in; the header's Access is the other way round */}
               <button
                 type="button"
                 data-testid="agent-tandem-control-btn"
@@ -2088,11 +2097,9 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   if (nextOpen) void reloadOrchestraRooms();
                 }}
                 title={
-                  roomChip.kind === 'active'
-                    ? roomChip.text
-                    : isRu
-                      ? 'Комнаты, где этот агент работает вместе с другими, и его роль'
-                      : 'Rooms where this agent works together with others, and its role'
+                  isRu
+                    ? `Команда агента: кто может с ним работать${shareGrants.length ? ` (${shareGrants.length})` : ''} и в каких комнатах он работает. ${roomChip.text}`
+                    : `The agent's team: who may work with it${shareGrants.length ? ` (${shareGrants.length})` : ''} and the rooms it works in. ${roomChip.text}`
                 }
                 className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border text-xs font-medium transition-colors max-w-[220px] ${
                   roomChip.kind === 'active'
@@ -2107,7 +2114,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 ) : (
                   <Users className="h-3 w-3 text-primary shrink-0" />
                 )}
-                <span className="truncate">{roomChip.text}</span>
+                <span className="shrink-0">{isRu ? 'Команда' : 'Team'}</span>
+                <span className="truncate text-muted">· {roomChip.text}</span>
                 {shareGrants.length > 0 && (
                   <span className="inline-flex items-center gap-0.5 px-1 rounded bg-[var(--imp-color-primary)]/15 text-2xs font-mono text-primary shrink-0">
                     <Share2 className="h-2.5 w-2.5" />
@@ -2136,7 +2144,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                         }`}
                       >
                         <Users className="h-3 w-3" />
-                        <span>{isRu ? 'Работать вместе в комнате' : 'Work together in a room'}</span>
+                        <span>{isRu ? 'Комнаты' : 'Rooms'}</span>
                       </button>
                       <button
                         type="button"
@@ -2149,7 +2157,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                         }`}
                       >
                         <Share2 className="h-3 w-3" />
-                        <span>{isRu ? 'Доступ к этому агенту' : 'Access to this agent'}</span>
+                        <span>{isRu ? 'Кто может работать с агентом' : 'Who may work with it'}</span>
                       </button>
                     </div>
 
@@ -2180,7 +2188,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   {tandemTab === 'rooms' ? (
                     <>
                       <div className="text-2xs text-muted flex items-center justify-between gap-2">
-                        <span className="truncate font-mono">session: {orchestraSessionId}</span>
+                        <span className="truncate">{isRu ? 'Агент работает вместе с другими в комнате' : 'The agent works with others in a room'}</span>
                         <button
                           type="button"
                           onClick={() => {

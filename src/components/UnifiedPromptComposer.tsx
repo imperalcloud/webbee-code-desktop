@@ -553,6 +553,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                 {/* Auto-expanding Textarea with IME-safe Enter / Cmd+Enter handling */}
                 <textarea
                   ref={textareaRef}
+                  data-prompt-field="true"
                   data-testid={`${testIdPrefix}-textarea`}
                   rows={1}
                   value={value}
