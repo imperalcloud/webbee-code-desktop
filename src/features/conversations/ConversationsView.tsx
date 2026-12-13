@@ -1,4 +1,5 @@
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
+import { agentCloudId } from './agentSessionsStore';
 import { useExclusivePopover } from '../../lib/popover';
 import { DEPLOY_AGENT_EVENT, takeDeployAgentRequest } from '../../lib/deployAgentRequest';
 import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '../../components/SidebarSection';
@@ -2172,7 +2173,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     const out: ShareAgentOption[] = [];
     const seen = new Set<string>();
     for (const sess of agentSessions) {
-      const id = sess.remoteSessionId || sess.id;
+      const id = agentCloudId(sess);
       if (!id || seen.has(id)) continue;
       seen.add(id);
       out.push({
@@ -4566,7 +4567,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 filteredAgentSessions.map((sess) => {
                   const isActive = activeAgentId === sess.id;
                   const isConfirmingAgentClose = deletingAgentId === sess.id;
-                  const agentResourceId = sess.remoteSessionId || sess.id;
+                  const agentResourceId = agentCloudId(sess) || sess.id;
                   const agentShareSummary = computeShareSummaryForResource(
                     'agent',
                     agentResourceId,

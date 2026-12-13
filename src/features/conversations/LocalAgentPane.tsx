@@ -1,4 +1,5 @@
 import { AgentAccessPanel, rightWord, useAgentShares } from '../../components/AgentAccessPanel';
+import { agentCloudId } from './agentSessionsStore';
 import { useExclusivePopover } from '../../lib/popover';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sendToBackground, sinceText, useLocalWork } from '../../lib/localJobs';
@@ -178,7 +179,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const [loadingFileDiff, setLoadingFileDiff] = useState(false);
 
   // Orchestra Room & Granular Share Access state for this specific agent session
-  const orchestraSessionId = session.remoteSessionId || session.activeRunId || session.id;
+  const orchestraSessionId = agentCloudId(session) || session.id;
   const roomStrings = orchestraStrings(settings.language);
   const [roomState, setRoomState] = useState<OrchestraRoomState>(() =>
     createInitialOrchestraRoomState(orchestraSessionId)

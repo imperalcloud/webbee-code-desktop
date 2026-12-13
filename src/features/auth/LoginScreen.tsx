@@ -14,6 +14,7 @@ import { ImperalLogo } from '../../components/BrandIcons';
 import { usePlatformCapabilities } from '../mobile/platform';
 import { UserAccount } from '../../types';
 import { DevicePairingCard } from '../../components/DevicePairingCard';
+import { HiveAtmosphere } from '@imperal/ui-kit';
 
 interface LoginScreenProps {
   onSuccess: (account: UserAccount) => void;
@@ -21,15 +22,21 @@ interface LoginScreenProps {
   notice?: string | null;
 }
 
-const GRID_BG_SVG = encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" fill="none">
-    <path d="M0 48L48 0L96 48L48 96Z" stroke="rgba(148,163,184,0.08)" stroke-width="1"/>
-    <path d="M48 39L55.8 43.5V52.5L48 57L40.2 52.5V43.5L48 39Z" stroke="rgba(148,163,184,0.14)" stroke-width="1"/>
-    <circle cx="48" cy="48" r="3" stroke="rgba(148,163,184,0.14)" stroke-width="1"/>
-    <circle cx="0" cy="0" r="1.5" fill="rgba(79,134,247,0.22)"/>
-    <circle cx="96" cy="96" r="1.5" fill="rgba(79,134,247,0.22)"/>
-  </svg>`
-);
+
+/** A sign-in failure in plain words (owner 12-13): never a raw stack or status line. */
+export function signInErrorText(err: unknown, isRu: boolean): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  const status = /\b(401|403|429|5\d\d)\b/.exec(raw)?.[1];
+  if (status === '401' || status === '403' || /invalid (credentials|email|password)|unauthori[sz]ed/i.test(raw))
+    return isRu ? 'Неверная почта или пароль.' : 'Wrong email or password.';
+  if (status === '429' || /too many|rate.?limit/i.test(raw))
+    return isRu ? 'Слишком много попыток. Подожди минуту и попробуй снова.' : 'Too many attempts. Wait a minute and try again.';
+  if (status && status.startsWith('5'))
+    return isRu ? 'Сервис входа сейчас не отвечает. Попробуй чуть позже.' : 'The sign-in service is not answering. Try again shortly.';
+  if (/failed to fetch|network|timeout|offline/i.test(raw))
+    return isRu ? 'Нет связи с Imperal. Проверь интернет.' : 'No connection to Imperal. Check the internet.';
+  return isRu ? 'Не удалось войти. Попробуй ещё раз.' : 'Could not sign in. Try again.';
+}
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) => {
   const platformCaps = usePlatformCapabilities();
@@ -78,42 +85,30 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
           if (cancelledRef.current) return;
 
           if (res.tokens) {
-            let userEmail = email;
+            // zero-trust (owner 12-13): a session exists only with a profile the cloud confirmed - never an
+            // invented one; a token without it is dropped
             try {
               api.setToken(res.tokens.access_token);
               const me = await api.getMe();
-              if (me && me.email) {
-                userEmail = me.email;
-              }
               const userId =
                 me.user_id ||
                 me.id ||
                 (me as unknown as { imperal_id?: string }).imperal_id ||
                 '';
+              if (!me || !me.email || !userId) throw new Error('profile not confirmed');
               await api.saveCredentialsLocally(
                 res.tokens.access_token,
                 res.tokens.refresh_token,
                 res.tokens.expires_in,
-                userEmail,
+                me.email,
                 userId
               );
               onSuccess(me);
             } catch (err) {
-              console.warn('Profile fetch fallback:', err);
-              await api.saveCredentialsLocally(
-                res.tokens.access_token,
-                res.tokens.refresh_token,
-                res.tokens.expires_in,
-                userEmail || 'user@imperal.io',
-                ''
-              );
-              onSuccess({
-                signed_in: true,
-                email: userEmail || 'user@imperal.io',
-                nickname: 'Imperal User',
-                plan: 'developer',
-                plan_status: 'active',
-              });
+              api.setToken('');
+              setDeviceFlow(null);
+              setError(signInErrorText(err, isRu));
+              setLoading(false);
             }
             return;
           }
@@ -124,12 +119,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
             pollTimerRef.current = setTimeout(poll, nextDelay);
             return;
           } else if (res.error) {
-            setError(`Device login error: ${res.error}`);
+            setError(
+              res.error === 'expired_token'
+                ? isRu ? 'Код устарел. Покажи новый код.' : 'The code expired. Show a new one.'
+                : res.error === 'access_denied'
+                  ? isRu ? 'Вход отклонён на другом устройстве.' : 'Sign-in was declined on the other device.'
+                  : signInErrorText(new Error(String(res.error)), isRu)
+            );
+            setDeviceFlow(null);
             setLoading(false);
           }
         } catch (err: unknown) {
           if (!cancelledRef.current) {
-            setError(err instanceof Error ? err.message : 'Polling failed');
+            setError(signInErrorText(err, isRu));
             setLoading(false);
           }
         }
@@ -137,7 +139,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
 
       pollTimerRef.current = setTimeout(poll, intervalSec * 1000);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to start device flow');
+      setError(signInErrorText(err, isRu));
       setLoading(false);
     }
   };
@@ -175,9 +177,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
         email.trim(),
         userId
       );
+      setPassword('');
       onSuccess(me);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Login failed');
+      api.setToken('');
+      setPassword('');
+      setError(signInErrorText(err, isRu));
     } finally {
       setLoading(false);
     }
@@ -197,7 +202,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
       const me = await api.getMe();
       onSuccess(me);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to read local credentials');
+      api.setToken('');
+      setError(
+        /No saved credentials/.test(err instanceof Error ? err.message : '')
+          ? isRu ? 'На этом компьютере нет входа из терминала Webbee.' : 'No Webbee terminal sign-in on this computer.'
+          : signInErrorText(err, isRu)
+      );
     } finally {
       setLoading(false);
     }
@@ -208,12 +218,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
   return (
     <div
       data-testid="login-screen"
-      className="relative flex min-h-[100dvh] w-screen flex-col items-center justify-center overflow-y-auto bg-app px-4 py-8"
-      style={{
-        backgroundImage: `radial-gradient(circle at 50% 25%, rgba(79, 134, 247, 0.08), transparent 55%), url("data:image/svg+xml,${GRID_BG_SVG}")`,
-        backgroundSize: '100% 100%, 96px 96px',
-      }}
+      className="relative flex min-h-[100dvh] w-screen flex-col items-center justify-center overflow-y-auto px-4 py-8"
     >
+      {/* the same living hive as imperal.io, from the one UI kit (owner 12-13: signing in is entering the portal) */}
+      <HiveAtmosphere density="rich" />
       {/* Drag region for macOS frameless window on login screen */}
       <div
         data-tauri-drag-region
@@ -221,7 +229,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
         aria-hidden="true"
       />
 
-      <div className="relative z-20 w-full max-w-[392px] overflow-hidden rounded-2xl border border-hair bg-panel shadow-[0_24px_70px_rgba(0,0,0,0.45)]">
+      <div
+        data-suppress-global-glow="true"
+        className="relative z-20 w-full max-w-[392px] overflow-hidden rounded-2xl border border-white/10 bg-[var(--imp-color-surface-1)]/80 backdrop-blur-xl shadow-[0_24px_80px_rgba(0,0,0,0.6)]"
+      >
         {/* Signature Imperal Panel top blue accent bar */}
         <div className="h-[3px] w-full bg-[var(--imp-color-primary,#4f86f7)]" />
 

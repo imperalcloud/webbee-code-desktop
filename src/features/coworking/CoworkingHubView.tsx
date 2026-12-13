@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { agentCloudId } from '../conversations/agentSessionsStore';
 import { SidebarSectionHeader, SidebarTop, sidebarEmptyClass, sidebarIconButtonClass, sidebarRowClass, sidebarSectionClass } from '../../components/SidebarSection';
 import {
   Users,
@@ -255,8 +256,8 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
       });
     }
     for (const la of localAgents) {
-      const id = la.remoteSessionId || la.id;
-      if (seen.has(id)) continue;
+      const id = agentCloudId(la);
+      if (!id || seen.has(id)) continue;
       seen.add(id);
       list.push({
         id,
@@ -1092,7 +1093,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
               ) : (
                 <div className="flex flex-col gap-1.5">
                   {localAgents.map((la) => {
-                    const targetId = la.remoteSessionId || la.id;
+                    const targetId = agentCloudId(la) || la.id;
                     const sharedList = sharesCountByResource('agent', targetId);
                     return (
                       <div

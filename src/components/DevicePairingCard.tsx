@@ -9,18 +9,34 @@ import { openExternalUrl } from '../lib/bridge';
  * device") with the code, or the link in a browser where the panel is open. The same device-code flow the terminal
  * uses (/v1/auth/cli/device/*) - one mechanism for every client.
  */
+export function isImperalHttpsUrl(raw: string | undefined | null): boolean {
+  try {
+    const u = new URL(String(raw ?? ''));
+    const host = u.hostname.toLowerCase();
+    return u.protocol === 'https:' && (host === 'imperal.io' || host.endsWith('.imperal.io'));
+  } catch {
+    return false;
+  }
+}
+
 export const DevicePairingCard: React.FC<{
   userCode: string;
   verificationUri: string;
   verificationUriComplete?: string;
   isRu: boolean;
 }> = ({ userCode, verificationUri, verificationUriComplete, isRu }) => {
-  const link = verificationUriComplete || verificationUri;
+  const raw = verificationUriComplete || verificationUri;
+  // zero-trust (owner 12-13): the QR and the link may only lead to our own sign-in page over https
+  const link = isImperalHttpsUrl(raw) ? raw : '';
   const [qr, setQr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     let stop = false;
+    if (!link) {
+      setQr(null);
+      return;
+    }
     QRCode.toDataURL(link, { margin: 1, width: 176, errorCorrectionLevel: 'M', color: { dark: '#0b0f17', light: '#ffffff' } })
       .then((url) => !stop && setQr(url))
       .catch(() => !stop && setQr(null));
@@ -35,6 +51,14 @@ export const DevicePairingCard: React.FC<{
         <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
         {isRu ? 'Одобри вход с устройства, где ты уже вошёл' : 'Approve this sign-in from a device you are signed in on'}
       </div>
+
+      {!link && (
+        <div role="alert" className="w-full rounded-lg border border-[var(--imp-color-danger)]/35 bg-[var(--imp-color-danger)]/10 p-2 text-xs text-[var(--imp-color-danger)]">
+          {isRu
+            ? 'Адрес входа пришёл не от Imperal - QR и ссылку не показываю. Войди по почте и паролю.'
+            : 'The sign-in address is not Imperal’s - no QR or link is shown. Sign in with email and password.'}
+        </div>
+      )}
 
       {qr && (
         <div className="rounded-xl bg-white p-2 shadow-sm">
@@ -74,7 +98,7 @@ export const DevicePairingCard: React.FC<{
               : 'Or on another device of yours: Security Center → “Connect a device” → enter the code.'}
           </span>
         </li>
-        <li className="flex items-start gap-2">
+        {link && <li className="flex items-start gap-2">
           <ExternalLink className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" />
           <span>
             {isRu ? 'Или открой ссылку в браузере, где ты вошёл в панель: ' : 'Or open the link in a browser signed in to the panel: '}
@@ -89,7 +113,7 @@ export const DevicePairingCard: React.FC<{
               {verificationUri}
             </a>
           </span>
-        </li>
+        </li>}
       </ol>
 
       <div className="flex items-center justify-center gap-2 text-xs text-muted">

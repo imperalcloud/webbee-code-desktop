@@ -221,3 +221,13 @@ export function savePersistedAgentSessions(sessions: AgentSessionRuntimeState[])
     // ignore quota / storage errors
   }
 }
+
+
+/**
+ * The one id an agent has in the cloud (owner 12-13: sharing with a desktop agent failed - the local id is unknown
+ * to the cloud and cannot be checked there). The remote session id, else the session id the cloud gave at the first
+ * turn. Null until the agent has run once: such an agent cannot be shared yet.
+ */
+export function agentCloudId(s: { remoteSessionId?: string | null; activeRunId?: string | null }): string | null {
+  return (s.remoteSessionId && s.remoteSessionId.trim()) || (s.activeRunId && s.activeRunId.trim()) || null;
+}
