@@ -1,4 +1,21 @@
 import { isLiveConfirmation } from './liveConfirmations';
+import { canReleaseOnThisDevice, needsDeviceRelease, signDecision } from '../../lib/deviceRelease';
+
+/** Why the cloud did not take a decision, in plain words (spec 5.4) - never a bare "HTTP 403". */
+export function decisionErrorText(err: { status: number; detail: string; code?: string }, isRu: boolean): string {
+  const human = err.detail && !/^HTTP \d+$/.test(err.detail) && !/^[A-Za-z_]+$/.test(err.detail) ? err.detail : '';
+  const code = (err.code || '').toLowerCase();
+  if (err.status === 401) return isRu ? 'Вход истёк - войди заново и повтори.' : 'Your sign-in expired - sign in again and retry.';
+  if (err.status === 404) return isRu ? 'Этого подтверждения уже нет.' : 'This confirmation is no longer there.';
+  if (err.status === 410 || code.includes('expired')) return isRu ? 'Время на решение вышло.' : 'The time to decide has run out.';
+  if (err.status === 429) return isRu ? 'Слишком часто - попробуй через минуту.' : 'Too many tries - try again in a minute.';
+  if (code.includes('device') || code.includes('assertion'))
+    return isRu ? 'Облако не приняло подтверждение с этого компьютера.' + (human ? ` ${human}` : '') : 'The cloud did not accept this computer’s confirmation.' + (human ? ` ${human}` : '');
+  if (err.status === 403) return human || (isRu ? 'У тебя нет права решать это.' : 'You may not decide this.');
+  if (err.status === 422) return isRu ? `Облако не приняло ответ${human ? `: ${human}` : '.'}` : `The cloud did not take the answer${human ? `: ${human}` : '.'}`;
+  if (err.status >= 500) return isRu ? 'Облако сейчас не отвечает - попробуй ещё раз.' : 'The cloud does not answer now - try again.';
+  return human || (isRu ? `Не получилось (код ${err.status}).` : `It did not work (code ${err.status}).`);
+}
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildPreviewVerificationSnapshot,
@@ -91,6 +108,8 @@ export function useVerificationCenter(
   const [snapshot, setSnapshot] = useState<VerificationSnapshot>(() =>
     previewMode ? buildPreviewVerificationSnapshot() : EMPTY_SNAPSHOT
   );
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
   const [loading, setLoading] = useState<boolean>(!previewMode && Boolean(token));
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [pendingGateId, setPendingGateId] = useState<string | null>(null);
@@ -231,7 +250,23 @@ export function useVerificationCenter(
           return { ok: true };
         }
 
-        const res = await client.decideConfirmation(confirmationId, decision, options);
+        // money / person-only "allow" on this Mac: Touch ID, then this device signs exactly this decision
+        let opts = options;
+        const gate = snapshotRef.current.confirmations.find((g) => g.confirmation_id === confirmationId);
+        const approving = decision === 'approve' || decision === 'confirm' || decision === 'accept';
+        if (approving && needsDeviceRelease(gate) && canReleaseOnThisDevice() && gate && !options?.deviceAssertion) {
+          try {
+            opts = { ...(options ?? {}), ...(await signDecision(gate, 'approve', Boolean(options?.isRu))) };
+          } catch (err) {
+            return {
+              ok: false,
+              error:
+                (options?.isRu ? 'Не подтверждено на этом компьютере: ' : 'Not confirmed on this computer: ') +
+                (err instanceof Error ? err.message : String(err)),
+            };
+          }
+        }
+        const res = await client.decideConfirmation(confirmationId, decision, opts);
         if (mountedRef.current) {
           setSnapshot((prev) => ({
             ...prev,
@@ -264,7 +299,7 @@ export function useVerificationCenter(
             void refresh();
             return { ok: false, alreadyResolved: true, error: err.detail };
           }
-          return { ok: false, error: err.detail };
+          return { ok: false, error: decisionErrorText(err, Boolean(options?.isRu)) };
         }
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       } finally {

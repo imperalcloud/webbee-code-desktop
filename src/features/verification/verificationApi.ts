@@ -511,14 +511,15 @@ export class VerificationApiClient {
       let code: string | undefined;
       try {
         const body = asRecord(await response.json());
-        const d = body.detail ?? body.message ?? body.error;
+        // the gateway sends detail as text or as an object {error|code, message} (spec 5.4: the reason in words)
+        const inner = body.detail && typeof body.detail === 'object' ? asRecord(body.detail) : null;
+        const d = inner ? inner.message ?? inner.detail ?? inner.error : body.detail ?? body.message ?? body.error;
         if (typeof d === 'string' && d.trim()) {
           detail = d.trim();
         }
-        if (typeof body.error === 'string' && body.error.trim()) {
-          code = body.error.trim();
-        } else if (typeof body.code === 'string' && body.code.trim()) {
-          code = body.code.trim();
+        const c = (inner ? inner.code ?? inner.error : undefined) ?? body.code ?? body.error;
+        if (typeof c === 'string' && c.trim()) {
+          code = c.trim();
         }
       } catch {
         // Fallback to HTTP statusText
@@ -593,6 +594,9 @@ export class VerificationApiClient {
     }
     if (options?.deviceAssertion?.trim()) {
       payload.device_assertion = options.deviceAssertion.trim();
+      if (options.deviceNonce) payload.device_nonce = options.deviceNonce;
+      if (typeof options.deviceTs === 'number') payload.device_ts = options.deviceTs;
+      if (options.deviceKeyKind) payload.device_key_kind = options.deviceKeyKind;
     }
 
     let raw: unknown;

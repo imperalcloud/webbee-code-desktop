@@ -15,6 +15,7 @@ import { UiAlert, UiBadge, UiEmpty, type ResolvedLocale } from '../../../lib/ui-
 import type { VerificationCopy } from '../i18n';
 import type { ConfirmationGate, GateDecision } from '../types';
 import { DEFAULT_PANEL_URL } from '../verificationApi';
+import { canReleaseOnThisDevice } from '../../../lib/deviceRelease';
 
 export interface ApprovalsPanelProps {
   gates: ConfirmationGate[];
@@ -98,7 +99,8 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
       // Map DGateCard "cancel" button to gateway /reject (clean Bearer JWT sibling of /accept)
       const decision: GateDecision = rawDecision === "cancel" ? "reject" : (rawDecision as GateDecision);
       const targetGate = gates.find((g) => g.confirmation_id === confirmationId);
-      if (targetGate?.requires_panel_release && (decision === 'confirm' || decision === 'accept')) {
+      // on a Mac the money "allow" goes through Touch ID and this device's key; elsewhere it stays in the panel
+      if (targetGate?.requires_panel_release && (decision === 'confirm' || decision === 'accept') && !canReleaseOnThisDevice()) {
         setFeedback({ kind: 'info', message: copy.panelOnlyError });
         return;
       }

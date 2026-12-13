@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { IdChip } from './IdChip';
 import { LocalTasksPanel, localRunningCount } from './LocalTasksPanel';
 import { useLocalWork } from '../lib/localJobs';
+import { canReleaseOnThisDevice, needsDeviceRelease } from '../lib/deviceRelease';
 import {
   Activity,
   Bot,
   Clock,
+  Fingerprint,
   Globe,
   Laptop,
   Layers,
@@ -235,20 +237,23 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
     const res = await onDecideConfirmation(gate.confirmation_id, decision, {
       actionId: gate.action_id,
       answer: decision === 'answer' ? answerText : undefined,
+      isRu,
     });
     if (res.alreadyResolved) {
       setGateFeedback((prev) => ({
         ...prev,
-        [gate.confirmation_id]: isRu
-          ? 'Уже решено на другом устройстве (409)'
-          : 'Already resolved on another device (409)',
+        [gate.confirmation_id]: isRu ? 'Уже решено на другом устройстве' : 'Already decided on another device',
       }));
     } else if (res.panelOnly) {
       setGateFeedback((prev) => ({
         ...prev,
-        [gate.confirmation_id]: isRu
-          ? 'Требуется подтверждение в веб-панели'
-          : 'Requires Web Panel release',
+        [gate.confirmation_id]: canReleaseOnThisDevice()
+          ? isRu
+            ? 'Облако пока не принимает подтверждение с этого компьютера - разреши в веб-панели'
+            : 'The cloud does not take a release from this computer yet - allow it in the web panel'
+          : isRu
+            ? 'Это разрешается только в веб-панели'
+            : 'This is allowed only in the web panel',
       }));
     } else if (!res.ok && res.error) {
       setGateFeedback((prev) => ({
@@ -625,7 +630,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                       </div>
                     )}
 
-                    {gate.human_only && gate.requires_panel_release ? (
+                    {gate.human_only && gate.requires_panel_release && !canReleaseOnThisDevice() ? (
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[10px] text-[var(--imp-color-text-muted)]">
                           {isRu ? 'Подтверждается в веб-панели' : 'Web Panel release required'}
@@ -674,7 +679,16 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                             onClick={() => void handleGateDecision(gate, 'approve')}
                             className="flex-1 px-2 py-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-success)]/18 border border-[var(--imp-color-success)]/40 text-[var(--imp-color-success)] text-[10px] font-semibold hover:bg-[var(--imp-color-success)]/25 disabled:opacity-50"
                           >
-                            {isRu ? 'Одобрить' : 'Approve'}
+                            {needsDeviceRelease(gate) && canReleaseOnThisDevice() ? (
+                              <span className="inline-flex items-center gap-1" title={isRu ? 'Подтвердишь пальцем (Touch ID) или паролем Mac' : 'Confirm with Touch ID or the Mac password'}>
+                                <Fingerprint className="h-3 w-3" />
+                                {isRu ? 'Одобрить с Touch ID' : 'Allow with Touch ID'}
+                              </span>
+                            ) : isRu ? (
+                              'Одобрить'
+                            ) : (
+                              'Approve'
+                            )}
                           </button>
                           <button
                             type="button"

@@ -13,6 +13,8 @@ pub mod agent;
 #[cfg(desktop)]
 pub mod jobs;
 #[cfg(desktop)]
+pub mod device_key;
+#[cfg(desktop)]
 pub mod cache_store;
 #[cfg(desktop)]
 pub mod byollm;
@@ -78,6 +80,8 @@ pub fn run() {
             tray::tray_set_security_state,
             tray::set_app_badge,
             tray::tray_set_tasks_state,
+            device_key::device_key_public,
+            device_key::device_key_sign_decision,
             jobs::jobs_held,
             jobs::jobs_release,
             jobs::jobs_scan,

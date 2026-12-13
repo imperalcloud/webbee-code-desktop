@@ -45,6 +45,7 @@ import { GlobalLoadingBar } from './components/GlobalLoadingBar';
 import { TierChangeNotice } from './components/TierChangeNotice';
 import { listServerConnections } from './lib/serverConnections';
 import { startJobReporter } from './lib/localJobs';
+import { registerDeviceKey } from './lib/deviceRelease';
 import { SERVER_CONNECTIONS_CHANGED } from './components/ServerConnections';
 import { clearOutbox, isNetworkFailure, setOutboxOwner, startOutboxWorker } from './lib/outbox';
 import { getConnectivity, subscribeConnectivity, startConnectivity } from './lib/connectivity';
@@ -799,6 +800,12 @@ export function App() {
     if (!user) return;
     return startJobReporter();
   }, [user]);
+
+  // this Mac's public key goes to its session once per sign-in: money "allow" then works with Touch ID here
+  useEffect(() => {
+    const account = user?.user_id || user?.imperal_id;
+    if (account) void registerDeviceKey(account);
+  }, [user?.user_id, user?.imperal_id]);
 
   // the outbox belongs to the signed-in account only
   useEffect(() => {

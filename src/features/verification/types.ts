@@ -14,6 +14,12 @@ export interface DecisionRequestOptions {
   actionId?: string;
   answer?: string;
   deviceAssertion?: string;
+  /** the one-time number and time the device signed with (spec 5.2) */
+  deviceNonce?: string;
+  deviceTs?: number;
+  deviceKeyKind?: string;
+  /** the person's language, for the system dialog */
+  isRu?: boolean;
 }
 
 export type VerificationSection = 'all' | 'approvals' | 'device' | 'sessions' | 'agents';
