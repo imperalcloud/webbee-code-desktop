@@ -9,6 +9,9 @@ import {
   Sparkles,
   Terminal as TerminalIcon,
   ShieldCheck,
+  Network,
+  Lock,
+  Code2,
 } from 'lucide-react';
 import {
   DWorkspaceShell,
@@ -1290,11 +1293,33 @@ export function App() {
                   {platformCaps.isMobile ? 'Webbee Mobile' : 'Webbee Desktop'}
                 </div>
                 <div className="text-xs font-medium uppercase tracking-[0.28em] text-white/50">Imperal Cloud OS</div>
-                <div className="mt-2 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-2xs text-white/70 backdrop-blur">
-                  <ShieldCheck className="h-3 w-3 text-emerald-400" />
-                  <span>ICNLI-compliant</span>
-                  <span className="text-white/30">·</span>
-                  <span>{resolvedLocale === 'ru' ? 'экосистема Imperal' : 'the Imperal ecosystem'}</span>
+                {/* what Imperal is (owner 12-13): ICNLI-compliant, decentralized, post-quantum keys (Sovereign Wire and the
+                    Vault CA), open core + protocol */}
+                <div className="mt-1 text-sm text-white/80">
+                  {resolvedLocale === 'ru' ? 'Экосистема для ИИ, агентов и людей' : 'The ecosystem for AI, agents and people'}
+                </div>
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 max-w-[520px]">
+                  {(resolvedLocale === 'ru'
+                    ? [['shield', 'ICNLI-compliant'], ['net', 'Полностью децентрализована'], ['lock', 'Постквантовая защита'], ['code', 'Открытое ядро и протокол']]
+                    : [['shield', 'ICNLI-compliant'], ['net', 'Fully decentralized'], ['lock', 'Post-quantum protection'], ['code', 'Open-source core & protocol']]
+                  ).map(([icon, label], i) => (
+                    <span
+                      key={label}
+                      className="portal-chip inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-2xs text-white/75 backdrop-blur"
+                      style={{ animationDelay: `${0.25 + i * 0.18}s` }}
+                    >
+                      {icon === 'shield' ? (
+                        <ShieldCheck className="h-3 w-3 text-emerald-400" />
+                      ) : icon === 'net' ? (
+                        <Network className="h-3 w-3 text-sky-400" />
+                      ) : icon === 'lock' ? (
+                        <Lock className="h-3 w-3 text-amber-400" />
+                      ) : (
+                        <Code2 className="h-3 w-3 text-fuchsia-400" />
+                      )}
+                      <span>{label}</span>
+                    </span>
+                  ))}
                 </div>
               </div>
               <div className="text-xs text-white/70 flex items-center gap-2.5">

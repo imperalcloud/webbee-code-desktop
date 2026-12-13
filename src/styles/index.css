@@ -484,3 +484,8 @@
 @media (prefers-reduced-motion: reduce) {
   .portal-loader-beam, .portal-loader-glow, .portal-dots > span { animation: none; }
 }
+
+/* the trust chips of the entrance come in one by one */
+@keyframes portal-chip-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+.portal-chip { opacity: 0; animation: portal-chip-in 0.5s ease-out forwards; }
+@media (prefers-reduced-motion: reduce) { .portal-chip { opacity: 1; animation: none; } }
