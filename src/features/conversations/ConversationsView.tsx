@@ -1,3 +1,4 @@
+import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
 import { useStickToBottom } from '../../lib/stickToBottom';
 import { agentCloudId, turnAnswerIndex } from './agentSessionsStore';
@@ -3242,15 +3243,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   const uploadSingleBrowserFile = useCallback(
     async (clientId: string, file: File) => {
-      const MAX_BROWSER_UPLOAD_BYTES = 29 * 1024 * 1024;
+      const MAX_BROWSER_UPLOAD_BYTES = MAX_FILE_BUS_UPLOAD_BYTES;
       if (file.size > MAX_BROWSER_UPLOAD_BYTES) {
         const msg = isRu
-          ? `Файл превышает лимит 29 МБ: ${file.name || 'file'}`
-          : `File exceeds 29 MB limit: ${file.name || 'file'}`;
+          ? `Файл превышает лимит ${MAX_FILE_MB} МБ: ${file.name || 'file'}`
+          : `File exceeds ${MAX_FILE_MB} MB limit: ${file.name || 'file'}`;
         upsertAttachmentEntry(clientId, {
           status: 'error',
           progress: undefined,
-          error: isRu ? 'Превышен лимит 29 МБ' : 'Exceeds 29 MB limit',
+          error: isRu ? `Превышен лимит ${MAX_FILE_MB} МБ` : `Exceeds ${MAX_FILE_MB} MB limit`,
         });
         setError(msg);
         return;

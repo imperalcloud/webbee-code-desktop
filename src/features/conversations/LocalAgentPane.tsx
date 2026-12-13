@@ -1,3 +1,4 @@
+import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
 import { AgentAccessPanel, rightWord, useAgentShares } from '../../components/AgentAccessPanel';
 import { useStickToBottom } from '../../lib/stickToBottom';
 import { agentCloudId } from './agentSessionsStore';
@@ -732,11 +733,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         );
       };
 
-      if (file.size > 29 * 1024 * 1024) {
+      if (file.size > MAX_FILE_BUS_UPLOAD_BYTES) {
         updateItem({
           status: 'error',
           progress: 0,
-          error: isRu ? 'Превышен лимит 29 МБ' : 'Exceeds 29 MB limit',
+          error: isRu ? `Превышен лимит ${MAX_FILE_MB} МБ` : `Exceeds ${MAX_FILE_MB} MB limit`,
         });
         return;
       }

@@ -48,6 +48,12 @@ pub fn run() {
     desktop::ensure_linux_desktop_identity();
 
     tauri::Builder::default()
+        // one running copy per computer account, registered first (owner 12-13: Linux showed two tray icons - a
+        // second launch started a second app; macOS keeps one copy by itself): a second launch shows the running
+        // window and ends
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            lifecycle::show_main(app);
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
         .invoke_handler(tauri::generate_handler![

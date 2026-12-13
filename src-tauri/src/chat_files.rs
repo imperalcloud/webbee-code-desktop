@@ -21,8 +21,12 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
 
-pub const MAX_LOCAL_FILE_BYTES: u64 = 29 * 1024 * 1024;
-const MAX_BASE64_LEN: usize = 39 * 1024 * 1024;
+/// One file limit for every upload door (owner 12-13): the gateway takes 50 MB on /v1/files on every layer; the
+/// app's side holds the same number in src/lib/fileLimits.ts.
+pub const MAX_LOCAL_FILE_BYTES: u64 = 50 * 1024 * 1024;
+/// The same file as base64 plus room for the JSON around it.
+pub const MAX_BASE64_LEN: usize = ((MAX_LOCAL_FILE_BYTES as usize) / 3 + 1) * 4 + 1024;
+pub const FILE_TOO_LARGE: &str = "File exceeds 50 MB upload limit";
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct FileRef {
@@ -418,7 +422,7 @@ async fn upload_raw_bytes_to_bus(
             unsupported: false,
             payment_required: false,
             file: None,
-            error: Some("File exceeds 29 MB upload limit".to_string()),
+            error: Some(FILE_TOO_LARGE.to_string()),
         });
     }
 
@@ -588,7 +592,7 @@ pub async fn files_upload_bytes(
             unsupported: false,
             payment_required: false,
             file: None,
-            error: Some("File exceeds 29 MB upload limit".to_string()),
+            error: Some(FILE_TOO_LARGE.to_string()),
         });
     }
     let bytes = b64_decode(&data_base64)?;
@@ -649,7 +653,7 @@ pub async fn files_upload_local_path(
             unsupported: false,
             payment_required: false,
             file: None,
-            error: Some("File exceeds 29 MB upload limit".to_string()),
+            error: Some(FILE_TOO_LARGE.to_string()),
         });
     }
     let bytes = fs::read(p).map_err(|e| format!("Cannot read file {}: {}", name, e))?;
@@ -1148,8 +1152,8 @@ pub async fn chat_upload_local_file(
             status: 413,
             payment_required: false,
             items: Vec::new(),
-            rejected: vec![json!({ "name": name, "reason": "File exceeds 29 MB upload limit" })],
-            error: Some("File exceeds 29 MB upload limit".to_string()),
+            rejected: vec![json!({ "name": name, "reason": FILE_TOO_LARGE })],
+            error: Some(FILE_TOO_LARGE.to_string()),
         });
     }
 

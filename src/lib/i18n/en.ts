@@ -77,7 +77,7 @@ export const EN_MESSAGES: Record<string, string> = {
   'chat.attach_soon': 'Files · Soon',
   'chat.attach_soon_desc': 'File uploads in desktop chat are coming soon',
   'chat.attach_drop_title': 'Attach files to message',
-  'chat.attach_drop_hint': 'Up to 29 MB per file · up to 10 per upload · max 20 per message',
+  'chat.attach_drop_hint': 'Up to 50 MB per file · up to 10 per upload · max 20 per message',
   'chat.attach_uploading': 'Uploading...',
   'chat.attach_ready': 'Ready',
   'chat.attach_failed': 'Failed',

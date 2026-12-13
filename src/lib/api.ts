@@ -1,3 +1,4 @@
+import { FILE_TOO_LARGE, MAX_FILE_BUS_BASE64_LEN } from './fileLimits';
 import { gatewayFetch, invokeCommand, isTauriEnvironment } from './bridge';
 import { beginGlobalLoading } from './globalLoading';
 import { getClientSurface } from '../features/mobile/platform';
@@ -571,14 +572,14 @@ class ApiClient {
     data_base64: string;
     user_id?: string;
   }): Promise<ChatFileUploadResult> {
-    if (params.data_base64.length > 38 * 1024 * 1024) {
+    if (params.data_base64.length > MAX_FILE_BUS_BASE64_LEN) {
       return {
         ok: false,
         status: 413,
         payment_required: false,
         items: [],
-        rejected: [{ name: params.name, reason: 'File exceeds 29 MB upload limit' }],
-        error: 'File exceeds 29 MB upload limit',
+        rejected: [{ name: params.name, reason: FILE_TOO_LARGE }],
+        error: FILE_TOO_LARGE,
       };
     }
 

@@ -1,3 +1,4 @@
+import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useStickToBottom } from '../../lib/stickToBottom';
 import { agentCloudId } from '../conversations/agentSessionsStore';
@@ -282,7 +283,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
 
   const uploadCoworkingFile = useCallback(
     async (attId: string, file: File) => {
-      const MAX_BYTES = 29 * 1024 * 1024;
+      const MAX_BYTES = MAX_FILE_BUS_UPLOAD_BYTES;
       if (file.size > MAX_BYTES) {
         setCoworkingAttachments((prev) =>
           prev.map((item) =>
@@ -291,7 +292,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                   ...item,
                   status: 'error',
                   progress: undefined,
-                  error: isRu ? 'Превышен лимит 29 МБ' : 'Exceeds 29 MB limit',
+                  error: isRu ? `Превышен лимит ${MAX_FILE_MB} МБ` : `Exceeds ${MAX_FILE_MB} MB limit`,
                 }
               : item
           )

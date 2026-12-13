@@ -77,7 +77,7 @@ export const RU_CORE_MESSAGES: Record<string, string> = {
   'chat.attach_soon': 'Файлы · Скоро',
   'chat.attach_soon_desc': 'Загрузка файлов в чат скоро появится',
   'chat.attach_drop_title': 'Прикрепить файлы к сообщению',
-  'chat.attach_drop_hint': 'До 29 МБ на файл · до 10 за раз · не более 20 в сообщении',
+  'chat.attach_drop_hint': 'До 50 МБ на файл · до 10 за раз · не более 20 в сообщении',
   'chat.attach_uploading': 'Загрузка...',
   'chat.attach_ready': 'Готово',
   'chat.attach_failed': 'Ошибка',

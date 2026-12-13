@@ -27,8 +27,8 @@ import type {
   FileRef,
 } from '../types';
 
-export const MAX_FILE_BUS_UPLOAD_BYTES = 29 * 1024 * 1024;
-export const MAX_FILE_BUS_BASE64_LEN = 39 * 1024 * 1024;
+import { FILE_TOO_LARGE, MAX_FILE_BUS_BASE64_LEN, MAX_FILE_BUS_UPLOAD_BYTES } from './fileLimits';
+export { MAX_FILE_BUS_BASE64_LEN, MAX_FILE_BUS_UPLOAD_BYTES };
 
 export interface UploadFileInput {
   name: string;
@@ -293,7 +293,7 @@ export function createHttpFileBusTransport(
           status: 413,
           mode: 'error',
           file: null,
-          error: 'File exceeds 29 MB upload limit',
+          error: FILE_TOO_LARGE,
         };
       }
 

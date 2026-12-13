@@ -3777,14 +3777,14 @@ pub async fn chat_upload_file(
     data_base64: String,
     gateway_url: Option<String>,
 ) -> Result<ChatFileUploadResult, String> {
-    if data_base64.len() > 38 * 1024 * 1024 {
+    if data_base64.len() > crate::chat_files::MAX_BASE64_LEN {
         return Ok(ChatFileUploadResult {
             ok: false,
             status: 413,
             payment_required: false,
             items: Vec::new(),
-            rejected: vec![json!({ "name": name, "reason": "File exceeds 29 MB upload limit" })],
-            error: Some("File exceeds 29 MB upload limit".to_string()),
+            rejected: vec![json!({ "name": name, "reason": crate::chat_files::FILE_TOO_LARGE })],
+            error: Some(crate::chat_files::FILE_TOO_LARGE.to_string()),
         });
     }
 
