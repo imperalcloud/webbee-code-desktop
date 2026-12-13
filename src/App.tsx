@@ -771,7 +771,7 @@ export function App() {
     }
   }, [activeNav, enabledModules]);
 
-  // the tray's "My servers (SSH)" item: how many and whether one cannot be reached - after sign-in, every
+  // the tray's "Cloud SSH" item: how many and whether one cannot be reached - after sign-in, every
   // 5 minutes and whenever the list changes in Settings
   useEffect(() => {
     if (!isTauriEnvironment()) return;

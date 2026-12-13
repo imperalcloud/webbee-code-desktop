@@ -88,7 +88,7 @@ export interface UnifiedSessionsHubProps {
   onAttachConnectedSession?: (session: SessionsHubConnectedSession) => void;
   onOpenAgentsRoom?: (roomId?: string) => void;
   onOpenPendingControl?: () => void;
-  /** the Servers tab's "Manage servers" (Settings -> My servers); without it the tab is not shown */
+  /** the Servers tab's "Manage servers" (Settings -> Cloud SSH); without it the tab is not shown */
   onManageServers?: () => void;
   /** changes when the computer's tray asks to open "control from afar" */
   openRemoteSignal?: number;

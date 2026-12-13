@@ -1087,7 +1087,7 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
             if let Some(server_id) = id.strip_prefix(MENU_SERVER_PREFIX) {
-                // a server's line: Settings -> My servers, and its connection is checked at once
+                // a server's line: Settings -> Cloud SSH, and its connection is checked at once
                 open_settings_in_app(app, Some("servers"));
                 if let Some(win) = app.get_webview_window(crate::desktop::MAIN_WINDOW_LABEL) {
                     let _ = win.emit("tray-server-check", server_id.to_string());
@@ -1336,12 +1336,12 @@ pub fn security_menu_text(level: &str, count: u32) -> String {
 /// The tray item of the user's servers (SSH): how many, and red when one cannot be reached.
 pub fn servers_menu_text(known: bool, total: u32, unreachable: u32) -> String {
     if !known {
-        return "My servers (SSH)…".to_string();
+        return "Cloud SSH…".to_string();
     }
     match (total, unreachable) {
-        (0, _) => "My servers (SSH) - add one…".to_string(),
-        (t, 0) => format!("🟢 My servers (SSH) - {}", t),
-        (t, b) => format!("🔴 My servers (SSH) - {} of {} cannot be reached", b, t),
+        (0, _) => "Cloud SSH - add a server…".to_string(),
+        (t, 0) => format!("🟢 Cloud SSH - {}", t),
+        (t, b) => format!("🔴 Cloud SSH - {} of {} cannot be reached", b, t),
     }
 }
 
@@ -1650,10 +1650,10 @@ mod servers_menu_tests {
 
     #[test]
     fn the_servers_item_says_how_many_and_which_fail() {
-        assert_eq!(servers_menu_text(false, 0, 0), "My servers (SSH)…");
-        assert_eq!(servers_menu_text(true, 0, 0), "My servers (SSH) - add one…");
-        assert_eq!(servers_menu_text(true, 3, 0), "🟢 My servers (SSH) - 3");
-        assert_eq!(servers_menu_text(true, 3, 1), "🔴 My servers (SSH) - 1 of 3 cannot be reached");
+        assert_eq!(servers_menu_text(false, 0, 0), "Cloud SSH…");
+        assert_eq!(servers_menu_text(true, 0, 0), "Cloud SSH - add a server…");
+        assert_eq!(servers_menu_text(true, 3, 0), "🟢 Cloud SSH - 3");
+        assert_eq!(servers_menu_text(true, 3, 1), "🔴 Cloud SSH - 1 of 3 cannot be reached");
         let s = super::TrayServer { id: "c1".into(), label: "prod".into(), address: "root@1.2.3.4:22".into(), status: "connected".into() };
         assert_eq!(super::server_line(&s), "🟢 prod — root@1.2.3.4:22");
         let s = super::TrayServer { id: "c2".into(), label: "".into(), address: "5.6.7.8".into(), status: "error".into() };

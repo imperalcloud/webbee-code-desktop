@@ -15,7 +15,7 @@ import {
 } from '../lib/serverConnections';
 
 /**
- * "My servers (SSH)" - the same list as the panel's Connections and the terminal's ssh:<id> targets (owner 12-12:
+ * "Cloud SSH" - the same list as the panel's Connections and the terminal's ssh:<id> targets (owner 12-12:
  * one canonical place for the whole system). Webbee can run commands on these servers from any surface; every
  * command asks first. The sign-in secret is sent once and wiped from memory at once, win or lose.
  */
@@ -128,7 +128,7 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <Server className="h-4 w-4 text-primary" />
-            <h3 className="text-sm font-semibold text-body">{isRu ? 'Мои серверы (SSH)' : 'My servers (SSH)'}</h3>
+            <h3 className="text-sm font-semibold text-body">Cloud SSH</h3>
           </div>
           <p className="text-xs text-muted mt-1">
             {isRu

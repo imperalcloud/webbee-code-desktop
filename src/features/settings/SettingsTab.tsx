@@ -1,4 +1,5 @@
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
+import { PAGE_BAR_H, sidebarRowClass } from '../../components/SidebarSection';
 import { AppVersionChip } from '../../components/AppVersionChip';
 import React, { useState, useEffect, useCallback } from 'react';
 import { ServerConnections } from '../../components/ServerConnections';
@@ -521,8 +522,8 @@ export function SettingsTab({
       : []),
     {
       id: 'servers',
-      label: isRu ? 'Мои серверы (SSH)' : 'My servers (SSH)',
-      desc: isRu ? 'Где Webbee может выполнять команды' : 'Where Webbee can run commands',
+      label: 'Cloud SSH',
+      desc: isRu ? 'Серверы, где Webbee выполняет команды' : 'Servers where Webbee runs commands',
       icon: <Server className="h-4 w-4" />,
     },
     {
@@ -536,13 +537,14 @@ export function SettingsTab({
   return (
     <div className="flex flex-col md:flex-row h-full w-full bg-app overflow-hidden">
       {/* Left Settings Navigation */}
-      <aside className="w-full md:w-[240px] border-b md:border-b-0 md:border-r border-hair bg-panel flex flex-col shrink-0">
-        <div className="px-4 py-2.5 md:py-3.5 border-b border-hair">
+      {/* the one layout of every screen (components/SidebarSection): same sidebar width, top, rows and page bar */}
+      <aside className="w-full md:w-72 border-b md:border-b-0 md:border-r border-hair bg-panel flex flex-col shrink-0">
+        <div className={`${PAGE_BAR_H} px-4 border-b border-hair flex flex-col justify-center shrink-0`}>
           <h2 className="text-sm font-semibold text-body">{t('settings.title')}</h2>
-          <p className="hidden md:block text-xs text-muted mt-0.5">{t('settings.subtitle')}</p>
+          <p className="hidden md:block text-xs text-muted truncate">{t('settings.subtitle')}</p>
         </div>
 
-        <nav className="p-2 flex flex-wrap md:flex-nowrap md:flex-col gap-1 md:overflow-y-auto md:flex-1">
+        <nav className="p-2 flex flex-wrap md:flex-nowrap md:flex-col gap-0.5 md:overflow-y-auto md:flex-1">
           {navItems.map((item) => {
             const active = section === item.id;
             return (
@@ -550,10 +552,8 @@ export function SettingsTab({
                 key={item.id}
                 type="button"
                 onClick={() => setSection(item.id)}
-                className={`flex items-center md:items-start gap-1.5 md:gap-2.5 px-2.5 py-1.5 md:px-3 md:py-2.5 rounded-xl text-left transition-colors shrink-0 md:shrink ${
-                  active
-                    ? 'bg-[var(--imp-color-primary)]/12 text-body border border-[var(--imp-color-primary)]/30'
-                    : 'text-muted hover:text-body hover:bg-card/60 border border-transparent'
+                className={`${sidebarRowClass(active)} flex items-center md:items-start gap-2 text-left shrink-0 md:shrink ${
+                  active ? 'text-body' : 'text-muted hover:text-body'
                 }`}
               >
                 <span className={`md:mt-0.5 ${active ? 'text-primary' : 'text-muted'}`}>
@@ -585,7 +585,7 @@ export function SettingsTab({
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Sticky Action Bar */}
-        <div className="px-4 sm:px-6 py-3 border-b border-hair bg-panel/80 flex items-center justify-between gap-3 shrink-0">
+        <div className={`${PAGE_BAR_H} px-4 sm:px-6 border-b border-hair bg-panel flex items-center justify-between gap-3 shrink-0`}>
           <div className="flex items-center gap-2 min-w-0">
             {savedToast && (
               <span className="inline-flex items-center gap-1.5 text-xs text-body">

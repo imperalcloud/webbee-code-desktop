@@ -523,7 +523,7 @@ export const StartLauncher: React.FC = () => {
       },
       {
         id: 'nav-servers',
-        label: isRu ? 'Мои серверы (SSH)' : 'My servers (SSH)',
+        label: 'Cloud SSH',
         description: isRu ? 'Серверы, где Webbee может выполнять команды: добавить, проверить, отключить' : 'Servers Webbee can run commands on: add, check, disconnect',
         icon: 'settings',
         keywords: ['ssh', 'server', 'servers', 'connections', 'cloud ssh', 'сервер', 'серверы', 'подключения', 'ключ'],

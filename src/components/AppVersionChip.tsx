@@ -70,9 +70,8 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
               : 'border-hair bg-app text-body hover:border-[var(--imp-color-primary)]'
           }`}
         >
-          {actionLabel}
+          {note || actionLabel}
         </button>
-        {note && <span className="text-2xs text-muted text-center">{note}</span>}
       </div>
     );
   }
