@@ -1,4 +1,5 @@
 import React from 'react';
+import { requestDeployAgent } from '../lib/deployAgentRequest';
 import {
   Bot,
   Clock,
@@ -327,7 +328,15 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
           />
         )}
 
-        {activeNav === 'agents' && enabledModules?.agents !== false && <AgentsRoomView />}
+        {activeNav === 'agents' && enabledModules?.agents !== false && (
+          <AgentsRoomView
+            // "New agent" in the Agents room runs the one folder-agent start of Chats (no second copy)
+            onDeployLocal={() => {
+              requestDeployAgent();
+              setActiveNav('conversation');
+            }}
+          />
+        )}
 
         {activeNav === 'verify' && (
           <div className="h-full w-full overflow-y-auto p-4 sm:p-6">

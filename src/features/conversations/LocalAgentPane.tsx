@@ -895,7 +895,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       data-session-slot={session.slotId}
     >
       {/* Compact Session Header Bar */}
-      <div className="px-3 sm:px-4 py-2 border-b border-hair bg-panel/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div className="min-h-14 px-3 sm:px-4 py-2 border-b border-hair bg-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"

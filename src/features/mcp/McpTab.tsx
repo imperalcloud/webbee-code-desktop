@@ -1,7 +1,29 @@
-import React, { useState } from 'react';
-import { Database, Plus, RefreshCw, CheckCircle2, AlertCircle, Play, Trash2, Zap } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Database, Globe, Play, Plus, Trash2, Zap } from 'lucide-react';
 import { McpServerConfig } from '../../types';
 import { invokeCommand } from '../../lib/bridge';
+import { UiAlert, UiEmpty, useI18n } from '../../lib/ui-helpers';
+import {
+  AppCard,
+  AppCardButton,
+  AppCardConfirmButton,
+  AppCardIconBox,
+  type AppCardTone,
+} from '../../components/AppCard';
+import {
+  CatalogGrid,
+  CatalogPage,
+  CatalogSelect,
+  CatalogToolbar,
+  CatalogToolbarButton,
+} from '../../components/CatalogPage';
+
+type McpStatusFilter = 'all' | 'connected' | 'not_tested' | 'error';
+
+function commandLine(server: McpServerConfig): string {
+  if (server.url) return server.url;
+  return [server.command, ...(server.args || [])].filter(Boolean).join(' ');
+}
 
 interface McpTabProps {
   servers: McpServerConfig[];
@@ -15,6 +37,58 @@ export function McpTab({ servers, setServers }: McpTabProps) {
   const [newServerArgs, setNewServerArgs] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<McpStatusFilter>('all');
+  const [reloading, setReloading] = useState(false);
+  const { t, locale } = useI18n();
+  const isRu = locale === 'ru';
+
+  const filteredServers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return servers.filter((s) => {
+      if (statusFilter === 'connected' && s.status !== 'connected') return false;
+      if (statusFilter === 'error' && s.status !== 'error') return false;
+      if (statusFilter === 'not_tested' && (s.status === 'connected' || s.status === 'error')) return false;
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.id.toLowerCase().includes(q) ||
+        commandLine(s).toLowerCase().includes(q) ||
+        (s.tools || []).some((tool) => tool.toLowerCase().includes(q))
+      );
+    });
+  }, [servers, search, statusFilter]);
+
+  // Re-read the saved server list; keeps the last test result of servers that are still there
+  const handleReload = async () => {
+    setReloading(true);
+    try {
+      const list = await invokeCommand<McpServerConfig[]>('get_mcp_servers');
+      if (Array.isArray(list)) {
+        setServers((prev) =>
+          list.map((saved) => {
+            const known = prev.find((p) => p.id === saved.id);
+            return known
+              ? {
+                  ...saved,
+                  status: known.status,
+                  tool_count: known.tool_count,
+                  tools: known.tools,
+                  last_message: known.last_message,
+                }
+              : saved;
+          })
+        );
+      }
+    } catch (e: unknown) {
+      setStatusMessage({
+        type: 'error',
+        text: `${isRu ? 'Не удалось прочитать список MCP-серверов' : 'Failed to read MCP servers'}: ${String(e)}`,
+      });
+    } finally {
+      setReloading(false);
+    }
+  };
 
   const handleTestServer = async (id: string) => {
     setTestingId(id);
@@ -151,196 +225,204 @@ export function McpTab({ servers, setServers }: McpTabProps) {
     }
   };
 
-  return (
-    <div className="max-w-4xl mx-auto flex flex-col gap-6">
-      {/* Header Banner */}
-      <div className="relative overflow-hidden rounded-2xl border border-hair bg-card p-5 sm:p-6">
-        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-          <div className="flex flex-col gap-2 max-w-xl min-w-0">
-            <div className="flex items-center gap-2">
-              <Database className="h-4 w-4 text-primary shrink-0" />
-              <span className="text-xs font-semibold uppercase tracking-wider text-body/85">
-                Model Context Protocol Hub
-              </span>
-            </div>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-body">
-              Extensible Tool Servers
-            </h1>
-            <p className="text-xs text-body/75 leading-relaxed">
-              Connect external tools, databases, and services to your Webbee Brain. Configured MCP servers are available directly in your agent terminal and workspace sessions.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              onClick={handleQuickConnectImperal}
-              className="flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border border-hair bg-panel px-3 py-2 text-xs font-medium text-body hover:border-primary transition-colors"
-            >
-              <Zap className="h-3.5 w-3.5 text-primary shrink-0" />
-              <span>Preset: Imperal Hub</span>
-            </button>
-            <button
-              onClick={() => setShowAddForm(!showAddForm)}
-              className="flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-[var(--imp-color-text-on-primary)] hover:opacity-90 transition-opacity"
-            >
-              <Plus className="h-3.5 w-3.5 shrink-0" />
-              <span>Add Server</span>
-            </button>
-          </div>
-        </div>
+  const statusOf = (server: McpServerConfig): { label: string; tone: AppCardTone } => {
+    if (server.enabled === false) return { label: isRu ? 'Выключен' : 'Disabled', tone: 'default' };
+    if (server.status === 'connected') return { label: isRu ? 'Подключён' : 'Connected', tone: 'success' };
+    if (server.status === 'error') return { label: isRu ? 'Ошибка' : 'Error', tone: 'danger' };
+    return { label: isRu ? 'Не проверен' : 'Not tested', tone: 'default' };
+  };
 
-        {statusMessage && (
-          <div
-            className={`mt-4 rounded-lg p-3 text-xs flex items-center gap-2 border ${
-              statusMessage.type === 'success'
-                ? 'bg-[var(--imp-color-success)]/10 text-[var(--imp-color-success)] border-[var(--imp-color-success)]/20'
-                : 'bg-[var(--imp-color-danger)]/10 text-[var(--imp-color-danger)] border-[var(--imp-color-danger)]/20'
-            }`}
-          >
-            {statusMessage.type === 'success' ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-            ) : (
-              <AlertCircle className="h-4 w-4 shrink-0" />
-            )}
-            <span>{statusMessage.text}</span>
-          </div>
-        )}
-      </div>
+  const inputClass =
+    'h-8 rounded-lg border border-hair bg-panel px-3 text-xs text-body placeholder:text-muted focus:outline-none focus:border-[var(--imp-color-primary)]';
+
+  return (
+    <CatalogPage
+      testId="apps-mcp"
+      toolbar={
+        <CatalogToolbar
+          search={search}
+          onSearch={setSearch}
+          placeholder={isRu ? 'Поиск MCP-серверов...' : 'Search MCP servers...'}
+          clearLabel={t('apps.close')}
+          filters={
+            <CatalogSelect<McpStatusFilter>
+              label={isRu ? 'Статус' : 'Status'}
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { value: 'all', label: isRu ? 'Все' : 'All' },
+                { value: 'connected', label: isRu ? 'Подключён' : 'Connected' },
+                { value: 'not_tested', label: isRu ? 'Не проверен' : 'Not tested' },
+                { value: 'error', label: isRu ? 'Ошибка' : 'Error' },
+              ]}
+            />
+          }
+          actions={
+            <>
+              <CatalogToolbarButton
+                icon={<Zap className="h-3.5 w-3.5 text-primary" />}
+                label={isRu ? 'Подключить Imperal MCP' : 'Add Imperal MCP'}
+                title={
+                  isRu
+                    ? 'Добавить готовый сервер imperal-mcp и проверить подключение'
+                    : 'Add the ready imperal-mcp server and test the connection'
+                }
+                onClick={() => void handleQuickConnectImperal()}
+              />
+              <CatalogToolbarButton
+                primary
+                icon={<Plus className="h-3.5 w-3.5" />}
+                label={isRu ? 'Добавить сервер' : 'Add server'}
+                onClick={() => setShowAddForm(!showAddForm)}
+              />
+            </>
+          }
+          onRefresh={() => void handleReload()}
+          refreshing={reloading}
+          refreshLabel={t('apps.refresh')}
+        />
+      }
+    >
+      {statusMessage && (
+        <UiAlert
+          variant={statusMessage.type === 'success' ? 'success' : 'error'}
+          message={statusMessage.text}
+          dismissible
+        />
+      )}
 
       {/* Add Server Form */}
       {showAddForm && (
-        <div className="rounded-xl border border-hair bg-card p-4 flex flex-col gap-3">
-          <h2 className="text-sm font-semibold text-body">Configure New MCP Server</h2>
+        <div className="rounded-xl border border-hair bg-panel p-4 flex flex-col gap-3">
+          <h2 className="text-sm font-semibold text-body">
+            {isRu ? 'Новый MCP-сервер' : 'New MCP server'}
+          </h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <input
               type="text"
-              placeholder="Server Name (e.g. Postgres MCP)"
+              placeholder={isRu ? 'Название (например, Postgres MCP)' : 'Server name (e.g. Postgres MCP)'}
               value={newServerName}
               onChange={e => setNewServerName(e.target.value)}
-              className="rounded-lg border border-hair bg-panel px-3 py-2 text-xs text-body placeholder:text-muted focus:outline-none focus:border-primary"
+              className={inputClass}
             />
             <input
               type="text"
-              placeholder="Command (e.g. npx or docker)"
+              placeholder={isRu ? 'Команда (например, npx или docker)' : 'Command (e.g. npx or docker)'}
               value={newServerCommand}
               onChange={e => setNewServerCommand(e.target.value)}
-              className="rounded-lg border border-hair bg-panel px-3 py-2 text-xs text-body placeholder:text-muted focus:outline-none focus:border-primary"
+              className={inputClass}
             />
             <input
               type="text"
-              placeholder="Arguments (e.g. -y @modelcontextprotocol/server-postgres)"
+              placeholder={
+                isRu
+                  ? 'Аргументы (например, -y @modelcontextprotocol/server-postgres)'
+                  : 'Arguments (e.g. -y @modelcontextprotocol/server-postgres)'
+              }
               value={newServerArgs}
               onChange={e => setNewServerArgs(e.target.value)}
-              className="rounded-lg border border-hair bg-panel px-3 py-2 text-xs text-body placeholder:text-muted focus:outline-none focus:border-primary"
+              className={inputClass}
             />
           </div>
-          <div className="flex justify-end gap-2 mt-2">
-            <button
-              onClick={() => setShowAddForm(false)}
-              className="rounded-lg border border-hair px-3 py-1.5 text-xs text-muted hover:text-body transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleAddServer}
-              className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-[var(--imp-color-text-on-primary)] hover:opacity-90 transition-opacity"
-            >
-              Save Server
-            </button>
+          <div className="flex justify-end gap-2">
+            <AppCardButton label={isRu ? 'Отмена' : 'Cancel'} onClick={() => setShowAddForm(false)} />
+            <AppCardButton
+              variant="primary"
+              label={isRu ? 'Сохранить сервер' : 'Save server'}
+              onClick={() => void handleAddServer()}
+            />
           </div>
         </div>
       )}
 
-      {/* Servers Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {servers.map(server => (
-          <div
-            key={server.id}
-            className="flex flex-col justify-between rounded-xl border border-hair bg-card p-4 hover:border-focus transition-colors"
-          >
-            <div>
-              <div className="flex items-start justify-between">
-                <div>
-                  <h3 className="text-sm font-semibold text-body">{server.name}</h3>
-                  <p className="text-xs font-mono text-muted mt-0.5">type: {server.type}</p>
-                </div>
-                <div className="flex items-center gap-1.5 text-xs font-medium shrink-0">
-                  {server.status === 'connected' ? (
-                    <span className="flex items-center gap-1 text-[var(--imp-color-success)]">
-                      <CheckCircle2 className="h-3 w-3 shrink-0" /> Ready ({server.tool_count ?? 0}{' '}
-                      {(server.tool_count ?? 0) === 1 ? 'tool' : 'tools'})
-                    </span>
-                  ) : server.status === 'error' ? (
-                    <span className="flex items-center gap-1 text-[var(--imp-color-danger)]">
-                      <AlertCircle className="h-3 w-3 shrink-0" /> Error
-                    </span>
-                  ) : (
-                    <span className="text-muted">Disconnected</span>
-                  )}
-                </div>
-              </div>
-
-              <div className="mt-3 rounded-lg border border-hair bg-panel p-2 font-mono text-xs text-muted truncate">
-                {server.command} {server.args?.join(' ')}
-              </div>
-
-              {server.last_message && (
-                <p
-                  className={`mt-2 text-xs leading-snug ${
-                    server.status === 'error'
-                      ? 'text-[var(--imp-color-danger)]'
-                      : 'text-body/75'
-                  }`}
-                >
-                  {server.last_message}
-                </p>
-              )}
-
-              {server.tools && server.tools.length > 0 && (
-                <div className="mt-2.5 flex flex-wrap gap-1">
-                  {server.tools.slice(0, 8).map(toolName => (
-                    <span
-                      key={toolName}
-                      className="rounded-md border border-hair bg-panel px-1.5 py-0.5 font-mono text-2xs text-muted"
-                    >
-                      {toolName}
-                    </span>
-                  ))}
-                  {server.tools.length > 8 && (
-                    <span className="rounded-md border border-hair bg-panel px-1.5 py-0.5 font-mono text-2xs text-primary">
-                      +{server.tools.length - 8} more
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between pt-3 mt-4 border-t border-hair">
-              <span className="text-xs font-mono text-muted">ID: {server.id}</span>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => handleDeleteServer(server.id)}
-                  title="Delete server"
-                  className="rounded-lg border border-hair p-1.5 text-muted hover:text-[var(--imp-color-danger)] transition-colors"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  onClick={() => handleTestServer(server.id)}
-                  disabled={testingId === server.id}
-                  className="flex items-center gap-1.5 rounded-lg border border-hair bg-panel px-2.5 py-1 text-xs font-medium text-body hover:border-primary transition-colors disabled:opacity-50"
-                >
-                  {testingId === server.id ? (
-                    <RefreshCw className="h-3 w-3 animate-spin text-primary" />
-                  ) : (
-                    <Play className="h-3 w-3 text-primary" />
-                  )}
-                  <span>{testingId === server.id ? 'Connecting...' : 'Test Connection'}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
+      {filteredServers.length === 0 ? (
+        <UiEmpty
+          title={
+            servers.length === 0
+              ? isRu
+                ? 'MCP-серверы ещё не добавлены'
+                : 'No MCP servers yet'
+              : isRu
+                ? 'Нет серверов по этому запросу'
+                : 'No MCP servers match your search'
+          }
+          description={
+            isRu
+              ? 'Подключите внешние инструменты, базы данных и сервисы - они станут доступны агенту в терминале и сессиях.'
+              : 'Connect external tools, databases and services - they become available to the agent in the terminal and sessions.'
+          }
+        />
+      ) : (
+        <CatalogGrid>
+          {filteredServers.map(server => {
+            const testing = testingId === server.id;
+            const tools = server.tools || [];
+            const toolCount = server.tool_count ?? server.tools_count ?? (tools.length || undefined);
+            const isError = server.status === 'error';
+            const description = isError
+              ? server.last_message || (isRu ? 'Сервер не ответил' : 'The server did not respond')
+              : tools.length > 0
+                ? `${isRu ? 'Инструменты' : 'Tools'}: ${tools.join(', ')}`
+                : server.last_message;
+            const remote = server.type === 'http' || server.type === 'sse' || Boolean(server.url);
+            return (
+              <AppCard
+                key={server.id}
+                icon={
+                  <AppCardIconBox>
+                    {remote ? <Globe className="h-4 w-4" /> : <Database className="h-4 w-4" />}
+                  </AppCardIconBox>
+                }
+                title={server.name}
+                subtitle={commandLine(server) || server.id}
+                subtitleTitle={`ID: ${server.id} · ${commandLine(server)}`}
+                status={statusOf(server)}
+                description={description}
+                descriptionTone={isError ? 'danger' : 'muted'}
+                descriptionFallback={
+                  isRu
+                    ? 'Ещё не проверен - нажмите «Проверить», чтобы увидеть инструменты сервера.'
+                    : 'Not tested yet - press Test to list the tools of this server.'
+                }
+                meta={{
+                  category: {
+                    label: remote
+                      ? isRu
+                        ? `Удалённый (${server.type || 'http'})`
+                        : `Remote (${server.type || 'http'})`
+                      : isRu
+                        ? 'Локальный (stdio)'
+                        : 'Local (stdio)',
+                  },
+                  tools: toolCount,
+                  toolsTitle: tools.length > 0 ? tools.join(', ') : isRu ? 'Инструменты' : 'Tools',
+                }}
+                secondary={
+                  <AppCardConfirmButton
+                    label={isRu ? 'Удалить' : 'Remove'}
+                    confirmLabel={isRu ? 'Подтвердить удаление?' : 'Confirm removal?'}
+                    icon={<Trash2 className="h-3 w-3" />}
+                    title={isRu ? 'Удалить сервер' : 'Remove server'}
+                    onConfirm={() => void handleDeleteServer(server.id)}
+                  />
+                }
+                primary={
+                  <AppCardButton
+                    variant="primary"
+                    label={
+                      testing ? (isRu ? 'Подключение...' : 'Connecting...') : isRu ? 'Проверить' : 'Test'
+                    }
+                    title={isRu ? 'Проверить подключение' : 'Test connection'}
+                    icon={<Play className="h-3 w-3" />}
+                    busy={testing}
+                    onClick={() => void handleTestServer(server.id)}
+                  />
+                }
+              />
+            );
+          })}
+        </CatalogGrid>
+      )}
+    </CatalogPage>
   );
 }

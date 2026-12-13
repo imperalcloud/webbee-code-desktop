@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { SidebarSectionHeader, sidebarEmptyClass, sidebarRowClass, sidebarSectionClass } from '../../components/SidebarSection';
+import { SidebarSectionHeader, SidebarTop, sidebarEmptyClass, sidebarIconButtonClass, sidebarRowClass, sidebarSectionClass } from '../../components/SidebarSection';
 import {
   Users,
   Bot,
@@ -19,6 +19,7 @@ import {
   Check,
   Building2,
   Plus,
+  FolderOpen,
 } from 'lucide-react';
 import {
   DButton,
@@ -838,109 +839,57 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
   return (
     <div
       data-testid="coworking-hub-view"
-      className="flex flex-col h-full min-h-0 w-full bg-app overflow-hidden"
+      className="flex h-full min-h-0 w-full bg-app overflow-hidden"
     >
-      {/* Top Bar */}
-      <header className="px-4 sm:px-6 py-3 border-b border-hair bg-panel flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="h-8 w-8 rounded-xl bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/30 flex items-center justify-center text-primary shrink-0">
-            <Users className="h-4 w-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-sm font-semibold text-body truncate">{t('coworking.title')}</h1>
-              {(() => {
-                const sync = combineSync([
-                  { mode: sharesSyncMode, error: sharesSyncError },
-                  { mode: projectsSyncMode, error: projectsSyncError },
-                ]);
-                return (
-                  <CloudSyncBadge
-                    mode={sync.mode}
-                    error={sync.error}
-                    isRu={isRu}
-                    onRetry={() => void fetchAll()}
-                    testId={sync.mode === 'cloud' ? 'coworking-sync-badge-cloud' : sync.mode ? 'coworking-sync-badge-local' : undefined}
-                  />
-                );
-              })()}
-            </div>
-            <p className="text-xs text-muted truncate">{t('coworking.subtitle')}</p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="inline-flex items-center rounded-xl border border-hair bg-app p-0.5">
-            {(
-              [
-                { id: 'workspace', label: isRu ? 'Проекты и агенты' : 'Projects & agents', count: sessions.length + localAgents.length },
-                { id: 'shares', label: isRu ? 'Кто имеет доступ' : 'Who has access', count: shares.filter((s) => s.status !== 'revoked').length },
-                { id: 'projects', label: isRu ? 'Доступ к моему аккаунту' : 'Access to my account', count: projects.length },
-              ] as Array<{ id: HubSection; label: string; count: number }>
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                data-testid={`coworking-tab-${tab.id}`}
-                onClick={() => setSection(tab.id)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                  section === tab.id
-                    ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold'
-                    : 'text-muted hover:text-body'
-                }`}
-              >
-                <span>{tab.label}</span>
-                <span className="text-2xs font-mono opacity-80">{tab.count}</span>
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            data-testid="coworking-share-account-btn"
-            onClick={openAccountShare}
-            // the same quiet outline pill as "Invite to project" (owner 12-12: consistent, not a loud slab)
-            title={isRu ? 'Дать людям или агентам доступ к моему аккаунту - с выбранными правами' : 'Give people or agents access to my account - with the rights you choose'}
-            className="h-7 inline-flex items-center gap-1.5 rounded-full border border-dashed border-[var(--imp-color-primary)]/45 px-3 text-xs font-medium text-primary hover:bg-[var(--imp-color-primary)]/10 hover:border-solid transition-colors"
-          >
-            <Share2 className="h-3 w-3" />
-            <span>{isRu ? 'Дать доступ к аккаунту' : 'Give access to my account'}</span>
-          </button>
-
+      {/* one layout with Chats and Agents: the sidebar from the top, the page bar right of it */}
+      <aside className="w-72 shrink-0 border-r border-hair bg-panel flex flex-col min-h-0">
+        <SidebarTop
+          primary={{
+            label: isRu ? 'Новый проект' : 'New project',
+            icon: <Plus />,
+            title: isRu ? 'Создать проект для людей и агентов' : 'Create a project for people and agents',
+            testId: 'coworking-project-new-btn',
+            onClick: () => {
+              setSection('workspace');
+              setSelectedProjectId(null);
+              setActiveSession(null);
+            },
+          }}
+        >
           <button
             type="button"
             onClick={() => void fetchAll()}
             disabled={loading}
-            className="p-2 rounded-lg border border-hair bg-app text-muted hover:text-body transition-colors"
+            className={sidebarIconButtonClass}
             title={isRu ? 'Обновить проекты, агентов и доступы' : 'Refresh projects, agents and access'}
             aria-label={isRu ? 'Обновить' : 'Refresh'}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
-        </div>
-      </header>
-
-      {actionNotice && (
-        <div className="mx-4 sm:mx-6 mt-2 px-3 py-1.5 rounded-xl border border-[var(--imp-color-success)]/35 bg-[var(--imp-color-success)]/10 text-xs text-body flex items-center justify-between gap-2 shrink-0">
-          <span className="inline-flex items-center gap-1.5">
-            <Check className="h-3.5 w-3.5 text-[var(--imp-color-success)]" />
-            <span>{actionNotice}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setActionNotice(null)}
-            className="text-xs text-muted hover:text-body"
-          >
-            ×
-          </button>
-        </div>
-      )}
-
-      {/* Main Content */}
-      {section === 'workspace' && (
-        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-          {/* Left Rail: Cloud & Local Parallel Agents + Quick Share */}
-          <aside className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-hair bg-panel/60 overflow-y-auto px-2 pb-2 flex flex-col">
+        </SidebarTop>
+        <div className="flex-1 overflow-y-auto px-2 pb-2 flex flex-col">
+            {/* the screen's sections as sidebar rows, like boards in Agents (owner 12-13: one layout) */}
+            <div className={sidebarSectionClass}>
+              {(
+                [
+                  { id: 'workspace', icon: <FolderOpen className="h-3.5 w-3.5 text-primary shrink-0" />, label: isRu ? 'Проекты и агенты' : 'Projects & agents', count: projects.length },
+                  { id: 'shares', icon: <Users className="h-3.5 w-3.5 text-primary shrink-0" />, label: isRu ? 'Кто имеет доступ' : 'Who has access', count: shares.filter((s) => s.status !== 'revoked').length },
+                  { id: 'projects', icon: <Share2 className="h-3.5 w-3.5 text-primary shrink-0" />, label: isRu ? 'Доступ к моему аккаунту' : 'Access to my account', count: undefined },
+                ] as Array<{ id: HubSection; icon: React.ReactNode; label: string; count?: number }>
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  data-testid={`coworking-tab-${tab.id}`}
+                  onClick={() => setSection(tab.id)}
+                  className={`${sidebarRowClass(section === tab.id)} flex items-center gap-2 text-left text-xs ${section === tab.id ? 'font-semibold text-body' : 'text-muted hover:text-body'}`}
+                >
+                  {tab.icon}
+                  <span className="flex-1 truncate">{tab.label}</span>
+                  {typeof tab.count === 'number' && <span className="text-2xs text-muted tabular-nums">{tab.count}</span>}
+                </button>
+              ))}
+            </div>
             <div data-testid="coworking-projects-sidebar" className={sidebarSectionClass}>
               {/* the same section header as every sidebar (components/SidebarSection); healthy cloud = quiet */}
               <SidebarSectionHeader
@@ -960,16 +909,6 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                     />
                   ) : undefined
                 }
-                action={{
-                  label: isRu ? 'Новый' : 'New',
-                  icon: <Plus />,
-                  title: isRu ? 'Создать проект для людей и агентов' : 'Create a project for people and agents',
-                  testId: 'coworking-project-new-btn',
-                  onClick: () => {
-                    setSelectedProjectId(null);
-                    setActiveSession(null);
-                  },
-                }}
               />
               {projects.length > 6 && (
                 <input
@@ -1204,7 +1143,68 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                 <span>{isRu ? 'Смотреть всех агентов за работой' : 'See all agents at work'}</span>
               </button>
             )}
-          </aside>
+        </div>
+      </aside>
+
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+      <header className="h-14 px-4 border-b border-hair bg-panel flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-sm font-semibold text-body truncate">{t('coworking.title')}</h1>
+              {(() => {
+                const sync = combineSync([
+                  { mode: sharesSyncMode, error: sharesSyncError },
+                  { mode: projectsSyncMode, error: projectsSyncError },
+                ]);
+                return (
+                  <CloudSyncBadge
+                    mode={sync.mode}
+                    error={sync.error}
+                    isRu={isRu}
+                    onRetry={() => void fetchAll()}
+                    testId={sync.mode === 'cloud' ? 'coworking-sync-badge-cloud' : sync.mode ? 'coworking-sync-badge-local' : undefined}
+                  />
+                );
+              })()}
+            </div>
+            <p className="text-xs text-muted truncate">{t('coworking.subtitle')}</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            data-testid="coworking-share-account-btn"
+            onClick={openAccountShare}
+            // the same quiet outline pill as "Invite to project" (owner 12-12: consistent, not a loud slab)
+            title={isRu ? 'Дать людям или агентам доступ к моему аккаунту - с выбранными правами' : 'Give people or agents access to my account - with the rights you choose'}
+            className="h-7 inline-flex items-center gap-1.5 rounded-full border border-dashed border-[var(--imp-color-primary)]/45 px-3 text-xs font-medium text-primary hover:bg-[var(--imp-color-primary)]/10 hover:border-solid transition-colors"
+          >
+            <Share2 className="h-3 w-3" />
+            <span>{isRu ? 'Дать доступ к аккаунту' : 'Give access to my account'}</span>
+          </button>
+        </div>
+      </header>
+
+      {actionNotice && (
+        <div className="mx-4 sm:mx-6 mt-2 px-3 py-1.5 rounded-xl border border-[var(--imp-color-success)]/35 bg-[var(--imp-color-success)]/10 text-xs text-body flex items-center justify-between gap-2 shrink-0">
+          <span className="inline-flex items-center gap-1.5">
+            <Check className="h-3.5 w-3.5 text-[var(--imp-color-success)]" />
+            <span>{actionNotice}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setActionNotice(null)}
+            className="text-xs text-muted hover:text-body"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {/* Main Content */}
+      {section === 'workspace' && (
+        <div className="flex-1 min-h-0 flex overflow-hidden">
 
           {/* Center Canvas: Live Tandem Session Feed & Canonical UnifiedPromptComposer */}
           <div
@@ -1774,6 +1774,8 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
           </div>
         </div>
       )}
+
+      </div>
 
       <ShareModal
         open={Boolean(shareModalTarget)}

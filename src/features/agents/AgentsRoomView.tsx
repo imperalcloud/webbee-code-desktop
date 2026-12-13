@@ -1,12 +1,11 @@
 import { AgentAccessPanel } from '../../components/AgentAccessPanel';
-import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '../../components/SidebarSection';
+import { SidebarSectionHeader, SidebarTop, sidebarIconButtonClass, sidebarSectionClass, useSectionOpen } from '../../components/SidebarSection';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { AgentReplyBox } from '../../components/AgentReplyBox';
 import { IdChip } from '../../components/IdChip';
 import { OPEN_AGENTS_TARGET_EVENT, takePendingAgentsTarget, type AgentsTarget } from '../../lib/agentsNavigation';
 import {
   AlertTriangle,
-  Bot,
   RefreshCw,
   LayoutGrid,
   Network,
@@ -487,8 +486,40 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
     [orchestraRooms, selectedOrchestraRoomId]
   );
 
+  // owner 12-13: the room showed dozens of finished agents and a web of old threads nobody can read.
+  // By default only agents that live now: working, waiting for you, failed recently, or moved in the last hours.
+  const [showAllAgents, setShowAllAgents] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('webbee.agents.showAll') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleShowAllAgents = useCallback(() => {
+    setShowAllAgents((v) => {
+      try {
+        localStorage.setItem('webbee.agents.showAll', v ? '0' : '1');
+      } catch {
+        /* not remembered */
+      }
+      return !v;
+    });
+  }, []);
+  const liveNodeIds = useMemo(() => {
+    const now = Date.now();
+    const ms = (v?: number) => (typeof v === 'number' && v > 0 ? (v > 1e12 ? v : v * 1000) : 0);
+    const ids = new Set<string>();
+    for (const n of room?.nodes || []) {
+      const st = canonicalState(n.state);
+      const age = now - ms(n.moved_at);
+      const recent = ms(n.moved_at) > 0 && age < (n.kind === 'automation' ? 60 * 60_000 : 6 * 60 * 60_000);
+      if (st === 'work' || st === 'wait' || (st === 'fail' && age < 24 * 60 * 60_000) || recent) ids.add(n.id);
+    }
+    return ids;
+  }, [room]);
+
   const boardNodes: AgentNode[] = useMemo(() => {
-    const all = room?.nodes || [];
+    const all = (room?.nodes || []).filter((n) => showAllAgents || liveNodeIds.has(n.id));
     if (activeOrchestraRoom) {
       const memberIds = new Set((activeOrchestraRoom.members || []).map((m) => m.session));
       return all.filter((n) => memberIds.has(n.id));
@@ -496,7 +527,8 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
     if (!activeBoard) return all;
     const memberIds = new Set(Object.keys(activeBoard.agents || {}));
     return all.filter((n) => memberIds.has(n.id));
-  }, [room, activeBoard, activeOrchestraRoom]);
+  }, [room, activeBoard, activeOrchestraRoom, showAllAgents, liveNodeIds]);
+  const hiddenAgentsCount = showAllAgents ? 0 : (room?.nodes?.length || 0) - liveNodeIds.size;
 
   const computedCounts = useMemo(() => {
     const c = { work: 0, wait: 0, fail: 0, idle: 0 };
@@ -551,7 +583,17 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
 
   const canvasLinks = useMemo(
     () =>
-      visibleLinks.map((l) => ({
+      (() => {
+        const shown = visibleLinks.filter((l) => visibleNodeIds.has(l.from) && visibleNodeIds.has(l.to));
+        if (selectedNodeId) return shown.filter((l) => l.from === selectedNodeId || l.to === selectedNodeId);
+        const latest = new Map<string, AgentLink>();
+        for (const l of shown) {
+          const key = [l.from, l.to].sort().join('|');
+          const prev = latest.get(key);
+          if (!prev || (l.at ?? 0) > (prev.at ?? 0)) latest.set(key, l);
+        }
+        return [...latest.values()];
+      })().map((l) => ({
         id: l.id,
         from: l.from,
         to: l.to,
@@ -559,7 +601,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
         expects: l.expects,
         at: l.at ?? 0,
       })),
-    [visibleLinks]
+    [visibleLinks, visibleNodeIds, selectedNodeId]
   );
 
   const canvasBoard = useMemo(() => {
@@ -682,33 +724,30 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
     <div className="flex h-full w-full bg-app overflow-hidden relative">
       {/* Left sidebar: Boards & Status Filters */}
       {sidebarOpen && (
-        <aside className="w-[244px] shrink-0 bg-panel border-r border-hair flex flex-col overflow-hidden z-20 max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:shadow-2xl">
-          <div className="px-3.5 py-3 border-b border-hair flex items-center justify-between">
-            <div className="flex items-center gap-2 min-w-0">
-              <Bot className="h-4 w-4 text-primary shrink-0" />
-              <span className="text-xs font-semibold text-body truncate">{t('agents.title')}</span>
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => setShowCreateBoard((v) => !v)}
-                className="p-1.5 rounded-md text-muted hover:text-body hover:bg-card transition-colors"
-                title={t('agents.new_board')}
-                aria-label={t('agents.new_board')}
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={loadAll}
-                disabled={loading}
-                className="p-1.5 rounded-md text-muted hover:text-body hover:bg-card transition-colors"
-                title={t('chat.refresh')}
-                aria-label={t('chat.refresh')}
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              </button>
-              <button
+        <aside className="w-72 shrink-0 bg-panel border-r border-hair flex flex-col overflow-hidden z-20 max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:shadow-2xl">
+          <SidebarTop
+            primary={
+              onDeployLocal
+                ? {
+                    label: isRu ? 'Новый агент' : 'New agent',
+                    icon: <Plus />,
+                    title: isRu ? 'Запустить агента Webbee Code в папке на этом компьютере' : 'Start a Webbee Code agent in a folder on this computer',
+                    onClick: onDeployLocal,
+                  }
+                : undefined
+            }
+          >
+            <button
+              type="button"
+              onClick={loadAll}
+              disabled={loading}
+              className={sidebarIconButtonClass}
+              title={isRu ? 'Обновить агентов' : 'Refresh agents'}
+              aria-label={t('chat.refresh')}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
                 type="button"
                 onClick={() => setSidebarOpen(false)}
                 className="md:hidden p-1.5 rounded-md text-muted hover:text-body hover:bg-card transition-colors"
@@ -716,8 +755,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               >
                 <X className="h-3.5 w-3.5" />
               </button>
-            </div>
-          </div>
+          </SidebarTop>
 
           {showCreateBoard && (
             <form
@@ -1048,8 +1086,8 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
 
       {/* Main Room area */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        {/* Top bar */}
-        <div className="px-4 py-3 border-b border-hair bg-panel flex flex-wrap items-center justify-between gap-3 shrink-0">
+        {/* Top bar: the same height as every page bar (components/SidebarSection PAGE_BAR_H) */}
+        <div className="min-h-14 px-4 py-2 border-b border-hair bg-panel flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -1069,11 +1107,6 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                       ? activeBoard.name
                       : t('agents.all')}
                 </h2>
-                {room && (
-                  <span className="text-2xs font-mono px-2 py-0.5 rounded bg-card border border-hair text-muted">
-                    v{room.version} · {formatUnixRelative(room.built_at, locale)}
-                  </span>
-                )}
               </div>
               <p className="text-xs text-muted truncate mt-0.5">
                 {activeOrchestraRoom?.goal
@@ -1104,14 +1137,22 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               />
             )}
 
-            {onDeployLocal && (
+
+            {(hiddenAgentsCount > 0 || showAllAgents) && (
               <button
                 type="button"
-                onClick={onDeployLocal}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-hair bg-app text-xs font-medium text-body hover:border-primary transition-colors"
+                data-testid="agents-show-all-toggle"
+                onClick={toggleShowAllAgents}
+                title={
+                  showAllAgents
+                    ? isRu ? 'Оставить только тех, кто работает сейчас' : 'Keep only the agents working now'
+                    : isRu ? 'Показать и завершённых агентов, которые сейчас ничего не делают' : 'Also show finished agents that do nothing now'
+                }
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-hair bg-app text-xs text-muted hover:text-body transition-colors"
               >
-                <Sparkles className="h-3.5 w-3.5 text-primary" />
-                <span>{t('agents.deploy_local')}</span>
+                {showAllAgents
+                  ? isRu ? 'Только активные' : 'Active only'
+                  : isRu ? `Показать все (+${hiddenAgentsCount})` : `Show all (+${hiddenAgentsCount})`}
               </button>
             )}
 

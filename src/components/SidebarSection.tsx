@@ -102,3 +102,51 @@ export const sidebarRowClass = (active: boolean) =>
 
 /** What a sidebar section says when it is empty: quiet text, no frame. */
 export const sidebarEmptyClass = 'px-2.5 py-1.5 text-xs text-subtle leading-relaxed';
+
+/**
+ * The top of every sidebar (Chats, Coworking, Agents): one primary action of the screen + small icon buttons.
+ * Same height as the page bar on the right (PAGE_BAR_H), so both lines meet (owner 12-13: one layout, not a mix).
+ */
+export const PAGE_BAR_H = 'h-14';
+export const sidebarIconButtonClass =
+  'h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-lg border border-hair bg-app text-muted hover:text-body transition-colors disabled:opacity-50';
+
+export const SidebarTop: React.FC<{
+  primary?: { label: string; icon?: React.ReactNode; title: string; onClick: () => void; testId?: string };
+  children?: React.ReactNode;
+}> = ({ primary, children }) => (
+  <div className={`${PAGE_BAR_H} px-3 border-b border-hair flex items-center gap-1.5 shrink-0`}>
+    {primary && (
+      <button
+        type="button"
+        data-testid={primary.testId}
+        onClick={primary.onClick}
+        title={primary.title}
+        className="flex-1 min-w-0 h-9 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary,#fff)] text-xs font-semibold hover:opacity-90 transition-opacity [&_svg]:h-3.5 [&_svg]:w-3.5"
+      >
+        {primary.icon}
+        <span className="truncate">{primary.label}</span>
+      </button>
+    )}
+    {children}
+  </div>
+);
+
+/** The bar on top of the work area right of a sidebar: title + one-line hint on the left, actions on the right. */
+export const PageBar: React.FC<{
+  title: React.ReactNode;
+  hint?: React.ReactNode;
+  leading?: React.ReactNode;
+  actions?: React.ReactNode;
+}> = ({ title, hint, leading, actions }) => (
+  <div className={`${PAGE_BAR_H} px-4 border-b border-hair bg-panel flex items-center justify-between gap-3 shrink-0`}>
+    <div className="flex items-center gap-2.5 min-w-0">
+      {leading}
+      <div className="min-w-0">
+        <div className="flex items-center gap-2 min-w-0 text-sm font-semibold text-body">{title}</div>
+        {hint && <div className="text-xs text-muted truncate">{hint}</div>}
+      </div>
+    </div>
+    {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
+  </div>
+);

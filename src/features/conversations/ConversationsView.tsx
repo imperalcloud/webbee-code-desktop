@@ -1,4 +1,5 @@
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
+import { DEPLOY_AGENT_EVENT, takeDeployAgentRequest } from '../../lib/deployAgentRequest';
 import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '../../components/SidebarSection';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
@@ -1387,6 +1388,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
     handleDeployNewAgent(proj);
   }, [enableLocalCoding, pickProjectFromOs, handleDeployNewAgent, activeProject]);
+
+  // a request from another screen (Agents room "New agent") runs this one start
+  useEffect(() => {
+    if (takeDeployAgentRequest()) void handleDeployAgentInPickedFolder();
+    const onReq = () => {
+      if (takeDeployAgentRequest()) void handleDeployAgentInPickedFolder();
+    };
+    window.addEventListener(DEPLOY_AGENT_EVENT, onReq);
+    return () => window.removeEventListener(DEPLOY_AGENT_EVENT, onReq);
+  }, [handleDeployAgentInPickedFolder]);
 
   const handleCloseAgentSession = useCallback((sessionId: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -4172,7 +4183,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         style={drawerOpen ? undefined : { width: historyWidth }}
         aria-label={t('nav.conversation')}
       >
-        <div className="p-3 border-b border-hair flex items-center justify-between gap-1.5">
+        <div className="h-14 px-3 border-b border-hair flex items-center justify-between gap-1.5 shrink-0">
           <div className="flex-1 min-w-0">
             <DButton
               node={{
@@ -4888,7 +4899,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         )}
         {/* Compact Chat Sub-bar with Connected Sessions (hidden on mobile where MobileUltraShell provides a single ultra-minimal top row) */}
         {!hideMobileSubBar && (
-        <div className="px-4 py-2 border-b border-hair bg-panel/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="min-h-14 px-4 py-2 border-b border-hair bg-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
