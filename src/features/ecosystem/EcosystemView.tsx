@@ -63,7 +63,7 @@ export const EcosystemView: React.FC<EcosystemViewProps> = ({
                 <Icon className="h-3.5 w-3.5 text-primary" />
                 <span>{label}</span>
                 {count !== null && (
-                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-panel text-muted">
+                  <span className="text-2xs font-mono px-1.5 py-0.2 rounded bg-panel text-muted">
                     {count}
                   </span>
                 )}

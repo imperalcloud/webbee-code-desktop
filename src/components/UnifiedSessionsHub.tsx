@@ -472,13 +472,13 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                 {isRu ? 'Активность' : 'Activity'}
               </span>
               {totalWorkingCount > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold bg-[var(--imp-color-primary)]/14 text-[var(--imp-color-primary)] shrink-0">
+                <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-2xs font-semibold bg-[var(--imp-color-primary)]/14 text-[var(--imp-color-primary)] shrink-0">
                   <span className="status-dot status-dot-work" />
                   <span>{totalWorkingCount}</span>
                 </span>
               )}
             </div>
-            <div className="text-[11px] text-[var(--imp-color-text-muted)] truncate">
+            <div className="text-xs text-[var(--imp-color-text-muted)] truncate">
               {attentionAgentsCount > 0
                 ? isRu
                   ? `${attentionAgentsCount} ждут вашего ответа`
@@ -520,16 +520,16 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               <Wifi className="h-3.5 w-3.5 text-[var(--imp-color-success)] shrink-0" />
             )}
             <div className="min-w-0">
-              <div className="text-[11px] font-medium text-[var(--imp-color-text)] truncate">
+              <div className="text-xs font-medium text-[var(--imp-color-text)] truncate">
                 Imperal Cloud OS
               </div>
-              <div className="text-[10px] font-mono text-[var(--imp-color-text-subtle)] truncate">
+              <div className="text-2xs font-mono text-[var(--imp-color-text-subtle)] truncate">
                 {connection.gatewayUrl}
               </div>
             </div>
           </div>
           <span
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0 ${
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-medium shrink-0 ${
               connection.state === 'offline'
                 ? 'bg-[var(--imp-color-danger)]/12 text-[var(--imp-color-danger)]'
                 : connection.state === 'degraded' || connection.state === 'connecting'
@@ -599,7 +599,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               onClick={() => setActiveTab(tab.id)}
               className={`${
                 isSheet ? 'min-h-[44px]' : 'min-h-[32px]'
-              } rounded-[var(--imp-radius-sm)] ${onManageServers ? 'px-1 gap-0.5' : 'px-2 gap-1'} py-1 text-[11px] font-medium inline-flex items-center justify-center transition-colors min-w-0 ${
+              } rounded-[var(--imp-radius-sm)] ${onManageServers ? 'px-1 gap-0.5' : 'px-2 gap-1'} py-1 text-xs font-medium inline-flex items-center justify-center transition-colors min-w-0 ${
                 active
                   ? 'bg-[var(--imp-color-surface-card)] text-[var(--imp-color-text)] shadow-xs border border-[var(--imp-color-border-subtle)]'
                   : 'text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
@@ -609,7 +609,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               <span className="truncate">{tab.label}</span>
               {tab.badge > 0 && (
                 <span
-                  className={`min-w-[16px] h-[16px] px-1 rounded-full text-[9px] font-mono font-bold inline-flex items-center justify-center ${
+                  className={`min-w-[16px] h-[16px] px-1 rounded-full text-2xs font-mono font-bold inline-flex items-center justify-center ${
                     tab.alert
                       ? 'bg-[var(--imp-color-warning)] text-[var(--imp-color-surface-0)]'
                       : active
@@ -633,14 +633,14 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
             <div className="rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-3 py-2 flex flex-col gap-2 min-w-0">
               <div className="flex items-center gap-2 min-w-0">
                 <Radio className={`h-3.5 w-3.5 shrink-0 ${remoteAccountOn ? 'text-emerald-500' : 'text-[var(--imp-color-text-muted)]'}`} />
-                <span className="text-[11px] text-[var(--imp-color-text)] truncate flex-1">
+                <span className="text-xs text-[var(--imp-color-text)] truncate flex-1">
                   {isRu ? 'Удалённое управление: ' : 'Remote control: '}
                   <span className="font-medium">{remoteStatus ? remoteSummary(remoteStatus.account, isRu) : isRu ? 'настроить' : 'set up'}</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => setRemoteOpen((v) => !v)}
-                  className="shrink-0 rounded-md border border-[var(--imp-color-border-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]"
+                  className="shrink-0 rounded-md border border-[var(--imp-color-border-subtle)] px-2 py-0.5 text-2xs font-medium text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]"
                   title={isRu ? 'Удалённое управление всеми сессиями: Telegram, веб-панель' : 'Remote control of every session: Telegram, web panel'}
                 >
                   {remoteOpen ? (isRu ? 'Скрыть' : 'Hide') : isRu ? 'Настроить' : 'Set up'}
@@ -676,7 +676,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                     onClick={() => setStateFilter(id)}
                     className={`${
                       isSheet ? 'min-h-[36px] px-3' : 'min-h-[26px] px-2.5'
-                    } rounded-full text-[10px] font-medium border transition-colors ${
+                    } rounded-full text-2xs font-medium border transition-colors ${
                       active
                         ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/14 text-[var(--imp-color-text)]'
                         : 'border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
@@ -695,7 +695,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               <button
                 type="button"
                 onClick={() => setSurfaceFilter('all')}
-                className={`min-h-[22px] px-2 rounded-md text-[10px] font-medium border transition-colors ${
+                className={`min-h-[22px] px-2 rounded-md text-2xs font-medium border transition-colors ${
                   surfaceFilter === 'all'
                     ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/14 text-[var(--imp-color-text)]'
                     : 'border-[var(--imp-color-border-subtle)] text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
@@ -710,7 +710,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                   type="button"
                   onClick={() => setSurfaceFilter(surfaceFilter === info.id ? 'all' : info.id)}
                   title={isRu ? `Только: ${info.labelRu}` : `Only: ${info.labelEn}`}
-                  className={`min-h-[22px] px-1.5 rounded-md text-[10px] font-medium border inline-flex items-center gap-1 transition-colors ${
+                  className={`min-h-[22px] px-1.5 rounded-md text-2xs font-medium border inline-flex items-center gap-1 transition-colors ${
                     surfaceFilter === info.id
                       ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/14 text-[var(--imp-color-text)]'
                       : 'border-[var(--imp-color-border-subtle)] text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
@@ -730,7 +730,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               data-testid="sessions-hub-pending-decisions"
               className="flex flex-col gap-1.5"
             >
-              <div className="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--imp-color-warning)] flex items-center justify-between gap-1">
+              <div className="px-0.5 text-2xs font-semibold uppercase tracking-wider text-[var(--imp-color-warning)] flex items-center justify-between gap-1">
                 <span className="inline-flex items-center gap-1">
                   <AlertTriangle className="h-3 w-3 shrink-0" />
                   <span>{isRu ? 'Ожидают решения' : 'Pending decisions'}</span>
@@ -752,38 +752,38 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                   >
                     <div className="flex items-start justify-between gap-2 min-w-0">
                       <div className="min-w-0 flex-1">
-                        <div className="text-[11px] font-semibold text-[var(--imp-color-text)] truncate">
+                        <div className="text-xs font-semibold text-[var(--imp-color-text)] truncate">
                           {gate.action}
                         </div>
                         {gate.summary && (
-                          <div className="text-[10px] text-[var(--imp-color-text-muted)] line-clamp-2 mt-0.5">
+                          <div className="text-2xs text-[var(--imp-color-text-muted)] line-clamp-2 mt-0.5">
                             {gate.summary}
                           </div>
                         )}
                       </div>
                       {gate.app_id && (
-                        <span className="shrink-0 rounded bg-[var(--imp-color-surface-card)] border border-[var(--imp-color-border-subtle)] px-1.5 py-0.5 text-[9px] font-mono text-[var(--imp-color-text-muted)]">
+                        <span className="shrink-0 rounded bg-[var(--imp-color-surface-card)] border border-[var(--imp-color-border-subtle)] px-1.5 py-0.5 text-2xs font-mono text-[var(--imp-color-text-muted)]">
                           {gate.app_id}
                         </span>
                       )}
                     </div>
 
                     {feedback && (
-                      <div className="text-[10px] text-[var(--imp-color-warning)]">
+                      <div className="text-2xs text-[var(--imp-color-warning)]">
                         {feedback}
                       </div>
                     )}
 
                     {gate.human_only && gate.requires_panel_release && !canReleaseOnThisDevice() ? (
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] text-[var(--imp-color-text-muted)]">
+                        <span className="text-2xs text-[var(--imp-color-text-muted)]">
                           {isRu ? 'Подтверждается в веб-панели' : 'Web Panel release required'}
                         </span>
                         {onOpenPendingControl && (
                           <button
                             type="button"
                             onClick={onOpenPendingControl}
-                            className="px-2 py-1 rounded-[var(--imp-radius-sm)] border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/12 text-[var(--imp-color-primary)] text-[10px] font-semibold"
+                            className="px-2 py-1 rounded-[var(--imp-radius-sm)] border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/12 text-[var(--imp-color-primary)] text-2xs font-semibold"
                           >
                             {isRu ? 'Открыть' : 'Open'}
                           </button>
@@ -800,7 +800,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => void handleGateDecision(gate, 'answer', opt)}
-                                className="px-2 py-0.5 rounded-md border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/10 text-[10px] font-medium text-[var(--imp-color-text)] hover:bg-[var(--imp-color-primary)]/20 disabled:opacity-50"
+                                className="px-2 py-0.5 rounded-md border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/10 text-2xs font-medium text-[var(--imp-color-text)] hover:bg-[var(--imp-color-primary)]/20 disabled:opacity-50"
                                 title={isRu ? `Ответить: «${opt}»` : `Answer: "${opt}"`}
                               >
                                 {opt}
@@ -820,13 +820,13 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                                 }))
                               }
                               placeholder={isRu ? 'Введите ответ…' : 'Type answer…'}
-                              className="flex-1 min-w-0 rounded-[var(--imp-radius-sm)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-2 py-1 text-[11px] text-[var(--imp-color-text)]"
+                              className="flex-1 min-w-0 rounded-[var(--imp-radius-sm)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-2 py-1 text-xs text-[var(--imp-color-text)]"
                             />
                             <button
                               type="button"
                               disabled={isBusy || !(answerDrafts[gate.confirmation_id] || '').trim()}
                               onClick={() => void handleGateDecision(gate, 'answer')}
-                              className="px-2 py-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] text-[10px] font-semibold disabled:opacity-50"
+                              className="px-2 py-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] text-2xs font-semibold disabled:opacity-50"
                             >
                               {isRu ? 'Ответить' : 'Answer'}
                             </button>
@@ -838,7 +838,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                             data-testid={`decision-approve-${gate.confirmation_id}`}
                             disabled={isBusy}
                             onClick={() => void handleGateDecision(gate, 'approve')}
-                            className="flex-1 px-2 py-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-success)]/18 border border-[var(--imp-color-success)]/40 text-[var(--imp-color-success)] text-[10px] font-semibold hover:bg-[var(--imp-color-success)]/25 disabled:opacity-50"
+                            className="flex-1 px-2 py-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-success)]/18 border border-[var(--imp-color-success)]/40 text-[var(--imp-color-success)] text-2xs font-semibold hover:bg-[var(--imp-color-success)]/25 disabled:opacity-50"
                           >
                             {needsDeviceRelease(gate) && canReleaseOnThisDevice() ? (
                               <span className="inline-flex items-center gap-1" title={isRu ? 'Подтвердишь пальцем (Touch ID) или паролем Mac' : 'Confirm with Touch ID or the Mac password'}>
@@ -856,7 +856,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                             data-testid={`decision-reject-${gate.confirmation_id}`}
                             disabled={isBusy}
                             onClick={() => void handleGateDecision(gate, 'reject')}
-                            className="flex-1 px-2 py-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-danger)]/14 border border-[var(--imp-color-danger)]/35 text-[var(--imp-color-danger)] text-[10px] font-semibold hover:bg-[var(--imp-color-danger)]/22 disabled:opacity-50"
+                            className="flex-1 px-2 py-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-danger)]/14 border border-[var(--imp-color-danger)]/35 text-[var(--imp-color-danger)] text-2xs font-semibold hover:bg-[var(--imp-color-danger)]/22 disabled:opacity-50"
                           >
                             {isRu ? 'Отклонить' : 'Reject'}
                           </button>
@@ -882,7 +882,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                       ? isRu ? 'Никто не ждёт тебя' : 'Nobody is waiting on you'
                       : isRu ? 'Здесь по этому фильтру никого' : 'Nobody here for this filter'}
               </div>
-              <div className="text-[11px] text-[var(--imp-color-text-muted)] max-w-[260px]">
+              <div className="text-xs text-[var(--imp-color-text-muted)] max-w-[260px]">
                 {agents.length === 0
                   ? isRu
                     ? 'Запущенные агенты в Desktop, Terminal, Web Panel, iPhone или Telegram появятся здесь в реальном времени.'
@@ -930,20 +930,20 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                         </div>
                         <IdChip id={agent.id} isRu={isRu} className="mt-1" />
                         {agent.task && (
-                          <div className="text-[11px] text-[var(--imp-color-text-muted)] line-clamp-2 mt-0.5 leading-snug">
+                          <div className="text-xs text-[var(--imp-color-text-muted)] line-clamp-2 mt-0.5 leading-snug">
                             {agent.task}
                           </div>
                         )}
                       </div>
                       <span
-                        className={`shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] font-medium ${st.pill}`}
+                        className={`shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-2xs font-medium ${st.pill}`}
                       >
                         {st.label}
                       </span>
                     </div>
 
                     {/* Ecosystem Surface Badge + Room + Project + Relative Time */}
-                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--imp-color-text-muted)]">
+                    <div className="flex flex-wrap items-center gap-1.5 text-2xs text-[var(--imp-color-text-muted)]">
                       <span
                         data-testid={`agent-surface-badge-${surface.id}`}
                         className="inline-flex items-center gap-1 rounded-md border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] px-1.5 py-0.5 font-medium text-[var(--imp-color-text)]"
@@ -991,7 +991,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
 
                     {/* Need Attention Prompt */}
                     {agent.need && (
-                      <div className="rounded-lg border border-[var(--imp-color-warning)]/35 bg-[var(--imp-color-warning)]/10 px-2 py-1 text-[10px] text-[var(--imp-color-warning)] flex items-start gap-1.5">
+                      <div className="rounded-lg border border-[var(--imp-color-warning)]/35 bg-[var(--imp-color-warning)]/10 px-2 py-1 text-2xs text-[var(--imp-color-warning)] flex items-start gap-1.5">
                         <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
                         <span className="leading-snug">{agent.need}</span>
                       </div>
@@ -1006,7 +1006,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                             style={{ width: `${progressPct}%` }}
                           />
                         </div>
-                        <span className="text-[9px] font-mono tabular-nums text-[var(--imp-color-text-subtle)] shrink-0">
+                        <span className="text-2xs font-mono tabular-nums text-[var(--imp-color-text-subtle)] shrink-0">
                           {typeof agent.done === 'number' && typeof agent.all === 'number'
                             ? `${agent.done}/${agent.all}`
                             : `${progressPct}%`}
@@ -1028,7 +1028,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                         <button
                           type="button"
                           onClick={() => onSelectAgent(agent)}
-                          className="self-end inline-flex items-center gap-1 rounded-md border border-[var(--imp-color-border-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]"
+                          className="self-end inline-flex items-center gap-1 rounded-md border border-[var(--imp-color-border-subtle)] px-2 py-0.5 text-2xs font-medium text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]"
                           title={isRu ? 'Открыть этого агента в комнате агентов' : 'Open this agent in the Agents Room'}
                         >
                           <Users className="h-3 w-3 text-[var(--imp-color-primary)]" />
@@ -1044,7 +1044,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               {/* Directly Attached Remote/CLI Code Sessions (from /v1/agent/sessions/active) */}
               {visibleConnectedSessions.length > 0 && (
                 <div className="mt-1 flex flex-col gap-1.5">
-                  <div className="px-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--imp-color-text-subtle)] flex items-center gap-1">
+                  <div className="px-0.5 text-2xs font-semibold uppercase tracking-wider text-[var(--imp-color-text-subtle)] flex items-center gap-1">
                     <Radio className="h-3 w-3 text-[var(--imp-color-primary)]" />
                     <span>{isRu ? 'Подключённые CLI / Удалённые сессии' : 'Connected CLI & Remote Sessions'}</span>
                   </div>
@@ -1067,7 +1067,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                               {sess.title || sess.repo_key || sess.id}
                             </span>
                           </div>
-                          <div className="mt-1 flex items-center gap-1.5 text-[10px] text-[var(--imp-color-text-muted)]">
+                          <div className="mt-1 flex items-center gap-1.5 text-2xs text-[var(--imp-color-text-muted)]">
                             <span className="inline-flex items-center gap-1 rounded bg-[var(--imp-color-surface-card)] border border-[var(--imp-color-border-subtle)] px-1.5 py-0.5 text-[var(--imp-color-text)]">
                               <span className="text-[var(--imp-color-primary)]">{surf.icon}</span>
                               <span>{isRu ? surf.labelRu : surf.labelEn}</span>
@@ -1085,7 +1085,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                             onClick={() => onAttachConnectedSession(sess)}
                             className={`${
                               isSheet ? 'min-h-[38px] px-3' : 'min-h-[28px] px-2.5'
-                            } rounded-[var(--imp-radius-sm)] border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/10 text-[var(--imp-color-primary)] text-[11px] font-medium hover:bg-[var(--imp-color-primary)]/18 transition-colors shrink-0`}
+                            } rounded-[var(--imp-radius-sm)] border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/10 text-[var(--imp-color-primary)] text-xs font-medium hover:bg-[var(--imp-color-primary)]/18 transition-colors shrink-0`}
                           >
                             {isRu ? 'Открыть' : 'Attach'}
                           </button>
@@ -1108,7 +1108,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               <div className="font-medium text-[var(--imp-color-text)]">
                 {isRu ? 'Комнаты Tandem пока пусты' : 'No active Tandem Rooms'}
               </div>
-              <div className="text-[11px] text-[var(--imp-color-text-muted)] max-w-[260px]">
+              <div className="text-xs text-[var(--imp-color-text-muted)] max-w-[260px]">
                 {isRu
                   ? 'Объединяйте агентов в команды с ролями (Мастер, Ведущий, Проверяющий) в разделе Комната Агентов.'
                   : 'Group agents into coordinated rooms with Master, Lead, and Reviewer roles.'}
@@ -1141,9 +1141,9 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                     <div className="flex items-center justify-between gap-2 min-w-0">
                       <div className="min-w-0">
                         <div className="font-semibold text-[var(--imp-color-text)] truncate">{room.name || room.id}</div>
-                        {room.goal && <div className="text-[11px] text-[var(--imp-color-text-muted)] truncate mt-0.5">{room.goal}</div>}
+                        {room.goal && <div className="text-xs text-[var(--imp-color-text-muted)] truncate mt-0.5">{room.goal}</div>}
                       </div>
-                      <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[var(--imp-color-surface-2)] px-2 py-0.5 text-[10px] font-mono text-[var(--imp-color-text)]">
+                      <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[var(--imp-color-surface-2)] px-2 py-0.5 text-2xs font-mono text-[var(--imp-color-text)]">
                         <Users className="h-2.5 w-2.5 text-[var(--imp-color-primary)]" />
                         <span>{room.member_count ?? 0}</span>
                       </span>
@@ -1151,7 +1151,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                     {(room.members?.length ?? 0) > 0 && (
                       <div className="flex flex-col gap-0.5">
                         {room.members!.slice(0, 5).map((m) => (
-                          <div key={m.session} className="flex items-center gap-1.5 text-[11px] min-w-0">
+                          <div key={m.session} className="flex items-center gap-1.5 text-xs min-w-0">
                             <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${stateDot(m.state)}`} />
                             <span className="text-[var(--imp-color-text)] truncate max-w-[120px]">{m.name}</span>
                             <span className="text-[var(--imp-color-text-subtle)] shrink-0">· {m.role}</span>
@@ -1159,13 +1159,13 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                           </div>
                         ))}
                         {(room.members!.length > 5) && (
-                          <div className="text-[10px] text-[var(--imp-color-text-subtle)]">
+                          <div className="text-2xs text-[var(--imp-color-text-subtle)]">
                             {isRu ? `и ещё ${room.members!.length - 5}` : `and ${room.members!.length - 5} more`}
                           </div>
                         )}
                       </div>
                     )}
-                    <div className="flex items-center gap-2 text-[10px] text-[var(--imp-color-text-muted)]">
+                    <div className="flex items-center gap-2 text-2xs text-[var(--imp-color-text-muted)]">
                       {(room.working ?? 0) > 0 && <span className="text-emerald-400">{isRu ? `работают: ${room.working}` : `working: ${room.working}`}</span>}
                       {(room.attention ?? 0) > 0 && <span className="text-amber-400">{isRu ? `ждут тебя или упали: ${room.attention}` : `waiting or failed: ${room.attention}`}</span>}
                       {!room.working && !room.attention && <span>{isRu ? 'сейчас тихо' : 'quiet now'}</span>}
@@ -1205,7 +1205,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               onClick={() => onOpenAgentsRoom?.()}
               className={`${
                 isSheet ? 'min-h-[44px]' : 'min-h-[32px]'
-              } rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] px-2 text-[11px] font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5 transition-colors`}
+              } rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] px-2 text-xs font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5 transition-colors`}
             >
               <Bot className="h-3.5 w-3.5 text-[var(--imp-color-primary)] shrink-0" />
               <span className="truncate">{isRu ? 'Комната агентов' : 'Agents Room'}</span>
@@ -1218,7 +1218,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               onClick={onOpenPendingControl}
               className={`${
                 isSheet ? 'min-h-[44px]' : 'min-h-[32px]'
-              } rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] px-2 text-[11px] font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5 transition-colors`}
+              } rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] px-2 text-xs font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5 transition-colors`}
             >
               <AlertTriangle
                 className={`h-3.5 w-3.5 shrink-0 ${
@@ -1231,7 +1231,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                 {isRu ? 'Ждёт решения' : 'Action Queue'}
               </span>
               {pendingAttentionCount + attentionAgentsCount > 0 && (
-                <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--imp-color-warning)]/20 text-[var(--imp-color-warning)] text-[10px] font-mono font-bold inline-flex items-center justify-center leading-none shrink-0">
+                <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--imp-color-warning)]/20 text-[var(--imp-color-warning)] text-2xs font-mono font-bold inline-flex items-center justify-center leading-none shrink-0">
                   {pendingAttentionCount + attentionAgentsCount > 99
                     ? '99+'
                     : pendingAttentionCount + attentionAgentsCount}

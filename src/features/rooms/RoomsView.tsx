@@ -152,7 +152,7 @@ export const RoomsView: React.FC = () => {
         <div className="px-3.5 py-3 border-b border-hair flex items-center justify-between">
           <div>
             <h2 className="text-xs font-semibold text-body">Rooms</h2>
-            <p className="text-[10px] text-muted">Единый мозг Imperal</p>
+            <p className="text-2xs text-muted">Единый мозг Imperal</p>
           </div>
           <button
             type="button"
@@ -179,7 +179,7 @@ export const RoomsView: React.FC = () => {
               <Hash className="h-3.5 w-3.5 text-primary shrink-0" />
               <span className="truncate">Все комнаты</span>
             </span>
-            <span className="text-[10px] font-mono text-muted">
+            <span className="text-2xs font-mono text-muted">
               {snapshot?.conversations.length ?? 0}
             </span>
           </button>
@@ -199,7 +199,7 @@ export const RoomsView: React.FC = () => {
                 {SURFACE_ICON[room.kind] || <MessageSquare className="h-3.5 w-3.5 text-muted shrink-0" />}
                 <span className="truncate">{room.name}</span>
               </span>
-              <span className="text-[10px] font-mono text-muted">{room.conversation_count}</span>
+              <span className="text-2xs font-mono text-muted">{room.conversation_count}</span>
             </button>
           ))}
         </div>
@@ -258,11 +258,11 @@ export const RoomsView: React.FC = () => {
                 <AlertCircle className="h-4 w-4 text-[var(--imp-color-danger)] shrink-0" />
                 <span>Недоступно</span>
               </div>
-              <p className="text-[11px] text-muted leading-relaxed">{error}</p>
+              <p className="text-xs text-muted leading-relaxed">{error}</p>
               <button
                 type="button"
                 onClick={loadRooms}
-                className="self-start px-2.5 py-1 rounded-md bg-app border border-hair text-[11px] font-medium text-body hover:border-focus"
+                className="self-start px-2.5 py-1 rounded-md bg-app border border-hair text-xs font-medium text-body hover:border-focus"
               >
                 Повторить
               </button>
@@ -294,16 +294,16 @@ export const RoomsView: React.FC = () => {
                     <span className="text-xs font-semibold text-body truncate">
                       {conv.title || conv.id}
                     </span>
-                    <span className="text-[10px] text-muted shrink-0">
+                    <span className="text-2xs text-muted shrink-0">
                       {formatIsoShort(conv.updated_at)}
                     </span>
                   </div>
                   {conv.last_message_preview && (
-                    <p className="text-[11px] text-muted mt-1 line-clamp-2 leading-snug">
+                    <p className="text-xs text-muted mt-1 line-clamp-2 leading-snug">
                       {conv.last_message_preview}
                     </p>
                   )}
-                  <div className="mt-2 flex items-center justify-between text-[10px] text-subtle font-mono">
+                  <div className="mt-2 flex items-center justify-between text-2xs text-subtle font-mono">
                     <span className="inline-flex items-center gap-1">
                       <span className="status-dot status-dot-idle" />
                       <span>{conv.surface || 'cloud'}</span>
@@ -328,7 +328,7 @@ export const RoomsView: React.FC = () => {
                 <h3 className="text-sm font-semibold text-body truncate">
                   {selectedConv.title || selectedConv.id}
                 </h3>
-                <div className="flex items-center gap-2 text-[11px] text-muted font-mono mt-0.5">
+                <div className="flex items-center gap-2 text-xs text-muted font-mono mt-0.5">
                   <span>{selectedConv.surface || 'cloud'}</span>
                   <span>•</span>
                   <span className="truncate">{selectedConv.id}</span>
@@ -372,7 +372,7 @@ export const RoomsView: React.FC = () => {
                           : 'mr-auto bg-panel border-hair'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-4 mb-1.5 text-[10px] text-muted">
+                      <div className="flex items-center justify-between gap-4 mb-1.5 text-2xs text-muted">
                         <span className="inline-flex items-center gap-1.5 font-semibold text-body">
                           {!isUser && <Bot className="h-3 w-3 text-primary" />}
                           <span>{isUser ? 'Вы' : 'Webbee'}</span>

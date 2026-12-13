@@ -538,7 +538,7 @@ export function SettingsTab({
       <aside className="w-full md:w-[240px] border-b md:border-b-0 md:border-r border-hair bg-panel flex flex-col shrink-0">
         <div className="px-4 py-2.5 md:py-3.5 border-b border-hair">
           <h2 className="text-sm font-semibold text-body">{t('settings.title')}</h2>
-          <p className="hidden md:block text-[11px] text-muted mt-0.5">{t('settings.subtitle')}</p>
+          <p className="hidden md:block text-xs text-muted mt-0.5">{t('settings.subtitle')}</p>
         </div>
 
         <nav className="p-2 flex flex-wrap md:flex-nowrap md:flex-col gap-1 md:overflow-y-auto md:flex-1">
@@ -559,8 +559,8 @@ export function SettingsTab({
                   {item.icon}
                 </span>
                 <div className="min-w-0">
-                  <div className="text-[11px] md:text-xs font-semibold md:truncate">{item.label}</div>
-                  <div className="hidden md:block text-[10px] text-muted truncate mt-0.5">{item.desc}</div>
+                  <div className="text-xs md:text-xs font-semibold md:truncate">{item.label}</div>
+                  <div className="hidden md:block text-2xs text-muted truncate mt-0.5">{item.desc}</div>
                 </div>
               </button>
             );
@@ -639,7 +639,7 @@ export function SettingsTab({
                       <div>
                         <div className="text-sm font-semibold text-body flex items-center gap-2">
                           <span>{user?.nickname || 'Imperal User'}</span>
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--imp-color-primary)]/15 border border-[var(--imp-color-primary)]/30 text-primary font-mono font-semibold uppercase">
+                          <span className="text-2xs px-2 py-0.5 rounded-full bg-[var(--imp-color-primary)]/15 border border-[var(--imp-color-primary)]/30 text-primary font-mono font-semibold uppercase">
                             {cloudInfo?.wallet?.plan || user?.plan || 'pro'}
                           </span>
                         </div>
@@ -662,13 +662,13 @@ export function SettingsTab({
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t border-hair pt-4 text-xs">
                     <div className="p-3 rounded-xl bg-app border border-hair">
-                      <span className="text-[11px] text-muted block mb-1">Imperal ID</span>
-                      <code className="text-body font-mono text-[11px] break-all">
+                      <span className="text-xs text-muted block mb-1">Imperal ID</span>
+                      <code className="text-body font-mono text-xs break-all">
                         {user?.imperal_id || user?.user_id || '-'}
                       </code>
                     </div>
                     <div className="p-3 rounded-xl bg-app border border-hair">
-                      <span className="text-[11px] text-muted block mb-1">
+                      <span className="text-xs text-muted block mb-1">
                         {isRu ? 'Статус подписки' : 'Plan status'}
                       </span>
                       <span className="inline-flex items-center gap-1.5 font-medium text-body capitalize">
@@ -677,7 +677,7 @@ export function SettingsTab({
                       </span>
                     </div>
                     <div className="p-3 rounded-xl bg-app border border-hair">
-                      <span className="text-[11px] text-muted block mb-1">{t('app.tokens_balance')}</span>
+                      <span className="text-xs text-muted block mb-1">{t('app.tokens_balance')}</span>
                       <span className="text-body font-mono font-semibold text-sm">
                         {typeof balanceValue === 'number'
                           ? balanceValue.toLocaleString()
@@ -901,7 +901,7 @@ export function SettingsTab({
                                     />
                                   )}
                                 </div>
-                                <div className="mt-0.5 text-[11px] text-muted">
+                                <div className="mt-0.5 text-xs text-muted">
                                   {metaParts.join(' · ')}
                                 </div>
                               </div>
@@ -1001,7 +1001,7 @@ export function SettingsTab({
                           {m.icon}
                           <span>{m.title}</span>
                         </div>
-                        <p className="text-[11px] text-muted mt-1.5 leading-relaxed">{m.desc}</p>
+                        <p className="text-xs text-muted mt-1.5 leading-relaxed">{m.desc}</p>
                       </button>
                     ))}
                   </div>
@@ -1049,7 +1049,7 @@ export function SettingsTab({
                       >
                         <div>
                           <div className="text-xs font-semibold text-body">{row.title}</div>
-                          <div className="text-[11px] text-muted mt-0.5">{row.desc}</div>
+                          <div className="text-xs text-muted mt-0.5">{row.desc}</div>
                         </div>
                         <input
                           type="checkbox"
@@ -1071,7 +1071,7 @@ export function SettingsTab({
                         <h3 className="text-sm font-semibold text-body">
                           {isRu ? 'Облачные настройки панели Imperal' : 'Imperal Cloud Panel Settings'}
                         </h3>
-                        <p className="text-[11px] text-muted">
+                        <p className="text-xs text-muted">
                           {isRu
                             ? 'Синхронизируются с /v1/me/settings и действуют в Desktop, панели и Telegram'
                             : 'Synced with /v1/me/settings across Desktop, Web Panel, and Telegram'}
@@ -1112,7 +1112,7 @@ export function SettingsTab({
                         <div className="text-xs font-semibold text-body">
                           {isRu ? 'Подтверждение опасных действий (Confirmation Gate)' : 'Require confirmation gate'}
                         </div>
-                        <div className="text-[11px] text-muted mt-0.5">
+                        <div className="text-xs text-muted mt-0.5">
                           {isRu
                             ? 'Запрашивать подтверждение перед destructive и write-операциями'
                             : 'Ask for approval before destructive or write operations'}
@@ -1175,7 +1175,7 @@ export function SettingsTab({
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
                       <div className="p-3 rounded-xl bg-app border border-hair">
-                        <label className="text-[11px] font-semibold text-body block mb-1">
+                        <label className="text-xs font-semibold text-body block mb-1">
                           {isRu ? 'Макс. раундов инструментов' : 'Max tool rounds'}
                         </label>
                         <input
@@ -1194,7 +1194,7 @@ export function SettingsTab({
                       </div>
 
                       <div className="p-3 rounded-xl bg-app border border-hair">
-                        <label className="text-[11px] font-semibold text-body block mb-1">
+                        <label className="text-xs font-semibold text-body block mb-1">
                           {isRu ? 'Макс. токенов ответа' : 'Max response tokens'}
                         </label>
                         <input
@@ -1214,7 +1214,7 @@ export function SettingsTab({
                       </div>
 
                       <div className="p-3 rounded-xl bg-app border border-hair">
-                        <label className="text-[11px] font-semibold text-body block mb-1">
+                        <label className="text-xs font-semibold text-body block mb-1">
                           {isRu ? 'Хранение истории (дней)' : 'History TTL (days)'}
                         </label>
                         <input
@@ -1270,7 +1270,7 @@ export function SettingsTab({
                         }`}
                       >
                         <div className="text-xs font-semibold text-body">{label}</div>
-                        <div className="text-[11px] text-muted mt-1">{desc}</div>
+                        <div className="text-xs text-muted mt-1">{desc}</div>
                       </button>
                     ))}
                   </div>
@@ -1298,7 +1298,7 @@ export function SettingsTab({
                     <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-app border border-hair cursor-pointer self-end">
                       <div>
                         <div className="text-xs font-semibold text-body">{t('settings.compact_sidebar')}</div>
-                        <div className="text-[10px] text-muted">{t('settings.compact_sidebar_desc')}</div>
+                        <div className="text-2xs text-muted">{t('settings.compact_sidebar_desc')}</div>
                       </div>
                       <input
                         type="checkbox"
@@ -1329,7 +1329,7 @@ export function SettingsTab({
                         data-testid="settings-ui-scale-reset"
                         onClick={() => patchDraft('ui_scale', 1)}
                         disabled={Math.abs((draft.ui_scale ?? UI_SCALE.default) - UI_SCALE.default) < 0.001}
-                        className="px-2.5 py-1 rounded-lg border border-hair bg-app text-[11px] font-medium text-muted hover:text-body disabled:opacity-45 transition-colors"
+                        className="px-2.5 py-1 rounded-lg border border-hair bg-app text-xs font-medium text-muted hover:text-body disabled:opacity-45 transition-colors"
                       >
                         {t('settings.ui_scale_reset')}
                       </button>
@@ -1376,7 +1376,7 @@ export function SettingsTab({
                         <div className="text-xs font-semibold text-body">
                           {t('settings.history_width')}
                         </div>
-                        <div className="text-[11px] text-muted mt-0.5">
+                        <div className="text-xs text-muted mt-0.5">
                           {t('settings.history_width_desc')}
                         </div>
                       </div>
@@ -1392,7 +1392,7 @@ export function SettingsTab({
                           data-testid="settings-history-width-reset"
                           onClick={() => patchDraft('history_sidebar_width', HISTORY_WIDTH.default)}
                           disabled={Math.round(draft.history_sidebar_width ?? HISTORY_WIDTH.default) === HISTORY_WIDTH.default}
-                          className="px-2.5 py-1 rounded-lg border border-hair bg-app text-[11px] font-medium text-muted hover:text-body disabled:opacity-45 transition-colors"
+                          className="px-2.5 py-1 rounded-lg border border-hair bg-app text-xs font-medium text-muted hover:text-body disabled:opacity-45 transition-colors"
                         >
                           {HISTORY_WIDTH.default} px
                         </button>
@@ -1511,7 +1511,7 @@ export function SettingsTab({
                       <label className="text-xs font-semibold text-body block">
                         {isRu ? 'Скорость воспроизведения голоса (TTS)' : 'Voice playback speed (TTS)'}
                       </label>
-                      <p className="text-[11px] text-muted mt-0.5">
+                      <p className="text-xs text-muted mt-0.5">
                         {isRu
                           ? 'Мгновенно синхронизируется с композером и всеми голосовыми ответами Webbee'
                           : 'Instantly synced with the composer and all Webbee spoken replies'}
@@ -1574,7 +1574,7 @@ export function SettingsTab({
                         <h3 className="text-sm font-semibold text-body">
                           {isRu ? 'Память (RAM) и ресурсы машины' : 'Memory (RAM) & Machine Resources'}
                         </h3>
-                        <p className="text-[11px] text-muted">
+                        <p className="text-xs text-muted">
                           {isRu
                             ? 'Ограничение RAM для встроенного PTY-терминала и Node-инструментов (NODE_OPTIONS / WEBBEE_MEMORY_LIMIT_MB)'
                             : 'RAM ceiling for embedded PTY shell and Node tooling (NODE_OPTIONS / WEBBEE_MEMORY_LIMIT_MB)'}
@@ -1594,7 +1594,7 @@ export function SettingsTab({
                   {sysResources && (
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                       <div className="p-3 rounded-xl bg-app border border-hair">
-                        <span className="text-[11px] text-muted block mb-0.5">
+                        <span className="text-xs text-muted block mb-0.5">
                           {isRu ? 'Всего RAM' : 'Total RAM'}
                         </span>
                         <span className="font-mono font-semibold text-body">
@@ -1604,7 +1604,7 @@ export function SettingsTab({
                         </span>
                       </div>
                       <div className="p-3 rounded-xl bg-app border border-hair">
-                        <span className="text-[11px] text-muted block mb-0.5">
+                        <span className="text-xs text-muted block mb-0.5">
                           {isRu ? 'Доступно RAM' : 'Available RAM'}
                         </span>
                         <span className="font-mono font-semibold text-body">
@@ -1614,7 +1614,7 @@ export function SettingsTab({
                         </span>
                       </div>
                       <div className="p-3 rounded-xl bg-app border border-hair">
-                        <span className="text-[11px] text-muted block mb-0.5">
+                        <span className="text-xs text-muted block mb-0.5">
                           {isRu ? 'CPU / Платформа' : 'CPU / Platform'}
                         </span>
                         <span className="font-mono font-semibold text-body">
@@ -1654,7 +1654,7 @@ export function SettingsTab({
                             key={mb}
                             type="button"
                             onClick={() => patchDraft('memory_limit_mb', mb)}
-                            className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono transition-colors ${
+                            className={`px-2.5 py-1 rounded-lg border text-xs font-mono transition-colors ${
                               active
                                 ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-semibold'
                                 : 'border-hair bg-panel text-muted hover:text-body'
@@ -1773,7 +1773,7 @@ export function SettingsTab({
                         <div className="text-xs font-semibold text-body">
                           {isRu ? 'Факты ядра под ответами (/facts)' : 'Show kernel facts line (/facts)'}
                         </div>
-                        <div className="text-[10px] text-muted mt-0.5">
+                        <div className="text-2xs text-muted mt-0.5">
                           {isRu
                             ? 'Как команда /facts on в терминале Webbee CLI'
                             : 'Matches /facts on in Webbee CLI terminal'}
@@ -1872,7 +1872,7 @@ export function SettingsTab({
                       <div className="text-xs font-semibold text-body">
                         {isRu ? 'Системные уведомления ОС' : 'Desktop OS notifications'}
                       </div>
-                      <div className="text-[11px] text-muted mt-0.5">
+                      <div className="text-xs text-muted mt-0.5">
                         {isRu
                           ? 'Показывать системное уведомление «Waiting for your reply», когда Webbee ответила или ждёт подтверждения'
                           : 'Show a native OS notification (e.g. "Waiting for your reply") when Webbee replies or needs approval'}
@@ -1892,7 +1892,7 @@ export function SettingsTab({
                       <div className="text-xs font-semibold text-body">
                         {isRu ? 'Звук оповещений Webbee' : 'Webbee notification sound'}
                       </div>
-                      <div className="text-[11px] text-muted mt-0.5">
+                      <div className="text-xs text-muted mt-0.5">
                         {isRu
                           ? 'Проигрывать фирменный сигнал webbee-uh-oh-playful-soft.wav, когда пишет Webbee'
                           : 'Play the signature webbee-uh-oh-playful-soft.wav chime whenever Webbee messages you'}
@@ -1918,7 +1918,7 @@ export function SettingsTab({
                             });
                           }
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-hair bg-panel hover:border-[var(--imp-color-primary)] text-[11px] font-medium text-body transition-colors"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-hair bg-panel hover:border-[var(--imp-color-primary)] text-xs font-medium text-body transition-colors"
                         title={isRu ? 'Проверить звук оповещения' : 'Test notification sound'}
                       >
                         <Volume2 className="h-3 w-3 text-primary" />
@@ -1953,7 +1953,7 @@ export function SettingsTab({
                       <div className="text-xs font-semibold text-body">
                         {isRu ? 'Зеркалирование сессий (/notify)' : 'Session mirroring (/notify)'}
                       </div>
-                      <div className="text-[11px] text-muted mt-0.5">
+                      <div className="text-xs text-muted mt-0.5">
                         {isRu
                           ? 'Куда дублировать события локальной сессии для управления на ходу'
                           : 'Where to mirror active local coding turns for remote steering'}

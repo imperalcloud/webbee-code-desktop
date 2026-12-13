@@ -62,7 +62,7 @@ export const AgentReplyBox: React.FC<{ sessionId: string; isRu: boolean; options
             type="button"
             disabled={busy}
             onClick={() => void send(q)}
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium disabled:opacity-50 ${
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-2xs font-medium disabled:opacity-50 ${
               !options?.length && i === 1
                 ? 'border-[var(--imp-color-danger)]/35 text-[var(--imp-color-danger)] hover:bg-[var(--imp-color-danger)]/10'
                 : 'border-[var(--imp-color-success)]/40 text-[var(--imp-color-success)] hover:bg-[var(--imp-color-success)]/10'
@@ -83,20 +83,20 @@ export const AgentReplyBox: React.FC<{ sessionId: string; isRu: boolean; options
             if (e.key === 'Enter') void send(text);
           }}
           placeholder={isRu ? 'Свой ответ агенту…' : 'Your answer to the agent…'}
-          className="flex-1 min-w-0 rounded-[var(--imp-radius-sm)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-2 py-1 text-[11px] text-[var(--imp-color-text)]"
+          className="flex-1 min-w-0 rounded-[var(--imp-radius-sm)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-2 py-1 text-xs text-[var(--imp-color-text)]"
         />
         <button
           type="button"
           disabled={busy || !text.trim()}
           onClick={() => void send(text)}
           title={isRu ? 'Отправить агенту' : 'Send to the agent'}
-          className="shrink-0 inline-flex items-center gap-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-primary)] px-2 py-1 text-[10px] font-semibold text-[var(--imp-color-text-on-primary)] disabled:opacity-50"
+          className="shrink-0 inline-flex items-center gap-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-primary)] px-2 py-1 text-2xs font-semibold text-[var(--imp-color-text-on-primary)] disabled:opacity-50"
         >
           {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
           {isRu ? 'Ответить' : 'Answer'}
         </button>
       </div>
-      {note && <div className={`text-[10px] ${note.ok ? 'text-[var(--imp-color-success)]' : 'text-[var(--imp-color-danger)]'}`}>{note.text}</div>}
+      {note && <div className={`text-2xs ${note.ok ? 'text-[var(--imp-color-success)]' : 'text-[var(--imp-color-danger)]'}`}>{note.text}</div>}
     </div>
   );
 };

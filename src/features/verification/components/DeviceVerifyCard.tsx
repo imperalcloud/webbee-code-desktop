@@ -231,7 +231,7 @@ export const DeviceVerifyCard: React.FC<DeviceVerifyCardProps> = ({
             </div>
           </div>
           {asker.state === 'loading' && (
-            <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-[var(--imp-color-text-muted)]">
+            <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-[var(--imp-color-text-muted)]">
               <Loader2 className="h-3 w-3 animate-spin" />
               {isRu ? 'Проверяю, кто просит вход…' : 'Checking who asks to sign in…'}
             </p>
@@ -242,7 +242,7 @@ export const DeviceVerifyCard: React.FC<DeviceVerifyCardProps> = ({
               <span>
                 <span className="font-semibold">{isRu ? 'Просит вход: ' : 'Asking to sign in: '}</span>
                 {askerLine}
-                <span className="block text-[10px] text-[var(--imp-color-text-muted)] mt-0.5">
+                <span className="block text-2xs text-[var(--imp-color-text-muted)] mt-0.5">
                   {isRu ? 'Узнаёшь это устройство? Если нет - нажми «Отклонить».' : 'Do you recognise this device? If not - press Deny.'}
                 </span>
               </span>
@@ -253,7 +253,7 @@ export const DeviceVerifyCard: React.FC<DeviceVerifyCardProps> = ({
               <UiAlert variant="error" message={asker.why || ''} />
             </div>
           )}
-          <p className="mt-1.5 text-[11px] text-[var(--imp-color-text-subtle)]">
+          <p className="mt-1.5 text-xs text-[var(--imp-color-text-subtle)]">
             {copy.helperText}
           </p>
         </div>

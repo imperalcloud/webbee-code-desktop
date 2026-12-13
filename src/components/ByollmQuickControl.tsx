@@ -308,7 +308,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
             <div className="font-semibold text-[var(--imp-color-text)] truncate">
               {isRu ? 'Кто отвечает: Imperal AI или твой ключ' : 'Who answers: Imperal AI or your key'}
             </div>
-            <div className="text-[10px] text-[var(--imp-color-text-muted)] truncate">
+            <div className="text-2xs text-[var(--imp-color-text-muted)] truncate">
               {isByollmActive
                 ? isRu
                   ? 'Запросы идут через ваши ключи'
@@ -322,7 +322,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
         <div className="flex items-center gap-1.5 shrink-0">
           {busy && <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--imp-color-primary)]" />}
           <span
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-2xs font-semibold ${
               isByollmActive
                 ? 'bg-[var(--imp-color-success)]/14 text-[var(--imp-color-success)]'
                 : 'bg-[var(--imp-color-primary)]/14 text-[var(--imp-color-primary)]'
@@ -354,11 +354,11 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
           really in use: with Imperal AI the slots do nothing, so they are not shown (spec step 4) */}
       <div className={`${showOwnKeySettings ? 'flex' : 'hidden'} flex-col gap-1.5 min-w-0`}>
         <div className="flex items-center justify-between px-0.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--imp-color-text-subtle)]">
+          <span className="text-2xs font-semibold uppercase tracking-wider text-[var(--imp-color-text-subtle)]">
             {isRu ? 'Слоты моделей (4)' : 'Model Routing Slots (4)'}
           </span>
           {connectedProviders.length > 0 && onSelectSlotModel && (
-            <span className="text-[10px] text-[var(--imp-color-text-subtle)]">
+            <span className="text-2xs text-[var(--imp-color-text-subtle)]">
               {isRu ? 'Нажмите для смены' : 'Tap to switch'}
             </span>
           )}
@@ -418,7 +418,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-[11px] font-semibold text-[var(--imp-color-text)] shrink-0">
+                        <span className="text-xs font-semibold text-[var(--imp-color-text)] shrink-0">
                           {isRu ? slotMeta.labelRu : slotMeta.labelEn}
                         </span>
                         {slotVerified && slotModel && (
@@ -428,11 +428,11 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                           />
                         )}
                         {slotProvider && slotModel ? (
-                          <span className="text-[11px] font-mono text-[var(--imp-color-text-muted)] truncate">
+                          <span className="text-xs font-mono text-[var(--imp-color-text-muted)] truncate">
                             {providerLabel} · {shortModelName(slotModel)}
                           </span>
                         ) : (
-                          <span className="text-[10px] text-[var(--imp-color-text-subtle)] truncate">
+                          <span className="text-2xs text-[var(--imp-color-text-subtle)] truncate">
                             {isChecker
                               ? isRu
                                 ? `${IMPERAL_AI_LABEL} (рекомендуется)`
@@ -472,7 +472,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                       aria-label={isRu ? 'Проверить модель' : 'Test model connection'}
                       className={`shrink-0 ${
                         isSheet ? 'min-h-[38px] min-w-[38px] px-2.5' : 'h-6 px-2'
-                      } rounded-md border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] text-[10px] font-medium text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]/50 inline-flex items-center gap-1 transition-colors disabled:opacity-50`}
+                      } rounded-md border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] text-2xs font-medium text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]/50 inline-flex items-center gap-1 transition-colors disabled:opacity-50`}
                     >
                       {isTesting ? (
                         <Loader2 className="h-3 w-3 animate-spin text-[var(--imp-color-primary)]" />
@@ -488,7 +488,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                 {testRes && (
                   <div
                     data-testid={`byollm-test-result-${slotMeta.key}`}
-                    className={`mx-2.5 mb-2 rounded-lg border px-2.5 py-1.5 text-[11px] flex flex-col gap-0.5 ${
+                    className={`mx-2.5 mb-2 rounded-lg border px-2.5 py-1.5 text-xs flex flex-col gap-0.5 ${
                       testRes.ok
                         ? 'border-[var(--imp-color-success)]/35 bg-[var(--imp-color-success)]/10 text-[var(--imp-color-text)]'
                         : 'border-[var(--imp-color-danger)]/35 bg-[var(--imp-color-danger)]/10 text-[var(--imp-color-danger)]'
@@ -510,13 +510,13 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                         </span>
                       </span>
                       {typeof testRes.latencyMs === 'number' && (
-                        <span className="font-mono text-[10px] opacity-85 shrink-0 tabular-nums">
+                        <span className="font-mono text-2xs opacity-85 shrink-0 tabular-nums">
                           {testRes.latencyMs}ms
                         </span>
                       )}
                     </div>
                     {!testRes.ok && testRes.hint && (
-                      <div className="text-[10px] text-[var(--imp-color-text-muted)] leading-snug">
+                      <div className="text-2xs text-[var(--imp-color-text-muted)] leading-snug">
                         {testRes.hint}
                       </div>
                     )}
@@ -534,7 +534,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                           value={slotSearch}
                           onChange={(e) => setSlotSearch(e.target.value)}
                           placeholder={isRu ? 'Фильтр моделей…' : 'Filter models…'}
-                          className={`w-full rounded-lg border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-input)] pl-6 pr-2 text-[11px] text-[var(--imp-color-text)] placeholder:text-[var(--imp-color-text-subtle)] focus:border-[var(--imp-color-primary)] focus:outline-none ${
+                          className={`w-full rounded-lg border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-input)] pl-6 pr-2 text-xs text-[var(--imp-color-text)] placeholder:text-[var(--imp-color-text-subtle)] focus:border-[var(--imp-color-primary)] focus:outline-none ${
                             isSheet ? 'min-h-[38px]' : 'h-7'
                           }`}
                         />
@@ -560,7 +560,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                     {/* Reasoning Effort Selector — STRICTLY shown ONLY when active model supports reasoning */}
                     {activeSupportsReasoning && activeCatalogEntry && (
                       <div className="flex flex-col gap-1">
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--imp-color-text-subtle)]">
+                        <span className="text-2xs font-semibold uppercase tracking-wider text-[var(--imp-color-text-subtle)]">
                           {isRu ? 'Уровень рассуждений' : 'Reasoning effort'}
                         </span>
                         <div className="grid grid-cols-5 gap-1 rounded-lg bg-[var(--imp-color-surface-0)] border border-[var(--imp-color-border-subtle)] p-0.5">
@@ -572,7 +572,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                                 type="button"
                                 disabled={isSaving}
                                 onClick={() => void handlePickModel(slotMeta.key, activeCatalogEntry, lvl)}
-                                className={`py-1 rounded-md text-[10px] font-medium transition-colors ${
+                                className={`py-1 rounded-md text-2xs font-medium transition-colors ${
                                   active
                                     ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
                                     : 'text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
@@ -592,7 +592,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                         type="button"
                         disabled={isSaving}
                         onClick={() => void handleClearOrPlatformSlot(slotMeta.key)}
-                        className="w-full text-left px-2 py-1.5 rounded-lg border border-dashed border-[var(--imp-color-border-subtle)] text-[11px] text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]/40 transition-colors"
+                        className="w-full text-left px-2 py-1.5 rounded-lg border border-dashed border-[var(--imp-color-border-subtle)] text-xs text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]/40 transition-colors"
                       >
                         {isChecker
                           ? isRu
@@ -605,18 +605,18 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                     )}
 
                     {slotLoadError && (
-                      <div className="rounded-lg border border-[var(--imp-color-danger)]/35 bg-[var(--imp-color-danger)]/10 px-2 py-1.5 text-[11px] text-[var(--imp-color-danger)]">
+                      <div className="rounded-lg border border-[var(--imp-color-danger)]/35 bg-[var(--imp-color-danger)]/10 px-2 py-1.5 text-xs text-[var(--imp-color-danger)]">
                         {slotLoadError}
                       </div>
                     )}
 
                     {loadingSlot === slotMeta.key ? (
-                      <div className="py-4 flex items-center justify-center gap-2 text-[11px] text-[var(--imp-color-text-muted)]">
+                      <div className="py-4 flex items-center justify-center gap-2 text-xs text-[var(--imp-color-text-muted)]">
                         <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--imp-color-primary)]" />
                         <span>{isRu ? 'Загружаем совместимые модели…' : 'Loading eligible models…'}</span>
                       </div>
                     ) : filteredCatalog.length === 0 ? (
-                      <div className="py-3 text-center text-[11px] text-[var(--imp-color-text-muted)]">
+                      <div className="py-3 text-center text-xs text-[var(--imp-color-text-muted)]">
                         {isRu ? 'Нет подходящих моделей' : 'No matching models found'}
                       </div>
                     ) : (
@@ -639,14 +639,14 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                             >
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1 min-w-0">
-                                  <span className="font-medium text-[11px] text-[var(--imp-color-text)] truncate">
+                                  <span className="font-medium text-xs text-[var(--imp-color-text)] truncate">
                                     {m.name || shortModelName(m.id)}
                                   </span>
                                   {m.verified && (
                                     <CheckCircle2 className="h-3 w-3 text-[var(--imp-color-success)] shrink-0" />
                                   )}
                                 </div>
-                                <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-[var(--imp-color-text-subtle)]">
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1 text-2xs text-[var(--imp-color-text-subtle)]">
                                   <span className="font-mono">
                                     {getProviderMeta(m.provider)?.shortLabel || m.provider}
                                   </span>
@@ -683,11 +683,11 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
       {/* Failover Policy (Segmented 2-Way Toggle) - meaningful only with the own key on */}
       <div className={`rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/80 p-2.5 ${showOwnKeySettings ? 'flex' : 'hidden'} flex-col gap-1.5`}>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--imp-color-text-subtle)] inline-flex items-center gap-1">
+          <span className="text-2xs font-semibold uppercase tracking-wider text-[var(--imp-color-text-subtle)] inline-flex items-center gap-1">
             <Shield className="h-3 w-3 text-[var(--imp-color-primary)]" />
             <span>{isRu ? 'Политика failover' : 'Failover policy'}</span>
           </span>
-          <span className="text-[10px] text-[var(--imp-color-text-muted)]">
+          <span className="text-2xs text-[var(--imp-color-text-muted)]">
             {fallbackMode === 'platform'
               ? isRu
                 ? `Резерв: ${IMPERAL_AI_LABEL}`
@@ -716,7 +716,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                 }}
                 className={`${
                   isSheet ? 'min-h-[38px]' : 'py-1'
-                } px-2 rounded-md text-[11px] font-medium transition-colors ${
+                } px-2 rounded-md text-xs font-medium transition-colors ${
                   active
                     ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
                     : 'text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
@@ -732,7 +732,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
       {/* Connected Providers Pills */}
       <div className="flex flex-col gap-1.5">
         {connectedProviders.length === 0 ? (
-          <div className="rounded-[var(--imp-radius-md)] border border-dashed border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/50 px-3 py-2.5 text-[11px] text-[var(--imp-color-text-muted)]">
+          <div className="rounded-[var(--imp-radius-md)] border border-dashed border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/50 px-3 py-2.5 text-xs text-[var(--imp-color-text-muted)]">
             {isRu
               ? 'Ключи провайдеров ещё не добавлены. Подключите OpenRouter (1-клик OAuth), Claude, GPT или Gemini.'
               : 'No provider keys connected yet. Connect OpenRouter (1-click OAuth), Claude, GPT, or Gemini.'}
@@ -744,7 +744,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
               return (
                 <span
                   key={id}
-                  className="inline-flex items-center gap-1 rounded-full border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-2 py-0.5 text-[10px] text-[var(--imp-color-text)]"
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-2 py-0.5 text-2xs text-[var(--imp-color-text)]"
                 >
                   <span className="h-1.5 w-1.5 rounded-full bg-[var(--imp-color-success)]" />
                   <span className="font-medium">{meta?.label || id}</span>
@@ -756,7 +756,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
         )}
 
         {hasLocalConfigured && localByollm && (
-          <div className="rounded-lg border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/70 px-2.5 py-1.5 text-[10px] text-[var(--imp-color-text-muted)] flex items-center justify-between gap-2">
+          <div className="rounded-lg border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/70 px-2.5 py-1.5 text-2xs text-[var(--imp-color-text-muted)] flex items-center justify-between gap-2">
             <span>
               {isRu ? 'Local · проверка локального узла' : 'Local · endpoint probe active'}
             </span>
@@ -772,14 +772,14 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
         <div
           data-testid="byollm-quick-error"
           role="alert"
-          className="rounded-[var(--imp-radius-md)] border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-2.5 py-2 text-[11px] text-[var(--imp-color-danger)] flex flex-col gap-0.5"
+          className="rounded-[var(--imp-radius-md)] border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-2.5 py-2 text-xs text-[var(--imp-color-danger)] flex flex-col gap-0.5"
         >
           <div className="flex items-start gap-1.5 font-medium">
             <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
           {errorHint && (
-            <div className="pl-5 text-[10px] text-[var(--imp-color-text-muted)] leading-snug">
+            <div className="pl-5 text-2xs text-[var(--imp-color-text-muted)] leading-snug">
               {errorHint}
             </div>
           )}
@@ -794,7 +794,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
           onClick={onOpenFullSettings}
           className={`w-full ${
             isSheet ? 'min-h-[44px]' : 'min-h-[34px]'
-          } px-3 rounded-[var(--imp-radius-md)] bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] text-[11px] font-semibold hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-1.5`}
+          } px-3 rounded-[var(--imp-radius-md)] bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-1.5`}
         >
           <span>{isRu ? 'Управление провайдерами и ключами' : 'Manage Providers & Keys'}</span>
           <ExternalLink className="h-3 w-3 shrink-0" />

@@ -122,7 +122,7 @@ export const NotificationBell: React.FC<{
       >
         {soundOn ? <Bell className="h-4 w-4" /> : <BellOff className="h-4 w-4" />}
         {unseen > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-4 text-center">
+          <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-2xs font-bold leading-4 text-center">
             {unseen > 99 ? '99+' : unseen}
           </span>
         )}
@@ -169,14 +169,14 @@ export const NotificationBell: React.FC<{
                       {n.chips.map((c, ci) => (
                         <span
                           key={ci}
-                          className={`rounded px-1.5 py-0.5 text-[10px] ${CHIP_STYLES[c.kind] ?? 'bg-card text-subtle'}`}
+                          className={`rounded px-1.5 py-0.5 text-2xs ${CHIP_STYLES[c.kind] ?? 'bg-card text-subtle'}`}
                         >
                           {c.label}
                         </span>
                       ))}
                     </div>
                   )}
-                  <div className="mt-1 text-[10px] text-subtle" title={exactTime(n.timestamp)}>
+                  <div className="mt-1 text-2xs text-subtle" title={exactTime(n.timestamp)}>
                     {relativeTime(n.timestamp, isRu)}
                     {exactTime(n.timestamp) ? ` · ${exactTime(n.timestamp)}` : ''}
                     {n.extension_id ? ` · ${n.extension_id}` : ''}

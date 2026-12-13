@@ -344,14 +344,14 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
               <span className="block text-[13px] font-medium text-[var(--imp-color-text)]">
                 {c.security}
               </span>
-              <span className="block truncate text-[11px] text-[var(--imp-color-text-muted)]">
+              <span className="block truncate text-xs text-[var(--imp-color-text-muted)]">
                 {c.securitySub}
               </span>
             </span>
             {securityBadge > 0 && (
               <span
                 data-testid="mobile-security-badge"
-                className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--imp-color-danger)] px-1.5 py-0.5 text-[10px] font-bold text-white"
+                className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--imp-color-danger)] px-1.5 py-0.5 text-2xs font-bold text-white"
               >
                 {securityBadge > 99 ? '99+' : securityBadge}
               </span>
@@ -372,14 +372,14 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
               <span className="block text-[13px] font-medium text-[var(--imp-color-text)]">
                 {c.activity}
               </span>
-              <span className="block truncate text-[11px] text-[var(--imp-color-text-muted)]">
+              <span className="block truncate text-xs text-[var(--imp-color-text-muted)]">
                 {c.activitySub}
               </span>
             </span>
             {activityBadge > 0 && (
               <span
                 data-testid="mobile-activity-badge"
-                className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--imp-color-primary)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--imp-color-text-on-primary)]"
+                className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--imp-color-primary)] px-1.5 py-0.5 text-2xs font-bold text-[var(--imp-color-text-on-primary)]"
               >
                 {activityBadge > 99 ? '99+' : activityBadge}
               </span>
@@ -401,7 +401,7 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
                 <span className="block text-[13px] font-medium text-[var(--imp-color-text)]">
                   {c.byollm}
                 </span>
-                <span className="block truncate text-[11px] text-[var(--imp-color-text-muted)]">
+                <span className="block truncate text-xs text-[var(--imp-color-text-muted)]">
                   {activeModelLabel ? `${activeModelLabel} · ${c.byollmSub}` : c.byollmSub}
                 </span>
               </span>
@@ -423,7 +423,7 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
                 <span className="block text-[13px] font-medium text-[var(--imp-color-text)]">
                   {c.apps}
                 </span>
-                <span className="block truncate text-[11px] text-[var(--imp-color-text-muted)]">
+                <span className="block truncate text-xs text-[var(--imp-color-text-muted)]">
                   {c.appsSub}
                 </span>
               </span>
@@ -445,7 +445,7 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
                 <span className="block text-[13px] font-medium text-[var(--imp-color-text)]">
                   {c.settings}
                 </span>
-                <span className="block truncate text-[11px] text-[var(--imp-color-text-muted)]">
+                <span className="block truncate text-xs text-[var(--imp-color-text-muted)]">
                   {c.settingsSub}
                 </span>
               </span>

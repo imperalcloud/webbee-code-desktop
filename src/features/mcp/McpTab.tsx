@@ -261,7 +261,7 @@ export function McpTab({ servers, setServers }: McpTabProps) {
               <div className="flex items-start justify-between">
                 <div>
                   <h3 className="text-sm font-semibold text-body">{server.name}</h3>
-                  <p className="text-[11px] font-mono text-muted mt-0.5">type: {server.type}</p>
+                  <p className="text-xs font-mono text-muted mt-0.5">type: {server.type}</p>
                 </div>
                 <div className="flex items-center gap-1.5 text-xs font-medium shrink-0">
                   {server.status === 'connected' ? (
@@ -279,13 +279,13 @@ export function McpTab({ servers, setServers }: McpTabProps) {
                 </div>
               </div>
 
-              <div className="mt-3 rounded-lg border border-hair bg-panel p-2 font-mono text-[11px] text-muted truncate">
+              <div className="mt-3 rounded-lg border border-hair bg-panel p-2 font-mono text-xs text-muted truncate">
                 {server.command} {server.args?.join(' ')}
               </div>
 
               {server.last_message && (
                 <p
-                  className={`mt-2 text-[11px] leading-snug ${
+                  className={`mt-2 text-xs leading-snug ${
                     server.status === 'error'
                       ? 'text-[var(--imp-color-danger)]'
                       : 'text-body/75'
@@ -300,13 +300,13 @@ export function McpTab({ servers, setServers }: McpTabProps) {
                   {server.tools.slice(0, 8).map(toolName => (
                     <span
                       key={toolName}
-                      className="rounded-md border border-hair bg-panel px-1.5 py-0.5 font-mono text-[10px] text-muted"
+                      className="rounded-md border border-hair bg-panel px-1.5 py-0.5 font-mono text-2xs text-muted"
                     >
                       {toolName}
                     </span>
                   ))}
                   {server.tools.length > 8 && (
-                    <span className="rounded-md border border-hair bg-panel px-1.5 py-0.5 font-mono text-[10px] text-primary">
+                    <span className="rounded-md border border-hair bg-panel px-1.5 py-0.5 font-mono text-2xs text-primary">
                       +{server.tools.length - 8} more
                     </span>
                   )}
@@ -315,7 +315,7 @@ export function McpTab({ servers, setServers }: McpTabProps) {
             </div>
 
             <div className="flex items-center justify-between pt-3 mt-4 border-t border-hair">
-              <span className="text-[11px] font-mono text-muted">ID: {server.id}</span>
+              <span className="text-xs font-mono text-muted">ID: {server.id}</span>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => handleDeleteServer(server.id)}

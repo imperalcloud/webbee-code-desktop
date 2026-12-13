@@ -753,14 +753,14 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                 <button
                   type="button"
                   onClick={() => setShowCreateBoard(false)}
-                  className="px-2 py-1 rounded text-[11px] text-muted hover:text-body"
+                  className="px-2 py-1 rounded text-xs text-muted hover:text-body"
                 >
                   {isRu ? 'Отмена' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
                   disabled={savingBoards || !newBoardName.trim()}
-                  className="px-2.5 py-1 rounded bg-primary text-[var(--imp-color-text-on-primary)] text-[11px] font-semibold disabled:opacity-50"
+                  className="px-2.5 py-1 rounded bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold disabled:opacity-50"
                 >
                   {isRu ? 'Создать' : 'Create'}
                 </button>
@@ -771,7 +771,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
           <div className="flex-1 overflow-y-auto p-2.5 flex flex-col gap-4">
             {/* Boards list */}
             <div className="flex flex-col gap-1">
-              <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-muted flex items-center justify-between">
+              <div className="px-2 text-2xs font-semibold uppercase tracking-wider text-muted flex items-center justify-between">
                 <span>{t('agents.boards')}</span>
                 <span className="font-mono text-subtle">v{boardsVersion}</span>
               </div>
@@ -792,7 +792,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                   <Layers className="h-3.5 w-3.5 text-primary shrink-0" />
                   <span className="truncate">{t('agents.all')}</span>
                 </span>
-                <span className="text-[10px] font-mono text-muted">
+                <span className="text-2xs font-mono text-muted">
                   {(room?.nodes || []).length}
                 </span>
               </button>
@@ -821,7 +821,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                       />
                       <span className="truncate">{board.name}</span>
                     </span>
-                    <span className="text-[10px] font-mono text-muted">{count}</span>
+                    <span className="text-2xs font-mono text-muted">{count}</span>
                   </button>
                 );
               })}
@@ -829,7 +829,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
 
             {/* Tandem / Orchestra Rooms section (moved here from left sidebar) */}
             <div className="flex flex-col gap-1" data-testid="agents-orchestra-rooms-section">
-              <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-muted flex items-center justify-between">
+              <div className="px-2 text-2xs font-semibold uppercase tracking-wider text-muted flex items-center justify-between">
                 <span className="inline-flex items-center gap-1">
                   <Users className="h-3 w-3 text-primary" />
                   <span>{orchestraStringsObj.modalTitle}</span>
@@ -855,7 +855,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                     value={newOrchestraRoomName}
                     onChange={(e) => setNewOrchestraRoomName(e.target.value)}
                     placeholder={isRu ? 'Имя комнаты (напр. release)...' : 'Room name (e.g. release)...'}
-                    className="bg-panel border border-hair rounded px-2 py-1 text-[11px] text-body focus:outline-none focus:border-primary"
+                    className="bg-panel border border-hair rounded px-2 py-1 text-xs text-body focus:outline-none focus:border-primary"
                     autoFocus
                   />
                   <input
@@ -863,20 +863,20 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                     value={newOrchestraRoomGoal}
                     onChange={(e) => setNewOrchestraRoomGoal(e.target.value)}
                     placeholder={isRu ? 'Цель (опционально)...' : 'Goal (optional)...'}
-                    className="bg-panel border border-hair rounded px-2 py-1 text-[11px] text-body focus:outline-none focus:border-primary"
+                    className="bg-panel border border-hair rounded px-2 py-1 text-xs text-body focus:outline-none focus:border-primary"
                   />
                   <div className="flex justify-end gap-1">
                     <button
                       type="button"
                       onClick={() => setShowCreateOrchestraRoom(false)}
-                      className="px-2 py-0.5 rounded text-[10px] text-muted hover:text-body"
+                      className="px-2 py-0.5 rounded text-2xs text-muted hover:text-body"
                     >
                       {isRu ? 'Отмена' : 'Cancel'}
                     </button>
                     <button
                       type="submit"
                       disabled={orchestraBusy === 'open' || !newOrchestraRoomName.trim()}
-                      className="px-2 py-0.5 rounded bg-primary text-[var(--imp-color-text-on-primary)] text-[10px] font-semibold disabled:opacity-50"
+                      className="px-2 py-0.5 rounded bg-primary text-[var(--imp-color-text-on-primary)] text-2xs font-semibold disabled:opacity-50"
                     >
                       {orchestraBusy === 'open' ? '...' : orchestraStringsObj.createBtn}
                     </button>
@@ -885,14 +885,14 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               )}
 
               {orchestraError && (
-                <div className="mx-1 px-2 py-1.5 rounded-lg border border-amber-400/40 bg-amber-500/10 text-[10px] text-amber-200 flex items-start gap-1.5">
+                <div className="mx-1 px-2 py-1.5 rounded-lg border border-amber-400/40 bg-amber-500/10 text-2xs text-amber-200 flex items-start gap-1.5">
                   <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
                   <span className="break-words">{orchestraError}</span>
                 </div>
               )}
 
               {orchestraRooms.length === 0 ? (
-                <div className="px-2 py-1 text-[11px] text-subtle">
+                <div className="px-2 py-1 text-xs text-subtle">
                   {orchestraStringsObj.emptyRooms}
                 </div>
               ) : (
@@ -920,7 +920,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                         />
                         <span className="truncate">{r.name || r.id}</span>
                       </span>
-                      <span className="text-[10px] font-mono text-muted">{membersCount}</span>
+                      <span className="text-2xs font-mono text-muted">{membersCount}</span>
                     </button>
                   );
                 })
@@ -929,7 +929,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
 
             {/* Computed state filter */}
             <div className="flex flex-col gap-1">
-              <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-muted">
+              <div className="px-2 text-2xs font-semibold uppercase tracking-wider text-muted">
                 {isRu ? 'Состояние' : 'State'}
               </div>
               {(
@@ -959,19 +959,19 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                     )}
                     <span>{label}</span>
                   </span>
-                  <span className="font-mono text-[10px] text-muted">{count}</span>
+                  <span className="font-mono text-2xs text-muted">{count}</span>
                 </button>
               ))}
             </div>
 
             {/* Open threads between agents */}
             <div className="flex flex-col gap-1.5">
-              <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-muted flex items-center justify-between">
+              <div className="px-2 text-2xs font-semibold uppercase tracking-wider text-muted flex items-center justify-between">
                 <span>{isRu ? 'Открытые нити' : 'Active links'}</span>
                 <span className="font-mono">{visibleLinks.length}</span>
               </div>
               {visibleLinks.length === 0 ? (
-                <div className="px-2 text-[11px] text-subtle">
+                <div className="px-2 text-xs text-subtle">
                   {isRu ? 'Нет активных нитей' : 'No active links'}
                 </div>
               ) : (
@@ -979,9 +979,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                   {visibleLinks.slice(0, 8).map((link) => (
                     <div
                       key={link.id}
-                      className="p-2 rounded-lg bg-app/70 border border-hair text-[11px] flex flex-col gap-1"
+                      className="p-2 rounded-lg bg-app/70 border border-hair text-xs flex flex-col gap-1"
                     >
-                      <div className="flex items-center gap-1 text-muted font-mono text-[10px] truncate">
+                      <div className="flex items-center gap-1 text-muted font-mono text-2xs truncate">
                         <span className="truncate">{link.from.slice(-10)}</span>
                         <ArrowRight className="h-2.5 w-2.5 shrink-0 text-primary" />
                         <span className="truncate">{link.to.slice(-10)}</span>
@@ -989,7 +989,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                       <div className="text-body line-clamp-2">
                         {link.about || (isRu ? 'Обмен контекстом' : 'Context handoff')}
                       </div>
-                      <div className="flex items-center justify-between text-[10px] text-muted">
+                      <div className="flex items-center justify-between text-2xs text-muted">
                         <span>
                           {link.expects === 'check'
                             ? isRu
@@ -1034,7 +1034,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                       : t('agents.all')}
                 </h2>
                 {room && (
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-card border border-hair text-muted">
+                  <span className="text-2xs font-mono px-2 py-0.5 rounded bg-card border border-hair text-muted">
                     v{room.version} · {formatUnixRelative(room.built_at, locale)}
                   </span>
                 )}
@@ -1298,13 +1298,13 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                               </button>
                             </div>
                           )}
-                          <div className="flex items-center gap-2 mt-1 text-[11px] text-muted">
+                          <div className="flex items-center gap-2 mt-1 text-xs text-muted">
                             {surfaceIcon(node.surface || 'unknown')}
                             <span>{node.surface || 'unknown'}</span>
                             {node.project && (
                               <>
                                 <span>·</span>
-                                <span className="truncate font-mono text-[10px]">
+                                <span className="truncate font-mono text-2xs">
                                   {node.project}
                                 </span>
                               </>
@@ -1346,7 +1346,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                             {nodeRooms.map(({ room: r, role }) => (
                               <span
                                 key={r.id}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/12 border border-emerald-400/35 text-emerald-300 text-[10px] font-medium"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/12 border border-emerald-400/35 text-emerald-300 text-2xs font-medium"
                               >
                                 <Users className="h-2.5 w-2.5 shrink-0" />
                                 <span className="truncate max-w-[120px]">{r.name || r.id}</span>
@@ -1360,12 +1360,12 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                       })()}
 
                       {node.error && (
-                        <div className="px-2.5 py-1.5 rounded-lg bg-[var(--imp-color-danger)]/10 border border-[var(--imp-color-danger)]/30 text-[11px] text-body">
+                        <div className="px-2.5 py-1.5 rounded-lg bg-[var(--imp-color-danger)]/10 border border-[var(--imp-color-danger)]/30 text-xs text-body">
                           {node.error}
                         </div>
                       )}
 
-                      <div className="flex items-center justify-between pt-2 border-t border-hair text-[10px] text-muted gap-2">
+                      <div className="flex items-center justify-between pt-2 border-t border-hair text-2xs text-muted gap-2">
                         <span className="inline-flex items-center gap-1 shrink-0">
                           <Clock className="h-3 w-3" />
                           <span>{formatUnixRelative(node.moved_at, locale)}</span>
@@ -1383,7 +1383,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                                   type="button"
                                   disabled={savingBoards}
                                   onClick={() => handleToggleAgentOnBoard(b.id, node.id)}
-                                  className={`px-1.5 py-0.5 rounded border text-[10px] transition-colors ${
+                                  className={`px-1.5 py-0.5 rounded border text-2xs transition-colors ${
                                     onBoard
                                       ? 'border-primary bg-[var(--imp-color-primary)]/15 text-body'
                                       : 'border-hair text-muted hover:text-body'
@@ -1468,7 +1468,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                   </button>
                 </div>
               )}
-              <div className="font-mono text-[10px] text-muted mt-0.5 break-all">
+              <div className="font-mono text-2xs text-muted mt-0.5 break-all">
                 {selectedNode.id}
               </div>
             </div>
@@ -1493,7 +1493,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               }}
             />
 
-            <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-app border border-hair text-[11px]">
+            <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-app border border-hair text-xs">
               <div>
                 <div className="text-muted">{isRu ? 'Статус' : 'Status'}</div>
                 <div className="inline-flex items-center gap-1.5 text-body font-medium mt-0.5">
@@ -1523,7 +1523,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
 
             {selectedNode.task && (
               <div>
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted mb-1">
+                <div className="text-2xs font-semibold uppercase tracking-wider text-muted mb-1">
                   {isRu ? 'Текущая задача' : 'Current task'}
                 </div>
                 <div className="p-2.5 rounded-lg bg-app border border-hair text-body leading-relaxed">
@@ -1534,7 +1534,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
 
             {selectedNode.need && (
               <div>
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted mb-1">
+                <div className="text-2xs font-semibold uppercase tracking-wider text-muted mb-1">
                   {isRu ? 'Что нужно от человека' : 'Waiting on you'}
                 </div>
                 <div className="p-2.5 rounded-lg bg-app border border-hair text-body leading-relaxed">
@@ -1553,14 +1553,14 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
             {/* Orchestra Rooms (Tandem Rooms) membership & role assignment for selected agent */}
             <div data-testid="inspector-orchestra-rooms" className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted flex items-center gap-1">
+                <div className="text-2xs font-semibold uppercase tracking-wider text-muted flex items-center gap-1">
                   <Layers className="h-3 w-3 text-primary" />
                   <span>{orchestraStringsObj.modalTitle}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => void reloadOrchestraRooms()}
-                  className="text-[10px] text-muted hover:text-body transition-colors"
+                  className="text-2xs text-muted hover:text-body transition-colors"
                   title={orchestraStringsObj.refreshBtn}
                 >
                   {orchestraStringsObj.refreshBtn}
@@ -1568,13 +1568,13 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               </div>
 
               {orchestraError && (
-                <div className="px-2 py-1.5 rounded-lg bg-[var(--imp-color-danger)]/10 border border-[var(--imp-color-danger)]/30 text-[11px] text-[var(--imp-color-danger)]">
+                <div className="px-2 py-1.5 rounded-lg bg-[var(--imp-color-danger)]/10 border border-[var(--imp-color-danger)]/30 text-xs text-[var(--imp-color-danger)]">
                   {orchestraError}
                 </div>
               )}
 
               {orchestraRooms.length === 0 ? (
-                <div className="p-2.5 rounded-lg bg-app border border-hair text-[11px] text-muted flex items-center justify-between gap-2">
+                <div className="p-2.5 rounded-lg bg-app border border-hair text-xs text-muted flex items-center justify-between gap-2">
                   <span>{orchestraStringsObj.emptyRooms}</span>
                   <button
                     type="button"
@@ -1608,11 +1608,11 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1.5 min-w-0">
-                          <span className="text-[11px] font-semibold text-body truncate">
+                          <span className="text-xs font-semibold text-body truncate">
                             {r.name || r.id}
                           </span>
                           {member && (
-                            <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-[10px] font-medium text-emerald-300 shrink-0">
+                            <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-2xs font-medium text-emerald-300 shrink-0">
                               {orchestraRoleLabel(member.role, isRu ? 'ru' : 'en')}
                             </span>
                           )}
@@ -1628,7 +1628,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                               }))
                             }
                             disabled={Boolean(orchestraBusy)}
-                            className="flex-1 min-w-0 rounded-md border border-hair bg-panel px-1.5 py-1 text-[11px] text-body focus:outline-none focus:border-primary"
+                            className="flex-1 min-w-0 rounded-md border border-hair bg-panel px-1.5 py-1 text-xs text-body focus:outline-none focus:border-primary"
                           >
                             {ORCHESTRA_ROLES.map((roleOpt) => (
                               <option key={roleOpt} value={roleOpt}>
@@ -1643,7 +1643,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                               onClick={() =>
                                 void handleJoinNodeToOrchestraRoom(r.id, selectedNode.id, currentRole)
                               }
-                              className="px-2 py-1 rounded-md bg-primary text-[var(--imp-color-text-on-primary)] text-[10px] font-semibold hover:opacity-90 disabled:opacity-50 shrink-0"
+                              className="px-2 py-1 rounded-md bg-primary text-[var(--imp-color-text-on-primary)] text-2xs font-semibold hover:opacity-90 disabled:opacity-50 shrink-0"
                             >
                               {busyJoin
                                 ? '...'
@@ -1661,7 +1661,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                               onClick={() =>
                                 void handleLeaveNodeFromOrchestraRoom(r.id, selectedNode.id)
                               }
-                              className="px-2 py-1 rounded-md border border-hair bg-panel text-[10px] text-muted hover:text-[var(--imp-color-danger)] hover:border-[var(--imp-color-danger)]/50 disabled:opacity-50 shrink-0"
+                              className="px-2 py-1 rounded-md border border-hair bg-panel text-2xs text-muted hover:text-[var(--imp-color-danger)] hover:border-[var(--imp-color-danger)]/50 disabled:opacity-50 shrink-0"
                             >
                               {busyLeave ? '...' : orchestraStringsObj.leaveBtn}
                             </button>
@@ -1676,7 +1676,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
 
             {boards.length > 0 && (
               <div>
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted mb-1.5">
+                <div className="text-2xs font-semibold uppercase tracking-wider text-muted mb-1.5">
                   {t('agents.boards')}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -1688,7 +1688,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                         type="button"
                         disabled={savingBoards}
                         onClick={() => handleToggleAgentOnBoard(b.id, selectedNode.id)}
-                        className={`px-2 py-1 rounded-md border text-[11px] transition-colors ${
+                        className={`px-2 py-1 rounded-md border text-xs transition-colors ${
                           onBoard
                             ? 'border-primary bg-[var(--imp-color-primary)]/15 text-body font-medium'
                             : 'border-hair bg-app text-muted hover:text-body'

@@ -100,7 +100,7 @@ export const RailTooltip: React.FC<RailTooltipProps> = ({
               )}
             </span>
             {description && (
-              <span className="block text-[10px] text-muted mt-0.5 max-w-[210px] whitespace-normal leading-snug">
+              <span className="block text-2xs text-muted mt-0.5 max-w-[210px] whitespace-normal leading-snug">
                 {description}
               </span>
             )}

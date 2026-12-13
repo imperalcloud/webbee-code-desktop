@@ -116,7 +116,7 @@ export const SectionHintBar: React.FC<{
           <span className="font-semibold text-body">{t(spec.titleKey)}</span>
           <span className="text-muted">{t(spec.descKey)}</span>
           {spec.tipKey && (
-            <span className="hidden lg:inline text-[11px] text-subtle">· {t(spec.tipKey)}</span>
+            <span className="hidden lg:inline text-xs text-subtle">· {t(spec.tipKey)}</span>
           )}
         </div>
       </div>

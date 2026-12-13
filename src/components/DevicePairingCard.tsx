@@ -43,7 +43,7 @@ export const DevicePairingCard: React.FC<{
       )}
 
       <div className="flex flex-col items-center gap-1">
-        <span className="text-[10px] uppercase tracking-wider text-muted">{isRu ? 'Код подтверждения' : 'Confirmation code'}</span>
+        <span className="text-2xs uppercase tracking-wider text-muted">{isRu ? 'Код подтверждения' : 'Confirmation code'}</span>
         <button
           type="button"
           onClick={() => {
@@ -58,10 +58,10 @@ export const DevicePairingCard: React.FC<{
           {userCode}
           <Copy className="h-3.5 w-3.5 text-muted" />
         </button>
-        {copied && <span className="text-[10px] text-emerald-500">{isRu ? 'Скопировано' : 'Copied'}</span>}
+        {copied && <span className="text-2xs text-emerald-500">{isRu ? 'Скопировано' : 'Copied'}</span>}
       </div>
 
-      <ol className="w-full text-left text-[11px] text-muted flex flex-col gap-1.5">
+      <ol className="w-full text-left text-xs text-muted flex flex-col gap-1.5">
         <li className="flex items-start gap-2">
           <Smartphone className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" />
           <span>{isRu ? 'Наведи камеру телефона на QR - откроется одобрение входа.' : 'Point your phone’s camera at the QR - the approval opens.'}</span>

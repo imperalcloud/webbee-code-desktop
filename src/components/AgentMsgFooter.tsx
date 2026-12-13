@@ -14,7 +14,7 @@ export const AgentMsgFooter: React.FC<{ timestamp: string | number; serverId?: s
   const when = Number.isFinite(ms) ? formatIsoExact(new Date(ms).toISOString()) : '';
   if (!when && !serverId) return null;
   return (
-    <div className={`mt-1 flex items-center gap-1.5 text-[10px] text-subtle ${alignEnd ? 'justify-end pr-1' : 'justify-start pl-1'}`}>
+    <div className={`mt-1 flex items-center gap-1.5 text-2xs text-subtle ${alignEnd ? 'justify-end pr-1' : 'justify-start pl-1'}`}>
       {when && <span className="tabular-nums">{when}</span>}
       {serverId && (
         <span className={`${hovered ? 'opacity-100' : 'opacity-0'} focus-within:opacity-100 transition-opacity duration-200 inline-flex items-center`}>

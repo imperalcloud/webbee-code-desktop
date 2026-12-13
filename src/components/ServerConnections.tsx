@@ -178,7 +178,7 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="text-sm font-medium text-body truncate">{c.label || c.endpoint}</span>
-                    <span className={`shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded-full border ${TONE_CLASS[tone]}`}>
+                    <span className={`shrink-0 text-2xs font-medium px-1.5 py-0.5 rounded-full border ${TONE_CLASS[tone]}`}>
                       {statusText(c.status, isRu)}
                     </span>
                   </div>
@@ -195,7 +195,7 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
                       <p className="text-xs text-amber-500 font-medium">
                         {isRu ? 'Сервер сменил свой ключ - Webbee сейчас туда не заходит.' : 'The server changed its key - Webbee does not sign in there now.'}
                       </p>
-                      <p className="text-[11px] text-muted">
+                      <p className="text-xs text-muted">
                         {isRu
                           ? 'Если ты сам переустановил или пересобрал этот сервер - доверься новому ключу. Если нет - это может быть подмена: не подтверждай и проверь сервер.'
                           : 'If you reinstalled or rebuilt this server yourself, trust its new key. If not, it may be someone else answering: do not confirm, check the server.'}
@@ -206,7 +206,7 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
                           title={isRu ? 'Доверять новому ключу этого сервера' : 'Trust this server’s new key'}
                           question={isRu ? 'Точно доверять новому ключу?' : 'Really trust the new key?'}
                           confirmLabel={isRu ? 'Доверять' : 'Trust'}
-                          icon={<span className="text-[11px] px-0.5">{isRu ? 'Доверять новому ключу' : 'Trust the new key'}</span>}
+                          icon={<span className="text-xs px-0.5">{isRu ? 'Доверять новому ключу' : 'Trust the new key'}</span>}
                         />
                       </div>
                     </div>
@@ -293,19 +293,19 @@ export const AddServerForm: React.FC<{ isRu: boolean; onClose: () => void; onAdd
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <label className="flex flex-col gap-1">
-          <span className="text-[11px] text-muted">{isRu ? 'Название (необязательно)' : 'Name (optional)'}</span>
+          <span className="text-xs text-muted">{isRu ? 'Название (необязательно)' : 'Name (optional)'}</span>
           <input className={FIELD} value={label} onChange={(e) => setLabel(e.target.value)} placeholder={isRu ? 'боевой сервер' : 'prod box'} maxLength={100} />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-[11px] text-muted">{isRu ? 'Адрес (хост или хост:порт)' : 'Address (host or host:port)'}</span>
+          <span className="text-xs text-muted">{isRu ? 'Адрес (хост или хост:порт)' : 'Address (host or host:port)'}</span>
           <input className={FIELD} value={endpoint} onChange={(e) => setEndpoint(e.target.value)} placeholder="1.2.3.4:22" required />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-[11px] text-muted">{isRu ? 'Пользователь' : 'User'}</span>
+          <span className="text-xs text-muted">{isRu ? 'Пользователь' : 'User'}</span>
           <input className={FIELD} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="root" required />
         </label>
         <div className="flex flex-col gap-1">
-          <span className="text-[11px] text-muted">{isRu ? 'Как входить' : 'How to sign in'}</span>
+          <span className="text-xs text-muted">{isRu ? 'Как входить' : 'How to sign in'}</span>
           <div className="flex gap-1.5">
             <button type="button" className={tab(mode === 'key')} onClick={() => setMode('key')}>
               {isRu ? 'SSH-ключ' : 'SSH key'}
@@ -317,7 +317,7 @@ export const AddServerForm: React.FC<{ isRu: boolean; onClose: () => void; onAdd
         </div>
       </div>
       <label className="flex flex-col gap-1">
-        <span className="text-[11px] text-muted">{mode === 'key' ? (isRu ? 'Закрытый SSH-ключ' : 'Private SSH key') : isRu ? 'Пароль' : 'Password'}</span>
+        <span className="text-xs text-muted">{mode === 'key' ? (isRu ? 'Закрытый SSH-ключ' : 'Private SSH key') : isRu ? 'Пароль' : 'Password'}</span>
         {mode === 'key' ? (
           <textarea
             className={`${FIELD} text-xs font-mono resize-none`}
@@ -332,7 +332,7 @@ export const AddServerForm: React.FC<{ isRu: boolean; onClose: () => void; onAdd
         ) : (
           <input className={FIELD} type="password" autoComplete="new-password" value={signInSecret} onChange={(e) => setSignInSecret(e.target.value)} required />
         )}
-        <span className="text-[11px] text-muted">
+        <span className="text-xs text-muted">
           {isRu ? 'Хранится зашифрованным в Imperal Vault. Записывается один раз и больше нигде не показывается.' : 'Kept encrypted in Imperal Vault. Written once and never shown again.'}
         </span>
       </label>

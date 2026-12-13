@@ -102,7 +102,7 @@ export const ProjectRow: React.FC<{
             {shared && (
               <span
                 data-testid={`chat-project-shared-badge-${id}`}
-                className="inline-flex items-center gap-0.5 px-1 rounded bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 text-[9px] text-primary shrink-0"
+                className="inline-flex items-center gap-0.5 px-1 rounded bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 text-2xs text-primary shrink-0"
                 title={sharedTitle || (isRu ? 'Общий проект' : 'Shared project')}
               >
                 <Users className="h-2.5 w-2.5 shrink-0" />
@@ -110,7 +110,7 @@ export const ProjectRow: React.FC<{
               </span>
             )}
             {count != null && (
-              <span className="text-[10px] font-mono text-subtle px-1 rounded bg-panel border border-hair shrink-0" title={isRu ? 'Чатов в проекте' : 'Chats in the project'}>
+              <span className="text-2xs font-mono text-subtle px-1 rounded bg-panel border border-hair shrink-0" title={isRu ? 'Чатов в проекте' : 'Chats in the project'}>
                 {count}
               </span>
             )}
@@ -188,7 +188,7 @@ export const ProjectRow: React.FC<{
       {confirmDelete && onDelete && (
         <div
           data-testid={`chat-project-delete-confirm-${id}`}
-          className="mx-1.5 mb-1.5 pt-1.5 border-t border-[var(--imp-color-danger)]/30 flex items-center justify-between gap-1.5 text-[11px]"
+          className="mx-1.5 mb-1.5 pt-1.5 border-t border-[var(--imp-color-danger)]/30 flex items-center justify-between gap-1.5 text-xs"
         >
           <span className="text-[var(--imp-color-danger)] font-medium truncate">
             {isRu ? 'Удалить проект? Чаты останутся.' : 'Delete the project? The chats stay.'}

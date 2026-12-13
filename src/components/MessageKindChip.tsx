@@ -68,7 +68,7 @@ export const MessageKindChip: React.FC<{ kind: string | null; isRu: boolean }> =
   const k = MESSAGE_KINDS[kind];
   if (!k) return null;
   return (
-    <div data-testid="message-kind-chip" title={isRu ? k.hintRu : k.hintEn} className={`${k.color} text-[10px] font-medium mb-0.5 ml-1 cursor-default select-none`}>
+    <div data-testid="message-kind-chip" title={isRu ? k.hintRu : k.hintEn} className={`${k.color} text-2xs font-medium mb-0.5 ml-1 cursor-default select-none`}>
       <span>{k.icon}</span>
       <span className="ml-1">{isRu ? k.ru : k.en}</span>
     </div>

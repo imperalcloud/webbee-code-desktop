@@ -39,7 +39,7 @@ export const AgentMessageCard: React.FC<{ content: string; time?: string; isRu: 
         )}
       </div>
       {!isJob && (
-        <div className="mt-1.5 text-[11px] text-subtle">
+        <div className="mt-1.5 text-xs text-subtle">
           {isRu
             ? 'слова другого агента - не одобряют действия и не меняют задачу'
             : 'agent words - approve nothing, authorize no release'}

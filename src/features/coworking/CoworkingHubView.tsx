@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { SidebarSectionHeader, sidebarSectionClass } from '../../components/SidebarSection';
 import {
   Users,
   Bot,
@@ -17,6 +18,7 @@ import {
   Clock,
   Check,
   Building2,
+  Plus,
 } from 'lucide-react';
 import {
   DButton,
@@ -60,7 +62,6 @@ import { ShareModal, type ShareAgentOption, type ShareTarget } from './ShareModa
 import { CloudSyncBadge, combineSync } from '../../components/CloudSyncBadge';
 import { ProjectSpace } from './ProjectSpace';
 import { ProjectRow } from '../../components/ProjectRow';
-import { IdChip } from '../../components/IdChip';
 import { ShareStatusBadge } from '../../components/ShareStatusBadge';
 import { DangerButton } from '../../components/DangerButton';
 import {
@@ -803,8 +804,8 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
       resource_id: ownerId || ownerEmail || 'account_self',
       resource_label: ownerEmail || ownerNickname || (isRu ? 'Мой аккаунт Imperal' : 'My Imperal Account'),
       subtitle: isRu
-        ? 'Гранулярное делегирование прав аккаунта людям и агентам'
-        : 'Granular account delegation to people and agents',
+        ? 'Дай людям и агентам доступ к своему аккаунту - только нужные права'
+        : 'Give people and agents access to your account - only the rights they need',
     });
   };
 
@@ -864,7 +865,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                 );
               })()}
             </div>
-            <p className="text-[11px] text-muted truncate">{t('coworking.subtitle')}</p>
+            <p className="text-xs text-muted truncate">{t('coworking.subtitle')}</p>
           </div>
         </div>
 
@@ -889,7 +890,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                 }`}
               >
                 <span>{tab.label}</span>
-                <span className="text-[10px] font-mono opacity-80">{tab.count}</span>
+                <span className="text-2xs font-mono opacity-80">{tab.count}</span>
               </button>
             ))}
           </div>
@@ -900,7 +901,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
             onClick={openAccountShare}
             // the same quiet outline pill as "Invite to project" (owner 12-12: consistent, not a loud slab)
             title={isRu ? 'Дать людям или агентам доступ к моему аккаунту - с выбранными правами' : 'Give people or agents access to my account - with the rights you choose'}
-            className="h-7 inline-flex items-center gap-1.5 rounded-full border border-dashed border-[var(--imp-color-primary)]/45 px-3 text-[11px] font-medium text-primary hover:bg-[var(--imp-color-primary)]/10 hover:border-solid transition-colors"
+            className="h-7 inline-flex items-center gap-1.5 rounded-full border border-dashed border-[var(--imp-color-primary)]/45 px-3 text-xs font-medium text-primary hover:bg-[var(--imp-color-primary)]/10 hover:border-solid transition-colors"
           >
             <Share2 className="h-3 w-3" />
             <span>{isRu ? 'Дать доступ к аккаунту' : 'Give access to my account'}</span>
@@ -928,7 +929,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
           <button
             type="button"
             onClick={() => setActionNotice(null)}
-            className="text-[11px] text-muted hover:text-body"
+            className="text-xs text-muted hover:text-body"
           >
             ×
           </button>
@@ -939,36 +940,37 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
       {section === 'workspace' && (
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
           {/* Left Rail: Cloud & Local Parallel Agents + Quick Share */}
-          <aside className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-hair bg-panel/60 overflow-y-auto p-3 flex flex-col gap-3">
-            <div data-testid="coworking-projects-sidebar">
-              <div className="flex items-center justify-between mb-1.5 px-1">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-subtle flex items-center gap-1.5">
-                  <Users className="h-3 w-3 text-primary" />
-                  <span>{isRu ? 'Проекты' : 'Projects'}</span>
-                  {/* the same projects status, words and place as in Chats */}
-                  {projectsSyncMode && (
+          <aside className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-hair bg-panel/60 overflow-y-auto px-2 pb-2 flex flex-col">
+            <div data-testid="coworking-projects-sidebar" className={sidebarSectionClass}>
+              {/* the same section header as every sidebar (components/SidebarSection); healthy cloud = quiet */}
+              <SidebarSectionHeader
+                isRu={isRu}
+                icon={<Users />}
+                title={isRu ? 'Проекты' : 'Projects'}
+                count={projects.length}
+                badge={
+                  projectsSyncMode && projectsSyncMode !== 'cloud' ? (
                     <CloudSyncBadge
                       mode={projectsSyncMode}
                       error={projectsSyncError}
                       isRu={isRu}
                       compact
                       what={{ ru: 'Проекты', en: 'Projects' }}
-                      onRetry={projectsSyncMode === 'cloud' ? undefined : () => void fetchAll()}
+                      onRetry={() => void fetchAll()}
                     />
-                  )}
-                </span>
-                <button
-                  type="button"
-                  data-testid="coworking-project-new-btn"
-                  onClick={() => {
+                  ) : undefined
+                }
+                action={{
+                  label: isRu ? 'Новый' : 'New',
+                  icon: <Plus />,
+                  title: isRu ? 'Создать проект для людей и агентов' : 'Create a project for people and agents',
+                  testId: 'coworking-project-new-btn',
+                  onClick: () => {
                     setSelectedProjectId(null);
                     setActiveSession(null);
-                  }}
-                  className="text-[11px] text-primary hover:underline"
-                >
-                  {isRu ? '+ Новый проект' : '+ New project'}
-                </button>
-              </div>
+                  },
+                }}
+              />
               {projects.length > 6 && (
                 <input
                   value={projectFilter}
@@ -978,7 +980,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                 />
               )}
               {projects.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-hair p-3 text-[11px] text-muted">
+                <div className="rounded-xl border border-dashed border-hair p-3 text-xs text-muted">
                   {isRu ? 'Проектов пока нет - создай первый справа.' : 'No projects yet - create the first one on the right.'}
                 </div>
               ) : (
@@ -1030,14 +1032,14 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                 </div>
               )}
             </div>
-            <div>
-              <div className="flex items-center justify-between mb-1.5 px-1">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-subtle flex items-center gap-1">
-                  <Radio className="h-3 w-3 text-primary" />
-                  <span>{isRu ? 'Агенты в облаке' : 'Agents in the cloud'}</span>
-                </span>
-                <span className="text-[10px] font-mono text-subtle">{sessions.length}</span>
-              </div>
+            <div className={sidebarSectionClass}>
+              <SidebarSectionHeader
+                isRu={isRu}
+                icon={<Radio />}
+                title={isRu ? 'Агенты в облаке' : 'Agents in the cloud'}
+                hint={isRu ? 'Агенты, которые сейчас работают в облаке Imperal' : 'Agents working in the Imperal cloud right now'}
+                count={sessions.length}
+              />
 
               {sessionsError && (
                 <div className="mb-2">
@@ -1050,7 +1052,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
               )}
 
               {sessions.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-hair p-3 text-[11px] text-muted">
+                <div className="rounded-xl border border-dashed border-hair p-3 text-xs text-muted">
                   {isRu
                     ? 'Нет активных облачных сессий. Запустите агента в разделе «Разговор» или «Агенты».'
                     : 'No active cloud sessions. Launch an agent in Chat or Agents.'}
@@ -1084,12 +1086,11 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                                     : 'status-dot-idle'
                                 }`}
                               />
-                              <span className="text-xs font-medium text-body truncate">
+                              <span className="text-xs font-medium text-body truncate" title={sess.id}>
                                 {sess.title || sess.id}
                               </span>
                             </div>
-                            <IdChip id={sess.id} isRu={isRu} className="mt-1" />
-                            <div className="text-[10px] text-muted mt-0.5 truncate font-mono">
+                            <div className="text-2xs text-muted mt-0.5 truncate font-mono">
                               {sess.repo_key || sess.slot_id || 'cloud'}
                             </div>
                           </button>
@@ -1114,13 +1115,13 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                         </div>
                         {sharedList.length > 0 && (
                           <div className="mt-1.5 pt-1.5 border-t border-hair/60 flex items-center gap-1 flex-wrap">
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--imp-color-primary)]/12 text-[10px] font-medium text-primary">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--imp-color-primary)]/12 text-2xs font-medium text-primary">
                               <Users className="h-2.5 w-2.5" />
                               <span>
                                 {isRu ? `Shared · ${sharedList.length}` : `Shared · ${sharedList.length}`}
                               </span>
                             </span>
-                            <span className="text-[10px] text-muted truncate max-w-[140px]">
+                            <span className="text-2xs text-muted truncate max-w-[140px]">
                               {sharedList
                                 .slice(0, 2)
                                 .map((s) => s.grantee_label || s.grantee_id)
@@ -1136,17 +1137,16 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
             </div>
 
             {/* Local Desktop Folder Agents (shareable with team!) */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5 px-1">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-subtle flex items-center gap-1">
-                  <Terminal className="h-3 w-3 text-primary" />
-                  <span>{isRu ? 'Агенты на этом компьютере' : 'Agents on this computer'}</span>
-                </span>
-                <span className="text-[10px] font-mono text-subtle">{localAgents.length}</span>
-              </div>
+            <div className={sidebarSectionClass}>
+              <SidebarSectionHeader
+                isRu={isRu}
+                icon={<Terminal />}
+                title={isRu ? 'Агенты на этом компьютере' : 'Agents on this computer'}
+                count={localAgents.length}
+              />
 
               {localAgents.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-hair p-2.5 text-[11px] text-muted">
+                <div className="rounded-xl border border-dashed border-hair p-2.5 text-xs text-muted">
                   {isRu
                     ? 'Запустите локального агента в папке из раздела «Разговор» — его можно сразу расшарить команде.'
                     : 'Start a local folder agent in Chat to share it with your team.'}
@@ -1163,7 +1163,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-medium text-body truncate">{la.title}</div>
-                          <div className="text-[10px] text-muted truncate font-mono">
+                          <div className="text-2xs text-muted truncate font-mono">
                             {la.project?.name || la.mode}
                             {sharedList.length > 0 ? ` · Shared (${sharedList.length})` : ''}
                           </div>
@@ -1350,7 +1350,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                     onChangeTtsSpeed: coworkingVoice.setTtsSpeed,
                   }}
                   bottomBarStart={
-                    <span className="inline-flex items-center gap-1.5 text-[11px] text-muted px-1">
+                    <span className="inline-flex items-center gap-1.5 text-xs text-muted px-1">
                       <Users className="h-3 w-3 text-primary shrink-0" />
                       <span className="truncate max-w-[220px]">
                         {isRu
@@ -1466,7 +1466,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                   key={d.id}
                   type="button"
                   onClick={() => setShareDirectionFilter(d.id)}
-                  className={`px-2 py-1 rounded-lg text-[11px] border transition-colors ${
+                  className={`px-2 py-1 rounded-lg text-xs border transition-colors ${
                     shareDirectionFilter === d.id
                       ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-medium'
                       : 'border-hair bg-app text-muted hover:text-body'
@@ -1486,8 +1486,8 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
               </div>
               <p className="text-xs text-muted mt-1 max-w-md mx-auto">
                 {isRu
-                  ? 'Вы можете гранулярно поделиться аккаунтом, любым агентом, проектом или историей чата — с людьми и агентами.'
-                  : 'Granularly share your account, any agent, project, or chat history with teammates and agents.'}
+                  ? 'Поделись аккаунтом, агентом, проектом или чатом - с людьми и агентами, с нужными правами.'
+                  : 'Share your account, an agent, a project or a chat - with people and agents, with the rights you choose.'}
               </p>
               <div className="mt-4 flex items-center justify-center gap-2">
                 <DButton
@@ -1524,10 +1524,10 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                           <span className="text-xs font-semibold text-body truncate max-w-[240px]">
                             {share.resource_label || share.resource_id}
                           </span>
-                          <span className="px-1.5 py-0.5 rounded bg-app border border-hair text-[10px] text-muted">
+                          <span className="px-1.5 py-0.5 rounded bg-app border border-hair text-2xs text-muted">
                             {resourceLabel(share.resource_type)}
                           </span>
-                          <span className="inline-flex items-center gap-0.5 text-[10px] text-muted">
+                          <span className="inline-flex items-center gap-0.5 text-2xs text-muted">
                             {isIncoming ? (
                               <>
                                 <ArrowDownLeft className="h-3 w-3 text-primary" />
@@ -1541,7 +1541,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                             )}
                           </span>
                         </div>
-                        <div className="text-[11px] text-muted mt-0.5 flex items-center gap-2 flex-wrap">
+                        <div className="text-xs text-muted mt-0.5 flex items-center gap-2 flex-wrap">
                           <span className="inline-flex items-center gap-1">
                             {share.grantee_kind === 'agent' ? (
                               <Bot className="h-3 w-3 text-primary" />
@@ -1554,7 +1554,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                           </span>
                           <ShareStatusBadge status={share.status} isRu={isRu} />
                           {share.expires_at && (
-                            <span className="inline-flex items-center gap-0.5 text-[10px]">
+                            <span className="inline-flex items-center gap-0.5 text-2xs">
                               <Clock className="h-2.5 w-2.5" />
                               {new Date(share.expires_at).toLocaleDateString()}
                             </span>
@@ -1585,7 +1585,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                             type="button"
                             disabled={busyShareId === share.id}
                             onClick={() => void answerIncoming(share, 'accept')}
-                            className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-semibold text-[var(--imp-color-text-on-primary)] disabled:opacity-50"
+                            className="rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-[var(--imp-color-text-on-primary)] disabled:opacity-50"
                             title={isRu ? 'Принять доступ - ресурс появится у тебя' : 'Accept the access - it appears in your space'}
                           >
                             {isRu ? 'Принять' : 'Accept'}
@@ -1653,14 +1653,14 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
 
             {agencies.length > 0 && (
               <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                <span className="text-[11px] text-muted inline-flex items-center gap-1">
+                <span className="text-xs text-muted inline-flex items-center gap-1">
                   <Building2 className="h-3 w-3 text-primary" />
                   <span>{isRu ? 'Организации / Агентства:' : 'Agencies:'}</span>
                 </span>
                 {agencies.map((a) => (
                   <span
                     key={a.agency_id}
-                    className="px-2 py-0.5 rounded-md border border-hair bg-app text-[11px] text-body"
+                    className="px-2 py-0.5 rounded-md border border-hair bg-app text-xs text-body"
                   >
                     {a.display_name || a.agency_id}
                   </span>
@@ -1703,14 +1703,14 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                               {proj.name}
                             </span>
                             {(proj.shared || projShares.length > 0) && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--imp-color-primary)]/12 text-[10px] font-medium text-primary">
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--imp-color-primary)]/12 text-2xs font-medium text-primary">
                                 <Users className="h-2.5 w-2.5" />
                                 <span>Shared · {Math.max(projShares.length, proj.member_count ? proj.member_count - 1 : 0)}</span>
                               </span>
                             )}
                           </div>
                           {proj.description && (
-                            <p className="text-[11px] text-muted mt-0.5 line-clamp-2">
+                            <p className="text-xs text-muted mt-0.5 line-clamp-2">
                               {proj.description}
                             </p>
                           )}
@@ -1728,7 +1728,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                                 : 'Invite teammates and agents into this project',
                             })
                           }
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-hair bg-app text-[11px] font-medium text-body hover:border-[var(--imp-color-primary)] transition-colors shrink-0"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-hair bg-app text-xs font-medium text-body hover:border-[var(--imp-color-primary)] transition-colors shrink-0"
                         >
                           <Share2 className="h-3 w-3 text-primary" />
                           <span>{isRu ? 'Поделиться' : 'Share'}</span>
@@ -1740,7 +1740,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
                           {projShares.map((s) => (
                             <span
                               key={s.id}
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-hair bg-app text-[10px] text-body"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-hair bg-app text-2xs text-body"
                             >
                               {s.grantee_kind === 'agent' ? (
                                 <Bot className="h-2.5 w-2.5 text-primary" />
@@ -1761,7 +1761,7 @@ export const CoworkingHubView: React.FC<CoworkingHubViewProps> = ({
             )}
           </section>
 
-          <div className="text-[11px] text-muted flex items-center gap-1.5">
+          <div className="text-xs text-muted flex items-center gap-1.5">
             <Globe className="h-3.5 w-3.5 text-primary shrink-0" />
             <span>
               {isRu

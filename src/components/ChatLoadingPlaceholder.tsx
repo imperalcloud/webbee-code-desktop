@@ -20,7 +20,7 @@ export const ChatLoadingPlaceholder: React.FC<{ isRu: boolean }> = ({ isRu }) =>
           <div className={`${r.w} ${r.h} rounded-2xl bg-card animate-pulse`} style={{ animationDelay: `${i * 120}ms` }} />
         </div>
       ))}
-      <div className="text-center text-[11px] text-subtle">{isRu ? 'Загружаю чат…' : 'Loading the chat…'}</div>
+      <div className="text-center text-xs text-subtle">{isRu ? 'Загружаю чат…' : 'Loading the chat…'}</div>
     </div>
   );
 };

@@ -244,7 +244,7 @@ export const FileAttachmentStrip: React.FC<FileAttachmentStripProps> = ({
     >
       {/* Summary Header when multiple files or active upload/error */}
       {(items.length > 1 || uploadingCount > 0 || errorCount > 0) && (
-        <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-muted">
+        <div className="flex items-center justify-between gap-2 px-1 text-xs text-muted">
           <div className="flex items-center gap-2 min-w-0">
             {uploadingCount > 0 ? (
               <span className="inline-flex items-center gap-1.5 text-[var(--imp-color-primary)] font-medium">
@@ -275,7 +275,7 @@ export const FileAttachmentStrip: React.FC<FileAttachmentStripProps> = ({
               </span>
             )}
             {totalBytes > 0 && (
-              <span className="text-[10px] font-mono text-subtle tabular-nums">
+              <span className="text-2xs font-mono text-subtle tabular-nums">
                 · {formatAttachmentSize(totalBytes)}
               </span>
             )}
@@ -286,7 +286,7 @@ export const FileAttachmentStrip: React.FC<FileAttachmentStripProps> = ({
               type="button"
               disabled={addMoreDisabled}
               onClick={onAddMore}
-              className="inline-flex items-center gap-1 rounded-lg border border-hair bg-panel px-2 py-0.5 text-[10px] font-medium text-body hover:border-[var(--imp-color-primary)]/60 transition-colors disabled:opacity-45"
+              className="inline-flex items-center gap-1 rounded-lg border border-hair bg-panel px-2 py-0.5 text-2xs font-medium text-body hover:border-[var(--imp-color-primary)]/60 transition-colors disabled:opacity-45"
             >
               <Plus className="h-2.5 w-2.5 text-[var(--imp-color-primary)]" />
               <span>{isRu ? 'Ещё' : 'Add'}</span>
@@ -357,7 +357,7 @@ export const FileAttachmentStrip: React.FC<FileAttachmentStripProps> = ({
 
                 {!isUploading && category !== 'image' && (
                   <span
-                    className="absolute bottom-0.5 right-0.5 rounded px-1 py-[1px] text-[8px] font-mono font-bold leading-none tracking-tight bg-app/90 text-body border border-hair/70"
+                    className="absolute bottom-0.5 right-0.5 rounded px-1 py-[1px] text-2xs font-mono font-bold leading-none tracking-tight bg-app/90 text-body border border-hair/70"
                   >
                     {extLabel}
                   </span>
@@ -375,7 +375,7 @@ export const FileAttachmentStrip: React.FC<FileAttachmentStripProps> = ({
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5 text-[10px] leading-tight min-w-0">
+                <div className="flex items-center gap-1.5 text-2xs leading-tight min-w-0">
                   <span
                     className="inline-flex items-center rounded px-1 py-[1px] font-mono font-semibold uppercase shrink-0"
                     style={{

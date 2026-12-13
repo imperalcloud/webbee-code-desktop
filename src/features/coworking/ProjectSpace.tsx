@@ -108,7 +108,7 @@ export const ProjectSpace: React.FC<{
         <div className="flex items-center gap-3 min-w-0 flex-wrap">
           <h2 className="text-lg font-semibold text-body truncate min-w-0">{project.name}</h2>
           {project.pending_cloud && (
-            <span className="text-[10px] rounded px-1.5 py-0.5 bg-amber-500/15 text-amber-400 shrink-0">
+            <span className="text-2xs rounded px-1.5 py-0.5 bg-amber-500/15 text-amber-400 shrink-0">
               {isRu ? 'только на этом устройстве' : 'this device only'}
             </span>
           )}
@@ -130,7 +130,7 @@ export const ProjectSpace: React.FC<{
                 <Avatar key={s.id} label={label(s)} agent size={24} />
               ))}
               {people.length + agents.length > 8 && (
-                <span className="h-6 min-w-6 px-1 rounded-full bg-card text-[10px] text-muted inline-flex items-center justify-center ring-2 ring-[var(--imp-color-bg-panel,#111)]">
+                <span className="h-6 min-w-6 px-1 rounded-full bg-card text-2xs text-muted inline-flex items-center justify-center ring-2 ring-[var(--imp-color-bg-panel,#111)]">
                   +{people.length + agents.length - 8}
                 </span>
               )}
@@ -145,7 +145,7 @@ export const ProjectSpace: React.FC<{
                   ? isRu ? 'Сначала проект должен попасть в облако' : 'The project must reach the cloud first'
                   : isRu ? 'Пригласить людей и агентов в этот проект' : 'Invite people and agents to this project'
               }
-              className="h-6 inline-flex items-center gap-1 rounded-full border border-dashed border-[var(--imp-color-primary)]/45 px-2.5 text-[11px] font-medium text-primary hover:bg-[var(--imp-color-primary)]/10 hover:border-solid transition-colors disabled:opacity-50"
+              className="h-6 inline-flex items-center gap-1 rounded-full border border-dashed border-[var(--imp-color-primary)]/45 px-2.5 text-xs font-medium text-primary hover:bg-[var(--imp-color-primary)]/10 hover:border-solid transition-colors disabled:opacity-50"
             >
               <UserPlus className="h-3 w-3" />
               {isRu ? 'Пригласить в проект' : 'Invite to project'}
@@ -167,7 +167,7 @@ export const ProjectSpace: React.FC<{
               >
                 {t.icon}
                 {t.text}
-                {t.count >= 0 && <span className="text-[10px] font-mono opacity-70">{t.count}</span>}
+                {t.count >= 0 && <span className="text-2xs font-mono opacity-70">{t.count}</span>}
               </button>
             ))}
           </div>
@@ -206,14 +206,14 @@ export const ProjectSpace: React.FC<{
             <div className="flex items-center gap-2.5 rounded-xl border border-hair bg-app/70 px-3 py-2">
               <Avatar label={ownerLabel} />
               <span className="text-sm text-body truncate flex-1">{ownerLabel}</span>
-              <span className="text-[11px] text-muted">{right('owner')}</span>
+              <span className="text-xs text-muted">{right('owner')}</span>
             </div>
             {people.filter((s) => match(label(s))).map((s) => (
               <div key={s.id} className="flex items-center gap-2.5 rounded-xl border border-hair bg-app/70 px-3 py-2">
                 <Avatar label={label(s)} />
                 <span className="text-sm text-body truncate flex-1">{label(s)}</span>
                 <ShareStatusBadge status={s.status} isRu={isRu} />
-                <span className="text-[11px] text-muted">{right(s.right)}</span>
+                <span className="text-xs text-muted">{right(s.right)}</span>
               </div>
             ))}
             <button
@@ -242,7 +242,7 @@ export const ProjectSpace: React.FC<{
                   <Avatar label={label(s)} agent />
                   <span className="text-sm text-body truncate flex-1">{label(s)}</span>
                   <ShareStatusBadge status={s.status} isRu={isRu} />
-                  <span className="text-[11px] text-muted">{right(s.right)}</span>
+                  <span className="text-xs text-muted">{right(s.right)}</span>
                 </div>
               ))
             )}

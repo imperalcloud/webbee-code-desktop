@@ -334,7 +334,7 @@ export const AppsView: React.FC<AppsViewProps> = ({
                 key={id}
                 type="button"
                 onClick={() => setSubTab(id)}
-                className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 rounded-md text-[11px] sm:text-xs transition-colors ${
+                className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 rounded-md text-xs sm:text-xs transition-colors ${
                   subTab === id
                     ? 'bg-card text-body font-semibold'
                     : 'text-muted hover:text-body'
@@ -342,7 +342,7 @@ export const AppsView: React.FC<AppsViewProps> = ({
               >
                 <Icon className="h-3.5 w-3.5 text-primary shrink-0" />
                 <span>{label}</span>
-                <span className="text-[10px] font-mono px-1 sm:px-1.5 rounded bg-panel text-muted">
+                <span className="text-2xs font-mono px-1 sm:px-1.5 rounded bg-panel text-muted">
                   {count}
                 </span>
               </button>
@@ -459,7 +459,7 @@ export const AppsView: React.FC<AppsViewProps> = ({
                               <div className="text-sm font-semibold text-body truncate">
                                 {ext.name}
                               </div>
-                              <div className="text-[11px] font-mono text-muted truncate mt-0.5">
+                              <div className="text-xs font-mono text-muted truncate mt-0.5">
                                 {ext.app_id}
                               </div>
                             </div>
@@ -477,7 +477,7 @@ export const AppsView: React.FC<AppsViewProps> = ({
                       </div>
 
                       <div className="flex items-center justify-between gap-2 border-t border-hair pt-3">
-                        <span className="text-[10px] text-muted uppercase font-mono">
+                        <span className="text-2xs text-muted uppercase font-mono">
                           {ext.category || 'extension'}
                         </span>
 

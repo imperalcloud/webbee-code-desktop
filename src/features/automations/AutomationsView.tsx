@@ -184,9 +184,9 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
                           label={isPaused ? t('auto.paused') : t('auto.active')}
                           variant={isPaused ? 'warning' : 'success'}
                         />
-                        <code className="text-[11px] font-mono text-muted">{item.id}</code>
+                        <code className="text-xs font-mono text-muted">{item.id}</code>
                         {item.updated_at && (
-                          <span className="text-[11px] text-subtle">
+                          <span className="text-xs text-subtle">
                             {formatIsoShort(item.updated_at)}
                           </span>
                         )}
@@ -249,7 +249,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-4 text-[11px] text-muted border-t border-hair pt-2.5">
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-muted border-t border-hair pt-2.5">
                     {typeof item.cooldown_seconds === 'number' && (
                       <span>
                         {t('auto.cooldown')}: <strong className="font-mono text-body">{item.cooldown_seconds}s</strong>

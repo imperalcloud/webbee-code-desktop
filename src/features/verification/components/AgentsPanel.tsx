@@ -141,11 +141,11 @@ export const AgentsPanel: React.FC<AgentsPanelProps> = ({
                             dot
                           />
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--imp-color-text-muted)]">
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--imp-color-text-muted)]">
                           {agent.source === 'live-session' && !agent.roomName && (
                             <span
                               data-testid="agent-live-session-badge"
-                              className="inline-flex items-center gap-1 rounded bg-[var(--imp-color-surface-2)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--imp-color-text-muted)]"
+                              className="inline-flex items-center gap-1 rounded bg-[var(--imp-color-surface-2)] px-1.5 py-0.5 text-2xs font-medium text-[var(--imp-color-text-muted)]"
                             >
                               Live
                             </span>

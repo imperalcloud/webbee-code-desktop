@@ -29,7 +29,7 @@ export const ConnectionBadge: React.FC<{ isRu: boolean }> = ({ isRu }) => {
           ? `${offline ? 'Нет связи с сервером Imperal.' : 'Связь прервалась, пробую снова.'} Ничего не потеряется: ${waiting ? `${waiting} сообщ. ждут и уйдут сами.` : 'отправленное уйдёт само.'} Нажми, чтобы проверить сейчас.`
           : `${offline ? 'No connection to Imperal.' : 'The connection dropped, retrying.'} Nothing is lost: ${waiting ? `${waiting} message(s) wait and go out by themselves.` : 'what you send goes out by itself.'} Click to check now.`
       }
-      className={`h-6 inline-flex items-center gap-1 rounded-full px-2 text-[11px] font-medium border transition-colors ${
+      className={`h-6 inline-flex items-center gap-1 rounded-full px-2 text-xs font-medium border transition-colors ${
         offline ? 'border-red-500/40 bg-red-500/12 text-red-500' : 'border-amber-500/40 bg-amber-500/12 text-amber-500'
       }`}
     >

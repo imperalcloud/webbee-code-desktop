@@ -918,7 +918,7 @@ export function MarketplaceTab({
                 <div className="text-sm font-semibold text-body truncate">
                   {getAppTitle(activeApp)}
                 </div>
-                <div className="text-[11px] font-mono text-muted truncate">
+                <div className="text-xs font-mono text-muted truncate">
                   {activeApp.app_id}
                 </div>
               </div>
@@ -967,7 +967,7 @@ export function MarketplaceTab({
           }`}
         >
           <span>{t('apps.all_categories')}</span>
-          <span className="text-[10px] font-mono opacity-80">{total}</span>
+          <span className="text-2xs font-mono opacity-80">{total}</span>
         </button>
 
         {categories.map((cat) => {
@@ -989,7 +989,7 @@ export function MarketplaceTab({
             >
               {cat.icon && <span aria-hidden="true">{cat.icon}</span>}
               <span>{cat.name || cat.category}</span>
-              <span className="text-[10px] font-mono opacity-75">{cat.count}</span>
+              <span className="text-2xs font-mono opacity-75">{cat.count}</span>
             </button>
           );
         })}
@@ -1049,7 +1049,7 @@ export function MarketplaceTab({
                         <div className="text-sm font-semibold text-body truncate group-hover:text-primary transition-colors">
                           {title}
                         </div>
-                        <div className="text-[11px] font-mono text-muted truncate mt-0.5">
+                        <div className="text-xs font-mono text-muted truncate mt-0.5">
                           {devName ? `${devName} · ${app.app_id}` : app.app_id}
                         </div>
                       </div>
@@ -1069,7 +1069,7 @@ export function MarketplaceTab({
                     {summary || (locale === 'ru' ? 'Описание отсутствует' : 'No description provided')}
                   </p>
 
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-subtle">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-subtle">
                     <span className="inline-flex items-center gap-1 rounded bg-app px-2 py-0.5 border border-hair text-muted">
                       {app.category_icon && <span aria-hidden="true">{app.category_icon}</span>}
                       <span>{app.category_name || app.category || 'tool'}</span>

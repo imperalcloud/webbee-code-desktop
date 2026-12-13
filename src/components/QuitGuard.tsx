@@ -165,7 +165,7 @@ export const QuitGuard: React.FC<{ isRu: boolean }> = ({ isRu }) => {
                 question={isRu ? 'Остановить всё и выйти?' : 'Stop everything and quit?'}
                 confirmLabel={isRu ? 'Остановить и выйти' : 'Stop and quit'}
                 icon={
-                  <span className="inline-flex items-center gap-1 text-[11px] px-1">
+                  <span className="inline-flex items-center gap-1 text-xs px-1">
                     <Power className="h-3 w-3" />
                     {isRu ? 'Выйти и остановить всё' : 'Quit and stop everything'}
                   </span>
@@ -176,12 +176,12 @@ export const QuitGuard: React.FC<{ isRu: boolean }> = ({ isRu }) => {
         </div>
 
         {idle && (
-          <label className="flex items-center gap-2 text-[11px] text-muted cursor-pointer select-none">
+          <label className="flex items-center gap-2 text-xs text-muted cursor-pointer select-none">
             <input type="checkbox" checked={noAsk} onChange={(e) => setNoAsk(e.target.checked)} className="accent-[var(--imp-color-primary)]" />
             {isRu ? 'Не спрашивать, когда ничего не выполняется' : 'Do not ask when nothing is running'}
           </label>
         )}
-        <p className="text-[10px] text-subtle">
+        <p className="text-2xs text-subtle">
           {isRu
             ? 'Закрыть окно (красная кнопка) - не выход: Webbee остаётся в строке меню и работает дальше.'
             : 'Closing the window (red button) is not quitting: Webbee stays in the menu bar and keeps working.'}

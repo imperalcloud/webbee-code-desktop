@@ -800,7 +800,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
           <div className="mt-6 w-full max-w-sm space-y-2 text-left">
             {lastUserText && (
               <div className="rounded-2xl border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)]/80 px-3.5 py-2.5 text-xs">
-                <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--imp-color-text-muted)]">
+                <span className="block text-2xs font-semibold uppercase tracking-wide text-[var(--imp-color-text-muted)]">
                   {c.you}
                 </span>
                 <p className="mt-0.5 line-clamp-2 text-[var(--imp-color-text)]">{lastUserText}</p>
@@ -808,7 +808,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
             )}
             {lastReplyText && (
               <div className="rounded-2xl border border-[var(--imp-color-primary)]/25 bg-[var(--imp-color-primary)]/10 px-3.5 py-2.5 text-xs">
-                <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--imp-color-primary)]">
+                <span className="block text-2xs font-semibold uppercase tracking-wide text-[var(--imp-color-primary)]">
                   {c.webbee}
                 </span>
                 <p className="mt-0.5 line-clamp-3 text-[var(--imp-color-text)]">{lastReplyText}</p>

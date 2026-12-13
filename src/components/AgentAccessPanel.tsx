@@ -81,10 +81,10 @@ export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[]; 
   const icon = (t: string) => (t === 'project' ? <Folder className="h-3 w-3" /> : t === 'conversation' ? <MessageSquare className="h-3 w-3" /> : <User className="h-3 w-3" />);
 
   return (
-    <div className="flex flex-col gap-3 min-w-0 text-[11px]" data-testid="agent-access-panel">
+    <div className="flex flex-col gap-3 min-w-0 text-xs" data-testid="agent-access-panel">
       {/* access given to this agent */}
       <div className="flex flex-col gap-1.5">
-        <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">{isRu ? 'Доступы агента' : 'Agent’s access'}</div>
+        <div className="text-2xs font-semibold uppercase tracking-wider text-muted">{isRu ? 'Доступы агента' : 'Agent’s access'}</div>
         {shares === null ? (
           <div className="flex items-center gap-1.5 text-muted">
             <Loader2 className="h-3 w-3 animate-spin" />
@@ -122,7 +122,7 @@ export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[]; 
 
       {/* the OSIIF passport, as the kernel holds it */}
       <div className="flex flex-col gap-1.5">
-        <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">{isRu ? 'Паспорт OSIIF' : 'OSIIF passport'}</div>
+        <div className="text-2xs font-semibold uppercase tracking-wider text-muted">{isRu ? 'Паспорт OSIIF' : 'OSIIF passport'}</div>
         {passport.state === 'loading' && (
           <div className="flex items-center gap-1.5 text-muted">
             <Loader2 className="h-3 w-3 animate-spin" />
@@ -143,10 +143,10 @@ export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[]; 
               {p.revoked
                 ? isRu ? `Отозван ${dateText(p.revoked_at, true)}` : `Revoked ${dateText(p.revoked_at, false)}`
                 : isRu ? 'Действует' : 'Valid'}
-              <span className="ml-auto text-[10px] text-muted">{isRu ? 'до' : 'until'} {dateText(p.expires_at, isRu)}</span>
+              <span className="ml-auto text-2xs text-muted">{isRu ? 'до' : 'until'} {dateText(p.expires_at, isRu)}</span>
             </div>
             {p.did && (
-              <div className="flex items-center gap-1 font-mono text-[10px] text-muted truncate" title={p.did}>
+              <div className="flex items-center gap-1 font-mono text-2xs text-muted truncate" title={p.did}>
                 <KeyRound className="h-3 w-3 shrink-0" />
                 {p.did}
               </div>
@@ -163,13 +163,13 @@ export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[]; 
               </ul>
             )}
             {p.delegated_from && (
-              <div className="text-[10px] text-muted truncate">
+              <div className="text-2xs text-muted truncate">
                 {isRu ? 'Права от: ' : 'Rights from: '}
                 {Array.isArray(p.delegated_from) ? p.delegated_from.join(' → ') : p.delegated_from}
               </div>
             )}
             {p.verified_at && (
-              <div className="text-[10px] text-muted">
+              <div className="text-2xs text-muted">
                 {isRu ? 'Проверен ' : 'Verified '}
                 {dateText(p.verified_at, isRu)} · {p.source === 'osiif' ? 'OSIIF' : isRu ? 'ядро Imperal' : 'Imperal kernel'}
               </div>

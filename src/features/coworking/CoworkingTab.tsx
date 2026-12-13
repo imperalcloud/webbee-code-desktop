@@ -522,7 +522,7 @@ export function CoworkingTab({
                   {t('coworking.live_tandem')}
                 </h2>
               </div>
-              <span className="text-[11px] font-mono text-muted">{sessions.length}</span>
+              <span className="text-xs font-mono text-muted">{sessions.length}</span>
             </div>
 
             <div className="flex-1 overflow-y-auto flex flex-col gap-2">
@@ -558,12 +558,12 @@ export function CoworkingTab({
                       <span className="text-xs font-medium text-body truncate">
                         {s.title || s.id}
                       </span>
-                      <span className="inline-flex items-center gap-1 text-[10px] text-[var(--imp-color-success)] shrink-0">
+                      <span className="inline-flex items-center gap-1 text-2xs text-[var(--imp-color-success)] shrink-0">
                         <Radio className="h-2.5 w-2.5" />
                         <span>{s.status || 'live'}</span>
                       </span>
                     </div>
-                    <div className="mt-1.5 flex items-center gap-2 text-[10px] text-muted font-mono truncate">
+                    <div className="mt-1.5 flex items-center gap-2 text-2xs text-muted font-mono truncate">
                       <span>{s.surface || 'terminal'}</span>
                       {s.repo_key && (
                         <>
@@ -754,7 +754,7 @@ export function CoworkingTab({
                     {r.icon}
                     <span>{r.label}</span>
                   </div>
-                  <p className="text-[11px] text-muted leading-snug">{r.desc}</p>
+                  <p className="text-xs text-muted leading-snug">{r.desc}</p>
                 </button>
               ))}
             </div>

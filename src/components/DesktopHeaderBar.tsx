@@ -989,7 +989,7 @@ export const DesktopHeaderBar: React.FC = () => {
               data-testid="desktop-app-menu-popover"
               className="absolute left-0 top-full mt-1.5 w-60 rounded-xl border border-hair bg-panel shadow-2xl p-1.5 z-50 flex flex-col gap-0.5 text-xs"
             >
-              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-subtle">
+              <div className="px-2 py-1 text-2xs font-semibold uppercase tracking-wider text-subtle">
                 {t('nav.section_space')}
               </div>
               {visibleNavItems.map((item) => {
@@ -1010,7 +1010,7 @@ export const DesktopHeaderBar: React.FC = () => {
                     }`}
                   >
                     <span>{t(item.labelKey)}</span>
-                    <span className="text-[10px] font-mono text-subtle">{item.shortcut}</span>
+                    <span className="text-2xs font-mono text-subtle">{item.shortcut}</span>
                   </button>
                 );
               })}
@@ -1031,7 +1031,7 @@ export const DesktopHeaderBar: React.FC = () => {
                   <Plus className="h-3.5 w-3.5 text-primary" />
                   <span>{t('cmd.new_chat')}</span>
                 </span>
-                <span className="text-[10px] font-mono text-subtle">⌘N</span>
+                <span className="text-2xs font-mono text-subtle">⌘N</span>
               </button>
 
               {openWizard && (
@@ -1112,7 +1112,7 @@ export const DesktopHeaderBar: React.FC = () => {
                     updateStatus.available_version ? `v${updateStatus.available_version}` : ''
                   )
             }
-            className="h-7 px-1.5 sm:px-2.5 rounded-lg bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] hover:opacity-90 disabled:opacity-70 inline-flex items-center gap-1 sm:gap-1.5 text-[11px] font-semibold shadow-sm transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+            className="h-7 px-1.5 sm:px-2.5 rounded-lg bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] hover:opacity-90 disabled:opacity-70 inline-flex items-center gap-1 sm:gap-1.5 text-xs font-semibold shadow-sm transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RefreshCw
               className={`h-3 w-3 shrink-0 ${isRestartingToUpdate ? 'animate-spin' : ''}`}
@@ -1133,7 +1133,7 @@ export const DesktopHeaderBar: React.FC = () => {
             onClick={() => setOpenMenu((m) => (m === 'byollm' ? null : 'byollm'))}
             aria-expanded={openMenu === 'byollm'}
             title={t('header.byollm_title')}
-            className={`h-7 px-1.5 sm:px-2.5 rounded-lg border inline-flex items-center gap-1 sm:gap-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+            className={`h-7 px-1.5 sm:px-2.5 rounded-lg border inline-flex items-center gap-1 sm:gap-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
               openMenu === 'byollm'
                 ? 'bg-[var(--imp-color-primary)]/16 border-[var(--imp-color-primary)] text-body'
                 : isByollmActive
@@ -1219,7 +1219,7 @@ export const DesktopHeaderBar: React.FC = () => {
             >
               <span className={`status-dot ${statusDotClass}`} />
               {activeSessionsCount > 0 && (
-                <span className="min-w-[14px] h-[14px] px-1 rounded-full bg-[var(--imp-color-primary)]/18 text-primary text-[9px] font-mono font-bold inline-flex items-center justify-center leading-none">
+                <span className="min-w-[14px] h-[14px] px-1 rounded-full bg-[var(--imp-color-primary)]/18 text-primary text-2xs font-mono font-bold inline-flex items-center justify-center leading-none">
                   {activeSessionsCount > 9 ? '9+' : activeSessionsCount}
                 </span>
               )}
@@ -1328,7 +1328,7 @@ export const DesktopHeaderBar: React.FC = () => {
                     ? '2-Step Confirmation Gate: ВЫКЛ (Webbee действует на автомате)'
                     : '2-Step Confirmation Gate: OFF (Webbee acts automatically)'
               }
-              className={`h-6 px-1.5 inline-flex items-center justify-center gap-1 rounded-lg border text-[10px] font-semibold transition-colors whitespace-nowrap ${
+              className={`h-6 px-1.5 inline-flex items-center justify-center gap-1 rounded-lg border text-2xs font-semibold transition-colors whitespace-nowrap ${
                 openMenu === 'twostep'
                   ? 'border-[var(--imp-color-primary)]/30 bg-[var(--imp-color-primary)]/16 text-primary'
                   : twoStep.enabled
@@ -1371,7 +1371,7 @@ export const DesktopHeaderBar: React.FC = () => {
                       <div className="font-semibold text-body truncate">
                         {isRu ? '2-Step Confirmation Gate' : '2-Step Confirmation Gate'}
                       </div>
-                      <div className="text-[11px] text-muted leading-snug">
+                      <div className="text-xs text-muted leading-snug">
                         {twoStep.enabled
                           ? isRu
                             ? 'Webbee запрашивает подтверждение перед действиями'
@@ -1390,7 +1390,7 @@ export const DesktopHeaderBar: React.FC = () => {
                     data-testid="twostep-mode-on-btn"
                     disabled={twoStepBusy}
                     onClick={() => void updateTwoStepSettings({ enabled: true })}
-                    className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold transition-colors ${
+                    className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors ${
                       twoStep.enabled
                         ? 'border-transparent bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] shadow-xs'
                         : 'border-transparent text-muted hover:text-body hover:bg-card'
@@ -1404,7 +1404,7 @@ export const DesktopHeaderBar: React.FC = () => {
                     data-testid="twostep-mode-off-btn"
                     disabled={twoStepBusy}
                     onClick={() => void updateTwoStepSettings({ enabled: false })}
-                    className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold transition-colors ${
+                    className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors ${
                       !twoStep.enabled
                         ? 'border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)] shadow-xs'
                         : 'border-transparent text-muted hover:text-body hover:bg-card'
@@ -1422,10 +1422,10 @@ export const DesktopHeaderBar: React.FC = () => {
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="text-[11px] font-medium text-body">
+                      <div className="text-xs font-medium text-body">
                         {isRu ? 'Опасные операции (destructive)' : 'Destructive actions'}
                       </div>
-                      <div className="text-[10px] text-muted">
+                      <div className="text-2xs text-muted">
                         {isRu ? 'Удаление, сброс, необратимые команды' : 'Deletes, purges, irreversible actions'}
                       </div>
                     </div>
@@ -1447,10 +1447,10 @@ export const DesktopHeaderBar: React.FC = () => {
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="text-[11px] font-medium text-body">
+                      <div className="text-xs font-medium text-body">
                         {isRu ? 'Операции записи (write)' : 'Write & state changes'}
                       </div>
-                      <div className="text-[10px] text-muted">
+                      <div className="text-2xs text-muted">
                         {isRu ? 'Отправка писем, правки, изменения настроек' : 'Sending messages, edits & updates'}
                       </div>
                     </div>
@@ -1466,12 +1466,12 @@ export const DesktopHeaderBar: React.FC = () => {
                 </div>
 
                 {twoStepError && (
-                  <div className="text-[11px] text-[var(--imp-color-danger)] px-1">
+                  <div className="text-xs text-[var(--imp-color-danger)] px-1">
                     {twoStepError}
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-hair text-[11px] text-muted">
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-hair text-xs text-muted">
                   <span className="truncate">
                     {isRu ? 'Синхронизировано с Imperal Cloud' : 'Synced across Imperal Cloud'}
                   </span>
@@ -1526,7 +1526,7 @@ export const DesktopHeaderBar: React.FC = () => {
               {securityPendingCount > 0 && (
                 <span
                   data-testid="desktop-security-badge"
-                  className="min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--imp-color-danger)] text-[var(--imp-color-text-on-primary)] text-[10px] font-bold inline-flex items-center justify-center leading-none"
+                  className="min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--imp-color-danger)] text-[var(--imp-color-text-on-primary)] text-2xs font-bold inline-flex items-center justify-center leading-none"
                 >
                   {securityPendingCount > 9 ? '9+' : securityPendingCount}
                 </span>
@@ -1574,7 +1574,7 @@ export const DesktopHeaderBar: React.FC = () => {
                 void refreshWallet?.();
                 openBilling?.();
               }}
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-card text-[11px] font-mono text-body transition-colors whitespace-nowrap"
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-card text-xs font-mono text-body transition-colors whitespace-nowrap"
               title={`${t('app.tokens_balance')}: ${balance.toLocaleString()}${
                 wallet?.plan ? ` · ${wallet.plan}` : ''
               }`}
@@ -1618,7 +1618,7 @@ export const DesktopHeaderBar: React.FC = () => {
               title={`${user.nickname || user.email} (${user.plan})`}
               className="h-6 pl-0.5 pr-1.5 rounded-lg inline-flex items-center gap-1 hover:bg-card transition-colors"
             >
-              <span className="h-5 w-5 rounded-full bg-[var(--imp-color-primary)]/18 border border-[var(--imp-color-primary)]/40 inline-flex items-center justify-center text-[10px] font-bold text-primary shrink-0">
+              <span className="h-5 w-5 rounded-full bg-[var(--imp-color-primary)]/18 border border-[var(--imp-color-primary)]/40 inline-flex items-center justify-center text-2xs font-bold text-primary shrink-0">
                 {(user.nickname || user.email || 'U')[0].toUpperCase()}
               </span>
               <ChevronDown className="h-3 w-3 text-muted shrink-0" />
@@ -1635,13 +1635,13 @@ export const DesktopHeaderBar: React.FC = () => {
                     <span className="font-semibold text-body truncate">
                       {user.nickname || user.email}
                     </span>
-                    <span className="px-1.5 py-0.5 rounded bg-[var(--imp-color-primary)]/15 text-primary text-[10px] font-mono uppercase shrink-0">
+                    <span className="px-1.5 py-0.5 rounded bg-[var(--imp-color-primary)]/15 text-primary text-2xs font-mono uppercase shrink-0">
                       {user.plan || 'pro'}
                     </span>
                   </div>
-                  <div className="text-[11px] text-muted truncate mt-0.5">{user.email}</div>
+                  <div className="text-xs text-muted truncate mt-0.5">{user.email}</div>
                   {typeof balance === 'number' && (
-                    <div className="mt-1.5 pt-1.5 border-t border-hair flex items-center justify-between text-[11px]">
+                    <div className="mt-1.5 pt-1.5 border-t border-hair flex items-center justify-between text-xs">
                       <span className="text-muted">{t('app.tokens_balance')}</span>
                       <span className="font-mono font-semibold text-body">
                         {balance.toLocaleString()}

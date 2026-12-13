@@ -270,7 +270,7 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
                   ) : (
                     <Layers className="h-3.5 w-3.5 text-primary shrink-0" />
                   )}
-                  <span className="truncate text-[11px]">{chip.text}</span>
+                  <span className="truncate text-xs">{chip.text}</span>
                 </span>
                 <ChevronDown className="h-3.5 w-3.5 opacity-80 shrink-0" />
               </>
@@ -294,13 +294,13 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
               <>
                 <span className="flex items-center gap-1.5 min-w-0">
                   <SlidersHorizontal className="h-3.5 w-3.5 text-primary shrink-0" />
-                  <span className="text-[11px] truncate">
+                  <span className="text-xs truncate">
                     <TierLabel tier={modelTier} /> <span className="text-muted">·</span>{' '}
                     <span style={{ color: modeLook.color, fontWeight: modeLook.bold ? 700 : 500 }}>{agentMode}</span>
                   </span>
                 </span>
                 {projectName && (
-                  <span className="text-[10px] text-muted truncate max-w-[72px] shrink-0">
+                  <span className="text-2xs text-muted truncate max-w-[72px] shrink-0">
                     {projectName}
                   </span>
                 )}
@@ -322,8 +322,8 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
               title="Модель / режим агента"
             >
               <Cpu className="h-3.5 w-3.5 text-primary shrink-0" />
-              <span className="font-mono text-[11px] text-body">model: {modelLabel}</span>
-              <span className="hidden sm:inline text-[11px] text-body/80">· {agentMode}</span>
+              <span className="font-mono text-xs text-body">model: {modelLabel}</span>
+              <span className="hidden sm:inline text-xs text-body/80">· {agentMode}</span>
             </button>
 
             {/* Tandem room button (exact terminal wording) */}
@@ -349,7 +349,7 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
             </button>
           </div>
 
-          <div className="hidden md:flex items-center gap-3 text-[11px] min-w-0 shrink overflow-hidden">
+          <div className="hidden md:flex items-center gap-3 text-xs min-w-0 shrink overflow-hidden">
             {projectName && (
               <span className="hidden lg:inline truncate max-w-[180px] text-body font-medium">
                 {projectName}
@@ -379,14 +379,14 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
                 <h2 className="text-sm font-semibold text-body truncate">
                   {createMode ? strings.createTitle : strings.modalTitle}
                 </h2>
-                <span className="text-[10px] font-mono text-subtle">v{state.version}</span>
+                <span className="text-2xs font-mono text-subtle">v{state.version}</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => void reload()}
                   disabled={loading}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-app border border-hair text-[11px] text-muted hover:text-body disabled:opacity-50"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-app border border-hair text-xs text-muted hover:text-body disabled:opacity-50"
                   title={strings.refreshBtn}
                 >
                   <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
@@ -398,7 +398,7 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
                       setActionError(null);
                       setCreateMode(true);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--imp-color-primary)]/16 border border-[var(--imp-color-primary)]/35 text-[11px] font-medium text-primary hover:bg-[var(--imp-color-primary)]/24"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--imp-color-primary)]/16 border border-[var(--imp-color-primary)]/35 text-xs font-medium text-primary hover:bg-[var(--imp-color-primary)]/24"
                   >
                     <Plus className="h-3 w-3" />
                     <span>{strings.newRoomBtn}</span>
@@ -489,17 +489,17 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
                           <div className="text-xs font-semibold text-body flex items-center gap-2">
                             <span className="truncate">{roomLabel}</span>
                             {membership && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-medium">
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-2xs font-medium">
                                 <Check className="h-2.5 w-2.5" />
                                 {orchestraRoleLabel(membership.role, language)}
                               </span>
                             )}
                           </div>
                           {room.goal && (
-                            <p className="text-[11px] text-muted mt-0.5 break-words">{room.goal}</p>
+                            <p className="text-xs text-muted mt-0.5 break-words">{room.goal}</p>
                           )}
                         </div>
-                        <span className="text-[10px] font-mono text-subtle shrink-0">{room.id}</span>
+                        <span className="text-2xs font-mono text-subtle shrink-0">{room.id}</span>
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -513,7 +513,7 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
                                 onClick={() =>
                                   setSelectedRoles((prev) => ({ ...prev, [room.id]: r }))
                                 }
-                                className={`px-2 py-1 rounded-md text-[11px] border transition-colors ${
+                                className={`px-2 py-1 rounded-md text-xs border transition-colors ${
                                   active
                                     ? 'bg-[var(--imp-color-primary)]/18 border-[var(--imp-color-primary)]/45 text-body font-medium'
                                     : 'bg-panel border-hair text-muted hover:text-body'
@@ -530,7 +530,7 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
                             type="button"
                             disabled={actionBusy !== null}
                             onClick={() => void handleJoinRoom(room)}
-                            className="px-2.5 py-1 rounded-lg bg-[var(--imp-color-primary)] text-white text-[11px] font-medium disabled:opacity-50"
+                            className="px-2.5 py-1 rounded-lg bg-[var(--imp-color-primary)] text-white text-xs font-medium disabled:opacity-50"
                           >
                             {strings.joinBtn}
                           </button>
@@ -539,7 +539,7 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
                               type="button"
                               disabled={actionBusy !== null}
                               onClick={() => void handleLeaveRoom(room.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/14 border border-rose-500/35 text-rose-300 text-[11px] font-medium hover:bg-rose-500/20 disabled:opacity-50"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/14 border border-rose-500/35 text-rose-300 text-xs font-medium hover:bg-rose-500/20 disabled:opacity-50"
                             >
                               <LogOut className="h-3 w-3" />
                               {strings.leaveBtn}
@@ -553,14 +553,14 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
               )}
             </div>
 
-            <div className="px-4 py-2.5 border-t border-hair flex items-center justify-between text-[10px] text-subtle">
+            <div className="px-4 py-2.5 border-t border-hair flex items-center justify-between text-2xs text-subtle">
               <span className="font-mono truncate">
                 {strings.sessionLabel}: {sessionId || state.sessionId}
               </span>
               <button
                 type="button"
                 onClick={() => setDialogOpen(false)}
-                className="px-2.5 py-1 rounded-lg bg-app border border-hair text-[11px] text-body hover:border-primary/40"
+                className="px-2.5 py-1 rounded-lg bg-app border border-hair text-xs text-body hover:border-primary/40"
               >
                 {strings.closeBtn}
               </button>

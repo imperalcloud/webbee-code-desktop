@@ -615,9 +615,9 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
                     dot={probe.ok}
                   />
                 </div>
-                <div className="text-[11px] font-mono text-muted mt-1">{probe.endpoint}</div>
+                <div className="text-xs font-mono text-muted mt-1">{probe.endpoint}</div>
                 {probe.models.length > 0 && (
-                  <div className="text-[10px] font-mono text-muted mt-2 truncate">
+                  <div className="text-2xs font-mono text-muted mt-2 truncate">
                     {probe.models.slice(0, 3).join(', ')}
                   </div>
                 )}
@@ -742,7 +742,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
           </div>
         </div>
 
-        <div className="flex items-start gap-2.5 rounded-xl border border-hair bg-app p-3 text-[11px] text-muted">
+        <div className="flex items-start gap-2.5 rounded-xl border border-hair bg-app p-3 text-xs text-muted">
           <Shield className="h-3.5 w-3.5 text-primary mt-0.5 shrink-0" />
           <span>
             {isRu
@@ -811,7 +811,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
             <span>{isRu ? 'Сохранённый ключ:' : 'Saved key:'}</span>
             <code className="font-mono text-body">{existing.key_hint || '••••••••'}</code>
             {typeof existing.models_count === 'number' && existing.models_count > 0 && (
-              <span className="text-[11px] text-muted">
+              <span className="text-xs text-muted">
                 · {existing.models_count} {isRu ? 'моделей' : 'models'}
               </span>
             )}
@@ -820,7 +820,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
             type="button"
             onClick={handleDisconnectCloud}
             disabled={busyAction !== 'none'}
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--imp-color-danger)] hover:underline disabled:opacity-50"
+            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--imp-color-danger)] hover:underline disabled:opacity-50"
           >
             <Trash2 className="h-3 w-3" />
             <span>{isRu ? 'Отключить / удалить ключ' : 'Disconnect / remove key'}</span>
@@ -836,7 +836,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
               <div className="text-xs font-semibold text-body">
                 {isRu ? 'Подключение OpenRouter в 1 клик (OAuth PKCE)' : '1-Click OpenRouter Sign-In (OAuth PKCE)'}
               </div>
-              <p className="text-[11px] text-muted mt-0.5 leading-relaxed">
+              <p className="text-xs text-muted mt-0.5 leading-relaxed">
                 {isRu
                   ? 'Авторизуйтесь в аккаунте OpenRouter и задайте лимит расходов. Ключ сохраняется напрямую на сервере и не попадает на диск.'
                   : 'Sign in with your OpenRouter account and optionally set a spending limit. Your key is stored directly in your account vault without touching disk.'}
@@ -877,7 +877,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
           <button
             type="button"
             onClick={() => setShowManualForOAuth((v) => !v)}
-            className="self-start text-[11px] text-muted hover:text-body underline"
+            className="self-start text-xs text-muted hover:text-body underline"
           >
             {showManualForOAuth
               ? isRu
@@ -917,7 +917,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => void openExternalBrowser(meta.consoleUrl!)}
-                  className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
+                  className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
                 >
                   <span>{isRu ? meta.consoleLabelRu : meta.consoleLabelEn}</span>
                   <ExternalLink className="h-3 w-3" />
@@ -942,7 +942,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
               className="w-full rounded-lg border border-hair bg-app px-3 py-2 text-body font-mono focus:outline-none focus:border-[var(--imp-color-primary)]"
             />
             {meta.keyPrefixHint && (
-              <p className="text-[11px] text-muted mt-1">
+              <p className="text-xs text-muted mt-1">
                 {isRu
                   ? `Ожидаемый формат: ${meta.keyPrefixHint}`
                   : `Expected format: ${meta.keyPrefixHint}`}
@@ -1001,7 +1001,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       {errorMsg && (
         <div className="flex flex-col gap-1">
           <InlineError>{errorMsg}</InlineError>
-          {errorHint && <p className="text-[11px] text-muted pl-1">{errorHint}</p>}
+          {errorHint && <p className="text-xs text-muted pl-1">{errorHint}</p>}
         </div>
       )}
 

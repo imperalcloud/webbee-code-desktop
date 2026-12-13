@@ -67,7 +67,7 @@ export const RemoteControlPanel: React.FC<{
     p === 'tg' ? <Send className="h-3.5 w-3.5" /> : p === 'ios' ? <Smartphone className="h-3.5 w-3.5" /> : p === 'desktop' ? <Monitor className="h-3.5 w-3.5" /> : <Globe className="h-3.5 w-3.5" />;
 
   return (
-    <div className="flex flex-col gap-2.5 min-w-0 text-[11px]" data-testid="remote-control-panel">
+    <div className="flex flex-col gap-2.5 min-w-0 text-xs" data-testid="remote-control-panel">
       {!compact && (
       <div className="flex items-start gap-2">
         <Radio className="h-4 w-4 text-[var(--imp-color-primary)] shrink-0 mt-0.5" />
@@ -77,7 +77,7 @@ export const RemoteControlPanel: React.FC<{
               ? isRu ? 'Удалённое управление этой сессией' : 'Remote control of this session'
               : isRu ? 'Удалённое управление всеми сессиями' : 'Remote control of all sessions'}
           </div>
-          <div className="text-[10px] text-[var(--imp-color-text-muted)] truncate">
+          <div className="text-2xs text-[var(--imp-color-text-muted)] truncate">
             {sessionId ? sessionTitle || sessionId : isRu ? 'Действует для каждой сессии и новых, если у сессии нет своей настройки' : 'Applies to every session and new ones, unless a session has its own'}
           </div>
         </div>
@@ -85,7 +85,7 @@ export const RemoteControlPanel: React.FC<{
       )}
 
       {/* what remote control is, in one plain paragraph (owner 12-13) */}
-      <p className="text-[11px] leading-snug text-[var(--imp-color-text-muted)]">
+      <p className="text-xs leading-snug text-[var(--imp-color-text-muted)]">
         {isRu
           ? 'Удалённое управление - защищённый канал между твоими устройствами. Сессию, которая идёт в терминале или в этом приложении, видно в Telegram, веб-панели, телефоне или на этом десктопе - и оттуда же ей можно писать, останавливать её, отвечать на её вопросы. Канал только твой: вход по твоему аккаунту, каждое действие видно в ленте сессии.'
           : 'Remote control is a protected channel between your own devices. A session running in the terminal or in this app can be seen in Telegram, the web panel, your phone or this desktop - and written to, stopped and answered from there. The channel is yours only: your own account signs in, and every action shows in the session’s feed.'}
@@ -113,7 +113,7 @@ export const RemoteControlPanel: React.FC<{
                   key={String(v)}
                   type="button"
                   onClick={() => setAsAccount(v)}
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-medium ${
+                  className={`px-2 py-0.5 rounded-md text-2xs font-medium ${
                     asAccount === v ? 'bg-[var(--imp-color-surface-card)] text-[var(--imp-color-text)] shadow-xs' : 'text-[var(--imp-color-text-muted)]'
                   }`}
                 >
@@ -150,7 +150,7 @@ export const RemoteControlPanel: React.FC<{
                   <span className="text-[var(--imp-color-primary)]">{icon(p)}</span>
                   <span className="flex-1 min-w-0">
                     <span className="font-medium text-[var(--imp-color-text)]">{placeName(p, isRu)}</span>
-                    <span className="block text-[10px] text-[var(--imp-color-text-muted)]">
+                    <span className="block text-2xs text-[var(--imp-color-text-muted)]">
                       {tgMissing
                         ? whyMissing
                         : isRu ? 'видно, что делает сессия, и можно писать ей оттуда' : 'see what the session does and write to it from there'}
@@ -161,7 +161,7 @@ export const RemoteControlPanel: React.FC<{
             })}
           </div>
 
-          <div className="flex items-start gap-1.5 rounded-lg border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-2.5 py-2 text-[10px] text-[var(--imp-color-text-muted)]">
+          <div className="flex items-start gap-1.5 rounded-lg border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-2.5 py-2 text-2xs text-[var(--imp-color-text-muted)]">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500 shrink-0 mt-0.5" />
             <span>
               {/* the note says what is chosen now, in plain words (owner 12-13: "the text must be right") */}
@@ -181,7 +181,7 @@ export const RemoteControlPanel: React.FC<{
               type="button"
               onClick={() => void save()}
               disabled={!dirty || saving}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-[11px] font-semibold disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold disabled:opacity-40"
             >
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {isRu ? 'Сохранить' : 'Save'}
@@ -201,7 +201,7 @@ export const RemoteControlPanel: React.FC<{
                 question={isRu ? 'Выключить везде?' : 'Turn off everywhere?'}
                 confirmLabel={isRu ? 'Выключить' : 'Turn off'}
                 icon={
-                  <span className="inline-flex items-center gap-1 text-[10px] px-0.5">
+                  <span className="inline-flex items-center gap-1 text-2xs px-0.5">
                     <Power className="h-3 w-3" />
                     {isRu ? 'Выключить везде' : 'Turn off everywhere'}
                   </span>
@@ -209,9 +209,9 @@ export const RemoteControlPanel: React.FC<{
               />
             </div>
           </div>
-          {note && <div className="text-[10px] text-[var(--imp-color-text-muted)]">{note}</div>}
+          {note && <div className="text-2xs text-[var(--imp-color-text-muted)]">{note}</div>}
           {status.via === 'app' && (
-            <div className="text-[10px] text-[var(--imp-color-text-subtle)]">
+            <div className="text-2xs text-[var(--imp-color-text-subtle)]">
               {isRu ? 'Облако сейчас отвечает через приложение Coding Remote: каждое действие здесь стоит 10 кредитов.' : 'The cloud answers through the Coding Remote app right now: each action here costs 10 credits.'}
             </div>
           )}

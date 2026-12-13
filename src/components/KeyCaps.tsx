@@ -25,7 +25,7 @@ export const KeyCaps: React.FC<{ shortcut: string; className?: string }> = ({ sh
     {splitShortcut(shortcut).map((k, i) => (
       <kbd
         key={i}
-        className="min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center rounded-[5px] border border-hair border-b-2 bg-app font-sans text-[10px] font-medium leading-none text-muted shadow-[inset_0_-1px_0_rgba(0,0,0,0.15)]"
+        className="min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center rounded-[5px] border border-hair border-b-2 bg-app font-sans text-2xs font-medium leading-none text-muted shadow-[inset_0_-1px_0_rgba(0,0,0,0.15)]"
       >
         {k}
       </kbd>

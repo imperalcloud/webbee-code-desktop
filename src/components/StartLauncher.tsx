@@ -104,7 +104,7 @@ function LauncherAppIcon({ appId, name }: { appId: string; name: string }) {
         .map((p) => p[0]?.toUpperCase() ?? '')
         .join('') || '?';
     return (
-      <span className="h-8 w-8 rounded-lg bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/28 inline-flex items-center justify-center text-[11px] font-semibold text-primary shrink-0">
+      <span className="h-8 w-8 rounded-lg bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/28 inline-flex items-center justify-center text-xs font-semibold text-primary shrink-0">
         {initials}
       </span>
     );
@@ -886,7 +886,7 @@ export const StartLauncher: React.FC = () => {
             >
               <Package className="h-3.5 w-3.5 text-primary" />
               <span>{isRu ? 'Мои приложения' : 'My apps'}</span>
-              <span className="text-[10px] font-mono text-muted">
+              <span className="text-2xs font-mono text-muted">
                 {installedLoaded ? installed.length : '…'}
               </span>
             </button>
@@ -902,7 +902,7 @@ export const StartLauncher: React.FC = () => {
             >
               <ShoppingBag className="h-3.5 w-3.5 text-primary" />
               <span>{isRu ? 'Магазин' : 'Store'}</span>
-              <span className="text-[10px] font-mono text-muted" title={isRu ? `Загружено ${catalog.length} из ${storeTotal ?? '…'}` : `${catalog.length} of ${storeTotal ?? '…'} loaded`}>
+              <span className="text-2xs font-mono text-muted" title={isRu ? `Загружено ${catalog.length} из ${storeTotal ?? '…'}` : `${catalog.length} of ${storeTotal ?? '…'} loaded`}>
                 {storeTotal ?? '…'}
               </span>
               {loadingMore && <RefreshCw className="h-3 w-3 animate-spin text-primary" aria-label={isRu ? 'Загружаю ещё' : 'Loading more'} />}
@@ -925,14 +925,14 @@ export const StartLauncher: React.FC = () => {
                       setCategoryFilter(pill.id);
                       setActiveIndex(0);
                     }}
-                    className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border transition-colors ${
+                    className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-colors ${
                       selected
                         ? 'bg-[var(--imp-color-primary)]/16 border-[var(--imp-color-primary)]/45 text-body font-semibold'
                         : 'bg-app border-hair text-muted hover:text-body hover:border-[var(--imp-color-border-strong)]'
                     }`}
                   >
                     <span>{pill.label}</span>
-                    <span className="text-[10px] font-mono opacity-75">{pill.count}</span>
+                    <span className="text-2xs font-mono opacity-75">{pill.count}</span>
                   </button>
                 );
               })}
@@ -983,7 +983,7 @@ export const StartLauncher: React.FC = () => {
                     data-testid={`launchpad-section-${section.id}`}
                     className="flex flex-col gap-1.5"
                   >
-                    <div className="px-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-subtle">
+                    <div className="px-1 flex items-center justify-between text-2xs font-semibold uppercase tracking-wider text-subtle">
                       <span>{section.title}</span>
                       <span className="font-mono">{section.items.length}</span>
                     </div>
@@ -1026,7 +1026,7 @@ export const StartLauncher: React.FC = () => {
                                   />
                                 </div>
                                 {item.app.description && (
-                                  <p className="text-[10px] text-muted line-clamp-2 mt-0.5 leading-snug">
+                                  <p className="text-2xs text-muted line-clamp-2 mt-0.5 leading-snug">
                                     {item.app.description}
                                   </p>
                                 )}
@@ -1063,12 +1063,12 @@ export const StartLauncher: React.FC = () => {
                                   {act.label}
                                 </span>
                                 {act.shortcut && (
-                                  <kbd className="rounded border border-hair bg-panel px-1.5 py-0.5 font-mono text-[9px] text-subtle shrink-0">
+                                  <kbd className="rounded border border-hair bg-panel px-1.5 py-0.5 font-mono text-2xs text-subtle shrink-0">
                                     {act.shortcut}
                                   </kbd>
                                 )}
                               </div>
-                              <p className="text-[10px] text-muted truncate mt-0.5">
+                              <p className="text-2xs text-muted truncate mt-0.5">
                                 {act.description}
                               </p>
                             </div>
@@ -1114,12 +1114,12 @@ export const StartLauncher: React.FC = () => {
                           <span className="text-xs font-semibold text-body truncate">
                             {app.display_name || app.name || app.app_id}
                           </span>
-                          <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-panel border border-hair text-[9px] text-subtle shrink-0">
+                          <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-panel border border-hair text-2xs text-subtle shrink-0">
                             {catLabel}
                           </span>
                         </div>
                         {(app.short_description || app.description) && (
-                          <div className="text-[10px] text-muted truncate mt-0.5">
+                          <div className="text-2xs text-muted truncate mt-0.5">
                             {app.short_description || app.description}
                           </div>
                         )}
@@ -1129,7 +1129,7 @@ export const StartLauncher: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleOpenApp(app.app_id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--imp-color-primary)]/35 bg-[var(--imp-color-primary)]/12 text-[11px] font-medium text-primary hover:bg-[var(--imp-color-primary)]/20 transition-colors shrink-0"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--imp-color-primary)]/35 bg-[var(--imp-color-primary)]/12 text-xs font-medium text-primary hover:bg-[var(--imp-color-primary)]/20 transition-colors shrink-0"
                       >
                         <Check className="h-3 w-3" />
                         <span>{isRu ? 'Открыть' : 'Open'}</span>
@@ -1139,7 +1139,7 @@ export const StartLauncher: React.FC = () => {
                         type="button"
                         disabled={busy}
                         onClick={() => void handleInstallApp(app)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-hair bg-panel text-[11px] font-medium text-body hover:border-[var(--imp-color-primary)] hover:text-primary disabled:opacity-50 transition-colors shrink-0"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-hair bg-panel text-xs font-medium text-body hover:border-[var(--imp-color-primary)] hover:text-primary disabled:opacity-50 transition-colors shrink-0"
                       >
                         {busy ? (
                           <RefreshCw className="h-3 w-3 animate-spin" />
@@ -1157,26 +1157,26 @@ export const StartLauncher: React.FC = () => {
         </div>
 
         {/* Footer Keyboard Legend + Quick Links */}
-        <div className="px-3.5 py-2 border-t border-hair bg-app/70 flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted shrink-0">
+        <div className="px-3.5 py-2 border-t border-hair bg-app/70 flex flex-wrap items-center justify-between gap-2 text-2xs text-muted shrink-0">
           <div className="hidden sm:flex items-center gap-2.5">
             <span className="inline-flex items-center gap-1">
-              <kbd className="rounded border border-hair bg-panel px-1 py-0.5 font-mono text-[9px]">↑↓</kbd>
+              <kbd className="rounded border border-hair bg-panel px-1 py-0.5 font-mono text-2xs">↑↓</kbd>
               <span>{isRu ? 'выбор' : 'navigate'}</span>
             </span>
             <span className="inline-flex items-center gap-1">
-              <kbd className="rounded border border-hair bg-panel px-1 py-0.5 font-mono text-[9px]">↵</kbd>
+              <kbd className="rounded border border-hair bg-panel px-1 py-0.5 font-mono text-2xs">↵</kbd>
               <span>{isRu ? 'открыть' : 'open'}</span>
             </span>
             <span className="inline-flex items-center gap-1">
-              <kbd className="rounded border border-hair bg-panel px-1 py-0.5 font-mono text-[9px]">Tab</kbd>
+              <kbd className="rounded border border-hair bg-panel px-1 py-0.5 font-mono text-2xs">Tab</kbd>
               <span>{isRu ? 'вкладка' : 'switch tab'}</span>
             </span>
             <span className="inline-flex items-center gap-1">
-              <kbd className="rounded border border-hair bg-panel px-1 py-0.5 font-mono text-[9px]">Esc</kbd>
+              <kbd className="rounded border border-hair bg-panel px-1 py-0.5 font-mono text-2xs">Esc</kbd>
               <span>{isRu ? 'закрыть' : 'close'}</span>
             </span>
           </div>
-          <div className="flex items-center gap-3 ml-auto text-[11px]">
+          <div className="flex items-center gap-3 ml-auto text-xs">
             <button
               type="button"
               onClick={() => {

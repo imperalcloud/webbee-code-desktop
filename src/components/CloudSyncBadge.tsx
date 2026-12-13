@@ -30,7 +30,7 @@ export const CloudSyncBadge: React.FC<{
   const subject = what ? (isRu ? what.ru : what.en) : isRu ? 'Проекты и доступы' : 'Projects and access';
   if (mode == null) {
     return (
-      <span data-testid={testId ?? 'cloud-sync-checking'} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium normal-case tracking-normal border border-hair text-muted">
+      <span data-testid={testId ?? 'cloud-sync-checking'} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-medium normal-case tracking-normal border border-hair text-muted">
         <Loader2 className="h-2.5 w-2.5 animate-spin" />
         {isRu ? 'Проверяю синхронизацию с облаком…' : 'Checking cloud sync…'}
       </span>
@@ -45,7 +45,7 @@ export const CloudSyncBadge: React.FC<{
             ? `${subject} хранятся в облаке Imperal и видны на всех твоих устройствах и у приглашённых.`
             : `${subject} are stored in Imperal Cloud and visible on all your devices and to the people you invited.`
         }
-        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium normal-case tracking-normal bg-[var(--imp-color-success)]/12 text-[var(--imp-color-success)] border border-[var(--imp-color-success)]/30"
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-medium normal-case tracking-normal bg-[var(--imp-color-success)]/12 text-[var(--imp-color-success)] border border-[var(--imp-color-success)]/30"
       >
         <Cloud className="h-2.5 w-2.5" />
         {compact ? (isRu ? 'В облаке' : 'In the cloud') : isRu ? 'Синхронизировано с облаком' : 'Synced with the cloud'}
@@ -66,7 +66,7 @@ export const CloudSyncBadge: React.FC<{
     .join('\n');
   return (
     <span data-testid={testId ?? 'cloud-sync-local'} className="inline-flex items-center gap-1 normal-case tracking-normal" title={tip}>
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium normal-case tracking-normal bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/30">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-medium normal-case tracking-normal bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/30">
         <CloudOff className="h-2.5 w-2.5" />
         {compact
           ? isRu ? 'Только на этом устройстве' : 'This device only'
@@ -77,7 +77,7 @@ export const CloudSyncBadge: React.FC<{
           type="button"
           onClick={onRetry}
           title={isRu ? 'Попробовать синхронизировать с облаком ещё раз' : 'Try to sync with the cloud again'}
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] text-muted hover:text-body border border-hair"
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-2xs text-muted hover:text-body border border-hair"
         >
           <RefreshCw className="h-2.5 w-2.5" />
           {isRu ? 'Ещё раз' : 'Try again'}

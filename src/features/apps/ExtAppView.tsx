@@ -641,7 +641,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                 {title}
               </h1>
               {appId === 'billing' && typeof walletBalance === 'number' && (
-                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 text-[11px] font-mono text-body">
+                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 text-xs font-mono text-body">
                   <Coins className="h-3 w-3 text-primary" />
                   <span>{walletBalance.toLocaleString()}</span>
                   {walletPlan && <span className="text-muted uppercase">· {walletPlan}</span>}
@@ -649,7 +649,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
               )}
             </div>
             {description && (
-              <p className="text-[11px] text-muted truncate">{description}</p>
+              <p className="text-xs text-muted truncate">{description}</p>
             )}
           </div>
         </div>
@@ -671,7 +671,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                     setBillingSection(sec);
                     void invokeAction('__panel__dashboard', { section: sec });
                   }}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
                     billingSection === sec
                       ? 'bg-card text-body font-semibold'
                       : 'text-muted hover:text-body'
@@ -732,7 +732,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         {hasSplitSidebar && leftOpen && leftUi && (
           <aside className="w-[260px] lg:w-[290px] shrink-0 border-r border-hair bg-panel/70 overflow-y-auto p-3">
             {panels.left?.title && (
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-subtle px-1 pb-2 mb-2 border-b border-hair">
+              <div className="text-2xs font-semibold uppercase tracking-wider text-subtle px-1 pb-2 mb-2 border-b border-hair">
                 {panels.left.title}
               </div>
             )}
@@ -798,7 +798,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
 
                 {tools.length > 0 && (
                   <div className="flex flex-col gap-2 pt-3 border-t border-hair">
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-subtle">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-subtle">
                       <Wrench className="h-3.5 w-3.5 text-primary" />
                       <span>
                         {isRu ? `Доступные инструменты (${tools.length})` : `Available tools (${tools.length})`}
@@ -815,13 +815,13 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                               {tool.name}
                             </span>
                             {typeof tool.price === 'number' && (
-                              <span className="text-[10px] font-mono text-muted shrink-0">
+                              <span className="text-2xs font-mono text-muted shrink-0">
                                 {tool.price === 0 ? 'free' : `${tool.price} cr`}
                               </span>
                             )}
                           </div>
                           {tool.description && (
-                            <p className="text-[11px] text-muted line-clamp-2 leading-snug">
+                            <p className="text-xs text-muted line-clamp-2 leading-snug">
                               {tool.description}
                             </p>
                           )}

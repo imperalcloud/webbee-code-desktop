@@ -164,7 +164,7 @@ export function WorkspacesTab() {
                   <div className="flex items-center gap-2">
                     <span className="font-semibold text-sm text-body">{s.title}</span>
                     <span
-                      className={`rounded text-[10px] font-medium px-1.5 py-0.5 ${
+                      className={`rounded text-2xs font-medium px-1.5 py-0.5 ${
                         isActive
                           ? 'bg-[var(--imp-color-success)]/15 text-[var(--imp-color-success)]'
                           : 'bg-primary/15 text-primary'
@@ -193,7 +193,7 @@ export function WorkspacesTab() {
             <MessageSquare className="h-4 w-4 text-primary" />
             <span className="text-xs font-semibold text-body">Webbee Live Stream</span>
           </div>
-          <span className="text-[10px] font-mono text-muted">session: {activeSessionId}</span>
+          <span className="text-2xs font-mono text-muted">session: {activeSessionId}</span>
         </div>
 
         <div className="flex-1 py-4 flex flex-col gap-3 font-mono text-xs">

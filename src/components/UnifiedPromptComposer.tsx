@@ -357,7 +357,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
             data-testid={queueTestId}
             className="mb-2 rounded-2xl border border-hair bg-panel/95 px-3 py-2 flex flex-col gap-1.5 shadow-sm"
           >
-            <div className="flex items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-body inline-flex items-center gap-1.5">
                 <span className="status-dot status-dot-wait" />
                 <span>
@@ -370,7 +370,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                 <button
                   type="button"
                   onClick={onClearQueue}
-                  className="text-[10px] text-muted hover:text-[var(--imp-color-danger)] transition-colors"
+                  className="text-2xs text-muted hover:text-[var(--imp-color-danger)] transition-colors"
                 >
                   {isRu ? 'Очистить всё' : 'Clear all'}
                 </button>
@@ -383,7 +383,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                   className="flex items-center justify-between gap-2 rounded-xl bg-app border border-hair px-2.5 py-1 text-xs"
                 >
                   <span className="min-w-0 truncate text-body">
-                    <span className="font-mono text-[10px] text-[var(--imp-color-primary)] mr-1.5">
+                    <span className="font-mono text-2xs text-[var(--imp-color-primary)] mr-1.5">
                       #{idx + 1}
                     </span>
                     {q.text}
@@ -493,7 +493,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                     type="button"
                     data-testid={`${testIdPrefix}-voice-autosend-toggle`}
                     onClick={voice.onToggleAutoSend}
-                    className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                       voice.autoSend
                         ? 'border-[var(--imp-color-primary)]/45 bg-[var(--imp-color-primary)]/14 text-[var(--imp-color-primary)]'
                         : 'border-hair bg-app text-muted hover:text-body'
@@ -648,7 +648,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                           <span className="font-semibold text-body">
                             {isRu ? 'Настройки ввода' : 'Composer Settings'}
                           </span>
-                          <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded-md bg-app border border-hair text-muted">
+                          <span className="text-2xs font-mono uppercase px-1.5 py-0.5 rounded-md bg-app border border-hair text-muted">
                             {mode === 'agent'
                               ? isRu
                                 ? 'Агент'
@@ -662,7 +662,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                         {/* Send Shortcut Toggle */}
                         {preferences && (
                           <div className="flex flex-col gap-1.5">
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-subtle flex items-center gap-1">
+                            <span className="text-2xs font-semibold uppercase tracking-wider text-subtle flex items-center gap-1">
                               <CornerDownLeft className="h-3 w-3 text-[var(--imp-color-primary)]" />
                               <span>{isRu ? 'Отправка сообщения' : 'Send shortcut'}</span>
                             </span>
@@ -686,11 +686,11 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                                         : 'text-muted hover:text-body hover:bg-card'
                                     }`}
                                   >
-                                    <div className="font-semibold text-[11px] leading-tight">
+                                    <div className="font-semibold text-xs leading-tight">
                                       {title}
                                     </div>
                                     <div
-                                      className={`text-[10px] leading-tight mt-0.5 ${
+                                      className={`text-2xs leading-tight mt-0.5 ${
                                         active ? 'opacity-85' : 'text-subtle'
                                       }`}
                                     >
@@ -706,7 +706,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                         {/* Voice Dictation Behavior */}
                         {allowVoice && voice?.onToggleAutoSend && (
                           <div className="flex flex-col gap-1.5">
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-subtle flex items-center gap-1">
+                            <span className="text-2xs font-semibold uppercase tracking-wider text-subtle flex items-center gap-1">
                               <Mic className="h-3 w-3 text-[var(--imp-color-primary)]" />
                               <span>{isRu ? 'Голосовой ввод' : 'Voice dictation'}</span>
                             </span>
@@ -727,7 +727,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                                         voice.onToggleAutoSend?.();
                                       }
                                     }}
-                                    className={`px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors text-center ${
+                                    className={`px-2 py-1.5 rounded-lg text-xs font-medium transition-colors text-center ${
                                       active
                                         ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
                                         : 'text-muted hover:text-body hover:bg-card'
@@ -744,7 +744,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                         {/* Voice Reply Mode (TTS) */}
                         {preferences?.ttsMode && preferences.onChangeTtsMode && (
                           <div className="flex flex-col gap-1.5">
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-subtle flex items-center gap-1">
+                            <span className="text-2xs font-semibold uppercase tracking-wider text-subtle flex items-center gap-1">
                               {preferences.ttsMode === 'off' ? (
                                 <VolumeX className="h-3 w-3 text-muted" />
                               ) : (
@@ -767,7 +767,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                                     type="button"
                                     data-testid={`${testIdPrefix}-tts-mode-${val}`}
                                     onClick={() => preferences.onChangeTtsMode?.(val)}
-                                    className={`px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
+                                    className={`px-2 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                                       active
                                         ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
                                         : 'text-muted hover:text-body hover:bg-card'
@@ -784,7 +784,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                         {/* TTS Speed Grid [1, 1.2, 1.5, 2, 2.5] with preservesPitch */}
                         {preferences?.ttsSpeed && preferences.onChangeTtsSpeed && (
                           <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-subtle">
+                            <div className="flex items-center justify-between text-2xs font-semibold uppercase tracking-wider text-subtle">
                               <span>{isRu ? 'Скорость голоса' : 'Voice speed'}</span>
                               <span className="font-mono text-[var(--imp-color-primary)]">
                                 {formatVoiceSpeed(preferences.ttsSpeed)}
@@ -799,7 +799,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                                     type="button"
                                     data-testid={`${testIdPrefix}-tts-speed-${spd}`}
                                     onClick={() => preferences.onChangeTtsSpeed?.(spd)}
-                                    className={`py-1 rounded-lg text-[11px] font-mono font-medium transition-colors ${
+                                    className={`py-1 rounded-lg text-xs font-mono font-medium transition-colors ${
                                       active
                                         ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
                                         : 'text-muted hover:text-body hover:bg-card'

@@ -43,7 +43,7 @@ export const AiEngineSwitch: React.FC<{
         ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body'
         : 'border-hair bg-app/70 text-muted hover:text-body hover:border-[var(--imp-color-primary)]/40'
     } disabled:opacity-60`;
-  const small = compact ? 'text-[10px]' : 'text-xs';
+  const small = compact ? 'text-2xs' : 'text-xs';
 
   return (
     <div className="flex flex-col gap-2">
@@ -55,7 +55,7 @@ export const AiEngineSwitch: React.FC<{
       >
         <button type="button" role="radio" aria-checked={!shown} data-testid="ai-engine-imperal" disabled={busy} onClick={() => choose(false)} className={card(!shown)}>
           <div className="flex items-center justify-between gap-1">
-            <span className={`font-semibold inline-flex items-center gap-1.5 ${compact ? 'text-[11px]' : 'text-sm'}`}>
+            <span className={`font-semibold inline-flex items-center gap-1.5 ${compact ? 'text-xs' : 'text-sm'}`}>
               <Sparkles className="h-3.5 w-3.5 text-[var(--imp-color-primary)] shrink-0" />
               {IMPERAL_AI_LABEL}
             </span>
@@ -67,7 +67,7 @@ export const AiEngineSwitch: React.FC<{
         </button>
         <button type="button" role="radio" aria-checked={shown} data-testid="ai-engine-own-key" disabled={busy} onClick={() => choose(true)} className={card(shown)}>
           <div className="flex items-center justify-between gap-1">
-            <span className={`font-semibold inline-flex items-center gap-1.5 ${compact ? 'text-[11px]' : 'text-sm'}`}>
+            <span className={`font-semibold inline-flex items-center gap-1.5 ${compact ? 'text-xs' : 'text-sm'}`}>
               <KeyRound className="h-3.5 w-3.5 text-[var(--imp-color-success)] shrink-0" />
               {isRu ? 'Свой ключ' : 'Own key'}
             </span>

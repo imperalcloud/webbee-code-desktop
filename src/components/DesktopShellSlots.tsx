@@ -399,8 +399,8 @@ export const DesktopRightDockSlot: UIComponent = () => {
   return (
     <div className="flex flex-col gap-3 text-xs">
       <div className="rounded-xl border border-hair bg-app p-3 flex flex-col gap-1.5">
-        <div className="text-[11px] font-semibold text-body">{t(`nav.${activeNav}`)}</div>
-        <div className="text-[11px] text-muted">
+        <div className="text-xs font-semibold text-body">{t(`nav.${activeNav}`)}</div>
+        <div className="text-xs text-muted">
           {agentStatus.waiting
             ? t('app.status_waiting')
             : agentStatus.running
@@ -410,14 +410,14 @@ export const DesktopRightDockSlot: UIComponent = () => {
       </div>
 
       <div className="rounded-xl border border-hair bg-app p-3 flex flex-col gap-1.5">
-        <div className="text-[11px] font-semibold text-body">{t('chat.context_folder')}</div>
-        <div className="text-[11px] text-muted truncate">
+        <div className="text-xs font-semibold text-body">{t('chat.context_folder')}</div>
+        <div className="text-xs text-muted truncate">
           {activeProject ? activeProject.path : t('chat.no_folder')}
         </div>
         <button
           type="button"
           onClick={() => setActiveNav('conversation')}
-          className="mt-1 text-left text-[11px] text-primary hover:underline"
+          className="mt-1 text-left text-xs text-primary hover:underline"
         >
           {t('nav.conversation')} →
         </button>
@@ -425,13 +425,13 @@ export const DesktopRightDockSlot: UIComponent = () => {
 
       <div className="rounded-xl border border-hair bg-app p-3 flex flex-col gap-1">
         {/* the account's engine (gateway /v1/me/llm), not the old local-only config */}
-        <div className="text-[11px] font-semibold text-body">{isRu ? 'Кто отвечает' : 'Who answers'}</div>
-        <div className="text-[11px] text-muted truncate">
+        <div className="text-xs font-semibold text-body">{isRu ? 'Кто отвечает' : 'Who answers'}</div>
+        <div className="text-xs text-muted truncate">
           {isOwnKeyActive(cloudByollm)
             ? `${isRu ? 'Свой ключ' : 'Own key'}: ${getProviderMeta(cloudByollm?.models?.main_model?.provider || '')?.label || cloudByollm?.models?.main_model?.provider} · ${(cloudByollm?.models?.main_model?.model || '').split('/').pop()}`
             : IMPERAL_AI_LABEL}
         </div>
-        <div className="text-[10px] text-subtle truncate">{user.email}</div>
+        <div className="text-2xs text-subtle truncate">{user.email}</div>
       </div>
     </div>
   );

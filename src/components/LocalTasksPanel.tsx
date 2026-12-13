@@ -275,7 +275,7 @@ export const LocalTasksPanel: React.FC<{
   };
 
   const seg = (active: boolean) =>
-    `px-2 py-0.5 rounded-md text-[10px] font-medium transition-colors ${
+    `px-2 py-0.5 rounded-md text-2xs font-medium transition-colors ${
       active ? 'bg-[var(--imp-color-surface-card)] text-[var(--imp-color-text)] shadow-xs' : 'text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
     }`;
 
@@ -310,7 +310,7 @@ export const LocalTasksPanel: React.FC<{
             value={sessionFilter}
             onChange={(e) => setSessionFilter(e.target.value)}
             title={isRu ? 'Показать задачи одной сессии' : 'Show the tasks of one session'}
-            className="max-w-[180px] truncate rounded-lg border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-1.5 py-0.5 text-[10px] text-[var(--imp-color-text)]"
+            className="max-w-[180px] truncate rounded-lg border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-1.5 py-0.5 text-2xs text-[var(--imp-color-text)]"
           >
             <option value="all">{isRu ? 'Все сессии' : 'All sessions'}</option>
             {sessions.map(([key, s]) => (
@@ -323,7 +323,7 @@ export const LocalTasksPanel: React.FC<{
       </div>
 
       {visible.length === 0 ? (
-        <div className="rounded-[var(--imp-radius-md)] border border-dashed border-[var(--imp-color-border-subtle)] px-3 py-5 text-center text-[11px] text-[var(--imp-color-text-muted)]">
+        <div className="rounded-[var(--imp-radius-md)] border border-dashed border-[var(--imp-color-border-subtle)] px-3 py-5 text-center text-xs text-[var(--imp-color-text-muted)]">
           {rows.length === 0
             ? isRu
               ? 'Сейчас ничего не выполняется. Здесь появятся команды агентов, фоновые задачи и облачная работа.'
@@ -355,17 +355,17 @@ export const LocalTasksPanel: React.FC<{
                     <Terminal className="h-3 w-3 text-[var(--imp-color-text-muted)] shrink-0" />
                   )}
                   <span
-                    className={`min-w-0 flex-1 truncate text-[11px] text-[var(--imp-color-text)] ${r.kind === 'cloud' ? 'font-medium' : 'font-mono'}`}
+                    className={`min-w-0 flex-1 truncate text-xs text-[var(--imp-color-text)] ${r.kind === 'cloud' ? 'font-medium' : 'font-mono'}`}
                     title={r.command || r.title}
                   >
                     {r.title}
                   </span>
                   {r.started && r.phase === 'running' && (
-                    <span className="text-[10px] text-[var(--imp-color-text-subtle)] shrink-0">{sinceText(r.started, isRu)}</span>
+                    <span className="text-2xs text-[var(--imp-color-text-subtle)] shrink-0">{sinceText(r.started, isRu)}</span>
                   )}
                 </div>
                 {/* 2: whose, where, state */}
-                <div className="flex items-center gap-1.5 text-[10px] text-[var(--imp-color-text-muted)] min-w-0">
+                <div className="flex items-center gap-1.5 text-2xs text-[var(--imp-color-text-muted)] min-w-0">
                   <button
                     type="button"
                     disabled={!agent || !onOpenAgent}
@@ -392,7 +392,7 @@ export const LocalTasksPanel: React.FC<{
                         type="button"
                         onClick={async () => setNotes(await sendToBackground(r.sessionId!, isRu))}
                         title={isRu ? 'Команда продолжит работать в фоне, агент пойдёт дальше' : 'The command runs on in the background, the agent goes on'}
-                        className="inline-flex items-center gap-1 rounded-md border border-[var(--imp-color-border-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]"
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--imp-color-border-subtle)] px-1.5 py-0.5 text-2xs text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]"
                       >
                         <MoveDownRight className="h-3 w-3" />
                         {isRu ? 'В фон' : 'Background'}
@@ -403,7 +403,7 @@ export const LocalTasksPanel: React.FC<{
                       <button
                         type="button"
                         onClick={() => void toggleLog(r.jobName!)}
-                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] hover:bg-[var(--imp-color-surface-2)] text-[var(--imp-color-text)]"
+                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-2xs hover:bg-[var(--imp-color-surface-2)] text-[var(--imp-color-text)]"
                         title={isRu ? 'Показать вывод этой задачи' : 'Show this job’s output'}
                       >
                         {openLog === r.jobName ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
@@ -449,7 +449,7 @@ export const LocalTasksPanel: React.FC<{
                   </div>
                 )}
                 {r.jobName && openLog === r.jobName && (
-                  <pre className="mt-1 max-h-[180px] overflow-auto rounded bg-[var(--imp-color-surface-2)] p-2 text-[10px] leading-snug font-mono text-[var(--imp-color-text)] whitespace-pre-wrap break-all">
+                  <pre className="mt-1 max-h-[180px] overflow-auto rounded bg-[var(--imp-color-surface-2)] p-2 text-2xs leading-snug font-mono text-[var(--imp-color-text)] whitespace-pre-wrap break-all">
                     {logText}
                   </pre>
                 )}
@@ -460,7 +460,7 @@ export const LocalTasksPanel: React.FC<{
       )}
 
       {(notes.length > 0 || endedLocal.length > 1 || oldN > 0) && (
-        <div className="flex flex-wrap items-center gap-2 text-[10px] text-[var(--imp-color-text-muted)] px-0.5 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 text-2xs text-[var(--imp-color-text-muted)] px-0.5 min-w-0">
           <div className="flex-1 min-w-0">
             {notes.map((n) => (
               <div key={n} className="truncate">
@@ -485,7 +485,7 @@ export const LocalTasksPanel: React.FC<{
               question={isRu ? `Убрать ${endedLocal.length}?` : `Remove ${endedLocal.length}?`}
               confirmLabel={isRu ? 'Убрать' : 'Remove'}
               icon={
-                <span className="inline-flex items-center gap-1 text-[10px] px-0.5">
+                <span className="inline-flex items-center gap-1 text-2xs px-0.5">
                   <Trash2 className="h-3 w-3" />
                   {isRu ? `Убрать завершённые (${endedLocal.length})` : `Remove ended (${endedLocal.length})`}
                 </span>

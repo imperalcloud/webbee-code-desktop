@@ -301,7 +301,7 @@ export const MobileSheet: React.FC<MobileSheetProps> = ({
                 {title}
               </h2>
               {subtitle && (
-                <p className="truncate text-[11px] text-[var(--imp-color-text-muted)]">
+                <p className="truncate text-xs text-[var(--imp-color-text-muted)]">
                   {subtitle}
                 </p>
               )}

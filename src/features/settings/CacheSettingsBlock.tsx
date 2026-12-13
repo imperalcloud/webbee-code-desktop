@@ -68,7 +68,7 @@ export const CacheSettingsBlock: React.FC<{
           {mbText(limit)}
         </span>
       </div>
-      <p className="text-[11px] text-muted">
+      <p className="text-xs text-muted">
         {isRu
           ? 'Сколько временных файлов Webbee может держать на этом компьютере. Когда предел достигнут, самое старое удаляется само - диск не переполнится. Настройки и вход не затрагиваются.'
           : 'How many temporary files Webbee may keep on this computer. Once the limit is reached, the oldest go first by themselves - the disk never fills up. Settings and sign-in are never touched.'}
@@ -80,7 +80,7 @@ export const CacheSettingsBlock: React.FC<{
             key={mb}
             type="button"
             onClick={() => onChange({ cache_max_mb: mb })}
-            className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono transition-colors ${
+            className={`px-2.5 py-1 rounded-lg border text-xs font-mono transition-colors ${
               limit === mb ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-semibold' : 'border-hair bg-panel text-muted hover:text-body'
             }`}
           >
@@ -98,15 +98,15 @@ export const CacheSettingsBlock: React.FC<{
         aria-label={isRu ? 'Предел кэша' : 'Cache limit'}
         className="w-full accent-[var(--imp-color-primary)]"
       />
-      <div className="flex justify-between text-[10px] text-subtle -mt-2">
+      <div className="flex justify-between text-2xs text-subtle -mt-2">
         <span>{mbText(MIN_MB)}</span>
         <span>{mbText(MAX_MB)}</span>
       </div>
 
       <div className="flex flex-col gap-1">
-        <span className="text-[11px] text-muted">{isRu ? 'Папка кэша' : 'Cache folder'}</span>
+        <span className="text-xs text-muted">{isRu ? 'Папка кэша' : 'Cache folder'}</span>
         <div className="flex items-center gap-1.5">
-          <span className="flex-1 min-w-0 truncate rounded-lg border border-hair bg-panel px-2.5 py-1.5 text-[11px] font-mono text-body" title={usage?.root || cacheDir}>
+          <span className="flex-1 min-w-0 truncate rounded-lg border border-hair bg-panel px-2.5 py-1.5 text-xs font-mono text-body" title={usage?.root || cacheDir}>
             {usage?.root || (cacheDir ? `${cacheDir}/webbee-cache` : '~/.imperal/cache')}
           </span>
           <button
@@ -117,14 +117,14 @@ export const CacheSettingsBlock: React.FC<{
               const path = typeof picked === 'string' ? picked : picked?.path;
               if (path) onChange({ cache_dir: path });
             }}
-            className="inline-flex items-center gap-1 rounded-lg border border-hair px-2.5 py-1.5 text-[11px] text-muted hover:text-body disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-lg border border-hair px-2.5 py-1.5 text-xs text-muted hover:text-body disabled:opacity-50"
             title={isRu ? 'Выбрать другую папку для кэша' : 'Choose another folder for the cache'}
           >
             <FolderOpen className="h-3.5 w-3.5" />
             {isRu ? 'Выбрать папку' : 'Choose folder'}
           </button>
           {cacheDir && (
-            <button type="button" onClick={() => onChange({ cache_dir: '' })} className="rounded-lg border border-hair px-2.5 py-1.5 text-[11px] text-muted hover:text-body">
+            <button type="button" onClick={() => onChange({ cache_dir: '' })} className="rounded-lg border border-hair px-2.5 py-1.5 text-xs text-muted hover:text-body">
               {isRu ? 'По умолчанию' : 'Default'}
             </button>
           )}
@@ -132,7 +132,7 @@ export const CacheSettingsBlock: React.FC<{
       </div>
 
       <div className="flex flex-col gap-1">
-        <div className="flex items-center justify-between text-[11px]">
+        <div className="flex items-center justify-between text-xs">
           <span className="text-muted">
             {usage
               ? isRu
@@ -161,7 +161,7 @@ export const CacheSettingsBlock: React.FC<{
               setBusy(false);
             }
           }}
-          className="inline-flex items-center gap-1 rounded-lg border border-hair px-2.5 py-1.5 text-[11px] text-muted hover:text-red-400 disabled:opacity-50"
+          className="inline-flex items-center gap-1 rounded-lg border border-hair px-2.5 py-1.5 text-xs text-muted hover:text-red-400 disabled:opacity-50"
           title={isRu ? 'Удалить временные файлы. Настройки и вход останутся.' : 'Delete the temporary files. Settings and sign-in stay.'}
         >
           <Trash2 className="h-3.5 w-3.5" />
@@ -171,7 +171,7 @@ export const CacheSettingsBlock: React.FC<{
           type="button"
           disabled={!native}
           onClick={() => void refresh()}
-          className="inline-flex items-center gap-1 rounded-lg border border-hair px-2.5 py-1.5 text-[11px] text-muted hover:text-body disabled:opacity-50"
+          className="inline-flex items-center gap-1 rounded-lg border border-hair px-2.5 py-1.5 text-xs text-muted hover:text-body disabled:opacity-50"
           title={isRu ? 'Посчитать занятое место заново' : 'Count the used space again'}
         >
           <RefreshCw className="h-3.5 w-3.5" />

@@ -67,7 +67,7 @@ export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }
 
   if (state === 'loading') {
     return (
-      <div className="flex items-center gap-2 text-[11px] text-[var(--imp-color-text-muted)] px-1 py-3">
+      <div className="flex items-center gap-2 text-xs text-[var(--imp-color-text-muted)] px-1 py-3">
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
         {isRu ? 'Загружаю серверы…' : 'Loading servers…'}
       </div>
@@ -77,17 +77,17 @@ export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }
   return (
     <div className="flex flex-col gap-1.5 min-w-0" data-testid="servers-quick-list">
       {state === 'not_on_plan' && (
-        <div className="rounded-[var(--imp-radius-md)] border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-500">
+        <div className="rounded-[var(--imp-radius-md)] border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-500">
           {isRu ? 'Свои серверы недоступны на твоём тарифе.' : 'Your own servers are not part of your plan.'}
         </div>
       )}
       {state === 'error' && (
-        <div className="rounded-[var(--imp-radius-md)] border border-red-500/40 bg-red-500/10 px-3 py-2 text-[11px] text-red-500">
+        <div className="rounded-[var(--imp-radius-md)] border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-500">
           {isRu ? 'Не удалось загрузить список серверов.' : 'Could not load your servers.'}
         </div>
       )}
       {state === 'ok' && items.length === 0 && (
-        <div className="rounded-[var(--imp-radius-md)] border border-dashed border-[var(--imp-color-border-subtle)] px-3 py-4 text-center text-[11px] text-[var(--imp-color-text-muted)]">
+        <div className="rounded-[var(--imp-radius-md)] border border-dashed border-[var(--imp-color-border-subtle)] px-3 py-4 text-center text-xs text-[var(--imp-color-text-muted)]">
           {isRu ? 'Пока нет ни одного сервера. Добавь сервер по SSH - и Webbee сможет работать на нём, спрашивая тебя перед каждой командой.' : 'No servers yet. Add one over SSH and Webbee can work on it, asking you before every command.'}
         </div>
       )}
@@ -101,8 +101,8 @@ export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }
             >
               <span className={`h-2 w-2 rounded-full shrink-0 ${DOT[tone]}`} />
               <div className="min-w-0 flex-1">
-                <div className="text-[11px] font-medium text-[var(--imp-color-text)] truncate">{c.label || c.endpoint}</div>
-                <div className="text-[10px] font-mono text-[var(--imp-color-text-muted)] truncate">
+                <div className="text-xs font-medium text-[var(--imp-color-text)] truncate">{c.label || c.endpoint}</div>
+                <div className="text-2xs font-mono text-[var(--imp-color-text-muted)] truncate">
                   {c.username ? `${c.username}@` : ''}
                   {c.endpoint}
                   {results[c.id] ? ` · ${results[c.id]}` : c.status === 'error' ? ` · ${connectionErrorText(c.last_error_code, c.last_error, isRu)}` : ''}
@@ -113,7 +113,7 @@ export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }
                 onClick={() => void check(c.id)}
                 disabled={testing[c.id]}
                 title={isRu ? 'Проверить связь с этим сервером' : 'Check the connection to this server'}
-                className="shrink-0 inline-flex items-center gap-1 rounded-md border border-[var(--imp-color-border-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)] disabled:opacity-50"
+                className="shrink-0 inline-flex items-center gap-1 rounded-md border border-[var(--imp-color-border-subtle)] px-1.5 py-0.5 text-2xs text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)] disabled:opacity-50"
               >
                 {testing[c.id] ? <Loader2 className="h-3 w-3 animate-spin" /> : <Zap className="h-3 w-3" />}
                 {isRu ? 'Проверить' : 'Check'}
@@ -143,7 +143,7 @@ export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }
           <button
             type="button"
             onClick={() => setAdding((v) => !v)}
-            className="min-h-[30px] rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] text-[11px] font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5"
+            className="min-h-[30px] rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] text-xs font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5"
           >
             <Plus className="h-3.5 w-3.5 text-[var(--imp-color-primary)]" />
             {isRu ? 'Добавить сервер' : 'Add a server'}
@@ -151,7 +151,7 @@ export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }
           <button
             type="button"
             onClick={() => onManage?.()}
-            className="min-h-[30px] rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] text-[11px] font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5"
+            className="min-h-[30px] rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] text-xs font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5"
           >
             <Settings2 className="h-3.5 w-3.5 text-[var(--imp-color-primary)]" />
             {isRu ? 'Управлять серверами' : 'Manage servers'}

@@ -92,7 +92,7 @@ export const MessageMetaRow: React.FC<{ meta: MessageMeta; isRu: boolean; inline
   }
   if (items.length === 0 && !meta.messageId) return null;
   return (
-    <span data-testid="message-meta-row" className={`${inline ? 'inline-flex' : 'flex'} flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] leading-4 text-subtle tabular-nums`}>
+    <span data-testid="message-meta-row" className={`${inline ? 'inline-flex' : 'flex'} flex-wrap items-center gap-x-1.5 gap-y-0.5 text-2xs leading-4 text-subtle tabular-nums`}>
       {items.map((it, i) => (
         <React.Fragment key={i}>
           {(i > 0 || inline) && <span aria-hidden="true">·</span>}

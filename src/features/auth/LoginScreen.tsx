@@ -381,7 +381,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
 
           {/* Subtle desktop-native SSO helpers (quiet, preserves 1:1 panel card clarity) */}
           {!platformCaps.isMobile && mode === 'password' && (
-            <div className="mt-5 flex items-center justify-between gap-2 border-t border-hair pt-4 text-[11px]">
+            <div className="mt-5 flex items-center justify-between gap-2 border-t border-hair pt-4 text-xs">
               <button
                 type="button"
                 onClick={() => handleModeChange('device')}

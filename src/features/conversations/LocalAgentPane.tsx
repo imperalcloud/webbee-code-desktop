@@ -927,7 +927,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             type="button"
             data-testid="agent-pick-folder-btn"
             onClick={() => void onPickFolder()}
-            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-hair bg-app hover:border-[var(--imp-color-primary)] text-[11px] text-body transition-colors min-w-0 max-w-[240px]"
+            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-hair bg-app hover:border-[var(--imp-color-primary)] text-xs text-body transition-colors min-w-0 max-w-[240px]"
             title={
               session.project?.path ||
               (isRu ? 'Выбрать рабочую папку агента' : 'Pick isolated working folder for this agent')
@@ -940,14 +940,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           </button>
 
           {session.project?.git_branch && (
-            <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-app border border-hair font-mono text-[10px] text-muted shrink-0">
+            <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-app border border-hair font-mono text-2xs text-muted shrink-0">
               <GitBranch className="h-3 w-3 text-primary" />
               <span>{session.project.git_branch}</span>
             </span>
           )}
 
           {session.kind === 'remote' && session.remoteSessionId && (
-            <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 font-mono text-[10px] text-primary shrink-0">
+            <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 font-mono text-2xs text-primary shrink-0">
               <Radio className="h-2.5 w-2.5" />
               <span>{session.remoteSessionId.slice(0, 12)}</span>
             </span>
@@ -963,7 +963,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               type="button"
               data-testid="agent-access-btn"
               onClick={() => setAccessOpen((v) => !v)}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-medium transition-colors ${
                 accessOpen ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body' : 'border-hair bg-app hover:border-[var(--imp-color-primary)] text-muted hover:text-body'
               }`}
               title={
@@ -976,7 +976,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               <ShieldCheck className={`h-3 w-3 ${agentShares && agentShares.length ? 'text-emerald-500' : 'text-primary'}`} />
               <span className="hidden sm:inline">{isRu ? 'Доступ' : 'Access'}</span>
               {agentShares && agentShares.length > 0 && (
-                <span className="min-w-[16px] h-4 px-1 rounded-full bg-emerald-500/15 text-emerald-500 text-[10px] font-semibold inline-flex items-center justify-center">
+                <span className="min-w-[16px] h-4 px-1 rounded-full bg-emerald-500/15 text-emerald-500 text-2xs font-semibold inline-flex items-center justify-center">
                   {agentShares.length}
                 </span>
               )}
@@ -994,7 +994,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               type="button"
               data-testid="agent-remote-control-btn"
               onClick={() => setRemoteOpen((v) => !v)}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-medium transition-colors ${
                 remoteOpen || remoteOn
                   ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body'
                   : 'border-hair bg-app hover:border-[var(--imp-color-primary)] text-muted hover:text-body'
@@ -1031,7 +1031,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               }
             }}
             disabled={loadingDiff}
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-medium transition-colors ${
               gitDiffPanel
                 ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body'
                 : 'border-hair bg-app hover:border-[var(--imp-color-primary)] text-muted hover:text-body'
@@ -1045,7 +1045,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           <button
             type="button"
             onClick={() => setTerminalOpen((v) => !v)}
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-medium transition-colors ${
               terminalOpen
                 ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body'
                 : 'border-hair bg-app hover:border-[var(--imp-color-primary)] text-muted hover:text-body'
@@ -1067,7 +1067,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               <span
                 data-testid="agent-session-glance"
                 title={`${isRu ? 'За эту сессию' : 'This session'}: ${steps} ${isRu ? 'шагов' : 'steps'} · ${usageChip(session.usage, t)}`}
-                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-app border border-hair text-[10px] text-muted tabular-nums"
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-app border border-hair text-2xs text-muted tabular-nums"
               >
                 {steps > 0 && (
                   <span className="inline-flex items-center gap-1">
@@ -1102,7 +1102,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           {confirmingClear ? (
             <div
               data-testid="agent-clear-confirm"
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-2 py-0.5 text-[11px]"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-2 py-0.5 text-xs"
             >
               <span className="text-[var(--imp-color-danger)] font-medium hidden sm:inline">
                 {isRu ? 'Очистить?' : 'Clear?'}
@@ -1156,7 +1156,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           data-testid="agent-access-strip"
           onClick={() => setAccessOpen(true)}
           title={isRu ? 'Все доступы агента и его паспорт OSIIF' : 'All of the agent’s access and its OSIIF passport'}
-          className="mx-3 sm:mx-4 mt-2 flex items-center gap-2 rounded-lg border border-hair bg-panel px-3 py-1.5 text-[11px] text-left hover:border-[var(--imp-color-primary)] min-w-0"
+          className="mx-3 sm:mx-4 mt-2 flex items-center gap-2 rounded-lg border border-hair bg-panel px-3 py-1.5 text-xs text-left hover:border-[var(--imp-color-primary)] min-w-0"
         >
           <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0" />
           <span className="font-medium text-body shrink-0">{isRu ? 'Доступы:' : 'Access:'}</span>
@@ -1191,13 +1191,13 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             data-testid="agent-git-diff-panel"
             className="border-b border-hair bg-panel/95 shrink-0 max-h-[340px] flex flex-col"
           >
-            <div className="px-3.5 py-1.5 border-b border-hair flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="px-3.5 py-1.5 border-b border-hair flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 min-w-0">
                 <FileDiff className="h-3.5 w-3.5 text-primary shrink-0" />
                 <span className="font-semibold text-body truncate">
                   {gitDiffPanel.status?.branch ? `git diff · ${gitDiffPanel.status.branch}` : 'git diff'}
                 </span>
-                <span className="font-mono text-[10px] text-muted">
+                <span className="font-mono text-2xs text-muted">
                   {entries.length > 0
                     ? `${entries.length} ${isRu ? 'файл.' : 'files'}`
                     : isRu
@@ -1205,7 +1205,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       : 'clean'}
                 </span>
                 {(addedCount > 0 || removedCount > 0) && (
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px]">
+                  <span className="inline-flex items-center gap-1 font-mono text-2xs">
                     <span className="text-emerald-400">+{addedCount}</span>
                     <span className="text-rose-400">-{removedCount}</span>
                   </span>
@@ -1213,7 +1213,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                <div className="inline-flex rounded-md bg-app border border-hair p-0.5 text-[10px]">
+                <div className="inline-flex rounded-md bg-app border border-hair p-0.5 text-2xs">
                   <button
                     type="button"
                     onClick={() => {
@@ -1252,7 +1252,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   type="button"
                   onClick={() => void handleLoadGitDiff()}
                   disabled={loadingDiff}
-                  className="px-2 py-0.5 rounded border border-hair bg-app hover:bg-card text-[10px] text-muted hover:text-body"
+                  className="px-2 py-0.5 rounded border border-hair bg-app hover:bg-card text-2xs text-muted hover:text-body"
                 >
                   {isRu ? 'Обновить' : 'Refresh'}
                 </button>
@@ -1273,7 +1273,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleSelectDiffFile(null)}
-                    className={`w-full text-left px-2 py-1 rounded-md text-[11px] truncate transition-colors ${
+                    className={`w-full text-left px-2 py-1 rounded-md text-xs truncate transition-colors ${
                       gitDiffPanel.selectedFile === null
                         ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold'
                         : 'text-muted hover:text-body hover:bg-card/60'
@@ -1296,16 +1296,16 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                         type="button"
                         onClick={() => void handleSelectDiffFile(entry.path)}
                         title={`${entry.code} ${entry.path}`}
-                        className={`w-full text-left px-2 py-1 rounded-md text-[11px] flex items-center gap-1.5 transition-colors ${
+                        className={`w-full text-left px-2 py-1 rounded-md text-xs flex items-center gap-1.5 transition-colors ${
                           active
                             ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold'
                             : 'text-muted hover:text-body hover:bg-card/60'
                         }`}
                       >
-                        <span className={`font-mono text-[10px] shrink-0 w-4 ${codeColor}`}>
+                        <span className={`font-mono text-2xs shrink-0 w-4 ${codeColor}`}>
                           {code || 'M'}
                         </span>
-                        <span className="truncate font-mono text-[10px]">{entry.path}</span>
+                        <span className="truncate font-mono text-2xs">{entry.path}</span>
                       </button>
                     );
                   })}
@@ -1319,7 +1319,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     <span>{isRu ? 'Загрузка diff...' : 'Loading diff...'}</span>
                   </div>
                 ) : rawDiff.trim() ? (
-                  <div className="py-1 font-mono text-[11px] leading-[1.5]">
+                  <div className="py-1 font-mono text-xs leading-[1.5]">
                     {diffLines.map((line, idx) => {
                       let cls = 'px-3 whitespace-pre-wrap break-all text-body/90';
                       if (line.startsWith('diff --git') || line.startsWith('new file')) {
@@ -1377,13 +1377,13 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   <ListChecks className="h-3.5 w-3.5 text-primary shrink-0" />
                   <span className="shrink-0">{t('machine.plan_title')}</span>
                   {!todosOpen && activeTodo && (
-                    <span className="text-[11px] font-normal text-muted truncate">
+                    <span className="text-xs font-normal text-muted truncate">
                       · {activeTodo.content}
                     </span>
                   )}
                 </span>
-                <span className="inline-flex items-center gap-2 font-mono text-[11px] text-muted shrink-0">
-                  <span className="px-1.5 py-0.5 rounded bg-app border border-hair text-[10px]">
+                <span className="inline-flex items-center gap-2 font-mono text-xs text-muted shrink-0">
+                  <span className="px-1.5 py-0.5 rounded bg-app border border-hair text-2xs">
                     {completedTodos}/{session.todos.length}
                   </span>
                   {todosOpen ? (
@@ -1428,7 +1428,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                                 : 'text-body/90'
                           }
                         >
-                          <span className="font-mono text-[10px] text-subtle mr-1">#{item.n}</span>
+                          <span className="font-mono text-2xs text-subtle mr-1">#{item.n}</span>
                           {item.content}
                           {planItemNote(item) && (
                             <span className="text-muted"> · {planItemNote(item)}</span>
@@ -1682,7 +1682,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   return (
                     <div
                       key={item.id}
-                      className="rounded-xl border border-hair bg-panel/70 px-3.5 py-2 text-[11px] text-muted select-text"
+                      className="rounded-xl border border-hair bg-panel/70 px-3.5 py-2 text-xs text-muted select-text"
                     >
                       {item.text}
                     </div>
@@ -1782,7 +1782,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 {session.pendingConfirm.summary || t('machine.confirm_desc')}
               </p>
               {session.pendingConfirm.args && (
-                <pre className="p-2.5 rounded-lg bg-app border border-hair text-[11px] font-mono text-body overflow-x-auto max-h-36">
+                <pre className="p-2.5 rounded-lg bg-app border border-hair text-xs font-mono text-body overflow-x-auto max-h-36">
                   {JSON.stringify(session.pendingConfirm.args, null, 2)}
                 </pre>
               )}
@@ -1815,7 +1815,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           {heldHere.map((h) => (
             <div
               key={h.req_id}
-              className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/8 px-3 py-1.5 text-[11px] min-w-0"
+              className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/8 px-3 py-1.5 text-xs min-w-0"
             >
               <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
               <span className="text-muted shrink-0">{isRu ? 'Выполняется' : 'Running'}</span>
@@ -1835,7 +1835,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             </div>
           ))}
           {backgroundNotes.map((n) => (
-            <div key={n} className="text-[11px] text-muted px-1">
+            <div key={n} className="text-xs text-muted px-1">
               {n}
             </div>
           ))}
@@ -1976,7 +1976,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         aboveSlot={
           slashSuggestions.length > 0 ? (
             <div className="absolute bottom-full left-0 right-0 mb-1.5 rounded-xl border border-hair bg-panel shadow-xl p-1.5 z-30 max-h-56 overflow-y-auto">
-              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted flex items-center gap-1.5">
+              <div className="px-2 py-1 text-2xs font-semibold uppercase tracking-wider text-muted flex items-center gap-1.5">
                 <SlidersHorizontal className="h-3 w-3 text-primary" />
                 <span>{isRu ? 'Команды Webbee Code' : 'Webbee Code Commands'}</span>
               </div>
@@ -1991,7 +1991,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-card flex items-center justify-between gap-3 text-xs transition-colors"
                 >
                   <code className="font-mono text-primary font-semibold">{s.usage}</code>
-                  <span className="text-[11px] text-muted truncate">
+                  <span className="text-xs text-muted truncate">
                     {isRu ? s.descRu : s.descEn}
                   </span>
                 </button>
@@ -2008,7 +2008,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   type="button"
                   onClick={() => void onModeChange(m)}
                   title={`${modeMeta[m].desc} (Shift+Tab)`}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] transition-colors ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs transition-colors ${
                     session.mode === m ? '' : 'text-muted hover:text-body font-medium'
                   }`}
                   style={
@@ -2045,7 +2045,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       aria-haspopup="listbox"
                       title={`${t('machine.model_tier')} (Ctrl+B / ⌘B)`}
                       onClick={() => setTierPopoverOpen((v) => !v)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-hair bg-app hover:border-[var(--imp-color-primary)]/50 text-[11px] font-medium text-body transition-colors"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-hair bg-app hover:border-[var(--imp-color-primary)]/50 text-xs font-medium text-body transition-colors"
                     >
                       <Sparkles className="h-3 w-3 shrink-0" style={{ color: agentModelTierLook(activeTier.value).color }} />
                       <TierLabel tier={activeTier.value} label={activeTier.label} />
@@ -2079,7 +2079,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                             >
                               <span className="min-w-0">
                                 <TierLabel tier={opt.value} label={opt.label} className="block truncate" />
-                                <span className="block text-[10px] text-muted truncate">
+                                <span className="block text-2xs text-muted truncate">
                                   {isRu ? opt.hintRu : opt.hintEn}
                                 </span>
                               </span>
@@ -2109,7 +2109,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     ? 'Дать людям доступ к этому агенту: смотреть, писать ему, управлять'
                     : 'Give people access to this agent: watch, message it, manage it'
                 }
-                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-hair bg-app text-[11px] font-medium text-muted hover:text-body hover:border-[var(--imp-color-primary)]/40 transition-colors"
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-hair bg-app text-xs font-medium text-muted hover:text-body hover:border-[var(--imp-color-primary)]/40 transition-colors"
               >
                 <Share2 className="h-3 w-3 text-primary shrink-0" />
                 {/* on a narrow window or at a large zoom only the icon stays; the tooltip keeps the words */}
@@ -2131,7 +2131,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       ? 'Комнаты, где этот агент работает вместе с другими, и его роль'
                       : 'Rooms where this agent works together with others, and its role'
                 }
-                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border text-[11px] font-medium transition-colors max-w-[220px] ${
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border text-xs font-medium transition-colors max-w-[220px] ${
                   roomChip.kind === 'active'
                     ? 'border-[var(--imp-color-primary)]/45 bg-[var(--imp-color-primary)]/12 text-body'
                     : roomChip.kind === 'unavailable'
@@ -2146,7 +2146,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 )}
                 <span className="truncate">{roomChip.text}</span>
                 {shareGrants.length > 0 && (
-                  <span className="inline-flex items-center gap-0.5 px-1 rounded bg-[var(--imp-color-primary)]/15 text-[9px] font-mono text-primary shrink-0">
+                  <span className="inline-flex items-center gap-0.5 px-1 rounded bg-[var(--imp-color-primary)]/15 text-2xs font-mono text-primary shrink-0">
                     <Share2 className="h-2.5 w-2.5" />
                     {shareGrants.length}
                   </span>
@@ -2161,7 +2161,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 >
                   {/* Popover Header + Mode Switcher: Tandem Rooms / Share Access */}
                   <div className="flex items-center justify-between gap-2">
-                    <div className="inline-flex rounded-lg bg-app border border-hair p-0.5 text-[11px]">
+                    <div className="inline-flex rounded-lg bg-app border border-hair p-0.5 text-xs">
                       <button
                         type="button"
                         data-testid="tandem-tab-rooms"
@@ -2216,7 +2216,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
                   {tandemTab === 'rooms' ? (
                     <>
-                      <div className="text-[10px] text-muted flex items-center justify-between gap-2">
+                      <div className="text-2xs text-muted flex items-center justify-between gap-2">
                         <span className="truncate font-mono">session: {orchestraSessionId}</span>
                         <button
                           type="button"
@@ -2224,7 +2224,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                             setRoomCreateMode((v) => !v);
                             setRoomError(null);
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-hair bg-app hover:border-[var(--imp-color-primary)] text-[10px] font-medium text-body shrink-0"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-hair bg-app hover:border-[var(--imp-color-primary)] text-2xs font-medium text-body shrink-0"
                         >
                           <Plus className="h-2.5 w-2.5 text-primary" />
                           <span>{roomStrings.newRoomBtn}</span>
@@ -2232,7 +2232,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       </div>
 
                       {roomError && (
-                        <div className="rounded-lg border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-2.5 py-1.5 text-[11px] text-[var(--imp-color-danger)]">
+                        <div className="rounded-lg border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-2.5 py-1.5 text-xs text-[var(--imp-color-danger)]">
                           {roomError}
                         </div>
                       )}
@@ -2261,14 +2261,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                             <button
                               type="button"
                               onClick={() => setRoomCreateMode(false)}
-                              className="px-2 py-1 rounded-md text-[11px] text-muted hover:text-body"
+                              className="px-2 py-1 rounded-md text-xs text-muted hover:text-body"
                             >
                               {isRu ? 'Отмена' : 'Cancel'}
                             </button>
                             <button
                               type="submit"
                               disabled={roomBusy === 'open'}
-                              className="px-2.5 py-1 rounded-md bg-primary text-[var(--imp-color-text-on-primary)] text-[11px] font-semibold hover:opacity-90 disabled:opacity-50"
+                              className="px-2.5 py-1 rounded-md bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 disabled:opacity-50"
                             >
                               {roomStrings.createBtn}
                             </button>
@@ -2278,11 +2278,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
                       <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto">
                         {roomLoading && roomState.rooms.length === 0 ? (
-                          <div className="py-4 text-center text-[11px] text-muted">
+                          <div className="py-4 text-center text-xs text-muted">
                             {isRu ? 'Загрузка комнат…' : 'Loading rooms…'}
                           </div>
                         ) : roomState.rooms.length === 0 ? (
-                          <div className="py-4 text-center text-[11px] text-muted">
+                          <div className="py-4 text-center text-xs text-muted">
                             {roomStrings.emptyRooms}
                           </div>
                         ) : (
@@ -2312,12 +2312,12 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                                       {room.name || room.id}
                                     </div>
                                     {room.goal && (
-                                      <div className="text-[10px] text-muted truncate">
+                                      <div className="text-2xs text-muted truncate">
                                         {room.goal}
                                       </div>
                                     )}
                                   </div>
-                                  <span className="text-[10px] font-mono text-subtle shrink-0">
+                                  <span className="text-2xs font-mono text-subtle shrink-0">
                                     {room.members?.length ?? 0}
                                   </span>
                                 </div>
@@ -2333,7 +2333,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                                       }
                                       aria-label={isRu ? 'Роль в комнате' : 'Room role'}
                                       aria-expanded={openRoleRoomId === room.id}
-                                      className="w-full inline-flex items-center justify-between gap-1.5 rounded-md border border-hair bg-panel px-2 py-1 text-[11px] text-body hover:border-[var(--imp-color-primary)]/50 focus:outline-none focus:border-[var(--imp-color-primary)] disabled:opacity-50"
+                                      className="w-full inline-flex items-center justify-between gap-1.5 rounded-md border border-hair bg-panel px-2 py-1 text-xs text-body hover:border-[var(--imp-color-primary)]/50 focus:outline-none focus:border-[var(--imp-color-primary)] disabled:opacity-50"
                                     >
                                       <span className="truncate">
                                         {orchestraRoleLabel(currentRole, settings.language)}
@@ -2363,7 +2363,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                                                   void handleJoinOrchestraRoom(room, r);
                                                 }
                                               }}
-                                              className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-left text-[11px] transition-colors ${
+                                              className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-left text-xs transition-colors ${
                                                 activeRole
                                                   ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold'
                                                   : 'text-body hover:bg-card'
@@ -2386,7 +2386,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                                       type="button"
                                       disabled={isRoomBusy}
                                       onClick={() => void handleLeaveOrchestraRoom(room.id)}
-                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[var(--imp-color-danger)]/40 text-[var(--imp-color-danger)] hover:bg-[var(--imp-color-danger)]/10 text-[11px] font-medium shrink-0 disabled:opacity-50"
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[var(--imp-color-danger)]/40 text-[var(--imp-color-danger)] hover:bg-[var(--imp-color-danger)]/10 text-xs font-medium shrink-0 disabled:opacity-50"
                                     >
                                       <LogOut className="h-3 w-3" />
                                       <span>{roomStrings.leaveBtn}</span>
@@ -2396,7 +2396,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                                       type="button"
                                       disabled={isRoomBusy}
                                       onClick={() => void handleJoinOrchestraRoom(room)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-primary text-[var(--imp-color-text-on-primary)] text-[11px] font-semibold hover:opacity-90 shrink-0 disabled:opacity-50"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 shrink-0 disabled:opacity-50"
                                     >
                                       <Check className="h-3 w-3" />
                                       <span>{roomStrings.joinBtn}</span>
@@ -2412,7 +2412,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   ) : (
                     /* Granular Share Access for this Agent Session */
                     <div data-testid="agent-share-access-panel" className="flex flex-col gap-2.5">
-                      <div className="text-[11px] text-muted leading-snug">
+                      <div className="text-xs text-muted leading-snug">
                         {isRu
                           ? 'Гранулярные права доступа к этому агенту (Passport / Tandem): выберите конкретные полномочия для участника.'
                           : 'Granular access permissions for this agent (Passport / Tandem): pick exact capabilities for a collaborator.'}
@@ -2465,13 +2465,13 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                               }`}
                             >
                               <div className="flex items-center justify-between gap-1">
-                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold">
+                                <span className="inline-flex items-center gap-1 text-xs font-semibold">
                                   {right.icon}
                                   <span>{right.label}</span>
                                 </span>
                                 {active && <Check className="h-3 w-3 text-primary shrink-0" />}
                               </div>
-                              <div className="text-[10px] text-muted mt-0.5 truncate">{right.desc}</div>
+                              <div className="text-2xs text-muted mt-0.5 truncate">{right.desc}</div>
                             </button>
                           );
                         })}
@@ -2514,7 +2514,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                             !shareRecipient.trim() ||
                             !Object.values(shareRights).some(Boolean)
                           }
-                          className="px-2.5 py-1.5 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-[11px] font-semibold hover:opacity-90 disabled:opacity-45 shrink-0"
+                          className="px-2.5 py-1.5 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 disabled:opacity-45 shrink-0"
                         >
                           {isRu ? 'Выдать' : 'Grant'}
                         </button>
@@ -2528,10 +2528,10 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                               className="flex items-center justify-between gap-2 rounded-lg border border-hair bg-app/80 px-2 py-1"
                             >
                               <div className="min-w-0">
-                                <div className="text-[11px] font-medium text-body truncate">
+                                <div className="text-xs font-medium text-body truncate">
                                   {grant.recipient}
                                 </div>
-                                <div className="text-[10px] font-mono text-muted truncate">
+                                <div className="text-2xs font-mono text-muted truncate">
                                   {grant.rights.join(' · ')}
                                 </div>
                               </div>
@@ -2563,7 +2563,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                           setShareCopied(true);
                           window.setTimeout(() => setShareCopied(false), 1800);
                         }}
-                        className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg border border-hair bg-app hover:bg-card text-[11px] font-medium text-body transition-colors"
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg border border-hair bg-app hover:bg-card text-xs font-medium text-body transition-colors"
                       >
                         {shareCopied ? (
                           <>
@@ -2583,11 +2583,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               )}
             </div>
           </>
-        }
-        bottomBarRight={
-          <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-subtle">
-            <span>slot:{session.slotId}</span>
-          </span>
         }
       />
 

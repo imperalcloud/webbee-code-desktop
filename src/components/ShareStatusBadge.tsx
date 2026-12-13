@@ -37,7 +37,7 @@ export function shareStatusLook(status: string | null | undefined, isRu: boolean
 export const ShareStatusBadge: React.FC<{ status?: string | null; isRu: boolean; className?: string }> = ({ status, isRu, className }) => {
   const look = shareStatusLook(status, isRu);
   return (
-    <span data-testid="share-status" title={look.hint} className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium shrink-0 ${look.cls} ${className ?? ''}`}>
+    <span data-testid="share-status" title={look.hint} className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-2xs font-medium shrink-0 ${look.cls} ${className ?? ''}`}>
       {look.text}
     </span>
   );

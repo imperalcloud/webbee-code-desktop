@@ -169,7 +169,7 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
               {pendingCount > 0 ? (
                 <span
                   data-testid="security-pending-pill"
-                  className="inline-flex items-center gap-1 rounded-full bg-[var(--imp-color-warning)]/16 px-2 py-0.5 text-[10px] font-semibold text-[var(--imp-color-warning)] shrink-0"
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--imp-color-warning)]/16 px-2 py-0.5 text-2xs font-semibold text-[var(--imp-color-warning)] shrink-0"
                 >
                   <span className="h-1.5 w-1.5 rounded-full bg-[var(--imp-color-warning)]" />
                   <span>
@@ -179,14 +179,14 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
               ) : (
                 <span
                   data-testid="security-clear-pill"
-                  className="inline-flex items-center gap-1 rounded-full bg-[var(--imp-color-success)]/14 px-2 py-0.5 text-[10px] font-medium text-[var(--imp-color-success)] shrink-0"
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--imp-color-success)]/14 px-2 py-0.5 text-2xs font-medium text-[var(--imp-color-success)] shrink-0"
                 >
                   <CheckCircle2 className="h-3 w-3" />
                   <span>{isRu ? 'Защищено' : 'All clear'}</span>
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-[var(--imp-color-text-muted)] truncate">
+            <p className="text-xs text-[var(--imp-color-text-muted)] truncate">
               {currentSession?.device_name
                 ? `${isRu ? 'Текущее' : 'This device'}: ${currentSession.device_name}`
                 : isRu
@@ -229,7 +229,7 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
               onClick={() => setActiveTab(tab.id)}
               className={`inline-flex items-center justify-center gap-1 rounded-[var(--imp-radius-sm)] px-2 ${
                 isSheet ? 'min-h-[44px]' : 'min-h-[32px]'
-              } text-[11px] font-medium transition-colors min-w-0 ${
+              } text-xs font-medium transition-colors min-w-0 ${
                 active
                   ? 'bg-[var(--imp-color-surface-1)] text-[var(--imp-color-text)] shadow-xs border border-[var(--imp-color-border-subtle)]'
                   : 'text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
@@ -239,7 +239,7 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
               <span className="truncate">{tab.label}</span>
               {tab.badge !== undefined && (
                 <span
-                  className={`inline-flex min-w-[16px] h-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold leading-none shrink-0 ${
+                  className={`inline-flex min-w-[16px] h-[16px] items-center justify-center rounded-full px-1 text-2xs font-bold leading-none shrink-0 ${
                     tab.badgeTone === 'warning'
                       ? 'bg-[var(--imp-color-danger)] text-[var(--imp-color-text-on-primary)]'
                       : 'bg-[var(--imp-color-surface-2)] text-[var(--imp-color-text)]'
@@ -310,7 +310,7 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
           onClick={onOpenDevicesSettings}
           className={`w-full ${
             isSheet ? 'min-h-[44px]' : 'min-h-[34px]'
-          } rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] px-3 text-[11px] font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5 transition-colors`}
+          } rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] px-3 text-xs font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5 transition-colors`}
         >
           <span>{isRu ? 'Все устройства и ключи доступа' : 'Manage Devices & Security'}</span>
           <ExternalLink className="h-3 w-3 text-[var(--imp-color-primary)] shrink-0" />

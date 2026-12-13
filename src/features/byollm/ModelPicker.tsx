@@ -110,7 +110,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
             {loading ? (isRu ? 'Загрузка моделей...' : 'Loading models...') : selectedLabel}
           </span>
           {selectedModel?.context_length ? (
-            <span className="shrink-0 text-[10px] font-mono text-muted">
+            <span className="shrink-0 text-2xs font-mono text-muted">
               {formatContextTokens(selectedModel.context_length)}
             </span>
           ) : null}
@@ -183,7 +183,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
                 const meta = getProviderMeta(provId);
                 return (
                   <div key={provId} className="flex flex-col gap-0.5 mt-1 first:mt-0">
-                    <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted flex items-center justify-between">
+                    <div className="px-2.5 py-1 text-2xs font-semibold uppercase tracking-wider text-muted flex items-center justify-between">
                       <span>{meta?.label || provId}</span>
                       <span className="font-mono">{list.length}</span>
                     </div>
@@ -222,11 +222,11 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
                           <div className="flex items-center justify-between gap-2">
                             <div className="min-w-0 flex-1">
                               <div className="text-xs font-medium truncate">{item.name || item.id}</div>
-                              <div className="text-[10px] font-mono text-muted truncate">{item.id}</div>
+                              <div className="text-2xs font-mono text-muted truncate">{item.id}</div>
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0">
                               {price && (
-                                <span className="text-[10px] font-mono text-muted">{price}</span>
+                                <span className="text-2xs font-mono text-muted">{price}</span>
                               )}
                               {blocked ? (
                                 <Lock className="h-3.5 w-3.5 text-muted" />

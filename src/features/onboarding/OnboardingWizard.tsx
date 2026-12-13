@@ -205,7 +205,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         <div className="flex-1 overflow-y-auto p-5 flex flex-col gap-5">
           {/* Presets */}
           <div>
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-subtle mb-2">
+            <div className="text-xs font-semibold uppercase tracking-wider text-subtle mb-2">
               {isRu ? 'Быстрый выбор профиля' : 'Quick profile'}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -248,7 +248,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       <span className="text-xs font-semibold text-body">{preset.title}</span>
                       {selected && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
                     </div>
-                    <p className="text-[11px] text-muted mt-1 leading-relaxed">{preset.desc}</p>
+                    <p className="text-xs text-muted mt-1 leading-relaxed">{preset.desc}</p>
                   </button>
                 );
               })}
@@ -257,7 +257,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
           {/* Individual Modules */}
           <div>
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-subtle mb-2">
+            <div className="text-xs font-semibold uppercase tracking-wider text-subtle mb-2">
               {isRu ? 'Модули приложения' : 'Workspace modules'}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -284,7 +284,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       <div className="mt-0.5 shrink-0">{item.icon}</div>
                       <div className="min-w-0">
                         <div className="text-xs font-semibold text-body truncate">{item.label}</div>
-                        <div className="text-[11px] text-muted truncate mt-0.5">{item.desc}</div>
+                        <div className="text-xs text-muted truncate mt-0.5">{item.desc}</div>
                       </div>
                     </div>
                     <span
@@ -303,7 +303,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           {/* Theme & Language */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-hair">
             <div>
-              <label className="text-[11px] font-semibold text-muted block mb-1.5">
+              <label className="text-xs font-semibold text-muted block mb-1.5">
                 {isRu ? 'Язык интерфейса' : 'Language'}
               </label>
               <select
@@ -317,7 +317,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               </select>
             </div>
             <div>
-              <label className="text-[11px] font-semibold text-muted block mb-1.5">
+              <label className="text-xs font-semibold text-muted block mb-1.5">
                 {isRu ? 'Тема оформления' : 'Theme'}
               </label>
               <select
@@ -334,7 +334,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         </div>
 
         <div className="px-5 py-3.5 border-t border-hair bg-app/70 flex items-center justify-between gap-3 shrink-0">
-          <span className="text-[11px] text-muted">
+          <span className="text-xs text-muted">
             {isRu
               ? `Активно модулей: ${VISIBLE_MODULE_KEYS.filter((k) => modules[k]).length} из ${VISIBLE_MODULE_KEYS.length}`
               : `${VISIBLE_MODULE_KEYS.filter((k) => modules[k]).length} of ${VISIBLE_MODULE_KEYS.length} modules active`}

@@ -40,7 +40,7 @@ export const DangerButton: React.FC<{
   }
   return (
     <span className="inline-flex items-center gap-1" onKeyDown={(e) => e.key === 'Escape' && setAsking(false)}>
-      <span className="text-[11px] text-red-500 font-medium">{question}</span>
+      <span className="text-xs text-red-500 font-medium">{question}</span>
       <button
         type="button"
         autoFocus
@@ -51,7 +51,7 @@ export const DangerButton: React.FC<{
           setAsking(false);
           onConfirm();
         }}
-        className="rounded-lg bg-red-500 px-2 py-1 text-[11px] font-semibold text-white hover:opacity-90"
+        className="rounded-lg bg-red-500 px-2 py-1 text-xs font-semibold text-white hover:opacity-90"
       >
         {confirmLabel}
       </button>
@@ -61,7 +61,7 @@ export const DangerButton: React.FC<{
           e.stopPropagation();
           setAsking(false);
         }}
-        className="rounded-lg border border-hair px-2 py-1 text-[11px] text-muted hover:text-body"
+        className="rounded-lg border border-hair px-2 py-1 text-xs text-muted hover:text-body"
       >
         ✕
       </button>

@@ -151,7 +151,7 @@ const ConnectStorageDialog: React.FC<{
             <span>
               {isRu ? f.labelRu : f.labelEn}
               {f.required && <span className="text-red-400"> *</span>}
-              {f.secret && <span className="ml-1 text-[10px] text-subtle">{isRu ? '· уйдёт только в хранилище ключей' : '· goes to the key vault only'}</span>}
+              {f.secret && <span className="ml-1 text-2xs text-subtle">{isRu ? '· уйдёт только в хранилище ключей' : '· goes to the key vault only'}</span>}
             </span>
             {f.multiline ? (
               <textarea
@@ -197,7 +197,7 @@ const ConnectStorageDialog: React.FC<{
               </button>
             ))}
           </div>
-          <span className="text-[11px] text-subtle">
+          <span className="text-xs text-subtle">
             {isRu
               ? 'Агенты проекта по умолчанию только смотрят; менять файлы может только агент, которому ты дал право «редактирует».'
               : 'Project agents only view by default; only an agent you gave the "edit" right can change files.'}
@@ -322,7 +322,7 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; is
   return (
     <div data-testid="project-files" className="flex-1 min-h-0 flex">
       <aside className="w-60 shrink-0 border-r border-hair p-3 flex flex-col gap-1.5 overflow-y-auto">
-        <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-subtle">
+        <div className="px-1 text-2xs font-semibold uppercase tracking-wider text-subtle">
           {isRu ? 'Где лежат файлы проекта' : 'Where the project files are'}
         </div>
         {sourcesError && <div className="text-xs text-red-400 px-1">{sourcesError}</div>}
@@ -352,7 +352,7 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; is
                 }
               />
             </div>
-            <div className="text-[10px] text-muted mt-0.5">
+            <div className="text-2xs text-muted mt-0.5">
               {s.rights === 'read_write' ? (isRu ? 'смотреть и менять' : 'view and change') : isRu ? 'только смотреть' : 'view only'}
             </div>
           </button>
@@ -405,7 +405,7 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; is
                     <button
                       type="button"
                       onClick={() => void act(async () => { await checkProjectSource(projectId, active.id); await loadSources(); })}
-                      className="rounded-lg border border-hair px-2 py-1 text-[11px] text-muted hover:text-body"
+                      className="rounded-lg border border-hair px-2 py-1 text-xs text-muted hover:text-body"
                       title={isRu ? 'Проверить доступ к этому хранилищу ещё раз' : 'Check access to this storage again'}
                     >
                       {isRu ? 'Проверить доступ' : 'Check access'}
@@ -420,7 +420,7 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; is
                         );
                         if (ok) void act(async () => { await disconnectProjectSource(projectId, active.id); setActiveId(null); await loadSources(); });
                       }}
-                      className="rounded-lg border border-hair px-2 py-1 text-[11px] text-muted hover:text-red-400"
+                      className="rounded-lg border border-hair px-2 py-1 text-xs text-muted hover:text-red-400"
                     >
                       {isRu ? 'Отключить от проекта' : 'Disconnect from project'}
                     </button>
@@ -441,7 +441,7 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; is
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-semibold text-[var(--imp-color-text-on-primary)]"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-[var(--imp-color-text-on-primary)]"
                     >
                       <Upload className="h-3.5 w-3.5" />
                       {isRu ? 'Загрузить файлы в эту папку' : 'Upload files to this folder'}
@@ -476,7 +476,7 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; is
                   >
                     {e.name}
                   </button>
-                  <span className="text-[11px] text-subtle w-20 text-right">{e.kind === 'file' ? sizeText(e.size) : ''}</span>
+                  <span className="text-xs text-subtle w-20 text-right">{e.kind === 'file' ? sizeText(e.size) : ''}</span>
                   <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100">
                     {e.kind === 'file' && (
                       <button

@@ -33,7 +33,7 @@ export const IdChip: React.FC<{ id: string; isRu: boolean; label?: string; class
       }}
       title={isRu ? `${name}: ${id} - нажми, чтобы скопировать` : `${name}: ${id} - click to copy`}
       aria-label={isRu ? `Скопировать ${name} ${id}` : `Copy ${name} ${id}`}
-      className={`cursor-pointer inline-flex items-center gap-1 rounded-md border border-hair bg-app px-1.5 py-0.5 text-[10px] font-mono text-muted hover:text-body hover:border-[var(--imp-color-primary)]/40 transition-colors max-w-full ${className ?? ''}`}
+      className={`cursor-pointer inline-flex items-center gap-1 rounded-md border border-hair bg-app px-1.5 py-0.5 text-2xs font-mono text-muted hover:text-body hover:border-[var(--imp-color-primary)]/40 transition-colors max-w-full ${className ?? ''}`}
     >
       <span className="shrink-0 text-subtle">{name}</span>
       <span className="truncate">{shown}</span>

@@ -240,7 +240,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
 
           <div className="flex items-center gap-2">
             {!compact && Math.floor(vc.snapshot.fetchedAt / 1000) > 0 && (
-              <span className="hidden text-[11px] text-[var(--imp-color-text-subtle)] sm:inline">
+              <span className="hidden text-xs text-[var(--imp-color-text-subtle)] sm:inline">
                 {copy.lastUpdated}: {formatUnixRelative(Math.floor(vc.snapshot.fetchedAt / 1000), locale)}
               </span>
             )}
@@ -284,7 +284,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                   onClick={() => setActiveSection('approvals')}
                   className="flex min-h-[68px] flex-col justify-between rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] p-3 text-left transition-colors hover:border-[var(--imp-color-border-strong)]"
                 >
-                  <div className="flex items-center justify-between text-[11px] font-medium text-[var(--imp-color-text-muted)]">
+                  <div className="flex items-center justify-between text-xs font-medium text-[var(--imp-color-text-muted)]">
                     <span>{copy.kpi.pendingApprovals}</span>
                     <ShieldCheck className="h-3.5 w-3.5 text-[var(--imp-color-warning)]" />
                   </div>
@@ -300,7 +300,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                   onClick={() => setActiveSection('sessions')}
                   className="flex min-h-[68px] flex-col justify-between rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] p-3 text-left transition-colors hover:border-[var(--imp-color-border-strong)]"
                 >
-                  <div className="flex items-center justify-between text-[11px] font-medium text-[var(--imp-color-text-muted)]">
+                  <div className="flex items-center justify-between text-xs font-medium text-[var(--imp-color-text-muted)]">
                     <span>{copy.kpi.activeDevices}</span>
                     <Smartphone className="h-3.5 w-3.5 text-[var(--imp-color-primary)]" />
                   </div>
@@ -316,7 +316,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                   onClick={() => setActiveSection('agents')}
                   className="flex min-h-[68px] flex-col justify-between rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] p-3 text-left transition-colors hover:border-[var(--imp-color-border-strong)]"
                 >
-                  <div className="flex items-center justify-between text-[11px] font-medium text-[var(--imp-color-text-muted)]">
+                  <div className="flex items-center justify-between text-xs font-medium text-[var(--imp-color-text-muted)]">
                     <span>{copy.kpi.liveAgents}</span>
                     <Bot className="h-3.5 w-3.5 text-[var(--imp-status-work-ink)]" />
                   </div>
@@ -332,7 +332,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                   onClick={() => setActiveSection('device')}
                   className="flex min-h-[68px] flex-col justify-between rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] p-3 text-left transition-colors hover:border-[var(--imp-color-border-strong)]"
                 >
-                  <div className="flex items-center justify-between text-[11px] font-medium text-[var(--imp-color-text-muted)]">
+                  <div className="flex items-center justify-between text-xs font-medium text-[var(--imp-color-text-muted)]">
                     <span>{copy.tabs.device}</span>
                     <KeyRound className="h-3.5 w-3.5 text-[var(--imp-color-accent)]" />
                   </div>
@@ -372,7 +372,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                     <span>{tab.label}</span>
                     {tab.badge !== undefined && tab.badge > 0 && (
                       <span
-                        className={`inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10px] font-semibold ${
+                        className={`inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 text-2xs font-semibold ${
                           isActive
                             ? 'bg-white/20 text-[var(--imp-color-text-on-primary)]'
                             : 'bg-[var(--imp-color-surface-2)] text-[var(--imp-color-text)]'

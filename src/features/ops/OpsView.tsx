@@ -335,15 +335,15 @@ export const OpsView: React.FC<OpsViewProps> = ({ onNavigate }) => {
         {/* Summary Counters */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="rounded-xl border border-hair bg-panel p-3.5">
-            <div className="text-[11px] text-muted">{t('ops.active_tasks')}</div>
+            <div className="text-xs text-muted">{t('ops.active_tasks')}</div>
             <div className="text-xl font-bold font-mono text-body mt-1">{activeTasks.length}</div>
           </div>
           <div className="rounded-xl border border-hair bg-panel p-3.5">
-            <div className="text-[11px] text-muted">{t('ops.processes')}</div>
+            <div className="text-xs text-muted">{t('ops.processes')}</div>
             <div className="text-xl font-bold font-mono text-body mt-1">{processes.length}</div>
           </div>
           <div className="rounded-xl border border-hair bg-panel p-3.5">
-            <div className="text-[11px] text-muted">{t('ops.recent_activity')}</div>
+            <div className="text-xs text-muted">{t('ops.recent_activity')}</div>
             <div className="text-xl font-bold font-mono text-body mt-1">{timelineItems.length}</div>
           </div>
         </div>

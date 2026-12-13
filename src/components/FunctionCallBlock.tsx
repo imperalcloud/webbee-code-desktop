@@ -123,13 +123,13 @@ export const FunctionCallRow: React.FC<{
           type="button"
           onClick={() => hasDetails && setOpen((v) => !v)}
           disabled={!hasDetails}
-          className={`w-full px-2 py-1 flex items-center justify-between gap-2 text-left text-[11px] font-mono leading-snug rounded-lg transition-colors ${
+          className={`w-full px-2 py-1 flex items-center justify-between gap-2 text-left text-xs font-mono leading-snug rounded-lg transition-colors ${
             hasDetails ? 'hover:bg-card/55 cursor-pointer' : 'cursor-default'
           }`}
         >
           <span className="inline-flex items-center gap-1.5 min-w-0 flex-1">
             {typeof stepIndex === 'number' && (
-              <span className="text-[10px] text-subtle/80 tabular-nums w-4 shrink-0 select-none">
+              <span className="text-2xs text-subtle/80 tabular-nums w-4 shrink-0 select-none">
                 {String(stepIndex).padStart(2, '0')}
               </span>
             )}
@@ -147,7 +147,7 @@ export const FunctionCallRow: React.FC<{
           </span>
 
           <span className="inline-flex items-center gap-1.5 shrink-0">
-            {dur && <span className="text-[10px] text-subtle tabular-nums">{dur}</span>}
+            {dur && <span className="text-2xs text-subtle tabular-nums">{dur}</span>}
             {hasDetails && (
               open ? (
                 <ChevronDown className="h-3 w-3 text-subtle shrink-0" />
@@ -159,10 +159,10 @@ export const FunctionCallRow: React.FC<{
         </button>
 
         {open && hasDetails && (
-          <div className="mx-2 mb-1.5 mt-0.5 pl-3 border-l-2 border-hair/80 py-1.5 flex flex-col gap-1.5 text-[11px] select-text">
+          <div className="mx-2 mb-1.5 mt-0.5 pl-3 border-l-2 border-hair/80 py-1.5 flex flex-col gap-1.5 text-xs select-text">
             {reasoning && (
               <div className="rounded-md border border-hair/70 bg-panel/70 px-2 py-1 text-muted leading-relaxed whitespace-pre-wrap break-words font-sans">
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-primary mr-1.5">
+                <span className="inline-flex items-center gap-1 text-2xs font-semibold uppercase tracking-wider text-primary mr-1.5">
                   <Brain className="h-2.5 w-2.5" />
                   {isRu ? 'Мысль' : 'Thought'}
                 </span>
@@ -230,21 +230,21 @@ export const FunctionCallRow: React.FC<{
             <span className="w-3 shrink-0" />
           )}
           {getToolIcon(call.tool)}
-          <span className="text-[10px] uppercase tracking-wider font-semibold text-subtle shrink-0 hidden sm:inline">
+          <span className="text-2xs uppercase tracking-wider font-semibold text-subtle shrink-0 hidden sm:inline">
             {isRu ? 'Вызов' : 'Call'}
           </span>
           <span className="font-mono font-semibold text-body shrink-0">{call.tool}</span>
           {preview && (
-            <span className="text-[11px] font-mono text-muted truncate min-w-0">
+            <span className="text-xs font-mono text-muted truncate min-w-0">
               {preview}
             </span>
           )}
         </span>
 
         <span className="inline-flex items-center gap-1.5 shrink-0">
-          {dur && <span className="text-[10px] font-mono text-subtle tabular-nums">{dur}</span>}
+          {dur && <span className="text-2xs font-mono text-subtle tabular-nums">{dur}</span>}
           {running ? (
-            <span className="inline-flex items-center gap-1 text-[10px] text-primary font-medium">
+            <span className="inline-flex items-center gap-1 text-2xs text-primary font-medium">
               <Loader2 className="h-3 w-3 animate-spin" />
               <span className="hidden sm:inline">{isRu ? 'Выполняется' : 'Running'}</span>
             </span>
@@ -257,10 +257,10 @@ export const FunctionCallRow: React.FC<{
       </button>
 
       {open && hasDetails && (
-        <div className="border-t border-hair px-3 py-2.5 bg-app/75 flex flex-col gap-2 text-[11px] select-text">
+        <div className="border-t border-hair px-3 py-2.5 bg-app/75 flex flex-col gap-2 text-xs select-text">
           {reasoning && (
             <div className="rounded-lg border border-hair bg-panel/70 px-2.5 py-1.5 text-muted leading-relaxed whitespace-pre-wrap break-words">
-              <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-primary mr-1.5">
+              <span className="inline-flex items-center gap-1 text-2xs font-semibold uppercase tracking-wider text-primary mr-1.5">
                 <Brain className="h-3 w-3" />
                 {isRu ? 'Мысль' : 'Thought'}
               </span>
@@ -270,10 +270,10 @@ export const FunctionCallRow: React.FC<{
 
           {cleanArgs && (
             <div className="flex flex-col gap-1">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-subtle">
+              <div className="text-2xs font-semibold uppercase tracking-wider text-subtle">
                 {isRu ? 'Аргументы' : 'Arguments'}
               </div>
-              <pre className="p-2 rounded-lg bg-panel border border-hair font-mono text-[11px] text-body/90 overflow-x-auto whitespace-pre-wrap break-words max-h-44 overflow-y-auto">
+              <pre className="p-2 rounded-lg bg-panel border border-hair font-mono text-xs text-body/90 overflow-x-auto whitespace-pre-wrap break-words max-h-44 overflow-y-auto">
                 {JSON.stringify(cleanArgs, null, 2)}
               </pre>
             </div>
@@ -281,10 +281,10 @@ export const FunctionCallRow: React.FC<{
 
           {call.diff && (
             <div className="flex flex-col gap-1">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-subtle">
+              <div className="text-2xs font-semibold uppercase tracking-wider text-subtle">
                 Diff
               </div>
-              <div className="rounded-lg bg-panel border border-hair py-1 font-mono text-[11px] max-h-56 overflow-y-auto overflow-x-auto">
+              <div className="rounded-lg bg-panel border border-hair py-1 font-mono text-xs max-h-56 overflow-y-auto overflow-x-auto">
                 {call.diff.split('\n').map((line, i) => {
                   const cls = line.startsWith('+') && !line.startsWith('+++')
                     ? 'px-2.5 bg-emerald-500/12 text-emerald-400 whitespace-pre-wrap break-all'
@@ -305,10 +305,10 @@ export const FunctionCallRow: React.FC<{
 
           {call.output && (
             <div className="flex flex-col gap-1">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-subtle">
+              <div className="text-2xs font-semibold uppercase tracking-wider text-subtle">
                 {isRu ? 'Результат' : 'Output'}
               </div>
-              <pre className="p-2 rounded-lg bg-panel border border-hair font-mono text-[11px] text-muted overflow-x-auto whitespace-pre-wrap break-words max-h-56 overflow-y-auto">
+              <pre className="p-2 rounded-lg bg-panel border border-hair font-mono text-xs text-muted overflow-x-auto whitespace-pre-wrap break-words max-h-56 overflow-y-auto">
                 {call.output}
               </pre>
             </div>
@@ -348,7 +348,7 @@ export const GuideDialogueMessage: React.FC<{
             live ? 'animate-pulse' : ''
           }`}
         />
-        <span className="text-[11px] font-semibold tracking-tight text-[var(--imp-color-accent)]">
+        <span className="text-xs font-semibold tracking-tight text-[var(--imp-color-accent)]">
           ✧ {isRu ? 'Гид' : 'Guide'}
         </span>
         {live && (
@@ -441,7 +441,7 @@ export const AgentActivityGroup: React.FC<{
       data-testid="codex-activity-group"
       data-variant={variant}
       className={`rounded-xl border border-hair/85 bg-panel/70 overflow-hidden select-text ${
-        compact ? 'text-[11px]' : 'text-xs'
+        compact ? 'text-xs' : 'text-xs'
       }`}
     >
       <button
@@ -464,10 +464,10 @@ export const AgentActivityGroup: React.FC<{
           ) : (
             <CheckCircle2 className="h-3 w-3 text-[var(--imp-color-success)] shrink-0" />
           )}
-          <span className="font-mono text-[11px] font-medium text-body truncate">{headline}</span>
+          <span className="font-mono text-xs font-medium text-body truncate">{headline}</span>
         </span>
 
-        <span className="inline-flex items-center gap-1.5 text-[10px] text-muted shrink-0">
+        <span className="inline-flex items-center gap-1.5 text-2xs text-muted shrink-0">
           <span className="hidden sm:inline font-mono text-subtle">
             {visibleEntries.length}{' '}
             {isRu
@@ -480,7 +480,7 @@ export const AgentActivityGroup: React.FC<{
                 ? 'step'
                 : 'steps'}
           </span>
-          <span className="px-1.5 py-0.5 rounded-md bg-app border border-hair font-mono text-[10px] text-subtle">
+          <span className="px-1.5 py-0.5 rounded-md bg-app border border-hair font-mono text-2xs text-subtle">
             {open ? (isRu ? 'Свернуть' : 'Hide') : (isRu ? 'Шаги' : 'Steps')}
           </span>
         </span>
@@ -506,10 +506,10 @@ export const AgentActivityGroup: React.FC<{
                 <div
                   key={entry.id}
                   data-testid={entry.kind === 'plan' ? 'activity-plan-item' : 'activity-status-item'}
-                  className="px-2 py-1 rounded-lg flex items-start justify-between gap-2 font-mono text-[11px] leading-snug select-text"
+                  className="px-2 py-1 rounded-lg flex items-start justify-between gap-2 font-mono text-xs leading-snug select-text"
                 >
                   <span className="inline-flex items-start gap-1.5 min-w-0 flex-1">
-                    <span className="text-[10px] text-subtle/80 tabular-nums w-4 shrink-0 pt-0.5 select-none">
+                    <span className="text-2xs text-subtle/80 tabular-nums w-4 shrink-0 pt-0.5 select-none">
                       {numPrefix}
                     </span>
                     {isEntryRunning ? (
@@ -529,7 +529,7 @@ export const AgentActivityGroup: React.FC<{
                     </span>
                   </span>
                   {dur && (
-                    <span className="text-[10px] text-subtle tabular-nums shrink-0">{dur}</span>
+                    <span className="text-2xs text-subtle tabular-nums shrink-0">{dur}</span>
                   )}
                 </div>
               );
@@ -541,14 +541,14 @@ export const AgentActivityGroup: React.FC<{
                   <div
                     key={entry.id}
                     data-testid="activity-thinking-item"
-                    className="px-2 py-1 rounded-lg flex items-start gap-1.5 text-[11px] leading-snug select-text"
+                    className="px-2 py-1 rounded-lg flex items-start gap-1.5 text-xs leading-snug select-text"
                   >
-                    <span className="font-mono text-[10px] text-subtle/80 tabular-nums w-4 shrink-0 pt-0.5 select-none">
+                    <span className="font-mono text-2xs text-subtle/80 tabular-nums w-4 shrink-0 pt-0.5 select-none">
                       {numPrefix}
                     </span>
                     <Brain className="h-3 w-3 text-primary/85 shrink-0 mt-0.5" />
                     <div className="min-w-0 flex-1 text-muted whitespace-pre-wrap break-words">
-                      <span className="font-mono text-[10px] uppercase tracking-wider text-primary/90 font-semibold mr-1.5">
+                      <span className="font-mono text-2xs uppercase tracking-wider text-primary/90 font-semibold mr-1.5">
                         {isRu ? 'мысль' : 'think'}
                       </span>
                       {entry.text}
@@ -560,9 +560,9 @@ export const AgentActivityGroup: React.FC<{
                 <div
                   key={entry.id}
                   data-testid="activity-thinking-item"
-                  className="rounded-lg border border-hair/80 bg-panel/70 px-3 py-2 text-[11px] leading-relaxed select-text"
+                  className="rounded-lg border border-hair/80 bg-panel/70 px-3 py-2 text-xs leading-relaxed select-text"
                 >
-                  <div className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-primary mb-1">
+                  <div className="inline-flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-primary mb-1">
                     <Brain className="h-3 w-3" />
                     <span>{isRu ? 'Мысли' : 'Thinking'}</span>
                   </div>
@@ -577,14 +577,14 @@ export const AgentActivityGroup: React.FC<{
                   <div
                     key={entry.id}
                     data-testid="activity-guide-item"
-                    className="px-2 py-1 rounded-lg bg-[var(--imp-color-accent)]/8 flex items-start gap-1.5 text-[11px] leading-snug select-text"
+                    className="px-2 py-1 rounded-lg bg-[var(--imp-color-accent)]/8 flex items-start gap-1.5 text-xs leading-snug select-text"
                   >
-                    <span className="font-mono text-[10px] text-subtle/80 tabular-nums w-4 shrink-0 pt-0.5 select-none">
+                    <span className="font-mono text-2xs text-subtle/80 tabular-nums w-4 shrink-0 pt-0.5 select-none">
                       {numPrefix}
                     </span>
                     <Compass className="h-3 w-3 text-[var(--imp-color-accent)] shrink-0 mt-0.5" />
                     <div className="min-w-0 flex-1 text-body whitespace-pre-wrap break-words">
-                      <span className="font-mono text-[10px] font-semibold text-[var(--imp-color-accent)] mr-1.5">
+                      <span className="font-mono text-2xs font-semibold text-[var(--imp-color-accent)] mr-1.5">
                         ✧ {isRu ? 'гид' : 'guide'}
                       </span>
                       {entry.text}
@@ -596,9 +596,9 @@ export const AgentActivityGroup: React.FC<{
                 <div
                   key={entry.id}
                   data-testid="activity-guide-item"
-                  className="rounded-lg border border-[var(--imp-color-accent)]/30 bg-[var(--imp-color-accent)]/8 px-3 py-1.5 text-[11px] leading-relaxed select-text"
+                  className="rounded-lg border border-[var(--imp-color-accent)]/30 bg-[var(--imp-color-accent)]/8 px-3 py-1.5 text-xs leading-relaxed select-text"
                 >
-                  <div className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-[var(--imp-color-accent)]">
+                  <div className="inline-flex items-center gap-1.5 text-2xs font-semibold text-[var(--imp-color-accent)]">
                     <Compass className="h-3 w-3" />
                     <span>✧ {isRu ? 'Гид' : 'Guide'}</span>
                   </div>

@@ -579,17 +579,17 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
             </span>
           )}
         </div>
-        <span className="text-[11px] font-medium text-body truncate max-w-full">{p.shortLabel}</span>
+        <span className="text-xs font-medium text-body truncate max-w-full">{p.shortLabel}</span>
         {p.recommended ? (
-          <span className="text-[9px] font-semibold uppercase tracking-wider text-primary">
+          <span className="text-2xs font-semibold uppercase tracking-wider text-primary">
             {isRu ? 'Рек.' : 'Rec.'}
           </span>
         ) : isLocal ? (
-          <span className="text-[9px] font-medium uppercase tracking-wider text-muted">
+          <span className="text-2xs font-medium uppercase tracking-wider text-muted">
             {isRu ? 'Скоро' : 'Coming soon'}
           </span>
         ) : (
-          <span className="text-[9px] text-muted">
+          <span className="text-2xs text-muted">
             {isConnected ? (isRu ? 'Активен' : 'Ready') : '-'}
           </span>
         )}
@@ -623,7 +623,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
 
     if (!supportsReasoning) {
       return (
-        <p className="text-[11px] text-muted mt-1.5">
+        <p className="text-xs text-muted mt-1.5">
           {isRu
             ? 'Уровень рассуждений не настраивается для этой модели.'
             : 'Reasoning effort is not configurable on this model.'}
@@ -633,7 +633,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
 
     return (
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <span className="text-[11px] text-muted mr-1">
+        <span className="text-xs text-muted mr-1">
           {isRu ? 'Уровень рассуждений:' : 'Reasoning effort:'}
         </span>
         {REASONING_EFFORT_OPTIONS.map((opt) => (
@@ -641,7 +641,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
             key={`${slot}-${opt.value}`}
             type="button"
             onClick={() => onChangeEffort(opt.value)}
-            className={`px-2 py-1 rounded-md text-[11px] border transition-colors ${
+            className={`px-2 py-1 rounded-md text-xs border transition-colors ${
               value === opt.value
                 ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/15 text-body font-semibold'
                 : 'border-hair bg-app text-muted hover:text-body'
@@ -813,7 +813,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
           className="grid grid-cols-2 lg:grid-cols-4 gap-2.5"
         >
           <div className="rounded-xl border border-hair bg-app/70 px-3 py-2.5 min-w-0">
-            <div className="text-[10px] font-medium uppercase tracking-wider text-subtle truncate">
+            <div className="text-2xs font-medium uppercase tracking-wider text-subtle truncate">
               {isRu ? 'Провайдеры' : 'Providers'}
             </div>
             <div className="text-xs font-semibold text-body mt-0.5 truncate">
@@ -824,7 +824,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
           </div>
 
           <div className="rounded-xl border border-hair bg-app/70 px-3 py-2.5 min-w-0">
-            <div className="text-[10px] font-medium uppercase tracking-wider text-subtle truncate">
+            <div className="text-2xs font-medium uppercase tracking-wider text-subtle truncate">
               {isRu ? 'Слоты моделей' : 'Model slots'}
             </div>
             <div className="text-xs font-semibold text-body mt-0.5 truncate tabular-nums">
@@ -833,7 +833,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
           </div>
 
           <div className="rounded-xl border border-hair bg-app/70 px-3 py-2.5 min-w-0">
-            <div className="text-[10px] font-medium uppercase tracking-wider text-subtle truncate">
+            <div className="text-2xs font-medium uppercase tracking-wider text-subtle truncate">
               {isRu ? 'Фолбэк' : 'Fallback'}
             </div>
             <div className="text-xs font-semibold text-body mt-0.5 truncate">
@@ -846,7 +846,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
           </div>
 
           <div className="rounded-xl border border-hair bg-app/70 px-3 py-2.5 min-w-0">
-            <div className="text-[10px] font-medium uppercase tracking-wider text-subtle truncate">
+            <div className="text-2xs font-medium uppercase tracking-wider text-subtle truncate">
               {isRu ? 'Расход за месяц' : 'Monthly usage'}
             </div>
             <div className="text-xs font-semibold text-body mt-0.5 truncate tabular-nums">
@@ -891,7 +891,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
               <Icon className="h-3.5 w-3.5 text-primary shrink-0" />
               <span>{label}</span>
               {count !== null && count > 0 && (
-                <span className="text-[10px] font-mono px-1.5 rounded bg-app text-muted">
+                <span className="text-2xs font-mono px-1.5 rounded bg-app text-muted">
                   {count}
                 </span>
               )}
@@ -923,7 +923,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
       {errorMsg && (
         <div className="flex flex-col gap-1">
           <InlineError>{errorMsg}</InlineError>
-          {errorHint && <p className="text-[11px] text-muted pl-1">{errorHint}</p>}
+          {errorHint && <p className="text-xs text-muted pl-1">{errorHint}</p>}
         </div>
       )}
 
@@ -948,7 +948,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
                     <h2 className="text-xs font-semibold text-body">
                       {isRu ? 'Выберите провайдера' : 'Choose a provider'}
                     </h2>
-                    <p className="text-[11px] text-muted mt-0.5">
+                    <p className="text-xs text-muted mt-0.5">
                       {isRu
                         ? 'Можно подключить несколько провайдеров одновременно и назначить разные модели на разные роли.'
                         : 'Connect multiple providers at once and assign different models to each role.'}
@@ -957,7 +957,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
                   <button
                     type="button"
                     onClick={() => setShowMoreProviders((v) => !v)}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline whitespace-nowrap shrink-0"
                   >
                     <span>{isRu ? 'Ещё провайдеры' : 'More providers'}</span>
                     {showMoreProviders ? (
@@ -974,7 +974,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
 
                 {showMoreProviders && (
                   <div className="pt-2 border-t border-hair">
-                    <div className="text-[11px] text-muted mb-2">
+                    <div className="text-xs text-muted mb-2">
                       {isRu
                         ? 'Дополнительные провайдеры и свой HTTPS-эндпоинт'
                         : 'Additional providers & custom HTTPS endpoint'}
@@ -1081,7 +1081,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
                         <div className="text-xs font-semibold text-body">
                           {isRu ? 'Основная модель' : 'Main model'}
                         </div>
-                        <div className="text-[11px] text-muted">
+                        <div className="text-xs text-muted">
                           {isRu
                             ? 'Обязательна при включённом BYOLLM. Используется для основных диалогов и задач.'
                             : 'Required when BYOLLM is enabled. Used for primary conversations and tasks.'}
@@ -1140,7 +1140,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
                         <div className="text-xs font-semibold text-body">
                           {isRu ? 'Быстрая модель' : 'Quick model'}
                         </div>
-                        <div className="text-[11px] text-muted">
+                        <div className="text-xs text-muted">
                           {isRu
                             ? 'Необязательно. Используется для быстрых лёгких запросов; если не выбрана - наследует основную.'
                             : 'Optional. Used for fast lightweight tasks; inherits Main model when unset.'}
@@ -1201,7 +1201,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
                         <div className="text-xs font-semibold text-body">
                           {isRu ? 'Модель рассуждений' : 'Reasoning model'}
                         </div>
-                        <div className="text-[11px] text-muted">
+                        <div className="text-xs text-muted">
                           {isRu
                             ? 'Необязательно. Используется для сложных аналитических задач; если не выбрана - наследует основную.'
                             : 'Optional. Used for deep analytical tasks; inherits Main model when unset.'}
@@ -1265,13 +1265,13 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
                         <div className="text-xs font-semibold text-body">
                           {isRu ? 'Проверка ответов (Answer checker)' : 'Answer checker'}
                         </div>
-                        <div className="text-[11px] text-muted">
+                        <div className="text-xs text-muted">
                           {isRu
                             ? 'Проверяет качество и структуру ответов. Для своей модели обязательна поддержка строгого структурированного вывода.'
                             : 'Verifies response quality and format. Custom models must support strict structured output.'}
                         </div>
                       </div>
-                      <div className="inline-flex rounded-lg border border-hair bg-app p-0.5 text-[11px]">
+                      <div className="inline-flex rounded-lg border border-hair bg-app p-0.5 text-xs">
                         <button
                           type="button"
                           onClick={() => {
@@ -1378,7 +1378,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
                           }
                         )}
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-[11px] text-muted">
+                          <p className="text-xs text-muted">
                             {isRu
                               ? 'При сохранении сервер автоматически выполнит живую проверку структурированного вывода выбранной модели.'
                               : 'On save, the server runs a live structured-output verification before activating your custom checker.'}
@@ -1387,7 +1387,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
                             type="button"
                             onClick={() => void handleTestAnswerChecker()}
                             disabled={testingChecker || !checkerSlot.provider || !checkerSlot.model}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-hair bg-app px-2.5 py-1 text-[11px] font-medium text-body hover:border-[var(--imp-color-primary)] disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-hair bg-app px-2.5 py-1 text-xs font-medium text-body hover:border-[var(--imp-color-primary)] disabled:opacity-50"
                           >
                             <CheckCircle2 className="h-3 w-3 text-primary" />
                             <span>
@@ -1472,7 +1472,7 @@ export function ByollmTab({ byollm, setByollm, cloudOnly = false }: ByollmTabPro
                           </span>
                           {active && <CheckCircle2 className="h-4 w-4 text-primary shrink-0" />}
                         </div>
-                        <p className="text-[11px] text-muted mt-1.5 leading-relaxed">
+                        <p className="text-xs text-muted mt-1.5 leading-relaxed">
                           {isRu ? opt.descRu : opt.descEn}
                         </p>
                       </button>

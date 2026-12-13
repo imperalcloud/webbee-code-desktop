@@ -1,4 +1,5 @@
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
+import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '../../components/SidebarSection';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   DButton,
@@ -38,6 +39,7 @@ import {
   Share2,
   Users,
   ShieldCheck,
+  ChevronDown,
 } from 'lucide-react';
 import type {
   CloudAgency,
@@ -2147,6 +2149,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     setShareRoles(rolesRes);
   }, []);
 
+  const [surfaceMenuOpen, setSurfaceMenuOpen] = useState(false);
+  const [projectsOpen, toggleProjects] = useSectionOpen('chats.projects');
+  const [agentsOpen, toggleAgents] = useSectionOpen('chats.agents');
+  const [chatsOpen, toggleChats] = useSectionOpen('chats.loose');
+
   const availableShareAgents = useMemo<ShareAgentOption[]>(() => {
     const out: ShareAgentOption[] = [];
     const seen = new Set<string>();
@@ -3885,7 +3892,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       {conv.title}
                     </span>
                   </div>
-                  <div className="text-[10px] text-muted mt-0.5 flex items-center gap-1.5 flex-wrap">
+                  <div className="text-2xs text-muted mt-0.5 flex items-center gap-1.5 flex-wrap">
                     {(() => {
                       const where = originPhrase(chInfo.kind, isRu, chInfo.nameEn);
                       return (
@@ -3896,7 +3903,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       );
                     })()}
                     {!nested && !selectedProjectId && convProject && (
-                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-app border border-hair text-[9px] text-primary max-w-[96px] truncate">
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-app border border-hair text-2xs text-primary max-w-[96px] truncate">
                         <Folder className="h-2.5 w-2.5 shrink-0" />
                         <span className="truncate">{convProject.name}</span>
                       </span>
@@ -3904,7 +3911,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     {shareSummary?.shared && (
                       <span
                         data-testid={`conv-shared-badge-${conv.id}`}
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 text-[9px] font-medium text-primary max-w-[145px] truncate"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 text-2xs font-medium text-primary max-w-[145px] truncate"
                         title={
                           shareSummary.recipients.length > 0
                             ? `${isRu ? 'Общий доступ' : 'Shared with'}: ${shareSummary.recipients
@@ -4049,7 +4056,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleAssignConversationProject(conv.id, null)}
-                  className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors ${
+                  className={`px-1.5 py-0.5 rounded text-2xs border transition-colors ${
                     !convProjectId
                       ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-medium'
                       : 'border-hair bg-app text-muted hover:text-body'
@@ -4064,7 +4071,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     onClick={() =>
                       void handleAssignConversationProject(conv.id, proj.id)
                     }
-                    className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors truncate max-w-[120px] ${
+                    className={`px-1.5 py-0.5 rounded text-2xs border transition-colors truncate max-w-[120px] ${
                       convProjectId === proj.id
                         ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-medium'
                         : 'border-hair bg-app text-muted hover:text-body'
@@ -4079,7 +4086,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     setAssigningProjectConvId(null);
                     setCreatingProject(true);
                   }}
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] text-primary hover:bg-card"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-2xs text-primary hover:bg-card"
                 >
                   <Plus className="h-2.5 w-2.5" />
                   <span>{isRu ? 'Проект' : 'New'}</span>
@@ -4091,7 +4098,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             {isConfirmingDelete && (
               <div
                 data-testid={`conv-delete-confirm-${conv.id}`}
-                className="mt-1.5 pt-1.5 border-t border-[var(--imp-color-danger)]/30 flex items-center justify-between gap-1.5 text-[11px]"
+                className="mt-1.5 pt-1.5 border-t border-[var(--imp-color-danger)]/30 flex items-center justify-between gap-1.5 text-xs"
               >
                 <span className="text-[var(--imp-color-danger)] font-medium truncate">
                   {isRu ? 'Удалить чат?' : 'Delete chat?'}
@@ -4136,7 +4143,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           <GripVertical className="h-3.5 w-3.5 text-primary shrink-0" />
           <span className="truncate font-medium">{threadDragGhost.title}</span>
           {dragTargetProjectId && (
-            <span className="shrink-0 rounded-md bg-[var(--imp-color-primary)]/15 px-1.5 py-0.5 text-[10px] font-medium text-primary max-w-[96px] truncate">
+            <span className="shrink-0 rounded-md bg-[var(--imp-color-primary)]/15 px-1.5 py-0.5 text-2xs font-medium text-primary max-w-[96px] truncate">
               {dragTargetProjectId === '__unassigned__'
                 ? isRu
                   ? 'Без проекта'
@@ -4193,7 +4200,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               type="button"
               data-testid="deploy-local-agent-btn"
               onClick={() => void handleDeployAgentInPickedFolder()}
-              className="min-h-[36px] px-2.5 inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/10 text-primary hover:bg-[var(--imp-color-primary)]/18 text-[11px] font-semibold transition-colors shrink-0"
+              className="min-h-[36px] px-2.5 inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/10 text-primary hover:bg-[var(--imp-color-primary)]/18 text-xs font-semibold transition-colors shrink-0"
               title={
                 isRu
                   ? 'Запустить нового изолированного агента Webbee Code в папке'
@@ -4240,17 +4247,33 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           </div>
 
           <div className={`${lockedChatProjectId ? 'hidden' : 'flex'} flex-col gap-1`} aria-label={t('chat.rooms')} data-testid="channels-filter-bar">
-            <div className="flex items-center justify-between px-0.5 text-[10px] font-semibold uppercase tracking-wider text-subtle">
-              <span>{t('chat.rooms')}</span>
-              <span className="font-mono">
-                {effectiveRooms.length + (enableLocalCoding && agentSessions.length > 0 ? 1 : 0)}
+            <div className="relative">
+            <button
+              type="button"
+              data-testid="surface-filter-btn"
+              onClick={() => setSurfaceMenuOpen((v) => !v)}
+              title={isRu ? 'Показать чаты только из одного места: агенты, десктоп, панель, Telegram…' : 'Show chats from one place only: agents, desktop, panel, Telegram…'}
+              className="w-full flex items-center gap-2 h-8 px-2.5 rounded-lg border border-hair bg-app text-xs text-muted hover:text-body transition-colors"
+            >
+              <span className="shrink-0">{isRu ? 'Откуда:' : 'From:'}</span>
+              <span className="font-medium text-body truncate">
+                {selectedRoomId === 'all'
+                  ? t('chat.all_rooms')
+                  : selectedRoomId === 'agents'
+                    ? isRu ? 'Агенты' : 'Agents'
+                    : effectiveRooms.find((r) => r.id === selectedRoomId)?.name || t('chat.all_rooms')}
               </span>
-            </div>
-            <div className="flex flex-wrap gap-1">
+              <ChevronDown className={`h-3.5 w-3.5 ml-auto shrink-0 transition-transform ${surfaceMenuOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {surfaceMenuOpen && (
+            <div
+              className="absolute left-0 right-0 top-full mt-1 z-30 rounded-xl border border-hair bg-panel shadow-xl p-1 flex flex-col gap-0.5 [&>button]:w-full [&>button]:justify-start [&>button]:border-transparent [&>button]:py-1.5 [&>button>span:last-child]:ml-auto"
+              onClick={() => setSurfaceMenuOpen(false)}
+            >
               <button
                 type="button"
                 onClick={() => setSelectedRoomId('all')}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] border transition-colors ${
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs border transition-colors ${
                   selectedRoomId === 'all'
                     ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold border-[var(--imp-color-primary)]/35'
                     : 'bg-app text-muted border-hair hover:text-body'
@@ -4258,7 +4281,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               >
                 <Hash className="h-3 w-3 text-primary shrink-0" />
                 <span>{t('chat.all_rooms')}</span>
-                <span className="text-[10px] font-mono opacity-80">
+                <span className="text-2xs font-mono opacity-80">
                   {conversations.length + (enableLocalCoding ? agentSessions.length : 0)}
                 </span>
               </button>
@@ -4267,7 +4290,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   type="button"
                   data-testid="channel-chip-agents"
                   onClick={() => setSelectedRoomId('agents')}
-                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] border transition-colors ${
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs border transition-colors ${
                     selectedRoomId === 'agents'
                       ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold border-[var(--imp-color-primary)]/35'
                       : 'bg-app text-muted border-hair hover:text-body'
@@ -4275,7 +4298,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 >
                   {SURFACE_ICON.agents}
                   <span>{isRu ? 'Агенты' : 'Agents'}</span>
-                  <span className="text-[10px] font-mono opacity-80">{agentSessions.length}</span>
+                  <span className="text-2xs font-mono opacity-80">{agentSessions.length}</span>
                 </button>
               )}
               {effectiveRooms.map((room) => {
@@ -4286,56 +4309,60 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     type="button"
                     data-testid={`channel-chip-${room.kind}`}
                     onClick={() => setSelectedRoomId(room.id)}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] border transition-colors max-w-full ${
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs border transition-colors max-w-full ${
                       activeRoom
                         ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold border-[var(--imp-color-primary)]/35'
                         : 'bg-app text-muted border-hair hover:text-body'
                     }`}
                   >
                     {SURFACE_ICON[room.kind] || <MessageSquare className="h-3 w-3 text-muted shrink-0" />}
-                    <span className="truncate max-w-[96px]">{room.name}</span>
-                    <span className="text-[10px] font-mono opacity-80">{room.conversation_count}</span>
+                    <span className="truncate">{room.name}</span>
+                    <span className="text-2xs font-mono opacity-80">{room.conversation_count}</span>
                   </button>
                 );
               })}
             </div>
+            )}
+            </div>
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-2 flex flex-col gap-2">
+        <div className="flex-1 overflow-y-auto px-2 pb-2 flex flex-col">
           {/* Chat Projects (create, work in, group conversations) */}
-          <div className={`${lockedChatProjectId ? 'hidden' : 'flex'} flex-col gap-1`} data-testid="chat-projects-section">
-            <div className="px-1.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-subtle">
-              <span className="inline-flex items-center gap-1">
-                <Folder className="h-3 w-3 text-primary" />
-                <span>{isRu ? 'Проекты' : 'Projects'}</span>
-                {projectsSyncMode && (
+          <div className={`${lockedChatProjectId ? 'hidden' : ''} ${sidebarSectionClass}`} data-testid="chat-projects-section">
+            <SidebarSectionHeader
+              isRu={isRu}
+              icon={<Folder />}
+              title={isRu ? 'Проекты' : 'Projects'}
+              count={chatProjects.length}
+              open={projectsOpen}
+              onToggle={toggleProjects}
+              // healthy = quiet: the badge shows only when projects are not in the cloud (owner 12-13: no noise)
+              badge={
+                projectsSyncMode && projectsSyncMode !== 'cloud' ? (
                   <CloudSyncBadge
                     mode={projectsSyncMode}
                     error={projectsSyncError}
                     isRu={isRu}
                     compact
                     what={{ ru: 'Проекты', en: 'Projects' }}
-                    onRetry={projectsSyncMode === 'cloud' ? undefined : () => void syncProjectsFromCloud()}
-                    testId={projectsSyncMode === 'cloud' ? 'chat-projects-cloud-badge' : 'chat-projects-local-badge'}
+                    onRetry={() => void syncProjectsFromCloud()}
+                    testId="chat-projects-local-badge"
                   />
-                )}
-              </span>
-              <button
-                type="button"
-                data-testid="chat-new-project-btn"
-                onClick={() => {
+                ) : undefined
+              }
+              action={{
+                label: isRu ? 'Новый' : 'New',
+                icon: <FolderPlus />,
+                title: isRu ? 'Создать проект, чтобы собрать в нём чаты' : 'Create a project to group chats',
+                testId: 'chat-new-project-btn',
+                onClick: () => {
                   setCreatingProject((v) => !v);
                   setNewProjectName('');
-                }}
-                className="inline-flex items-center gap-0.5 text-[10px] font-medium text-primary hover:underline normal-case tracking-normal"
-                title={isRu ? 'Создать проект для группировки чатов' : 'Create a project to group chats'}
-              >
-                <FolderPlus className="h-3 w-3" />
-                <span>{isRu ? 'Новый' : 'New'}</span>
-              </button>
-            </div>
-
+                },
+              }}
+            />
+            {projectsOpen && (<>
             {creatingProject && (
               <form
                 onSubmit={(e) => handleCreateChatProject(e)}
@@ -4464,7 +4491,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           className="ml-3.5 mr-1.5 mb-1.5 pl-2 border-l-2 border-hair/80 flex flex-col gap-0.5"
                         >
                           {projectConvs.length === 0 ? (
-                            <div className="px-2 py-1.5 text-[10px] text-subtle italic">
+                            <div className="px-2 py-1.5 text-2xs text-subtle italic">
                               {isDropTarget
                                 ? isRu
                                   ? 'Отпустите чат, чтобы добавить сюда'
@@ -4483,37 +4510,39 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 })}
               </div>
             )}
+            </>)}
           </div>
 
           {/* Isolated Webbee Code Local / Remote Agent Sessions */}
           {enableLocalCoding && (selectedRoomId === 'all' || selectedRoomId === 'agents') && (
-            <div className="flex flex-col gap-1" data-testid="agent-sessions-rail-section">
-              <div className="px-1.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-subtle">
-                <span className="inline-flex items-center gap-1">
-                  <Bot className="h-3 w-3 text-primary" />
-                  <span>{isRu ? 'Агенты · Код' : 'Agents · Code'}</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleDeployNewAgent()}
-                  className="inline-flex items-center gap-0.5 text-[10px] font-medium text-primary hover:underline normal-case tracking-normal"
-                  title={isRu ? 'Новая сессия агента' : 'New agent session'}
-                >
-                  <Plus className="h-3 w-3" />
-                  <span>{isRu ? 'Агент' : 'Deploy'}</span>
-                </button>
-              </div>
+            <div className={sidebarSectionClass} data-testid="agent-sessions-rail-section">
+              <SidebarSectionHeader
+                isRu={isRu}
+                icon={<Bot />}
+                title={isRu ? 'Агенты' : 'Agents'}
+                hint={isRu ? 'Агенты Webbee Code на этом компьютере - каждый работает в своей папке' : 'Webbee Code agents on this computer - each works in its own folder'}
+                count={filteredAgentSessions.length}
+                open={agentsOpen}
+                onToggle={toggleAgents}
+                action={{
+                  label: isRu ? 'Новый' : 'New',
+                  icon: <Plus />,
+                  title: isRu ? 'Запустить нового агента в папке' : 'Start a new agent in a folder',
+                  onClick: () => handleDeployNewAgent(),
+                }}
+              />
+              {agentsOpen && (<>
               {filteredAgentSessions.length === 0 ? (
                 <button
                   type="button"
                   onClick={() => void handleDeployAgentInPickedFolder()}
                   className="mx-0.5 rounded-xl border border-dashed border-hair bg-app/50 hover:border-[var(--imp-color-primary)]/50 px-2.5 py-2 text-left transition-colors"
                 >
-                  <div className="text-[11px] font-medium text-body flex items-center gap-1.5">
+                  <div className="text-xs font-medium text-body flex items-center gap-1.5">
                     <FolderOpen className="h-3.5 w-3.5 text-primary shrink-0" />
                     <span>{isRu ? 'Запустить агента в папке' : 'Deploy folder agent'}</span>
                   </div>
-                  <div className="text-[10px] text-muted mt-0.5 leading-snug">
+                  <div className="text-2xs text-muted mt-0.5 leading-snug">
                     {isRu
                       ? 'Изолированный Webbee Code с режимами и терминалом'
                       : 'Isolated Webbee Code session with modes & shell'}
@@ -4576,7 +4605,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                               {sess.title}
                             </span>
                           </div>
-                          <div className="text-[10px] text-muted mt-0.5 flex items-center gap-1.5 truncate">
+                          <div className="text-2xs text-muted mt-0.5 flex items-center gap-1.5 truncate">
                             {sess.project ? (
                               <span className="inline-flex items-center gap-0.5 truncate max-w-[115px] font-mono">
                                 <Folder className="h-2.5 w-2.5 shrink-0" />
@@ -4586,13 +4615,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                               <span>{isRu ? 'Без папки' : 'No folder'}</span>
                             )}
                             <span>·</span>
-                            <span className="uppercase font-mono text-[9px] text-primary/90">
+                            <span className="uppercase font-mono text-2xs text-primary/90">
                               {sess.mode}
                             </span>
                             {agentShareSummary?.shared && (
                               <span
                                 data-testid={`agent-shared-badge-${sess.id}`}
-                                className="inline-flex items-center gap-0.5 px-1 rounded bg-[var(--imp-color-primary)]/12 text-[9px] text-primary shrink-0"
+                                className="inline-flex items-center gap-0.5 px-1 rounded bg-[var(--imp-color-primary)]/12 text-2xs text-primary shrink-0"
                                 title={
                                   agentShareSummary.recipients
                                     .map((r) => r.label)
@@ -4606,7 +4635,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             {agentAccess.length > 0 && (
                               <span
                                 data-testid={`agent-access-badge-${sess.id}`}
-                                className="inline-flex items-center gap-0.5 px-1 rounded bg-emerald-500/12 text-[9px] text-emerald-500 shrink-0"
+                                className="inline-flex items-center gap-0.5 px-1 rounded bg-emerald-500/12 text-2xs text-emerald-500 shrink-0"
                                 title={
                                   (isRu ? 'Доступы агента: ' : 'Agent’s access: ') +
                                   agentAccess.map((sh) => `${sh.resource_label || sh.resource_id} (${sh.right})`).join(', ')
@@ -4662,7 +4691,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       {isConfirmingAgentClose && (
                         <div
                           data-testid={`agent-delete-confirm-${sess.id}`}
-                          className="mt-1.5 pt-1.5 border-t border-[var(--imp-color-danger)]/30 flex items-center justify-between gap-1.5 text-[11px]"
+                          className="mt-1.5 pt-1.5 border-t border-[var(--imp-color-danger)]/30 flex items-center justify-between gap-1.5 text-xs"
                         >
                           <span className="text-[var(--imp-color-danger)] font-medium truncate">
                             {isRu ? 'Удалить агента?' : 'Close agent?'}
@@ -4693,6 +4722,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   );
                 })
               )}
+              </>)}
             </div>
           )}
 
@@ -4701,39 +4731,44 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             <div
               data-testid="unassigned-conversations-dropzone"
               data-thread-drop-target="__unassigned__"
-              className={`flex flex-col gap-1 rounded-xl transition-colors ${
+              className={`${sidebarSectionClass} transition-colors ${
                 dragTargetProjectId === '__unassigned__'
-                  ? 'ring-1 ring-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/8 p-1'
+                  ? 'rounded-xl ring-1 ring-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/8 px-1'
                   : ''
               }`}
             >
-              <div className="px-1.5 pb-0.5 flex items-center justify-between gap-1 text-[10px] font-semibold uppercase tracking-wider text-subtle">
-                <span className="truncate">
-                  {selectedProjectId
+              <SidebarSectionHeader
+                isRu={isRu}
+                icon={<MessageSquare />}
+                title={
+                  selectedProjectId
                     ? chatProjects.find((p) => p.id === selectedProjectId)?.name || t('chat.history')
                     : chatProjects.length > 0
                       ? isRu
                         ? 'Чаты без проекта'
-                        : 'Unassigned chats'
-                      : t('chat.history')}
-                </span>
-                <div className="flex items-center gap-1 shrink-0">
-                  {selectedProjectId && !lockedChatProjectId && (
+                        : 'Chats without a project'
+                      : t('chat.history')
+                }
+                count={filteredConversations.length}
+                open={chatsOpen}
+                onToggle={toggleChats}
+                extra={
+                  selectedProjectId && !lockedChatProjectId ? (
                     <button
                       type="button"
                       onClick={() => setSelectedProjectId(null)}
-                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-app border border-hair text-[9px] font-medium text-muted hover:text-body normal-case tracking-normal"
+                      className="shrink-0 inline-flex items-center gap-1 h-6 px-2 rounded-md bg-app border border-hair text-2xs font-medium text-muted hover:text-body"
                       title={isRu ? 'Показать все чаты' : 'Show all chats'}
                     >
-                      <span>{isRu ? 'Все' : 'All'}</span>
-                      <X className="h-2.5 w-2.5" />
+                      <span>{isRu ? 'Все чаты' : 'All chats'}</span>
+                      <X className="h-3 w-3" />
                     </button>
-                  )}
-                  <span className="font-mono">{filteredConversations.length}</span>
-                </div>
-              </div>
+                  ) : undefined
+                }
+              />
+              {chatsOpen && (<>
               {dragTargetProjectId === '__unassigned__' && (
-                <div className="px-2 py-1 rounded-lg border border-dashed border-[var(--imp-color-primary)]/60 text-[10px] text-primary text-center">
+                <div className="px-2 py-1 rounded-lg border border-dashed border-[var(--imp-color-primary)]/60 text-2xs text-primary text-center">
                   {isRu ? 'Отпустите, чтобы убрать чат из проекта' : 'Drop to move chat out of project'}
                 </div>
               )}
@@ -4753,7 +4788,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           : t('chat.no_conversations')}
                   </div>
                   {!loadingList && !(chatProjects.length > 0 && conversations.length > 0 && !selectedProjectId) && (
-                    <div className="text-[11px] text-subtle leading-relaxed">
+                    <div className="text-xs text-subtle leading-relaxed">
                       {selectedProjectId
                         ? isRu
                           ? 'Начните новый чат или перетащите существующий в проект.'
@@ -4765,6 +4800,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               ) : (
                 filteredConversations.map((conv) => renderConversationRow(conv, { nested: false }))
               )}
+              </>)}
             </div>
           )}
         </div>
@@ -4867,7 +4903,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               const when = created ? formatIsoExact(created) : '';
               if (!when && !where) return null;
               return (
-                <span data-testid="chat-surface-badge" className="shrink-0 text-[11px] text-muted" title={originHint(ch.kind, isRu)}>
+                <span data-testid="chat-surface-badge" className="shrink-0 text-xs text-muted" title={originHint(ch.kind, isRu)}>
                   {when ? (isRu ? `создан ${when}` : `created ${when}`) : ''}
                   {when && where ? ' · ' : ''}
                   {where}
@@ -4897,7 +4933,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       subtitle: isRu ? 'История чата' : 'Chat history',
                     })
                   }
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors max-w-[220px] ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors max-w-[220px] ${
                     headerShare?.shared
                       ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/40 text-primary hover:bg-[var(--imp-color-primary)]/18'
                       : 'bg-app border-hair text-muted hover:text-body hover:border-[var(--imp-color-primary)]'
@@ -4931,7 +4967,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               <button
                 type="button"
                 onClick={handlePickFolder}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-app border border-hair hover:border-[var(--imp-color-primary)] text-[11px] text-body transition-colors"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-app border border-hair hover:border-[var(--imp-color-primary)] text-xs text-body transition-colors"
                 title={activeProject?.path || t('chat.no_folder')}
               >
                 <FolderOpen className="h-3 w-3 text-primary" />
@@ -4944,7 +4980,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             <button
               type="button"
               onClick={handleCycleVoicePref}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-app border border-hair hover:border-[var(--imp-color-primary)] text-[11px] text-muted hover:text-body transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-app border border-hair hover:border-[var(--imp-color-primary)] text-xs text-muted hover:text-body transition-colors"
               title={voiceModeLabel}
             >
               {voicePref.reply_mode === 'off' ? (
@@ -5211,7 +5247,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                               {m.attachments.map((att, aIdx) => (
                                 <span
                                   key={`${att.file_id || att.name}_${aIdx}`}
-                                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] ${
+                                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs ${
                                     isUser
                                       ? 'bg-white/15 text-white'
                                       : 'bg-app border border-hair text-muted'
@@ -5231,7 +5267,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           const where = m.surface ? messageOriginPhrase(m.surface, null, isRu) : '';
                           return (
                           <div
-                            className={`mt-1 flex items-center gap-1.5 text-[10px] text-subtle ${
+                            className={`mt-1 flex items-center gap-1.5 text-2xs text-subtle ${
                               isUser ? 'justify-end pr-1' : 'justify-start pl-1'
                             }`}
                           >
@@ -5271,7 +5307,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                                   <span
                                     data-step-badge
                                     aria-hidden="true"
-                                    className="inline-flex items-center justify-center w-[18px] h-[18px] rounded-full text-[11px] font-semibold bg-blue-500/15 text-blue-400 border border-blue-500/30"
+                                    className="inline-flex items-center justify-center w-[18px] h-[18px] rounded-full text-xs font-semibold bg-blue-500/15 text-blue-400 border border-blue-500/30"
                                   >
                                     {chip.n}
                                   </span>
@@ -5529,7 +5565,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 </span>
                 <div className="min-w-0">
                   <h3 className="text-sm font-semibold text-body truncate">Telegram</h3>
-                  <p className="text-[11px] text-muted truncate">
+                  <p className="text-xs text-muted truncate">
                     {telegramLinked
                       ? (isRu ? 'Бот Webbee привязан к аккаунту' : 'Webbee bot linked to your account')
                       : (isRu ? 'Быстрый доступ к чату из Telegram' : 'Chat with Webbee from Telegram')}

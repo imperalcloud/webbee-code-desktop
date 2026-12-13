@@ -235,7 +235,7 @@ export function TerminalTab({
           />
           {cwd && (
             <span
-              className="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono text-muted truncate min-w-0 max-w-[340px]"
+              className="hidden sm:inline-flex items-center gap-1 text-xs font-mono text-muted truncate min-w-0 max-w-[340px]"
               title={cwd}
             >
               <FolderOpen className="h-3 w-3 shrink-0 opacity-75" />

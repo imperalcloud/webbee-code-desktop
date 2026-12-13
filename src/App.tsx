@@ -1300,7 +1300,7 @@ export function App() {
                 <div className="text-sm font-semibold tracking-tight text-body">
                   {platformCaps.isMobile ? 'Webbee Mobile' : 'Webbee Desktop'}
                 </div>
-                <div className="text-[11px] font-medium uppercase tracking-wider text-subtle">
+                <div className="text-xs font-medium uppercase tracking-wider text-subtle">
                   Imperal Cloud OS
                 </div>
               </div>
