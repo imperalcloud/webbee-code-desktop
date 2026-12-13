@@ -853,7 +853,7 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
     let open_sessions_item = MenuItem::with_id(
         app,
         MENU_OPEN_SESSIONS,
-        "Sessions & Agents Hub…",
+        "Activity - agents & rooms…",
         true,
         None::<&str>,
     )?;

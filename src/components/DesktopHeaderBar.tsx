@@ -941,7 +941,7 @@ export const DesktopHeaderBar: React.FC = () => {
 
   const statusTitle =
     platformConn.state === 'connected'
-      ? `${isRu ? 'Сессии и агенты Imperal Cloud' : 'Imperal Cloud Sessions & Agents'}${
+      ? `${isRu ? 'Активность Imperal Cloud: агенты, задачи, серверы' : 'Imperal Cloud activity: agents, tasks, servers'}${
           platformConn.latencyMs != null ? ` · ${platformConn.latencyMs} ms` : ''
         }`
       : `${statusLabel}${platformConn.detail ? `: ${platformConn.detail}` : ''}`;

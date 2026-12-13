@@ -257,6 +257,8 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
   const localRunning = localRunningCount(localWork);
   // control from afar for the account: summary from the free door only
   const [remoteOpen, setRemoteOpen] = useState(false);
+  // the agent card that is open (answer / see in the room)
+  const [expandedAgent, setExpandedAgent] = useState<string | null>(null);
   const { status: remoteStatus } = useRemoteStatus(Boolean(onManageServers), false);
   const remoteAccountOn = Boolean(remoteStatus?.account.enabled);
   useEffect(() => {
@@ -450,7 +452,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <span className="font-semibold text-[13px] text-[var(--imp-color-text)] truncate">
-                {isRu ? 'Сессии и Агенты' : 'Sessions & Agents'}
+                {isRu ? 'Активность' : 'Activity'}
               </span>
               {totalWorkingCount > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold bg-[var(--imp-color-primary)]/14 text-[var(--imp-color-primary)] shrink-0">
@@ -883,7 +885,9 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                   <button
                     type="button"
                     data-testid={`sessions-hub-agent-${agent.id}`}
-                    onClick={() => onSelectAgent?.(agent)}
+                    aria-expanded={expandedAgent === agent.id}
+                    title={isRu ? 'Нажми, чтобы ответить агенту или открыть его в комнате' : 'Click to answer the agent or open it in the room'}
+                    onClick={() => setExpandedAgent((cur) => (cur === agent.id ? null : agent.id))}
                     className={`w-full text-left rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:border-[var(--imp-color-primary)]/45 px-3 py-2.5 flex flex-col gap-1.5 transition-colors min-w-0 ${
                       isSheet ? 'min-h-[56px]' : ''
                     }`}
@@ -967,10 +971,27 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                       </div>
                     )}
                   </button>
-                  {/* the agent waits on you: answer it right here (owner 12-13) */}
-                  {(agent.need || agent.state === 'wait') && (
-                    <div className="rounded-[var(--imp-radius-md)] border border-[var(--imp-color-warning)]/30 bg-[var(--imp-color-warning)]/5 px-3 py-2">
+                  {/* a click opens the card: answer the agent right here, or see it in the room (owner 12-13) */}
+                  {expandedAgent === agent.id && (
+                    <div
+                      className={`rounded-[var(--imp-radius-md)] border px-3 py-2 flex flex-col gap-2 ${
+                        agent.need || agent.state === 'wait'
+                          ? 'border-[var(--imp-color-warning)]/30 bg-[var(--imp-color-warning)]/5'
+                          : 'border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]'
+                      }`}
+                    >
                       <AgentReplyBox sessionId={agent.id} isRu={isRu} />
+                      {onSelectAgent && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectAgent(agent)}
+                          className="self-end inline-flex items-center gap-1 rounded-md border border-[var(--imp-color-border-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]"
+                          title={isRu ? 'Открыть этого агента в комнате агентов' : 'Open this agent in the Agents Room'}
+                        >
+                          <Users className="h-3 w-3 text-[var(--imp-color-primary)]" />
+                          {isRu ? 'Открыть в комнате' : 'See in the room'}
+                        </button>
+                      )}
                     </div>
                   )}
                   </div>
