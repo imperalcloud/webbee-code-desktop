@@ -1,4 +1,5 @@
 import type { DesktopSettings } from '../types';
+import { noteIncomingForBadge } from './appBadge';
 import { invokeCommand, isTauriEnvironment } from './bridge';
 import { isPreviewRuntime } from './ui-helpers';
 
@@ -244,6 +245,9 @@ export async function notifyWebbeeAttention(params: WebbeeAttentionParams): Prom
         ? 'Ждёт твоего ответа'
         : 'Waiting for your reply';
   }
+
+  // the number on the app's icon counts it while the window is not in front (owner 12-12)
+  noteIncomingForBadge();
 
   const soundPromise = params.settings.notifications_sound
     ? playWebbeeNotificationSound({ force: params.force })

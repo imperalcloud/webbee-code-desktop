@@ -1262,8 +1262,18 @@ where
         }
         if let Some(err_msg) = stream_read_error {
             if reopened_count < 8 {
+                // network spec 10c: go on from the last frame we got (not from the start - that doubled the text),
+                // waiting 0.4, 0.8, 1.6 ... up to 5 s between tries
+                if let Some(seen) = frames
+                    .iter()
+                    .rev()
+                    .find_map(|f| if is_valid_sse_after(&f.id) { Some(f.id.clone()) } else { None })
+                {
+                    after = seen;
+                }
+                let wait = (400u64 << reopened_count.min(4)).min(5_000);
                 reopened_count += 1;
-                tokio::time::sleep(Duration::from_millis(400)).await;
+                tokio::time::sleep(Duration::from_millis(wait)).await;
                 continue;
             }
             return Err(err_msg);

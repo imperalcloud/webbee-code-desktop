@@ -75,6 +75,8 @@ import { WebbeeAvatar } from '../../components/WebbeeAvatar';
 import { ChatLoadingPlaceholder } from '../../components/ChatLoadingPlaceholder';
 import { MessageMetaRow, readMessageMeta } from '../../components/MessageMetaRow';
 import { MessageKindChip, messageKind } from '../../components/MessageKindChip';
+import { checkNow as checkConnectivityNow, getConnectivity } from '../../lib/connectivity';
+import { OUTBOX_SENT_EVENT, enqueueOutbox, isNetworkFailure, listOutbox } from '../../lib/outbox';
 import { isAgentMessage, splitLocalFolderNote } from '../../lib/agentMessage';
 import {
   finalEndsRun,
@@ -1846,7 +1848,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           const oldest = messageCacheRef.current.keys().next().value;
           if (oldest) messageCacheRef.current.delete(oldest);
         }
-        if (latestConvIdRef.current === convId) setMessages(safeList);
+        // the chat's messages still waiting in the outbox stay visible, marked, at the end (network spec 10c)
+        const waiting = listOutbox(convId).map<ConversationMessage>((e) => ({
+          id: `outbox_${e.key}`,
+          role: 'user',
+          content: e.text,
+          created_at: e.created_at,
+          surface: clientSurface,
+          metadata: { outbox_key: e.key },
+        }));
+        if (latestConvIdRef.current === convId) setMessages(waiting.length ? [...safeList, ...waiting] : safeList);
         return safeList;
       } catch (err) {
         if (latestConvIdRef.current === convId) {
@@ -2494,8 +2505,18 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   };
 
   const handleSendText = useCallback(
-    async (rawText: string, attachments?: Array<{ name: string; size?: number; type?: string }>, usedVoiceInput = false) => {
+    async (
+      rawText: string,
+      attachments?: Array<{ name: string; size?: number; type?: string }>,
+      usedVoiceInput = false,
+      resend?: { key: string }
+    ) => {
       const text = rawText.trim();
+      // one key per message, kept across every retry and the outbox (network spec 10c)
+      const sendKey =
+        resend?.key ??
+        (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `m_${Date.now()}_${Math.random().toString(36).slice(2)}`);
+      let sendConvId: string | null = selectedConv?.id ?? null;
       const readyEntries = uploadedAttachments.filter(
         (a) => a.status === 'ready' && Boolean(a.file_id)
       );
@@ -2560,6 +2581,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         if (!conv?.id) {
           throw new Error('Could not resolve active conversation');
         }
+        sendConvId = conv.id;
 
         const sendAttachments = readyAttachments.length > 0 ? readyAttachments.slice(0, 20) : undefined;
         const sendRes = isTauriEnvironment()
@@ -2568,8 +2590,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               conversation_id: conv.id,
               attachments: sendAttachments,
               // one key per message for every retry (network spec 10c): the gateway runs it once
-              idempotency_key:
-                typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `m_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+              idempotency_key: sendKey,
             })
           : await api.sendChatMessage({
               text: outboundText,
@@ -2822,7 +2843,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         }
       } catch (err) {
         unlisten?.();
-        setError(err instanceof Error ? err.message : String(err));
+        const msg = err instanceof Error ? err.message : String(err);
+        if (sendConvId && text && (isNetworkFailure(msg) || getConnectivity() !== 'online')) {
+          // the network, not the gateway: keep it, mark it, send it by itself when the connection is back
+          enqueueOutbox({ key: sendKey, convId: sendConvId, text });
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === optimisticUserMsg.id ? { ...m, metadata: { ...(m.metadata ?? {}), outbox_key: sendKey } } : m
+            )
+          );
+          checkConnectivityNow();
+        } else {
+          setError(msg);
+        }
         setSending(false);
         setTypingPhase(null);
         setActiveAssistantMsgId(null);
@@ -2842,6 +2875,17 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       t,
     ]
   );
+
+  // network spec 10c: waiting messages are sent by the app-wide outbox worker (App.tsx), whatever screen is open;
+  // when one of this chat's messages went out, the chat reloads to show it and its answer
+  useEffect(() => {
+    const onSent = (e: Event) => {
+      const convId = (e as CustomEvent<{ convId?: string }>).detail?.convId;
+      if (convId && convId === selectedConv?.id) void loadMessages(convId);
+    };
+    window.addEventListener(OUTBOX_SENT_EVENT, onSent);
+    return () => window.removeEventListener(OUTBOX_SENT_EVENT, onSent);
+  }, [selectedConv?.id, loadMessages]);
 
   const handleStopTurn = async () => {
     streamAbortRef.current?.abort();
@@ -5152,6 +5196,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                               isUser ? 'justify-end pr-1' : 'justify-start pl-1'
                             }`}
                           >
+                            {Boolean((m.metadata as Record<string, unknown> | null | undefined)?.outbox_key) && (
+                              <span className="text-amber-500" title={isRu ? 'Нет связи - сообщение отправится само, когда она вернётся' : 'No connection - the message goes out by itself when it is back'}>
+                                {isRu ? 'ждёт отправки ·' : 'waiting to send ·'}
+                              </span>
+                            )}
                             {where && <span>{where}</span>}
                             {where && time && <span>·</span>}
                             {time && <span className="tabular-nums">{time}</span>}

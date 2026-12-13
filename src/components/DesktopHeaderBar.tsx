@@ -45,6 +45,7 @@ import {
 import { DESKTOP_NAV_ITEMS, useDesktopShell } from './DesktopShellContext';
 import { UnifiedSecurityCenter } from './UnifiedSecurityCenter';
 import { NotificationBell } from './NotificationBell';
+import { ConnectionBadge } from './ConnectionBadge';
 import { requestOpenAgentsTarget } from '../lib/agentsNavigation';
 import {
   UnifiedSessionsHub,
@@ -1238,6 +1239,9 @@ export const DesktopHeaderBar: React.FC = () => {
               </div>
             )}
           </div>
+
+          {/* the connection, only when something is wrong (network spec 10c) */}
+          <ConnectionBadge isRu={isRu} />
 
           {/* Notification bell as in the panel, with the sound switch in its header (owner 12-12) */}
           <NotificationBell

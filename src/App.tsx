@@ -43,6 +43,8 @@ import { registerDesktopShellComponents } from './components/DesktopShellSlots';
 import { OrchestraRoomFooter } from './components/OrchestraRoomFooter';
 import { GlobalLoadingBar } from './components/GlobalLoadingBar';
 import { TierChangeNotice } from './components/TierChangeNotice';
+import { startOutboxWorker } from './lib/outbox';
+import { getConnectivity, subscribeConnectivity, startConnectivity } from './lib/connectivity';
 import { getNextAgentModelTier } from './features/code/codeCommands';
 import { ImperalLogo } from './components/BrandIcons';
 import { useSectionHints } from './components/SectionHintBar';
@@ -750,6 +752,25 @@ export function App() {
       setActiveNav('conversation');
     }
   }, [activeNav, enabledModules]);
+
+  // network spec 10c: one sender of waiting messages for all chats, independent of the open screen
+  useEffect(() => {
+    startConnectivity();
+    return startOutboxWorker(
+      async (entry) => {
+        const res = isTauriEnvironment()
+          ? await invokeCommand<{ ok?: boolean; status?: number }>('chat_send_message', {
+              text: entry.text,
+              conversation_id: entry.convId,
+              idempotency_key: entry.key,
+            })
+          : await api.sendChatMessage({ text: entry.text, conversation_id: entry.convId });
+        return Boolean(res && (res as { ok?: boolean }).ok !== false);
+      },
+      subscribeConnectivity,
+      getConnectivity
+    );
+  }, []);
 
   const handleSaveSettings = useCallback(async (next: DesktopSettings) => {
     const saved = await invokeCommand<DesktopSettings>('save_desktop_settings', {

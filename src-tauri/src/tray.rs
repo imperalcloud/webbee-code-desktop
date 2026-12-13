@@ -1269,3 +1269,45 @@ mod tests {
         assert!(gateway_error_text(200, &probe).starts_with("m does not accept a forced tool call"));
     }
 }
+
+/// The unread number on the app's icon (owner 12-12): the Dock icon and, beside the menu-bar icon, the same
+/// count; over 99 it reads "99+"; zero clears both.
+pub fn badge_text(count: u32) -> Option<String> {
+    match count {
+        0 => None,
+        1..=99 => Some(count.to_string()),
+        _ => Some("99+".to_string()),
+    }
+}
+
+#[tauri::command]
+pub fn set_app_badge(app: AppHandle, count: u32) -> Result<(), String> {
+    let text = badge_text(count);
+    if let Some(win) = app.get_webview_window(crate::desktop::MAIN_WINDOW_LABEL) {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = win.set_badge_label(text.clone());
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = win.set_badge_count(if count == 0 { None } else { Some(count.min(99) as i64) });
+        }
+    }
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_title(text.as_deref().map(|t| format!(" {}", t)));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod badge_tests {
+    use super::badge_text;
+
+    #[test]
+    fn the_badge_says_99_plus_beyond_99() {
+        assert_eq!(badge_text(0), None);
+        assert_eq!(badge_text(7).as_deref(), Some("7"));
+        assert_eq!(badge_text(99).as_deref(), Some("99"));
+        assert_eq!(badge_text(100).as_deref(), Some("99+"));
+    }
+}

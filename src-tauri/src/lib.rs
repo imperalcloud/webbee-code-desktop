@@ -74,6 +74,7 @@ pub fn run() {
             byollm::cancel_openrouter_oauth_loopback,
             tray::tray_refresh_byollm,
             tray::tray_set_security_state,
+            tray::set_app_badge,
             cache_store::cache_usage,
             cache_store::cache_clear,
             cache_store::cache_enforce,

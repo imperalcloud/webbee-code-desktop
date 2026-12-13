@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bell, BellOff, Volume2, VolumeX } from 'lucide-react';
 import { api, type BellNotification } from '../lib/api';
 import { playWebbeeNotificationSound } from '../lib/notifications';
+import { setBellUnseenForBadge } from '../lib/appBadge';
 import { isPreviewRuntime } from '../lib/ui-helpers';
 
 const POLL_MS = 30_000;
@@ -74,6 +75,7 @@ export const NotificationBell: React.FC<{
       setAvailable(res.available);
       setItems(res.items);
       setUnseen(res.unseen);
+      setBellUnseenForBadge(res.unseen);
       setError(null);
       const top = res.items[0] ? `${res.items[0].timestamp}|${res.items[0].message}` : null;
       if (lastTopRef.current !== null && top && top !== lastTopRef.current && soundRef.current) {
@@ -94,7 +96,10 @@ export const NotificationBell: React.FC<{
   useEffect(() => {
     if (!open) return;
     void load().then(() => {
-      void api.markMyNotificationsSeen().then(() => setUnseen(0)).catch(() => {});
+      void api.markMyNotificationsSeen().then(() => {
+        setUnseen(0);
+        setBellUnseenForBadge(0);
+      }).catch(() => {});
     });
     const onDown = (e: MouseEvent) => {
       if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
