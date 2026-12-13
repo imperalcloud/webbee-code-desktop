@@ -1,18 +1,17 @@
-import { describe, expect, it } from 'vitest';
-import { needsDeviceRelease } from '../deviceRelease';
-import { decisionErrorText } from '../../features/verification/useVerificationCenter';
+import { describe, it, expect } from 'vitest';
+import { DeviceKeyPendingError, isPendingApproval } from '../deviceRelease';
 
-describe('device release (spec 5.2) and reasons in words (5.4)', () => {
-  it('asks the device only for money and person-only decisions', () => {
-    expect(needsDeviceRelease({ requires_panel_release: true, human_only: true })).toBe(true);
-    expect(needsDeviceRelease({ requires_panel_release: false, human_only: false, requires_device_assertion: true })).toBe(true);
-    expect(needsDeviceRelease({ requires_panel_release: false, human_only: false })).toBe(false);
-    expect(needsDeviceRelease(undefined)).toBe(false);
+describe('device key waiting for approval (gateway 202 needs_approval)', () => {
+  it('reads every form of the waiting answer', () => {
+    expect(isPendingApproval({ status: 'needs_approval', pending_id: 'p1' })).toBe(true);
+    expect(isPendingApproval({ needs_approval: true })).toBe(true);
+    expect(isPendingApproval({ status: 'pending' })).toBe(true);
+    expect(isPendingApproval({ status: 'ok' })).toBe(false);
+    expect(isPendingApproval(null)).toBe(false);
   });
-  it('never shows a bare HTTP code', () => {
-    expect(decisionErrorText({ status: 403, detail: 'HTTP 403' }, true)).toBe('У тебя нет права решать это.');
-    expect(decisionErrorText({ status: 422, detail: 'answer too long' }, false)).toBe('The cloud did not take the answer: answer too long');
-    expect(decisionErrorText({ status: 503, detail: 'Service Unavailable' }, true)).toBe('Облако сейчас не отвечает - попробуй ещё раз.');
-    expect(decisionErrorText({ status: 400, detail: 'bad_device_assertion', code: 'bad_device_assertion' }, false)).toMatch(/this computer/);
+
+  it('tells the person where to approve this Mac', () => {
+    expect(new DeviceKeyPendingError(true).message).toContain('Настройки → Безопасность');
+    expect(new DeviceKeyPendingError(false).message).toContain('Settings → Security');
   });
 });

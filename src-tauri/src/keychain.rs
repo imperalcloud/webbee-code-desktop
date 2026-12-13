@@ -1,29 +1,37 @@
-// Webbee — OS Keychain & Credentials Synchronization
-// Desktop: macOS/OS Keychain via `keyring` crate + atomic sync with ~/.imperal/credentials.json (flock).
-// Mobile (iOS/Android): App sandbox data dir (0600) registered during Tauri setup.
-// Exact field names compatible with imperal-mcp & webbee CLI:
-// access_token, refresh_token, access_expires_at (f64), email, user_id
+// Webbee Desktop - its own sign-in (owner 12-13)
+// Desktop: the sign-in is sealed (AES-256-GCM) in the app's own folder; the key sits in the OS key store, is made
+// once and read once per run (one read for every caller, bounded). Token refreshes rewrite only the sealed file, so
+// many agents refreshing never touch the key store.
+// The terminal tools (webbee / imperal-mcp) keep their own ~/.imperal/credentials.json: the desktop reads it once to
+// move an existing desktop sign-in over and never writes it. Each program has its own sign-in on this computer.
+// Linux without a key store (no KWallet / GNOME Keyring): the key is kept next to the sealed file, 0600.
+// Mobile (iOS/Android): the app sandbox data dir (0600), as before.
+// Field names stay compatible with imperal-mcp: access_token, refresh_token, access_expires_at (f64), email, user_id
 
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
-#[cfg(unix)]
-use std::os::unix::io::AsRawFd;
-
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-const KEYCHAIN_SERVICE: &str = "io.imperal.webbee";
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-const KEYCHAIN_USER: &str = "current_session";
 
 static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
 
 pub fn set_app_data_dir(dir: PathBuf) {
     let _ = APP_DATA_DIR.set(dir);
 }
+
+/// The window is told when a late key-store answer arrives: the start screen then opens by itself.
+pub fn set_app_handle(app: tauri::AppHandle) {
+    let _ = APP_HANDLE.set(app);
+}
+
+/// get_credentials says this while the OS key store waits for the person (the macOS "allow access" window).
+pub const KEYCHAIN_WAITING: &str = "KEYCHAIN_WAITING";
+/// get_credentials says this when the person refused the key store: the sealed sign-in stays closed.
+pub const KEYCHAIN_REFUSED: &str = "KEYCHAIN_REFUSED";
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq)]
 pub struct StoredCredentials {
@@ -59,316 +67,480 @@ fn get_imperal_dir() -> Option<PathBuf> {
     }
 }
 
+/// The terminal tools' file (on mobile: the app's own file in its sandbox).
 fn get_legacy_credentials_path() -> Option<PathBuf> {
     get_imperal_dir().map(|d| d.join("credentials.json"))
 }
 
-fn get_credentials_lock_path() -> Option<PathBuf> {
-    get_imperal_dir().map(|d| d.join("credentials.lock"))
+/// One line per wait that ran out or store that was missing, in ~/.imperal/waits.log: on a computer where the start
+/// once hung, the file says which store kept it waiting. Never holds a credential.
+fn wait_log(line: &str) {
+    static WRITE: Mutex<()> = Mutex::new(());
+    let _one = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(path) = get_imperal_dir().map(|d| d.join("waits.log")) else { return };
+    if fs::metadata(&path).map(|m| m.len() > 256 * 1024).unwrap_or(false) {
+        let _ = fs::remove_file(&path);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{} {}", now, line);
+    }
 }
 
-pub struct FileLock {
+/// Writes a file only this account can read (0600, folder 0700), replacing it in one step.
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path.parent().ok_or_else(|| "no folder for the sign-in".to_string())?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     #[cfg(unix)]
-    file: Option<fs::File>,
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+    }
+    let tmp = parent.join(format!(
+        ".{}.{}.tmp",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("store"),
+        std::process::id()
+    ));
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let result = options
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(bytes).and_then(|_| f.sync_all()))
+        .and_then(|_| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result.map_err(|e| e.to_string())
 }
 
-impl FileLock {
-    pub fn acquire(exclusive: bool) -> Self {
-        #[cfg(unix)]
-        {
-            if let Some(lock_path) = get_credentials_lock_path() {
-                if let Some(parent) = lock_path.parent() {
-                    let _ = fs::create_dir_all(parent);
+fn has_token(c: &StoredCredentials) -> bool {
+    !c.access_token.trim().is_empty() || c.refresh_token.as_deref().map(str::trim).map(|s| !s.is_empty()).unwrap_or(false)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The sealed store (desktop)
+// ---------------------------------------------------------------------------------------------------------------
+
+const SEALED_FILE: &str = "session.sealed";
+const SEAL_AAD: &[u8] = b"webbee-desktop-session-v1";
+
+/// AES-256-GCM: a fresh 12-byte nonce, then the ciphertext with its tag. Anything changed in the file fails to open.
+pub(crate) fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
+    use aes_gcm::aead::{Aead, KeyInit, Payload};
+    use rand_core::RngCore;
+    let cipher = aes_gcm::Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
+    let mut nonce = [0u8; 12];
+    rand_core::OsRng.fill_bytes(&mut nonce);
+    let sealed = cipher
+        .encrypt(aes_gcm::Nonce::from_slice(&nonce), Payload { msg: plain, aad: SEAL_AAD })
+        .map_err(|_| "the sign-in could not be sealed".to_string())?;
+    let mut out = nonce.to_vec();
+    out.extend_from_slice(&sealed);
+    Ok(out)
+}
+
+pub(crate) fn open(key: &[u8; 32], blob: &[u8]) -> Result<Vec<u8>, String> {
+    use aes_gcm::aead::{Aead, KeyInit, Payload};
+    if blob.len() < 12 + 16 {
+        return Err("the sealed sign-in is too short".to_string());
+    }
+    let cipher = aes_gcm::Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
+    cipher
+        .decrypt(aes_gcm::Nonce::from_slice(&blob[..12]), Payload { msg: &blob[12..], aad: SEAL_AAD })
+        .map_err(|_| "the sealed sign-in does not open with this key".to_string())
+}
+
+fn store_dir() -> Option<PathBuf> {
+    if let Some(dir) = APP_DATA_DIR.get() {
+        return Some(dir.clone());
+    }
+    dirs::data_dir().map(|d| d.join("io.imperal.webbee.desktop"))
+}
+
+fn read_sealed_in(dir: &Path, key: &[u8; 32]) -> Option<StoredCredentials> {
+    let blob = fs::read(dir.join(SEALED_FILE)).ok()?;
+    let plain = open(key, &blob).ok()?;
+    serde_json::from_slice::<StoredCredentials>(&plain).ok().filter(has_token)
+}
+
+fn write_sealed_in(dir: &Path, key: &[u8; 32], creds: &StoredCredentials) -> Result<(), String> {
+    let plain = serde_json::to_vec(creds).map_err(|e| e.to_string())?;
+    write_private(&dir.join(SEALED_FILE), &seal(key, &plain)?)
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+mod key_store {
+    use super::*;
+    use std::sync::Condvar;
+    use std::time::{Duration, Instant};
+
+    const KEY_SERVICE: &str = "io.imperal.webbee.desktop";
+    const KEY_ACCOUNT: &str = "session-key";
+    #[cfg(target_os = "linux")]
+    const KEY_FILE: &str = "session.key";
+    /// How long the first caller waits for the key store; later callers do not wait again.
+    pub(super) const KEYCHAIN_WAIT: Duration = Duration::from_secs(4);
+
+    #[derive(Clone)]
+    pub(super) enum KeyState {
+        Unknown,
+        Asking(Instant),
+        Ready([u8; 32]),
+        Refused(String),
+    }
+
+    pub(super) enum KeyAccess {
+        Ready([u8; 32]),
+        Waiting,
+        Refused(String),
+    }
+
+    fn cell() -> &'static (Mutex<KeyState>, Condvar) {
+        static CELL: OnceLock<(Mutex<KeyState>, Condvar)> = OnceLock::new();
+        CELL.get_or_init(|| (Mutex::new(KeyState::Unknown), Condvar::new()))
+    }
+
+    /// The key when it is already known; never waits.
+    pub(super) fn known_key() -> Option<[u8; 32]> {
+        match &*cell().0.lock().unwrap_or_else(|e| e.into_inner()) {
+            KeyState::Ready(k) => Some(*k),
+            _ => None,
+        }
+    }
+
+    /// One question to the key store for the whole run: the first caller starts it and waits at most KEYCHAIN_WAIT;
+    /// a caller that comes while it is still open waits only for what is left of that time.
+    pub(super) fn session_key() -> KeyAccess {
+        let (lock, cv) = cell();
+        let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*st, KeyState::Unknown) {
+            *st = KeyState::Asking(Instant::now());
+            std::thread::spawn(|| {
+                let got = obtain_key();
+                let (lock, cv) = cell();
+                *lock.lock().unwrap_or_else(|e| e.into_inner()) = got.clone();
+                cv.notify_all();
+                if let KeyState::Ready(k) = &got {
+                    super::flush_pending(k);
                 }
-                let mut options = OpenOptions::new();
-                options.read(true).write(true).create(true);
-                options.mode(0o600);
-                if let Ok(file) = options.open(&lock_path) {
-                    let fd = file.as_raw_fd();
-                    let op = if exclusive { libc::LOCK_EX } else { libc::LOCK_SH };
-                    unsafe {
-                        libc::flock(fd, op);
+                if let Some(app) = APP_HANDLE.get() {
+                    use tauri::Emitter;
+                    let _ = app.emit("session-store-ready", matches!(got, KeyState::Ready(_)));
+                }
+            });
+        }
+        if let KeyState::Asking(since) = &*st {
+            let left = KEYCHAIN_WAIT.saturating_sub(since.elapsed());
+            if !left.is_zero() {
+                st = cv
+                    .wait_timeout_while(st, left, |s| matches!(s, KeyState::Asking(_)))
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
+            }
+        }
+        match &*st {
+            KeyState::Ready(k) => KeyAccess::Ready(*k),
+            KeyState::Refused(r) => KeyAccess::Refused(r.clone()),
+            _ => {
+                static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !TOLD.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    wait_log("the OS key store did not answer in 4 s; the start screen asks the person to allow it");
+                }
+                KeyAccess::Waiting
+            }
+        }
+    }
+
+    fn obtain_key() -> KeyState {
+        let entry = match keyring::Entry::new(KEY_SERVICE, KEY_ACCOUNT) {
+            Ok(e) => e,
+            Err(e) => return no_key_store(&e.to_string()),
+        };
+        match entry.get_password() {
+            Ok(stored) => {
+                use base64::Engine;
+                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(stored.trim()) {
+                    if bytes.len() == 32 {
+                        let mut k = [0u8; 32];
+                        k.copy_from_slice(&bytes);
+                        return KeyState::Ready(k);
                     }
-                    return FileLock { file: Some(file) };
                 }
+                // an unreadable key opens nothing: a new one is made and the person signs in once
+                make_key(&entry)
             }
-        }
-        FileLock {
-            #[cfg(unix)]
-            file: None,
+            Err(keyring::Error::NoEntry) => make_key(&entry),
+            Err(keyring::Error::NoStorageAccess(e)) => no_key_store(&e.to_string()),
+            Err(keyring::Error::PlatformFailure(e)) => no_key_store(&e.to_string()),
+            Err(e) => KeyState::Refused(e.to_string()),
         }
     }
-}
 
-impl Drop for FileLock {
-    fn drop(&mut self) {
-        #[cfg(unix)]
+    fn make_key(entry: &keyring::Entry) -> KeyState {
+        use base64::Engine;
+        use rand_core::RngCore;
+        let mut k = [0u8; 32];
+        rand_core::OsRng.fill_bytes(&mut k);
+        match entry.set_password(&base64::engine::general_purpose::STANDARD.encode(k)) {
+            Ok(()) => KeyState::Ready(k),
+            Err(e) => no_key_store(&e.to_string()),
+        }
+    }
+
+    /// macOS and Windows always have a key store: a failure there is the person's refusal and the sign-in stays
+    /// sealed. Linux may have none at all: the key then lives next to the sealed file (0600) and the log says so.
+    fn no_key_store(reason: &str) -> KeyState {
+        #[cfg(target_os = "linux")]
         {
-            if let Some(ref file) = self.file {
-                let fd = file.as_raw_fd();
-                unsafe {
-                    libc::flock(fd, libc::LOCK_UN);
-                }
+            wait_log(&format!("no OS key store ({}); the key is kept in the app's own folder", reason));
+            key_from_file()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            KeyState::Refused(reason.to_string())
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn key_from_file() -> KeyState {
+        use rand_core::RngCore;
+        let Some(path) = store_dir().map(|d| d.join(KEY_FILE)) else {
+            return KeyState::Refused("no folder for the app".to_string());
+        };
+        if let Ok(bytes) = fs::read(&path) {
+            if bytes.len() == 32 {
+                let mut k = [0u8; 32];
+                k.copy_from_slice(&bytes);
+                return KeyState::Ready(k);
             }
         }
+        let mut k = [0u8; 32];
+        rand_core::OsRng.fill_bytes(&mut k);
+        match write_private(&path, &k) {
+            Ok(()) => KeyState::Ready(k),
+            Err(e) => KeyState::Refused(e),
+        }
+    }
+
+    /// The desktop's sign-in from before this version: the terminal tools' file when it holds a desktop-kind token
+    /// (no key-store question), else the old key-store item (one bounded question). Read once, never written.
+    pub(super) fn previous_desktop_sign_in() -> Option<StoredCredentials> {
+        let from_file = get_legacy_credentials_path()
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|t| serde_json::from_str::<StoredCredentials>(&t).ok())
+            .filter(has_token)
+            .filter(|c| token_kind(&c.access_token).as_deref() == Some("desktop"));
+        if from_file.is_some() {
+            return from_file;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let read = keyring::Entry::new("io.imperal.webbee", "current_session")
+                .ok()
+                .and_then(|entry| entry.get_password().ok())
+                .and_then(|t| serde_json::from_str::<StoredCredentials>(&t).ok());
+            let _ = tx.send(read);
+        });
+        rx.recv_timeout(KEYCHAIN_WAIT).ok().flatten().filter(has_token)
+    }
+}
+
+/// The sign-in this process holds: loaded once, every caller reads it from memory.
+#[derive(Default)]
+struct Session {
+    loaded: bool,
+    creds: Option<StoredCredentials>,
+    /// changed while the key was not there yet: sealed as soon as it is
+    unsealed_change: bool,
+}
+
+fn session() -> &'static Mutex<Session> {
+    static SESSION: OnceLock<Mutex<Session>> = OnceLock::new();
+    SESSION.get_or_init(|| Mutex::new(Session::default()))
+}
+
+/// Seals the sign-in held in memory, or removes the sealed file after a sign-out.
+fn flush_pending(key: &[u8; 32]) {
+    let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
+    if !s.unsealed_change {
+        return;
+    }
+    let Some(dir) = store_dir() else { return };
+    let done = match &s.creds {
+        Some(c) => write_sealed_in(&dir, key, c),
+        None => fs::remove_file(dir.join(SEALED_FILE)).or_else(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }
+        }).map_err(|e| e.to_string()),
+    };
+    match done {
+        Ok(()) => s.unsealed_change = false,
+        Err(e) => wait_log(&format!("the sign-in could not be saved in the app's folder: {}", e)),
+    }
+}
+
+fn held_sign_in() -> Option<StoredCredentials> {
+    let s = session().lock().unwrap_or_else(|e| e.into_inner());
+    if s.loaded || s.creds.is_some() {
+        Some(s.creds.clone().unwrap_or_default())
+    } else {
+        None
     }
 }
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-fn read_keychain_credentials() -> Option<StoredCredentials> {
-    let entry = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_USER).ok()?;
-    let password = entry.get_password().ok()?;
-    let creds = serde_json::from_str::<StoredCredentials>(&password).ok()?;
-    if creds.access_token.trim().is_empty()
-        && creds
-            .refresh_token
-            .as_deref()
-            .map(str::trim)
-            .unwrap_or("")
-            .is_empty()
-    {
-        return None;
+fn load_session() -> Result<StoredCredentials, String> {
+    if let Some(c) = held_sign_in() {
+        return Ok(c);
     }
-    Some(creds)
-}
-
-#[cfg(any(target_os = "ios", target_os = "android"))]
-fn read_keychain_credentials() -> Option<StoredCredentials> {
-    None
-}
-
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-fn sync_keychain_best_effort(creds: &StoredCredentials) {
-    if let Ok(json_str) = serde_json::to_string_pretty(creds) {
-        if let Ok(entry) = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_USER) {
-            let _ = entry.set_password(&json_str);
+    let key = match key_store::session_key() {
+        key_store::KeyAccess::Ready(k) => k,
+        key_store::KeyAccess::Waiting => return Err(KEYCHAIN_WAITING.to_string()),
+        key_store::KeyAccess::Refused(r) => return Err(format!("{}: {}", KEYCHAIN_REFUSED, r)),
+    };
+    let dir = store_dir().ok_or_else(|| "no folder for the app".to_string())?;
+    let creds = read_sealed_in(&dir, &key).or_else(|| {
+        let moved = key_store::previous_desktop_sign_in();
+        if let Some(c) = &moved {
+            if write_sealed_in(&dir, &key, c).is_ok() {
+                wait_log("the desktop sign-in moved into the app's own sealed store");
+            }
+        }
+        moved
+    });
+    let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
+    if !s.loaded {
+        s.loaded = true;
+        if s.creds.is_none() {
+            s.creds = creds;
         }
     }
+    Ok(s.creds.clone().unwrap_or_default())
 }
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
-fn sync_keychain_best_effort(_creds: &StoredCredentials) {}
-
-fn read_disk_credentials() -> Option<StoredCredentials> {
-    let _lock = FileLock::acquire(false);
-    let path = get_legacy_credentials_path()?;
-    if !path.exists() {
-        return None;
+fn load_session() -> Result<StoredCredentials, String> {
+    if let Some(c) = held_sign_in() {
+        return Ok(c);
     }
-    let content = fs::read_to_string(&path).ok()?;
-    let creds = serde_json::from_str::<StoredCredentials>(&content).ok()?;
-    if creds.access_token.trim().is_empty()
-        && creds
-            .refresh_token
-            .as_deref()
-            .map(str::trim)
-            .unwrap_or("")
-            .is_empty()
+    let creds = get_legacy_credentials_path()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<StoredCredentials>(&t).ok())
+        .filter(has_token);
+    let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
+    if !s.loaded {
+        s.loaded = true;
+        s.creds = creds;
+    }
+    Ok(s.creds.clone().unwrap_or_default())
+}
+
+/// Writes what memory holds: sealed on desktop (now, or once the key store answers), the sandbox file on mobile.
+fn persist() {
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
-        return None;
+        match key_store::known_key() {
+            Some(k) => flush_pending(&k),
+            None => {
+                // the key store has not answered yet: the change is sealed the moment it does
+                std::thread::spawn(|| {
+                    let _ = key_store::session_key();
+                });
+            }
+        }
     }
-    Some(creds)
-}
-
-fn effective_exp(creds: &StoredCredentials) -> Option<f64> {
-    jwt_exp_unix(&creds.access_token)
-        .or(creds.access_expires_at)
-        .filter(|ts| *ts > 0.0)
-}
-
-/// Choose the fresher credential record between OS Keychain and `~/.imperal/credentials.json`.
-/// Prevents a stale/expired Keychain entry from shadowing a freshly rotated token written by the CLI
-/// (`webbee` / `imperal-mcp`) to `~/.imperal/credentials.json`, which otherwise causes perpetual HTTP 401s.
-/// Returns `(chosen_credentials, disk_won_over_keychain)`.
-pub fn select_fresher_credentials(
-    keychain: Option<StoredCredentials>,
-    disk: Option<StoredCredentials>,
-    now_secs: f64,
-) -> Option<(StoredCredentials, bool)> {
-    match (keychain, disk) {
-        (Some(k), None) => Some((k, false)),
-        (None, Some(d)) => Some((d, true)),
-        (None, None) => None,
-        (Some(k), Some(d)) => {
-            let k_has_access = !k.access_token.trim().is_empty();
-            let d_has_access = !d.access_token.trim().is_empty();
-            if !k_has_access && d_has_access {
-                return Some((d, true));
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(path) = get_legacy_credentials_path() {
+            let done = match &s.creds {
+                Some(c) => serde_json::to_vec_pretty(c).map_err(|e| e.to_string()).and_then(|b| write_private(&path, &b)),
+                None => fs::remove_file(&path).map_err(|e| e.to_string()).or(Ok(())),
+            };
+            if done.is_ok() {
+                s.unsealed_change = false;
             }
-            if k_has_access && !d_has_access {
-                return Some((k, false));
-            }
-
-            let k_exp = effective_exp(&k);
-            let d_exp = effective_exp(&d);
-            let k_expired = matches!(k_exp, Some(ts) if ts <= now_secs);
-            let d_expired = matches!(d_exp, Some(ts) if ts <= now_secs);
-
-            if k_expired && !d_expired {
-                return Some((d, true));
-            }
-            if !k_expired && d_expired {
-                return Some((k, false));
-            }
-
-            let k_exp_val = k_exp.unwrap_or(0.0);
-            let d_exp_val = d_exp.unwrap_or(0.0);
-            if d_exp_val > k_exp_val {
-                return Some((d, true));
-            }
-            if k_exp_val > d_exp_val {
-                return Some((k, false));
-            }
-
-            let k_iat = jwt_iat_unix(&k.access_token).unwrap_or(0.0);
-            let d_iat = jwt_iat_unix(&d.access_token).unwrap_or(0.0);
-            if d_iat > k_iat {
-                return Some((d, true));
-            }
-
-            Some((k, false))
         }
     }
 }
 
 #[tauri::command]
 pub async fn get_credentials() -> Result<StoredCredentials, String> {
-    let kc = read_keychain_credentials();
-    let disk = read_disk_credentials();
-
-    if let Some((chosen, disk_won)) = select_fresher_credentials(kc.clone(), disk, unix_now_secs())
-    {
-        if disk_won {
-            let kc_differs = kc
-                .as_ref()
-                .map(|k| {
-                    k.access_token != chosen.access_token
-                        || k.refresh_token != chosen.refresh_token
-                })
-                .unwrap_or(true);
-            if kc_differs && !chosen.access_token.trim().is_empty() {
-                sync_keychain_best_effort(&chosen);
-            }
-        }
-        return Ok(chosen);
+    if let Some(c) = held_sign_in() {
+        return Ok(c);
     }
-
-    Ok(StoredCredentials::default())
+    tokio::task::spawn_blocking(load_session).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn save_credentials(creds: StoredCredentials) -> Result<(), String> {
-    let json_str = serde_json::to_string_pretty(&creds).map_err(|e| e.to_string())?;
-
-    // 1. Desktop: save to OS Keychain
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    let keychain_saved = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_USER)
-        .ok()
-        .and_then(|entry| entry.set_password(&json_str).ok())
-        .is_some();
-    #[cfg(any(target_os = "ios", target_os = "android"))]
-    let keychain_saved = false;
-
-    // 2. Acquire exclusive lock and write credentials.json atomically with 0600 mode
-    let mut disk_saved = false;
-    let _lock = FileLock::acquire(true);
-    if let Some(path) = get_legacy_credentials_path() {
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-            }
-
-            let tmp_path = parent.join(format!(".credentials.{}.tmp", std::process::id()));
-            #[cfg(unix)]
-            {
-                let mut options = OpenOptions::new();
-                options.write(true).create(true).truncate(true).mode(0o600);
-                if let Ok(mut file) = options.open(&tmp_path) {
-                    if file.write_all(json_str.as_bytes()).is_ok() && file.sync_all().is_ok() {
-                        if fs::rename(&tmp_path, &path).is_ok() {
-                            disk_saved = true;
-                        }
-                    }
-                }
-                let _ = fs::remove_file(&tmp_path);
-            }
-            #[cfg(not(unix))]
-            {
-                if fs::write(&path, &json_str).is_ok() {
-                    disk_saved = true;
-                }
-            }
-        }
+    {
+        let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
+        s.creds = Some(creds);
+        s.loaded = true;
+        s.unsealed_change = true;
     }
+    tokio::task::spawn_blocking(persist).await.map_err(|e| e.to_string())
+}
 
-    if !keychain_saved && !disk_saved {
-        return Err("Failed to save credentials to both OS Keychain and filesystem".to_string());
-    }
-
-    Ok(())
+/// Ends the desktop's sign-in on the server (the door imperal-mcp's logout uses too), so any copy left behind is
+/// refused from then on. Bounded; the local wipe follows anyway. The terminal tools keep their own sign-in.
+async fn revoke_on_server(creds: &StoredCredentials) {
+    let Some(rt) = creds.refresh_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let gw = creds
+        .api_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("https://auth.imperal.io")
+        .trim_end_matches('/')
+        .to_string();
+    let Ok(url) = crate::http_proxy::validate_gateway_url(&format!("{}/v1/auth/logout", gw)) else {
+        return;
+    };
+    let Ok(client) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build() else {
+        return;
+    };
+    let _ = client
+        .post(url.as_str())
+        .header("Accept", "application/json")
+        .json(&serde_json::json!({ "refresh_token": rt }))
+        .send()
+        .await;
 }
 
 #[tauri::command]
 pub async fn clear_credentials() -> Result<(), String> {
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    if let Ok(held) = get_credentials().await {
+        if has_token(&held) {
+            revoke_on_server(&held).await;
+        }
+    }
     {
-        if let Ok(entry) = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_USER) {
-            let _ = entry.delete_password();
-        }
+        let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
+        s.creds = None;
+        s.loaded = true;
+        s.unsealed_change = true;
     }
-
-    let _lock = FileLock::acquire(true);
-    if let Some(path) = get_legacy_credentials_path() {
-        if path.exists() {
-            let _ = fs::remove_file(path);
-        }
+    tokio::task::spawn_blocking(persist).await.map_err(|e| e.to_string())?;
+    // nothing may open after a sign-out, key or no key
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    if let Some(dir) = store_dir() {
+        let _ = fs::remove_file(dir.join(SEALED_FILE));
     }
-
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+// ---------------------------------------------------------------------------------------------------------------
+// Tokens
+// ---------------------------------------------------------------------------------------------------------------
 
-    #[test]
-    fn test_stored_credentials_serialization() {
-        let creds = StoredCredentials {
-            access_token: "imp_at_test123".to_string(),
-            refresh_token: Some("imp_rt_test456".to_string()),
-            access_expires_at: Some(1780000000.0),
-            email: Some("admin@imperal.io".to_string()),
-            user_id: Some("imp_u_test".to_string()),
-            nickname: Some("Admin".to_string()),
-            plan: Some("pro".to_string()),
-            plan_status: Some("active".to_string()),
-            api_url: Some("https://api.imperal.io".to_string()),
-        };
-
-        let json = serde_json::to_string(&creds).expect("serialize");
-        let parsed: StoredCredentials = serde_json::from_str(&json).expect("deserialize");
-        assert_eq!(creds, parsed);
-    }
-
-    #[test]
-    fn test_legacy_credentials_compatibility() {
-        let legacy_json = r#"{
-            "token": "imp_at_legacy",
-            "refresh_token": "imp_rt_legacy",
-            "expires_at": 1750000000.0,
-            "email": "dev@imperal.io"
-        }"#;
-
-        let parsed: StoredCredentials = serde_json::from_str(legacy_json).expect("deserialize legacy");
-        assert_eq!(parsed.access_token, "imp_at_legacy");
-        assert_eq!(parsed.refresh_token.as_deref(), Some("imp_rt_legacy"));
-        assert_eq!(parsed.access_expires_at, Some(1750000000.0));
-        assert_eq!(parsed.email.as_deref(), Some("dev@imperal.io"));
-    }
-}
 static REFRESH_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 
 fn refresh_mutex() -> &'static tokio::sync::Mutex<()> {
@@ -399,21 +571,24 @@ fn decode_base64url_no_pad(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn jwt_claim_f64(token: &str, claim: &str) -> Option<f64> {
+fn jwt_claims(token: &str) -> Option<serde_json::Value> {
     let payload_b64 = token.trim().split('.').nth(1)?;
     let decoded = decode_base64url_no_pad(payload_b64)?;
-    let val: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
-    val.get(claim).and_then(|v| v.as_f64())
+    serde_json::from_slice(&decoded).ok()
 }
 
 /// Extract the `exp` UNIX timestamp (seconds) from a JWT access token without verifying signature.
 pub fn jwt_exp_unix(token: &str) -> Option<f64> {
-    jwt_claim_f64(token, "exp")
+    jwt_claims(token)?.get("exp").and_then(|v| v.as_f64())
 }
 
-/// Extract the `iat` UNIX timestamp (seconds) from a JWT access token without verifying signature.
-pub fn jwt_iat_unix(token: &str) -> Option<f64> {
-    jwt_claim_f64(token, "iat")
+/// The token's kind marker (claim token_use: "desktop", "ios", ...), as the app's tokenKind reads it.
+pub fn token_kind(token: &str) -> Option<String> {
+    jwt_claims(token)?
+        .get("token_use")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(String::from)
 }
 
 fn unix_now_secs() -> f64 {
@@ -437,8 +612,8 @@ pub fn is_token_expiring_soon(creds: &StoredCredentials, leeway_secs: f64) -> bo
     }
 }
 
-/// Single-flight JWT refresh against `{gateway_url}/v1/auth/refresh`.
-/// Safe to call concurrently from many Tauri commands and `gateway_http_request`.
+/// One refresh for every agent and window at a time (`{gateway_url}/v1/auth/refresh`): whoever comes while a
+/// refresh runs gets its result instead of spending the refresh token again.
 pub async fn refresh_credentials_if_needed(
     gateway_url: &str,
     force: bool,
@@ -450,118 +625,58 @@ pub async fn refresh_credentials_if_needed(
 
     let _guard = refresh_mutex().lock().await;
 
-    // Re-read BOTH stores after acquiring lock: another concurrent request or CLI (`webbee` / `imperal-mcp`)
-    // may have already rotated credentials on disk or in Keychain.
-    let kc = read_keychain_credentials();
-    let disk = read_disk_credentials();
-    let (latest, disk_won) = select_fresher_credentials(kc.clone(), disk.clone(), unix_now_secs())
-        .unwrap_or_else(|| (StoredCredentials::default(), false));
-
-    if disk_won && !latest.access_token.trim().is_empty() {
-        sync_keychain_best_effort(&latest);
+    let latest = get_credentials().await?;
+    // another caller refreshed while this one waited: take its token
+    if latest.access_token != current.access_token
+        && !latest.access_token.trim().is_empty()
+        && !is_token_expiring_soon(&latest, 30.0)
+    {
+        return Ok(latest);
     }
-
     if !force && !is_token_expiring_soon(&latest, 60.0) {
         return Ok(latest);
     }
-    // Even under `force`, if either store now has a different fresh token (e.g. rotated by CLI or
-    // another concurrent request while we waited), adopt and sync it instead of reusing an old RT.
-    for cand in [Some(&latest), disk.as_ref(), kc.as_ref()]
-        .into_iter()
-        .flatten()
-    {
-        if force
-            && !cand.access_token.trim().is_empty()
-            && cand.access_token != current.access_token
-            && !is_token_expiring_soon(cand, 30.0)
-        {
-            let _ = save_credentials(cand.clone()).await;
-            return Ok(cand.clone());
-        }
-    }
 
-    // Collect distinct candidate refresh tokens (fresher store first, fallback to the other store).
-    let mut candidate_rts: Vec<String> = Vec::new();
-    for source in [Some(&latest), disk.as_ref(), kc.as_ref()]
-        .into_iter()
-        .flatten()
-    {
-        if let Some(rt) = source
-            .refresh_token
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            if !candidate_rts.iter().any(|existing| existing == rt) {
-                candidate_rts.push(rt.to_string());
-            }
-        }
-    }
-
-    if candidate_rts.is_empty() {
+    let rt = latest
+        .refresh_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let Some(rt) = rt else {
         if !force && !latest.access_token.trim().is_empty() {
             return Ok(latest);
         }
-        return Err("Session expired — please sign in again".to_string());
-    }
+        return Err("Session expired - please sign in again".to_string());
+    };
 
     let gw = gateway_url.trim().trim_end_matches('/');
-    let gw = if gw.is_empty() {
-        "https://auth.imperal.io"
-    } else {
-        gw
-    };
-    let validated_refresh_url =
-        crate::http_proxy::validate_gateway_url(&format!("{}/v1/auth/refresh", gw))?;
-    let url = validated_refresh_url.as_str().to_string();
+    let gw = if gw.is_empty() { "https://auth.imperal.io" } else { gw };
+    let url = crate::http_proxy::validate_gateway_url(&format!("{}/v1/auth/refresh", gw))?
+        .as_str()
+        .to_string();
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|e| format!("Failed to build refresh HTTP client: {}", e))?;
 
-    let mut payload_opt: Option<serde_json::Value> = None;
-    let mut last_err: Option<String> = None;
-
-    for rt in &candidate_rts {
-        let resp = match client
-            .post(&url)
-            .header("Accept", "application/json")
-            .json(&serde_json::json!({ "refresh_token": rt }))
-            .send()
-            .await
-        {
-            Ok(r) => r,
-            Err(e) => {
-                last_err = Some(format!("Failed to refresh session: {}", e));
-                continue;
-            }
-        };
-
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let body = resp.text().await.unwrap_or_default();
-            last_err = Some(format!("Session refresh failed (HTTP {}): {}", status, body));
-            continue;
-        }
-
-        match resp.json::<serde_json::Value>().await {
-            Ok(val) => {
-                payload_opt = Some(val);
-                break;
-            }
-            Err(e) => {
-                last_err = Some(format!("Invalid refresh response: {}", e));
-            }
-        }
+    let resp = client
+        .post(&url)
+        .header("Accept", "application/json")
+        .json(&serde_json::json!({ "refresh_token": rt }))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to refresh session: {}", e))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Session refresh failed (HTTP {}): {}", status, body));
     }
-
-    let payload = match payload_opt {
-        Some(p) => p,
-        None => {
-            return Err(last_err.unwrap_or_else(|| "Session refresh failed".to_string()));
-        }
-    };
+    let payload: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid refresh response: {}", e))?;
 
     let new_access = payload
         .get("access_token")
@@ -570,7 +685,6 @@ pub async fn refresh_credentials_if_needed(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "Refresh response missing access_token".to_string())?
         .to_string();
-
     let new_refresh = payload
         .get("refresh_token")
         .and_then(|v| v.as_str())
@@ -578,15 +692,9 @@ pub async fn refresh_credentials_if_needed(
         .filter(|s| !s.is_empty())
         .map(String::from)
         .or(latest.refresh_token.clone());
-
     let new_expires_at = jwt_exp_unix(&new_access)
         .or_else(|| payload.get("expires_at").and_then(|v| v.as_f64()))
-        .or_else(|| {
-            payload
-                .get("expires_in")
-                .and_then(|v| v.as_f64())
-                .map(|secs| unix_now_secs() + secs)
-        })
+        .or_else(|| payload.get("expires_in").and_then(|v| v.as_f64()).map(|secs| unix_now_secs() + secs))
         .or(latest.access_expires_at);
 
     let updated = StoredCredentials {
@@ -620,125 +728,107 @@ pub async fn refresh_stored_credentials(
 }
 
 #[cfg(test)]
-mod jwt_refresh_tests {
+mod tests {
     use super::*;
 
-    fn fake_jwt_with_exp(exp: i64) -> String {
-        // {"alg":"HS256","typ":"JWT"} -> eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9
-        let payload = format!(r#"{{"sub":"imp_test","exp":{}}}"#, exp);
-        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-        let bytes = payload.as_bytes();
-        let mut enc = String::new();
-        let mut i = 0;
-        while i < bytes.len() {
-            let b0 = bytes[i] as u32;
-            let b1 = if i + 1 < bytes.len() { bytes[i + 1] as u32 } else { 0 };
-            let b2 = if i + 2 < bytes.len() { bytes[i + 2] as u32 } else { 0 };
-            let n = (b0 << 16) | (b1 << 8) | b2;
-            enc.push(TABLE[((n >> 18) & 63) as usize] as char);
-            enc.push(TABLE[((n >> 12) & 63) as usize] as char);
-            if i + 1 < bytes.len() {
-                enc.push(TABLE[((n >> 6) & 63) as usize] as char);
-            }
-            if i + 2 < bytes.len() {
-                enc.push(TABLE[(n & 63) as usize] as char);
-            }
-            i += 3;
+    fn b64url(s: &str) -> String {
+        use base64::Engine;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s.as_bytes())
+    }
+
+    fn fake_jwt(claims: &str) -> String {
+        format!("{}.{}.sig", b64url(r#"{"alg":"HS256","typ":"JWT"}"#), b64url(claims))
+    }
+
+    fn sample() -> StoredCredentials {
+        StoredCredentials {
+            access_token: fake_jwt(r#"{"sub":"imp_u_test","token_use":"desktop","exp":4102444800}"#),
+            refresh_token: Some("imp_rt_test456".to_string()),
+            access_expires_at: Some(4102444800.0),
+            email: Some("admin@imperal.io".to_string()),
+            user_id: Some("imp_u_test".to_string()),
+            nickname: Some("Admin".to_string()),
+            plan: Some("pro".to_string()),
+            plan_status: Some("active".to_string()),
+            api_url: Some("https://api.imperal.io".to_string()),
         }
-        format!("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.{}.sig", enc)
+    }
+
+    #[test]
+    fn test_stored_credentials_serialization() {
+        let creds = sample();
+        let json = serde_json::to_string(&creds).expect("serialize");
+        let parsed: StoredCredentials = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(creds, parsed);
+    }
+
+    #[test]
+    fn test_legacy_credentials_compatibility() {
+        let legacy_json = r#"{
+            "token": "imp_at_legacy",
+            "refresh_token": "imp_rt_legacy",
+            "expires_at": 1750000000.0,
+            "email": "dev@imperal.io"
+        }"#;
+        let parsed: StoredCredentials = serde_json::from_str(legacy_json).expect("deserialize legacy");
+        assert_eq!(parsed.access_token, "imp_at_legacy");
+        assert_eq!(parsed.refresh_token.as_deref(), Some("imp_rt_legacy"));
+        assert_eq!(parsed.access_expires_at, Some(1750000000.0));
+    }
+
+    #[test]
+    fn sealed_sign_in_round_trips_and_refuses_a_wrong_key_or_a_changed_byte() {
+        let dir = std::env::temp_dir().join(format!("webbee-sealed-test-{}", std::process::id()));
+        let key = [7u8; 32];
+        write_sealed_in(&dir, &key, &sample()).expect("seal");
+        assert_eq!(read_sealed_in(&dir, &key), Some(sample()));
+        // nothing readable in the file itself
+        let raw = fs::read(dir.join(SEALED_FILE)).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains("imp_rt_test456"));
+        assert_eq!(read_sealed_in(&dir, &[8u8; 32]), None);
+        let mut changed = raw.clone();
+        let last = changed.len() - 1;
+        changed[last] ^= 1;
+        fs::write(dir.join(SEALED_FILE), changed).unwrap();
+        assert_eq!(read_sealed_in(&dir, &key), None);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            write_sealed_in(&dir, &key, &sample()).unwrap();
+            let mode = fs::metadata(dir.join(SEALED_FILE)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_seals_of_one_sign_in_differ() {
+        let key = [1u8; 32];
+        let a = seal(&key, b"same").unwrap();
+        let b = seal(&key, b"same").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(open(&key, &a).unwrap(), b"same");
+    }
+
+    #[test]
+    fn token_kind_reads_the_marker() {
+        assert_eq!(token_kind(&sample().access_token).as_deref(), Some("desktop"));
+        assert_eq!(token_kind(&fake_jwt(r#"{"sub":"x"}"#)), None);
+        assert_eq!(token_kind("not-a-jwt"), None);
     }
 
     #[test]
     fn detects_expired_and_fresh_jwt() {
         let now = unix_now_secs() as i64;
         let expired = StoredCredentials {
-            access_token: fake_jwt_with_exp(now - 120),
+            access_token: fake_jwt(&format!(r#"{{"sub":"imp_test","exp":{}}}"#, now - 120)),
             ..Default::default()
         };
         assert!(is_token_expiring_soon(&expired, 60.0));
-
         let fresh = StoredCredentials {
-            access_token: fake_jwt_with_exp(now + 600),
+            access_token: fake_jwt(&format!(r#"{{"sub":"imp_test","exp":{}}}"#, now + 600)),
             ..Default::default()
         };
         assert!(!is_token_expiring_soon(&fresh, 60.0));
-    }
-
-    fn fake_jwt_with_iat_exp(iat: i64, exp: i64) -> String {
-        let payload = format!(r#"{{"sub":"imp_test","iat":{},"exp":{}}}"#, iat, exp);
-        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-        let bytes = payload.as_bytes();
-        let mut enc = String::new();
-        let mut i = 0;
-        while i < bytes.len() {
-            let b0 = bytes[i] as u32;
-            let b1 = if i + 1 < bytes.len() { bytes[i + 1] as u32 } else { 0 };
-            let b2 = if i + 2 < bytes.len() { bytes[i + 2] as u32 } else { 0 };
-            let n = (b0 << 16) | (b1 << 8) | b2;
-            enc.push(TABLE[((n >> 18) & 63) as usize] as char);
-            enc.push(TABLE[((n >> 12) & 63) as usize] as char);
-            if i + 1 < bytes.len() {
-                enc.push(TABLE[((n >> 6) & 63) as usize] as char);
-            }
-            if i + 2 < bytes.len() {
-                enc.push(TABLE[(n & 63) as usize] as char);
-            }
-            i += 3;
-        }
-        format!("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.{}.sig", enc)
-    }
-
-    #[test]
-    fn select_fresher_prefers_valid_disk_over_expired_keychain() {
-        let now = unix_now_secs();
-        let stale_kc = StoredCredentials {
-            access_token: fake_jwt_with_exp((now - 3600.0) as i64),
-            refresh_token: Some("rt_old_revoked".to_string()),
-            ..Default::default()
-        };
-        let fresh_disk = StoredCredentials {
-            access_token: fake_jwt_with_exp((now + 900.0) as i64),
-            refresh_token: Some("rt_fresh_cli".to_string()),
-            ..Default::default()
-        };
-
-        let (chosen, disk_won) =
-            select_fresher_credentials(Some(stale_kc), Some(fresh_disk.clone()), now)
-                .expect("should select fresher");
-        assert!(disk_won);
-        assert_eq!(chosen.access_token, fresh_disk.access_token);
-        assert_eq!(chosen.refresh_token.as_deref(), Some("rt_fresh_cli"));
-    }
-
-    #[test]
-    fn select_fresher_prefers_newer_exp_and_iat_between_two_valid_tokens() {
-        let now = unix_now_secs();
-        let older_kc = StoredCredentials {
-            access_token: fake_jwt_with_iat_exp((now - 600.0) as i64, (now + 300.0) as i64),
-            refresh_token: Some("rt_kc".to_string()),
-            ..Default::default()
-        };
-        let newer_disk = StoredCredentials {
-            access_token: fake_jwt_with_iat_exp((now - 60.0) as i64, (now + 840.0) as i64),
-            refresh_token: Some("rt_disk".to_string()),
-            ..Default::default()
-        };
-
-        let (chosen, disk_won) =
-            select_fresher_credentials(Some(older_kc), Some(newer_disk.clone()), now)
-                .expect("should pick disk with later exp");
-        assert!(disk_won);
-        assert_eq!(chosen.refresh_token.as_deref(), Some("rt_disk"));
-
-        let newer_kc = StoredCredentials {
-            access_token: fake_jwt_with_iat_exp((now - 10.0) as i64, (now + 840.0) as i64),
-            refresh_token: Some("rt_kc_new".to_string()),
-            ..Default::default()
-        };
-        let (chosen2, disk_won2) =
-            select_fresher_credentials(Some(newer_kc), Some(newer_disk), now)
-                .expect("should keep keychain when exp equal and kc iat newer");
-        assert!(!disk_won2);
-        assert_eq!(chosen2.refresh_token.as_deref(), Some("rt_kc_new"));
     }
 }

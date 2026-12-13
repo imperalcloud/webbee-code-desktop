@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ApiRequestError } from '../api';
-import { resolveBootAuthSession, UNMARKED_REAUTH_KEY, type AuthBootstrapClient } from '../authBootstrap';
+import { resolveBootAuthSession, verifyStoredSession, storedProfile, UNMARKED_REAUTH_KEY, type AuthBootstrapClient } from '../authBootstrap';
 
 /** A JWT-shaped string whose payload carries the given claims (signature not checked on the client). */
 function fakeJwt(claims: Record<string, unknown>): string {
@@ -53,79 +53,43 @@ function makeClient(overrides: Partial<AuthBootstrapClient> = {}): AuthBootstrap
   };
 }
 
-describe('resolveBootAuthSession', () => {
-  it('returns null user and clears token when getMe rejects with HTTP 401', async () => {
-    const client = makeClient({
-      getMe: vi.fn().mockRejectedValue(new ApiRequestError(401, 'Session expired')),
-    });
+const SAVED = {
+  signed_in: true,
+  user_id: 'imp_u_123',
+  email: 'admin@imperal.io',
+  nickname: 'Admin',
+  plan: 'pro',
+  plan_status: 'active',
+};
 
-    const result = await resolveBootAuthSession(client);
-
-    expect(result).toEqual({ user: null, wallet: null });
-    expect(client.setToken).toHaveBeenCalledWith(null);
-  });
-
-  it('preserves cached offline fallback when getMe fails with a network error', async () => {
-    const client = makeClient({
-      getMe: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
-    });
-
-    const result = await resolveBootAuthSession(client);
-
-    expect(result.wallet).toBeNull();
-    expect(result.user).toEqual({
-      signed_in: true,
-      user_id: 'imp_u_123',
-      email: 'admin@imperal.io',
-      nickname: 'Admin',
-      plan: 'pro',
-      plan_status: 'active',
-    });
-    expect(client.setToken).not.toHaveBeenCalled();
-  });
-
-  it('preserves cached offline fallback when getMe fails with HTTP 503', async () => {
-    const client = makeClient({
-      getMe: vi.fn().mockRejectedValue(new ApiRequestError(503, 'Service Unavailable')),
-    });
-
-    const result = await resolveBootAuthSession(client);
-
-    expect(result.user?.signed_in).toBe(true);
-    expect(result.user?.email).toBe('admin@imperal.io');
-    expect(client.setToken).not.toHaveBeenCalled();
-  });
-
-  it('returns user and wallet on successful boot authentication', async () => {
+describe('resolveBootAuthSession - the start opens without the network', () => {
+  it('a saved sign-in that names the account opens at once, unverified, with no request', async () => {
     const client = makeClient();
-
     const result = await resolveBootAuthSession(client);
-
-    expect(result.user?.signed_in).toBe(true);
-    expect(result.user?.balance).toBe(1000);
-    expect(result.wallet).toEqual({
-      balance: 1000,
-      plan: 'pro',
-      status: 'active',
-      cap: 5000,
-      included_tokens: 5000,
-    });
+    expect(result).toEqual({ user: SAVED, wallet: null, unverified: true });
+    expect(client.getMe).not.toHaveBeenCalled();
   });
 
   it('returns null user when no stored credentials exist', async () => {
-    const client = makeClient({
-      getStoredCredentials: vi.fn().mockResolvedValue(null),
-    });
-
+    const client = makeClient({ getStoredCredentials: vi.fn().mockResolvedValue(null) });
     const result = await resolveBootAuthSession(client);
-
     expect(result).toEqual({ user: null, wallet: null });
     expect(client.getMe).not.toHaveBeenCalled();
   });
 
+  it('an old record without the account id asks the server; no network -> signed out, never an invented account', async () => {
+    const client = makeClient({
+      getStoredCredentials: vi.fn().mockResolvedValue({ token: MARKED, email: 'admin@imperal.io' }),
+      getMe: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
+    });
+    const result = await resolveBootAuthSession(client);
+    expect(result).toEqual({ user: null, wallet: null });
+    expect(storedProfile({ token: MARKED, email: 'admin@imperal.io' })).toBeNull();
+  });
+
   // money-gate fix 2026-12-12: an unmarked token (old sign-in, looked like the browser panel) is replaced once
   it('asks for a fresh sign-in once when the stored token carries no kind marker', async () => {
-    const stored = { token: UNMARKED, email: 'admin@imperal.io' };
+    const stored = { token: UNMARKED, email: 'admin@imperal.io', user_id: 'imp_u_123' };
     const first = makeClient({ getStoredCredentials: vi.fn().mockResolvedValue(stored) });
 
     const r1 = await resolveBootAuthSession(first);
@@ -141,11 +105,50 @@ describe('resolveBootAuthSession', () => {
     expect(r2.user?.signed_in).toBe(true);
     expect(r2.reauthReason).toBeUndefined();
   });
+});
 
-  it('a token marked desktop boots straight in', async () => {
-    const client = makeClient();
+describe('resolveBootAuthSession - the key store', () => {
+  it('says waiting while the system asks the person, without touching the token', async () => {
+    const client = makeClient({ getStoredCredentials: vi.fn().mockRejectedValue(new Error('KEYCHAIN_WAITING')) });
     const result = await resolveBootAuthSession(client);
-    expect(result.reauthReason).toBeUndefined();
-    expect(client.getMe).toHaveBeenCalled();
+    expect(result).toEqual({ user: null, wallet: null, keychain: 'waiting' });
+    expect(client.getMe).not.toHaveBeenCalled();
+    expect(client.setToken).not.toHaveBeenCalled();
+  });
+
+  it('says refused when the person refused the key store', async () => {
+    const client = makeClient({ getStoredCredentials: vi.fn().mockRejectedValue('KEYCHAIN_REFUSED: denied') });
+    const result = await resolveBootAuthSession(client);
+    expect(result).toEqual({ user: null, wallet: null, keychain: 'refused' });
+  });
+});
+
+describe('verifyStoredSession - the server confirms in the background', () => {
+  it('HTTP 401 ends the sign-in and drops the token', async () => {
+    const client = makeClient({ getMe: vi.fn().mockRejectedValue(new ApiRequestError(401, 'Session expired')) });
+    const result = await verifyStoredSession(client, SAVED as never);
+    expect(result).toEqual({ user: null, wallet: null, rejected: true });
+    expect(client.setToken).toHaveBeenCalledWith(null);
+  });
+
+  it('no network keeps the saved account, still unverified', async () => {
+    const client = makeClient({ getMe: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')) });
+    const result = await verifyStoredSession(client, SAVED as never);
+    expect(result).toEqual({ user: SAVED, wallet: null, unverified: true });
+    expect(client.setToken).not.toHaveBeenCalled();
+  });
+
+  it('HTTP 503 keeps the saved account, still unverified', async () => {
+    const client = makeClient({ getMe: vi.fn().mockRejectedValue(new ApiRequestError(503, 'Service Unavailable')) });
+    const result = await verifyStoredSession(client, SAVED as never);
+    expect(result.unverified).toBe(true);
+    expect(client.setToken).not.toHaveBeenCalled();
+  });
+
+  it('a confirmed account comes with its wallet', async () => {
+    const result = await verifyStoredSession(makeClient(), SAVED as never);
+    expect(result.unverified).toBeUndefined();
+    expect(result.user?.balance).toBe(1000);
+    expect(result.wallet).toEqual({ balance: 1000, plan: 'pro', status: 'active', cap: 5000, included_tokens: 5000 });
   });
 });

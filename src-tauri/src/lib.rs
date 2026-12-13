@@ -195,6 +195,7 @@ pub fn run() {
             agent::set_agent_tier,
         ])
         .setup(|app| {
+            keychain::set_app_handle(app.handle().clone());
             desktop::create_main_panel_window(app)?;
             macos_notifications::init(app.handle().clone());
             if let Err(err) = tray::setup_tray(app) {

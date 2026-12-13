@@ -60,7 +60,7 @@ import { getConnectivity, subscribeConnectivity, startConnectivity } from './lib
 import { getNextAgentModelTier } from './features/code/codeCommands';
 import { useSectionHints } from './components/SectionHintBar';
 import { api } from './lib/api';
-import { resolveBootAuthSession } from './lib/authBootstrap';
+import { resolveBootAuthSession, verifyStoredSession } from './lib/authBootstrap';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from './lib/bridge';
 import {
   dispatchWebbeeNotificationClick,
@@ -89,6 +89,9 @@ import type {
 } from './types';
 
 registerDesktopShellComponents();
+
+// the key store (4 s) + the shared file lock (2 s) + a profile request on a slow line fit well inside it
+const BOOT_AUTH_DEADLINE_MS = 20_000;
 
 const DEFAULT_SETTINGS: DesktopSettings = {
   gateway_url: 'https://auth.imperal.io',
@@ -611,6 +614,9 @@ export function App() {
 
   // Shown on the login screen when the app itself asked for a fresh sign-in (old unmarked session, 2026-12-12).
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
+  // the OS key store asks the person before the saved sign-in opens (the macOS "allow access" window)
+  const [keychainWaiting, setKeychainWaiting] = useState(false);
+  const [authAttempt, setAuthAttempt] = useState(0);
 
   // Check stored credentials on startup
   useEffect(() => {
@@ -623,10 +629,29 @@ export function App() {
       return;
     }
     let cancelled = false;
+    // the start screen never waits for ever (owner 12-13: it hung on some computers): past BOOT_AUTH_DEADLINE_MS
+    // the sign-in screen opens and says why; a late answer is dropped
+    const deadline = window.setTimeout(() => {
+      if (cancelled) return;
+      cancelled = true;
+      setLoginNotice('Your saved sign-in could not be checked in time. Please sign in again.');
+      setAuthChecking(false);
+    }, BOOT_AUTH_DEADLINE_MS);
     async function checkAuth() {
       try {
-        const { user: bootUser, wallet: bootWallet, reauthReason } = await resolveBootAuthSession(api);
+        const { user: bootUser, wallet: bootWallet, reauthReason, unverified, keychain } = await resolveBootAuthSession(api);
         if (cancelled) return;
+        if (keychain === 'waiting') {
+          // the start screen says what the system is asking and stays until the answer (no silent wait)
+          window.clearTimeout(deadline);
+          cancelled = true;
+          setKeychainWaiting(true);
+          return;
+        }
+        setKeychainWaiting(false);
+        if (keychain === 'refused') {
+          setLoginNotice('Webbee Desktop was not allowed to use the keychain, so your saved sign-in stays locked. Please sign in again.');
+        }
         if (reauthReason === 'unmarked_token') {
           setLoginNotice(
             'Please sign in once more. This version names your device in the Security Center and keeps payments safe.'
@@ -638,17 +663,48 @@ export function App() {
         if (bootUser) {
           setUser(bootUser);
         }
+        // opened from the saved sign-in: the server confirms it in the background; only its refusal signs out
+        if (bootUser && unverified) {
+          void verifyStoredSession(api, bootUser).then((checked) => {
+            if (checked.rejected) {
+              setUser(null);
+              setLoginNotice('Your sign-in has ended. Please sign in again.');
+              return;
+            }
+            if (checked.user && !checked.unverified) {
+              setUser(checked.user);
+              if (checked.wallet) setWallet(checked.wallet);
+            }
+          });
+        }
       } catch {
         // Not signed in
       } finally {
+        window.clearTimeout(deadline);
         if (!cancelled) setAuthChecking(false);
       }
     }
     checkAuth();
     return () => {
       cancelled = true;
+      window.clearTimeout(deadline);
     };
-  }, []);
+  }, [authAttempt]);
+
+  // while the key store asks: the answer opens the app by itself (event), a check every 3 s covers a missed event
+  useEffect(() => {
+    if (!keychainWaiting) return;
+    let off: (() => void) | undefined;
+    const retry = () => setAuthAttempt((n) => n + 1);
+    void listenEvent<boolean>('session-store-ready', retry).then((fn) => {
+      off = fn;
+    });
+    const timer = window.setInterval(retry, 3000);
+    return () => {
+      off?.();
+      window.clearInterval(timer);
+    };
+  }, [keychainWaiting]);
 
   const hasSignedInUser = Boolean(user);
 
@@ -1322,10 +1378,30 @@ export function App() {
                   ))}
                 </div>
               </div>
-              <div className="text-xs text-white/70 flex items-center gap-2.5">
-                <span>{resolvedLocale === 'ru' ? 'Подключаем твой аккаунт' : 'Connecting your account'}</span>
-                <PortalDots />
-              </div>
+              {keychainWaiting ? (
+                <div data-testid="keychain-waiting" className="flex max-w-[440px] flex-col items-center gap-2">
+                  <span className="text-xs leading-relaxed text-white/80">
+                    {resolvedLocale === 'ru'
+                      ? 'Система спрашивает разрешение открыть твой сохранённый вход (на Mac - окно «Связка ключей»). Нажми «Всегда разрешать» - Webbee Desktop откроется сам.'
+                      : 'Your system is asking to open your saved sign-in (on a Mac: the Keychain window). Choose "Always Allow" - Webbee Desktop opens by itself.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setKeychainWaiting(false);
+                      setAuthChecking(false);
+                    }}
+                    className="text-xs text-white/60 underline underline-offset-2 hover:text-white"
+                  >
+                    {resolvedLocale === 'ru' ? 'Войти заново вместо этого' : 'Sign in again instead'}
+                  </button>
+                </div>
+              ) : (
+                <div className="text-xs text-white/70 flex items-center gap-2.5">
+                  <span>{resolvedLocale === 'ru' ? 'Подключаем твой аккаунт' : 'Connecting your account'}</span>
+                  <PortalDots />
+                </div>
+              )}
             </div>
           </div>
         </ImperalUIProvider>

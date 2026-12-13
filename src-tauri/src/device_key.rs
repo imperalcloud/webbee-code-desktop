@@ -32,11 +32,23 @@ fn account_slot(account: &str) -> String {
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn load_or_create(account: &str) -> Result<SigningKey, String> {
     let entry = keyring::Entry::new(SERVICE, &account_slot(account)).map_err(|e| e.to_string())?;
-    if let Ok(stored) = entry.get_password() {
-        if let Ok(der) = b64().decode(stored.trim()) {
-            if let Ok(k) = SigningKey::from_pkcs8_der(&der) {
-                return Ok(k);
+    // a new key only when there is none: a refused or unanswered keychain window must not replace this Mac's key
+    // (the server would take the new one for a second device and ask for approval)
+    match entry.get_password() {
+        Ok(stored) => {
+            if let Ok(der) = b64().decode(stored.trim()) {
+                if let Ok(k) = SigningKey::from_pkcs8_der(&der) {
+                    return Ok(k);
+                }
             }
+            // an unreadable record cannot sign anything: it is replaced below
+        }
+        Err(keyring::Error::NoEntry) => {}
+        Err(e) => {
+            return Err(format!(
+                "The keychain did not give this device's key ({}). Nothing was signed - allow access and try again.",
+                e
+            ))
         }
     }
     let key = SigningKey::random(&mut OsRng);

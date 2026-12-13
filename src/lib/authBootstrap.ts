@@ -33,6 +33,12 @@ export interface BootAuthResult {
   wallet: DesktopWalletSummary | null;
   /** Why the stored sign-in was not used, when the user must sign in again for a reason worth saying. */
   reauthReason?: 'unmarked_token';
+  /** The account comes from the saved sign-in and the server has not confirmed it yet. */
+  unverified?: boolean;
+  /** The server refused the saved sign-in (HTTP 401): it is over. */
+  rejected?: boolean;
+  /** The OS key store holds the key to the saved sign-in: waiting for the person to allow it, or refused. */
+  keychain?: 'waiting' | 'refused';
 }
 
 /** Set once the app asked for a fresh sign-in because of an unmarked token: never ask twice (an older gateway
@@ -59,10 +65,37 @@ export function isAuthRejectionError(err: unknown): boolean {
   return err instanceof ApiRequestError && err.status === 401;
 }
 
-export async function resolveBootAuthSession(
-  client: AuthBootstrapClient
-): Promise<BootAuthResult> {
-  const creds = await client.getStoredCredentials();
+/** The profile saved with the sign-in, when it names a real account (id and email); null otherwise - the app never
+ *  makes up an account (it once showed "user@imperal.io" on plan "pro" when the network was down). */
+export function storedProfile(creds: StoredBootCredentials): UserAccount | null {
+  const userId = creds.user_id?.trim();
+  const email = creds.email?.trim();
+  if (!userId || !email) return null;
+  return {
+    signed_in: true,
+    user_id: userId,
+    email,
+    nickname: creds.nickname || email.split('@')[0],
+    plan: creds.plan,
+    plan_status: creds.plan_status,
+  } as UserAccount;
+}
+
+/**
+ * The start: no network on the way (owner 12-13: the start screen hung on Mac and Linux). A saved sign-in that
+ * names a real account opens the app at once, marked unverified; verifyStoredSession confirms it in the
+ * background and only an explicit refusal (HTTP 401) sends the person to the sign-in screen.
+ */
+export async function resolveBootAuthSession(client: AuthBootstrapClient): Promise<BootAuthResult> {
+  let creds: StoredBootCredentials | null;
+  try {
+    creds = await client.getStoredCredentials();
+  } catch (err) {
+    const text = err instanceof Error ? err.message : String(err);
+    if (text.includes('KEYCHAIN_WAITING')) return { user: null, wallet: null, keychain: 'waiting' };
+    if (text.includes('KEYCHAIN_REFUSED')) return { user: null, wallet: null, keychain: 'refused' };
+    throw err;
+  }
   if (!creds || !creds.token) {
     return { user: null, wallet: null };
   }
@@ -76,6 +109,20 @@ export async function resolveBootAuthSession(
     return { user: null, wallet: null, reauthReason: 'unmarked_token' };
   }
 
+  const saved = storedProfile(creds);
+  if (saved) {
+    return { user: saved, wallet: null, unverified: true };
+  }
+  // an old record without the account's id: the server names the account (bounded by the request timeout)
+  return verifyStoredSession(client, null);
+}
+
+/** Asks the server who is signed in. 401 -> the sign-in is over (token dropped, rejected: true); no network or a
+ *  server error -> the saved profile stays, still unverified; never an invented account. */
+export async function verifyStoredSession(
+  client: AuthBootstrapClient,
+  saved: UserAccount | null
+): Promise<BootAuthResult> {
   try {
     const me = await client.getMe();
     let balance: number | undefined;
@@ -91,32 +138,14 @@ export async function resolveBootAuthSession(
         included_tokens: w.included_tokens ?? 0,
       };
     } catch {
-      // Wallet fetch is optional on startup
+      // the wallet is optional on start
     }
-    return {
-      user: { ...me, balance, balance_tokens: balance },
-      wallet,
-    };
+    return { user: { ...me, balance, balance_tokens: balance }, wallet };
   } catch (err) {
-    // If the gateway explicitly returned HTTP 401 even after Rust's automatic
-    // proactive + reactive refresh, the session is genuinely invalid/revoked:
-    // do NOT fall back to a fake signed-in local user (which would spam 401s).
     if (isAuthRejectionError(err)) {
       client.setToken(null);
-      return { user: null, wallet: null };
+      return { user: null, wallet: null, rejected: true };
     }
-
-    // Preserve offline fallback for transient network / 5xx errors
-    return {
-      user: {
-        signed_in: true,
-        user_id: creds.user_id || 'imp_u_local',
-        email: creds.email || 'user@imperal.io',
-        nickname: creds.nickname || creds.email?.split('@')[0] || 'User',
-        plan: creds.plan || 'pro',
-        plan_status: creds.plan_status || 'active',
-      },
-      wallet: null,
-    };
+    return saved ? { user: saved, wallet: null, unverified: true } : { user: null, wallet: null };
   }
 }

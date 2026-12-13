@@ -64,21 +64,44 @@ export async function registerDeviceKey(account: string, isRu: boolean): Promise
       lang: isRu ? 'ru' : 'en',
     });
     const info = await invokeCommand<{ device_name?: string | null }>('get_desktop_info').catch(() => null);
-    await api.gateway('/v1/auth/sessions/current/device-key', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        public_key: proof.public_key,
-        key_kind: proof.key_kind,
-        challenge: ch.challenge,
-        proof: proof.proof,
-        device_name: info?.device_name || undefined,
-      }),
-      silent: true,
-    });
+    const linked = await api.gateway<{ status?: string; needs_approval?: boolean; pending_id?: string }>(
+      '/v1/auth/sessions/current/device-key',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          public_key: proof.public_key,
+          key_kind: proof.key_kind,
+          challenge: ch.challenge,
+          proof: proof.proof,
+          device_name: info?.device_name || undefined,
+        }),
+        silent: true,
+      }
+    );
+    // the account already has a key on another device (gateway: HTTP 202 needs_approval): this Mac signs nothing
+    // until the person approves it where they are already trusted (panel e0c1281, gateway c233dfd)
+    if (isPendingApproval(linked)) throw new DeviceKeyPendingError(isRu);
     registeredFor = account;
     return true;
-  } catch {
+  } catch (err) {
+    if (err instanceof DeviceKeyPendingError) throw err;
     return false;
+  }
+}
+
+export function isPendingApproval(res: { status?: string; needs_approval?: boolean; pending_id?: string } | null | undefined): boolean {
+  return Boolean(res && (res.needs_approval || res.status === 'needs_approval' || res.status === 'pending'));
+}
+
+/** This Mac's key waits for the person's approval on a trusted device; the decision is not signed meanwhile. */
+export class DeviceKeyPendingError extends Error {
+  constructor(isRu: boolean) {
+    super(
+      isRu
+        ? 'этот Mac ещё не одобрен для подтверждений. Одобри его в панели: Настройки → Безопасность (кнопка «Approve key») или с другого своего устройства, потом нажми ещё раз.'
+        : 'this Mac is not approved for confirmations yet. Approve it in the panel: Settings → Security ("Approve key"), or from another device of yours, then try again.'
+    );
+    this.name = 'DeviceKeyPendingError';
   }
 }
