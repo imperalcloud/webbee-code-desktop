@@ -1,4 +1,4 @@
-import { AgentAccessPanel } from '../../components/AgentAccessPanel';
+import { AgentAccessPanel, rightWord, useAgentShares } from '../../components/AgentAccessPanel';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sendToBackground, sinceText, useLocalWork } from '../../lib/localJobs';
 import { KeyCaps } from '../../components/KeyCaps';
@@ -472,6 +472,12 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   // control from afar: the button's colour from the free door only (no paid call until the person opens it)
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [accessOpen, setAccessOpen] = useState(false);
+  // every id this agent is known by - a share may be given to any of them
+  const agentIdList = useMemo(
+    () => [session.remoteSessionId, session.id, session.activeRunId].filter(Boolean) as string[],
+    [session.remoteSessionId, session.id, session.activeRunId]
+  );
+  const { shares: agentShares } = useAgentShares(agentIdList);
   const { status: remoteStatus } = useRemoteStatus(true, false);
   const remoteRoute = useMemo(() => {
     if (!remoteStatus) return null;
@@ -967,7 +973,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             </button>
             {accessOpen && (
               <div className="absolute right-0 top-full mt-2 z-50 w-[min(360px,calc(100vw-24px))] max-h-[70vh] overflow-y-auto rounded-2xl border border-hair bg-panel shadow-2xl p-3">
-                <AgentAccessPanel agentId={orchestraSessionId} isRu={isRu} />
+                <AgentAccessPanel agentId={orchestraSessionId} agentIds={agentIdList} isRu={isRu} />
               </div>
             )}
           </div>
@@ -1132,6 +1138,27 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           )}
         </div>
       </div>
+
+      {/* what this agent may touch, right under its header (owner 12-13: "I must see it when I open the agent") */}
+      {agentShares && agentShares.length > 0 && (
+        <button
+          type="button"
+          data-testid="agent-access-strip"
+          onClick={() => setAccessOpen(true)}
+          title={isRu ? 'Все доступы агента и его паспорт OSIIF' : 'All of the agent’s access and its OSIIF passport'}
+          className="mx-3 sm:mx-4 mt-2 flex items-center gap-2 rounded-lg border border-hair bg-panel px-3 py-1.5 text-[11px] text-left hover:border-[var(--imp-color-primary)] min-w-0"
+        >
+          <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0" />
+          <span className="font-medium text-body shrink-0">{isRu ? 'Доступы:' : 'Access:'}</span>
+          <span className="truncate text-muted min-w-0">
+            {agentShares
+              .slice(0, 3)
+              .map((sh) => `${sh.resource_label || sh.resource_id} - ${rightWord(sh.right, isRu)}`)
+              .join(' · ')}
+            {agentShares.length > 3 ? (isRu ? ` и ещё ${agentShares.length - 3}` : ` and ${agentShares.length - 3} more`) : ''}
+          </span>
+        </button>
+      )}
 
       {/* Collapsible Enhanced Git Diff Panel (unstaged / staged / untracked + color-coded unified diff) */}
       {gitDiffPanel && (() => {

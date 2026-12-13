@@ -40,27 +40,42 @@ function dateText(v: string | number | null | undefined, isRu: boolean): string 
   return new Date(t).toLocaleDateString(isRu ? 'ru-RU' : 'en-US', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-export const AgentAccessPanel: React.FC<{ agentId: string; isRu: boolean }> = ({ agentId, isRu }) => {
+/** The shares given to an agent, by any of its ids (an agent has a few: local id, cloud session id, run id). */
+export function useAgentShares(agentIds: string[]): { shares: CloudShareRecord[] | null; reload: () => Promise<void> } {
+  const key = agentIds.filter(Boolean).join('|');
   const [shares, setShares] = useState<CloudShareRecord[] | null>(null);
-  const [passport, setPassport] = useState<{ state: 'loading' | 'ok' | 'none'; p?: Passport }>({ state: 'loading' });
-  const [note, setNote] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
+  const reload = useCallback(async () => {
+    const ids = new Set(key.split('|').filter(Boolean));
     const res = await syncCloudShares();
     setShares(
       res.shares.filter(
-        (s) => s.grantee_kind === 'agent' && s.grantee_id === agentId && !['revoked', 'declined', 'expired'].includes(String(s.status || ''))
+        (s) => s.grantee_kind === 'agent' && ids.has(s.grantee_id) && !['revoked', 'declined', 'expired'].includes(String(s.status || ''))
       )
     );
-  }, [agentId]);
+  }, [key]);
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+  return { shares, reload };
+}
+
+export function rightWord(right: string, isRu: boolean): string {
+  return (RIGHT[right] ?? { ru: right, en: right })[isRu ? 'ru' : 'en'];
+}
+
+export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[]; isRu: boolean }> = ({ agentId, agentIds, isRu }) => {
+  const { shares, reload } = useAgentShares(agentIds && agentIds.length ? agentIds : [agentId]);
+  const [passport, setPassport] = useState<{ state: 'loading' | 'ok' | 'none'; p?: Passport }>({ state: 'loading' });
+  const [note, setNote] = useState<string | null>(null);
+
+  const load = reload;
 
   useEffect(() => {
-    void load();
     api
       .gateway<Passport>(`/v1/agents/${encodeURIComponent(agentId)}/passport`, { method: 'GET', silent: true })
       .then((p) => setPassport({ state: 'ok', p }))
       .catch(() => setPassport({ state: 'none' }));
-  }, [agentId, load]);
+  }, [agentId]);
 
   const p = passport.p;
   const icon = (t: string) => (t === 'project' ? <Folder className="h-3 w-3" /> : t === 'conversation' ? <MessageSquare className="h-3 w-3" /> : <User className="h-3 w-3" />);

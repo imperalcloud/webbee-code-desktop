@@ -1548,7 +1548,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
             )}
 
             {/* what this agent may touch: its shares and its OSIIF passport (owner 12-13) */}
-            <AgentAccessPanel agentId={selectedNode.id} isRu={isRu} />
+            <AgentAccessPanel agentId={selectedNode.id} agentIds={[selectedNode.id]} isRu={isRu} />
 
             {/* Orchestra Rooms (Tandem Rooms) membership & role assignment for selected agent */}
             <div data-testid="inspector-orchestra-rooms" className="flex flex-col gap-2">
