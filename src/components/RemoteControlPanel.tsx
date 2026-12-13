@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Globe, Loader2, Radio, Send, ShieldCheck, Power } from 'lucide-react';
+import { Globe, Loader2, Monitor, Radio, Send, ShieldCheck, Smartphone, Power } from 'lucide-react';
 import { DangerButton } from './DangerButton';
 import {
   REMOTE_PLACES,
+  placeAvailable,
   placeName,
   saveRemoteRoute,
   turnOffEverywhere,
@@ -62,7 +63,8 @@ export const RemoteControlPanel: React.FC<{
     }
   };
 
-  const icon = (p: RemotePlace) => (p === 'tg' ? <Send className="h-3.5 w-3.5" /> : <Globe className="h-3.5 w-3.5" />);
+  const icon = (p: RemotePlace) =>
+    p === 'tg' ? <Send className="h-3.5 w-3.5" /> : p === 'ios' ? <Smartphone className="h-3.5 w-3.5" /> : p === 'desktop' ? <Monitor className="h-3.5 w-3.5" /> : <Globe className="h-3.5 w-3.5" />;
 
   return (
     <div className="flex flex-col gap-2.5 min-w-0 text-[11px]" data-testid="remote-control-panel">
@@ -118,14 +120,18 @@ export const RemoteControlPanel: React.FC<{
             {REMOTE_PLACES.map((p) => {
               const on = effective.includes(p);
               const locked = Boolean(sessionId && asAccount);
-              const tgMissing = p === 'tg' && status.telegramLinked === false;
+              const tgMissing = (p === 'tg' && status.telegramLinked === false) || !placeAvailable(p, status);
+              const whyMissing =
+                p === 'tg' && status.telegramLinked === false
+                  ? isRu ? 'не привязан - привяжи в панели' : 'not linked - link it in the panel'
+                  : isRu ? 'будет, когда облако начнёт туда транслировать' : 'when the cloud starts delivering there';
               return (
                 <label
                   key={p}
                   className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 ${
                     on ? 'border-[var(--imp-color-primary)]/50 bg-[var(--imp-color-primary)]/10' : 'border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]'
                   } ${locked || tgMissing ? 'opacity-60' : 'cursor-pointer'}`}
-                  title={tgMissing ? (isRu ? 'Telegram не привязан к аккаунту - привяжи его в панели' : 'Telegram is not linked - link it in the panel') : undefined}
+                  title={tgMissing ? whyMissing : undefined}
                 >
                   <input
                     type="checkbox"
@@ -139,7 +145,7 @@ export const RemoteControlPanel: React.FC<{
                     <span className="font-medium text-[var(--imp-color-text)]">{placeName(p, isRu)}</span>
                     <span className="block text-[10px] text-[var(--imp-color-text-muted)]">
                       {tgMissing
-                        ? isRu ? 'не привязан - привяжи в панели' : 'not linked - link it in the panel'
+                        ? whyMissing
                         : isRu ? 'видно, что делает сессия, и можно писать ей оттуда' : 'see what the session does and write to it from there'}
                     </span>
                   </span>

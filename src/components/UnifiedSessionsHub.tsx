@@ -4,7 +4,7 @@ import { LocalTasksPanel, localRunningCount } from './LocalTasksPanel';
 import { ServersQuickList } from './ServersQuickList';
 import { RemoteControlPanel, remoteSummary } from './RemoteControlPanel';
 import { AgentReplyBox } from './AgentReplyBox';
-import { useRemoteStatus } from '../lib/remoteControl';
+import { routeForSession, useRemoteStatus } from '../lib/remoteControl';
 import { useLocalWork } from '../lib/localJobs';
 import { canReleaseOnThisDevice, needsDeviceRelease } from '../lib/deviceRelease';
 import {
@@ -924,6 +924,22 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                         <span className="text-[var(--imp-color-primary)]">{surface.icon}</span>
                         <span>{isRu ? surface.labelRu : surface.labelEn}</span>
                       </span>
+
+                      {(() => {
+                        // remote control at a glance (owner 12-13): only for a coding session the gateway knows
+                        if (!remoteStatus?.tabs.some((t) => t.session_id === agent.id)) return null;
+                        const route = routeForSession(remoteStatus, agent.id);
+                        if (!route?.enabled || !route.places.length) return null;
+                        return (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 font-medium text-emerald-500"
+                            title={isRu ? `Удалённое управление включено: ${remoteSummary(route, true)}` : `Remote control is on: ${remoteSummary(route, false)}`}
+                          >
+                            <Radio className="h-2.5 w-2.5" />
+                            {remoteSummary(route, isRu)}
+                          </span>
+                        );
+                      })()}
 
                       {agent.roomName && (
                         <span className="inline-flex items-center gap-1 rounded-md bg-[var(--imp-color-primary)]/10 text-[var(--imp-color-primary)] px-1.5 py-0.5 font-medium">

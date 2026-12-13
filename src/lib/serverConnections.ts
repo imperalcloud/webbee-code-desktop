@@ -14,6 +14,10 @@ export interface ServerConnection {
   username: string | null;
   created_at: string;
   last_ok_at: string | null;
+  /** gateway 12-13: why the last check or command could not reach it */
+  last_error_code?: string | null;
+  last_error?: string | null;
+  last_error_at?: string | null;
 }
 
 export type ServerConnectionsResult = { state: 'ok'; items: ServerConnection[] } | { state: 'not_on_plan' };
@@ -63,8 +67,8 @@ export async function addServerConnection(input: NewServerConnection): Promise<v
 export const HOST_KEY_CHANGED = 'host key changed';
 
 /** A real SSH sign-in. `acceptNewHostKey`: the owner trusts the server's new key (after reinstalling it). */
-export async function testServerConnection(id: string, acceptNewHostKey = false): Promise<{ ok: boolean; detail?: string }> {
-  return api.gateway<{ ok: boolean; detail?: string }>(`/v1/connections/${encodeURIComponent(id)}/test`, {
+export async function testServerConnection(id: string, acceptNewHostKey = false): Promise<{ ok: boolean; detail?: string; code?: string }> {
+  return api.gateway<{ ok: boolean; detail?: string; code?: string }>(`/v1/connections/${encodeURIComponent(id)}/test`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ accept_new_host_key: acceptNewHostKey }),
@@ -100,4 +104,22 @@ export function takeServerTrayAction(): ServerTrayAction | null {
   const a = pendingTrayAction;
   pendingTrayAction = null;
   return a;
+}
+
+/** Why a server cannot be reached, in plain words (gateway codes 12-13). */
+export function connectionErrorText(code: string | null | undefined, detail: string | null | undefined, isRu: boolean): string {
+  switch ((code || '').toLowerCase()) {
+    case 'egress_denied':
+      return isRu ? 'Этот адрес закрыт для подключения: можно только публичные серверы.' : 'This address is closed for connections: public servers only.';
+    case 'host_key_changed':
+      return isRu ? 'Сервер сменил свой ключ.' : 'The server changed its key.';
+    case 'auth_failed':
+      return isRu ? 'Сервер не принял ключ или пароль.' : 'The server did not accept the key or password.';
+    case 'unreachable':
+      return isRu ? 'Сервер не отвечает по этому адресу.' : 'The server does not answer at this address.';
+    case 'timeout':
+      return isRu ? 'Сервер не ответил вовремя.' : 'The server did not answer in time.';
+    default:
+      return detail || (isRu ? 'Не удалось подключиться.' : 'Could not connect.');
+  }
 }

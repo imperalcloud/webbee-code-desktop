@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Loader2, Plus, Settings2, Zap } from 'lucide-react';
 import {
+  connectionErrorText,
   connectionStatusTone,
   listServerConnections,
   testServerConnection,
@@ -50,7 +51,7 @@ export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }
     setTesting((t) => ({ ...t, [id]: true }));
     try {
       const r = await testServerConnection(id);
-      setResults((x) => ({ ...x, [id]: r.ok ? (isRu ? 'отвечает' : 'answers') : r.detail || (isRu ? 'не отвечает' : 'does not answer') }));
+      setResults((x) => ({ ...x, [id]: r.ok ? (isRu ? 'отвечает' : 'answers') : connectionErrorText(r.code, r.detail, isRu) }));
     } catch {
       setResults((x) => ({ ...x, [id]: isRu ? 'не отвечает' : 'does not answer' }));
     } finally {
@@ -104,7 +105,7 @@ export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }
                 <div className="text-[10px] font-mono text-[var(--imp-color-text-muted)] truncate">
                   {c.username ? `${c.username}@` : ''}
                   {c.endpoint}
-                  {results[c.id] ? ` · ${results[c.id]}` : ''}
+                  {results[c.id] ? ` · ${results[c.id]}` : c.status === 'error' ? ` · ${connectionErrorText(c.last_error_code, c.last_error, isRu)}` : ''}
                 </div>
               </div>
               <button

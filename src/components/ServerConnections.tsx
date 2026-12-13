@@ -5,6 +5,7 @@ import {
   addServerConnection,
   connectionStatusTone,
   HOST_KEY_CHANGED,
+  connectionErrorText,
   listServerConnections,
   SERVER_TRAY_ACTION_EVENT,
   takeServerTrayAction,
@@ -100,10 +101,10 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
     setResults((r) => ({ ...r, [id]: '' }));
     try {
       const res = await testServerConnection(id, acceptNewKey);
-      setKeyChanged((k) => ({ ...k, [id]: !res.ok && String(res.detail || '').includes(HOST_KEY_CHANGED) }));
+      setKeyChanged((k) => ({ ...k, [id]: !res.ok && (res.code === 'host_key_changed' || String(res.detail || '').includes(HOST_KEY_CHANGED)) }));
       setResults((r) => ({
         ...r,
-        [id]: res.ok ? res.detail || (isRu ? 'Сервер отвечает' : 'The server answers') : res.detail || (isRu ? 'Сервер не отвечает' : 'The server does not answer'),
+        [id]: res.ok ? (isRu ? 'Сервер отвечает' : 'The server answers') : connectionErrorText(res.code, res.detail, isRu),
       }));
     } catch {
       setResults((r) => ({ ...r, [id]: isRu ? 'Сервер не отвечает' : 'The server does not answer' }));
@@ -186,6 +187,9 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
                     {c.endpoint}
                   </p>
                   {results[c.id] && !keyChanged[c.id] && <p className="text-xs text-muted mt-1">{results[c.id]}</p>}
+                  {!results[c.id] && c.status === 'error' && (
+                    <p className="text-xs text-red-500 mt-1">{connectionErrorText(c.last_error_code, c.last_error, isRu)}</p>
+                  )}
                   {keyChanged[c.id] && (
                     <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 flex flex-col gap-1.5">
                       <p className="text-xs text-amber-500 font-medium">

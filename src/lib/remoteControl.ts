@@ -10,8 +10,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 import { invokeCommand, isTauriEnvironment } from './bridge';
 
-export type RemotePlace = 'tg' | 'panel';
-export const REMOTE_PLACES: RemotePlace[] = ['tg', 'panel'];
+/** Where a session can be seen and steered from: Telegram, the web panel, the phone app, this desktop app. */
+export type RemotePlace = 'tg' | 'panel' | 'ios' | 'desktop';
+export const REMOTE_PLACES: RemotePlace[] = ['tg', 'panel', 'ios', 'desktop'];
 
 export interface RemoteRoute {
   enabled: boolean;
@@ -30,6 +31,8 @@ export interface RemoteStatus {
   account: RemoteRoute;
   tabs: RemoteTab[];
   telegramLinked: boolean | null;
+  /** places the gateway can deliver to now; null: it does not say (older gateway - only tg and panel) */
+  available: RemotePlace[] | null;
   /** the door the state came from: the free user door, or the Coding Remote app */
   via: 'door' | 'app';
 }
@@ -47,6 +50,8 @@ function placesOf(state: Record<string, unknown>): RemotePlace[] {
     const s = String(x).toLowerCase();
     if (s === 'tg' || s === 'telegram') out.add('tg');
     if (s === 'panel' || s === 'web') out.add('panel');
+    if (s === 'ios' || s === 'iphone' || s === 'mobile' || s === 'android') out.add('ios');
+    if (s === 'desktop') out.add('desktop');
   }
   return REMOTE_PLACES.filter((p) => out.has(p));
 }
@@ -61,6 +66,7 @@ export function routeOf(state: unknown): RemoteRoute {
 /** PURE. The Coding Remote app's word for a set of places. */
 export function modeOf(route: RemoteRoute): 'tg' | 'panel' | 'both' | 'off' {
   if (!route.enabled || route.places.length === 0) return 'off';
+  // the Coding Remote app knows Telegram and the panel only; the phone and desktop need the user door
   const tg = route.places.includes('tg');
   const panel = route.places.includes('panel');
   return tg && panel ? 'both' : tg ? 'tg' : 'panel';
@@ -83,6 +89,7 @@ export function parseRemoteStatus(raw: unknown, via: 'door' | 'app'): RemoteStat
       };
     }).filter((t) => t.session_id),
     telegramLinked: typeof d.telegram_linked === 'boolean' ? d.telegram_linked : null,
+    available: Array.isArray(d.places_available) ? placesOf({ mirror: d.places_available }) : null,
     via,
   };
 }
@@ -166,7 +173,23 @@ function announce() {
 }
 
 export function placeName(p: RemotePlace, isRu: boolean): string {
-  return p === 'tg' ? 'Telegram' : isRu ? 'Веб-панель' : 'Web panel';
+  if (p === 'tg') return 'Telegram';
+  if (p === 'ios') return isRu ? 'Телефон' : 'Phone';
+  if (p === 'desktop') return isRu ? 'Десктоп' : 'Desktop';
+  return isRu ? 'Веб-панель' : 'Web panel';
+}
+
+/** PURE. Can the gateway deliver to this place now? An older gateway that does not say: only tg and panel. */
+export function placeAvailable(p: RemotePlace, status: RemoteStatus): boolean {
+  if (status.available) return status.available.includes(p);
+  return p === 'tg' || p === 'panel';
+}
+
+/** PURE. The route of one agent session: its own, else the account's (null: not known). */
+export function routeForSession(status: RemoteStatus | null, sessionId: string): RemoteRoute | null {
+  if (!status) return null;
+  const tab = status.tabs.find((t) => t.session_id === sessionId);
+  return tab?.route ?? status.account;
 }
 
 /** The state for a view, refreshed when it changes anywhere in the app; also tells the computer's tray. */
