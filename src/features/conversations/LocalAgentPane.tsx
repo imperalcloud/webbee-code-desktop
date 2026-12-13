@@ -497,6 +497,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   useEffect(() => {
     if (heldHere.length === 0) return;
     const onKey = (e: KeyboardEvent) => {
+      if (!paneVisible()) return;
       const mod = (e.ctrlKey || e.metaKey) && !(e.ctrlKey && e.metaKey);
       if (!(mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b')) return;
       const el = document.activeElement as HTMLElement | null;
@@ -511,6 +512,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   }, [heldHere.length, backgroundHeld]);
 
   const paneRootRef = useRef<HTMLDivElement>(null);
+  /** The chats stay mounted under other screens (owner 12-13): this agent's keys act only while its pane is seen. */
+  const paneVisible = (): boolean => Boolean(paneRootRef.current && paneRootRef.current.offsetParent !== null);
   /** In this agent: nothing focused, the pane's prompt, or a non-typing element of the pane (not the terminal). */
   const inAgentScope = (el: Element | null): boolean => {
     if (!el || el === document.body) return true;
@@ -525,6 +528,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   // Keyboard parity: Cmd/Ctrl+J toggle embedded PTY, Ctrl+T new agent session, Ctrl+Shift+M / Cmd+Shift+M model tier
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!paneVisible()) return;
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
         e.preventDefault();
         setTerminalOpen((v) => !v);

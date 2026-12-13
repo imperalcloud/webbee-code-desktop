@@ -78,7 +78,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
     if (pendingOAuth) {
       oauthSessionIdRef.current = null;
       setOauthSessionId(null);
-      void invokeCommand('cancel_openrouter_oauth_loopback', { sessionId: pendingOAuth }).catch(
+      void invokeCommand('cancel_openrouter_oauth_loopback', { session_id: pendingOAuth }).catch(
         () => {}
       );
     }
@@ -103,7 +103,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       const pendingOAuth = oauthSessionIdRef.current;
       if (pendingOAuth) {
         oauthSessionIdRef.current = null;
-        void invokeCommand('cancel_openrouter_oauth_loopback', { sessionId: pendingOAuth }).catch(
+        void invokeCommand('cancel_openrouter_oauth_loopback', { session_id: pendingOAuth }).catch(
           () => {}
         );
       }
@@ -140,7 +140,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
     try {
       session = await invokeCommand<OAuthLoopbackSession>('start_openrouter_oauth_loopback');
       if (isAborted()) {
-        void invokeCommand('cancel_openrouter_oauth_loopback', { sessionId: session.session_id }).catch(
+        void invokeCommand('cancel_openrouter_oauth_loopback', { session_id: session.session_id }).catch(
           () => {}
         );
         return;
@@ -153,7 +153,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       );
       const start = await api.startOpenRouterOAuth(session.callback_url);
       if (isAborted()) {
-        void invokeCommand('cancel_openrouter_oauth_loopback', { sessionId: session.session_id }).catch(
+        void invokeCommand('cancel_openrouter_oauth_loopback', { session_id: session.session_id }).catch(
           () => {}
         );
         return;
@@ -174,15 +174,15 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       );
       await openExternalBrowser(authUrl);
       if (isAborted()) {
-        void invokeCommand('cancel_openrouter_oauth_loopback', { sessionId: session.session_id }).catch(
+        void invokeCommand('cancel_openrouter_oauth_loopback', { session_id: session.session_id }).catch(
           () => {}
         );
         return;
       }
 
       const cb = await invokeCommand<OAuthLoopbackResult>('wait_openrouter_oauth_loopback', {
-        sessionId: session.session_id,
-        timeoutSecs: 180,
+        session_id: session.session_id,
+        timeout_secs: 180,
       });
       oauthSessionIdRef.current = null;
       setOauthSessionId(null);
@@ -217,7 +217,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       }
     } catch (e: unknown) {
       if (session?.session_id) {
-        void invokeCommand('cancel_openrouter_oauth_loopback', { sessionId: session.session_id }).catch(
+        void invokeCommand('cancel_openrouter_oauth_loopback', { session_id: session.session_id }).catch(
           () => {}
         );
       }
@@ -247,7 +247,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
     setBusyAction('none');
     setProgressStep('');
     if (activeId) {
-      await invokeCommand('cancel_openrouter_oauth_loopback', { sessionId: activeId }).catch(
+      await invokeCommand('cancel_openrouter_oauth_loopback', { session_id: activeId }).catch(
         () => {}
       );
     }

@@ -421,7 +421,7 @@ fn title_of(command: &str) -> String {
 }
 
 /// The commands the agents wait for right now (they can go to the background).
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn jobs_held(session_id: Option<String>) -> Vec<HeldView> {
     let mut out: Vec<HeldView> = held()
         .lock()
@@ -445,7 +445,7 @@ pub fn jobs_held(session_id: Option<String>) -> Vec<HeldView> {
 /// The kernel gave the held command `req_id` its job number `n` (gateway door .../jobs/adopt, called by the
 /// frontend): its folder takes the job's name and the wait ends - the process is not touched. Fails, leaving the
 /// command in front, when it already ended or the name is taken.
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn jobs_release(req_id: String, n: u32) -> Result<String, String> {
     if n == 0 {
         return Err("no job number".into());
@@ -528,7 +528,7 @@ fn prune(base: &Path) {
 }
 
 /// Every job on this machine - this app's and the terminal's - with its state read now.
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn jobs_scan() -> Vec<JobView> {
     static LAST_PRUNE: AtomicU64 = AtomicU64::new(0);
     let base = root();
@@ -583,14 +583,14 @@ fn job_path(name: &str) -> Result<PathBuf, String> {
 }
 
 /// The kernel took the job's end: nothing more to tell it.
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn jobs_mark_reported(name: String, state: String) -> Result<(), String> {
     let p = job_path(&name)?;
     fs::write(p.join(REPORTED), if state.trim().is_empty() { "ended" } else { state.trim() }).map_err(|e| e.to_string())
 }
 
 /// sj.cancel_line: the mark first (the state then reads "cancelled", not "lost"), then the whole group.
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn jobs_cancel(name: String) -> Result<String, String> {
     let p = job_path(&name)?;
     let pid = pid_of(&p);
@@ -605,7 +605,7 @@ pub fn jobs_cancel(name: String) -> Result<String, String> {
 
 /// Stop a command an agent waits for (and every process it started): the agent's call then returns with what it
 /// printed and the stop.
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn jobs_stop_held(req_id: String) -> Result<(), String> {
     let g = held().lock().map_err(|_| "busy".to_string())?;
     let h = g.get(&req_id).ok_or_else(|| "this command is no longer running".to_string())?;
@@ -618,7 +618,7 @@ pub fn jobs_stop_held(req_id: String) -> Result<(), String> {
 }
 
 /// Take an ended job off this computer's list (its folder and log go). A running job is refused: stop it first.
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn jobs_forget(name: String) -> Result<(), String> {
     let p = job_path(&name)?;
     let (state, _) = state_of(&p);
@@ -637,7 +637,7 @@ pub fn jobs_forget(name: String) -> Result<(), String> {
 }
 
 /// The end of a job's output (16 kB, whole lines).
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn jobs_log(name: String) -> Result<String, String> {
     Ok(log_tail(&job_path(&name)?, 16_000))
 }
@@ -652,7 +652,7 @@ pub struct RunningToolView {
 }
 
 /// The tools the agents run right now on this machine.
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn jobs_running_tools() -> Vec<RunningToolView> {
     running_tools()
         .lock()

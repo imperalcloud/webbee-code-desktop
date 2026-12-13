@@ -300,7 +300,10 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
       />
 
       <div className="flex-1 min-h-0 w-full overflow-hidden">
-        {activeNav === 'conversation' && (
+        {/* Chats stay mounted under every other screen (owner 12-13: going to Billing or Settings and back stopped a
+            running marathon and lost "working" - the agents' runtime and their event listeners live in this view);
+            another screen only hides it */}
+        <div className={activeNav === 'conversation' ? 'h-full w-full' : 'hidden'} aria-hidden={activeNav !== 'conversation'}>
           <ConversationsView
             userBalance={user.balance_tokens ?? user.balance}
             settings={settings}
@@ -314,7 +317,7 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
             newChatSignal={newChatSignal}
             enableLocalCoding={true}
           />
-        )}
+        </div>
 
         {activeNav === 'coworking' && enabledModules?.coworking !== false && (
           <CoworkingHubView

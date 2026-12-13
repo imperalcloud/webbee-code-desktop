@@ -1302,7 +1302,7 @@ pub fn tray_set_remote_state(app: AppHandle, enabled: bool, places: Vec<String>)
 }
 
 /// The desktop tells the tray how many servers the user has and how many are unreachable.
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn tray_set_servers_state(
     app: AppHandle,
     total: u32,

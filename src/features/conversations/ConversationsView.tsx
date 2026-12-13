@@ -1345,6 +1345,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           }
         }
 
+        // a step of work means the agent works (owner 12-13: the chat showed steps while the dot was grey and the
+        // prompt said nothing): running comes back on with it; only an ending frame turns it off
+        const WORK_KINDS = ['status', 'phase', 'step', 'thinking', 'answer_delta', 'tool_call', 'tool_result', 'local_tool_done'];
+        if (next !== target && !next.running && !target.running && WORK_KINDS.includes(String(evt.kind))) {
+          next = { ...next, running: true };
+        }
         if (next === target) return prev;
         const copy = [...prev];
         copy[targetIdx] = next;

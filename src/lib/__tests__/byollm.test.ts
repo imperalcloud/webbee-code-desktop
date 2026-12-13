@@ -313,13 +313,13 @@ describe('Desktop BYOLLM v3 — API client, validation & dual-run contracts', ()
 
     const waitRes = await invokeCommand<{ ok: boolean; error?: string }>(
       'wait_openrouter_oauth_loopback',
-      { sessionId: 'preview-session' }
+      { session_id: 'preview-session' }
     );
     expect(waitRes.ok).toBe(false);
 
     const cancelRes = await invokeCommand<{ ok: boolean }>(
       'cancel_openrouter_oauth_loopback',
-      { sessionId: 'preview-session' }
+      { session_id: 'preview-session' }
     );
     expect(cancelRes.ok).toBe(true);
   });

@@ -242,7 +242,7 @@ pub async fn start_openrouter_oauth_loopback() -> Result<OAuthLoopbackSession, S
     })
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn wait_openrouter_oauth_loopback(
     session_id: String,
     timeout_secs: Option<u64>,
@@ -286,7 +286,7 @@ pub async fn wait_openrouter_oauth_loopback(
     }
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn cancel_openrouter_oauth_loopback(session_id: String) -> Result<bool, String> {
     let mut map = oauth_sessions()
         .lock()

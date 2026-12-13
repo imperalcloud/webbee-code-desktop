@@ -234,7 +234,7 @@ pub struct DecisionAssertion {
 
 /// Sign one decision after the person confirmed it with Touch ID (or the Mac's password). The dialog names the
 /// same action and decision that are signed.
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn device_key_sign_decision<R: tauri::Runtime>(
     webview: tauri::Webview<R>,
     account: String,
