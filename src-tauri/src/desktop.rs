@@ -237,12 +237,13 @@ pub fn is_allowed_in_app_url(url: &Url) -> bool {
 
     // Local bundled Tauri SPA / dev server
     if scheme == "tauri" {
-        return true;
+        return url.host_str() == Some("localhost") && url.port().is_none();
     }
     if scheme == "http" {
         if let Some(host) = url.host_str() {
+            // the bundled app on Windows: no port (security review 12-13)
             if host == "tauri.localhost" {
-                return true;
+                return url.port().is_none();
             }
             if (host == "127.0.0.1" || host == "localhost") && url.port() == Some(1420) {
                 return true;
@@ -264,7 +265,7 @@ pub fn is_allowed_in_app_url(url: &Url) -> bool {
         || host == "auth.imperal.io"
         || host == "imperal.io"
         || host.ends_with(".imperal.io")
-        || host == "tauri.localhost"
+        || (host == "tauri.localhost" && url.port().is_none())
     {
         return true;
     }

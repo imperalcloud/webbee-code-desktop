@@ -108,26 +108,38 @@ async fn ask_person(_reason: &str) -> Result<(), String> {
 /// window and may call app commands): a signature always starts here.
 fn local_caller<R: tauri::Runtime>(webview: &tauri::Webview<R>) -> Result<(), String> {
     let url = webview.url().map_err(|e| e.to_string())?;
-    let host = url.host_str().unwrap_or("");
-    let local = url.scheme() == "tauri"
-        || host == "tauri.localhost"
-        || (cfg!(debug_assertions) && (host == "localhost" || host == "127.0.0.1"));
-    if local {
+    if is_app_origin(url.scheme(), url.host_str().unwrap_or(""), url.port()) {
         Ok(())
     } else {
         Err("the device key answers only this app's own window".into())
     }
 }
 
+/// The app's own origin exactly - scheme, host and port (security review 12-13): tauri://localhost on macOS and
+/// Linux, http(s)://tauri.localhost without a port on Windows, the dev server 127.0.0.1:1420 / localhost:1420 only
+/// in a debug build.
+pub fn is_app_origin(scheme: &str, host: &str, port: Option<u16>) -> bool {
+    match (scheme, host, port) {
+        ("tauri", "localhost", None) => true,
+        ("http" | "https", "tauri.localhost", None) => cfg!(target_os = "windows"),
+        ("http", "127.0.0.1" | "localhost", Some(1420)) => cfg!(debug_assertions),
+        _ => false,
+    }
+}
+
+/// The fields of a decision as they may be shown and signed: a strict alphabet, no spaces, line breaks, control
+/// or invisible characters - so what is shown is exactly what is signed and no field can carry another.
+fn plain_field(v: &str, extra: &[char], max: usize) -> Result<String, String> {
+    if v.is_empty() || v.len() > max || !v.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(&c)) {
+        return Err("this decision has a field that cannot be signed".into());
+    }
+    Ok(v.to_string())
+}
+
 /// What the system dialog says, built from the very values that are signed (never a text from the window).
 pub fn dialog_text(action: &str, decision: &str, lang: &str) -> String {
-    let what: String = action
-        .chars()
-        .map(|c| if c == '.' || c == '_' { ' ' } else { c })
-        .filter(|c| !c.is_control())
-        .take(120)
-        .collect();
-    let what = what.trim();
+    // the action exactly as it is signed (it is checked by `plain_field` first)
+    let what = action;
     let ru = lang == "ru";
     let verb = match (decision, ru) {
         ("approve", true) => "разрешить",
@@ -220,10 +232,13 @@ pub async fn device_key_sign_decision<R: tauri::Runtime>(
     lang: String,
 ) -> Result<DecisionAssertion, String> {
     local_caller(&webview)?;
-    let (cid, action, decision) = (confirmation_id.trim().to_string(), action.trim().to_string(), decision.trim().to_string());
-    if cid.is_empty() || !matches!(decision.as_str(), "approve" | "reject" | "answer") {
+    let cid = plain_field(&confirmation_id, &['_', '-'], 128)?;
+    let action = plain_field(&action, &['_', '-', '.'], 120)?;
+    let decision = decision.as_str();
+    if !matches!(decision, "approve" | "reject" | "answer") {
         return Err("nothing to sign".into());
     }
+    let decision = decision.to_string();
     ask_person(&dialog_text(&action, &decision, &lang)).await?;
     let key = load_or_create(&account)?;
     let mut raw = [0u8; 16];
@@ -276,7 +291,22 @@ mod tests {
 
     #[test]
     fn the_dialog_names_what_is_signed_and_nothing_from_outside() {
-        assert_eq!(dialog_text("billing.pay_invoice", "approve", "ru"), "Webbee: разрешить «billing pay invoice»");
-        assert_eq!(dialog_text("x\ny", "approve", "en"), "Webbee: allow \"xy\"");
+        assert_eq!(dialog_text("billing.pay_invoice", "approve", "ru"), "Webbee: разрешить «billing.pay_invoice»");
+        assert!(plain_field("billing.pay_invoice", &['_', '-', '.'], 120).is_ok());
+        assert!(plain_field("x\ny", &['_', '-', '.'], 120).is_err());
+        assert!(plain_field("pay\u{202e}eci", &['_', '-', '.'], 120).is_err());
+        assert!(plain_field("a b", &['_', '-', '.'], 120).is_err());
+        assert!(plain_field("", &['_'], 10).is_err());
+        assert!(plain_field(&"a".repeat(121), &['_'], 120).is_err());
+    }
+
+    #[test]
+    fn only_the_apps_own_origin_may_sign() {
+        assert!(is_app_origin("tauri", "localhost", None));
+        assert!(!is_app_origin("tauri", "localhost", Some(8080)));
+        assert!(!is_app_origin("https", "panel.imperal.io", None));
+        assert!(!is_app_origin("https", "tauri.localhost.evil.com", None));
+        assert!(!is_app_origin("http", "localhost", Some(3000)));
+        assert_eq!(is_app_origin("http", "tauri.localhost", None), cfg!(target_os = "windows"));
     }
 }
