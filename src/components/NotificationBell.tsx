@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useExclusivePopover } from '../lib/popover';
 import { Bell, BellOff, Volume2, VolumeX } from 'lucide-react';
 import { api, type BellNotification } from '../lib/api';
 import { playWebbeeNotificationSound } from '../lib/notifications';
@@ -103,7 +102,7 @@ export const NotificationBell: React.FC<{
       }).catch(() => {});
     });
   }, [open, load]);
-  useExclusivePopover('notifications', open, () => setOpen(false), boxRef);
+  // open/close is the header's (open + onOpenChange): the header's popover rule covers the bell too
 
   const label = isRu ? 'Уведомления' : 'Notifications';
   return (

@@ -312,6 +312,59 @@ pub fn should_disable_webkit_dmabuf(
     has_nvidia
 }
 
+/// Webbee's face for the Linux desktop shell (owner 12-13: KDE showed the Wayland "W" in the window frame and
+/// notifications came without the avatar). The shell finds a window's icon through a .desktop entry named like the
+/// window's app id; the installers name theirs differently and an AppImage has none. So at every start the app puts
+/// its avatar and hidden entries for both possible app ids (binary name and bundle id) into the user's folders.
+/// Works the same on KDE, GNOME, XFCE, X11 and Wayland; nothing is rewritten when it is already right.
+pub const LINUX_APP_IDS: [&str; 2] = ["webbee-code-desktop", "io.imperal.webbee.desktop"];
+const WEBBEE_ICON_PNG: &[u8] = include_bytes!("../icons/128x128@2x.png");
+
+pub fn linux_desktop_entry(app_id: &str, exec: &str, icon_path: &str) -> String {
+    format!(
+        "[Desktop Entry]\nType=Application\nName=Webbee Desktop\nComment=Webbee - your AI workspace\nExec=\"{exec}\" %U\nIcon={icon_path}\nStartupWMClass={app_id}\nCategories=Development;Utility;\nNoDisplay=true\nTerminal=false\n"
+    )
+}
+
+fn write_if_changed(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    if std::fs::read(path).map(|old| old == bytes).unwrap_or(false) {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, bytes)
+}
+
+/// Where the avatar lives for notifications (absolute path, so no icon theme lookup is needed).
+pub fn linux_icon_path() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join("icons/hicolor/256x256/apps").join(format!("{}.png", LINUX_APP_IDS[0])))
+}
+
+pub fn ensure_linux_desktop_identity() {
+    #[cfg(target_os = "linux")]
+    {
+        let Some(data) = dirs::data_dir() else { return };
+        let exec = std::env::var("APPIMAGE")
+            .ok()
+            .filter(|p| !p.is_empty())
+            .or_else(|| std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| LINUX_APP_IDS[0].to_string());
+        for id in LINUX_APP_IDS {
+            let icon = data.join("icons/hicolor/256x256/apps").join(format!("{id}.png"));
+            if let Err(e) = write_if_changed(&icon, WEBBEE_ICON_PNG) {
+                eprintln!("[desktop] icon {}: {e}", icon.display());
+                continue;
+            }
+            let entry = linux_desktop_entry(id, &exec, &icon.to_string_lossy());
+            let file = data.join("applications").join(format!("{id}.desktop"));
+            if let Err(e) = write_if_changed(&file, entry.as_bytes()) {
+                eprintln!("[desktop] entry {}: {e}", file.display());
+            }
+        }
+    }
+}
+
 /// Apply Linux-specific WebKitGTK stability & resource optimizations before GTK/Tauri
 /// initializes (must run on the main thread before spawning threads or WebViews).
 pub fn apply_linux_runtime_optimizations() {
@@ -864,9 +917,19 @@ pub async fn send_os_notification(
             #[cfg(target_os = "linux")]
             {
                 let mut cmd = std::process::Command::new("notify-send");
+                // the avatar by absolute path + the entry that names the app: right on any shell
+                let icon_arg = format!(
+                    "--icon={}",
+                    linux_icon_path()
+                        .filter(|p| p.is_file())
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| LINUX_APP_IDS[0].to_string())
+                );
+                let hint_arg = format!("--hint=string:desktop-entry:{}", LINUX_APP_IDS[0]);
                 cmd.args([
                     "--app-name=Webbee Desktop",
-                    "--icon=webbee-desktop",
+                    icon_arg.as_str(),
+                    hint_arg.as_str(),
                     "--",
                     &final_title,
                     &final_body,
@@ -889,7 +952,7 @@ pub async fn send_os_notification(
                 let script = r#"
 Add-Type -AssemblyName System.Windows.Forms
 $n = New-Object System.Windows.Forms.NotifyIcon
-$n.Icon = [System.Drawing.SystemIcons]::Information
+$n.Icon = try { [System.Drawing.Icon]::ExtractAssociatedIcon($env:WEBBEE_NOTIF_EXE) } catch { [System.Drawing.SystemIcons]::Information }
 $n.BalloonTipTitle = $env:WEBBEE_NOTIF_TITLE
 $n.BalloonTipText = $env:WEBBEE_NOTIF_BODY
 $n.Visible = $true
@@ -901,6 +964,11 @@ $n.Dispose()
                     .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script])
                     .env("WEBBEE_NOTIF_TITLE", &final_title)
                     .env("WEBBEE_NOTIF_BODY", &final_body)
+                    // Webbee's own icon from its exe instead of the system "i"
+                    .env(
+                        "WEBBEE_NOTIF_EXE",
+                        std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+                    )
                     .creation_flags(CREATE_NO_WINDOW)
                     .status()
                     .map_err(|e| format!("Failed to invoke Windows notification: {}", e))?;
@@ -921,6 +989,30 @@ $n.Dispose()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_entry_names_the_window_and_the_avatar() {
+        let e = linux_desktop_entry("webbee-code-desktop", "/opt/Webbee.AppImage", "/home/u/.local/share/icons/hicolor/256x256/apps/webbee-code-desktop.png");
+        assert!(e.contains("StartupWMClass=webbee-code-desktop"));
+        assert!(e.contains("Icon=/home/u/.local/share/icons/hicolor/256x256/apps/webbee-code-desktop.png"));
+        assert!(e.contains("Exec=\"/opt/Webbee.AppImage\" %U"));
+        assert!(e.contains("NoDisplay=true"));
+        assert!(!WEBBEE_ICON_PNG.is_empty() && WEBBEE_ICON_PNG.starts_with(&[0x89, b'P', b'N', b'G']));
+    }
+
+    #[test]
+    fn write_if_changed_leaves_a_right_file_alone() {
+        let dir = std::env::temp_dir().join(format!("webbee-wic-{}", std::process::id()));
+        let f = dir.join("a/b.txt");
+        write_if_changed(&f, b"one").unwrap();
+        let m1 = std::fs::metadata(&f).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        write_if_changed(&f, b"one").unwrap();
+        assert_eq!(std::fs::metadata(&f).unwrap().modified().unwrap(), m1);
+        write_if_changed(&f, b"two").unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"two");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn test_panel_origin_strict_https_only() {

@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useMemo } from 'react';
+import React, { useEffect, createContext, useContext, useMemo } from 'react';
+import { setUiLanguage } from './acceptLanguage';
 import { DeclarativeRenderer, UINode } from '@imperal/ui-kit';
 import type { LanguageMode } from '../types';
 import { EN_MESSAGES } from './i18n/en';
@@ -39,6 +40,8 @@ export const I18nProvider: React.FC<{
   children: React.ReactNode;
 }> = ({ language, children }) => {
   const locale = resolveLocale(language);
+  // the interface language goes with every request to Imperal (lib/acceptLanguage)
+  useEffect(() => setUiLanguage(locale), [locale]);
   const value = useMemo<I18nContextValue>(
     () => ({
       locale,

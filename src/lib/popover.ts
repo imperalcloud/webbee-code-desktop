@@ -27,12 +27,16 @@ export function useExclusivePopover(
   if (!idRef.current) idRef.current = `${name}#${++seq}`;
   const closeRef = useRef(close);
   closeRef.current = close;
+  // only an open popover is told to close: a closed one must not touch state (owner 12-13: telling the closed Start
+  // launcher to close re-rendered the app and shut the header menu that had just opened)
+  const openRef = useRef(open);
+  openRef.current = open;
 
   // another popover opened -> close this one
   useEffect(() => {
     const me = idRef.current;
     const l: Listener = (openedId) => {
-      if (openedId !== me) closeRef.current();
+      if (openedId !== me && openRef.current) closeRef.current();
     };
     listeners.add(l);
     return () => {
@@ -43,9 +47,24 @@ export function useExclusivePopover(
   useEffect(() => {
     if (!open) return;
     announce(idRef.current);
-    const onBlur = () => closeRef.current();
+    // a click in the title-bar strip blurs the window for a moment and gives focus back (owner 12-13: the top
+    // buttons flashed and closed); close only when the focus really left - the menu-bar icon, another app
+    let blurTimer: number | undefined;
+    const onBlur = () => {
+      window.clearTimeout(blurTimer);
+      blurTimer = window.setTimeout(() => {
+        if (!document.hasFocus()) closeRef.current();
+      }, 250);
+    };
+    const onFocus = () => window.clearTimeout(blurTimer);
     window.addEventListener('blur', onBlur);
-    if (!outside) return () => window.removeEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
+    const offBlur = () => {
+      window.clearTimeout(blurTimer);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
+    };
+    if (!outside) return offBlur;
     const onPointerDown = (e: MouseEvent) => {
       const root = rootRef.current;
       if (root && !root.contains(e.target as Node)) closeRef.current();
@@ -58,7 +77,7 @@ export function useExclusivePopover(
     return () => {
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKey);
-      window.removeEventListener('blur', onBlur);
+      offBlur();
     };
   }, [open, rootRef, outside]);
 }

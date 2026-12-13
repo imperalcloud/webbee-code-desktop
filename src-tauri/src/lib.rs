@@ -45,6 +45,7 @@ fn greet(name: &str) -> String {
 #[cfg(desktop)]
 pub fn run() {
     desktop::apply_linux_runtime_optimizations();
+    desktop::ensure_linux_desktop_identity();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
