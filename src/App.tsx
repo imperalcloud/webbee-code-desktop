@@ -1,13 +1,14 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { PortalDots, PortalLoader } from './components/PortalLoader';
 import { HiveAtmosphere } from '@imperal/ui-kit';
 import {
   Cpu,
   Database,
-  RefreshCw,
   Settings,
   ShoppingBag,
   Sparkles,
   Terminal as TerminalIcon,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   DWorkspaceShell,
@@ -54,7 +55,6 @@ import { SERVER_CONNECTIONS_CHANGED } from './components/ServerConnections';
 import { clearOutbox, isNetworkFailure, setOutboxOwner, startOutboxWorker } from './lib/outbox';
 import { getConnectivity, subscribeConnectivity, startConnectivity } from './lib/connectivity';
 import { getNextAgentModelTier } from './features/code/codeCommands';
-import { ImperalLogo } from './components/BrandIcons';
 import { useSectionHints } from './components/SectionHintBar';
 import { api } from './lib/api';
 import { resolveBootAuthSession } from './lib/authBootstrap';
@@ -1284,21 +1284,22 @@ export function App() {
             <HiveAtmosphere density="rich" />
             <div data-macos-titlebar data-tauri-drag-region className="relative z-10 h-11 w-full shrink-0" />
             <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-5 pb-11 px-4 text-center">
-              <div className="relative flex items-center justify-center">
-                <div className="absolute h-40 w-40 rounded-full bg-[var(--imp-color-primary)]/20 blur-3xl animate-pulse" aria-hidden="true" />
-                <ImperalLogo className="relative h-[84px] w-[84px] text-white drop-shadow-[0_0_24px_rgba(79,134,247,0.45)]" title="Imperal" />
-              </div>
-              <div className="flex flex-col items-center gap-1">
-                <div className="text-base font-semibold tracking-tight text-white">
+              <PortalLoader />
+              <div className="flex flex-col items-center gap-1.5">
+                <div className="text-lg font-semibold tracking-tight text-white">
                   {platformCaps.isMobile ? 'Webbee Mobile' : 'Webbee Desktop'}
                 </div>
-                <div className="text-xs font-medium uppercase tracking-[0.2em] text-white/50">Imperal Cloud OS</div>
+                <div className="text-xs font-medium uppercase tracking-[0.28em] text-white/50">Imperal Cloud OS</div>
+                <div className="mt-2 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-2xs text-white/70 backdrop-blur">
+                  <ShieldCheck className="h-3 w-3 text-emerald-400" />
+                  <span>ICNLI-compliant</span>
+                  <span className="text-white/30">·</span>
+                  <span>{resolvedLocale === 'ru' ? 'экосистема Imperal' : 'the Imperal ecosystem'}</span>
+                </div>
               </div>
-              <div className="text-xs text-white/70 flex items-center gap-2">
-                <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary shrink-0" />
-                <span>
-                  {resolvedLocale === 'ru' ? 'Подключение к Imperal Cloud OS...' : 'Connecting to Imperal Cloud OS...'}
-                </span>
+              <div className="text-xs text-white/70 flex items-center gap-2.5">
+                <span>{resolvedLocale === 'ru' ? 'Подключение к Imperal Cloud OS' : 'Connecting to Imperal Cloud OS'}</span>
+                <PortalDots />
               </div>
             </div>
           </div>

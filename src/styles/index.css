@@ -470,3 +470,17 @@
     color: var(--tier-c1);
   }
 }
+
+/* PortalLoader - the entrance of the ecosystem: a beam runs around the hive ring, a glow breathes */
+@keyframes portal-beam-run { to { stroke-dashoffset: -100; } }
+@keyframes portal-glow-breathe { 0%, 100% { opacity: 0.45; transform: scale(0.92); } 50% { opacity: 0.85; transform: scale(1.06); } }
+@keyframes portal-dot { 0%, 80%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+.portal-loader-beam { stroke-dasharray: 22 78; animation: portal-beam-run 2.4s linear infinite; filter: drop-shadow(0 0 6px rgb(96 165 250 / 0.7)); }
+.portal-loader-beam-2 { stroke-dasharray: 8 92; animation-duration: 3.6s; animation-direction: reverse; opacity: 0.7; }
+.portal-loader-glow { background: radial-gradient(circle, rgb(79 134 247 / 0.45), rgb(245 179 0 / 0.12) 55%, transparent 72%); filter: blur(18px); animation: portal-glow-breathe 3.2s ease-in-out infinite; }
+.portal-dots > span { width: 4px; height: 4px; border-radius: 9999px; background: var(--imp-color-primary); animation: portal-dot 1.2s ease-in-out infinite; }
+.portal-dots > span:nth-child(2) { animation-delay: 0.15s; }
+.portal-dots > span:nth-child(3) { animation-delay: 0.3s; }
+@media (prefers-reduced-motion: reduce) {
+  .portal-loader-beam, .portal-loader-glow, .portal-dots > span { animation: none; }
+}

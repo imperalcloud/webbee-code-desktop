@@ -799,7 +799,7 @@ export const StartLauncher: React.FC = () => {
         ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-label={isRu ? 'App Launchpad — Мои приложения и Маркетплейс' : 'App Launchpad — My apps & Store'}
+        aria-label={isRu ? 'App Launchpad — Мои приложения и Маркетплейс' : 'App Launchpad — My apps & Marketplace'}
         data-testid="start-launcher-popover"
         className="w-full max-w-[640px] max-h-[min(680px,calc(100dvh-64px))] rounded-2xl border border-hair bg-panel/98 backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden"
       >
@@ -854,8 +854,8 @@ export const StartLauncher: React.FC = () => {
                     ? 'Поиск приложений, команд и разделов...'
                     : 'Search my apps, commands & workspace...'
                   : isRu
-                    ? 'Поиск приложений в Store...'
-                    : 'Search Imperal Store...'
+                    ? 'Поиск в Маркетплейсе...'
+                    : 'Search the Marketplace...'
               }
               className="w-full rounded-xl border border-hair bg-app pl-9 pr-8 py-2 text-xs text-body placeholder:text-subtle focus:outline-none focus:border-[var(--imp-color-primary)] transition-colors"
             />
@@ -904,7 +904,7 @@ export const StartLauncher: React.FC = () => {
               }`}
             >
               <ShoppingBag className="h-3.5 w-3.5 text-primary" />
-              <span>{isRu ? 'Магазин' : 'Store'}</span>
+              <span>{isRu ? 'Маркетплейс' : 'Marketplace'}</span>
               <span className="text-2xs font-mono text-muted" title={isRu ? `Загружено ${catalog.length} из ${storeTotal ?? '…'}` : `${catalog.length} of ${storeTotal ?? '…'} loaded`}>
                 {storeTotal ?? '…'}
               </span>
@@ -967,15 +967,15 @@ export const StartLauncher: React.FC = () => {
                       ? 'Ничего не найдено среди ваших приложений и команд.'
                       : 'No matching apps or commands.'
                     : isRu
-                      ? 'Нет установленных расширений — откройте Магазин.'
-                      : 'No installed apps yet — browse the Store.'}
+                      ? 'Нет установленных приложений — откройте Маркетплейс.'
+                      : 'No installed apps yet — open the Marketplace.'}
                 </div>
                 <button
                   type="button"
                   onClick={() => setTab('store')}
                   className="mt-1 px-3 py-1.5 rounded-lg bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/35 text-primary text-xs font-medium hover:bg-[var(--imp-color-primary)]/20 transition-colors"
                 >
-                  {isRu ? 'Открыть Магазин' : 'Browse Store'}
+                  {isRu ? 'Открыть Маркетплейс' : 'Open the Marketplace'}
                 </button>
               </div>
             ) : (
@@ -1085,7 +1085,7 @@ export const StartLauncher: React.FC = () => {
             )
           ) : filteredStoreCatalog.length === 0 ? (
             <div className="py-10 text-center text-xs text-muted">
-              {isRu ? 'В магазине ничего не найдено.' : 'No apps found in Store.'}
+              {isRu ? 'В Маркетплейсе ничего не найдено.' : 'Nothing found in the Marketplace.'}
             </div>
           ) : (
             <div className="flex flex-col gap-1.5">
@@ -1189,7 +1189,7 @@ export const StartLauncher: React.FC = () => {
               className="inline-flex items-center gap-1 text-primary hover:underline font-medium"
             >
               <ShoppingBag className="h-3 w-3" />
-              <span>{isRu ? 'Полный каталог' : 'Full Store'}</span>
+              <span>{isRu ? 'Весь Маркетплейс' : 'The whole Marketplace'}</span>
             </button>
             <button
               type="button"
