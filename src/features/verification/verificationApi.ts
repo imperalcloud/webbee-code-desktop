@@ -440,8 +440,10 @@ export function mergeAgentSessions(
     }
 
     const mergedUpdatedAt = Math.max(existing.updatedAt ?? 0, live.updatedAt ?? 0) || undefined;
+    // the live row is the fresher fact (owner 12-13: a working AI agent showed as waiting from its room record):
+    // working in the live list wins; otherwise the live state fills an idle one
     const mergedState =
-      existing.state === "idle" && live.state !== "idle" ? live.state : existing.state;
+      live.state === "work" ? "work" : existing.state === "idle" && live.state !== "idle" ? live.state : existing.state;
 
     byId.set(live.id, {
       ...existing,

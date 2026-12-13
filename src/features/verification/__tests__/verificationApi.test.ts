@@ -482,3 +482,14 @@ describe('MCP sessions from live-sessions (gateway 12-13)', () => {
   });
 });
 
+describe('a working live session wins over its room record', () => {
+  it('room says waiting, live says running -> working', async () => {
+    const { mergeAgentSessions } = await import('../verificationApi');
+    const [a] = mergeAgentSessions(
+      [{ id: 'mcp-x', state: 'wait', source: 'rooms' }],
+      [{ id: 'mcp-x', state: 'work', source: 'live-sessions', moved_at: 1 }]
+    );
+    expect(a.state).toBe('work');
+  });
+});
+
