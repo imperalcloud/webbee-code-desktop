@@ -17,7 +17,7 @@ export function useExclusivePopover(
   name: string,
   open: boolean,
   close: () => void,
-  rootRef: RefObject<HTMLElement | null>,
+  rootRef: RefObject<HTMLElement | null> | Array<RefObject<HTMLElement | null>>,
   /** false: the popover keeps its own outside-click/keys (e.g. the Start launcher) and only joins the one-at-a-time rule */
   opts: { outside?: boolean } = {}
 ): void {
@@ -66,8 +66,8 @@ export function useExclusivePopover(
     };
     if (!outside) return offBlur;
     const onPointerDown = (e: MouseEvent) => {
-      const root = rootRef.current;
-      if (root && !root.contains(e.target as Node)) closeRef.current();
+      const roots = (Array.isArray(rootRef) ? rootRef : [rootRef]).map((r) => r.current).filter(Boolean) as HTMLElement[];
+      if (roots.length && !roots.some((r) => r.contains(e.target as Node))) closeRef.current();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') closeRef.current();

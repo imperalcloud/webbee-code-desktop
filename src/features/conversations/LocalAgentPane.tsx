@@ -41,7 +41,6 @@ import {
 } from 'lucide-react';
 import { AgentMessageCard } from '../../components/AgentMessageCard';
 import { TierLabel } from '../../components/TierLabel';
-import { IdChip } from '../../components/IdChip';
 import { WebbeeAvatar } from '../../components/WebbeeAvatar';
 import { AgentMsgFooter } from '../../components/AgentMsgFooter';
 import { isAgentMessage } from '../../lib/agentMessage';
@@ -445,6 +444,10 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const accessRootRef = useRef<HTMLDivElement>(null);
   useExclusivePopover('agent-remote', remoteOpen, () => setRemoteOpen(false), remoteRootRef);
   useExclusivePopover('agent-access', accessOpen, () => setAccessOpen(false), accessRootRef);
+  const headerRowRef = useRef<HTMLDivElement>(null);
+  const diffBtnRef = useRef<HTMLButtonElement>(null);
+  const diffPanelRef = useRef<HTMLDivElement>(null);
+  useExclusivePopover('agent-diff', Boolean(gitDiffPanel), () => setGitDiffPanel(null), [diffBtnRef, diffPanelRef]);
   // every id this agent is known by - a share may be given to any of them
   const agentIdList = useMemo(
     () => [session.remoteSessionId, session.id, session.activeRunId].filter(Boolean) as string[],
@@ -863,12 +866,12 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
   return (
     <div
-      className="flex-1 min-w-0 min-h-0 flex flex-col bg-app overflow-hidden"
+      className="relative flex-1 min-w-0 min-h-0 flex flex-col bg-app overflow-hidden"
       data-testid="local-agent-pane"
       data-session-slot={session.slotId}
     >
       {/* Compact Session Header Bar */}
-      <div className="min-h-14 px-3 sm:px-4 py-2 border-b border-hair bg-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div ref={headerRowRef} className="relative z-20 min-h-14 px-3 sm:px-4 py-2 border-b border-hair bg-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -889,42 +892,45 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             }`}
           />
 
-          <span className="text-xs font-semibold text-body truncate max-w-[180px]">
-            {session.title}
-          </span>
-          {/* the agent's id, shown plainly and copied in one click for sharing (owner 12-12) */}
-          <IdChip id={orchestraSessionId || session.id} isRu={isRu} />
-
-          {/* Folder / cwd binding pill */}
-          <button
-            type="button"
-            data-testid="agent-pick-folder-btn"
-            onClick={() => void onPickFolder()}
-            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-hair bg-app hover:border-[var(--imp-color-primary)] text-xs text-body transition-colors min-w-0 max-w-[240px]"
-            title={
-              session.project?.path ||
-              (isRu ? 'Выбрать рабочую папку агента' : 'Pick isolated working folder for this agent')
-            }
-          >
-            <FolderOpen className="h-3 w-3 text-primary shrink-0" />
-            <span className="font-mono truncate">
-              {session.project ? session.project.name : t('machine.pick_local_folder')}
-            </span>
-          </button>
-
-          {session.project?.git_branch && (
-            <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-app border border-hair font-mono text-2xs text-muted shrink-0">
-              <GitBranch className="h-3 w-3 text-primary" />
-              <span>{session.project.git_branch}</span>
-            </span>
-          )}
-
-          {session.kind === 'remote' && session.remoteSessionId && (
-            <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 font-mono text-2xs text-primary shrink-0">
-              <Radio className="h-2.5 w-2.5" />
-              <span>{session.remoteSessionId.slice(0, 12)}</span>
-            </span>
-          )}
+          {/* one line of identity (owner 12-13: the top was a mess of chips): the name, and under it the folder and
+              branch; the id is copied by clicking the name */}
+          <div className="min-w-0 flex flex-col">
+            <button
+              type="button"
+              onClick={() => void navigator.clipboard?.writeText(orchestraSessionId || session.id)}
+              title={`${isRu ? 'ID агента' : 'Agent ID'}: ${orchestraSessionId || session.id} - ${isRu ? 'нажми, чтобы скопировать' : 'click to copy'}`}
+              className="text-sm font-semibold text-body truncate max-w-[260px] text-left hover:text-primary transition-colors"
+            >
+              {session.title}
+            </button>
+            <button
+              type="button"
+              data-testid="agent-pick-folder-btn"
+              onClick={() => void onPickFolder()}
+              className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-body transition-colors min-w-0 max-w-[320px] text-left"
+              title={
+                session.project?.path ||
+                (isRu ? 'Выбрать рабочую папку агента' : 'Pick isolated working folder for this agent')
+              }
+            >
+              <FolderOpen className="h-3 w-3 text-primary shrink-0" />
+              <span className="truncate">{session.project ? session.project.name : t('machine.pick_local_folder')}</span>
+              {session.project?.git_branch && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <GitBranch className="h-3 w-3 text-primary shrink-0" />
+                  <span className="truncate">{session.project.git_branch}</span>
+                </>
+              )}
+              {session.kind === 'remote' && session.remoteSessionId && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <Radio className="h-3 w-3 text-primary shrink-0" />
+                  <span>{isRu ? 'в облаке' : 'in the cloud'}</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -994,6 +1000,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           </div>
 
           <button
+            ref={diffBtnRef}
             type="button"
             data-testid="agent-diff-toggle-btn"
             onClick={() => {
@@ -1040,7 +1047,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               <span
                 data-testid="agent-session-glance"
                 title={`${isRu ? 'За эту сессию' : 'This session'}: ${steps} ${isRu ? 'шагов' : 'steps'} · ${usageChip(session.usage, t)}`}
-                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-app border border-hair text-2xs text-muted tabular-nums"
+                className="hidden md:inline-flex items-center gap-1.5 px-1 text-2xs text-muted tabular-nums"
               >
                 {steps > 0 && (
                   <span className="inline-flex items-center gap-1">
@@ -1122,27 +1129,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         </div>
       </div>
 
-      {/* what this agent may touch, right under its header (owner 12-13: "I must see it when I open the agent") */}
-      {agentShares && agentShares.length > 0 && (
-        <button
-          type="button"
-          data-testid="agent-access-strip"
-          onClick={() => setAccessOpen(true)}
-          title={isRu ? 'Все доступы агента и его паспорт OSIIF' : 'All of the agent’s access and its OSIIF passport'}
-          className="mx-3 sm:mx-4 mt-2 flex items-center gap-2 rounded-lg border border-hair bg-panel px-3 py-1.5 text-xs text-left hover:border-[var(--imp-color-primary)] min-w-0"
-        >
-          <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0" />
-          <span className="font-medium text-body shrink-0">{isRu ? 'Доступы:' : 'Access:'}</span>
-          <span className="truncate text-muted min-w-0">
-            {agentShares
-              .slice(0, 3)
-              .map((sh) => `${sh.resource_label || sh.resource_id} - ${rightWord(sh.right, isRu)}`)
-              .join(' · ')}
-            {agentShares.length > 3 ? (isRu ? ` и ещё ${agentShares.length - 3}` : ` and ${agentShares.length - 3} more`) : ''}
-          </span>
-        </button>
-      )}
-
       {/* Collapsible Enhanced Git Diff Panel (unstaged / staged / untracked + color-coded unified diff) */}
       {gitDiffPanel && (() => {
         const entries = gitDiffPanel.status?.entries ?? [];
@@ -1161,8 +1147,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         }
         return (
           <div
+            ref={diffPanelRef}
             data-testid="agent-git-diff-panel"
-            className="border-b border-hair bg-panel/95 shrink-0 max-h-[340px] flex flex-col"
+            // over the chat, under the header (owner 12-13: it pushed the chat down); one popover at a time
+            style={{ top: (headerRowRef.current?.offsetHeight ?? 56) + 6 }}
+            className="absolute left-3 right-3 z-30 rounded-2xl border border-hair bg-panel shadow-2xl max-h-[60vh] flex flex-col overflow-hidden"
           >
             <div className="px-3.5 py-1.5 border-b border-hair flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 min-w-0">
