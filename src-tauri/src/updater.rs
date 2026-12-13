@@ -1591,6 +1591,39 @@ pub fn start_mandatory_background_updater(app: AppHandle) {
     });
 }
 
+/// The folder the running app is installed in (on macOS the folder holding Webbee Desktop.app).
+fn install_dir() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    #[cfg(target_os = "macos")]
+    {
+        let mut p = exe.as_path();
+        while let Some(parent) = p.parent() {
+            if p.extension().map(|e| e == "app").unwrap_or(false) {
+                return Some(parent.to_path_buf());
+            }
+            p = parent;
+        }
+    }
+    exe.parent().map(|p| p.to_path_buf())
+}
+
+/// Can the update be written where the app lives? A test file is created and removed; no rights -> a plain
+/// message before anything quits (the old updater found out only after quitting and left the old version).
+pub fn install_dir_writable() -> Result<(), String> {
+    let Some(dir) = install_dir() else { return Ok(()) };
+    let probe = dir.join(format!(".webbee-update-probe-{}", std::process::id()));
+    match fs::write(&probe, b"") {
+        Ok(()) => {
+            let _ = fs::remove_file(&probe);
+            Ok(())
+        }
+        Err(_) => Err(format!(
+            "The update cannot be written to {} - no permission to write there. Move Webbee Desktop to your Applications folder (or give your account write access) and try again; nothing was closed.",
+            dir.display()
+        )),
+    }
+}
+
 #[tauri::command]
 pub async fn get_update_status() -> Result<UpdateStatus, String> {
     Ok(current_status_snapshot())
@@ -1616,6 +1649,8 @@ pub async fn restart_to_update(app: AppHandle) -> Result<(), String> {
     }
 
     verify_staged_record_on_disk(&record)?;
+    // spec section 10.2: say it BEFORE quitting when the new version cannot be written where the app lives
+    install_dir_writable()?;
 
     let applying = UpdateStatus {
         status: UpdatePhase::Applying,

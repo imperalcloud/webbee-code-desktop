@@ -1,3 +1,4 @@
+import { AgentAccessPanel } from '../../components/AgentAccessPanel';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sendToBackground, sinceText, useLocalWork } from '../../lib/localJobs';
 import { KeyCaps } from '../../components/KeyCaps';
@@ -470,6 +471,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
   // control from afar: the button's colour from the free door only (no paid call until the person opens it)
   const [remoteOpen, setRemoteOpen] = useState(false);
+  const [accessOpen, setAccessOpen] = useState(false);
   const { status: remoteStatus } = useRemoteStatus(true, false);
   const remoteRoute = useMemo(() => {
     if (!remoteStatus) return null;
@@ -948,6 +950,27 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
         <div className="flex items-center gap-1.5 shrink-0">
           {connectedSessionsSlot}
+
+          {/* what this agent may touch: shares given to it and its OSIIF passport (owner 12-13) */}
+          <div className="relative">
+            <button
+              type="button"
+              data-testid="agent-access-btn"
+              onClick={() => setAccessOpen((v) => !v)}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+                accessOpen ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body' : 'border-hair bg-app hover:border-[var(--imp-color-primary)] text-muted hover:text-body'
+              }`}
+              title={isRu ? 'Что расшарено этому агенту и его паспорт OSIIF' : 'What is shared with this agent and its OSIIF passport'}
+            >
+              <ShieldCheck className="h-3 w-3 text-primary" />
+              <span className="hidden sm:inline">{isRu ? 'Доступ' : 'Access'}</span>
+            </button>
+            {accessOpen && (
+              <div className="absolute right-0 top-full mt-2 z-50 w-[min(360px,calc(100vw-24px))] max-h-[70vh] overflow-y-auto rounded-2xl border border-hair bg-panel shadow-2xl p-3">
+                <AgentAccessPanel agentId={orchestraSessionId} isRu={isRu} />
+              </div>
+            )}
+          </div>
 
           {/* control this session from afar: Telegram / web panel (owner 12-13) */}
           <div className="relative">

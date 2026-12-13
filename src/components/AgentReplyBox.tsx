@@ -37,7 +37,17 @@ export const AgentReplyBox: React.FC<{ sessionId: string; isRu: boolean; options
       setNote(ok ? { ok: true, text: isRu ? 'Ответ отправлен агенту.' : 'Sent to the agent.' } : { ok: false, text: isRu ? 'Агент не принял ответ.' : 'The agent did not take it.' });
       if (ok) setText('');
     } catch (e) {
-      setNote({ ok: false, text: (isRu ? 'Не отправилось: ' : 'Not sent: ') + (e instanceof Error ? e.message : String(e)) });
+      const status = (e as { status?: number })?.status;
+      // the gateway does not yet write into AI agent (MCP) sessions from here - say it plainly (owner 12-13)
+      setNote({
+        ok: false,
+        text:
+          status === 403 || status === 404
+            ? isRu
+              ? 'Этот агент пока не принимает ответы отсюда - ответь ему в его окне. Скоро заработает и здесь.'
+              : 'This agent does not take answers from here yet - answer it in its own window. Coming here soon.'
+            : (isRu ? 'Не отправилось: ' : 'Not sent: ') + (e instanceof Error ? e.message : String(e)),
+      });
     } finally {
       setBusy(false);
     }

@@ -1,3 +1,4 @@
+import { AgentAccessPanel } from '../../components/AgentAccessPanel';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { AgentReplyBox } from '../../components/AgentReplyBox';
 import { IdChip } from '../../components/IdChip';
@@ -1545,6 +1546,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                 </div>
               </div>
             )}
+
+            {/* what this agent may touch: its shares and its OSIIF passport (owner 12-13) */}
+            <AgentAccessPanel agentId={selectedNode.id} isRu={isRu} />
 
             {/* Orchestra Rooms (Tandem Rooms) membership & role assignment for selected agent */}
             <div data-testid="inspector-orchestra-rooms" className="flex flex-col gap-2">
