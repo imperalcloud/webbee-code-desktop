@@ -12,6 +12,7 @@ import {
   Bot,
   Clock,
   Fingerprint,
+  Zap,
   Server,
   Globe,
   Laptop,
@@ -168,6 +169,22 @@ export function resolveEcosystemSurface(raw?: string | null): SurfaceBadgeInfo {
       icon: <Smartphone className="h-3 w-3 shrink-0" />,
     };
   }
+  if (s.includes('automation') || s.includes('cron') || s.includes('schedule')) {
+    return {
+      id: 'automation',
+      labelEn: 'Automations',
+      labelRu: 'Автоматизации',
+      icon: <Zap className="h-3 w-3 shrink-0" />,
+    };
+  }
+  if (s.includes('background') || s === 'job' || s.includes('marathon')) {
+    return {
+      id: 'background',
+      labelEn: 'Background',
+      labelRu: 'Фоновые',
+      icon: <Layers className="h-3 w-3 shrink-0" />,
+    };
+  }
   if (s.includes('telegram') || s === 'tg') {
     return {
       id: 'telegram',
@@ -259,7 +276,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
   const [remoteOpen, setRemoteOpen] = useState(false);
   // the agent card that is open (answer / see in the room)
   const [expandedAgent, setExpandedAgent] = useState<string | null>(null);
-  const { status: remoteStatus } = useRemoteStatus(Boolean(onManageServers), false);
+  const { status: remoteStatus } = useRemoteStatus(Boolean(onManageServers), true);
   const remoteAccountOn = Boolean(remoteStatus?.account.enabled);
   useEffect(() => {
     if (openRemoteSignal) {
@@ -857,12 +874,22 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
             <div className="rounded-[var(--imp-radius-md)] border border-dashed border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/60 px-3 py-5 text-center flex flex-col items-center gap-1.5">
               <Sparkles className="h-5 w-5 text-[var(--imp-color-primary)]/80" />
               <div className="font-medium text-[var(--imp-color-text)]">
-                {isRu ? 'Нет активных сессий агентов' : 'No live agent sessions'}
+                {agents.length === 0
+                  ? isRu ? 'Нет активных сессий агентов' : 'No live agent sessions'
+                  : stateFilter === 'work'
+                    ? isRu ? 'Сейчас никто не работает' : 'Nobody is working right now'
+                    : stateFilter === 'attention'
+                      ? isRu ? 'Никто не ждёт тебя' : 'Nobody is waiting on you'
+                      : isRu ? 'Здесь по этому фильтру никого' : 'Nobody here for this filter'}
               </div>
               <div className="text-[11px] text-[var(--imp-color-text-muted)] max-w-[260px]">
-                {isRu
-                  ? 'Запущенные агенты в Desktop, Terminal, Web Panel, iPhone или Telegram появятся здесь в реальном времени.'
-                  : 'Active agents running on Desktop, Terminal, Web Panel, iPhone, or Telegram appear here live.'}
+                {agents.length === 0
+                  ? isRu
+                    ? 'Запущенные агенты в Desktop, Terminal, Web Panel, iPhone или Telegram появятся здесь в реальном времени.'
+                    : 'Active agents running on Desktop, Terminal, Web Panel, iPhone, or Telegram appear here live.'
+                  : isRu
+                    ? `Всего агентов: ${agents.length}. Сними фильтр, чтобы увидеть всех.`
+                    : `${agents.length} agents in all. Clear the filter to see everyone.`}
               </div>
             </div>
           ) : (

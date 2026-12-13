@@ -1129,7 +1129,9 @@ export function buildLiveRooms(
       .map((m) => {
         const session = str(m.session) || str(m.session_id) || str(m.id);
         const node = byId.get(session);
-        const moved = typeof node?.moved_at === 'number' ? (node.moved_at as number) : undefined;
+        // the session's own last move: from the graph, else from the room member itself (gateway may give it)
+        const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+        const moved = num(node?.moved_at) ?? num(m.moved_at) ?? num(m.updated_at) ?? num(m.last_seen) ?? num(m.last_activity);
         return {
           session,
           name: str(node?.title) || str(node?.name) || str(m.title) || str(m.name) || session,

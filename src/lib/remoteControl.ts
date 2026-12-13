@@ -101,13 +101,21 @@ function doorMissing(err: unknown): boolean {
 
 /** `allowApp`: the Coding Remote app is a paid call (10 credits) - only when the person opened the control, never
  * for a background refresh. */
+// the paid read (the app) is remembered for 5 minutes and cleared by any change made here
+let appCache: { at: number; status: RemoteStatus } | null = null;
+const APP_CACHE_MS = 5 * 60_000;
+
 export async function getRemoteStatus(allowApp = true): Promise<RemoteStatus> {
   try {
     return parseRemoteStatus(await api.gateway('/v1/me/coding-remote', { method: 'GET', silent: true }), 'door');
   } catch (err) {
-    if (!doorMissing(err) || !allowApp) throw err;
+    if (!doorMissing(err)) throw err;
+    if (appCache && Date.now() - appCache.at < APP_CACHE_MS) return appCache.status;
+    if (!allowApp) throw err;
   }
-  return parseRemoteStatus(await api.callExtension('coding-remote', 'get_status', {}), 'app');
+  const status = parseRemoteStatus(await api.callExtension('coding-remote', 'get_status', {}), 'app');
+  appCache = { at: Date.now(), status };
+  return status;
 }
 
 /** Save where a session (or, without one, the whole account) is seen and steered from. null route: as the account. */
@@ -165,6 +173,7 @@ export async function turnOffEverywhere(): Promise<void> {
 }
 
 function announce() {
+  appCache = null;
   try {
     window.dispatchEvent(new CustomEvent(REMOTE_CHANGED_EVENT));
   } catch {
