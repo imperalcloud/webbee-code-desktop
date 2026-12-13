@@ -127,6 +127,13 @@ fn has_token(c: &StoredCredentials) -> bool {
 // ---------------------------------------------------------------------------------------------------------------
 
 const SEALED_FILE: &str = "session.sealed";
+/// Set after the one-time move from the old stores and after every sign-out: from then on the old stores are never
+/// read again, so a sign-out cannot be undone by an old copy (security review 12-13).
+const MIGRATED_MARK: &str = "migrated";
+
+fn mark_migrated(dir: &Path) {
+    let _ = write_private(&dir.join(MIGRATED_MARK), b"1");
+}
 const SEAL_AAD: &[u8] = b"webbee-desktop-session-v1";
 
 /// AES-256-GCM: a fresh 12-byte nonce, then the ciphertext with its tag. Anything changed in the file fails to open.
@@ -404,12 +411,16 @@ fn load_session() -> Result<StoredCredentials, String> {
     };
     let dir = store_dir().ok_or_else(|| "no folder for the app".to_string())?;
     let creds = read_sealed_in(&dir, &key).or_else(|| {
+        if dir.join(MIGRATED_MARK).exists() {
+            return None;
+        }
         let moved = key_store::previous_desktop_sign_in();
         if let Some(c) = &moved {
             if write_sealed_in(&dir, &key, c).is_ok() {
                 wait_log("the desktop sign-in moved into the app's own sealed store");
             }
         }
+        mark_migrated(&dir);
         moved
     });
     let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
@@ -533,6 +544,7 @@ pub async fn clear_credentials() -> Result<(), String> {
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     if let Some(dir) = store_dir() {
         let _ = fs::remove_file(dir.join(SEALED_FILE));
+        mark_migrated(&dir);
     }
     Ok(())
 }
