@@ -131,10 +131,27 @@ export async function turnOffEverywhere(): Promise<void> {
     await api.gateway('/v1/me/coding-remote/off', { method: 'POST', silent: true });
   } catch (err) {
     if (!doorMissing(err)) throw err;
+    // fails closed (security review 12-13): any session left on is named, never reported as done
     await api.callExtension('coding-remote', 'set_mode', { mode: 'off' });
-    const st = await getRemoteStatus().catch(() => null);
-    for (const t of st?.tabs ?? []) {
-      if (t.route?.enabled) await api.callExtension('coding-remote', 'set_mode', { mode: 'off', session_id: t.session_id }).catch(() => {});
+    const st = await getRemoteStatus();
+    const failed: string[] = [];
+    for (const t of st.tabs) {
+      if (!t.route?.enabled) continue;
+      try {
+        await api.callExtension('coding-remote', 'set_mode', { mode: 'off', session_id: t.session_id });
+      } catch {
+        failed.push(t.title || t.session_id);
+      }
+    }
+    const after = await getRemoteStatus();
+    const stillOn = after.tabs.filter((t) => t.route?.enabled).map((t) => t.title || t.session_id);
+    if (after.account.enabled || stillOn.length || failed.length) {
+      announce();
+      const names = [...new Set([...failed, ...stillOn])];
+      throw new Error(
+        (after.account.enabled ? 'the account is still on' : '') +
+          (names.length ? `${after.account.enabled ? '; ' : ''}still on: ${names.join(', ')}` : '')
+      );
     }
   }
   announce();
