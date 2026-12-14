@@ -29,8 +29,19 @@ use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
 /// the newest released webbee: PyPI's own record (its CI publishes each tag there)
 const PYPI_WEBBEE: &str = "https://pypi.org/pypi/webbee/json";
-/// the uv release taken when this computer has none: pinned, and its download checked against its sha256
+/// the uv release taken when this computer has none: pinned, and its download checked against the sha256 built in
+/// here (taken once from astral-sh's release; a download that differs is refused, whatever the server says)
 const UV_VERSION: &str = "0.12.23";
+const UV_SHA256: &[(&str, &str)] = &[
+    ("aarch64-apple-darwin", "50487ae565ccd96e499056b4674d438f4c53170202617b4c759defe0c6a1b544"),
+    ("x86_64-apple-darwin", "960da44cb4b73685206ddd250b19e0a117fa41095710c1038f081f5cb613efb4"),
+    ("x86_64-unknown-linux-gnu", "9167d72b3319674b6303c4cbe071854bba13ebdf3d76b1a7cbdc175471fb66d6"),
+    ("aarch64-unknown-linux-gnu", "6524bd338177ed50d035d39354e12545e993bbeba2ecbddf0480c5b3a81d313f"),
+    ("x86_64-pc-windows-msvc", "75d05de6762778c31ee183398de7dd15093fad0ed90b1f236d8205ea5ec00c90"),
+];
+/// webbee is installed only from a wheel PyPI attests (PEP 740) was published by this repository's workflow
+const WEBBEE_REPOSITORY: &str = "imperalcloud/webbee-code";
+const WEBBEE_WORKFLOW: &str = "publish.yml";
 /// how often the stable branch is looked at while the app runs
 const CHECK_EVERY: Duration = Duration::from_secs(600);
 /// a runner that failed to start is tried again after this long, not on every tool
@@ -199,10 +210,8 @@ async fn uv_program() -> Result<PathBuf, String> {
     let (target, ext) = uv_target().ok_or("no uv release for this computer")?;
     let asset = format!("uv-{}.{}", target, ext);
     let base = format!("https://github.com/astral-sh/uv/releases/download/{}/{}", UV_VERSION, asset);
+    let want = UV_SHA256.iter().find(|(t, _)| *t == target).map(|(_, h)| h.to_string()).ok_or("no pinned uv for this computer")?;
     let client = reqwest::Client::builder().timeout(Duration::from_secs(300)).build().map_err(|e| e.to_string())?;
-    let sum_text = client.get(format!("{}.sha256", base)).send().await.map_err(|e| e.to_string())?
-        .error_for_status().map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
-    let want = sum_text.split_whitespace().next().unwrap_or("").to_lowercase();
     let bytes = client.get(&base).send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string())?;
     let mut h = crate::updater::StreamingSha256::new();
@@ -250,6 +259,67 @@ async fn newest_version() -> String {
     v.pointer("/info/version").and_then(|x| x.as_str()).unwrap_or("").to_string()
 }
 
+/// The newest wheel of `version`, downloaded and proven: PyPI's PEP 740 provenance names this repository and its
+/// publish workflow, and the file's sha256 is the one the attestation signed and the one PyPI lists. Anything else is
+/// refused - nothing unproven is installed.
+async fn attested_wheel(version: &str) -> Result<PathBuf, String> {
+    use base64::Engine;
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(300)).build().map_err(|e| e.to_string())?;
+    let meta: Value = client.get(format!("https://pypi.org/pypi/webbee/{}/json", version)).send().await
+        .map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+    let wheel = meta["urls"].as_array().and_then(|a| a.iter().find(|u| u["packagetype"] == "bdist_wheel"))
+        .ok_or("no wheel of webbee on PyPI")?;
+    let file = wheel["filename"].as_str().unwrap_or("").to_string();
+    let url = wheel["url"].as_str().unwrap_or("").to_string();
+    let listed = wheel["digests"]["sha256"].as_str().unwrap_or("").to_lowercase();
+    if file.is_empty() || url.is_empty() || listed.len() != 64 {
+        return Err("PyPI's record of webbee is incomplete".into());
+    }
+    let prov: Value = client
+        .get(format!("https://pypi.org/integrity/webbee/{}/{}/provenance", version, file))
+        .header("Accept", "application/vnd.pypi.integrity.v1+json")
+        .send().await.map_err(|e| e.to_string())?
+        .json().await.map_err(|_| format!("webbee {} has no publication proof on PyPI - not installed", version))?;
+    if !provenance_names_us(&prov, &listed, &file, |s| base64::engine::general_purpose::STANDARD.decode(s).ok()) {
+        return Err(format!("webbee {} is not proven to come from {} ({}) - not installed", version, WEBBEE_REPOSITORY, WEBBEE_WORKFLOW));
+    }
+    let bytes = client.get(&url).send().await.map_err(|e| e.to_string())?
+        .error_for_status().map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string())?;
+    let mut h = crate::updater::StreamingSha256::new();
+    h.update(&bytes);
+    if h.finalize_hex() != listed {
+        return Err("the webbee download did not match its proven sha256 - not installed".into());
+    }
+    let dir = tools_home().join("downloads");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(&file);
+    std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// A provenance (PyPI integrity API) proves the file when one of its bundles was published by our repository's
+/// workflow and one of its attestations' signed statements names this file with this sha256.
+fn provenance_names_us(prov: &Value, sha256: &str, file: &str, decode: impl Fn(&str) -> Option<Vec<u8>>) -> bool {
+    let Some(bundles) = prov["attestation_bundles"].as_array() else { return false };
+    bundles.iter().any(|b| {
+        let p = &b["publisher"];
+        let ours = p["kind"].as_str() == Some("GitHub")
+            && p["repository"].as_str().map(|r| r.eq_ignore_ascii_case(WEBBEE_REPOSITORY)).unwrap_or(false)
+            && p["workflow"].as_str() == Some(WEBBEE_WORKFLOW);
+        ours && b["attestations"].as_array().map(|atts| {
+            atts.iter().any(|a| {
+                a["envelope"]["statement"].as_str().and_then(&decode)
+                    .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+                    .and_then(|st| st["subject"].as_array().cloned())
+                    .map(|subj| subj.iter().any(|s| {
+                        s["name"].as_str() == Some(file) && s["digest"]["sha256"].as_str().map(|d| d.eq_ignore_ascii_case(sha256)).unwrap_or(false)
+                    }))
+                    .unwrap_or(false)
+            })
+        }).unwrap_or(false)
+    })
+}
+
 /// Install or upgrade webbee to exactly the newest release (uv first when missing), into the app's own folder.
 /// Running runners are replaced at their next idle step.
 pub async fn update_webbee() -> Result<String, String> {
@@ -263,10 +333,14 @@ pub async fn update_webbee() -> Result<String, String> {
         if !want.is_empty() && want == installed_version().await {
             return Ok::<String, String>(want);
         }
+        if want.is_empty() {
+            return Err("PyPI cannot be reached - the agent's tools stay as they are".to_string());
+        }
+        // only a wheel proven to come from our repository's publish workflow (PEP 740); a running install stays if not
+        let wheel = attested_wheel(&want).await?;
         let uv = uv_program().await?;
-        let spec = if want.is_empty() { "webbee".to_string() } else { format!("webbee=={}", want) };
         let mut c = Command::new(uv);
-        c.args(["tool", "install", "--force", "--python", "3.12", &spec]);
+        c.arg("tool").arg("install").arg("--force").arg("--python").arg("3.12").arg(&wheel);
         uv_env(&mut c);
         run_quiet(c, Duration::from_secs(900), "installing webbee").await?;
         Ok::<String, String>(installed_version().await)
@@ -593,6 +667,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_only_our_attested_wheel_is_installed() {
+        use base64::Engine;
+        let st = |name: &str, sha: &str| {
+            base64::engine::general_purpose::STANDARD.encode(
+                serde_json::json!({ "subject": [{ "name": name, "digest": { "sha256": sha } }] }).to_string(),
+            )
+        };
+        let bundle = |repo: &str, wf: &str, statement: String| {
+            serde_json::json!({ "attestation_bundles": [{
+                "publisher": { "kind": "GitHub", "repository": repo, "workflow": wf },
+                "attestations": [{ "envelope": { "statement": statement } }]
+            }] })
+        };
+        let dec = |s: &str| base64::engine::general_purpose::STANDARD.decode(s).ok();
+        let sha = "ab".repeat(32);
+        let f = "webbee-1.0-py3-none-any.whl";
+        assert!(provenance_names_us(&bundle(WEBBEE_REPOSITORY, WEBBEE_WORKFLOW, st(f, &sha)), &sha, f, dec));
+        // another repository, another workflow, another file or digest, or no proof at all: refused
+        assert!(!provenance_names_us(&bundle("someone/else", WEBBEE_WORKFLOW, st(f, &sha)), &sha, f, dec));
+        assert!(!provenance_names_us(&bundle(WEBBEE_REPOSITORY, "other.yml", st(f, &sha)), &sha, f, dec));
+        assert!(!provenance_names_us(&bundle(WEBBEE_REPOSITORY, WEBBEE_WORKFLOW, st("x.whl", &sha)), &sha, f, dec));
+        assert!(!provenance_names_us(&bundle(WEBBEE_REPOSITORY, WEBBEE_WORKFLOW, st(f, &"cd".repeat(32))), &sha, f, dec));
+        assert!(!provenance_names_us(&serde_json::json!({}), &sha, f, dec));
+        // every pinned uv hash is a sha256
+        assert!(UV_SHA256.iter().all(|(_, h)| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())));
+    }
+
     #[tokio::test]
     async fn test_plan_mode_fails_closed() {
         let r = runner_with(&["read_file", "checkpoint_rollback", "write_file"], &["write_file"], &["read_file"]);
@@ -621,6 +723,8 @@ mod live_probe {
     #[ignore]
     async fn runner_live() {
         let root = std::env::var("WEBBEE_RUNNER_PROBE").expect("set WEBBEE_RUNNER_PROBE");
+        // the update path first: the newest attested wheel, checked and installed into the app's own folder
+        println!("update -> {:?}", super::update_webbee().await);
         let r = super::for_step(&root, "https://auth.imperal.io", "").await.expect(&super::why_not(&root).await);
         println!("version {} tools {} writes {:?} plan_safe {}", r.version, r.tools.len(), r.writes, r.plan_safe.len());
         for (tool, args) in [
