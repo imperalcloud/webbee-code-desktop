@@ -1556,6 +1556,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     summary: item.summary,
                     output: item.output,
                     diff: item.diff,
+                    place: item.place,
+                    places: item.places,
                     reasoning: item.reasoning,
                     durationMs: item.durationMs,
                     timestamp: typeof item.timestamp === 'number' ? item.timestamp : undefined,

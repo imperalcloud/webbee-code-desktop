@@ -1103,6 +1103,7 @@ export const DesktopHeaderBar: React.FC = () => {
                 onLoadSlotModels={handleLoadSlotModels}
                 onTestSlot={handleTestSlot}
                 onOpenFullSettings={() => goToSettingsTab('ai')}
+                onProviderUpdated={applyByollmConfig}
               />
             </div>
           )}

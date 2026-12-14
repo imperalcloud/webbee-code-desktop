@@ -14,6 +14,8 @@ import {
   Shield,
 } from 'lucide-react';
 import { AiEngineSwitch } from './AiEngineSwitch';
+import { ProviderConnectPanel } from '../features/byollm/ProviderConnectPanel';
+import { PRIMARY_PROVIDERS, SECONDARY_PROVIDERS } from '../features/byollm/byollmMeta';
 import {
   IMPERAL_AI_LABEL,
   isOwnKeyActive, getProviderMeta } from '../features/byollm/byollmMeta';
@@ -72,6 +74,8 @@ export interface ByollmQuickControlProps {
     model: string
   ) => Promise<ByollmQuickTestResult>;
   onOpenFullSettings?: () => void;
+  /** a provider was connected, changed or removed right here (the same ProviderConnectPanel as in Settings) */
+  onProviderUpdated?: (next: CloudByollmConfig) => void;
   className?: string;
 }
 
@@ -160,6 +164,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
   onLoadSlotModels,
   onTestSlot,
   onOpenFullSettings,
+  onProviderUpdated,
   className = '',
 }) => {
   const isRu = locale === 'ru';
@@ -185,12 +190,17 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
       ),
     [config?.providers]
   );
+  const connectedIds = useMemo(() => new Set(connectedProviders.map(([id]) => id)), [connectedProviders]);
 
   // one rule for every view (byollmMeta.isOwnKeyActive): on, a main model chosen, its provider has a key
   const isByollmActive = isOwnKeyActive(config);
   // the variant being looked at before Save: its settings are shown at once (owner 12-12), nothing is switched
   const [previewOwnKey, setPreviewOwnKey] = useState<boolean | null>(null);
   const showOwnKeySettings = previewOwnKey ?? isByollmActive;
+  // the provider being set up right here (nothing is chosen until the person presses one)
+  const [pickedProvider, setPickedProvider] = useState<string | null>(null);
+  const [showMoreProviders, setShowMoreProviders] = useState(false);
+  const pickedMeta = pickedProvider ? [...PRIMARY_PROVIDERS, ...SECONDARY_PROVIDERS].find((m) => m.id === pickedProvider) : undefined;
   const savedFallback: FallbackMode = config?.fallback_mode === 'error' ? 'error' : 'platform';
   const fallbackMode: FallbackMode = draftFallback ?? savedFallback;
   const engineChanged = previewOwnKey !== null && previewOwnKey !== isByollmActive;
@@ -348,6 +358,38 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
         </div>
       </div>
 
+      {/* one Save for everything chosen below, at the top where it is seen (owner 12-13): nothing is stored by a click alone */}
+      {hasDraft && onSaveChanges && (
+        <div
+          data-testid="byollm-quick-draft"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--imp-radius-md)] border border-amber-500/40 bg-amber-500/10 px-2.5 py-2"
+        >
+          <span className="text-2xs text-[var(--imp-color-text)]">
+            {isRu ? 'Изменения не сохранены. Ничего не поменяется, пока не нажмёшь «Сохранить».' : 'Unsaved changes. Nothing changes until you press Save.'}
+          </span>
+          <span className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="byollm-quick-cancel"
+              disabled={savingDraft}
+              onClick={dropDraft}
+              className="rounded-lg border border-[var(--imp-color-border-subtle)] px-2.5 py-1 text-xs text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]"
+            >
+              {isRu ? 'Отменить' : 'Cancel'}
+            </button>
+            <button
+              type="button"
+              data-testid="byollm-quick-save"
+              disabled={savingDraft || busy}
+              onClick={() => void saveDraft()}
+              className="rounded-lg bg-[var(--imp-color-primary)] px-2.5 py-1 text-xs font-semibold text-[var(--imp-color-text-on-primary)] disabled:opacity-50"
+            >
+              {savingDraft ? (isRu ? 'Сохраняю…' : 'Saving…') : isRu ? 'Сохранить' : 'Save'}
+            </button>
+          </span>
+        </div>
+      )}
+
       {/* the one switch: Imperal AI | own key (components/AiEngineSwitch, the same in Settings) */}
       <AiEngineSwitch
         compact
@@ -361,6 +403,67 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
         embedded
         resetKey={resetKey}
       />
+
+      {/* The provider itself, right here (owner 12-13: "in the tray I want to see the provider, change and set it up,
+          not only the settings"): choose one, then connect, change or remove its key - the same panel as Settings */}
+      {showOwnKeySettings && (
+        <div data-testid="byollm-quick-providers" className="flex flex-col gap-1.5 min-w-0">
+          <span className="px-0.5 text-2xs font-semibold uppercase tracking-wider text-[var(--imp-color-text-subtle)]">
+            {isRu ? 'Провайдер' : 'Provider'}
+          </span>
+          <div className="flex flex-wrap gap-1">
+            {[
+              ...PRIMARY_PROVIDERS,
+              ...SECONDARY_PROVIDERS.filter((m) => showMoreProviders || connectedIds.has(m.id)),
+            ].map((m) => {
+              const on = connectedIds.has(m.id);
+              const picked = pickedProvider === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  data-testid={`byollm-quick-provider-${m.id}`}
+                  aria-pressed={picked}
+                  onClick={() => setPickedProvider(picked ? null : m.id)}
+                  title={on ? (isRu ? 'Ключ подключён - нажми, чтобы изменить' : 'Key connected - press to change') : isRu ? 'Нажми, чтобы подключить' : 'Press to connect'}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs transition-colors ${
+                    picked
+                      ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-[var(--imp-color-text)]'
+                      : 'border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
+                  }`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${on ? 'bg-[var(--imp-color-success)]' : 'bg-[var(--imp-color-border-subtle)]'}`} />
+                  <span className="font-medium">{m.label}</span>
+                </button>
+              );
+            })}
+            {SECONDARY_PROVIDERS.some((m) => !connectedIds.has(m.id)) && (
+              <button
+                type="button"
+                onClick={() => setShowMoreProviders((v) => !v)}
+                className="rounded-full px-2 py-0.5 text-2xs text-[var(--imp-color-primary)] hover:underline"
+              >
+                {showMoreProviders ? (isRu ? 'Меньше' : 'Fewer') : isRu ? 'Ещё провайдеры' : 'More providers'}
+              </button>
+            )}
+          </div>
+          {pickedMeta && (
+            <div className="rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] p-2 min-w-0">
+              <ProviderConnectPanel
+                meta={pickedMeta}
+                cloudConfig={config ?? null}
+                onCloudUpdated={(next) => onProviderUpdated?.(next)}
+                onClose={() => setPickedProvider(null)}
+              />
+            </div>
+          )}
+          {connectedProviders.length === 0 && !pickedMeta && (
+            <span className="px-0.5 text-2xs text-[var(--imp-color-text-muted)]">
+              {isRu ? 'Ключей ещё нет: выбери провайдера и подключи его ключ.' : 'No keys yet: choose a provider and connect its key.'}
+            </span>
+          )}
+        </div>
+      )}
 
       {/* 4-Slot Routing Matrix (b866bf6 contract: main, fast, reasoning, answer_checker) - only while the own key is
           really in use: with Imperal AI the slots do nothing, so they are not shown (spec step 4) */}
@@ -751,66 +854,6 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
           })}
         </div>
       </div>
-
-      {/* Connected Providers Pills */}
-      <div className="flex flex-col gap-1.5">
-        {connectedProviders.length === 0 ? (
-          <div className="rounded-[var(--imp-radius-md)] border border-dashed border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/50 px-3 py-2.5 text-xs text-[var(--imp-color-text-muted)]">
-            {isRu
-              ? 'Ключи провайдеров ещё не добавлены. Подключите OpenRouter (1-клик OAuth), Claude, GPT или Gemini.'
-              : 'No provider keys connected yet. Connect OpenRouter (1-click OAuth), Claude, GPT, or Gemini.'}
-          </div>
-        ) : (
-          <div className="flex flex-wrap gap-1">
-            {connectedProviders.map(([id]) => {
-              const meta = getProviderMeta(id);
-              return (
-                <span
-                  key={id}
-                  className="inline-flex items-center gap-1 rounded-full border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-2 py-0.5 text-2xs text-[var(--imp-color-text)]"
-                >
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--imp-color-success)]" />
-                  <span className="font-medium">{meta?.label || id}</span>
-                  <span className="text-[var(--imp-color-text-subtle)]">· {isRu ? 'ключ подключён' : 'key connected'}</span>
-                </span>
-              );
-            })}
-          </div>
-        )}
-
-      </div>
-
-      {/* one Save for everything chosen above (owner 12-13): nothing is stored by a click alone */}
-      {hasDraft && onSaveChanges && (
-        <div
-          data-testid="byollm-quick-draft"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--imp-radius-md)] border border-amber-500/40 bg-amber-500/10 px-2.5 py-2"
-        >
-          <span className="text-2xs text-[var(--imp-color-text)]">
-            {isRu ? 'Изменения не сохранены. Ничего не поменяется, пока не нажмёшь «Сохранить».' : 'Unsaved changes. Nothing changes until you press Save.'}
-          </span>
-          <span className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              data-testid="byollm-quick-cancel"
-              disabled={savingDraft}
-              onClick={dropDraft}
-              className="rounded-lg border border-[var(--imp-color-border-subtle)] px-2.5 py-1 text-xs text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]"
-            >
-              {isRu ? 'Отменить' : 'Cancel'}
-            </button>
-            <button
-              type="button"
-              data-testid="byollm-quick-save"
-              disabled={savingDraft || busy}
-              onClick={() => void saveDraft()}
-              className="rounded-lg bg-[var(--imp-color-primary)] px-2.5 py-1 text-xs font-semibold text-[var(--imp-color-text-on-primary)] disabled:opacity-50"
-            >
-              {savingDraft ? (isRu ? 'Сохраняю…' : 'Saving…') : isRu ? 'Сохранить' : 'Save'}
-            </button>
-          </span>
-        </div>
-      )}
 
       {/* Global Error & 422 Hint Banner */}
       {error && (

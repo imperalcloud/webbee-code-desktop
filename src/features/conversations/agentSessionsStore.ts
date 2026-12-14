@@ -251,6 +251,19 @@ export function turnAnswerIndex(timeline: Array<{ kind: string; streaming?: bool
   return -1;
 }
 
+/** An answer of this turn with the same words (owner 12-13: "the answers are duplicated" - a marathon's end frame and
+ *  its final both carry the closing text): the second copy is not added. */
+export function sameTextIndex(timeline: Array<{ kind: string; text?: string }>, text?: string): number {
+  const want = (text || '').trim();
+  if (!want) return -1;
+  for (let i = timeline.length - 1; i >= 0; i -= 1) {
+    const m = timeline[i];
+    if (m.kind === 'user') return -1;
+    if (m.kind === 'assistant' && (m.text || '').trim() === want) return i;
+  }
+  return -1;
+}
+
 /** The bubble that already holds this answer (the same message id came again): it is replaced, not repeated. */
 export function sameAnswerIndex(timeline: Array<{ kind: string; serverId?: string }>, serverId?: string): number {
   if (!serverId) return -1;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sameAnswerIndex, turnAnswerIndex } from '../agentSessionsStore';
+import { sameAnswerIndex, sameTextIndex, turnAnswerIndex } from '../agentSessionsStore';
 
 describe('one answer bubble per answer', () => {
   it('continues the answer being written, even after a status line', () => {
@@ -21,5 +21,11 @@ describe('one answer bubble per answer', () => {
     expect(sameAnswerIndex(tl, 'm1')).toBe(1);
     expect(sameAnswerIndex(tl, 'm2')).toBe(-1);
     expect(sameAnswerIndex(tl, undefined)).toBe(-1);
+  });
+  it('the same closing words from the marathon end and the final are one answer', () => {
+    const tl = [{ kind: 'user' }, { kind: 'assistant', text: 'Done: 3 files.' }, { kind: 'note' }];
+    expect(sameTextIndex(tl, ' Done: 3 files. ')).toBe(1);
+    expect(sameTextIndex(tl, 'Other words')).toBe(-1);
+    expect(sameTextIndex([{ kind: 'assistant', text: 'Hi' }, { kind: 'user' }], 'Hi')).toBe(-1);
   });
 });

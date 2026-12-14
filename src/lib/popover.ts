@@ -50,19 +50,42 @@ export function useExclusivePopover(
     // a click in the title-bar strip blurs the window for a moment and gives focus back (owner 12-13: the top
     // buttons flashed and closed); close only when the focus really left - the menu-bar icon, another app
     let blurTimer: number | undefined;
+    let selectListOpen = false;
+    const inRoots = (n: Node | null) => {
+      const roots = (Array.isArray(rootRef) ? rootRef : [rootRef]).map((r) => r.current).filter(Boolean) as HTMLElement[];
+      return Boolean(n) && roots.some((r) => r.contains(n));
+    };
+    const onSelectDown = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null;
+      selectListOpen = Boolean(t?.closest?.('select')) && inRoots(t);
+    };
+    const onSelectDone = () => {
+      selectListOpen = false;
+    };
+    document.addEventListener('mousedown', onSelectDown, true);
+    document.addEventListener('change', onSelectDone, true);
     const onBlur = () => {
       window.clearTimeout(blurTimer);
+      // a native drop-down (<select>) opens its list as a system window that takes the focus while it is open (owner
+      // 12-13: every filter in the tray's Activity closed the panel at once) - while this popover's list is open the
+      // blur is not "the focus left"; once a choice is made (or the focus comes back) the usual rule holds again
+      if (selectListOpen) return;
       blurTimer = window.setTimeout(() => {
         if (!document.hasFocus()) closeRef.current();
       }, 250);
     };
-    const onFocus = () => window.clearTimeout(blurTimer);
+    const onFocus = () => {
+      window.clearTimeout(blurTimer);
+      selectListOpen = false;
+    };
     window.addEventListener('blur', onBlur);
     window.addEventListener('focus', onFocus);
     const offBlur = () => {
       window.clearTimeout(blurTimer);
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('focus', onFocus);
+      document.removeEventListener('mousedown', onSelectDown, true);
+      document.removeEventListener('change', onSelectDone, true);
     };
     if (!outside) return offBlur;
     const onPointerDown = (e: MouseEvent) => {

@@ -1,5 +1,8 @@
 import React, { useState, useRef } from 'react';
 import { useStickToBottom } from '../lib/stickToBottom';
+import type { FilePlace } from '../types';
+import { fileChangesOf, stepKind } from '../lib/fileChanges';
+import { ChangedFiles } from './ChangedFiles';
 import {
   Brain,
   CheckCircle2,
@@ -42,6 +45,8 @@ export interface ActivityGroupEntry {
   summary?: string;
   output?: string;
   diff?: string;
+  place?: FilePlace;
+  places?: FilePlace[];
   reasoning?: string;
   durationMs?: number;
   timestamp?: number;
@@ -395,14 +400,19 @@ export const AgentActivityGroup: React.FC<{
   const lastThought = thoughtEntries[thoughtEntries.length - 1];
   const lastStatus = statusEntries[statusEntries.length - 1];
 
+  // what the steps were spent on (owner 12-13: "a heap of steps on who knows what"), not "37 actions"
+  const changes = fileChangesOf(visibleEntries);
+  const ru = (n: number, one: string, few: string, many: string) =>
+    `${n} ${n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many}`;
   const parts: string[] = [];
-  if (toolEntries.length > 0) {
-    parts.push(
-      isRu
-        ? `${toolEntries.length} ${toolEntries.length === 1 ? 'действие' : toolEntries.length < 5 ? 'действия' : 'действий'}`
-        : `${toolEntries.length} ${toolEntries.length === 1 ? 'action' : 'actions'}`
-    );
-  }
+  const changedOk = changes.filter((c) => !c.failed).length;
+  const reads = toolEntries.filter((e) => stepKind(e.tool) === 'read').length;
+  const commands = toolEntries.filter((e) => stepKind(e.tool) === 'command').length;
+  const others = toolEntries.filter((e) => stepKind(e.tool) === 'other').length;
+  if (changedOk > 0) parts.push(isRu ? `${ru(changedOk, 'файл изменён', 'файла изменено', 'файлов изменено')}` : `${changedOk} ${changedOk === 1 ? 'file' : 'files'} changed`);
+  if (reads > 0) parts.push(isRu ? `${reads} прочитано` : `${reads} read`);
+  if (commands > 0) parts.push(isRu ? ru(commands, 'команда', 'команды', 'команд') : `${commands} ${commands === 1 ? 'command' : 'commands'}`);
+  if (others > 0) parts.push(isRu ? ru(others, 'другой шаг', 'других шага', 'других шагов') : `${others} other`);
   if (thoughtEntries.length > 0) {
     parts.push(
       isRu
@@ -481,6 +491,8 @@ export const AgentActivityGroup: React.FC<{
           </span>
         </span>
       </button>
+
+      <ChangedFiles changes={changes} isRu={isRu} />
 
       {open && (
         <div

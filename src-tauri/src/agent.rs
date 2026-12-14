@@ -697,6 +697,64 @@ fn with_eol(text: &str, eol: &str) -> String {
     }
 }
 
+/// What a write or an edit really changed, as a unified diff (owner 12-13: in the desktop "it is not seen when she
+/// creates or edits files"): the lines before and after the changed block, capped so a huge file does not flood the
+/// chat. The app counts +/- from it and shows it under the step.
+pub fn change_diff(path: &str, before: &str, after: &str) -> String {
+    const MAX_LINES: usize = 400;
+    let b: Vec<&str> = before.lines().collect();
+    let a: Vec<&str> = after.lines().collect();
+    let mut p = 0;
+    while p < b.len() && p < a.len() && b[p] == a[p] {
+        p += 1;
+    }
+    let mut s = 0;
+    while s < b.len() - p && s < a.len() - p && b[b.len() - 1 - s] == a[a.len() - 1 - s] {
+        s += 1;
+    }
+    let removed = &b[p..b.len() - s];
+    let added = &a[p..a.len() - s];
+    let mut out = format!(
+        "--- a/{path}\n+++ b/{path}\n@@ -{},{} +{},{} @@\n",
+        p + 1,
+        removed.len(),
+        p + 1,
+        added.len()
+    );
+    let total = removed.len() + added.len();
+    for line in removed.iter().map(|l| format!("-{l}")).chain(added.iter().map(|l| format!("+{l}"))).take(MAX_LINES) {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    if total > MAX_LINES {
+        out.push_str(&format!("... {} more lines\n", total - MAX_LINES));
+    }
+    out
+}
+
+/// Where a changed file is (owner 12-13: "where exactly and in which branch; without git - which file and where"):
+/// in a git repository its name, branch and path inside it; elsewhere the full path.
+fn change_place(target: &std::path::Path) -> Value {
+    let abs = target.to_string_lossy().to_string();
+    let root = workspace::find_repo_root(target.parent().unwrap_or(target));
+    if root.join(".git").exists() {
+        let canon = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+        let rel = canon
+            .strip_prefix(&root)
+            .map(|r| r.to_string_lossy().to_string())
+            .unwrap_or_else(|_| abs.clone());
+        json!({
+            "path": abs,
+            "repo": root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+            "repo_root": root.to_string_lossy(),
+            "rel": rel,
+            "branch": workspace::git_branch_for(&root),
+        })
+    } else {
+        json!({ "path": abs })
+    }
+}
+
 pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Value {
     let Some(kind) = LocalAgentTool::from_name(tool) else {
         return json!({
@@ -810,13 +868,15 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
                 }
             }
             // an existing CRLF file stays CRLF
-            let eol = fs::read_to_string(&target).map(|t| file_eol(&t)).unwrap_or("\n");
+            let before = fs::read_to_string(&target).unwrap_or_default();
+            let eol = if before.is_empty() { "\n" } else { file_eol(&before) };
             let content = with_eol(arg_text(args, &["content", "contents"]), eol);
             match fs::write(&target, &content) {
                 Ok(_) => json!({
                     "ok": true,
                     "content": format!("wrote {} ({} bytes)", path, content.len()),
-                    "diff": format!("+++ {}\n({} lines)", path, content.lines().count())
+                    "diff": change_diff(path, &before, &content),
+                    "place": change_place(&target)
                 }),
                 Err(e) => json!({ "ok": false, "content": format!("write failed: {}", e) }),
             }
@@ -843,7 +903,15 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
                         let _ = f.write_all(b"\n");
                     }
                     match f.write_all(content.as_bytes()) {
-                        Ok(_) => json!({ "ok": true, "content": format!("appended {} bytes to {}", content.len(), path) }),
+                        Ok(_) => {
+                            let added: String = content.lines().map(|l| format!("+{l}\n")).take(400).collect();
+                            json!({
+                                "ok": true,
+                                "content": format!("appended {} bytes to {}", content.len(), path),
+                                "diff": format!("--- a/{path}\n+++ b/{path}\n@@ appended @@\n{added}"),
+                                "place": change_place(&target)
+                            })
+                        }
                         Err(e) => json!({ "ok": false, "content": format!("append failed: {}", e) }),
                     }
                 }
@@ -892,17 +960,12 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
             };
             match fs::write(&target, &updated) {
                 Ok(_) => {
-                    let diff = format!(
-                        "--- a/{}\n+++ b/{}\n- {}\n+ {}",
-                        path,
-                        path,
-                        old.lines().take(6).collect::<Vec<_>>().join("\n- "),
-                        new.lines().take(6).collect::<Vec<_>>().join("\n+ ")
-                    );
+                    let diff = change_diff(path, &current, &updated);
                     json!({
                         "ok": true,
                         "content": format!("edited {} ({} replacement(s))", path, if replace_all { count } else { 1 }),
-                        "diff": diff
+                        "diff": diff,
+                        "place": change_place(&target)
                     })
                 }
                 Err(e) => json!({ "ok": false, "content": format!("write failed: {}", e) }),
@@ -948,18 +1011,28 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
                 validated.push((path.to_string(), target, old.to_string(), new.to_string()));
             }
             let mut applied = 0usize;
+            // each file's text before the batch, for one diff per file
+            let mut firsts: Vec<(String, std::path::PathBuf, String)> = Vec::new();
             for (path, target, old, new) in validated {
                 let current = match fs::read_to_string(&target) {
                     Ok(s) => s,
                     Err(e) => return json!({ "ok": false, "content": format!("re-read {}: {}", path, e) }),
                 };
+                if !firsts.iter().any(|(p, _, _)| *p == path) {
+                    firsts.push((path.clone(), target.clone(), current.clone()));
+                }
                 let updated = current.replacen(&old, &new, 1);
                 if let Err(e) = fs::write(&target, updated) {
                     return json!({ "ok": false, "content": format!("write {}: {}", path, e) });
                 }
                 applied += 1;
             }
-            json!({ "ok": true, "content": format!("applied {} edits cleanly", applied) })
+            let diff: String = firsts
+                .iter()
+                .map(|(p, t, before)| change_diff(p, before, &fs::read_to_string(t).unwrap_or_default()))
+                .collect();
+            let places: Vec<Value> = firsts.iter().map(|(_, t, _)| change_place(t)).collect();
+            json!({ "ok": true, "content": format!("applied {} edits cleanly", applied), "diff": diff, "places": places })
         }
 
         LocalAgentTool::Bash => {
@@ -2085,7 +2158,15 @@ async fn handle_stream_frame(
                     &sid_c,
                 );
 
-                let capped = cap_result_payload(&req_id, result_val);
+                // the diff and the place are for the person's eyes (owner 12-13); the model wrote that text itself,
+                // so they are not sent back to it - no tokens spent twice on the same lines
+                let mut for_model = result_val;
+                if let Some(o) = for_model.as_object_mut() {
+                    for k in ["diff", "place", "places"] {
+                        o.remove(k);
+                    }
+                }
+                let capped = cap_result_payload(&req_id, for_model);
                 post_result_or_note(&app_c, &client_c, &gw_c, &tok_c, &sid_c, &req_id, &capped, "tool").await;
             }));
             false
@@ -2719,6 +2800,10 @@ mod tests {
         assert_eq!(m["ok"], true, "{}", m);
         assert!(std::fs::read_to_string(dir.join("a/new.txt")).unwrap().starts_with("1\n"));
 
+        // not a git folder: the full path of the changed file is named
+        assert!(m["places"][0]["path"].as_str().unwrap().ends_with("a/new.txt"), "{}", m);
+        assert!(w["place"]["path"].as_str().unwrap().ends_with("a/new.txt"), "{}", w);
+
         let ap = execute_local_tool(&root, "append_file", &json!({ "target_file": "a/log.txt", "text": "line" }));
         assert_eq!(ap["ok"], true, "{}", ap);
 
@@ -2736,6 +2821,16 @@ mod tests {
         assert_eq!(bad["ok"], false);
         assert!(bad["content"].as_str().unwrap().contains("contents"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_change_diff_counts_what_really_changed() {
+        let d = change_diff("a.ts", "one\ntwo\nthree\n", "one\nTWO\nTWO2\nthree\n");
+        assert!(d.starts_with("--- a/a.ts\n+++ b/a.ts\n@@ -2,1 +2,2 @@\n"), "{d}");
+        assert_eq!(d.lines().filter(|l| l.starts_with('-') && !l.starts_with("---")).count(), 1);
+        assert_eq!(d.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++")).count(), 2);
+        let new_file = change_diff("n.ts", "", "a\nb\n");
+        assert_eq!(new_file.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++")).count(), 2);
     }
 
     #[test]

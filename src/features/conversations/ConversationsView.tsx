@@ -1,7 +1,7 @@
 import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
 import { useStickToBottom } from '../../lib/stickToBottom';
-import { agentCloudId, sameAnswerIndex, turnAnswerIndex, type QueuedMessageItem } from './agentSessionsStore';
+import { agentCloudId, sameAnswerIndex, sameTextIndex, turnAnswerIndex, type QueuedMessageItem } from './agentSessionsStore';
 import { useExclusivePopover } from '../../lib/popover';
 import { DEPLOY_AGENT_EVENT, takeDeployAgentRequest } from '../../lib/deployAgentRequest';
 import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '../../components/SidebarSection';
@@ -49,6 +49,7 @@ import type {
   CloudAgency,
   CloudRole,
   CloudShareRecord,
+  FilePlace,
 } from '../../types';
 import {
   buildPreviewAgencies,
@@ -1063,7 +1064,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             }
             // the bubble being written, or the one that already holds this very answer; else a new one at the bottom
             const streamingAi = turnAnswerIndex(target.timeline);
-            const ai = streamingAi >= 0 ? streamingAi : sameAnswerIndex(target.timeline, serverId);
+            const byId = sameAnswerIndex(target.timeline, serverId);
+            const ai = streamingAi >= 0 ? streamingAi : byId >= 0 ? byId : sameTextIndex(target.timeline, evt.text);
             // the final answer replaces this turn's streamed bubble instead of adding a second one
             const answered = evt.text
               ? ai >= 0
@@ -1125,7 +1127,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             }
             break;
           case 'late_answer':
-            if (evt.text) {
+            if (evt.text && sameTextIndex(target.timeline, evt.text) < 0) {
               const proof = proofLines(parseProof(evt.proof), evt.proof_mode);
               next = {
                 ...target,
@@ -1217,6 +1219,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             const diffVal =
               evt.diff ||
               (typeof resObj?.diff === 'string' ? resObj.diff : undefined);
+            const placeVal = resObj?.place && typeof resObj.place === 'object' ? (resObj.place as FilePlace) : undefined;
+            const placesVal = Array.isArray(resObj?.places) ? (resObj.places as FilePlace[]) : undefined;
             const idx = evt.req_id
               ? target.timeline.findIndex((i) => i.id === evt.req_id)
               : -1;
@@ -1230,6 +1234,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           summary: summaryVal ?? item.summary,
                           output: outputVal ?? item.output,
                           diff: diffVal ?? item.diff,
+                          place: placeVal ?? item.place,
+                          places: placesVal ?? item.places,
                           durationMs: typeof item.timestamp === 'number' ? Math.max(0, now - item.timestamp) : undefined,
                         }
                       : item
@@ -1245,6 +1251,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       summary: summaryVal,
                       output: outputVal,
                       diff: diffVal,
+                      place: placeVal,
+                      places: placesVal,
                       timestamp: now,
                     },
                   ];
@@ -1347,7 +1355,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             const res = runFrame(evt as Record<string, unknown>, t);
             if (!res) break;
             const settled = res.endsRun ? target.timeline.map((m) => (m.streaming ? { ...m, streaming: false } : m)) : target.timeline;
-            const lines = res.lines.map((l, i) => ({
+            // an answer line this turn already shows (the same words) is not added twice
+            const fresh = res.lines.filter((l) => l.kind !== 'assistant' || sameTextIndex(target.timeline, l.text) < 0);
+            const lines = fresh.map((l, i) => ({
               id: makeId(`run${i}`),
               kind: l.kind,
               text: l.text,
@@ -1560,7 +1570,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               const now = Date.now();
               updateAgentSession(sessionId, (s) => {
                 const settled = res.endsRun ? s.timeline.map((m) => (m.streaming ? { ...m, streaming: false } : m)) : s.timeline;
-                const lines = res.lines.map((l, i) => ({
+                const fresh = res.lines.filter((l) => l.kind !== 'assistant' || sameTextIndex(s.timeline, l.text) < 0);
+                const lines = fresh.map((l, i) => ({
                   id: `run${i}_${now}`,
                   kind: l.kind,
                   text: l.text,

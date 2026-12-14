@@ -221,7 +221,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
       className="relative flex min-h-[100dvh] w-screen flex-col items-center justify-center overflow-y-auto px-4 py-8"
     >
       {/* the same living hive as imperal.io, from the one UI kit (owner 12-13: signing in is entering the portal) */}
-      <HiveAtmosphere density="rich" />
+      {/* calm, and a veil in front of it: the hive is the room, the card is what to do (owner 12-13: with all the
+          moving text and icons "Sign in" was hard to see and got lost) */}
+      <HiveAtmosphere density="calm" />
+      <div className="pointer-events-none fixed inset-0 z-[15] bg-[var(--imp-color-surface-0,#05070d)]/70" aria-hidden="true" />
       {/* Drag region for macOS frameless window on login screen */}
       <div
         data-tauri-drag-region
@@ -231,7 +234,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
 
       <div
         data-suppress-global-glow="true"
-        className="relative z-20 w-full max-w-[392px] overflow-hidden rounded-2xl border border-white/10 bg-[var(--imp-color-surface-1)]/80 backdrop-blur-xl shadow-[0_24px_80px_rgba(0,0,0,0.6)]"
+        className="relative z-20 w-full max-w-[392px] overflow-hidden rounded-2xl border border-white/15 bg-[var(--imp-color-surface-1)]/95 backdrop-blur-xl shadow-[0_24px_80px_rgba(0,0,0,0.6)]"
       >
         {/* Signature Imperal Panel top blue accent bar */}
         <div className="h-[3px] w-full bg-[var(--imp-color-primary,#4f86f7)]" />
@@ -240,13 +243,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
           {/* Official Imperal Logo + Panel Login Heading */}
           <div className="mb-7 flex flex-col items-center text-center">
             <div className="mb-5 flex items-center justify-center text-body">
-              <ImperalLogo className="h-[84px] w-[84px]" title="Imperal Cloud" />
+              <ImperalLogo className="h-[64px] w-[64px]" title="Imperal Cloud" />
             </div>
-            <h1 className="text-[16px] font-semibold tracking-tight text-body">
-              Welcome to your AI Cloud OS
+            <h1 className="text-[22px] font-semibold tracking-tight text-body">
+              {mode === 'password' ? 'Sign in' : isRu ? 'Вход с другого устройства' : 'Sign in from another device'}
             </h1>
             <p className="mt-1 text-[13px] text-muted">
-              Sign in to continue
+              {isRu ? 'Imperal Cloud - твоя облачная ОС с ИИ' : 'to Imperal Cloud, your AI Cloud OS'}
             </p>
           </div>
 
@@ -417,7 +420,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
       </div>
 
       {/* Exact Imperal Panel footer */}
-      <p className="relative z-20 mt-6 text-center text-[12px] text-muted">
+      <p className="relative z-20 mt-6 text-center text-[11px] text-subtle">
         Imperal Cloud · the ICNLI AI Cloud OS · © 2026 Imperal, Inc.
       </p>
     </div>

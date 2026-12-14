@@ -230,6 +230,9 @@ export interface AgentTimelineItem {
   summary?: string;
   output?: string;
   diff?: string;
+  /** where a changed file is (repo, branch, path inside it; or the full path outside git) */
+  place?: FilePlace;
+  places?: FilePlace[];
   reasoning?: string;
   durationMs?: number;
   phase?: string;
@@ -1058,3 +1061,12 @@ export interface FileBusDeleteResult {
   error?: string | null;
 }
 
+
+/** Where a file the agent changed is: in git - repository, branch and path inside it; elsewhere - the full path */
+export interface FilePlace {
+  path: string;
+  repo?: string;
+  repo_root?: string;
+  rel?: string;
+  branch?: string | null;
+}

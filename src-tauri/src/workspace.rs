@@ -377,7 +377,7 @@ fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
-fn git_branch_for(path: &Path) -> Option<String> {
+pub(crate) fn git_branch_for(path: &Path) -> Option<String> {
     hidden_command("git")
         .args(["-C", &path.to_string_lossy(), "rev-parse", "--abbrev-ref", "HEAD"])
         .output()
