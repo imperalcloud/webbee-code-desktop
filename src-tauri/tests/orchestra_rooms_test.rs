@@ -113,6 +113,9 @@ fn test_embedded_agent_has_no_path_to_orchestra_room_mutations() {
         "bash",
         "repo_profile",
         "orient",
+        // reviewed 12-14: read-only code navigation, the terminal's outline / read_symbol; no room path
+        "outline",
+        "read_symbol",
     ];
     assert_eq!(
         SUPPORTED_LOCAL_TOOLS,
