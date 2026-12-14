@@ -631,6 +631,72 @@ impl LocalAgentTool {
     }
 }
 
+/// The file path from whichever key the brain used - the same rule as the terminal webbee (tools.py `_rel`). Models
+/// differ: Claude sends file_path / old_string, others other names (owner 12-13: the desktop agent "marathoned but
+/// never changed a file" - every write came back "missing required argument: path"). Known keys first, then any
+/// key that mentions path or file, else an error that names the keys we did get.
+fn arg_path(args: &Value) -> Result<String, String> {
+    const KEYS: [&str; 9] = ["path", "file_path", "filepath", "filename", "file", "target_file", "target_path", "target", "name"];
+    for k in KEYS {
+        if let Some(v) = args.get(k).and_then(|v| v.as_str()) {
+            if !v.trim().is_empty() {
+                return Ok(v.to_string());
+            }
+        }
+    }
+    if let Some(obj) = args.as_object() {
+        for (k, v) in obj {
+            let kl = k.to_lowercase();
+            if let Some(v) = v.as_str() {
+                if !v.trim().is_empty() && (kl.contains("path") || kl.contains("file")) {
+                    return Ok(v.to_string());
+                }
+            }
+        }
+    }
+    let mut keys: Vec<String> = args.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+    keys.sort();
+    Err(format!("'path' argument is missing (got keys: {:?})", keys))
+}
+
+/// The first of `keys` that is present (the terminal's a.get("content", a.get("contents", ""))).
+fn arg_text<'a>(args: &'a Value, keys: &[&str]) -> &'a str {
+    for k in keys {
+        if let Some(v) = args.get(*k).and_then(|v| v.as_str()) {
+            return v;
+        }
+    }
+    ""
+}
+
+/// true / "true" / "1" / "yes" (models send both forms).
+fn arg_flag(args: &Value, key: &str) -> bool {
+    match args.get(key) {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => matches!(s.trim().to_lowercase().as_str(), "true" | "1" | "yes"),
+        Some(Value::Number(n)) => n.as_i64() == Some(1),
+        _ => false,
+    }
+}
+
+/// A CRLF file stays CRLF: the brain's text gets the file's own line ends before it is matched or written.
+fn file_eol(text: &str) -> &'static str {
+    if text.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+fn with_eol(text: &str, eol: &str) -> String {
+    let unix = text.replace("\r\n", "\n");
+    if eol == "\r\n" {
+        unix.replace('\n', "\r\n")
+    } else {
+        unix
+    }
+}
+
 pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Value {
     let Some(kind) = LocalAgentTool::from_name(tool) else {
         return json!({
@@ -640,10 +706,11 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
     };
     match kind {
         LocalAgentTool::ReadFile => {
-            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-            if path.is_empty() {
-                return json!({ "ok": false, "content": "missing required argument: path" });
-            }
+            let path_owned = match arg_path(args) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "content": e }),
+            };
+            let path = path_owned.as_str();
             let target = match workspace::resolve_within_workspace(workspace_root, path) {
                 Ok(p) => p,
                 Err(e) => return json!({ "ok": false, "content": e }),
@@ -728,11 +795,11 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
         }
 
         LocalAgentTool::WriteFile => {
-            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-            let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
-            if path.is_empty() {
-                return json!({ "ok": false, "content": "missing required argument: path" });
-            }
+            let path_owned = match arg_path(args) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "content": e }),
+            };
+            let path = path_owned.as_str();
             let target = match workspace::resolve_within_workspace(workspace_root, path) {
                 Ok(p) => p,
                 Err(e) => return json!({ "ok": false, "content": e }),
@@ -742,7 +809,10 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
                     return json!({ "ok": false, "content": format!("mkdir failed: {}", e) });
                 }
             }
-            match fs::write(&target, content) {
+            // an existing CRLF file stays CRLF
+            let eol = fs::read_to_string(&target).map(|t| file_eol(&t)).unwrap_or("\n");
+            let content = with_eol(arg_text(args, &["content", "contents"]), eol);
+            match fs::write(&target, &content) {
                 Ok(_) => json!({
                     "ok": true,
                     "content": format!("wrote {} ({} bytes)", path, content.len()),
@@ -753,11 +823,12 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
         }
 
         LocalAgentTool::AppendFile => {
-            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-            let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
-            if path.is_empty() {
-                return json!({ "ok": false, "content": "missing required argument: path" });
-            }
+            let path_owned = match arg_path(args) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "content": e }),
+            };
+            let path = path_owned.as_str();
+            let content = arg_text(args, &["content", "text"]);
             let target = match workspace::resolve_within_workspace(workspace_root, path) {
                 Ok(p) => p,
                 Err(e) => return json!({ "ok": false, "content": e }),
@@ -781,12 +852,16 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
         }
 
         LocalAgentTool::EditFile => {
-            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-            let old = args.get("old").and_then(|v| v.as_str()).unwrap_or("");
-            let new = args.get("new").and_then(|v| v.as_str()).unwrap_or("");
-            let replace_all = args.get("replace_all").and_then(|v| v.as_bool()).unwrap_or(false);
-            if path.is_empty() || old.is_empty() {
-                return json!({ "ok": false, "content": "missing required arguments: path and old" });
+            let path_owned = match arg_path(args) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "content": e }),
+            };
+            let path = path_owned.as_str();
+            let old_raw = arg_text(args, &["old", "old_string"]);
+            let new_raw = arg_text(args, &["new", "new_string"]);
+            let replace_all = arg_flag(args, "replace_all");
+            if old_raw.is_empty() {
+                return json!({ "ok": false, "content": "edit_file requires 'old' (the text to replace)" });
             }
             let target = match workspace::resolve_within_workspace(workspace_root, path) {
                 Ok(p) => p,
@@ -796,6 +871,10 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
                 Ok(s) => s,
                 Err(e) => return json!({ "ok": false, "content": format!("read failed: {}", e) }),
             };
+            let eol = file_eol(&current);
+            let old_s = with_eol(old_raw, eol);
+            let new_s = with_eol(new_raw, eol);
+            let (old, new) = (old_s.as_str(), new_s.as_str());
             let count = current.matches(old).count();
             if count == 0 {
                 return json!({ "ok": false, "content": format!("old text not found in {}", path) });
@@ -836,10 +915,19 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
                 _ => return json!({ "ok": false, "content": "missing non-empty edits array" }),
             };
             let mut validated = Vec::new();
+            // one file for the whole batch (Claude's MultiEdit: file_path + edits) or a path per edit
+            let batch_path = arg_path(args).ok();
             for item in edits {
-                let path = item.get("path").and_then(|v| v.as_str()).unwrap_or("");
-                let old = item.get("old").and_then(|v| v.as_str()).unwrap_or("");
-                let new = item.get("new").and_then(|v| v.as_str()).unwrap_or("");
+                let path_owned = match arg_path(item).ok().or_else(|| batch_path.clone()) {
+                    Some(p) => p,
+                    None => return json!({ "ok": false, "content": "multi_edit: an edit has no path" }),
+                };
+                let path = path_owned.as_str();
+                let old_raw = arg_text(item, &["old", "old_string"]);
+                let new_raw = arg_text(item, &["new", "new_string"]);
+                if old_raw.is_empty() {
+                    return json!({ "ok": false, "content": format!("edit for {}: 'old' is required", path) });
+                }
                 let target = match workspace::resolve_within_workspace(workspace_root, path) {
                     Ok(p) => p,
                     Err(e) => return json!({ "ok": false, "content": e }),
@@ -848,6 +936,9 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
                     Ok(s) => s,
                     Err(e) => return json!({ "ok": false, "content": format!("read {}: {}", path, e) }),
                 };
+                let eol = file_eol(&current);
+                let (old_s, new_s) = (with_eol(old_raw, eol), with_eol(new_raw, eol));
+                let (old, new) = (old_s.as_str(), new_s.as_str());
                 if current.matches(old).count() != 1 {
                     return json!({
                         "ok": false,
@@ -2604,6 +2695,47 @@ mod tests {
         let shrunk = shrink_result_payload(&oversized);
         assert!(shrunk.to_string().len() <= RESULT_SHRINK_BYTES + 512);
         assert_eq!(shrunk["req_id"], json!("req-big"));
+    }
+
+    #[test]
+    fn test_file_tools_take_every_name_the_models_use_and_really_change_files() {
+        // owner 12-13: the desktop agent never changed a file - Claude-style names came back "missing path"
+        let dir = std::env::temp_dir().join(format!("webbee-tools-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.to_string_lossy().to_string();
+
+        let w = execute_local_tool(&root, "write_file", &json!({ "file_path": "a/new.txt", "contents": "one\ntwo\n" }));
+        assert_eq!(w["ok"], true, "{}", w);
+        assert_eq!(std::fs::read_to_string(dir.join("a/new.txt")).unwrap(), "one\ntwo\n");
+
+        let e = execute_local_tool(&root, "edit_file", &json!({ "file_path": "a/new.txt", "old_string": "two", "new_string": "TWO" }));
+        assert_eq!(e["ok"], true, "{}", e);
+        assert_eq!(std::fs::read_to_string(dir.join("a/new.txt")).unwrap(), "one\nTWO\n");
+
+        let all = execute_local_tool(&root, "edit_file", &json!({ "path": "a/new.txt", "old": "O", "new": "o", "replace_all": "true" }));
+        assert_eq!(all["ok"], true, "{}", all);
+
+        let m = execute_local_tool(&root, "multi_edit", &json!({ "file_path": "a/new.txt", "edits": [{ "old_string": "one", "new_string": "1" }] }));
+        assert_eq!(m["ok"], true, "{}", m);
+        assert!(std::fs::read_to_string(dir.join("a/new.txt")).unwrap().starts_with("1\n"));
+
+        let ap = execute_local_tool(&root, "append_file", &json!({ "target_file": "a/log.txt", "text": "line" }));
+        assert_eq!(ap["ok"], true, "{}", ap);
+
+        let r = execute_local_tool(&root, "read_file", &json!({ "filepath": "a/new.txt" }));
+        assert_eq!(r["ok"], true, "{}", r);
+
+        // a CRLF file stays CRLF when the brain sends \n
+        std::fs::write(dir.join("w.txt"), "x\r\ny\r\n").unwrap();
+        let c = execute_local_tool(&root, "edit_file", &json!({ "file_path": "w.txt", "old_string": "x\ny", "new_string": "x\nz" }));
+        assert_eq!(c["ok"], true, "{}", c);
+        assert_eq!(std::fs::read_to_string(dir.join("w.txt")).unwrap(), "x\r\nz\r\n");
+
+        // no path at all: the error names the keys that came
+        let bad = execute_local_tool(&root, "write_file", &json!({ "contents": "x" }));
+        assert_eq!(bad["ok"], false);
+        assert!(bad["content"].as_str().unwrap().contains("contents"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

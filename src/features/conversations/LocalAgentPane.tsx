@@ -43,6 +43,7 @@ import {
 import { AgentMessageCard } from '../../components/AgentMessageCard';
 import { TierLabel } from '../../components/TierLabel';
 import { ChatBubble } from '../../components/ChatBubble';
+import { AgentStopNotice } from '../../components/AgentStopNotice';
 import { AgentMsgFooter } from '../../components/AgentMsgFooter';
 import { isAgentMessage } from '../../lib/agentMessage';
 import { invokeCommand } from '../../lib/bridge';
@@ -475,8 +476,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   }, [remoteStatus, orchestraSessionId]);
   const remoteOn = Boolean(remoteRoute?.enabled && remoteRoute.places.length);
 
-  // Ctrl+B / ⌘B: the commands this agent waits for go to the background as jobs of its session (owner 12-13: Ctrl+Z is
-  // the field's undo, as in every app - it is never taken)
+  // Ctrl+Shift+B / ⌘⇧B: the commands this agent waits for go to the background as jobs of its session (owner 12-13:
+  // Ctrl+Z is the field's undo as in every app, Ctrl+B / ⌘B stays the model key)
   const localWork = useLocalWork(session.running);
   const sessionIds = useMemo(
     () => new Set([session.remoteSessionId, session.activeRunId, session.id].filter(Boolean) as string[]),
@@ -499,7 +500,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (!paneVisible()) return;
       const mod = (e.ctrlKey || e.metaKey) && !(e.ctrlKey && e.metaKey);
-      if (!(mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b')) return;
+      if (!(mod && !e.altKey && e.shiftKey && e.key.toLowerCase() === 'b')) return;
       const el = document.activeElement as HTMLElement | null;
       // the embedded terminal keeps its own keys
       if (el?.closest('.xterm')) return;
@@ -525,7 +526,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     return !typing || h.getAttribute('data-prompt-field') === 'true';
   };
 
-  // Keyboard parity: Cmd/Ctrl+J toggle embedded PTY, Ctrl+T new agent session, Ctrl+Shift+M / Cmd+Shift+M model tier
+  // Keyboard parity: Cmd/Ctrl+J toggle embedded PTY, Ctrl+T new agent session, Ctrl+B / Cmd+B model tier
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!paneVisible()) return;
@@ -538,6 +539,16 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         e.preventDefault();
         onCreateNewAgent();
         return;
+      }
+      // Ctrl+D (⌘D on a Mac too) stops the running turn (owner 12-13: Ctrl+C is copy, Ctrl+Z a step back in the text);
+      // only while a turn runs - otherwise the key does what it always does
+      if ((e.ctrlKey || e.metaKey) && !(e.ctrlKey && e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'd' && session.running) {
+        const el = document.activeElement as HTMLElement | null;
+        if (!el?.closest('.xterm')) {
+          e.preventDefault();
+          void onStop();
+          return;
+        }
       }
       // the model key and Shift+Tab (mode) follow one rule (owner 12-13): they act while you are in this agent -
       // its prompt or its feed - and never while you type somewhere else (search, share, terminal)
@@ -552,7 +563,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [session.modelTier, session.mode, onModeChange, onCreateNewAgent, onTierChange]);
+  }, [session.modelTier, session.mode, session.running, onModeChange, onCreateNewAgent, onTierChange, onStop]);
 
   const handleSubmit = async (customText?: string) => {
     const text = (customText ?? prompt).trim();
@@ -1602,6 +1613,21 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     />
                   );
                 }
+                if (item.stopReason) {
+                  return (
+                    <AgentStopNotice
+                      key={item.id}
+                      reason={item.stopReason}
+                      words={item.text || ''}
+                      isRu={isRu}
+                      canContinue={!session.running}
+                      onTopUp={() => window.dispatchEvent(new Event('webbee-open-billing'))}
+                      onContinue={() =>
+                        void handleSubmit(isRu ? 'Продолжай с того места, где остановилась.' : 'Go on from where you stopped.')
+                      }
+                    />
+                  );
+                }
                 if (item.kind === 'agent_out') {
                   return <AgentMessageCard key={item.id} direction="out" to={item.to} content={item.text || ''} isRu={isRu} />;
                 }
@@ -1719,7 +1745,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         </div>
       </div>
 
-      {/* A command the agent waits for can go to the background (Ctrl+B / ⌘B, shown when possible) */}
+      {/* A command the agent waits for can go to the background (Ctrl+Shift+B / ⌘⇧B, shown when possible) */}
       {(heldHere.length > 0 || backgroundNotes.length > 0) && (
         <div className="px-3 sm:px-4 pb-1.5 flex flex-col gap-1" data-testid="agent-held-bar">
           {heldHere.map((h) => (
@@ -1740,7 +1766,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 className="ml-auto shrink-0 inline-flex items-center gap-1.5 rounded-md border border-hair bg-app px-2 py-0.5 text-body hover:border-[var(--imp-color-primary)]"
               >
                 {isRu ? 'В фон' : 'To background'}
-                <KeyCaps shortcut={isMacPlatform ? '⌘B' : 'Ctrl+B'} />
+                <KeyCaps shortcut={isMacPlatform ? '⌘⇧B' : 'Ctrl+Shift+B'} />
               </button>
             </div>
           ))}
@@ -1773,7 +1799,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         fieldTestId="agent-composer-field"
         queueTestId="agent-message-queue"
         sendLabel={t('chat.send')}
-        stopLabel={t('chat.stop')}
+        stopLabel={`${t('chat.stop')} (${isMacPlatform ? '⌘D' : 'Ctrl+D'})`}
         attachments={agentAttachments}
         onRemoveAttachment={(id) =>
           setAgentAttachments((prev) => prev.filter((item) => item.id !== id))
@@ -1947,7 +1973,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       aria-keyshortcuts="Control+B Meta+B"
                       aria-expanded={tierPopoverOpen}
                       aria-haspopup="listbox"
-                      title={`${t('machine.model_tier')} (${isMacPlatform ? '⌘⇧M' : 'Ctrl+Shift+M'})`}
+                      title={`${t('machine.model_tier')} (${isMacPlatform ? '⌘B' : 'Ctrl+B'})`}
                       onClick={() => setTierPopoverOpen((v) => !v)}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-hair bg-app hover:border-[var(--imp-color-primary)]/50 text-xs font-medium text-body transition-colors"
                     >

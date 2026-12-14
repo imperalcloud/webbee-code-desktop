@@ -247,6 +247,9 @@ export interface AgentTimelineItem {
   usageLine?: string;
   /** a message Webbee sent to another agent: to whom */
   to?: string;
+  /** the turn stopped for a reason the kernel names (final.stop_reason, kernel c1a1df6b): credits_exhausted,
+   *  spend_limit, account_deactivated, user_stop - shown as a notice with what to do, not as an answer */
+  stopReason?: string;
 }
 
 export interface PendingConfirm {

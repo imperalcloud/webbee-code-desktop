@@ -4,7 +4,7 @@ import { agentModelTierLook } from '../features/code/codeCommands';
 import { TierLabel } from './TierLabel';
 
 /**
- * The visible answer to ⌘⇧M / Ctrl+Shift+M outside an agent pane: "Tier -> X" in the terminal's tier colour for a moment
+ * The visible answer to ⌘B / Ctrl+B outside an agent pane: "Tier -> X" in the terminal's tier colour for a moment
  * (spec 2026-12-12 section 8). `stamp` changes on every press so the same tier twice still shows.
  */
 export const TierChangeNotice: React.FC<{ tier: ModelTier | null; stamp: number; isRu: boolean }> = ({

@@ -1,5 +1,5 @@
 /**
- * Agent work on this computer (owner 12-12): the commands the agents wait for right now (Ctrl+B / ⌘B sends them to the
+ * Agent work on this computer (owner 12-12): the commands the agents wait for right now (Ctrl+Shift+B / ⌘⇧B sends them to the
  * background), the jobs on this machine (the desktop's and the terminal's - one folder ~/.imperal-jobs), the tools
  * running now. The machine side is Rust (src-tauri/src/jobs.rs); this file calls the gateway's job doors the terminal
  * uses (webbee session._job_door): adopt a waited command as a job of its session, report a job's state.
@@ -63,7 +63,7 @@ export async function heldCommands(sessionId?: string): Promise<HeldCommand[]> {
 }
 
 /**
- * Ctrl+B / ⌘B: every command the agent of `sessionId` waits for becomes a job of the session - the kernel gives its
+ * Ctrl+Shift+B / ⌘⇧B: every command the agent of `sessionId` waits for becomes a job of the session - the kernel gives its
  * number (door .../jobs/adopt), the folder takes the job's name, the wait ends; the process is not touched. Returns
  * one line per command saying what happened. A command the kernel did not take stays in front, with the reason.
  */

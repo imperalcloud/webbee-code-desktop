@@ -672,8 +672,8 @@ export function ByollmTab() {
             </div>
             <div className="text-muted">
               {isRu
-                ? 'Уровень модели по умолчанию (WebbeeSmart / SuperSmart / UltraSmart) меняется в чате кнопкой тира или ⌘⇧M / Ctrl+Shift+M.'
-                : 'The default model tier (WebbeeSmart / SuperSmart / UltraSmart) is changed in chat with the tier button or ⌘⇧M / Ctrl+Shift+M.'}
+                ? 'Уровень модели по умолчанию (WebbeeSmart / SuperSmart / UltraSmart) меняется в чате кнопкой тира или ⌘B / Ctrl+B.'
+                : 'The default model tier (WebbeeSmart / SuperSmart / UltraSmart) is changed in chat with the tier button or ⌘B / Ctrl+B.'}
             </div>
             {desktopShell?.wallet?.balance != null && (
               <div className="text-body">

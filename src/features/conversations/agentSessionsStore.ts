@@ -236,11 +236,26 @@ export function agentCloudId(s: { remoteSessionId?: string | null; activeRunId?:
 
 
 /** Where this turn's answer bubble is: the last assistant item after the person's last message, or -1. */
-export function turnAnswerIndex(timeline: Array<{ kind: string }>): number {
+/**
+ * The answer bubble a new piece of text continues: only the one still being written (streaming) in this turn
+ * (owner 12-13: duplicates, when a status line came in between). A finished answer is never written over (owner
+ * 12-13: in a marathon every milestone and the final answer replaced the turn's FIRST answer, far up the feed, so
+ * the final answer was never seen at the bottom) - a new answer gets its own bubble.
+ */
+export function turnAnswerIndex(timeline: Array<{ kind: string; streaming?: boolean }>): number {
   for (let i = timeline.length - 1; i >= 0; i -= 1) {
-    const k = timeline[i].kind;
-    if (k === 'user') return -1;
-    if (k === 'assistant') return i;
+    const m = timeline[i];
+    if (m.kind === 'user') return -1;
+    if (m.kind === 'assistant') return m.streaming ? i : -1;
+  }
+  return -1;
+}
+
+/** The bubble that already holds this answer (the same message id came again): it is replaced, not repeated. */
+export function sameAnswerIndex(timeline: Array<{ kind: string; serverId?: string }>, serverId?: string): number {
+  if (!serverId) return -1;
+  for (let i = timeline.length - 1; i >= 0; i -= 1) {
+    if (timeline[i].kind === 'assistant' && timeline[i].serverId === serverId) return i;
   }
   return -1;
 }

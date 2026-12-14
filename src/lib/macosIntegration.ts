@@ -353,7 +353,7 @@ export function attachMacosIntegration(
     }
   }
 
-  // Keyboard fallback (⌘K always; ⌘, / ⌘N / ⌘⇧M / ⌘1..⌘7 when native macOS menu is absent or did not intercept)
+  // Keyboard fallback (⌘K always; ⌘, / ⌘N / ⌘B / ⌘1..⌘7 when native macOS menu is absent or did not intercept)
   let removeKeydownListener: (() => void) | null = null;
   if (enableKeyboardFallback && win) {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -368,14 +368,15 @@ export function attachMacosIntegration(
       }
 
       const mod = isMacos ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-      // ⌘⇧M / Ctrl+Shift+M cycles the model tier everywhere, also while typing (owner 12-13: ⌘B / Ctrl+B is "to the
-      // background" in an agent, Ctrl+Z stays undo); an open agent pane catches it first for its own session
-      if (mod && e.shiftKey && !e.altKey && key === 'm') {
+      if (!mod || e.altKey || e.shiftKey) return;
+
+      // ⌘B / Ctrl+B cycles the model tier everywhere, also while typing (owner 12-13: it stays the model key; the
+      // background is ⌘⇧B / Ctrl+Shift+B in an agent, Ctrl+Z stays undo); an open agent pane catches it first
+      if (key === 'b') {
         e.preventDefault();
         if (shouldFire('toggleSidebar')) handlers.onToggleSidebar?.();
         return;
       }
-      if (!mod || e.altKey || e.shiftKey) return;
 
       if (key === ',') {
         e.preventDefault();

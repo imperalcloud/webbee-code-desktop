@@ -1,7 +1,7 @@
 import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
 import { useStickToBottom } from '../../lib/stickToBottom';
-import { agentCloudId, turnAnswerIndex, type QueuedMessageItem } from './agentSessionsStore';
+import { agentCloudId, sameAnswerIndex, turnAnswerIndex, type QueuedMessageItem } from './agentSessionsStore';
 import { useExclusivePopover } from '../../lib/popover';
 import { DEPLOY_AGENT_EVENT, takeDeployAgentRequest } from '../../lib/deployAgentRequest';
 import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '../../components/SidebarSection';
@@ -1041,11 +1041,29 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             }
             break;
           case 'final': {
-            const ai = turnAnswerIndex(target.timeline);
             const serverId =
               (typeof (evt as Record<string, unknown>).message_id === 'string' && ((evt as Record<string, unknown>).message_id as string)) ||
               (typeof evt.task_id === 'string' && evt.task_id) ||
               undefined;
+            // a stopped turn (kernel c1a1df6b: stop_reason + code) is a notice with what to do, never an answer
+            // (owner 12-13: "Stopped: coding credits exhausted" showed as Webbee's reply, twice)
+            const stopReason = typeof (evt as Record<string, unknown>).stop_reason === 'string' ? String((evt as Record<string, unknown>).stop_reason) : '';
+            if (stopReason) {
+              const settled = target.timeline.map((m) => (m.streaming ? { ...m, streaming: false } : m));
+              const words = String((evt as Record<string, unknown>).message || evt.text || '');
+              next = {
+                ...target,
+                timeline: [...settled, { id: makeId('stop'), kind: stopReason === 'user_stop' ? 'note' : 'error', text: words, stopReason, timestamp: now }],
+                running: false,
+                pendingConfirm: null,
+                proofMode: '',
+                updatedAt: new Date(now).toISOString(),
+              };
+              break;
+            }
+            // the bubble being written, or the one that already holds this very answer; else a new one at the bottom
+            const streamingAi = turnAnswerIndex(target.timeline);
+            const ai = streamingAi >= 0 ? streamingAi : sameAnswerIndex(target.timeline, serverId);
             // the final answer replaces this turn's streamed bubble instead of adding a second one
             const answered = evt.text
               ? ai >= 0

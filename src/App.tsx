@@ -1047,7 +1047,7 @@ export function App() {
     handlePatchSettings({ theme: nextTheme });
   }, [resolvedTheme, handlePatchSettings]);
 
-  // ⌘⇧M / Ctrl+Shift+M (and the menu event of the same name): the left rail stays narrow, so the key cycles the default
+  // ⌘B / Ctrl+B (and the menu event of the same name): the left rail stays narrow, so the key cycles the default
   // model tier like the terminal; an open agent pane catches the key first and cycles its own session's tier.
   const [tierNotice, setTierNotice] = useState<{ tier: ModelTier | null; stamp: number }>({ tier: null, stamp: 0 });
   const handleToggleSidebar = useCallback(() => {
@@ -1102,6 +1102,13 @@ export function App() {
     setActiveExtAppId('billing');
     setActiveNav('billing');
   }, []);
+
+  // any screen can ask for Billing (an agent stopped for credits): one event, the app's one way to open it
+  useEffect(() => {
+    const onOpen = () => openBilling();
+    window.addEventListener('webbee-open-billing', onOpen);
+    return () => window.removeEventListener('webbee-open-billing', onOpen);
+  }, [openBilling]);
 
   const openWizard = useCallback(() => {
     setWizardOpen(true);
