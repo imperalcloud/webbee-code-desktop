@@ -80,6 +80,7 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
 
   if (variant === 'about') {
     return (
+      <div className="flex flex-col gap-3">
       <div data-testid="app-version-about" className="flex flex-col gap-1.5">
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-xs font-semibold text-body">Webbee Desktop</span>
@@ -97,6 +98,8 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
         >
           {note || actionLabel}
         </button>
+      </div>
+      <AgentToolsVersion isRu={isRu} />
       </div>
     );
   }
@@ -120,5 +123,67 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
         <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--imp-color-primary)]" aria-hidden />
       )}
     </button>
+  );
+};
+
+/**
+ * The agent's tools (owner 12-14): the terminal's own executor (webbee) the desktop installs and updates by itself
+ * - on launch and while it runs, taken in between the agent's steps; here its version and a button that forces it.
+ */
+const AgentToolsVersion: React.FC<{ isRu: boolean }> = ({ isRu }) => {
+  const [st, setSt] = useState<{ version: string; updating: boolean; last_error: string; installed: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  React.useEffect(() => {
+    if (!isTauriEnvironment()) return;
+    let on = true;
+    const load = () =>
+      invokeCommand<{ version: string; updating: boolean; last_error: string; installed: boolean }>('agent_tools_status')
+        .then((v) => on && setSt(v))
+        .catch(() => undefined);
+    void load();
+    const t = window.setInterval(load, 5000);
+    return () => {
+      on = false;
+      window.clearInterval(t);
+    };
+  }, []);
+  const updating = busy || Boolean(st?.updating);
+  const update = async () => {
+    setBusy(true);
+    try {
+      setSt(await invokeCommand('agent_tools_update'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div data-testid="agent-tools-about" className="flex flex-col gap-1.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <span
+          className="text-xs font-semibold text-body"
+          title={
+            isRu
+              ? 'Все инструменты агента - те же, что у Webbee Code в терминале. Обновляются сами, и посреди работы агента тоже.'
+              : "Every agent tool - the same as Webbee Code's in the terminal. They update by themselves, during the agent's work too."
+          }
+        >
+          {isRu ? 'Инструменты агента' : 'Agent tools'}
+        </span>
+        <span className="text-xs text-muted tabular-nums">
+          {updating
+            ? isRu ? 'обновляю…' : 'updating…'
+            : st?.version || (st?.installed === false ? (isRu ? 'ставятся сами при запуске' : 'they install themselves at launch') : '—')}
+        </span>
+      </div>
+      {st?.last_error && !updating && <div className="text-2xs text-[var(--imp-color-danger)] break-words">{st.last_error}</div>}
+      <button
+        type="button"
+        onClick={() => void update()}
+        disabled={updating || !isTauriEnvironment()}
+        className="w-full h-8 inline-flex items-center justify-center rounded-lg border border-hair bg-app text-xs font-medium text-body hover:border-[var(--imp-color-primary)] disabled:opacity-60"
+      >
+        {updating ? (isRu ? 'Обновляю инструменты…' : 'Updating the tools…') : isRu ? 'Обновить инструменты агента' : 'Update the agent tools'}
+      </button>
+    </div>
   );
 };

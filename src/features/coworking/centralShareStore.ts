@@ -627,11 +627,20 @@ export async function createCloudShare(
 
   try {
     const res = await transport.createShare(input);
-    if (res.ok && res.share) {
-      const norm = normalizeShareRecord(res.share);
-      if (norm) {
-        return { mode: 'cloud', share: norm, error: null };
-      }
+    if (res.ok) {
+      // a 2xx IS the grant (owner 12-14: "HTTP 200" in red, and a second press said "already there"): the cloud's
+      // answer may be a full record, or a short one (an invitation by email: its id and status only) - what it
+      // gave wins, the rest is what was asked
+      const body = (res.share ?? {}) as Record<string, unknown>;
+      const norm =
+        normalizeShareRecord(body) ??
+        normalizeShareRecord({
+          ...fallbackRecord,
+          ...Object.fromEntries(Object.entries(body).filter(([, v]) => v !== null && v !== undefined && v !== '')),
+          id: String(body.id || body.share_id || body.invite_id || body.invitation_id || fallbackRecord.id),
+          status: String(body.status || (input.grantee_kind === 'agent' ? 'active' : 'pending')),
+        });
+      return { mode: 'cloud', share: norm ?? fallbackRecord, error: null };
     }
     if (res.unsupported) {
       return { mode: 'fallback', share: fallbackRecord, error: res.error ?? null };

@@ -10,30 +10,25 @@
 //! a job's state) are called by the frontend, which holds the sign-in.
 
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::watch;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const RUNS: &str = ".runs";
-const TITLE_CHARS: usize = 120;
 /// the end of the log a poll reads (the SDK's TAIL_CHARS)
 const TAIL_CHARS: usize = 2000;
 /// an ended job's folder stays this long: its log is what "show its output" reads
 const KEEP_SECS: u64 = 14 * 24 * 3600;
-/// what the call returns of a long output; the whole log stays in the folder
-const OUT_CAP_BYTES: u64 = 1_000_000;
 const MARK: &str = "---imperal-job---";
 const REPORTED: &str = "reported";
 /// written by the desktop when it adopts a command: the full session id (the folder name holds a reduced one)
 const SESSION_FILE: &str = "session";
 
-static SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn now_secs() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
@@ -186,19 +181,6 @@ pub fn state_of(folder: &Path) -> (String, Option<i32>) {
 
 // ---- commands the agent is waiting for -------------------------------------------------------------------------
 
-struct HeldEntry {
-    session_id: String,
-    command: String,
-    folder: PathBuf,
-    started: f64,
-    release: watch::Sender<u32>,
-}
-
-fn held() -> &'static Mutex<HashMap<String, HeldEntry>> {
-    static HELD: OnceLock<Mutex<HashMap<String, HeldEntry>>> = OnceLock::new();
-    HELD.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
 /// Any tool the agent runs right now (for the Tasks list): req_id -> (session, tool, what, started)
 fn running_tools() -> &'static Mutex<HashMap<String, (String, String, String, f64)>> {
     static TOOLS: OnceLock<Mutex<HashMap<String, (String, String, String, f64)>>> = OnceLock::new();
@@ -225,245 +207,6 @@ pub fn tool_finished(req_id: &str) {
     if let Ok(mut g) = running_tools().lock() {
         g.remove(req_id);
     }
-}
-
-/// Kills the command's whole group unless the wait ended in a way that keeps it (done, or sent to the background).
-struct KillUnlessKept {
-    pid: i32,
-    keep: bool,
-}
-impl Drop for KillUnlessKept {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        if !self.keep && self.pid > 0 {
-            signal_group(self.pid, libc::SIGKILL);
-        }
-    }
-}
-
-struct ForgetHeld(String);
-impl Drop for ForgetHeld {
-    fn drop(&mut self) {
-        if let Ok(mut g) = held().lock() {
-            g.remove(&self.0);
-        }
-    }
-}
-
-fn start_held(command: &str, cwd: &str) -> Result<(PathBuf, tokio::process::Child), String> {
-    let seq = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-    let folder = root().join(RUNS).join(format!("{}.{}.{}", now_secs() as u64, std::process::id(), seq));
-    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(root(), fs::Permissions::from_mode(0o700));
-        let _ = fs::set_permissions(&folder, fs::Permissions::from_mode(0o700));
-    }
-    fs::write(folder.join("cmd"), command).map_err(|e| e.to_string())?;
-    let shell = if Path::new("/bin/bash").exists() { "/bin/bash" } else { "/bin/sh" };
-    let log = fs::File::create(folder.join("log")).map_err(|e| e.to_string())?;
-    let log_err = log.try_clone().map_err(|e| e.to_string())?;
-    let mut cmd = tokio::process::Command::new(shell);
-    // the outer shell is a login shell (the PATH of the person's profile), the command itself runs as written
-    cmd.arg(if shell == "/bin/bash" { "-lc" } else { "-c" })
-        .arg(held_command(command, &folder.to_string_lossy(), shell))
-        .current_dir(cwd)
-        .env("PYTHONUTF8", "1")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::from(log))
-        .stderr(std::process::Stdio::from(log_err));
-    #[cfg(unix)]
-    {
-        cmd.process_group(0);
-    }
-    let child = cmd.spawn().map_err(|e| e.to_string())?;
-    if let Some(pid) = child.id() {
-        let _ = fs::write(folder.join("pid"), pid.to_string());
-    }
-    Ok((folder, child))
-}
-
-fn read_capped(folder: &Path) -> String {
-    let size = fs::metadata(folder.join("log")).map(|m| m.len()).unwrap_or(0);
-    if size > OUT_CAP_BYTES {
-        format!("[the first {} bytes of the output are cut; the end follows]\n{}", size - OUT_CAP_BYTES, log_tail(folder, OUT_CAP_BYTES))
-    } else {
-        read_small(&folder.join("log"), OUT_CAP_BYTES as usize)
-    }
-}
-
-/// The result the terminal gives for a command sent to the background (webbee tools._backgrounded): it did NOT
-/// finish, so it is never ok, and the agent is told not to run it again.
-pub fn backgrounded_result(n: u32, out: &str) -> Value {
-    let jid = format!("j{}", n);
-    let head = format!(
-        "[SENT TO THE BACKGROUND BY THE PERSON -- NOT FINISHED: this command runs on as job {jid} of this session on \
-         the person's own machine; its outcome is not known yet. job_status(id=\"{jid}\") reads the end of its output, \
-         job_cancel(id=\"{jid}\") ends it, and this session is told when it ends. Do not run it again.]"
-    );
-    let content = if out.trim().is_empty() { head } else { format!("{}\nits output until now:\n{}", head, out) };
-    json!({ "ok": false, "content": content, "backgrounded": true, "job": jid })
-}
-
-fn finished_result(out: String, code: i32) -> Value {
-    let mut combined = out;
-    if combined.trim().is_empty() {
-        combined = format!("(exit {})", code);
-    } else if code != 0 {
-        combined.push_str(&format!("\n[exit {}]", code));
-    }
-    json!({ "ok": code == 0, "content": combined, "exit_code": code })
-}
-
-/// Run an agent's bash command in the job form and wait for it: done, timed out (stopped) or sent to the
-/// background by the person. None when the jobs' folder cannot be made here - the caller then runs it the old way
-/// (a read-only home or a full disk takes "to the background" away, never the command itself).
-pub async fn run_held(cwd: &str, command: &str, timeout_s: u64, req_id: &str, session_id: &str) -> Option<Value> {
-    if !cfg!(unix) {
-        return None;
-    }
-    let (folder, mut child) = start_held(command, cwd).ok()?;
-    let pid = child.id().map(|p| p as i32).unwrap_or(0);
-    let mut guard = KillUnlessKept { pid, keep: false };
-    let (tx, mut rx) = watch::channel(0u32);
-    if let Ok(mut g) = held().lock() {
-        g.insert(
-            req_id.to_string(),
-            HeldEntry {
-                session_id: session_id.to_string(),
-                command: command.to_string(),
-                folder: folder.clone(),
-                started: now_secs(),
-                release: tx,
-            },
-        );
-    }
-    let _forget = ForgetHeld(req_id.to_string());
-
-    enum How {
-        Done(i32),
-        Timeout,
-        Released(u32),
-    }
-    let released = async {
-        loop {
-            if rx.changed().await.is_err() {
-                std::future::pending::<()>().await;
-            }
-            let n = *rx.borrow();
-            if n > 0 {
-                return n;
-            }
-        }
-    };
-    let how = tokio::select! {
-        st = child.wait() => How::Done(st.ok().and_then(|s| s.code()).unwrap_or(-1)),
-        _ = tokio::time::sleep(Duration::from_secs(timeout_s)) => How::Timeout,
-        n = released => How::Released(n),
-    };
-    match how {
-        How::Done(code) => {
-            guard.keep = true;
-            // the wrapper's own exit code when it wrote one (the outer shell may add its own)
-            let code = read_small(&folder.join("exit"), 32).trim().parse().unwrap_or(code);
-            let stopped = folder.join("cancel").exists();
-            let mut out = read_capped(&folder);
-            if stopped {
-                out.push_str("\n[STOPPED BY THE PERSON from the Tasks list -- the command did not finish; do not run it again unless they ask]");
-            }
-            let _ = fs::remove_dir_all(&folder);
-            let mut res = finished_result(out, code);
-            if stopped {
-                res["ok"] = json!(false);
-                res["stopped_by_person"] = json!(true);
-            }
-            Some(res)
-        }
-        How::Timeout => {
-            drop(guard);
-            let _ = child.wait().await;
-            let out = read_capped(&folder);
-            let _ = fs::remove_dir_all(&folder);
-            Some(json!({
-                "ok": false,
-                "content": format!(
-                    "{}\n[timed out after {} s -- the command and every process it started were stopped; the output above is what it printed until then]",
-                    out, timeout_s
-                ),
-                "exit_code": -1,
-                "timed_out": true
-            }))
-        }
-        How::Released(n) => {
-            guard.keep = true;
-            // nobody waits for it any more: a task takes its end so it never stays a zombie of this app
-            tokio::spawn(async move {
-                let _ = child.wait().await;
-            });
-            let out = read_capped(&folder);
-            Some(backgrounded_result(n, &out))
-        }
-    }
-}
-
-#[derive(Serialize, Clone)]
-pub struct HeldView {
-    pub req_id: String,
-    pub session_id: String,
-    pub command: String,
-    pub title: String,
-    pub started: f64,
-}
-
-fn title_of(command: &str) -> String {
-    command.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(TITLE_CHARS).collect()
-}
-
-/// The commands the agents wait for right now (they can go to the background).
-#[tauri::command(rename_all = "snake_case")]
-pub fn jobs_held(session_id: Option<String>) -> Vec<HeldView> {
-    let mut out: Vec<HeldView> = held()
-        .lock()
-        .map(|g| {
-            g.iter()
-                .filter(|(_, h)| session_id.as_deref().map(|s| s == h.session_id).unwrap_or(true))
-                .map(|(rid, h)| HeldView {
-                    req_id: rid.clone(),
-                    session_id: h.session_id.clone(),
-                    command: h.command.clone(),
-                    title: title_of(&h.command),
-                    started: h.started,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    out.sort_by(|a, b| a.started.partial_cmp(&b.started).unwrap_or(std::cmp::Ordering::Equal));
-    out
-}
-
-/// The kernel gave the held command `req_id` its job number `n` (gateway door .../jobs/adopt, called by the
-/// frontend): its folder takes the job's name and the wait ends - the process is not touched. Fails, leaving the
-/// command in front, when it already ended or the name is taken.
-#[tauri::command(rename_all = "snake_case")]
-pub fn jobs_release(req_id: String, n: u32) -> Result<String, String> {
-    if n == 0 {
-        return Err("no job number".into());
-    }
-    let g = held().lock().map_err(|_| "busy".to_string())?;
-    let h = g.get(&req_id).ok_or_else(|| "this command is no longer running".to_string())?;
-    if !group_alive(pid_of(&h.folder)) || h.folder.join("exit").exists() {
-        return Err("the command ended before it was moved: its result is the call's own".into());
-    }
-    let dest = root().join(format!("{}-{}", session_part(&h.session_id), n));
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&h.folder, &dest).map_err(|e| format!("cannot name job j{}: {}", n, e))?;
-    #[cfg(not(unix))]
-    return Err("background jobs need macOS or Linux".into());
-    let _ = fs::write(h.folder.join("title"), title_of(&h.command));
-    let _ = fs::write(h.folder.join(SESSION_FILE), &h.session_id);
-    let _ = h.release.send(n);
-    Ok(format!("j{}", n))
 }
 
 // ---- the jobs on this machine ----------------------------------------------------------------------------------
@@ -603,20 +346,6 @@ pub fn jobs_cancel(name: String) -> Result<String, String> {
     Err("no such job is running".into())
 }
 
-/// Stop a command an agent waits for (and every process it started): the agent's call then returns with what it
-/// printed and the stop.
-#[tauri::command(rename_all = "snake_case")]
-pub fn jobs_stop_held(req_id: String) -> Result<(), String> {
-    let g = held().lock().map_err(|_| "busy".to_string())?;
-    let h = g.get(&req_id).ok_or_else(|| "this command is no longer running".to_string())?;
-    let _ = fs::write(h.folder.join("cancel"), "");
-    #[cfg(unix)]
-    if signal_group(pid_of(&h.folder), libc::SIGTERM) {
-        return Ok(());
-    }
-    Err("the command could not be stopped".into())
-}
-
 /// Take an ended job off this computer's list (its folder and log go). A running job is refused: stop it first.
 #[tauri::command(rename_all = "snake_case")]
 pub fn jobs_forget(name: String) -> Result<(), String> {
@@ -687,65 +416,4 @@ mod tests {
         assert_eq!(sh_quote("abc"), "abc");
     }
 
-    #[test]
-    fn the_held_wrapper_writes_its_exit_code() {
-        let h = held_command("exit 3", "/tmp/x y", "/bin/sh");
-        assert_eq!(h, "/bin/sh -c 'exit 3'; c=$?; echo $c > '/tmp/x y'/exit; exit $c");
-    }
-
-    #[tokio::test]
-    async fn a_waited_command_returns_its_output_and_code_and_leaves_nothing() {
-        let out = run_held(".", "echo hi; echo oops 1>&2; exit 3", 30, "t-req-1", "t-ses").await.unwrap();
-        assert_eq!(out["exit_code"], 3);
-        let c = out["content"].as_str().unwrap();
-        assert!(c.contains("hi") && c.contains("oops") && c.contains("[exit 3]"));
-        assert!(jobs_held(None).iter().all(|h| h.req_id != "t-req-1"));
-    }
-
-    #[tokio::test]
-    async fn released_command_runs_on_as_a_job() {
-        let sid = format!("t-ses-{}", std::process::id());
-        let task = tokio::spawn({
-            let sid = sid.clone();
-            async move { run_held(".", "echo start; sleep 2; echo end", 30, "t-req-2", &sid).await }
-        });
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        let n = 9000 + (std::process::id() % 900);
-        let id = jobs_release("t-req-2".into(), n).unwrap();
-        assert_eq!(id, format!("j{}", n));
-        let out = task.await.unwrap().unwrap();
-        assert_eq!(out["backgrounded"], true);
-        let name = format!("{}-{}", session_part(&sid), n);
-        let job = jobs_scan().into_iter().find(|j| j.name == name).unwrap();
-        assert_eq!(job.state, "running");
-        assert!(job.poll.contains("alive=1"));
-        tokio::time::sleep(Duration::from_millis(2500)).await;
-        let job = jobs_scan().into_iter().find(|j| j.name == name).unwrap();
-        assert_eq!(job.state, "done");
-        assert!(jobs_log(name.clone()).unwrap().contains("end"));
-        // clean up the test's job
-        let p = root().join(&name);
-        if let Ok(t) = fs::read_link(&p) {
-            let _ = fs::remove_dir_all(t);
-        }
-        let _ = fs::remove_file(p);
-    }
-
-    #[tokio::test]
-    async fn the_person_stops_a_waited_command() {
-        let task = tokio::spawn(async { run_held(".", "echo a; sleep 20; echo never", 30, "t-req-4", "t-ses").await });
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        jobs_stop_held("t-req-4".into()).unwrap();
-        let out = task.await.unwrap().unwrap();
-        assert_eq!(out["ok"], false);
-        assert_eq!(out["stopped_by_person"], true);
-        assert!(!out["content"].as_str().unwrap().contains("never"));
-    }
-
-    #[tokio::test]
-    async fn timeout_stops_the_whole_group() {
-        let out = run_held(".", "sleep 30 & sleep 30; echo never", 1, "t-req-3", "t-ses").await.unwrap();
-        assert_eq!(out["timed_out"], true);
-        assert!(!out["content"].as_str().unwrap().contains("never"));
-    }
 }

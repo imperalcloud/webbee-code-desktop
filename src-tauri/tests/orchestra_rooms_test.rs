@@ -1,5 +1,4 @@
 use serde_json::json;
-use webbee_code_desktop_lib::agent::{execute_local_tool, LocalAgentTool, SUPPORTED_LOCAL_TOOLS};
 use webbee_code_desktop_lib::rooms::{
     act_orchestra_room, build_orchestra_room_act_payload, get_orchestra_rooms,
     get_orchestra_session_rooms, validate_safe_id, OrchestraRoomActRequest,
@@ -97,34 +96,14 @@ fn test_full_session_id_with_tab_suffix_preserved_for_rooms_of_join_and_leave() 
 
 #[test]
 fn test_embedded_agent_has_no_path_to_orchestra_room_mutations() {
-    // 1. Structural check over the ENTIRE closed tool catalog of the embedded agent.
-    //    No hardcoded blacklist of guessed names: any new tool added to the agent
-    //    dispatch enum must pass explicit review here.
-    let expected_coding_tools = [
-        "read_file",
-        "list_dir",
-        "glob",
-        "grep_code",
-        "grep",
-        "write_file",
-        "append_file",
-        "edit_file",
-        "multi_edit",
-        "bash",
-        "repo_profile",
-        "orient",
-        // reviewed 12-14: read-only code navigation, the terminal's outline / read_symbol; no room path
-        "outline",
-        "read_symbol",
-    ];
-    assert_eq!(
-        SUPPORTED_LOCAL_TOOLS,
-        expected_coding_tools.as_slice(),
-        "embedded agent tool catalog changed; verify no orchestra room mutation tool was added"
-    );
-    for &tool in SUPPORTED_LOCAL_TOOLS {
-        assert!(LocalAgentTool::from_name(tool).is_some());
+    // 1. The agent has no tool catalog of its own (owner 12-14): every tool runs in the terminal's executor
+    //    (src/tools_runner.rs -> webbee tools-serve), which has no orchestra room door either.
+    let agent_all = include_str!("../src/agent.rs");
+    for gone in ["fn execute_local_tool", "enum LocalAgentTool", "SUPPORTED_LOCAL_TOOLS"] {
+        assert!(!agent_all.contains(gone), "the agent has its own tool code again: {}", gone);
     }
+    let runner_src = include_str!("../src/tools_runner.rs");
+    assert!(runner_src.contains("tools-serve"));
 
     // 2. Structural isolation check on src/agent.rs production code (before #[cfg(test)]):
     //    the embedded agent module must neither import `crate::rooms` nor touch
@@ -147,10 +126,6 @@ fn test_embedded_agent_has_no_path_to_orchestra_room_mutations() {
             forbidden_dep
         );
     }
-
-    // 3. Dispatch gate rejects any tool outside the closed LocalAgentTool enum.
-    let res = execute_local_tool(".", "nonexistent_tool", &json!({}));
-    assert_eq!(res.get("ok").and_then(|v| v.as_bool()), Some(false));
 }
 
 #[tokio::test]

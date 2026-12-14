@@ -59,47 +59,24 @@ function changed() {
 
 export async function heldCommands(sessionId?: string): Promise<HeldCommand[]> {
   if (!isTauriEnvironment()) return [];
-  return invokeCommand<HeldCommand[]>('jobs_held', { session_id: sessionId ?? null }).catch(() => []);
+  // the terminal's executor runs the agents' commands (owner 12-14: one executor): it says what is waited for
+  const rows = await invokeCommand<Array<{ command: string; started: number }>>('agent_held', { session_id: sessionId ?? null }).catch(() => []);
+  return rows.map((r, i) => ({
+    req_id: `held-${i}`,
+    session_id: sessionId ?? '',
+    command: r.command,
+    title: r.command.replace(/\s+/g, ' ').slice(0, 80),
+    started: r.started,
+  }));
 }
 
 /**
- * Ctrl+Shift+B / ⌘⇧B: every command the agent of `sessionId` waits for becomes a job of the session - the kernel gives its
- * number (door .../jobs/adopt), the folder takes the job's name, the wait ends; the process is not touched. Returns
- * one line per command saying what happened. A command the kernel did not take stays in front, with the reason.
+ * Ctrl+Shift+B / ⌘⇧B: every command the agent of `sessionId` waits for becomes a job of the session - the
+ * terminal's own code does it in its executor (the kernel gives the number, the folder takes the job's name, the
+ * wait ends; the process is not touched). One line per command says what happened.
  */
-export async function sendToBackground(sessionId: string, isRu: boolean): Promise<string[]> {
-  const held = await heldCommands(sessionId);
-  const lines: string[] = [];
-  for (const h of held) {
-    let got: { ok?: boolean; n?: number; dir?: string; error?: string } | null = null;
-    try {
-      got = await api.gateway(`/v1/agent/sessions/${encodeURIComponent(sessionId)}/jobs/adopt`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: h.command.slice(0, 2000), title: h.title, started_ts: h.started }),
-        silent: true,
-      });
-    } catch (err) {
-      got = { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
-    const n = Number(got?.n || 0);
-    // the folder is the one the SDK names for this session and number - what the answer says of it is compared,
-    // never used
-    if (!got?.ok || n < 1 || got.dir !== jobDir(sessionId, n)) {
-      lines.push(
-        isRu
-          ? `Не ушло в фон: ${got?.error || 'ядро не дало номер задачи'} - «${h.title}» продолжает выполняться здесь`
-          : `Not sent to the background: ${got?.error || 'the kernel gave it no job number'} - "${h.title}" stays in front`
-      );
-      continue;
-    }
-    try {
-      const id = await invokeCommand<string>('jobs_release', { req_id: h.req_id, n });
-      lines.push(isRu ? `${id} в фоне: «${h.title}» - смотри «Задачи»` : `${id} in the background: "${h.title}" - see Tasks`);
-    } catch (err) {
-      lines.push(isRu ? `Не ушло в фон: ${String(err)}` : `Not sent to the background: ${String(err)}`);
-    }
-  }
+export async function sendToBackground(sessionId: string, _isRu: boolean): Promise<string[]> {
+  const lines = await invokeCommand<string[]>('agent_to_background', { session_id: sessionId }).catch((err) => [String(err)]);
   changed();
   return lines;
 }
@@ -120,8 +97,8 @@ export async function cancelJob(name: string): Promise<void> {
 }
 
 /** Stop a command an agent waits for: its call returns, saying the person stopped it. */
-export async function stopHeld(reqId: string): Promise<void> {
-  await invokeCommand('jobs_stop_held', { req_id: reqId });
+export async function stopHeld(_reqId: string): Promise<void> {
+  await invokeCommand('agent_stop_held');
   changed();
 }
 

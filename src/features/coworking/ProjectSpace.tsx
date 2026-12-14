@@ -4,6 +4,7 @@ import { Bot, FolderOpen, MessageSquare, UserPlus, Users } from 'lucide-react';
 import { ProjectFiles } from './ProjectFiles';
 import { ShareStatusBadge } from '../../components/ShareStatusBadge';
 import type { CloudShareRecord, ConversationInfo } from '../../types';
+import { api } from '../../lib/api';
 import { invokeCommand } from '../../lib/bridge';
 import { isPreviewRuntime } from '../../lib/ui-helpers';
 import { ConversationsView } from '../conversations/ConversationsView';
@@ -12,13 +13,47 @@ import { loadConversationProjectMap, type ChatProject } from '../conversations/c
 
 type Tab = 'chats' | 'members' | 'files';
 
-const RIGHT_LABEL: Record<string, { ru: string; en: string }> = {
-  view: { ru: 'смотрит', en: 'view' },
-  comment: { ru: 'комментирует', en: 'comment' },
-  edit: { ru: 'редактирует', en: 'edit' },
-  admin: { ru: 'управляет', en: 'admin' },
+const ROLE_LABEL: Record<string, { ru: string; en: string }> = {
   owner: { ru: 'владелец', en: 'owner' },
+  viewer: { ru: 'смотрит', en: 'views' },
+  editor: { ru: 'работает', en: 'works' },
+  decider: { ru: 'решает', en: 'decides' },
+  manager: { ru: 'управляет', en: 'manages' },
 };
+
+/** One member of a project, as the cloud says it (GET /v1/chat/projects/{id}/members) */
+interface ProjectMember {
+  share_id: string | null;
+  kind: 'user' | 'agent';
+  label: string;
+  role: string;
+  status: 'active' | 'pending' | string;
+  is_you: boolean;
+}
+
+/**
+ * Who is in the project - the cloud's one door (owner 12-14: a recipient saw himself as the founder; the desktop
+ * built the list from shares on its own). The owner first, each with a role and a status, the caller marked; pending
+ * invitations only for the owner and managers. `refresh` changes when a share is added, so the list follows.
+ */
+function useProjectMembers(projectId: string, refresh: unknown) {
+  const [state, setState] = useState<{ members: ProjectMember[]; myRole: string; error: string | null } | null>(null);
+  useEffect(() => {
+    if (isPreviewRuntime()) return;
+    let on = true;
+    api
+      .gateway<{ my_role?: string; members?: ProjectMember[] }>(`/v1/chat/projects/${encodeURIComponent(projectId)}/members`, {
+        method: 'GET',
+        silent: true,
+      })
+      .then((r) => on && setState({ members: Array.isArray(r?.members) ? r.members : [], myRole: String(r?.my_role || ''), error: null }))
+      .catch((e) => on && setState({ members: [], myRole: '', error: e instanceof Error ? e.message : String(e) }));
+    return () => {
+      on = false;
+    };
+  }, [projectId, refresh]);
+  return state;
+}
 
 /**
  * One project's shared space in Coworking (owner 12-12: "место, где очень удобно работать совместно над проектами -
@@ -62,15 +97,16 @@ export const ProjectSpace: React.FC<{
     };
   }, [project.id]);
 
-  const live = shares.filter(
-    (s) => s.resource_type === 'project' && s.resource_id === project.id && s.status !== 'revoked' && s.status !== 'expired'
-  );
-  const people = live.filter((s) => s.grantee_kind !== 'agent');
-  const agents = live.filter((s) => s.grantee_kind === 'agent');
+  const roster = useProjectMembers(project.id, shares.length);
+  const members = roster?.members ?? [];
+  const people = members.filter((m) => m.kind !== 'agent');
+  const agents = members.filter((m) => m.kind === 'agent');
+  // only the owner and managers invite (the cloud says the caller's role)
+  const canInvite = !roster || roster.myRole === 'owner' || roster.myRole === 'manager';
   const q = filter.trim().toLowerCase();
   const match = (label: string) => !q || label.toLowerCase().includes(q);
-  const label = (s: CloudShareRecord) => s.grantee_label || s.grantee_id;
-  const right = (r: string) => RIGHT_LABEL[r]?.[isRu ? 'ru' : 'en'] ?? r;
+  const role = (r: string) => ROLE_LABEL[r]?.[isRu ? 'ru' : 'en'] ?? r;
+  void ownerLabel;
 
   // three views of one project (owner 12-14): the conversation, who is in it, its files - no counters
   const tabs: Array<{ id: Tab; text: string; icon: React.ReactNode }> = [
@@ -94,21 +130,20 @@ export const ProjectSpace: React.FC<{
           type="button"
           onClick={() => setTab('members')}
           className="flex items-center gap-0.5 shrink-0"
-          title={isRu ? `В проекте: ${people.length + 1} чел. и ${agents.length} агент.` : `In the project: ${people.length + 1} people and ${agents.length} agents`}
+          title={isRu ? `В проекте: ${people.length} чел. и ${agents.length} агент.` : `In the project: ${people.length} people and ${agents.length} agents`}
         >
-          <HiveCell resident={{ id: 'owner', name: ownerLabel, kind: 'person', state: 'idle' }} size={22} />
-          {people.slice(0, 4).map((m) => (
-            <HiveCell key={m.id} resident={{ id: m.id, name: label(m), kind: 'person', state: 'idle' }} size={22} />
+          {people.slice(0, 5).map((m, i) => (
+            <HiveCell key={`p${i}`} resident={{ id: `p${i}${m.label}`, name: m.label, kind: 'person', state: 'idle' }} size={22} />
           ))}
-          {agents.slice(0, 3).map((m) => (
-            <HiveCell key={m.id} resident={{ id: m.id, name: label(m), kind: 'agent', state: 'idle' }} size={22} />
+          {agents.slice(0, 3).map((m, i) => (
+            <HiveCell key={`a${i}`} resident={{ id: `a${i}${m.label}`, name: m.label, kind: 'agent', state: 'idle' }} size={22} />
           ))}
         </button>
         <button
           type="button"
           data-testid="project-invite-btn"
           onClick={() => onInvite()}
-          disabled={project.pending_cloud}
+          disabled={project.pending_cloud || !canInvite}
           title={
             project.pending_cloud
               ? isRu ? 'Сначала проект должен попасть в облако' : 'The project must reach the cloud first'
@@ -168,19 +203,28 @@ export const ProjectSpace: React.FC<{
                 className="mb-1 rounded-lg border border-hair bg-app px-2.5 py-1.5 text-xs text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
               />
             )}
-            <div className="flex items-center gap-3 rounded-xl border border-hair bg-app/70 px-3 py-2">
-              <HiveCell resident={{ id: 'owner', name: ownerLabel, kind: 'person', state: 'idle' }} size={28} />
-              <span className="text-sm text-body truncate flex-1">{ownerLabel}</span>
-              <span className="text-xs text-muted">{right('owner')}</span>
-            </div>
-            {[...people, ...agents].filter((m) => match(label(m))).map((m) => (
-              <div key={m.id} className="flex items-center gap-3 rounded-xl border border-hair bg-app/70 px-3 py-2">
-                <HiveCell resident={{ id: m.id, name: label(m), kind: m.grantee_kind === 'agent' ? 'agent' : 'person', state: 'idle' }} size={28} />
-                <span className="text-sm text-body truncate flex-1">{label(m)}</span>
-                <ShareStatusBadge status={m.status} isRu={isRu} />
-                <span className="text-xs text-muted">{right(m.right)}</span>
+            {roster?.error && (
+              <div className="rounded-xl border border-hair bg-app/70 px-3 py-2 text-xs text-muted">
+                {isRu ? 'Не удалось загрузить участников: ' : 'Could not load the members: '}
+                {roster.error}
+              </div>
+            )}
+            {members.filter((m) => match(m.label)).map((m, i) => (
+              <div key={`${m.share_id ?? 'owner'}:${i}`} className="flex items-center gap-3 rounded-xl border border-hair bg-app/70 px-3 py-2">
+                <HiveCell resident={{ id: `${m.kind}${i}${m.label}`, name: m.label, kind: m.kind === 'agent' ? 'agent' : 'person', state: 'idle' }} size={28} />
+                <span className="text-sm text-body truncate flex-1">
+                  {m.label}
+                  {m.is_you && <span className="ml-1.5 text-2xs text-subtle">{isRu ? '(ты)' : '(you)'}</span>}
+                </span>
+                {m.status === 'pending' ? (
+                  <span className="text-2xs text-[var(--imp-status-wait-ink)]">{isRu ? 'приглашён, ждёт ответа' : 'invited, waiting'}</span>
+                ) : (
+                  <ShareStatusBadge status={m.status} isRu={isRu} />
+                )}
+                <span className="text-xs text-muted">{role(m.role)}</span>
               </div>
             ))}
+            {canInvite && (
             <div className="mt-2 flex gap-2">
               <button
                 type="button"
@@ -201,6 +245,7 @@ export const ProjectSpace: React.FC<{
                 {isRu ? 'Добавить агента' : 'Add an agent'}
               </button>
             </div>
+            )}
           </div>
         </div>
       )}

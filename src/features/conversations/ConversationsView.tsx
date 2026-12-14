@@ -87,6 +87,9 @@ import { EmptyActions } from '../../components/EmptyActions';
 import { AddAgentToProjectDialog } from '../../components/AddAgentToProjectDialog';
 import { HiveCell, type Resident } from '../../components/HiveResidents';
 import { accountTotals } from '../../lib/sessionTotals';
+
+/** steps the cloud asks for itself, not the agent's work: refreshing the code index */
+const isCloudBookkeeping = (tool: string) => /^intel_sync_(local|remote)$/.test(tool);
 import { agentDisplayName, agentStateWord, agentWhere, isPersonChat } from '../../lib/agentDirectory';
 import { HiveHome } from '../../components/HiveHome';
 import { useLiveCenterOptional } from '../verification/LiveCenter';
@@ -1196,6 +1199,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           case 'function_call': {
             const reqId = evt.req_id || makeId('tool');
             const toolName = evt.tool || evt.name || 'tool';
+            // the cloud's own bookkeeping (it asks to refresh the code index before a code question) is not the agent's
+            // step: it never shows in the feed (owner 12-14: "unsupported local tool: intel_sync_local")
+            if (isCloudBookkeeping(toolName)) break;
             const rawArgs =
               evt.args && typeof evt.args === 'object' ? evt.args : undefined;
             const stepReasoning =
@@ -1235,6 +1241,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           case 'tool_result':
           case 'tool_done':
           case 'function_result': {
+            if (isCloudBookkeeping(evt.tool || evt.name || '')) break;
             const resObj =
               evt.result && typeof evt.result === 'object'
                 ? (evt.result as Record<string, unknown>)

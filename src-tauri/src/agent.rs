@@ -6,10 +6,8 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -34,21 +32,6 @@ const IDLE_POLL_QUIET_MS: u64 = 10_000;
 const IDLE_POLL_QUIET_AFTER_S: u64 = 60;
 const IDLE_POLL_ERROR_MAX_MS: u64 = 60_000;
 
-const BASH_TIMEOUT_DEFAULT_S: u64 = 120;
-const BASH_TIMEOUT_MIN_S: u64 = 1;
-const BASH_TIMEOUT_MAX_S: u64 = 600;
-
-const PLAN_SAFE_TOOLS: &[&str] = &[
-    "read_file",
-    "list_dir",
-    "glob",
-    "grep_code",
-    "grep",
-    "repo_profile",
-    "orient",
-    "outline",
-    "read_symbol",
-];
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ChatAttachment {
@@ -560,196 +543,6 @@ fn classify_result_status(status: u16) -> ResultDeliveryAction {
     }
 }
 
-fn is_plan_safe_tool(tool: &str) -> bool {
-    PLAN_SAFE_TOOLS.contains(&tool)
-}
-
-fn simple_glob_match(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    let (mut pi, mut ti) = (0usize, 0usize);
-    let (mut star_p, mut star_t) = (None::<usize>, 0usize);
-
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star_p = Some(pi);
-            star_t = ti;
-            pi += 1;
-        } else if let Some(sp) = star_p {
-            pi = sp + 1;
-            star_t += 1;
-            ti = star_t;
-        } else {
-            return false;
-        }
-    }
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
-}
-
-/// Closed catalog of local tools executable by the embedded coding agent.
-/// Every local tool executed by `execute_local_tool` MUST be a variant here;
-/// orchestra room mutations (open / join / leave / order) are human-only UI
-/// commands and must never be added to this enum.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LocalAgentTool {
-    ReadFile,
-    ListDir,
-    Glob,
-    GrepCode,
-    WriteFile,
-    AppendFile,
-    EditFile,
-    MultiEdit,
-    Bash,
-    RepoProfile,
-    Outline,
-    ReadSymbol,
-}
-
-pub const SUPPORTED_LOCAL_TOOLS: &[&str] = &[
-    "read_file",
-    "list_dir",
-    "glob",
-    "grep_code",
-    "grep",
-    "write_file",
-    "append_file",
-    "edit_file",
-    "multi_edit",
-    "bash",
-    "repo_profile",
-    "orient",
-    "outline",
-    "read_symbol",
-];
-
-impl LocalAgentTool {
-    pub fn from_name(tool: &str) -> Option<Self> {
-        match tool {
-            "read_file" => Some(Self::ReadFile),
-            "list_dir" => Some(Self::ListDir),
-            "glob" => Some(Self::Glob),
-            "grep_code" | "grep" => Some(Self::GrepCode),
-            "write_file" => Some(Self::WriteFile),
-            "append_file" => Some(Self::AppendFile),
-            "edit_file" => Some(Self::EditFile),
-            "multi_edit" => Some(Self::MultiEdit),
-            "bash" => Some(Self::Bash),
-            "repo_profile" | "orient" => Some(Self::RepoProfile),
-            "outline" => Some(Self::Outline),
-            "read_symbol" => Some(Self::ReadSymbol),
-            _ => None,
-        }
-    }
-}
-
-/// The file path from whichever key the brain used - the same rule as the terminal webbee (tools.py `_rel`). Models
-/// differ: Claude sends file_path / old_string, others other names (owner 12-13: the desktop agent "marathoned but
-/// never changed a file" - every write came back "missing required argument: path"). Known keys first, then any
-/// key that mentions path or file, else an error that names the keys we did get.
-fn arg_path(args: &Value) -> Result<String, String> {
-    const KEYS: [&str; 9] = ["path", "file_path", "filepath", "filename", "file", "target_file", "target_path", "target", "name"];
-    for k in KEYS {
-        if let Some(v) = args.get(k).and_then(|v| v.as_str()) {
-            if !v.trim().is_empty() {
-                return Ok(v.to_string());
-            }
-        }
-    }
-    if let Some(obj) = args.as_object() {
-        for (k, v) in obj {
-            let kl = k.to_lowercase();
-            if let Some(v) = v.as_str() {
-                if !v.trim().is_empty() && (kl.contains("path") || kl.contains("file")) {
-                    return Ok(v.to_string());
-                }
-            }
-        }
-    }
-    let mut keys: Vec<String> = args.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
-    keys.sort();
-    Err(format!("'path' argument is missing (got keys: {:?})", keys))
-}
-
-/// The first of `keys` that is present (the terminal's a.get("content", a.get("contents", ""))).
-fn arg_text<'a>(args: &'a Value, keys: &[&str]) -> &'a str {
-    for k in keys {
-        if let Some(v) = args.get(*k).and_then(|v| v.as_str()) {
-            return v;
-        }
-    }
-    ""
-}
-
-/// true / "true" / "1" / "yes" (models send both forms).
-fn arg_flag(args: &Value, key: &str) -> bool {
-    match args.get(key) {
-        Some(Value::Bool(b)) => *b,
-        Some(Value::String(s)) => matches!(s.trim().to_lowercase().as_str(), "true" | "1" | "yes"),
-        Some(Value::Number(n)) => n.as_i64() == Some(1),
-        _ => false,
-    }
-}
-
-/// A CRLF file stays CRLF: the brain's text gets the file's own line ends before it is matched or written.
-fn file_eol(text: &str) -> &'static str {
-    if text.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    }
-}
-
-fn with_eol(text: &str, eol: &str) -> String {
-    let unix = text.replace("\r\n", "\n");
-    if eol == "\r\n" {
-        unix.replace('\n', "\r\n")
-    } else {
-        unix
-    }
-}
-
-/// What a write or an edit really changed, as a unified diff (owner 12-13: in the desktop "it is not seen when she
-/// creates or edits files"): the lines before and after the changed block, capped so a huge file does not flood the
-/// chat. The app counts +/- from it and shows it under the step.
-pub fn change_diff(path: &str, before: &str, after: &str) -> String {
-    const MAX_LINES: usize = 400;
-    let b: Vec<&str> = before.lines().collect();
-    let a: Vec<&str> = after.lines().collect();
-    let mut p = 0;
-    while p < b.len() && p < a.len() && b[p] == a[p] {
-        p += 1;
-    }
-    let mut s = 0;
-    while s < b.len() - p && s < a.len() - p && b[b.len() - 1 - s] == a[a.len() - 1 - s] {
-        s += 1;
-    }
-    let removed = &b[p..b.len() - s];
-    let added = &a[p..a.len() - s];
-    let mut out = format!(
-        "--- a/{path}\n+++ b/{path}\n@@ -{},{} +{},{} @@\n",
-        p + 1,
-        removed.len(),
-        p + 1,
-        added.len()
-    );
-    let total = removed.len() + added.len();
-    for line in removed.iter().map(|l| format!("-{l}")).chain(added.iter().map(|l| format!("+{l}"))).take(MAX_LINES) {
-        out.push_str(&line);
-        out.push('\n');
-    }
-    if total > MAX_LINES {
-        out.push_str(&format!("... {} more lines\n", total - MAX_LINES));
-    }
-    out
-}
-
 /// Where a changed file is (owner 12-13: "where exactly and in which branch; without git - which file and where"):
 /// in a git repository its name, branch and path inside it; elsewhere the full path.
 fn change_place(target: &std::path::Path) -> Value {
@@ -770,620 +563,6 @@ fn change_place(target: &std::path::Path) -> Value {
         })
     } else {
         json!({ "path": abs })
-    }
-}
-
-/// A number argument as the terminal webbee takes it (`int(a.get(...))`): a JSON number or a number written as
-/// text ("59"). Models often send numbers as strings; before, the desktop ignored them and read the whole file while
-/// the kernel counted the window it asked for (owner 12-14, Ignat: "lines 1-59" asked, "1-260" returned).
-fn arg_num(args: &Value, key: &str) -> Option<u64> {
-    match args.get(key)? {
-        Value::Number(n) => n.as_u64().or_else(|| n.as_f64().filter(|f| *f >= 0.0).map(|f| f as u64)),
-        Value::String(s) => s.trim().parse::<f64>().ok().filter(|f| *f >= 0.0).map(|f| f as u64),
-        _ => None,
-    }
-}
-
-/// The declarations of a code file, line by line - the terminal webbee's outline for any language, read by the line's
-/// first words (no parser): what a part is called and where it starts. Top-level and one level in.
-fn outline_parts(text: &str) -> Vec<(usize, usize, String, String)> {
-    const KEYS: [&str; 34] = [
-        "export default async function ", "export default function ", "export async function ", "export function ",
-        "export const ", "export let ", "export class ", "export interface ", "export type ", "export enum ",
-        "async function ", "function ", "class ", "interface ", "type ", "enum ", "const ", "let ",
-        "async def ", "def ", "pub(crate) async fn ", "pub(crate) fn ", "pub async fn ", "pub fn ", "async fn ", "fn ",
-        "pub struct ", "struct ", "pub enum ", "pub trait ", "trait ", "impl ", "func ", "module ",
-    ];
-    let mut out = Vec::new();
-    for (i, line) in text.lines().enumerate() {
-        let indent = line.len() - line.trim_start().len();
-        if indent > 4 {
-            continue;
-        }
-        let t = line.trim_start();
-        for k in KEYS {
-            if let Some(rest) = t.strip_prefix(k) {
-                let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$').collect();
-                if name.is_empty() && !k.starts_with("impl") {
-                    break;
-                }
-                let name = if name.is_empty() { rest.chars().take(40).collect() } else { name };
-                out.push((i + 1, indent, name, k.trim().to_string()));
-                break;
-            }
-        }
-    }
-    out
-}
-
-/// A numbered window of lines, the way read_file shows them
-fn numbered(lines: &[&str], from: usize, to: usize) -> String {
-    let mut s = String::new();
-    for (i, l) in lines[from - 1..to].iter().enumerate() {
-        s.push_str(&format!("{:>6}\t{}\n", from + i, l));
-    }
-    s
-}
-
-pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Value {
-    let Some(kind) = LocalAgentTool::from_name(tool) else {
-        return json!({
-            "ok": false,
-            "content": format!("unsupported local tool in desktop agent: {}", tool)
-        });
-    };
-    match kind {
-        LocalAgentTool::ReadFile => {
-            let path_owned = match arg_path(args) {
-                Ok(p) => p,
-                Err(e) => return json!({ "ok": false, "content": e }),
-            };
-            let path = path_owned.as_str();
-            let target = match workspace::resolve_within_workspace(workspace_root, path) {
-                Ok(p) => p,
-                Err(e) => return json!({ "ok": false, "content": e }),
-            };
-            let raw = match fs::read(&target) {
-                Ok(b) => b,
-                Err(e) => return json!({ "ok": false, "content": format!("read failed: {}", e) }),
-            };
-            let sample = raw.len().min(4096);
-            if raw[..sample].contains(&0) {
-                return json!({ "ok": false, "content": format!("binary file ({} bytes)", raw.len()) });
-            }
-            let text = String::from_utf8_lossy(&raw);
-            let lines: Vec<&str> = text.lines().collect();
-            let total = lines.len();
-            let offset = arg_num(args, "offset").map(|n| n.saturating_sub(1) as usize).unwrap_or(0);
-            let limit = arg_num(args, "limit").filter(|n| *n > 0).map(|n| n as usize).unwrap_or(400);
-            let start = offset.min(total);
-            let end = (start + limit).min(total);
-            let mut out = format!("File: {} ({} lines total, showing {}-{})\n", path, total, start + 1, end);
-            for (idx, line) in lines[start..end].iter().enumerate() {
-                out.push_str(&format!("{:>5}| {}\n", start + idx + 1, line));
-            }
-            json!({ "ok": true, "content": out })
-        }
-
-        LocalAgentTool::ListDir => {
-            let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-            let depth = arg_num(args, "depth").unwrap_or(1).clamp(1, 3) as usize;
-            let target = match workspace::resolve_within_workspace(workspace_root, rel) {
-                Ok(p) => p,
-                Err(e) => return json!({ "ok": false, "content": e }),
-            };
-            let mut lines = Vec::new();
-            collect_dir_listing(&target, &target, depth, 0, &mut lines);
-            json!({ "ok": true, "content": lines.join("\n") })
-        }
-
-        LocalAgentTool::Glob => {
-            let pattern = args.get("pattern").and_then(|v| v.as_str()).unwrap_or("*");
-            let all = workspace::build_tree_snapshot(Path::new(workspace_root), 1500);
-            let norm_pat = pattern.replace("**/", "*");
-            let matched: Vec<String> = all
-                .into_iter()
-                .filter(|p| simple_glob_match(&norm_pat, p) || simple_glob_match(pattern, p))
-                .take(200)
-                .collect();
-            json!({
-                "ok": true,
-                "content": if matched.is_empty() { "(no matches)".to_string() } else { matched.join("\n") }
-            })
-        }
-
-        LocalAgentTool::GrepCode => {
-            let pattern = args.get("pattern").and_then(|v| v.as_str()).unwrap_or("");
-            if pattern.is_empty() {
-                return json!({ "ok": false, "content": "missing required argument: pattern" });
-            }
-            let max_results = arg_num(args, "k").unwrap_or(50) as usize;
-            match workspace::search_in_workspace_sync(workspace_root, pattern, false, max_results) {
-                Ok(matches) => {
-                    if matches.is_empty() {
-                        json!({ "ok": true, "content": "(no matches)" })
-                    } else {
-                        let out: Vec<String> = matches
-                            .into_iter()
-                            .map(|m| format!("{}:{}: {}", m.rel_path, m.line, m.text))
-                            .collect();
-                        json!({ "ok": true, "content": out.join("\n") })
-                    }
-                }
-                Err(e) => json!({ "ok": false, "content": e }),
-            }
-        }
-
-        LocalAgentTool::WriteFile => {
-            let path_owned = match arg_path(args) {
-                Ok(p) => p,
-                Err(e) => return json!({ "ok": false, "content": e }),
-            };
-            let path = path_owned.as_str();
-            let target = match workspace::resolve_within_workspace(workspace_root, path) {
-                Ok(p) => p,
-                Err(e) => return json!({ "ok": false, "content": e }),
-            };
-            if let Some(parent) = target.parent() {
-                if let Err(e) = fs::create_dir_all(parent) {
-                    return json!({ "ok": false, "content": format!("mkdir failed: {}", e) });
-                }
-            }
-            // an existing CRLF file stays CRLF
-            let before = fs::read_to_string(&target).unwrap_or_default();
-            let eol = if before.is_empty() { "\n" } else { file_eol(&before) };
-            let content = with_eol(arg_text(args, &["content", "contents"]), eol);
-            match fs::write(&target, &content) {
-                Ok(_) => json!({
-                    "ok": true,
-                    "content": format!("wrote {} ({} bytes)", path, content.len()),
-                    "diff": change_diff(path, &before, &content),
-                    "place": change_place(&target)
-                }),
-                Err(e) => json!({ "ok": false, "content": format!("write failed: {}", e) }),
-            }
-        }
-
-        LocalAgentTool::AppendFile => {
-            let path_owned = match arg_path(args) {
-                Ok(p) => p,
-                Err(e) => return json!({ "ok": false, "content": e }),
-            };
-            let path = path_owned.as_str();
-            let content = arg_text(args, &["content", "text"]);
-            let target = match workspace::resolve_within_workspace(workspace_root, path) {
-                Ok(p) => p,
-                Err(e) => return json!({ "ok": false, "content": e }),
-            };
-            if let Some(parent) = target.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let exists_nonempty = fs::metadata(&target).map(|m| m.len() > 0).unwrap_or(false);
-            match OpenOptions::new().create(true).append(true).open(&target) {
-                Ok(mut f) => {
-                    if exists_nonempty {
-                        let _ = f.write_all(b"\n");
-                    }
-                    match f.write_all(content.as_bytes()) {
-                        Ok(_) => {
-                            let added: String = content.lines().map(|l| format!("+{l}\n")).take(400).collect();
-                            json!({
-                                "ok": true,
-                                "content": format!("appended {} bytes to {}", content.len(), path),
-                                "diff": format!("--- a/{path}\n+++ b/{path}\n@@ appended @@\n{added}"),
-                                "place": change_place(&target)
-                            })
-                        }
-                        Err(e) => json!({ "ok": false, "content": format!("append failed: {}", e) }),
-                    }
-                }
-                Err(e) => json!({ "ok": false, "content": format!("open failed: {}", e) }),
-            }
-        }
-
-        LocalAgentTool::EditFile => {
-            let path_owned = match arg_path(args) {
-                Ok(p) => p,
-                Err(e) => return json!({ "ok": false, "content": e }),
-            };
-            let path = path_owned.as_str();
-            let old_raw = arg_text(args, &["old", "old_string"]);
-            let new_raw = arg_text(args, &["new", "new_string"]);
-            let replace_all = arg_flag(args, "replace_all");
-            if old_raw.is_empty() {
-                return json!({ "ok": false, "content": "edit_file requires 'old' (the text to replace)" });
-            }
-            let target = match workspace::resolve_within_workspace(workspace_root, path) {
-                Ok(p) => p,
-                Err(e) => return json!({ "ok": false, "content": e }),
-            };
-            let current = match fs::read_to_string(&target) {
-                Ok(s) => s,
-                Err(e) => return json!({ "ok": false, "content": format!("read failed: {}", e) }),
-            };
-            let eol = file_eol(&current);
-            let old_s = with_eol(old_raw, eol);
-            let new_s = with_eol(new_raw, eol);
-            let (old, new) = (old_s.as_str(), new_s.as_str());
-            let count = current.matches(old).count();
-            if count == 0 {
-                return json!({ "ok": false, "content": format!("old text not found in {}", path) });
-            }
-            if count > 1 && !replace_all {
-                return json!({
-                    "ok": false,
-                    "content": format!("old text matched {} times in {} (provide more context or replace_all=true)", count, path)
-                });
-            }
-            let updated = if replace_all {
-                current.replace(old, new)
-            } else {
-                current.replacen(old, new, 1)
-            };
-            match fs::write(&target, &updated) {
-                Ok(_) => {
-                    let diff = change_diff(path, &current, &updated);
-                    json!({
-                        "ok": true,
-                        "content": format!("edited {} ({} replacement(s))", path, if replace_all { count } else { 1 }),
-                        "diff": diff,
-                        "place": change_place(&target)
-                    })
-                }
-                Err(e) => json!({ "ok": false, "content": format!("write failed: {}", e) }),
-            }
-        }
-
-        LocalAgentTool::MultiEdit => {
-            let edits = match args.get("edits").and_then(|v| v.as_array()) {
-                Some(arr) if !arr.is_empty() => arr,
-                _ => return json!({ "ok": false, "content": "missing non-empty edits array" }),
-            };
-            let mut validated = Vec::new();
-            // one file for the whole batch (Claude's MultiEdit: file_path + edits) or a path per edit
-            let batch_path = arg_path(args).ok();
-            for item in edits {
-                let path_owned = match arg_path(item).ok().or_else(|| batch_path.clone()) {
-                    Some(p) => p,
-                    None => return json!({ "ok": false, "content": "multi_edit: an edit has no path" }),
-                };
-                let path = path_owned.as_str();
-                let old_raw = arg_text(item, &["old", "old_string"]);
-                let new_raw = arg_text(item, &["new", "new_string"]);
-                if old_raw.is_empty() {
-                    return json!({ "ok": false, "content": format!("edit for {}: 'old' is required", path) });
-                }
-                let target = match workspace::resolve_within_workspace(workspace_root, path) {
-                    Ok(p) => p,
-                    Err(e) => return json!({ "ok": false, "content": e }),
-                };
-                let current = match fs::read_to_string(&target) {
-                    Ok(s) => s,
-                    Err(e) => return json!({ "ok": false, "content": format!("read {}: {}", path, e) }),
-                };
-                let eol = file_eol(&current);
-                let (old_s, new_s) = (with_eol(old_raw, eol), with_eol(new_raw, eol));
-                let (old, new) = (old_s.as_str(), new_s.as_str());
-                if current.matches(old).count() != 1 {
-                    return json!({
-                        "ok": false,
-                        "content": format!("edit for {} did not match exactly once", path)
-                    });
-                }
-                validated.push((path.to_string(), target, old.to_string(), new.to_string()));
-            }
-            let mut applied = 0usize;
-            // each file's text before the batch, for one diff per file
-            let mut firsts: Vec<(String, std::path::PathBuf, String)> = Vec::new();
-            for (path, target, old, new) in validated {
-                let current = match fs::read_to_string(&target) {
-                    Ok(s) => s,
-                    Err(e) => return json!({ "ok": false, "content": format!("re-read {}: {}", path, e) }),
-                };
-                if !firsts.iter().any(|(p, _, _)| *p == path) {
-                    firsts.push((path.clone(), target.clone(), current.clone()));
-                }
-                let updated = current.replacen(&old, &new, 1);
-                if let Err(e) = fs::write(&target, updated) {
-                    return json!({ "ok": false, "content": format!("write {}: {}", path, e) });
-                }
-                applied += 1;
-            }
-            let diff: String = firsts
-                .iter()
-                .map(|(p, t, before)| change_diff(p, before, &fs::read_to_string(t).unwrap_or_default()))
-                .collect();
-            let places: Vec<Value> = firsts.iter().map(|(_, t, _)| change_place(t)).collect();
-            json!({ "ok": true, "content": format!("applied {} edits cleanly", applied), "diff": diff, "places": places })
-        }
-
-        LocalAgentTool::Bash => {
-            let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("");
-            if command.trim().is_empty() {
-                return json!({ "ok": false, "content": "missing required argument: command" });
-            }
-            let (shell, flag) = bash_shell();
-            let mut proc_cmd = Command::new(shell);
-            proc_cmd
-                .arg(flag)
-                .arg(command)
-                .current_dir(workspace_root)
-                .env("PYTHONUTF8", "1");
-            #[cfg(target_os = "windows")]
-            {
-                use std::os::windows::process::CommandExt;
-                // CREATE_NO_WINDOW: prevents flashing console popups on Windows GUI builds
-                proc_cmd.creation_flags(0x0800_0000);
-            }
-            match proc_cmd.output() {
-                Ok(out) => bash_result(out),
-                Err(e) => json!({ "ok": false, "content": format!("failed to spawn shell: {}", e) }),
-            }
-        }
-
-        LocalAgentTool::Outline | LocalAgentTool::ReadSymbol => {
-            let path_owned = match arg_path(args) {
-                Ok(p) => p,
-                Err(e) => return json!({ "ok": false, "content": e }),
-            };
-            let path = path_owned.as_str();
-            let target = match workspace::resolve_within_workspace(workspace_root, path) {
-                Ok(p) => p,
-                Err(e) => return json!({ "ok": false, "content": e }),
-            };
-            let text = match fs::read_to_string(&target) {
-                Ok(t) => t,
-                Err(e) => return json!({ "ok": false, "content": format!("cannot read {}: {}", path, e) }),
-            };
-            let lines: Vec<&str> = text.lines().collect();
-            let total = lines.len();
-            let parts = outline_parts(&text);
-            if matches!(LocalAgentTool::from_name(tool), Some(LocalAgentTool::Outline)) {
-                let body: String = parts
-                    .iter()
-                    .map(|(ln, ind, name, kind)| format!("L{}{} {} {}\n", ln, " ".repeat(*ind / 2), kind, name))
-                    .collect();
-                return json!({
-                    "ok": true,
-                    "content": format!("{} ({} lines) - {} parts\n{}", path, total, parts.len(), if body.is_empty() { "(no declarations found - read it with read_file)".to_string() } else { body })
-                });
-            }
-            // read_symbol: "L120-180" / "L120" is a line window; otherwise the part with that name
-            let name = arg_text(args, &["name", "symbol"]).trim().to_string();
-            let window = name.strip_prefix('L').or_else(|| name.strip_prefix('l')).and_then(|r| {
-                let mut it = r.splitn(2, '-');
-                let a = it.next()?.trim().parse::<usize>().ok()?;
-                let b = it.next().map(|x| x.trim().parse::<usize>().ok()).unwrap_or(Some(a + 60))?;
-                Some((a, b))
-            });
-            let (from, to, label) = if let Some((a, b)) = window {
-                (a.max(1).min(total.max(1)), b.max(a).min(total.max(1)), format!("lines {}-{}", a, b))
-            } else {
-                let found = parts.iter().position(|p| p.2 == name).or_else(|| parts.iter().position(|p| p.2.eq_ignore_ascii_case(&name)));
-                let Some(i) = found else {
-                    return json!({ "ok": false, "content": format!("read_symbol: no part named '{}' in {} -- outline(path) lists them", name, path) });
-                };
-                let (start, indent, _, _) = parts[i];
-                let next = parts[i + 1..].iter().find(|p| p.1 <= indent).map(|p| p.0 - 1).unwrap_or(total);
-                let end = next.min(start + 400).max(start);
-                (start, end, name.clone())
-            };
-            if total == 0 {
-                return json!({ "ok": true, "content": format!("{} is empty", path) });
-            }
-            json!({
-                "ok": true,
-                "content": format!("{} - {} (showing {}-{} of {})\n{}", path, label, from, to, total, numbered(&lines, from, to)),
-                "shown_from": from,
-                "shown_to": to,
-                "total_lines": total
-            })
-        }
-
-        LocalAgentTool::RepoProfile => {
-            let root = workspace::find_repo_root(Path::new(workspace_root));
-            let repo_key = workspace::compute_repo_key(&root);
-            let verify_cmd = workspace::detect_verify_cmd(&root);
-            let tree = workspace::build_tree_snapshot(Path::new(workspace_root), 120);
-            json!({
-                "ok": true,
-                "content": format!(
-                    "repo_root: {}\nrepo_key: {}\nverify_cmd: {}\nfiles ({}):\n{}",
-                    root.to_string_lossy(),
-                    repo_key,
-                    if verify_cmd.is_empty() { "(none detected)" } else { &verify_cmd },
-                    tree.len(),
-                    tree.join("\n")
-                )
-            })
-        }
-    }
-}
-
-fn bash_shell() -> (&'static str, &'static str) {
-    if cfg!(target_os = "windows") {
-        ("cmd", "/C")
-    } else if Path::new("/bin/bash").exists() {
-        ("/bin/bash", "-lc")
-    } else {
-        ("/bin/sh", "-c")
-    }
-}
-
-fn bash_timeout_secs(args: &Value) -> u64 {
-    let raw = args
-        .get("timeout_s")
-        .or_else(|| args.get("timeout"))
-        .and_then(|v| {
-            v.as_u64()
-                .or_else(|| v.as_i64().map(|n| n.max(0) as u64))
-                .or_else(|| {
-                    v.as_f64().map(|f| {
-                        if f.is_finite() && f > 0.0 {
-                            f.ceil() as u64
-                        } else {
-                            0
-                        }
-                    })
-                })
-        });
-    match raw {
-        None => BASH_TIMEOUT_DEFAULT_S,
-        Some(n) => n.clamp(BASH_TIMEOUT_MIN_S, BASH_TIMEOUT_MAX_S),
-    }
-}
-
-fn bash_result(out: std::process::Output) -> Value {
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let code = out.status.code().unwrap_or(-1);
-    let mut combined = String::new();
-    if !stdout.is_empty() {
-        combined.push_str(&stdout);
-    }
-    if !stderr.is_empty() {
-        if !combined.is_empty() {
-            combined.push('\n');
-        }
-        combined.push_str(&stderr);
-    }
-    if combined.trim().is_empty() {
-        combined = format!("(exit {})", code);
-    } else if code != 0 {
-        combined.push_str(&format!("\n[exit {}]", code));
-    }
-    json!({ "ok": out.status.success(), "content": combined, "exit_code": code })
-}
-
-struct KillGroupOnDrop {
-    #[cfg(unix)]
-    pgid: Option<libc::pid_t>,
-}
-
-impl KillGroupOnDrop {
-    fn new(pid: Option<u32>) -> Self {
-        #[cfg(unix)]
-        {
-            let pgid = pid.and_then(|p| i32::try_from(p).ok()).filter(|&p| p > 0);
-            Self { pgid }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = pid;
-            Self {}
-        }
-    }
-
-    fn disarm(&mut self) {
-        #[cfg(unix)]
-        {
-            self.pgid = None;
-        }
-    }
-}
-
-impl Drop for KillGroupOnDrop {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        if let Some(pgid) = self.pgid.take() {
-            unsafe {
-                libc::kill(-pgid, libc::SIGKILL);
-            }
-        }
-    }
-}
-
-async fn run_bash_async(workspace_root: &str, args: &Value) -> Value {
-    let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("");
-    if command.trim().is_empty() {
-        return json!({ "ok": false, "content": "missing required argument: command" });
-    }
-    let timeout_s = bash_timeout_secs(args);
-    let (shell, flag) = bash_shell();
-    let mut proc_cmd = tokio::process::Command::new(shell);
-    proc_cmd
-        .arg(flag)
-        .arg(command)
-        .current_dir(workspace_root)
-        .env("PYTHONUTF8", "1")
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-    #[cfg(unix)]
-    {
-        proc_cmd.process_group(0);
-    }
-    #[cfg(target_os = "windows")]
-    {
-        // CREATE_NO_WINDOW: prevents flashing console popups on Windows GUI builds
-        proc_cmd.creation_flags(0x0800_0000);
-    }
-
-    let child = match proc_cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => return json!({ "ok": false, "content": format!("failed to spawn shell: {}", e) }),
-    };
-
-    let mut kill_guard = KillGroupOnDrop::new(child.id());
-    match tokio::time::timeout(Duration::from_secs(timeout_s), child.wait_with_output()).await {
-        Ok(Ok(out)) => {
-            kill_guard.disarm();
-            bash_result(out)
-        }
-        Ok(Err(e)) => {
-            drop(kill_guard);
-            json!({ "ok": false, "content": format!("failed to wait on shell: {}", e) })
-        }
-        Err(_) => {
-            drop(kill_guard);
-            json!({
-                "ok": false,
-                "content": format!("command timed out after {}s", timeout_s),
-                "exit_code": -1,
-                "timed_out": true
-            })
-        }
-    }
-}
-
-fn collect_dir_listing(
-    root: &Path,
-    dir: &Path,
-    max_depth: usize,
-    depth: usize,
-    out: &mut Vec<String>,
-) {
-    if depth >= max_depth || out.len() >= 300 {
-        return;
-    }
-    let mut entries: Vec<_> = match fs::read_dir(dir) {
-        Ok(rd) => rd.filter_map(|e| e.ok()).collect(),
-        Err(_) => return,
-    };
-    entries.sort_by_key(|e| e.file_name());
-    for entry in entries {
-        if out.len() >= 300 {
-            break;
-        }
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name == ".git" || name == "node_modules" || name == "target" {
-            continue;
-        }
-        let path = entry.path();
-        let rel = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .to_string();
-        let meta = entry.metadata().ok();
-        let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
-        if is_dir {
-            out.push(format!("{}/", rel));
-            collect_dir_listing(root, &path, max_depth, depth + 1, out);
-        } else {
-            let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-            out.push(format!("{} ({} B)", rel, size));
-        }
     }
 }
 
@@ -1587,7 +766,8 @@ fn build_coding_context_json(
         "client_capabilities": CLIENT_CAPABILITIES,
         // the local tools this client runs - the kernel offers the model only these (owner 12-14: read_symbol came
         // to the desktop, which did not have it: "unsupported local tool")
-        "client_tools": SUPPORTED_LOCAL_TOOLS,
+        // the tools of the terminal's executor running for this folder (none of our own)
+        "client_tools": crate::tools_runner::tools_now(workspace_root).unwrap_or_default(),
         "mode": mode,
     });
 
@@ -1841,6 +1021,9 @@ pub async fn start_agent_turn(
     )
     .await?;
 
+    // the folder's tool runner first: the turn starts with every tool - a first install waits here, and the agent's
+    // window shows it ("installing the agent's tools", or the reason with Retry)
+    let _ = crate::tools_runner::for_step(&ws_str, &gateway_url, &creds.access_token).await;
     let coding_context =
         build_coding_context_json(&ws_str, &mode, &model_tier, kernel_notes);
 
@@ -2325,57 +1508,48 @@ async fn handle_stream_frame(
                     .await;
                 }
 
-                let is_read_only = is_plan_safe_tool(&tool);
-                // the Tasks list shows every tool the agent runs right now
+                // every tool runs in the terminal's own executor (owner 12-14: one executor, nothing hard-coded here);
+                // a newer runner is taken in here, between steps
                 crate::jobs::tool_started(&req_id, &sid_c, &tool, &args);
-                let result_val = if mode_c == "plan" && !is_read_only {
-                    json!({
-                        "ok": false,
-                        "content": format!("plan mode: {} changes files/runs commands -- not run", tool)
-                    })
-                } else if is_read_only {
-                    let _read_guard = lock_c.read().await;
-                    let ws_owned = ws_c.clone();
-                    let tool_owned = tool.clone();
-                    let args_owned = args.clone();
-                    tokio::task::spawn_blocking(move || {
-                        execute_local_tool(&ws_owned, &tool_owned, &args_owned)
-                    })
-                    .await
-                    .unwrap_or_else(|e| {
+                let result_val = match crate::tools_runner::for_step(&ws_c, &gw_c, &tok_c).await {
+                    None => {
+                        let why = crate::tools_runner::why_not(&ws_c).await;
                         json!({
                             "ok": false,
-                            "content": format!("local tool worker failed: {}", e)
+                            "content": if why.is_empty() {
+                                "the agent's tools are not ready on this computer yet".to_string()
+                            } else {
+                                format!("the agent's tools are not ready on this computer yet: {}", why)
+                            }
                         })
-                    })
-                } else if tool == "bash" {
-                    let _write_guard = lock_c.write().await;
-                    // the job form (crate::jobs): the person can send it to the background with Ctrl+Z
-                    let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let held = if command.trim().is_empty() {
-                        None
-                    } else {
-                        crate::jobs::run_held(&ws_c, &command, bash_timeout_secs(&args), &req_id, &sid_c).await
-                    };
-                    match held {
-                        Some(v) => v,
-                        None => run_bash_async(&ws_c, &args).await,
                     }
-                } else {
-                    let _write_guard = lock_c.write().await;
-                    let ws_owned = ws_c.clone();
-                    let tool_owned = tool.clone();
-                    let args_owned = args.clone();
-                    tokio::task::spawn_blocking(move || {
-                        execute_local_tool(&ws_owned, &tool_owned, &args_owned)
-                    })
-                    .await
-                    .unwrap_or_else(|e| {
-                        json!({
-                            "ok": false,
-                            "content": format!("local tool worker failed: {}", e)
-                        })
-                    })
+                    // a tool the executor did not name is never sent to it
+                    Some(r) if !r.knows(&tool) => json!({
+                        "ok": false,
+                        "content": format!("{} is not a tool of this computer's agent", tool)
+                    }),
+                    // plan mode fails closed: only the executor's own read-only allowlist runs
+                    Some(r) if mode_c == "plan" && !r.plan_allows(&tool) => json!({
+                        "ok": false,
+                        "content": format!("plan mode: {} is not a read-only tool -- not run", tool)
+                    }),
+                    Some(r) => {
+                        let mut v = if r.changes(&tool) {
+                            let _write_guard = lock_c.write().await;
+                            crate::tools_runner::call(&r, &tool, &args, &tok_c, &sid_c).await
+                        } else {
+                            let _read_guard = lock_c.read().await;
+                            crate::tools_runner::call(&r, &tool, &args, &tok_c, &sid_c).await
+                        };
+                        // where a changed file is (repository, branch, path) - for the person's eyes
+                        let rel = v.get("path").and_then(|p| p.as_str()).map(str::to_string);
+                        if let (Some(rel), Some(o)) = (rel, v.as_object_mut()) {
+                            if let Ok(target) = workspace::resolve_within_workspace(&ws_c, &rel) {
+                                o.insert("place".to_string(), change_place(&target));
+                            }
+                        }
+                        v
+                    }
                 };
 
                 crate::jobs::tool_finished(&req_id);
@@ -2396,7 +1570,7 @@ async fn handle_stream_frame(
                 // so they are not sent back to it - no tokens spent twice on the same lines
                 let mut for_model = result_val;
                 if let Some(o) = for_model.as_object_mut() {
-                    for k in ["diff", "place", "places"] {
+                    for k in ["diff", "place", "places", "path"] {
                         o.remove(k);
                     }
                 }
@@ -2712,6 +1886,7 @@ pub async fn stop_agent_turn(
     };
     if let Some(run) = run_opt {
         run.handle.abort();
+        crate::tools_runner::cancel_all().await;
         let client = Client::builder()
             .timeout(Duration::from_secs(10))
             .build()
@@ -2906,81 +2081,6 @@ mod tests {
     }
 
     #[test]
-    fn test_plan_safe_tools() {
-        assert!(is_plan_safe_tool("read_file"));
-        assert!(is_plan_safe_tool("grep_code"));
-        assert!(!is_plan_safe_tool("bash"));
-        assert!(!is_plan_safe_tool("edit_file"));
-    }
-
-    #[test]
-    fn test_plan_safe_tools_are_all_runnable_here() {
-        for t in PLAN_SAFE_TOOLS {
-            assert!(
-                LocalAgentTool::from_name(t).is_some(),
-                "plan-safe tool '{}' is not run by this client",
-                t
-            );
-        }
-    }
-
-    #[test]
-    fn test_bash_timeout_bounds() {
-        assert_eq!(bash_timeout_secs(&json!({})), BASH_TIMEOUT_DEFAULT_S);
-        assert_eq!(bash_timeout_secs(&json!({ "timeout_s": 5 })), 5);
-        assert_eq!(bash_timeout_secs(&json!({ "timeout": 9999 })), BASH_TIMEOUT_MAX_S);
-        assert_eq!(bash_timeout_secs(&json!({ "timeout_s": 0 })), BASH_TIMEOUT_MIN_S);
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn test_run_bash_async_output_and_exit_code() {
-        let ok = run_bash_async(".", &json!({ "command": "echo hi" })).await;
-        assert_eq!(ok["ok"], json!(true));
-        assert_eq!(ok["content"].as_str().unwrap().trim(), "hi");
-        let bad = run_bash_async(".", &json!({ "command": "echo oops 1>&2; exit 3" })).await;
-        assert_eq!(bad["ok"], json!(false));
-        assert_eq!(bad["exit_code"], json!(3));
-        assert!(bad["content"].as_str().unwrap().contains("[exit 3]"));
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn test_run_bash_async_times_out_and_kills_the_group() {
-        let marker = std::env::temp_dir().join(format!("webbee-bash-kill-{}", std::process::id()));
-        let _ = fs::remove_file(&marker);
-        let started = std::time::Instant::now();
-        // the grandchild would write the marker after 3s unless its group is killed at the 1s timeout
-        let cmd = format!("(sleep 3; touch {}) & sleep 30", marker.display());
-        let out = run_bash_async(".", &json!({ "command": cmd, "timeout_s": 1 })).await;
-        assert_eq!(out["timed_out"], json!(true));
-        assert!(started.elapsed() < Duration::from_secs(5));
-        tokio::time::sleep(Duration::from_millis(3500)).await;
-        assert!(!marker.exists(), "a child of the timed-out command survived");
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn test_run_bash_async_dropped_future_kills_the_group() {
-        let marker = std::env::temp_dir().join(format!("webbee-bash-abort-{}", std::process::id()));
-        let _ = fs::remove_file(&marker);
-        let cmd = format!("sleep 2; touch {}", marker.display());
-        let task = tokio::spawn(async move { run_bash_async(".", &json!({ "command": cmd })).await });
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        task.abort(); // what Stop does to the tool task
-        let _ = task.await;
-        tokio::time::sleep(Duration::from_millis(2500)).await;
-        assert!(!marker.exists(), "an aborted bash kept running");
-    }
-
-    #[test]
-    fn test_simple_glob_match() {
-        assert!(simple_glob_match("*.rs", "main.rs"));
-        assert!(simple_glob_match("src/*.tsx", "src/App.tsx"));
-        assert!(!simple_glob_match("*.ts", "main.rs"));
-    }
-
-    #[test]
     fn test_cap_result_payload_truncates_oversized_content() {
         let huge = "x".repeat(RESULT_MAX_BYTES + 50_000);
         let capped = cap_result_payload("req-1", json!({ "ok": true, "content": huge }));
@@ -3014,65 +2114,6 @@ mod tests {
     }
 
     #[test]
-    fn test_file_tools_take_every_name_the_models_use_and_really_change_files() {
-        // owner 12-13: the desktop agent never changed a file - Claude-style names came back "missing path"
-        let dir = std::env::temp_dir().join(format!("webbee-tools-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let root = dir.to_string_lossy().to_string();
-
-        let w = execute_local_tool(&root, "write_file", &json!({ "file_path": "a/new.txt", "contents": "one\ntwo\n" }));
-        assert_eq!(w["ok"], true, "{}", w);
-        assert_eq!(std::fs::read_to_string(dir.join("a/new.txt")).unwrap(), "one\ntwo\n");
-
-        let e = execute_local_tool(&root, "edit_file", &json!({ "file_path": "a/new.txt", "old_string": "two", "new_string": "TWO" }));
-        assert_eq!(e["ok"], true, "{}", e);
-        assert_eq!(std::fs::read_to_string(dir.join("a/new.txt")).unwrap(), "one\nTWO\n");
-
-        let all = execute_local_tool(&root, "edit_file", &json!({ "path": "a/new.txt", "old": "O", "new": "o", "replace_all": "true" }));
-        assert_eq!(all["ok"], true, "{}", all);
-
-        let m = execute_local_tool(&root, "multi_edit", &json!({ "file_path": "a/new.txt", "edits": [{ "old_string": "one", "new_string": "1" }] }));
-        assert_eq!(m["ok"], true, "{}", m);
-        assert!(std::fs::read_to_string(dir.join("a/new.txt")).unwrap().starts_with("1\n"));
-
-        // not a git folder: the full path of the changed file is named
-        assert!(m["places"][0]["path"].as_str().unwrap().ends_with("a/new.txt"), "{}", m);
-        assert!(w["place"]["path"].as_str().unwrap().ends_with("a/new.txt"), "{}", w);
-
-        let ap = execute_local_tool(&root, "append_file", &json!({ "target_file": "a/log.txt", "text": "line" }));
-        assert_eq!(ap["ok"], true, "{}", ap);
-
-        let r = execute_local_tool(&root, "read_file", &json!({ "filepath": "a/new.txt" }));
-        assert_eq!(r["ok"], true, "{}", r);
-
-        // a CRLF file stays CRLF when the brain sends \n
-        std::fs::write(dir.join("w.txt"), "x\r\ny\r\n").unwrap();
-        let c = execute_local_tool(&root, "edit_file", &json!({ "file_path": "w.txt", "old_string": "x\ny", "new_string": "x\nz" }));
-        assert_eq!(c["ok"], true, "{}", c);
-        assert_eq!(std::fs::read_to_string(dir.join("w.txt")).unwrap(), "x\r\nz\r\n");
-
-        // no path at all: the error names the keys that came
-        let bad = execute_local_tool(&root, "write_file", &json!({ "contents": "x" }));
-        assert_eq!(bad["ok"], false);
-        assert!(bad["content"].as_str().unwrap().contains("contents"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn test_read_window_taken_from_numbers_written_as_text() {
-        let dir = std::env::temp_dir().join(format!("webbee-read-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let root = dir.to_string_lossy().to_string();
-        let body: String = (1..=260).map(|i| format!("line {i}\n")).collect();
-        std::fs::write(dir.join("f.txt"), body).unwrap();
-        let r = execute_local_tool(&root, "read_file", &json!({ "path": "f.txt", "offset": "1", "limit": "59" }));
-        let c = r["content"].as_str().unwrap();
-        assert!(c.contains("showing 1-59"), "{c}");
-        let r2 = execute_local_tool(&root, "read_file", &json!({ "path": "f.txt", "offset": 60, "limit": 10 }));
-        assert!(r2["content"].as_str().unwrap().contains("showing 60-69"));
-    }
-
-    #[test]
     fn test_worktree_porcelain_gives_the_repositories_map() {
         let ws = Path::new("/w");
         let porcelain = "worktree /w/core/sdk\nHEAD 0123456789abcdef\nbranch refs/heads/main\n\nworktree /w/.scratch/lane\nHEAD fedcba9876543210\nbranch refs/heads/lane/ch11\n\nworktree /w/.scratch/old\nHEAD aaaaaaaabbbbbbbb\ndetached\n";
@@ -3088,90 +2129,4 @@ mod tests {
         assert!(rows[2]["branch"].is_null());
     }
 
-    #[test]
-    fn test_outline_and_read_symbol_like_the_terminal() {
-        let dir = std::env::temp_dir().join(format!("webbee-outline-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let root = dir.to_string_lossy().to_string();
-        std::fs::write(dir.join("m.ts"), "import x from 'y';\nexport function alpha() {\n  return 1;\n}\n\nexport const beta = () => 2;\n").unwrap();
-        let o = execute_local_tool(&root, "outline", &json!({ "path": "m.ts" }));
-        let oc = o["content"].as_str().unwrap();
-        assert!(oc.contains("L2") && oc.contains("alpha") && oc.contains("beta"), "{oc}");
-        let r = execute_local_tool(&root, "read_symbol", &json!({ "path": "m.ts", "name": "alpha" }));
-        let rc = r["content"].as_str().unwrap();
-        assert!(rc.contains("return 1") && !rc.contains("beta"), "{rc}");
-        let w = execute_local_tool(&root, "read_symbol", &json!({ "path": "m.ts", "name": "L5-6", "target": "local" }));
-        assert!(w["content"].as_str().unwrap().contains("showing 5-6"), "{}", w);
-        let miss = execute_local_tool(&root, "read_symbol", &json!({ "path": "m.ts", "name": "gamma" }));
-        assert_eq!(miss["ok"], false);
-    }
-
-    #[test]
-    fn test_change_diff_counts_what_really_changed() {
-        let d = change_diff("a.ts", "one\ntwo\nthree\n", "one\nTWO\nTWO2\nthree\n");
-        assert!(d.starts_with("--- a/a.ts\n+++ b/a.ts\n@@ -2,1 +2,2 @@\n"), "{d}");
-        assert_eq!(d.lines().filter(|l| l.starts_with('-') && !l.starts_with("---")).count(), 1);
-        assert_eq!(d.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++")).count(), 2);
-        let new_file = change_diff("n.ts", "", "a\nb\n");
-        assert_eq!(new_file.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++")).count(), 2);
-    }
-
-    #[test]
-    fn test_agent_local_tools_are_closed_coding_set_without_orchestra_mutations() {
-        // Security invariant (team-work-spec-v2 §12.13.1):
-        // Check the ENTIRE closed catalog of local tools executable by the embedded
-        // agent rather than guessing a list of forbidden names. Any newly added tool
-        // fails this exact allowlist check until explicitly reviewed.
-        let expected_local_tools = [
-            "read_file",
-            "list_dir",
-            "glob",
-            "grep_code",
-            "grep",
-            "write_file",
-            "append_file",
-            "edit_file",
-            "multi_edit",
-            "bash",
-            "repo_profile",
-            "orient",
-            "outline",
-            "read_symbol",
-        ];
-        assert_eq!(SUPPORTED_LOCAL_TOOLS, expected_local_tools.as_slice());
-
-        // Every declared tool name must resolve through the single dispatch enum.
-        for &name in SUPPORTED_LOCAL_TOOLS {
-            assert!(
-                LocalAgentTool::from_name(name).is_some(),
-                "SUPPORTED_LOCAL_TOOLS entry '{}' is missing from LocalAgentTool::from_name",
-                name
-            );
-        }
-
-        // Every PLAN_SAFE_TOOLS entry must stay within the closed read-only coding set.
-        let expected_plan_safe = [
-            "read_file",
-            "list_dir",
-            "glob",
-            "grep_code",
-            "grep",
-            "repo_profile",
-            "orient",
-            "outline",
-            "read_symbol",
-        ];
-        assert_eq!(PLAN_SAFE_TOOLS, expected_plan_safe.as_slice());
-
-        // Unknown tools are rejected at the single LocalAgentTool::from_name gate.
-        let unknown = execute_local_tool(".", "anything_not_in_closed_catalog", &json!({}));
-        assert_eq!(unknown.get("ok").and_then(|v| v.as_bool()), Some(false));
-        assert!(
-            unknown
-                .get("content")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .contains("unsupported local tool")
-        );
-    }
 }

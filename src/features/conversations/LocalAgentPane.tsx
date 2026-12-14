@@ -1,4 +1,5 @@
 import { totalsNow, workTimeWords } from '../../lib/sessionTotals';
+import { AgentToolsBanner } from '../../components/AgentToolsBanner';
 import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
 import { AgentAccessPanel } from '../../components/AgentAccessPanel';
 import { useStickToBottom } from '../../lib/stickToBottom';
@@ -1174,6 +1175,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       </div>
 
       {/* Collapsible Enhanced Git Diff Panel (unstaged / staged / untracked + color-coded unified diff) */}
+      <AgentToolsBanner isRu={isRu} />
       {gitDiffPanel && (() => {
         const { repos, pick, diff } = gitDiffPanel;
         const diffLines = diff ? diff.split('\n') : [];

@@ -36,6 +36,8 @@ pub mod tray;
 pub mod updater;
 #[cfg(desktop)]
 pub mod workspace;
+#[cfg(desktop)]
+pub mod tools_runner;
 
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -92,13 +94,10 @@ pub fn run() {
             device_key::device_key_public,
             device_key::device_key_sign_decision,
             device_key::device_key_register_proof,
-            jobs::jobs_held,
-            jobs::jobs_release,
             jobs::jobs_scan,
             jobs::jobs_mark_reported,
             jobs::jobs_cancel,
             jobs::jobs_log,
-            jobs::jobs_stop_held,
             jobs::jobs_forget,
             jobs::jobs_running_tools,
             tray::tray_set_servers_state,
@@ -130,6 +129,11 @@ pub fn run() {
             workspace::git_status,
             workspace::git_diff,
             workspace::agent_changes,
+            tools_runner::agent_tools_status,
+            tools_runner::agent_tools_update,
+            tools_runner::agent_held,
+            tools_runner::agent_to_background,
+            tools_runner::agent_stop_held,
             workspace::git_show_commit,
             workspace::git_log,
             rooms::list_rooms_and_conversations,
@@ -209,6 +213,8 @@ pub fn run() {
                 eprintln!("[tray] setup failed (non-fatal): {}", err);
             }
             updater::start_mandatory_background_updater(app.handle().clone());
+            // the agent's tools (webbee) install and update themselves: on launch and while the app runs (owner 12-14)
+            tools_runner::start_background_update(app.handle().clone());
             cache_store::start_background_enforcer();
             Ok(())
         })
