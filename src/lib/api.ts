@@ -788,11 +788,17 @@ class ApiClient {
    * queue). The same door the terminal webbee uses: POST /v1/agent/sessions/{id}/inject {text, steer_iid}; the
    * kernel takes it into the running turn at its next step. true only when the gateway accepted it.
    */
-  async injectAgentMessage(sessionId: string, text: string, steerIid: string): Promise<boolean> {
+  async injectAgentMessage(
+    sessionId: string,
+    text: string,
+    steerIid: string,
+    files?: Array<{ file_id: string; name: string }>
+  ): Promise<boolean> {
     const res = await this.request<{ ok?: boolean }>(`/v1/agent/sessions/${encodeURIComponent(sessionId)}/inject`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, steer_iid: steerIid }),
+      // files go as the attachments field (gateway 2761d1a), the same shape as the chat's
+      body: JSON.stringify({ text, steer_iid: steerIid, ...(files && files.length ? { attachments: files.slice(0, 20) } : {}) }),
       silent: true,
     });
     return Boolean(res?.ok);

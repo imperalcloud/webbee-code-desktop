@@ -1,3 +1,4 @@
+import { accountTotals, EMPTY_TOTALS, feedWorkMs, type SessionTotals } from '../../lib/sessionTotals';
 import type {
   AgentMode,
   AgentTimelineItem,
@@ -29,6 +30,8 @@ export interface PersistedAgentSession {
   timeline: AgentTimelineItem[];
   todos: LiveTodoItem[];
   usage: AgentUsage;
+  /** the whole session's counter: steps, work time, tokens, credits (lib/sessionTotals) */
+  totals?: SessionTotals;
   /** Last active gateway session/run id for stream routing and session continuity. */
   activeRunId: string | null;
   createdAt: string;
@@ -41,6 +44,14 @@ export interface QueuedMessageItem {
   createdAt: number;
   /** the id the kernel dedups and drops by (the terminal webbee's steer_iid) */
   steerIid?: string;
+  /** files from the file bus that go with it, by number (gateway 2761d1a: attachments [{file_id, name}]) */
+  files?: AgentFileRef[];
+}
+
+/** One attached file, sent as a field - the same shape as /v1/chat/send's attachments */
+export interface AgentFileRef {
+  file_id: string;
+  name: string;
 }
 
 export interface AgentSessionRuntimeState extends PersistedAgentSession {
@@ -146,6 +157,35 @@ function sanitizeTimeline(items: unknown): AgentTimelineItem[] {
     }));
 }
 
+/** A saved counter; a stretch left open by a quit while running is closed at the session's last change */
+function loadTotals(s: PersistedAgentSession): SessionTotals {
+  const raw = (s.totals && typeof s.totals === 'object' ? s.totals : null) as Partial<SessionTotals> | null;
+  if (!raw) {
+    const seeded = accountTotals<{ running: boolean; usage: AgentUsage; timeline: AgentTimelineItem[]; totals?: SessionTotals }>(
+      undefined,
+      { running: false, usage: { tokens: 0, credits: 0 }, timeline: sanitizeTimeline(s.timeline) },
+      Date.now()
+    );
+    return { ...(seeded.totals ?? EMPTY_TOTALS), workMs: feedWorkMs(sanitizeTimeline(s.timeline)), workSeeded: true };
+  }
+  const t: SessionTotals = {
+    steps: Number(raw.steps) || 0,
+    workMs: Number(raw.workMs) || 0,
+    tokens: Number(raw.tokens) || 0,
+    credits: Number(raw.credits) || 0,
+    seenTools: Array.isArray(raw.seenTools) ? raw.seenTools.filter((x): x is string => typeof x === 'string') : [],
+  };
+  // a session counted before the clock existed: its time is read back from its feed, once
+  if (!raw.workSeeded) {
+    t.workMs = Math.max(t.workMs, feedWorkMs(sanitizeTimeline(s.timeline)));
+  }
+  t.workSeeded = true;
+  const started = Number(raw.runStartedAt) || 0;
+  const last = Date.parse(s.updatedAt || '') || 0;
+  if (started && last > started) t.workMs += last - started;
+  return t;
+}
+
 export function loadPersistedAgentSessions(): AgentSessionRuntimeState[] {
   if (typeof window === 'undefined') return [];
   try {
@@ -175,13 +215,18 @@ export function loadPersistedAgentSessions(): AgentSessionRuntimeState[] {
         marathon: typeof s.marathon === 'boolean' ? s.marathon : true,
         timeline: sanitizeTimeline(s.timeline),
         todos: Array.isArray(s.todos) ? s.todos : [],
+        // the session's own totals are kept too (owner 12-14: the counter fell back to one turn after a restart)
         usage:
           s.usage && typeof s.usage === 'object'
             ? {
                 tokens: Number(s.usage.tokens) || 0,
                 credits: Number(s.usage.credits) || 0,
+                ...(s.usage.session_tokens != null ? { session_tokens: Number(s.usage.session_tokens) || 0 } : {}),
+                ...(s.usage.session_credits != null ? { session_credits: Number(s.usage.session_credits) || 0 } : {}),
+                ...(s.usage.session_split && typeof s.usage.session_split === 'object' ? { session_split: s.usage.session_split } : {}),
               }
             : { tokens: 0, credits: 0 },
+        totals: loadTotals(s),
         activeRunId: typeof s.activeRunId === 'string' && s.activeRunId.trim() ? s.activeRunId : null,
         createdAt: typeof s.createdAt === 'string' ? s.createdAt : new Date().toISOString(),
         updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : new Date().toISOString(),
@@ -214,6 +259,7 @@ export function savePersistedAgentSessions(sessions: AgentSessionRuntimeState[])
         timeline: sanitizeTimeline(s.timeline),
         todos: s.todos,
         usage: s.usage,
+        totals: s.totals,
         activeRunId: s.activeRunId,
         createdAt: s.createdAt,
         updatedAt: s.updatedAt,

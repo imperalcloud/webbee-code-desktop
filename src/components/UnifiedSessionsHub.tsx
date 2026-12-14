@@ -1,17 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { IdChip } from './IdChip';
+import { DecisionCard } from './DecisionCard';
 import { LocalTasksPanel, localRunningCount } from './LocalTasksPanel';
 import { ServersQuickList } from './ServersQuickList';
 import { RemoteControlPanel, remoteSummary } from './RemoteControlPanel';
 import { AgentReplyBox } from './AgentReplyBox';
 import { routeForSession, useRemoteStatus } from '../lib/remoteControl';
 import { useLocalWork } from '../lib/localJobs';
-import { canReleaseOnThisDevice, needsDeviceRelease } from '../lib/deviceRelease';
 import {
   Activity,
   Bot,
   Clock,
-  Fingerprint,
   Zap,
   Server,
   Globe,
@@ -115,16 +114,7 @@ interface SurfaceBadgeInfo {
  * (web-panel, desktop, ios-phone, ios-ipad, ios-watch, android-phone, telegram, terminal).
  */
 /** The answers a question offers (kernel params options / choices / answers), at most six, as plain text. */
-export function gateOptions(gate: ConfirmationGate): string[] {
-  const p = (gate.params ?? {}) as Record<string, unknown>;
-  const raw = p.options ?? p.choices ?? p.answers ?? p.suggestions;
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .map((o) => (typeof o === 'string' ? o : o && typeof o === 'object' ? String((o as Record<string, unknown>).label ?? (o as Record<string, unknown>).text ?? (o as Record<string, unknown>).value ?? '') : ''))
-    .map((t) => t.trim())
-    .filter(Boolean)
-    .slice(0, 6);
-}
+export { gateOptions } from './DecisionCard';
 
 export function resolveEcosystemSurface(raw?: string | null): SurfaceBadgeInfo {
   const s = (raw || '').toLowerCase().trim();
@@ -287,52 +277,6 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
   const [stateFilter, setStateFilter] = useState<'all' | 'work' | 'attention'>('all');
   // where the agent works: AI agents (MCP), terminal, desktop, panel, phone, Telegram - only places that are present
   const [surfaceFilter, setSurfaceFilter] = useState<string>('all');
-  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
-  const [gateFeedback, setGateFeedback] = useState<Record<string, string>>({});
-
-  const handleGateDecision = async (
-    gate: ConfirmationGate,
-    decision: 'approve' | 'reject' | 'answer',
-    answerOverride?: string
-  ) => {
-    if (!onDecideConfirmation) return;
-    const answerText = (answerOverride ?? answerDrafts[gate.confirmation_id] ?? '').trim();
-    if (decision === 'answer' && !answerText) return;
-    const res = await onDecideConfirmation(gate.confirmation_id, decision, {
-      actionId: gate.action_id,
-      answer: decision === 'answer' ? answerText : undefined,
-      isRu,
-    });
-    if (res.alreadyResolved) {
-      setGateFeedback((prev) => ({
-        ...prev,
-        [gate.confirmation_id]: isRu ? 'Уже решено на другом устройстве' : 'Already decided on another device',
-      }));
-    } else if (res.panelOnly) {
-      setGateFeedback((prev) => ({
-        ...prev,
-        [gate.confirmation_id]: canReleaseOnThisDevice()
-          ? isRu
-            ? 'Облако пока не принимает подтверждение с этого компьютера - разреши в веб-панели'
-            : 'The cloud does not take a release from this computer yet - allow it in the web panel'
-          : isRu
-            ? 'Это разрешается только в веб-панели'
-            : 'This is allowed only in the web panel',
-      }));
-    } else if (!res.ok && res.error) {
-      setGateFeedback((prev) => ({
-        ...prev,
-        [gate.confirmation_id]: res.error || 'Error',
-      }));
-    } else {
-      setAnswerDrafts((prev) => {
-        const next = { ...prev };
-        delete next[gate.confirmation_id];
-        return next;
-      });
-    }
-  };
-
   const sortedAgents = useMemo(() => {
     const base = [...agents].sort((a, b) => {
       const diff = (STATE_ORDER[a.state] ?? 3) - (STATE_ORDER[b.state] ?? 3);
@@ -634,14 +578,14 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               <div className="flex items-center gap-2 min-w-0">
                 <Radio className={`h-3.5 w-3.5 shrink-0 ${remoteAccountOn ? 'text-emerald-500' : 'text-[var(--imp-color-text-muted)]'}`} />
                 <span className="text-xs text-[var(--imp-color-text)] truncate flex-1">
-                  {isRu ? 'Удалённое управление: ' : 'Remote control: '}
+                  {isRu ? 'Remote Control: ' : 'Remote Control: '}
                   <span className="font-medium">{remoteStatus ? remoteSummary(remoteStatus.account, isRu) : isRu ? 'настроить' : 'set up'}</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => setRemoteOpen((v) => !v)}
                   className="shrink-0 rounded-md border border-[var(--imp-color-border-subtle)] px-2 py-0.5 text-2xs font-medium text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]"
-                  title={isRu ? 'Удалённое управление всеми сессиями: Telegram, веб-панель' : 'Remote control of every session: Telegram, web panel'}
+                  title={isRu ? 'Remote Control всеми сессиями: Telegram, веб-панель' : 'Remote Control of every session: Telegram, web panel'}
                 >
                   {remoteOpen ? (isRu ? 'Скрыть' : 'Hide') : isRu ? 'Настроить' : 'Set up'}
                 </button>
@@ -737,135 +681,16 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                 </span>
                 <span className="font-mono">{pendingConfirmations.length}</span>
               </div>
-              {pendingConfirmations.slice(0, 4).map((gate) => {
-                const isBusy = pendingGateId === gate.confirmation_id;
-                const feedback = gateFeedback[gate.confirmation_id];
-                const isQuestionGate =
-                  gate.kind === 'question' ||
-                  gate.kind === 'answer' ||
-                  gate.kind === 'input';
-                return (
-                  <div
-                    key={gate.confirmation_id}
-                    data-testid={`sessions-hub-decision-card-${gate.confirmation_id}`}
-                    className="rounded-[var(--imp-radius-md)] border border-[var(--imp-color-warning)]/40 bg-[var(--imp-color-warning)]/8 px-3 py-2 flex flex-col gap-1.5"
-                  >
-                    <div className="flex items-start justify-between gap-2 min-w-0">
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-[var(--imp-color-text)] truncate">
-                          {gate.action}
-                        </div>
-                        {gate.summary && (
-                          <div className="text-2xs text-[var(--imp-color-text-muted)] line-clamp-2 mt-0.5">
-                            {gate.summary}
-                          </div>
-                        )}
-                      </div>
-                      {gate.app_id && (
-                        <span className="shrink-0 rounded bg-[var(--imp-color-surface-card)] border border-[var(--imp-color-border-subtle)] px-1.5 py-0.5 text-2xs font-mono text-[var(--imp-color-text-muted)]">
-                          {gate.app_id}
-                        </span>
-                      )}
-                    </div>
-
-                    {feedback && (
-                      <div className="text-2xs text-[var(--imp-color-warning)]">
-                        {feedback}
-                      </div>
-                    )}
-
-                    {gate.human_only && gate.requires_panel_release && !canReleaseOnThisDevice() ? (
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-2xs text-[var(--imp-color-text-muted)]">
-                          {isRu ? 'Подтверждается в веб-панели' : 'Web Panel release required'}
-                        </span>
-                        {onOpenPendingControl && (
-                          <button
-                            type="button"
-                            onClick={onOpenPendingControl}
-                            className="px-2 py-1 rounded-[var(--imp-radius-sm)] border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/12 text-[var(--imp-color-primary)] text-2xs font-semibold"
-                          >
-                            {isRu ? 'Открыть' : 'Open'}
-                          </button>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="flex flex-col gap-1.5">
-                        {/* the answers the agent offered, as buttons (owner 12-13) */}
-                        {isQuestionGate && gateOptions(gate).length > 0 && (
-                          <div className="flex flex-wrap gap-1">
-                            {gateOptions(gate).map((opt) => (
-                              <button
-                                key={opt}
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => void handleGateDecision(gate, 'answer', opt)}
-                                className="px-2 py-0.5 rounded-md border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/10 text-2xs font-medium text-[var(--imp-color-text)] hover:bg-[var(--imp-color-primary)]/20 disabled:opacity-50"
-                                title={isRu ? `Ответить: «${opt}»` : `Answer: "${opt}"`}
-                              >
-                                {opt}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                        {isQuestionGate && (
-                          <div className="flex items-center gap-1">
-                            <input
-                              type="text"
-                              value={answerDrafts[gate.confirmation_id] || ''}
-                              onChange={(e) =>
-                                setAnswerDrafts((prev) => ({
-                                  ...prev,
-                                  [gate.confirmation_id]: e.target.value,
-                                }))
-                              }
-                              placeholder={isRu ? 'Введите ответ…' : 'Type answer…'}
-                              className="flex-1 min-w-0 rounded-[var(--imp-radius-sm)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-2 py-1 text-xs text-[var(--imp-color-text)]"
-                            />
-                            <button
-                              type="button"
-                              disabled={isBusy || !(answerDrafts[gate.confirmation_id] || '').trim()}
-                              onClick={() => void handleGateDecision(gate, 'answer')}
-                              className="px-2 py-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] text-2xs font-semibold disabled:opacity-50"
-                            >
-                              {isRu ? 'Ответить' : 'Answer'}
-                            </button>
-                          </div>
-                        )}
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            data-testid={`decision-approve-${gate.confirmation_id}`}
-                            disabled={isBusy}
-                            onClick={() => void handleGateDecision(gate, 'approve')}
-                            className="flex-1 px-2 py-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-success)]/18 border border-[var(--imp-color-success)]/40 text-[var(--imp-color-success)] text-2xs font-semibold hover:bg-[var(--imp-color-success)]/25 disabled:opacity-50"
-                          >
-                            {needsDeviceRelease(gate) && canReleaseOnThisDevice() ? (
-                              <span className="inline-flex items-center gap-1" title={isRu ? 'Подтвердишь пальцем (Touch ID) или паролем Mac' : 'Confirm with Touch ID or the Mac password'}>
-                                <Fingerprint className="h-3 w-3" />
-                                {isRu ? 'Одобрить с Touch ID' : 'Allow with Touch ID'}
-                              </span>
-                            ) : isRu ? (
-                              'Одобрить'
-                            ) : (
-                              'Approve'
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`decision-reject-${gate.confirmation_id}`}
-                            disabled={isBusy}
-                            onClick={() => void handleGateDecision(gate, 'reject')}
-                            className="flex-1 px-2 py-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-danger)]/14 border border-[var(--imp-color-danger)]/35 text-[var(--imp-color-danger)] text-2xs font-semibold hover:bg-[var(--imp-color-danger)]/22 disabled:opacity-50"
-                          >
-                            {isRu ? 'Отклонить' : 'Reject'}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+              {pendingConfirmations.slice(0, 4).map((gate) => (
+                <DecisionCard
+                  key={gate.confirmation_id}
+                  gate={gate}
+                  isRu={isRu}
+                  busy={pendingGateId === gate.confirmation_id}
+                  onDecide={onDecideConfirmation}
+                  onOpenPendingControl={onOpenPendingControl}
+                />
+              ))}
             </div>
           )}
 
@@ -960,7 +785,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                         return (
                           <span
                             className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 font-medium text-emerald-500"
-                            title={isRu ? `Удалённое управление включено: ${remoteSummary(route, true)}` : `Remote control is on: ${remoteSummary(route, false)}`}
+                            title={isRu ? `Remote Control включено: ${remoteSummary(route, true)}` : `Remote Control is on: ${remoteSummary(route, false)}`}
                           >
                             <Radio className="h-2.5 w-2.5" />
                             {remoteSummary(route, isRu)}

@@ -136,6 +136,17 @@ export interface GitStatusInfo {
   entries: GitStatusEntry[];
 }
 
+/** One repository's share of what an agent changed (Rust agent_changes) */
+export interface RepoChanges {
+  path: string;
+  rel: string;
+  branch: string;
+  files: GitStatusEntry[];
+  commits: Array<{ hash: string; when: number; subject: string }>;
+  /** the commits are the latest ones, made before the agent began */
+  before_agent?: boolean;
+}
+
 export interface GitCommitItem {
   hash: string;
   short_hash: string;

@@ -1,29 +1,29 @@
+import { totalsNow, workTimeWords } from '../../lib/sessionTotals';
 import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
-import { AgentAccessPanel, rightWord, useAgentShares } from '../../components/AgentAccessPanel';
+import { AgentAccessPanel } from '../../components/AgentAccessPanel';
 import { useStickToBottom } from '../../lib/stickToBottom';
 import { agentCloudId } from './agentSessionsStore';
 import { useExclusivePopover } from '../../lib/popover';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sendToBackground, sinceText, useLocalWork } from '../../lib/localJobs';
 import { KeyCaps } from '../../components/KeyCaps';
-import { RemoteControlPanel, remoteSummary } from '../../components/RemoteControlPanel';
+import { IdChip } from '../../components/IdChip';
+import { requestOpenAgent } from '../../lib/openAgentRequest';
+import { RemoteControlPanel } from '../../components/RemoteControlPanel';
 import { useRemoteStatus } from '../../lib/remoteControl';
 import {
   AlertTriangle,
+  MoreHorizontal,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Compass,
-  Copy,
-  Eye,
   FileDiff,
   FolderOpen,
   GitBranch,
   ListChecks,
-  Lock,
   LogOut,
-  MessageSquare,
   PanelLeftOpen,
   Plus,
   Radio,
@@ -39,11 +39,23 @@ import {
   X,
   XCircle,
   Zap,
+  Network,
+  GitCommitHorizontal,
+  Clock,
+  MonitorSmartphone,
+  Bot,
+  Footprints,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  DatabaseZap,
+  Coins,
 } from 'lucide-react';
 import { AgentMessageCard } from '../../components/AgentMessageCard';
 import { TierLabel } from '../../components/TierLabel';
 import { ChatBubble } from '../../components/ChatBubble';
 import { AgentStopNotice } from '../../components/AgentStopNotice';
+import { ChatErrorLine } from '../../components/ChatErrorLine';
+import { ANSWER_COLUMN } from '../../components/chatLayout';
 import { AgentMsgFooter } from '../../components/AgentMsgFooter';
 import { isAgentMessage } from '../../lib/agentMessage';
 import { invokeCommand } from '../../lib/bridge';
@@ -60,7 +72,7 @@ import {
   sanitizeOrchestraRoomId,
 } from '../../lib/orchestraRooms';
 import { planItemNote } from '../../lib/proofs';
-import { compactCount, usageChip, usageReport } from '../../lib/usageSplit';
+import { compactCount, usageReport } from '../../lib/usageSplit';
 import { isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import {
   AGENT_MODE_LOOK,
@@ -87,8 +99,8 @@ import {
 import type {
   AgentMode,
   DesktopSettings,
-  GitStatusInfo,
   ModelTier,
+  RepoChanges,
   OrchestraRole,
   OrchestraRoom,
   OrchestraRoomState,
@@ -104,10 +116,18 @@ export interface LocalAgentPaneProps {
   onUpdateSettings: (patch: Partial<DesktopSettings>) => void;
   onPickFolder: () => Promise<void>;
   onCreateNewAgent: () => void;
-  onSendTask: (task: string) => Promise<void>;
+  onSendTask: (task: string, files?: Array<{ file_id: string; name: string }>) => Promise<void>;
   onRemoveQueued?: (queueId: string) => void;
   onClearQueue?: () => void;
   onStop: () => Promise<void>;
+  /** opens the one share window for this agent (POST /v1/shares) */
+  onShareAgent?: () => void;
+  /** opens the Agents room (the agent is selected there by requestOpenAgent) */
+  onOpenAgentsRoom?: () => void;
+  /** how many real shares this agent has (the cloud's /v1/shares) */
+  sharedCount?: number;
+  /** who this agent is already shared with (people and agents, with their rights) */
+  sharedWith?: Array<{ id: string; label: string; kind: string; right?: string | null }>;
   onRespondConfirm: (reply: 'yes' | 'no') => Promise<void>;
   onModeChange: (mode: AgentMode) => Promise<void>;
   onTierChange: (tier: ModelTier) => Promise<void>;
@@ -145,6 +165,10 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   onRemoveQueued,
   onClearQueue,
   onStop,
+  onShareAgent,
+  onOpenAgentsRoom,
+  sharedCount = 0,
+  sharedWith = [],
   onRespondConfirm,
   onModeChange,
   onTierChange,
@@ -181,15 +205,23 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const [todosOpen, setTodosOpen] = useState(true);
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  // what the agent changed: every repository/worktree of its folder with uncommitted files or commits since it began
   const [gitDiffPanel, setGitDiffPanel] = useState<{
-    status: GitStatusInfo | null;
+    repos: RepoChanges[];
+    pick: { repo: string; kind: 'file' | 'commit'; key: string; untracked?: boolean } | null;
     diff: string;
-    stagedDiff: string;
-    tab: 'unstaged' | 'staged';
-    selectedFile: string | null;
-    fileDiff: string | null;
   } | null>(null);
   const [loadingDiff, setLoadingDiff] = useState(false);
+  // the counter's clock: ticks each second while the agent runs, still otherwise
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (!session.running) {
+      setNowTick(Date.now());
+      return;
+    }
+    const iv = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(iv);
+  }, [session.running]);
   const [loadingFileDiff, setLoadingFileDiff] = useState(false);
 
   // Orchestra Room & Granular Share Access state for this specific agent session
@@ -207,17 +239,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const [selectedRoomRoles, setSelectedRoomRoles] = useState<Record<string, OrchestraRole>>({});
   const [roomBusy, setRoomBusy] = useState<string | null>(null);
   const [roomError, setRoomError] = useState<string | null>(null);
-  const [shareRecipient, setShareRecipient] = useState('');
-  const [shareRights, setShareRights] = useState<{
-    view: boolean;
-    steer: boolean;
-    approve: boolean;
-    manage: boolean;
-  }>({ view: true, steer: true, approve: false, manage: false });
-  const [shareGrants, setShareGrants] = useState<
-    Array<{ id: string; recipient: string; rights: string[]; createdAt: string }>
-  >([]);
-  const [shareCopied, setShareCopied] = useState(false);
   const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
   const roomPopoverRef = useRef<HTMLDivElement>(null);
 
@@ -362,91 +383,63 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     [onUpdateSession]
   );
 
+  /** One diff for one pick: a file (uncommitted, staged or new - git_diff synthesizes new files) or a commit */
+  const loadPickDiff = useCallback(async (pick: NonNullable<typeof gitDiffPanel>['pick']): Promise<string> => {
+    if (!pick) return '';
+    if (pick.kind === 'commit') return invokeCommand<string>('git_show_commit', { root: pick.repo, hash: pick.key }).catch(() => '');
+    const unstaged = await invokeCommand<string>('git_diff', { root: pick.repo, rel_path: pick.key, staged: false }).catch(() => '');
+    if (unstaged.trim()) return unstaged;
+    return invokeCommand<string>('git_diff', { root: pick.repo, rel_path: pick.key, staged: true }).catch(() => '');
+  }, []);
+
   const handleLoadGitDiff = useCallback(
     async (projectOverride?: WorkspaceProject | null) => {
       const proj = projectOverride ?? session.project;
       if (!proj?.path) {
-        appendNote(
-          isRu
-            ? 'Сначала выберите локальную папку для этой сессии, чтобы посмотреть Git Diff.'
-            : 'Pick a local folder for this session first to inspect Git Diff.',
-          'note'
-        );
+        appendNote(isRu ? 'Сначала выберите папку для этого агента - тогда будет видно, что он изменил.' : 'Pick a folder for this agent first - then you can see what it changed.', 'note');
         return;
       }
       setLoadingDiff(true);
       try {
-        const [status, unstagedDiff, stagedDiff] = await Promise.all([
-          invokeCommand<GitStatusInfo>('git_status', { root: proj.path }).catch(() => null),
-          invokeCommand<string>('git_diff', { root: proj.path, staged: false }).catch(() => ''),
-          invokeCommand<string>('git_diff', { root: proj.path, staged: true }).catch(() => ''),
-        ]);
-        const cleanUnstaged = typeof unstagedDiff === 'string' ? unstagedDiff : '';
-        const cleanStaged = typeof stagedDiff === 'string' ? stagedDiff : '';
-        const defaultTab: 'unstaged' | 'staged' =
-          !cleanUnstaged.trim() && cleanStaged.trim() ? 'staged' : 'unstaged';
-        setGitDiffPanel({
-          status,
-          diff: cleanUnstaged,
-          stagedDiff: cleanStaged,
-          tab: defaultTab,
-          selectedFile: null,
-          fileDiff: null,
-        });
+        const since = Math.floor(new Date(session.createdAt).getTime() / 1000) - 60;
+        const repos = await invokeCommand<RepoChanges[]>('agent_changes', { root: proj.path, since_secs: Number.isFinite(since) ? since : 0 });
+        // open on the first thing there is, so the panel is never an empty page with "pick something"
+        const r0 = repos[0];
+        const pick = r0
+          ? r0.files[0]
+            ? { repo: r0.path, kind: 'file' as const, key: r0.files[0].path, untracked: r0.files[0].untracked }
+            : r0.commits[0]
+              ? { repo: r0.path, kind: 'commit' as const, key: r0.commits[0].hash }
+              : null
+          : null;
+        setGitDiffPanel({ repos, pick, diff: '' });
+        if (pick) {
+          setLoadingFileDiff(true);
+          const diff = await loadPickDiff(pick);
+          setGitDiffPanel((prev) => (prev ? { ...prev, diff } : prev));
+          setLoadingFileDiff(false);
+        }
       } catch (err) {
-        appendNote(
-          `${t('machine.err_git_diff')} ${err instanceof Error ? err.message : String(err)}`,
-          'error'
-        );
+        appendNote(`${t('machine.err_git_diff')} ${err instanceof Error ? err.message : String(err)}`, 'error');
       } finally {
         setLoadingDiff(false);
       }
     },
-    [session.project, appendNote, isRu, t]
+    [session.project, session.createdAt, appendNote, isRu, t, loadPickDiff]
   );
 
   const handleSelectDiffFile = useCallback(
-    async (filePath: string | null, tabOverride?: 'unstaged' | 'staged') => {
-      const proj = session.project;
-      if (!filePath || !proj?.path) {
-        setGitDiffPanel((prev) =>
-          prev ? { ...prev, selectedFile: null, fileDiff: null } : prev
-        );
-        return;
-      }
+    async (pick: NonNullable<typeof gitDiffPanel>['pick']) => {
+      setGitDiffPanel((prev) => (prev ? { ...prev, pick, diff: '' } : prev));
       setLoadingFileDiff(true);
-      const useStaged = (tabOverride ?? gitDiffPanel?.tab ?? 'unstaged') === 'staged';
       try {
-        let diffText = await invokeCommand<string>('git_diff', {
-          root: proj.path,
-          rel_path: filePath,
-          staged: useStaged,
-        }).catch(() => '');
-        // If selected file has no diff in the active tab, fall back to the opposite tab so click always shows changes.
-        if (!diffText.trim()) {
-          const alt = await invokeCommand<string>('git_diff', {
-            root: proj.path,
-            rel_path: filePath,
-            staged: !useStaged,
-          }).catch(() => '');
-          if (alt.trim()) {
-            diffText = alt;
-          }
-        }
-        setGitDiffPanel((prev) =>
-          prev
-            ? {
-                ...prev,
-                selectedFile: filePath,
-                fileDiff: diffText,
-              }
-            : prev
-        );
+        const diff = await loadPickDiff(pick);
+        setGitDiffPanel((prev) => (prev && prev.pick === pick ? { ...prev, diff } : prev));
       } finally {
         setLoadingFileDiff(false);
       }
     },
-    [session.project, gitDiffPanel?.tab]
+    [loadPickDiff]
   );
 
   const slashSuggestions = useMemo(() => filterSlashSuggestions(prompt), [prompt]);
@@ -454,8 +447,15 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   // control from afar: the button's colour from the free door only (no paid call until the person opens it)
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [accessOpen, setAccessOpen] = useState(false);
-  const remoteRootRef = useRef<HTMLDivElement>(null);
-  const accessRootRef = useRef<HTMLDivElement>(null);
+  const remoteRootRef = useRef<HTMLDivElement | null>(null);
+  const accessRootRef = useRef<HTMLDivElement | null>(null);
+  const moreRootRef = useRef<HTMLDivElement | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  // the "more" menu and the two panels it opens share one place under the button
+  const setMoreRoot = useCallback((el: HTMLDivElement | null) => {
+    moreRootRef.current = el;
+  }, []);
+  useExclusivePopover('agent-more', moreOpen, () => setMoreOpen(false), moreRootRef);
   useExclusivePopover('agent-remote', remoteOpen, () => setRemoteOpen(false), remoteRootRef);
   useExclusivePopover('agent-access', accessOpen, () => setAccessOpen(false), accessRootRef);
   const headerRowRef = useRef<HTMLDivElement>(null);
@@ -467,7 +467,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     () => [session.remoteSessionId, session.id, session.activeRunId].filter(Boolean) as string[],
     [session.remoteSessionId, session.id, session.activeRunId]
   );
-  const { shares: agentShares } = useAgentShares(agentIdList);
   const { status: remoteStatus } = useRemoteStatus(true, false);
   const remoteRoute = useMemo(() => {
     if (!remoteStatus) return null;
@@ -737,20 +736,24 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     }
 
     let outboundTask = text;
+    let files: Array<{ file_id: string; name: string }> = [];
     if (agentAttachments.length > 0 && !customText) {
       const readyOnly = agentAttachments.filter((a) => a.status !== 'error');
-      const blocks = readyOnly.map((att) => {
-        const refTag = att.fileId ? ` · file_id=${att.fileId}` : '';
-        if (att.textContent) {
-          return `[Attached file: ${att.name}${refTag}]\n\`\`\`\n${att.textContent}\n\`\`\``;
-        }
-        return `[Attached file: ${att.name}${att.size ? ` (${Math.max(1, Math.round(att.size / 1024))} KB)` : ''}${refTag}]`;
-      });
+      // a file on the bus goes as the attachments field, one path with the chat (gateway 2761d1a); only a file that
+      // never reached the bus is written into the words, as before
+      files = readyOnly.filter((a) => a.fileId).map((a) => ({ file_id: String(a.fileId), name: a.name }));
+      const blocks = readyOnly
+        .filter((a) => !a.fileId)
+        .map((att) =>
+          att.textContent
+            ? `[Attached file: ${att.name}]\n\`\`\`\n${att.textContent}\n\`\`\``
+            : `[Attached file: ${att.name}${att.size ? ` (${Math.max(1, Math.round(att.size / 1024))} KB)` : ''}]`
+        );
       outboundTask = [text, ...blocks].filter(Boolean).join('\n\n').trim();
       setAgentAttachments([]);
     }
-    if (!outboundTask) return;
-    await onSendTask(outboundTask);
+    if (!outboundTask && files.length === 0) return;
+    await onSendTask(outboundTask, files);
   };
 
   const uploadSingleAgentFile = useCallback(
@@ -947,14 +950,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           {/* one line of identity (owner 12-13: the top was a mess of chips): the name, and under it the folder and
               branch; the id is copied by clicking the name */}
           <div className="min-w-0 flex flex-col">
-            <button
-              type="button"
-              onClick={() => void navigator.clipboard?.writeText(orchestraSessionId || session.id)}
-              title={`${isRu ? 'ID агента' : 'Agent ID'}: ${orchestraSessionId || session.id} - ${isRu ? 'нажми, чтобы скопировать' : 'click to copy'}`}
-              className="text-sm font-semibold text-body truncate max-w-[260px] text-left hover:text-primary transition-colors"
-            >
-              {session.title}
-            </button>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-sm font-semibold text-body truncate max-w-[260px]">{session.title}</span>
+              {/* the agent's id in plain sight, one click copies it - to paste into a share (owner 12-14) */}
+              <IdChip id={orchestraSessionId || session.id} isRu={isRu} className="shrink-0" />
+            </div>
             <button
               type="button"
               data-testid="agent-pick-folder-btn"
@@ -985,59 +985,76 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           </div>
         </div>
 
+        {/* the counter sits in the middle of the header, between who the agent is and what you can do (owner 12-14) */}
+        <div className="flex-1 min-w-0 flex justify-center">
+          {/* the whole session's counter, always in sight (owner 12-14: not hidden, not per turn - all the time the
+              agent worked, every step, every token and credit of the marathon, summed); the split is in the tooltip */}
+          {(() => {
+            const tot = totalsNow(session, nowTick);
+            const split = session.usage.session_split;
+            // six numbers of the whole agent session, each with its word (owner 12-14): time, steps, tokens in,
+            // from cache, out, credits; a part the provider did not report says so instead of a false zero
+            const parts: Array<{ key: string; Icon: typeof Clock; value: string; word: string; tip: string; live?: boolean }> = [
+              { key: 'time', Icon: Clock, value: workTimeWords(tot.workMs, isRu), word: isRu ? 'работы' : 'worked', tip: isRu ? 'Сколько агент работал за всю сессию (все ходы марафона)' : 'How long the agent worked over the whole session (every turn)', live: session.running },
+              { key: 'steps', Icon: Footprints, value: String(tot.steps), word: isRu ? 'шагов' : 'steps', tip: isRu ? 'Шаги агента: чтения, правки, команды' : "The agent's steps: reads, edits, commands" },
+              { key: 'in', Icon: ArrowDownToLine, value: split ? compactCount(split.fresh_in) : '—', word: isRu ? 'вход' : 'in', tip: isRu ? 'Новые токены на входе модели' : 'Fresh input tokens' },
+              { key: 'cache', Icon: DatabaseZap, value: split ? compactCount(split.cache_read) : '—', word: isRu ? 'кэш' : 'cache', tip: isRu ? 'Токены из кэша - дешевле новых' : 'Tokens read from cache - cheaper than fresh ones' },
+              { key: 'out', Icon: ArrowUpFromLine, value: split ? compactCount(split.out) : '—', word: isRu ? 'выход' : 'out', tip: isRu ? 'Токены, которые написала модель' : 'Tokens the model wrote' },
+              { key: 'cr', Icon: Coins, value: tot.credits.toLocaleString(), word: isRu ? 'кредитов' : 'credits', tip: isRu ? 'Кредиты, потраченные за всю сессию' : 'Credits spent over the whole session' },
+            ];
+            const noSplit = isRu
+              ? '\n\nВход, кэш и выход приходят от облака после оплаты хода; «—» - пока не приходили (например, свой ключ провайдера).'
+              : '\n\nIn, cache and out come from the cloud after a turn is charged; "—" - none yet (for example, your own provider key).';
+            return (
+              <div
+                data-testid="agent-session-glance"
+                className="hidden md:flex items-stretch rounded-lg border border-hair bg-app divide-x divide-[var(--imp-color-hair,rgba(255,255,255,0.08))] overflow-hidden"
+              >
+                {parts.map(({ key, Icon, value, word, tip, live }) => (
+                  <span
+                    key={key}
+                    title={tip + (key === 'in' || key === 'cache' || key === 'out' ? (split ? '' : noSplit) : '')}
+                    className="flex flex-col items-center justify-center px-2 py-0.5 min-w-[46px] leading-tight"
+                  >
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-body tabular-nums">
+                      <Icon className={`h-3 w-3 ${live ? 'text-[var(--imp-status-work-ink)] animate-pulse' : 'text-subtle'}`} />
+                      {value}
+                    </span>
+                    <span className="text-[9px] uppercase tracking-wide text-subtle">{word}</span>
+                  </span>
+                ))}
+              </div>
+            );
+          })()}
+        </div>
+
         <div className="flex items-center gap-1.5 shrink-0">
           {connectedSessionsSlot}
 
-          {/* what this agent may touch: shares given to it and its OSIIF passport (owner 12-13) */}
-          <div ref={accessRootRef} className="relative">
-            <button
-              type="button"
-              data-testid="agent-access-btn"
-              onClick={() => setAccessOpen((v) => !v)}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-medium transition-colors ${
-                accessOpen ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body' : 'border-hair bg-app hover:border-[var(--imp-color-primary)] text-muted hover:text-body'
-              }`}
-              title={
-                agentShares && agentShares.length
-                  ? (isRu ? 'Доступы агента: ' : 'Agent’s access: ') +
-                    agentShares.map((sh) => `${sh.resource_label || sh.resource_id} - ${rightWord(sh.right, isRu)}`).join(', ')
-                  : isRu ? 'Что расшарено этому агенту и его паспорт OSIIF' : 'What is shared with this agent and its OSIIF passport'
-              }
-            >
-              <ShieldCheck className={`h-3 w-3 ${agentShares && agentShares.length ? 'text-emerald-500' : 'text-primary'}`} />
-              <span className="hidden sm:inline">{isRu ? 'Доступ' : 'Access'}</span>
-              {agentShares && agentShares.length > 0 && (
-                <span className="min-w-[16px] h-4 px-1 rounded-full bg-emerald-500/15 text-emerald-500 text-2xs font-semibold inline-flex items-center justify-center">
-                  {agentShares.length}
-                </span>
-              )}
-            </button>
-            {accessOpen && (
-              <div className="absolute right-0 top-full mt-2 z-50 w-[min(360px,calc(100vw-24px))] max-h-[70vh] overflow-y-auto rounded-2xl border border-hair bg-panel shadow-2xl p-3">
-                <AgentAccessPanel agentId={orchestraSessionId} agentIds={agentIdList} isRu={isRu} />
-              </div>
-            )}
-          </div>
-
-          {/* control this session from afar: Telegram / web panel (owner 12-13) */}
+          {/* in sight (owner 12-14): Remote Control - hand this agent to your other devices - and what changed;
+              the rest (the room, terminal, start over) in "more" */}
           <div ref={remoteRootRef} className="relative">
             <button
               type="button"
-              data-testid="agent-remote-control-btn"
+              data-testid="agent-remote-btn"
               onClick={() => setRemoteOpen((v) => !v)}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-medium transition-colors ${
-                remoteOpen || remoteOn
-                  ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body'
-                  : 'border-hair bg-app hover:border-[var(--imp-color-primary)] text-muted hover:text-body'
-              }`}
+              aria-expanded={remoteOpen}
               title={
                 isRu
-                  ? `Удалённое управление этой сессией (Telegram, веб-панель). Сейчас: ${remoteSummary(remoteRoute, true)}`
-                  : `Remote control of this session (Telegram, web panel). Now: ${remoteSummary(remoteRoute, false)}`
+                  ? `Remote Control: управляй этим агентом с телефона, планшета или другого компьютера${remoteOn ? ' - сейчас включено' : ''}`
+                  : `Remote Control: run this agent from your phone, tablet or another computer${remoteOn ? ' - on now' : ''}`
               }
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-medium transition-colors ${
+                remoteOpen
+                  ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body'
+                  : remoteOn
+                    ? 'border-emerald-500/50 bg-emerald-500/10 text-body'
+                    : 'border-hair bg-app text-muted hover:text-body hover:border-[var(--imp-color-primary)]'
+              }`}
             >
-              <Radio className={`h-3 w-3 ${remoteOn ? 'text-emerald-500' : 'text-primary'}`} />
-              <span className="hidden sm:inline">{isRu ? 'Удалённо' : 'Remote'}</span>
+              <MonitorSmartphone className={`h-3.5 w-3.5 ${remoteOn ? 'text-emerald-500' : 'text-primary'}`} />
+              <span className="hidden sm:inline">Remote Control</span>
+              {remoteOn && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-label={isRu ? 'включено' : 'on'} />}
             </button>
             {remoteOpen && (
               <div className="absolute right-0 top-full mt-2 z-50 w-[min(340px,calc(100vw-24px))] rounded-2xl border border-hair bg-panel shadow-2xl p-3">
@@ -1068,70 +1085,57 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body'
                 : 'border-hair bg-app hover:border-[var(--imp-color-primary)] text-muted hover:text-body'
             }`}
-            title={isRu ? 'Git status и diff (/diff)' : 'Inspect git status & diff (/diff)'}
+            title={isRu ? 'Что изменил агент: файлы и коммиты по репозиториям и веткам (/diff)' : 'What the agent changed: files and commits by repository and branch (/diff)'}
           >
             <FileDiff className="h-3 w-3 text-primary" />
-            <span className="hidden sm:inline">{loadingDiff ? '...' : 'Diff'}</span>
+            <span className="hidden sm:inline">{loadingDiff ? '...' : isRu ? 'Изменения' : 'Changes'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setTerminalOpen((v) => !v)}
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-medium transition-colors ${
-              terminalOpen
-                ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body'
-                : 'border-hair bg-app hover:border-[var(--imp-color-primary)] text-muted hover:text-body'
-            }`}
-            title={isRu ? 'Встроенный PTY-терминал (⌘J / /terminal)' : 'Toggle embedded PTY shell (⌘J / /terminal)'}
-          >
-            <TerminalIcon className="h-3 w-3 text-primary" />
-            <span className="hidden sm:inline">{isRu ? 'Терминал' : 'Shell'}</span>
-          </button>
+          <div ref={setMoreRoot} className="relative">
+            <button
+              type="button"
+              data-testid="agent-more-btn"
+              onClick={() => setMoreOpen((v) => !v)}
+              aria-expanded={moreOpen}
+              title={isRu ? 'Ещё: комната агентов, терминал, начать заново' : 'More: the Agents room, terminal, start over'}
+              className={`inline-flex items-center px-2 py-1 rounded-lg border text-xs transition-colors ${
+                moreOpen || accessOpen || remoteOpen ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body' : 'border-hair bg-app text-muted hover:text-body hover:border-[var(--imp-color-primary)]'
+              }`}
+            >
+              <MoreHorizontal className="h-3.5 w-3.5" />
+            </button>
+            {moreOpen && (
+              <div data-testid="agent-more-menu" className="absolute right-0 top-full mt-2 z-50 w-64 rounded-xl border border-hair bg-panel shadow-2xl p-1.5 text-xs">
+                {(
+                  [
+                    ...(orchestraSessionId
+                      ? [{ key: 'room', icon: <Network className="h-3.5 w-3.5 text-primary" />, label: isRu ? 'Показать в комнате агентов' : 'Show in the Agents room', hint: '', run: () => { requestOpenAgent(orchestraSessionId); onOpenAgentsRoom?.(); } }]
+                      : []),
+                    { key: 'shell', icon: <TerminalIcon className="h-3.5 w-3.5 text-primary" />, label: isRu ? 'Терминал' : 'Terminal', hint: '⌘J', run: () => setTerminalOpen((v) => !v) },
+                    { key: 'clear', icon: <RotateCcw className="h-3.5 w-3.5 text-primary" />, label: isRu ? 'Начать заново' : 'Start over', hint: '', run: () => setConfirmingClear(true), disabled: session.running || session.timeline.length === 0 },
+                  ] as Array<{ key: string; icon: React.ReactNode; label: string; hint: string; run: () => void; disabled?: boolean }>
+                ).map((it) => (
+                  <button
+                    key={it.key}
+                    type="button"
+                    data-testid={`agent-more-${it.key}`}
+                    disabled={it.disabled}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      it.run();
+                    }}
+                    className="w-full flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-body hover:bg-card disabled:opacity-40"
+                  >
+                    {it.icon}
+                    <span className="flex-1">{it.label}</span>
+                    {it.hint && <span className="text-2xs text-subtle">{it.hint}</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
-          {/* the session at a glance (owner 12-12): how many steps the agent made, and what it spent - visible at
-              every width; the full split is in the tooltip */}
-          {(() => {
-            const steps = session.timeline.filter((it) => it.kind === 'tool').length;
-            const tok = session.usage.session_tokens ?? session.usage.tokens;
-            const cr = session.usage.session_credits ?? session.usage.credits;
-            if (!steps && !tok && !cr) return null;
-            return (
-              <span
-                data-testid="agent-session-glance"
-                title={`${isRu ? 'За эту сессию' : 'This session'}: ${steps} ${isRu ? 'шагов' : 'steps'} · ${usageChip(session.usage, t)}`}
-                className="hidden md:inline-flex items-center gap-1.5 px-1 text-2xs text-muted tabular-nums"
-              >
-                {steps > 0 && (
-                  <span className="inline-flex items-center gap-1">
-                    <span className="text-body font-semibold">{steps}</span>
-                    {isRu ? 'шагов' : steps === 1 ? 'step' : 'steps'}
-                  </span>
-                )}
-                {steps > 0 && (tok > 0 || cr > 0) && <span aria-hidden="true">·</span>}
-                {session.usage.session_split ? (
-                  // the session's split, summed over its charged turns
-                  <span title={isRu ? 'За сессию: новые на входе · из кэша · на выходе' : 'This session: fresh input · from cache · output'}>
-                    {isRu ? 'вход' : 'in'} <span className="text-body font-semibold">{compactCount(session.usage.session_split.fresh_in)}</span>
-                    {' · '}
-                    {isRu ? 'кэш' : 'cache'} <span className="text-body font-semibold">{compactCount(session.usage.session_split.cache_read)}</span>
-                    {' · '}
-                    {isRu ? 'выход' : 'out'} <span className="text-body font-semibold">{compactCount(session.usage.session_split.out)}</span>
-                  </span>
-                ) : tok > 0 ? (
-                  <span>
-                    <span className="text-body font-semibold">{compactCount(tok)}</span> {isRu ? 'ток' : 'tok'}
-                  </span>
-                ) : null}
-                {cr > 0 && (
-                  <span>
-                    · <span className="text-body font-semibold">{cr.toLocaleString()}</span> {isRu ? 'кр' : 'cr'}
-                  </span>
-                )}
-              </span>
-            );
-          })()}
-
-          {confirmingClear ? (
+          {confirmingClear && (
             <div
               data-testid="agent-clear-confirm"
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-2 py-0.5 text-xs"
@@ -1165,38 +1169,27 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 {isRu ? 'Отмена' : 'Cancel'}
               </button>
             </div>
-          ) : (
-            <button
-              type="button"
-              data-testid="agent-clear-btn"
-              onClick={() => setConfirmingClear(true)}
-              disabled={session.running || session.timeline.length === 0}
-              className="p-1.5 rounded-lg text-muted hover:text-body hover:bg-card disabled:opacity-40 transition-colors"
-              title={t('machine.new_local_chat')}
-              aria-label={t('machine.new_local_chat')}
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-            </button>
           )}
         </div>
       </div>
 
       {/* Collapsible Enhanced Git Diff Panel (unstaged / staged / untracked + color-coded unified diff) */}
       {gitDiffPanel && (() => {
-        const entries = gitDiffPanel.status?.entries ?? [];
-        const rawDiff =
-          gitDiffPanel.selectedFile !== null
-            ? (gitDiffPanel.fileDiff ?? '')
-            : gitDiffPanel.tab === 'staged'
-              ? gitDiffPanel.stagedDiff
-              : gitDiffPanel.diff;
-        const diffLines = rawDiff ? rawDiff.split('\n') : [];
+        const { repos, pick, diff } = gitDiffPanel;
+        const diffLines = diff ? diff.split('\n') : [];
         let addedCount = 0;
         let removedCount = 0;
         for (const l of diffLines) {
           if (l.startsWith('+') && !l.startsWith('+++')) addedCount += 1;
           else if (l.startsWith('-') && !l.startsWith('---')) removedCount += 1;
         }
+        const fileCount = repos.reduce((n, r) => n + r.files.length, 0);
+        const commitCount = repos.reduce((n, r) => n + (r.before_agent ? 0 : r.commits.length), 0);
+        const repoName = (r: RepoChanges) => (r.rel === '.' ? session.project?.name || r.path.split('/').pop() : r.rel);
+        const rowCls = (on: boolean) =>
+          `w-full text-left px-2 py-1 rounded-md text-xs flex items-center gap-1.5 transition-colors ${
+            on ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold' : 'text-muted hover:text-body hover:bg-card/60'
+          }`;
         return (
           <div
             ref={diffPanelRef}
@@ -1205,18 +1198,16 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             style={{ top: (headerRowRef.current?.offsetHeight ?? 56) + 6 }}
             className="absolute left-3 right-3 z-30 rounded-2xl border border-hair bg-panel shadow-2xl max-h-[60vh] flex flex-col overflow-hidden"
           >
-            <div className="px-3.5 py-1.5 border-b border-hair flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="px-3.5 py-1.5 border-b border-hair flex items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 min-w-0">
                 <FileDiff className="h-3.5 w-3.5 text-primary shrink-0" />
-                <span className="font-semibold text-body truncate">
-                  {gitDiffPanel.status?.branch ? `git diff · ${gitDiffPanel.status.branch}` : 'git diff'}
-                </span>
-                <span className="font-mono text-2xs text-muted">
-                  {entries.length > 0
-                    ? `${entries.length} ${isRu ? 'файл.' : 'files'}`
+                <span className="font-semibold text-body truncate">{isRu ? 'Что изменил агент' : 'What the agent changed'}</span>
+                <span className="text-2xs text-muted truncate">
+                  {repos.length === 0
+                    ? isRu ? 'пока ничего' : 'nothing yet'
                     : isRu
-                      ? 'чисто'
-                      : 'clean'}
+                      ? `${fileCount} файл. не закоммичено · ${commitCount} коммит. с начала работы`
+                      : `${fileCount} uncommitted files · ${commitCount} commits since it began`}
                 </span>
                 {(addedCount > 0 || removedCount > 0) && (
                   <span className="inline-flex items-center gap-1 font-mono text-2xs">
@@ -1225,43 +1216,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   </span>
                 )}
               </div>
-
               <div className="flex items-center gap-1.5 shrink-0">
-                <div className="inline-flex rounded-md bg-app border border-hair p-0.5 text-2xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setGitDiffPanel((prev) => (prev ? { ...prev, tab: 'unstaged' } : prev));
-                      if (gitDiffPanel.selectedFile) {
-                        void handleSelectDiffFile(gitDiffPanel.selectedFile, 'unstaged');
-                      }
-                    }}
-                    className={`px-2 py-0.5 rounded transition-colors ${
-                      gitDiffPanel.tab === 'unstaged'
-                        ? 'bg-primary text-[var(--imp-color-text-on-primary)] font-semibold'
-                        : 'text-muted hover:text-body'
-                    }`}
-                  >
-                    {isRu ? 'Рабочие' : 'Unstaged'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setGitDiffPanel((prev) => (prev ? { ...prev, tab: 'staged' } : prev));
-                      if (gitDiffPanel.selectedFile) {
-                        void handleSelectDiffFile(gitDiffPanel.selectedFile, 'staged');
-                      }
-                    }}
-                    className={`px-2 py-0.5 rounded transition-colors ${
-                      gitDiffPanel.tab === 'staged'
-                        ? 'bg-primary text-[var(--imp-color-text-on-primary)] font-semibold'
-                        : 'text-muted hover:text-body'
-                    }`}
-                  >
-                    {isRu ? 'Staged' : 'Staged'}
-                  </button>
-                </div>
-
                 <button
                   type="button"
                   onClick={() => void handleLoadGitDiff()}
@@ -1270,105 +1225,106 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 >
                   {isRu ? 'Обновить' : 'Refresh'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setGitDiffPanel(null)}
-                  className="p-1 rounded text-muted hover:text-body hover:bg-card"
-                  aria-label={isRu ? 'Закрыть diff' : 'Close diff'}
-                >
+                <button type="button" onClick={() => setGitDiffPanel(null)} className="p-1 rounded text-muted hover:text-body hover:bg-card" aria-label={isRu ? 'Закрыть' : 'Close'}>
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 flex overflow-hidden">
-              {entries.length > 0 && (
-                <div className="w-[210px] shrink-0 border-r border-hair bg-app/50 overflow-y-auto p-1.5 flex flex-col gap-0.5">
-                  <button
-                    type="button"
-                    onClick={() => void handleSelectDiffFile(null)}
-                    className={`w-full text-left px-2 py-1 rounded-md text-xs truncate transition-colors ${
-                      gitDiffPanel.selectedFile === null
-                        ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold'
-                        : 'text-muted hover:text-body hover:bg-card/60'
-                    }`}
-                  >
-                    {isRu ? `Все файлы (${entries.length})` : `All files (${entries.length})`}
-                  </button>
-                  {entries.map((entry) => {
-                    const active = gitDiffPanel.selectedFile === entry.path;
-                    const code = (entry.code || '').trim();
-                    const codeColor =
-                      code === '??' || code.includes('A')
-                        ? 'text-emerald-400'
-                        : code.includes('D')
-                          ? 'text-rose-400'
-                          : 'text-amber-400';
-                    return (
-                      <button
-                        key={`${entry.code}:${entry.path}`}
-                        type="button"
-                        onClick={() => void handleSelectDiffFile(entry.path)}
-                        title={`${entry.code} ${entry.path}`}
-                        className={`w-full text-left px-2 py-1 rounded-md text-xs flex items-center gap-1.5 transition-colors ${
-                          active
-                            ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold'
-                            : 'text-muted hover:text-body hover:bg-card/60'
-                        }`}
-                      >
-                        <span className={`font-mono text-2xs shrink-0 w-4 ${codeColor}`}>
-                          {code || 'M'}
-                        </span>
-                        <span className="truncate font-mono text-2xs">{entry.path}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="flex-1 min-w-0 overflow-auto bg-app/30">
-                {loadingFileDiff ? (
-                  <div className="p-4 text-xs text-muted flex items-center gap-2">
-                    <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
-                    <span>{isRu ? 'Загрузка diff...' : 'Loading diff...'}</span>
-                  </div>
-                ) : rawDiff.trim() ? (
-                  <div className="py-1 font-mono text-xs leading-[1.5]">
-                    {diffLines.map((line, idx) => {
-                      let cls = 'px-3 whitespace-pre-wrap break-all text-body/90';
-                      if (line.startsWith('diff --git') || line.startsWith('new file')) {
-                        cls = 'px-3 py-0.5 whitespace-pre-wrap break-all font-semibold text-body bg-panel/90 border-y border-hair/60 mt-1 first:mt-0';
-                      } else if (line.startsWith('@@')) {
-                        cls = 'px-3 whitespace-pre-wrap break-all text-primary bg-[var(--imp-color-primary)]/10';
-                      } else if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('index ')) {
-                        cls = 'px-3 whitespace-pre-wrap break-all text-subtle';
-                      } else if (line.startsWith('+')) {
-                        cls = 'px-3 whitespace-pre-wrap break-all bg-emerald-500/12 text-emerald-400';
-                      } else if (line.startsWith('-')) {
-                        cls = 'px-3 whitespace-pre-wrap break-all bg-rose-500/12 text-rose-400';
-                      }
-                      return (
-                        <div key={idx} className={cls}>
-                          {line || ' '}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : entries.length > 0 ? (
-                  <div className="p-3 text-xs text-muted">
-                    {isRu
-                      ? 'В этой вкладке нет tracked diff — выберите файл слева (включая новые ??) или переключите вкладку Рабочие / Staged.'
-                      : 'No tracked diff in this tab — click any file on the left (including new ?? files) or switch Unstaged / Staged.'}
-                  </div>
-                ) : (
-                  <div className="p-3 text-xs text-muted">
-                    {isRu
-                      ? 'Рабочее дерево чисто — незакоммиченных изменений нет.'
-                      : 'Working tree clean — no uncommitted changes.'}
-                  </div>
-                )}
+            {repos.length === 0 ? (
+              <div className="p-4 text-xs text-muted">
+                {isRu
+                  ? `В папке «${session.project?.name || ''}» нет незакоммиченных файлов и новых коммитов с начала работы агента.`
+                  : `No uncommitted files and no new commits in “${session.project?.name || ''}” since the agent began.`}
               </div>
-            </div>
+            ) : (
+              <div className="flex-1 min-h-0 flex overflow-hidden">
+                {/* where: repository and branch, then its files and its commits (owner 12-14: where and on which branch) */}
+                <div className="w-[240px] shrink-0 border-r border-hair bg-app/50 overflow-y-auto p-1.5 flex flex-col gap-0.5">
+                  {repos.map((r) => (
+                    <div key={r.path} className="mb-1.5">
+                      <div className="px-2 pt-1 pb-0.5 flex items-center gap-1 text-2xs" title={r.path}>
+                        <span className="font-semibold text-body truncate">{repoName(r)}</span>
+                        {r.branch && <span className="font-mono text-subtle truncate">· {r.branch}</span>}
+                      </div>
+                      {r.files.length === 0 && (
+                        <div className="px-2 pb-0.5 text-2xs text-subtle">{isRu ? 'Незакоммиченных изменений нет' : 'No uncommitted changes'}</div>
+                      )}
+                      {r.commits.length > 0 && (
+                        <div className="px-2 pt-1 text-2xs text-subtle">
+                          {r.before_agent ? (isRu ? 'Последние коммиты (до агента)' : 'Latest commits (before the agent)') : isRu ? 'Коммиты с начала работы агента' : 'Commits since the agent began'}
+                        </div>
+                      )}
+                      {r.files.map((f) => {
+                        const code = (f.code || '').trim();
+                        const color = code === '??' || code.includes('A') ? 'text-emerald-400' : code.includes('D') ? 'text-rose-400' : 'text-amber-400';
+                        const on = pick?.repo === r.path && pick.kind === 'file' && pick.key === f.path;
+                        return (
+                          <button
+                            key={`f:${f.path}`}
+                            type="button"
+                            onClick={() => void handleSelectDiffFile({ repo: r.path, kind: 'file', key: f.path, untracked: f.untracked })}
+                            title={`${f.untracked ? (isRu ? 'новый' : 'new') : code} ${f.path}`}
+                            className={rowCls(on)}
+                          >
+                            <span className={`font-mono text-2xs shrink-0 w-4 ${color}`}>{code === '??' ? 'N' : code || 'M'}</span>
+                            <span className="truncate font-mono text-2xs">{f.path}</span>
+                          </button>
+                        );
+                      })}
+                      {r.commits.map((c) => {
+                        const on = pick?.repo === r.path && pick.kind === 'commit' && pick.key === c.hash;
+                        return (
+                          <button
+                            key={`c:${c.hash}`}
+                            type="button"
+                            onClick={() => void handleSelectDiffFile({ repo: r.path, kind: 'commit', key: c.hash })}
+                            title={`${c.hash} · ${new Date(c.when * 1000).toLocaleString()}`}
+                            className={rowCls(on)}
+                          >
+                            <GitCommitHorizontal className="h-3 w-3 shrink-0 text-primary" />
+                            <span className="truncate text-2xs">{c.subject || c.hash}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex-1 min-w-0 overflow-auto bg-app/30">
+                  {loadingFileDiff ? (
+                    <div className="p-4 text-xs text-muted flex items-center gap-2">
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
+                      <span>{isRu ? 'Загрузка...' : 'Loading...'}</span>
+                    </div>
+                  ) : diff.trim() ? (
+                    <div className="py-1 font-mono text-xs leading-[1.5]">
+                      {diffLines.map((line, idx) => {
+                        let cls = 'px-3 whitespace-pre-wrap break-all text-body/90';
+                        if (line.startsWith('diff --git') || line.startsWith('new file') || line.startsWith('commit ')) {
+                          cls = 'px-3 py-0.5 whitespace-pre-wrap break-all font-semibold text-body bg-panel/90 border-y border-hair/60 mt-1 first:mt-0';
+                        } else if (line.startsWith('@@')) {
+                          cls = 'px-3 whitespace-pre-wrap break-all text-primary bg-[var(--imp-color-primary)]/10';
+                        } else if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('index ')) {
+                          cls = 'px-3 whitespace-pre-wrap break-all text-subtle';
+                        } else if (line.startsWith('+')) {
+                          cls = 'px-3 whitespace-pre-wrap break-all bg-emerald-500/12 text-emerald-400';
+                        } else if (line.startsWith('-')) {
+                          cls = 'px-3 whitespace-pre-wrap break-all bg-rose-500/12 text-rose-400';
+                        }
+                        return (
+                          <div key={idx} className={cls}>
+                            {line || ' '}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="p-3 text-xs text-muted">{isRu ? 'Выбери файл или коммит слева.' : 'Pick a file or a commit on the left.'}</div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         );
       })()}
@@ -1472,21 +1428,16 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 <Sparkles className="h-6 w-6" />
               </div>
               <div className="max-w-md">
-                <h2 className="text-base font-semibold text-body">
-                  {session.project
-                    ? `${session.title} · ${session.project.name}`
-                    : isRu
-                      ? 'Локальная сессия Webbee Code'
-                      : 'Local Webbee Code Session'}
-                </h2>
-                <p className="text-xs text-muted mt-1.5 leading-relaxed">
+                {/* who it is and where it works, said once (owner 12-14: "opensiif.org · opensiif.org", "Isolated agent…") */}
+                <h2 className="text-base font-semibold text-body">{session.project ? session.title : isRu ? 'Новый агент' : 'New agent'}</h2>
+                <p className="text-xs text-muted mt-1.5 leading-relaxed" title={session.project?.path}>
                   {session.project
                     ? isRu
-                      ? `Изолированный агент в папке ${session.project.path}. Вы можете запускать несколько таких сессий параллельно в разных папках.`
-                      : `Isolated agent running in ${session.project.path}. Deploy multiple sessions in parallel across folders.`
+                      ? `Работает в папке ${session.project.name} на этом компьютере. Что ему сделать?`
+                      : `Works in the folder ${session.project.name} on this computer. What should it do?`
                     : isRu
-                      ? 'Выберите рабочую папку проекта выше, чтобы запустить изолированного агента с инструментами, режимами (Default / Plan / Autopilot) и встроенным терминалом.'
-                      : 'Pick a local project folder above to run an isolated coding agent with modes (Default / Plan / Autopilot) and embedded shell.'}
+                      ? 'Выбери папку - агент будет работать в ней.'
+                      : 'Choose a folder - the agent works in it.'}
                 </p>
               </div>
               {!session.project && (
@@ -1584,7 +1535,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               const inAnswerColumn = (key: string, node: React.ReactNode) => (
                 <div key={key} className="flex justify-start">
                   <div className="w-8 shrink-0 hidden sm:block mr-1" aria-hidden="true" />
-                  <div className="min-w-0 flex flex-col max-w-[90%] sm:max-w-[82%] md:max-w-[75%]">{node}</div>
+                  <div className={`flex flex-col ${ANSWER_COLUMN}`}>{node}</div>
                 </div>
               );
               return blocks.map((block, blockIdx) => {
@@ -1662,21 +1613,12 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   );
                 }
                 if (item.kind === 'error') {
-                  return (
-                    <div
-                      key={item.id}
-                      className="rounded-xl border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-3.5 py-2.5 text-xs text-body select-text"
-                    >
-                      <div className="font-semibold text-[var(--imp-color-danger)] mb-0.5">
-                        {t('machine.error')}
-                      </div>
-                      <div className="whitespace-pre-wrap">{item.text}</div>
-                    </div>
-                  );
+                  return <ChatErrorLine key={item.id} text={item.text || t('machine.error')} isRu={isRu} />;
                 }
                 if (item.kind === 'note') {
+                  // a quiet line; its technical details (if any) on hover
                   return (
-                    <div key={item.id} className="px-10 text-2xs text-subtle whitespace-pre-wrap break-words select-text">
+                    <div key={item.id} title={item.details || undefined} className="px-10 text-2xs text-subtle whitespace-pre-wrap break-words select-text">
                       {item.text}
                     </div>
                   );
@@ -2040,8 +1982,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 }}
                 title={
                   isRu
-                    ? `Команда агента: кто может с ним работать${shareGrants.length ? ` (${shareGrants.length})` : ''} и в каких комнатах он работает. ${roomChip.text}`
-                    : `The agent's team: who may work with it${shareGrants.length ? ` (${shareGrants.length})` : ''} and the rooms it works in. ${roomChip.text}`
+                    ? `Команда агента: кто может с ним работать${sharedCount ? ` (${sharedCount})` : ''} и в каких комнатах он работает. ${roomChip.text}`
+                    : `The agent's team: who may work with it${sharedCount ? ` (${sharedCount})` : ''} and the rooms it works in. ${roomChip.text}`
                 }
                 className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border text-xs font-medium transition-colors max-w-[220px] ${
                   roomChip.kind === 'active'
@@ -2058,10 +2000,10 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 )}
                 <span className="shrink-0">{isRu ? 'Команда' : 'Team'}</span>
                 <span className="truncate text-muted">· {roomChip.text}</span>
-                {shareGrants.length > 0 && (
+                {sharedCount > 0 && (
                   <span className="inline-flex items-center gap-0.5 px-1 rounded bg-[var(--imp-color-primary)]/15 text-2xs font-mono text-primary shrink-0">
                     <Share2 className="h-2.5 w-2.5" />
-                    {shareGrants.length}
+                    {sharedCount}
                   </span>
                 )}
                 <ChevronDown className="h-3 w-3 opacity-70 shrink-0" />
@@ -2323,173 +2265,55 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       </div>
                     </>
                   ) : (
-                    /* Granular Share Access for this Agent Session */
-                    <div data-testid="agent-share-access-panel" className="flex flex-col gap-2.5">
-                      <div className="text-xs text-muted leading-snug">
-                        {isRu
-                          ? 'Гранулярные права доступа к этому агенту (Passport / Tandem): выберите конкретные полномочия для участника.'
-                          : 'Granular access permissions for this agent (Passport / Tandem): pick exact capabilities for a collaborator.'}
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {(
-                          [
-                            {
-                              key: 'view' as const,
-                              icon: <Eye className="h-3 w-3 text-primary" />,
-                              label: isRu ? 'Просмотр' : 'Observe',
-                              desc: isRu ? 'Лента и статус' : 'Read timeline',
-                            },
-                            {
-                              key: 'steer' as const,
-                              icon: <MessageSquare className="h-3 w-3 text-primary" />,
-                              label: isRu ? 'Управление' : 'Steer',
-                              desc: isRu ? 'Слать задачи' : 'Send prompts',
-                            },
-                            {
-                              key: 'approve' as const,
-                              icon: <ShieldCheck className="h-3 w-3 text-primary" />,
-                              label: isRu ? 'Подтверждения' : 'Approve',
-                              desc: isRu ? 'Право на confirm' : 'Confirm tools',
-                            },
-                            {
-                              key: 'manage' as const,
-                              icon: <Lock className="h-3 w-3 text-primary" />,
-                              label: isRu ? 'Контроль' : 'Control',
-                              desc: isRu ? 'Стоп и роли' : 'Stop & roles',
-                            },
-                          ] as const
-                        ).map((right) => {
-                          const active = shareRights[right.key];
-                          return (
-                            <button
-                              key={right.key}
-                              type="button"
-                              onClick={() =>
-                                setShareRights((prev) => ({
-                                  ...prev,
-                                  [right.key]: !prev[right.key],
-                                }))
-                              }
-                              className={`text-left rounded-lg border px-2 py-1.5 transition-colors ${
-                                active
-                                  ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body'
-                                  : 'border-hair bg-app text-muted hover:text-body'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-1">
-                                <span className="inline-flex items-center gap-1 text-xs font-semibold">
-                                  {right.icon}
-                                  <span>{right.label}</span>
-                                </span>
-                                {active && <Check className="h-3 w-3 text-primary shrink-0" />}
-                              </div>
-                              <div className="text-2xs text-muted mt-0.5 truncate">{right.desc}</div>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          const target = shareRecipient.trim();
-                          if (!target) return;
-                          const activeRights = (
-                            Object.entries(shareRights) as Array<[string, boolean]>
-                          )
-                            .filter(([, enabled]) => enabled)
-                            .map(([k]) => k);
-                          if (activeRights.length === 0) return;
-                          setShareGrants((prev) => [
-                            ...prev.filter((g) => g.recipient.toLowerCase() !== target.toLowerCase()),
-                            {
-                              id: `grant_${Date.now()}`,
-                              recipient: target,
-                              rights: activeRights,
-                              createdAt: new Date().toISOString(),
-                            },
-                          ]);
-                          setShareRecipient('');
-                        }}
-                        className="flex items-center gap-1.5"
-                      >
-                        <input
-                          type="text"
-                          value={shareRecipient}
-                          onChange={(e) => setShareRecipient(e.target.value)}
-                          placeholder={isRu ? 'Email или Imperal ID…' : 'Email or Imperal ID…'}
-                          className="flex-1 min-w-0 rounded-lg border border-hair bg-app px-2.5 py-1.5 text-xs text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
-                        />
-                        <button
-                          type="submit"
-                          disabled={
-                            !shareRecipient.trim() ||
-                            !Object.values(shareRights).some(Boolean)
-                          }
-                          className="px-2.5 py-1.5 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 disabled:opacity-45 shrink-0"
-                        >
-                          {isRu ? 'Выдать' : 'Grant'}
-                        </button>
-                      </form>
-
-                      {shareGrants.length > 0 && (
-                        <div className="flex flex-col gap-1 max-h-28 overflow-y-auto">
-                          {shareGrants.map((grant) => (
-                            <div
-                              key={grant.id}
-                              className="flex items-center justify-between gap-2 rounded-lg border border-hair bg-app/80 px-2 py-1"
-                            >
-                              <div className="min-w-0">
-                                <div className="text-xs font-medium text-body truncate">
-                                  {grant.recipient}
-                                </div>
-                                <div className="text-2xs font-mono text-muted truncate">
-                                  {grant.rights.join(' · ')}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setShareGrants((prev) => prev.filter((g) => g.id !== grant.id))
-                                }
-                                className="p-1 rounded text-muted hover:text-[var(--imp-color-danger)] shrink-0"
-                                title={isRu ? 'Отозвать доступ' : 'Revoke access'}
-                              >
-                                <X className="h-3 w-3" />
-                              </button>
-                            </div>
-                          ))}
+                    // who may work with the agent: the real share, the same window as everywhere (owner 12-14: the old
+                    // form only changed this screen and sent nothing - a button that does what it says, or none)
+                    <div className="flex flex-col gap-2.5 max-h-[55vh] overflow-y-auto">
+                      {/* who already works with it (owner 12-14: see who it is shared with, right here) */}
+                      <div className="flex flex-col gap-1">
+                        <div className="text-2xs font-semibold uppercase tracking-wider text-muted">
+                          {isRu ? `Уже работают с агентом (${sharedWith.length})` : `Already work with it (${sharedWith.length})`}
                         </div>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const activeRights = (
-                            Object.entries(shareRights) as Array<[string, boolean]>
-                          )
-                            .filter(([, enabled]) => enabled)
-                            .map(([k]) => k);
-                          const summary = `webbee://agent/${orchestraSessionId}?rights=${activeRights.join(',')}`;
-                          void navigator.clipboard?.writeText(summary).catch(() => {});
-                          setShareCopied(true);
-                          window.setTimeout(() => setShareCopied(false), 1800);
-                        }}
-                        className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg border border-hair bg-app hover:bg-card text-xs font-medium text-body transition-colors"
-                      >
-                        {shareCopied ? (
-                          <>
-                            <Check className="h-3 w-3 text-[var(--imp-color-success)]" />
-                            <span>{isRu ? 'Ссылка доступа скопирована' : 'Access link copied'}</span>
-                          </>
+                        {sharedWith.length === 0 ? (
+                          <div className="rounded-lg border border-dashed border-hair px-2.5 py-2 text-muted">
+                            {isRu ? 'Пока только ты.' : 'Only you so far.'}
+                          </div>
                         ) : (
-                          <>
-                            <Copy className="h-3 w-3 text-primary" />
-                            <span>{isRu ? 'Скопировать ссылку с правами' : 'Copy scoped access link'}</span>
-                          </>
+                          sharedWith.map((r) => {
+                            const rightWord: Record<string, [string, string]> = {
+                              view: ['смотрит', 'views'],
+                              work: ['работает', 'works'],
+                              decide: ['решает', 'decides'],
+                              manage: ['управляет', 'manages'],
+                            };
+                            const rw = r.right ? rightWord[String(r.right)] : undefined;
+                            return (
+                              <div key={`${r.kind}:${r.id}`} className="flex items-center gap-2 rounded-lg px-2 py-1 bg-app/60" title={r.id}>
+                                {r.kind === 'agent' ? <Bot className="h-3.5 w-3.5 text-primary shrink-0" /> : <Users className="h-3.5 w-3.5 text-primary shrink-0" />}
+                                <span className="flex-1 min-w-0 truncate text-body">{r.label}</span>
+                                {rw && <span className="text-2xs text-subtle shrink-0">{isRu ? rw[0] : rw[1]}</span>}
+                              </div>
+                            );
+                          })
                         )}
-                      </button>
+                      </div>
+                      {onShareAgent && (
+                        <button
+                          type="button"
+                          data-testid="agent-share-open"
+                          onClick={() => {
+                            setRoomPopoverOpen(false);
+                            onShareAgent();
+                          }}
+                          className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90"
+                        >
+                          <Share2 className="h-3 w-3" />
+                          <span>{isRu ? 'Дать доступ ещё кому-то' : 'Give access to someone else'}</span>
+                        </button>
+                      )}
+                      {/* and what the agent itself may touch - moved here from the "more" menu */}
+                      <div className="pt-2 border-t border-hair">
+                        <AgentAccessPanel agentId={orchestraSessionId} agentIds={agentIdList} isRu={isRu} />
+                      </div>
                     </div>
                   )}
                 </div>

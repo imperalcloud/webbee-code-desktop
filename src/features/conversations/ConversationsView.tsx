@@ -1,7 +1,13 @@
 import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
 import { useStickToBottom } from '../../lib/stickToBottom';
-import { agentCloudId, sameAnswerIndex, sameTextIndex, turnAnswerIndex, type QueuedMessageItem } from './agentSessionsStore';
+import { agentCloudId, sameAnswerIndex, sameTextIndex, turnAnswerIndex, type AgentFileRef, type QueuedMessageItem } from './agentSessionsStore';
+
+/** the person's own line shows the names of the files that went with it */
+function withFileNames(text: string, files?: AgentFileRef[]): string {
+  if (!files || !files.length) return text;
+  return [text, ...files.map((f) => `📎 ${f.name}`)].filter(Boolean).join('\n');
+}
 import { useExclusivePopover } from '../../lib/popover';
 import { DEPLOY_AGENT_EVENT, takeDeployAgentRequest } from '../../lib/deployAgentRequest';
 import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '../../components/SidebarSection';
@@ -27,10 +33,8 @@ import {
   X,
   FolderOpen,
   PanelLeftOpen,
-  AlertCircle,
   Paperclip,
   Hash,
-  Radio,
   Copy,
   Plus,
   Bot,
@@ -44,6 +48,7 @@ import {
   Users,
   ShieldCheck,
   ChevronDown,
+  Network,
 } from 'lucide-react';
 import type {
   CloudAgency,
@@ -76,7 +81,18 @@ import {
   WEBBEE_NOTIFICATION_CLICK_EVENT,
   type NotificationClickTarget,
 } from '../../lib/notifications';
-import { useI18n, formatIsoShort, formatIsoExact, isPreviewRuntime, UiMarkdown } from '../../lib/ui-helpers';
+import { useI18n, formatIsoShort, formatIsoExact, formatMessageTime, isPreviewRuntime, UiMarkdown } from '../../lib/ui-helpers';
+import { ChatErrorLine } from '../../components/ChatErrorLine';
+import { EmptyActions } from '../../components/EmptyActions';
+import { AddAgentToProjectDialog } from '../../components/AddAgentToProjectDialog';
+import { HiveCell, type Resident } from '../../components/HiveResidents';
+import { accountTotals } from '../../lib/sessionTotals';
+import { agentDisplayName, agentStateWord, agentWhere, isPersonChat } from '../../lib/agentDirectory';
+import { HiveHome } from '../../components/HiveHome';
+import { useLiveCenterOptional } from '../verification/LiveCenter';
+import { requestOpenAgent } from '../../lib/openAgentRequest';
+import { createProject, projectShareTarget, removeProject, renameProject } from './projectActions';
+import { ANSWER_COLUMN } from '../../components/chatLayout';
 import { AgentMessageCard } from '../../components/AgentMessageCard';
 import { ChatBubble } from '../../components/ChatBubble';
 import { CloudSyncBadge } from '../../components/CloudSyncBadge';
@@ -145,17 +161,13 @@ import {
 } from './chatStreamSteps';
 import {
   loadChatProjects,
-  saveChatProjects,
   loadConversationProjectMap,
   saveConversationProjectMap,
   loadPinnedConversationMap,
   savePinnedConversationMap,
   syncCloudChatProjects,
-  createCloudChatProject,
   OPEN_CHAT_PROJECT_EVENT,
   takePendingOpenProject,
-  updateCloudChatProject,
-  deleteCloudChatProject,
   type ChatProject,
   type CloudProjectsSyncMode,
 } from './chatProjectsStore';
@@ -550,6 +562,23 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
+/** "Today", "Yesterday" or the date - the line between days in a chat */
+function dayLabel(iso: string | undefined | null, isRu: boolean): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (d.toDateString() === now.toDateString()) return isRu ? 'Сегодня' : 'Today';
+  if (d.toDateString() === y.toDateString()) return isRu ? 'Вчера' : 'Yesterday';
+  return new Intl.DateTimeFormat(undefined, {
+    day: 'numeric',
+    month: 'long',
+    ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' as const } : {}),
+  }).format(d);
+}
+
 export const ConversationsView: React.FC<ConversationsViewProps> = ({
   settings: propSettings,
   resolvedTheme: propResolvedTheme,
@@ -570,6 +599,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const { t, locale } = useI18n();
   const isRu = locale === 'ru';
   const shell = useOptionalDesktopShell();
+  // the one live feed (who works, who waits, what needs a yes) - the same the top bar reads
+  const live = useLiveCenterOptional();
   const effectiveSettings = propSettings ?? shell?.settings ?? FALLBACK_SETTINGS;
   const effectiveTheme = propResolvedTheme ?? shell?.resolvedTheme ?? 'dark';
   const effectiveUpdateSettings = useCallback(
@@ -600,7 +631,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   // Integrated Webbee Code local/remote isolated agent sessions (Desktop only when enableLocalCoding=true)
-  const [agentSessions, setAgentSessions] = useState<AgentSessionRuntimeState[]>(() => {
+  const [agentSessions, setAgentSessionsRaw] = useState<AgentSessionRuntimeState[]>(() => {
     if (!enableLocalCoding) return [];
     if (isPreviewRuntime()) {
       return buildPreviewAgentSessions(effectiveSettings);
@@ -781,6 +812,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     isPreviewRuntime() ? buildPreviewRoles() : []
   );
   const [shareModalTarget, setShareModalTarget] = useState<ShareTarget | null>(null);
+  const [addAgentProject, setAddAgentProject] = useState<{ id: string; name: string } | null>(null);
 
   // Voice playback & reply preference state
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
@@ -827,6 +859,23 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       onActiveSessionChange(null);
     }
   }, [activeAgent, selectedConv?.id, onActiveSessionChange]);
+
+  // every change of an agent session passes the one accountant: the whole session's counter (lib/sessionTotals)
+  const setAgentSessions = useCallback(
+    (update: AgentSessionRuntimeState[] | ((prev: AgentSessionRuntimeState[]) => AgentSessionRuntimeState[])) => {
+      setAgentSessionsRaw((prev) => {
+        const next = typeof update === 'function' ? update(prev) : update;
+        if (next === prev) return prev;
+        const byId = new Map(prev.map((s) => [s.id, s]));
+        const now = Date.now();
+        return next.map((s) => {
+          const before = byId.get(s.id);
+          return before === s ? s : accountTotals(before, s, now);
+        });
+      });
+    },
+    []
+  );
 
   const updateAgentSession = useCallback(
     (sessionId: string, updater: (session: AgentSessionRuntimeState) => AgentSessionRuntimeState) => {
@@ -1321,9 +1370,29 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           }
           case 'note':
             if (evt.text) {
+              // the desktop's own technical notes are said in people's words by their code; the raw line is the details
+              // (owner 12-14: "Could not deliver tool result to gateway after retries (req …: HTTP 404)")
+              const code = String((evt as Record<string, unknown>).code || '');
+              const human =
+                code === 'result_undelivered'
+                  ? isRu
+                    ? 'Облако больше не ждёт этот шаг агента - похоже, ход уже закончился. Напиши агенту ещё раз, чтобы продолжить.'
+                    : 'The cloud no longer waits for this step of the agent - the turn seems to have ended. Write to the agent again to go on.'
+                  : code === 'cancel_unconfirmed'
+                    ? isRu
+                      ? 'Остановлено здесь. Облако пока не подтвердило остановку - ход может доработать там.'
+                      : 'Stopped here. The cloud has not confirmed the stop yet - the turn may still finish there.'
+                    : '';
               next = {
                 ...target,
-                timeline: [...target.timeline, { id: makeId('note'), kind: 'note', text: evt.text, timestamp: now }],
+                timeline: [
+                  ...target.timeline,
+                  code === 'result_undelivered'
+                    ? { id: makeId('note'), kind: 'error', text: `${human}\n${evt.text}`, timestamp: now }
+                    : human
+                      ? { id: makeId('note'), kind: 'note', text: human, details: evt.text, timestamp: now }
+                      : { id: makeId('note'), kind: 'note', text: evt.text, timestamp: now },
+                ],
               };
             }
             break;
@@ -1414,39 +1483,52 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
   }, [onSelectProject]);
 
+  const [showDeployAgentModal, setShowDeployAgentModal] = useState(false);
+  const [deployModalFolder, setDeployModalFolder] = useState<WorkspaceProject | null>(null);
+  const [deployModalTitle, setDeployModalTitle] = useState('');
+  const [deployModalMode, setDeployModalMode] = useState<AgentMode>('default');
+
+  const handleOpenDeployModal = useCallback((preselectedProject?: WorkspaceProject | null) => {
+    setDeployModalFolder(preselectedProject !== undefined ? preselectedProject : activeProject ?? null);
+    setDeployModalTitle('');
+    setDeployModalMode((effectiveSettings?.default_agent_mode as AgentMode) || 'default');
+    setShowDeployAgentModal(true);
+  }, [activeProject, effectiveSettings]);
+
+  const handleConfirmDeployAgent = useCallback(() => {
+    if (!enableLocalCoding) return;
+    const nextSession = createLocalAgentSession(
+      agentSessionsRef.current.length + 1,
+      { ...effectiveSettings, default_agent_mode: deployModalMode },
+      deployModalFolder,
+      deployModalTitle.trim() || undefined
+    );
+    setAgentSessions((prev) => [nextSession, ...prev]);
+    setActiveAgentId(nextSession.id);
+    setShowDeployAgentModal(false);
+    setDrawerOpen(false);
+  }, [enableLocalCoding, effectiveSettings, deployModalMode, deployModalFolder, deployModalTitle]);
+
   const handleDeployNewAgent = useCallback(
     (projectOverride?: WorkspaceProject | null) => {
-      if (!enableLocalCoding) return;
-      const proj = projectOverride !== undefined ? projectOverride : activeProject ?? null;
-      const nextSession = createLocalAgentSession(
-        agentSessionsRef.current.length + 1,
-        effectiveSettings,
-        proj
-      );
-      setAgentSessions((prev) => [nextSession, ...prev]);
-      setActiveAgentId(nextSession.id);
-      setDrawerOpen(false);
+      handleOpenDeployModal(projectOverride);
     },
-    [enableLocalCoding, activeProject, effectiveSettings]
+    [handleOpenDeployModal]
   );
 
   const handleDeployAgentInPickedFolder = useCallback(async () => {
-    if (!enableLocalCoding) return;
-    const proj = await pickProjectFromOs();
-    // the folder window was closed with Cancel: no agent is made (owner 12-13: Cancel still made one)
-    if (!proj) return;
-    handleDeployNewAgent(proj);
-  }, [enableLocalCoding, pickProjectFromOs, handleDeployNewAgent]);
+    handleOpenDeployModal();
+  }, [handleOpenDeployModal]);
 
-  // a request from another screen (Agents room "New agent") runs this one start
+  // a request from another screen (Agents room "New agent") opens the deploy agent modal
   useEffect(() => {
-    if (takeDeployAgentRequest()) void handleDeployAgentInPickedFolder();
+    if (takeDeployAgentRequest()) handleOpenDeployModal();
     const onReq = () => {
-      if (takeDeployAgentRequest()) void handleDeployAgentInPickedFolder();
+      if (takeDeployAgentRequest()) handleOpenDeployModal();
     };
     window.addEventListener(DEPLOY_AGENT_EVENT, onReq);
     return () => window.removeEventListener(DEPLOY_AGENT_EVENT, onReq);
-  }, [handleDeployAgentInPickedFolder]);
+  }, [handleOpenDeployModal]);
 
   const handleCloseAgentSession = useCallback((sessionId: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -1505,14 +1587,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     async (session: AgentSessionRuntimeState, item: QueuedMessageItem): Promise<boolean> => {
       const cloudId = agentCloudId(session);
       if (!cloudId || !item.steerIid) return false;
-      const ok = await api.injectAgentMessage(cloudId, item.text, item.steerIid).catch(() => false);
+      const ok = await api.injectAgentMessage(cloudId, item.text, item.steerIid, item.files).catch(() => false);
       if (!ok) return false;
       updateAgentSession(session.id, (s) => ({
         ...s,
         queuedMessages: (s.queuedMessages || []).filter((q) => q.id !== item.id),
         timeline: [
           ...s.timeline,
-          { id: `user_${item.steerIid}`, kind: 'user', text: item.text, timestamp: Date.now(), midTurn: true },
+          { id: `user_${item.steerIid}`, kind: 'user', text: withFileNames(item.text, item.files), timestamp: Date.now(), midTurn: true },
         ],
       }));
       return true;
@@ -1521,13 +1603,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   );
 
   const handleAgentSendTask = useCallback(
-    async (sessionId: string, text: string) => {
+    async (sessionId: string, text: string, files?: AgentFileRef[]) => {
       const session = agentSessionsRef.current.find((s) => s.id === sessionId);
       if (!session) return;
       const now = Date.now();
       if (session.running) {
         const steerIid = `${now.toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-        const queuedItem = { id: `q_${steerIid}`, text, createdAt: now, steerIid };
+        const queuedItem = { id: `q_${steerIid}`, text, createdAt: now, steerIid, files };
         // the same path as the terminal webbee: the running turn takes it at its next step (owner 12-13: a
         // follow-up during a marathon used to wait for the turn's end - for hours)
         if (await injectIntoRunningAgent(session, queuedItem)) return;
@@ -1543,7 +1625,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         running: true,
         pendingConfirm: null,
         updatedAt: new Date(now).toISOString(),
-        timeline: [...s.timeline, { id: `user_${now}`, kind: 'user', text, timestamp: now }],
+        timeline: [...s.timeline, { id: `user_${now}`, kind: 'user', text: withFileNames(text, files), timestamp: now }],
       }));
 
       if (session.kind === 'remote' && session.remoteSessionId) {
@@ -1651,6 +1733,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             marathon: session.marathon,
             slot_id: session.slotId,
             kernel_notes: effectiveSettings.show_kernel_notes,
+            file_refs: files && files.length ? files : null,
           },
         });
         const fullRunId = String(res.session_id || res.run_id || '').trim() || null;
@@ -1802,6 +1885,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
   }, [agentSessions, updateAgentSession, handleAgentSendTask]);
 
+  // the list syncs by itself; "refresh" is offered only when loading it failed (owner 12-14)
+  const [listFailed, setListFailed] = useState(false);
   const loadConversations = useCallback(async (selectId?: string) => {
     if (isPreviewRuntime()) {
       const previewList = buildPreviewConversations(isRu);
@@ -1816,6 +1901,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     setError(null);
     try {
       const raw = await invokeCommand<RoomGroup[] | RoomsSnapshot>('list_rooms_and_conversations');
+      setListFailed(false);
       const roomList = Array.isArray(raw) ? raw : raw?.rooms || [];
       setRooms(roomList);
       const list = Array.isArray(raw)
@@ -1853,22 +1939,28 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         return prev;
       });
       const targetSelectId = selectId || pendingNotificationConvIdRef.current || undefined;
+      // inside a project only its own chats can be opened (owner 12-14: an empty project showed another project's chat)
+      const localProjectMap = lockedChatProjectId ? loadConversationProjectMap() : {};
+      const pool = lockedChatProjectId
+        ? sorted.filter((c) => c.project_id === lockedChatProjectId || localProjectMap[c.id] === lockedChatProjectId)
+        : sorted;
       setSelectedConv((prev) => {
         if (targetSelectId) {
-          const matched = sorted.find((c) => c.id === targetSelectId);
+          const matched = pool.find((c) => c.id === targetSelectId);
           if (matched) {
             pendingNotificationConvIdRef.current = null;
             return matched;
           }
-          return prev;
+          return prev && pool.some((c) => c.id === prev.id) ? prev : null;
         }
         if (prev) {
-          return sorted.find((c) => c.id === prev.id) || sorted[0] || null;
+          return pool.find((c) => c.id === prev.id) || pool[0] || null;
         }
         const preferredKind = clientSurface === 'ios' ? 'ios' : clientSurface === 'android-phone' ? 'mobile' : 'desktop';
-        return sorted.find((c) => classifyConversationChannel(c as Partial<ConversationSummary> & Record<string, unknown>).kind === preferredKind) || sorted[0] || null;
+        return pool.find((c) => classifyConversationChannel(c as Partial<ConversationSummary> & Record<string, unknown>).kind === preferredKind) || pool[0] || null;
       });
     } catch (err) {
+      setListFailed(true);
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoadingList(false);
@@ -2104,18 +2196,22 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
   }, [selectedConv?.id, loadMessages]);
 
+  // the one start of a new chat (owner 12-14: every button one function): the sidebar button, ⌘N, the menus and an
+  // empty list's button all come here - an empty draft that becomes a chat on the first message
+  const startNewChat = useCallback(() => {
+    setActiveAgentId(null);
+    setSelectedConv(null);
+    setMessages([]);
+    setStreamingText('');
+    setLiveActivities([]);
+    setLastTurnActivities([]);
+    setLastTurnChips([]);
+    setError(null);
+    setDrawerOpen(false);
+  }, []);
   useEffect(() => {
-    if (newChatSignal > 0) {
-      setActiveAgentId(null);
-      setSelectedConv(null);
-      setMessages([]);
-      setStreamingText('');
-      setLiveActivities([]);
-      setLastTurnActivities([]);
-      setLastTurnChips([]);
-      setError(null);
-    }
-  }, [newChatSignal]);
+    if (newChatSignal > 0) startNewChat();
+  }, [newChatSignal, startNewChat]);
 
   useEffect(() => {
     if (openThreadsSignal > 0) {
@@ -2321,40 +2417,23 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     };
   }, [syncProjectsFromCloud, syncSharesFromCloud, loadConversations]);
 
+  // create / rename / remove go through the one project module (projectActions), the same as Coworking
   const handleCreateChatProject = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = newProjectName.trim();
     if (!trimmed) return;
     setNewProjectName('');
     setCreatingProject(false);
-    const result = isPreviewRuntime()
-      ? {
-          mode: 'cloud' as const,
-          project: {
-            id: `proj_${Date.now().toString(16)}`,
-            name: trimmed,
-            createdAt: new Date().toISOString(),
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-            role: 'owner' as const,
-            shared: false,
-            member_count: 1,
-          },
-        }
-      : await createCloudChatProject({ name: trimmed });
+    const result = await createProject(trimmed, setChatProjects);
     setProjectsSyncMode(result.mode);
     if (result.mode === 'error') {
       // kept on this device and pushed up on the next sync; the person sees why the cloud did not take it now
       setError(`${t('projects.cloud_not_saved')}: ${result.error ?? ''}`.trim());
     }
-    const project = result.project;
-    setChatProjects((prev) => {
-      const next = [project, ...prev.filter((p) => p.id !== project.id)];
-      if (!isPreviewRuntime()) saveChatProjects(next);
-      return next;
-    });
-    setExpandedProjects((prev) => ({ ...prev, [project.id]: true }));
-    setSelectedProjectId(project.id);
+    if (!result.project) return;
+    const projectId = result.project.id;
+    setExpandedProjects((prev) => ({ ...prev, [projectId]: true }));
+    setSelectedProjectId(projectId);
     setSelectedRoomId('all');
   };
 
@@ -2362,33 +2441,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     const trimmed = (newName ?? editingProjectName).trim();
     setEditingProjectId(null);
     if (!trimmed) return;
-    setChatProjects((prev) => {
-      const next = prev.map((p) =>
-        p.id === projectId ? { ...p, name: trimmed, updated_at: new Date().toISOString() } : p
-      );
-      if (!isPreviewRuntime()) saveChatProjects(next);
-      return next;
-    });
-    if (isPreviewRuntime()) return;
-    const res = await updateCloudChatProject(projectId, { name: trimmed });
+    const res = await renameProject(projectId, trimmed, setChatProjects);
     setProjectsSyncMode(res.mode);
-    if (res.mode === 'cloud' && res.project) {
-      const updatedProj = res.project;
-      setChatProjects((prev) => {
-        const next = prev.map((p) => (p.id === projectId ? updatedProj : p));
-        saveChatProjects(next);
-        return next;
-      });
-    }
   };
 
   const handleDeleteChatProject = async (projectId: string) => {
     setDeletingProjectId(null);
-    setChatProjects((prev) => {
-      const next = prev.filter((p) => p.id !== projectId);
-      if (!isPreviewRuntime()) saveChatProjects(next);
-      return next;
-    });
+    // this screen's own view of the chats that were in it
     setConvProjectMap((prev) => {
       const next: Record<string, string> = {};
       for (const [cid, pid] of Object.entries(prev)) {
@@ -2409,8 +2468,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     if (selectedProjectId === projectId) {
       setSelectedProjectId(null);
     }
-    if (isPreviewRuntime()) return;
-    const res = await deleteCloudChatProject(projectId);
+    const res = await removeProject(projectId, setChatProjects);
     setProjectsSyncMode(res.mode);
   };
 
@@ -3078,30 +3136,124 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
   }, []);
 
+  // the header chip and the attach menu pick a folder through the one picker (no second copy of it)
   const handlePickFolder = async () => {
-    try {
-      const picked = await invokeCommand<string | WorkspaceProject | null>('workspace_pick_folder');
-      if (!picked) return;
-      if (typeof picked === 'string') {
-        const proj = await invokeCommand<WorkspaceProject>('workspace_open_project', { path: picked });
-        if (proj) onSelectProject?.(proj);
-      } else if (typeof picked === 'object' && picked.path) {
-        onSelectProject?.(picked);
-      }
-    } catch {
-      // browser mode returns null
-    }
+    await pickProjectFromOs();
   };
 
   const effectiveRooms = useMemo<RoomGroup[]>(() => {
     return buildChannelGroups(conversations, rooms, isRu);
   }, [rooms, conversations, isRu]);
 
+  // the hive's residents (owner 12-14): Webbee, the agents on this computer, the agents the cloud sees - one list,
+  // each with its state; a click opens it (a local agent here, a cloud one in the Agents room)
+  const residents = useMemo<Resident[]>(() => {
+    const out: Resident[] = [
+      { id: 'webbee', name: 'Webbee', kind: 'webbee', state: sending ? 'work' : 'idle', onOpen: () => setActiveAgentId(null) },
+    ];
+    const localCloudIds = new Set<string>();
+    for (const a of enableLocalCoding ? agentSessions : []) {
+      const cid = agentCloudId(a);
+      if (cid) localCloudIds.add(cid);
+      const lastStatus = [...a.timeline].reverse().find((i) => i.kind === 'status')?.text;
+      out.push({
+        id: a.id,
+        name: a.title,
+        kind: 'agent',
+        state: a.pendingConfirm ? 'wait' : a.running ? 'work' : 'idle',
+        line: a.pendingConfirm ? (isRu ? `ждёт разрешения: ${a.pendingConfirm.tool}` : `waits for a yes: ${a.pendingConfirm.tool}`) : a.running ? lastStatus : undefined,
+        onOpen: () => setActiveAgentId(a.id),
+      });
+    }
+    // the person's own chats with Webbee (desktop, panel, Telegram, iPhone...) are Webbee herself, not separate
+    // residents (owner 12-14: every chat showed as an "agent"); she works when any of them works. Separate cells are
+    // only real agents (this computer's, terminal and MCP agents), and only the ones that work, wait or failed.
+    for (const g of live?.agents ?? []) {
+      if (localCloudIds.has(g.id)) continue;
+      const st = g.state === 'work' || g.state === 'wait' || g.state === 'fail' ? g.state : 'idle';
+      if (isPersonChat(g)) {
+        if (st === 'work') out[0] = { ...out[0], state: 'work', line: g.task || out[0].line };
+        continue;
+      }
+      if (st === 'idle') continue;
+      out.push({
+        id: `cloud_${g.id}`,
+        // a generic name ("Agent (imperal-mcp)" five times) says nothing: such an agent is called by what it does
+        name: agentDisplayName(g, isRu),
+        where: agentWhere(g),
+        movedAt: g.moved_at || g.updatedAt,
+        fullName: [g.name, g.task].filter(Boolean).join(' - '),
+        sessionId: st === 'wait' ? g.id : undefined,
+        kind: 'agent',
+        state: st,
+        line: st === 'wait' ? g.need || g.task : g.task,
+        // opens THIS agent: its own chat when it has one (an MCP session's conversation has the session's id), else
+        // the Agents room with it selected (owner 12-14: "when I press its cell I want to get into its chat")
+        onOpen: () => {
+          const tail = g.id.split('-').pop() || g.id;
+          const chat = conversations.find((c) => c.id === g.id || (tail.length >= 8 && c.id.endsWith(tail)));
+          if (chat) {
+            setActiveAgentId(null);
+            setSelectedConv(chat);
+            setDrawerOpen(false);
+            return;
+          }
+          requestOpenAgent(g.id);
+          if (onNavigate) onNavigate('agents');
+          else shell?.setActiveNav?.('agents');
+        },
+      });
+    }
+    // whose conversation is open now: an agent's chat or a local agent - that agent; any other chat or the home - Webbee
+    const openId = activeAgentId || selectedConv?.id || '';
+    const openIsAgentChat =
+      Boolean(activeAgentId) ||
+      Boolean(selectedConv && classifyConversationChannel(selectedConv as Partial<ConversationSummary> & Record<string, unknown>).kind === 'agents');
+    for (const r of out) {
+      if (r.kind === 'webbee') r.active = !openIsAgentChat;
+      else if (openId) {
+        const tail = openId.split('-').pop() || openId;
+        const rid = r.sessionId || r.id.replace(/^cloud_/, '');
+        r.active = r.id === openId || rid === openId || (tail.length >= 8 && rid.endsWith(tail));
+      }
+    }
+    // who waits for you first, then who works, then the rest
+    const order: Record<string, number> = { wait: 0, fail: 1, work: 2, idle: 3 };
+    return [out[0], ...out.slice(1).sort((x, y) => order[x.state] - order[y.state])];
+  }, [sending, enableLocalCoding, agentSessions, live?.agents, isRu, shell, onNavigate, conversations, activeAgentId, selectedConv]);
+  const hiveUserName = useMemo(() => {
+    const nick = (shell?.user?.nickname || '').trim();
+    const fromMail = (shell?.user?.email || '').split('@')[0];
+    // a service account name is not a person's name: "Good morning, Admin" is said as "Good morning"
+    const raw = [nick, fromMail].find((n) => n && !/^(admin|root|user|test|info|support|owner)$/i.test(n)) || '';
+    return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : '';
+  }, [shell?.user?.nickname, shell?.user?.email]);
+
+  // inside a project only its agents: the ones given access to it (owner 12-14: "agents not from this project")
+  const projectAgentShares = useMemo(
+    () =>
+      selectedProjectId
+        ? cloudShares.filter(
+            (sh) =>
+              sh.resource_type === 'project' &&
+              sh.resource_id === selectedProjectId &&
+              sh.grantee_kind === 'agent' &&
+              !['revoked', 'declined', 'expired'].includes(String(sh.status || ''))
+          )
+        : [],
+    [cloudShares, selectedProjectId]
+  );
   const filteredAgentSessions = useMemo(() => {
     if (!enableLocalCoding) return [];
     const q = search.trim().toLowerCase();
-    if (!q) return agentSessions;
-    return agentSessions.filter(
+    const inProject = selectedProjectId
+      ? agentSessions.filter((a) => {
+          const ids = [a.remoteSessionId, a.id, a.activeRunId, agentCloudId(a)].filter(Boolean) as string[];
+          return projectAgentShares.some((sh) => ids.includes(sh.grantee_id));
+        })
+      : agentSessions;
+    if (!q) return inProject;
+    return inProject.filter(
       (s) =>
         s.title.toLowerCase().includes(q) ||
         (s.project?.name || '').toLowerCase().includes(q) ||
@@ -3109,7 +3261,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         s.mode.toLowerCase().includes(q) ||
         s.slotId.toLowerCase().includes(q)
     );
-  }, [enableLocalCoding, agentSessions, search]);
+  }, [enableLocalCoding, agentSessions, search, selectedProjectId, projectAgentShares]);
 
   const visibleChannelConversations = useMemo(() => {
     if (selectedRoomId === 'agents') return [];
@@ -3678,62 +3830,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     });
   }, [sending, chatQueue, handleSendText]);
 
-  const quickPrompts = useMemo(
-    () =>
-      enableLocalCoding
-        ? [t('chat.quick_1'), t('chat.quick_2'), t('chat.quick_3'), t('chat.quick_4')]
-        : [
-            t('chat.quick_1'),
-            isRu ? 'Покажи статус активных агентов и задач' : 'Show my active agents and tasks',
-            t('chat.quick_3'),
-            t('chat.quick_4'),
-          ],
-    [enableLocalCoding, isRu, t]
-  );
-
-  const welcomeSteps = useMemo(
-    () =>
-      isRu
-        ? [
-            {
-              icon: '🗣',
-              title: 'Говори, а не кликай',
-              body: enableLocalCoding
-                ? 'Опиши задачу обычными словами - я действую в твоём облаке и локальных проектах.'
-                : 'Пиши или говори голосом — я управляю твоим облаком, задачами и агентами.',
-            },
-            {
-              icon: '🧩',
-              title: 'Подключай приложения',
-              body: 'Устанавливай расширения из Marketplace - почта, задачи, заметки и коннекторы.',
-            },
-            {
-              icon: '✨',
-              title: 'Быстрый старт',
-              body: 'Напиши запрос внизу или выбери одну из подсказок ниже.',
-            },
-          ]
-        : [
-            {
-              icon: '🗣',
-              title: 'Talk, not click',
-              body: enableLocalCoding
-                ? 'Tell me what you want in plain words: I act on your cloud and local projects.'
-                : 'Type or speak naturally — I act across your cloud, apps, and live agents.',
-            },
-            {
-              icon: '🧩',
-              title: 'Add apps',
-              body: 'Install apps from the Marketplace to give me new powers - mail, tasks, notes, and more.',
-            },
-            {
-              icon: '✨',
-              title: 'Get started',
-              body: 'Ask me anything below, or tap a suggestion.',
-            },
-          ],
-    [enableLocalCoding, isRu]
-  );
 
   const voiceModeLabel =
     voicePref.reply_mode === 'always'
@@ -3888,9 +3984,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       cloudShares,
       conv.share_summary
     );
+    // a person by name, never by address in the list (owner 12-14: others' emails showed in screenshots)
     const shareRecipientsText = shareSummary?.recipients
       ?.slice(0, 2)
-      .map((r) => r.label)
+      .map((r) => (r.label.includes('@') ? r.label.split('@')[0] : r.label))
       .join(', ');
     const shareExtraCount =
       shareSummary && shareSummary.recipients.length > 2
@@ -3963,60 +4060,30 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   }}
                   className="flex-1 min-w-0 text-left"
                 >
-                  <div className="flex items-center gap-1.5 min-w-0">
+                  {/* one line (owner 12-14): where it came from as its icon, the name, and when - the rest on hover */}
+                  <div
+                    className="flex items-center gap-1.5 min-w-0"
+                    title={[
+                      originPhrase(chInfo.kind, isRu, chInfo.nameEn),
+                      conv.updated_at ? formatIsoShort(conv.updated_at) : '',
+                      convProject && !nested && !selectedProjectId ? `${isRu ? 'проект' : 'project'} ${convProject.name}` : '',
+                      shareSummary?.shared
+                        ? `${isRu ? 'общий' : 'shared'}${shareRecipientsText ? `: ${shareRecipientsText}${shareExtraCount > 0 ? ` +${shareExtraCount}` : ''}` : ''}`
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  >
                     {isPinned && (
-                      <Pin
-                        className="h-3 w-3 text-primary shrink-0 fill-current"
-                        aria-label={isRu ? 'Закреплён' : 'Pinned'}
-                      />
+                      <Pin className="h-3 w-3 text-primary shrink-0 fill-current" aria-label={isRu ? 'Закреплён' : 'Pinned'} />
                     )}
-                    {SURFACE_ICON[chInfo.kind] || (
-                      <MessageSquare className="h-3.5 w-3.5 text-muted shrink-0" />
-                    )}
-                    <span className="text-xs font-medium text-body truncate">
-                      {conv.title}
-                    </span>
-                  </div>
-                  <div className="text-2xs text-muted mt-0.5 flex items-center gap-1.5 flex-wrap">
-                    {(() => {
-                      const where = originPhrase(chInfo.kind, isRu, chInfo.nameEn);
-                      return (
-                        <>
-                          {where && <span title={originHint(chInfo.kind, isRu)}>{where}</span>}
-                          {conv.updated_at && <span>{where ? '· ' : ''}{formatIsoShort(conv.updated_at)}</span>}
-                        </>
-                      );
-                    })()}
-                    {!nested && !selectedProjectId && convProject && (
-                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-app border border-hair text-2xs text-primary max-w-[96px] truncate">
-                        <Folder className="h-2.5 w-2.5 shrink-0" />
-                        <span className="truncate">{convProject.name}</span>
-                      </span>
-                    )}
+                    {SURFACE_ICON[chInfo.kind] || <MessageSquare className="h-3.5 w-3.5 text-muted shrink-0" />}
+                    <span className="flex-1 min-w-0 text-xs font-medium text-body truncate">{conv.title}</span>
                     {shareSummary?.shared && (
-                      <span
-                        data-testid={`conv-shared-badge-${conv.id}`}
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 text-2xs font-medium text-primary max-w-[145px] truncate"
-                        title={
-                          shareSummary.recipients.length > 0
-                            ? `${isRu ? 'Общий доступ' : 'Shared with'}: ${shareSummary.recipients
-                                .map((r) => `${r.label}${r.right ? ` (${r.right})` : ''}`)
-                                .join(', ')}`
-                            : isRu
-                              ? 'Общий доступ'
-                              : 'Shared'
-                        }
-                      >
-                        <Users className="h-2.5 w-2.5 shrink-0" />
-                        <span className="truncate">
-                          {isRu ? 'Shared' : 'Shared'}
-                          {shareRecipientsText
-                            ? ` · ${shareRecipientsText}${shareExtraCount > 0 ? ` +${shareExtraCount}` : ''}`
-                            : shareSummary.count > 0
-                              ? ` · ${shareSummary.count}`
-                              : ''}
-                        </span>
-                      </span>
+                      <Users data-testid={`conv-shared-badge-${conv.id}`} className="h-3 w-3 text-primary shrink-0" aria-label={isRu ? 'Общий' : 'Shared'} />
+                    )}
+                    {conv.updated_at && (
+                      <span className="shrink-0 text-2xs text-subtle tabular-nums group-hover:hidden">{formatIsoShort(conv.updated_at)}</span>
                     )}
                   </div>
                 </button>
@@ -4250,9 +4317,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       <aside
         data-testid="conversations-sidebar-drawer"
         className={`${
-          drawerOpen
-            ? 'fixed inset-y-0 left-0 z-40 flex w-[min(84vw,18.5rem)] max-w-full shadow-2xl imp-mobile-drawer'
-            : 'hidden lg:flex relative'
+          lockedChatProjectId
+            ? 'hidden'
+            : drawerOpen
+              ? 'fixed inset-y-0 left-0 z-40 flex w-[min(84vw,18.5rem)] max-w-full shadow-2xl imp-mobile-drawer'
+              : 'hidden lg:flex relative'
         } shrink-0 flex-col border-r border-hair bg-panel min-h-0 overflow-x-hidden`}
         style={drawerOpen ? undefined : { width: historyWidth }}
         aria-label={t('nav.conversation')}
@@ -4272,12 +4341,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   on_click: { action: 'call', function: 'new_chat' },
                 },
               }}
-              onAction={() => {
-                setActiveAgentId(null);
-                setSelectedConv(null);
-                setMessages([]);
-                setDrawerOpen(false);
-              }}
+              onAction={startNewChat}
             />
           </div>
           {enableLocalCoding && (
@@ -4286,18 +4350,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               data-testid="deploy-local-agent-btn"
               onClick={() => void handleDeployAgentInPickedFolder()}
               className="min-h-[36px] px-2.5 inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/10 text-primary hover:bg-[var(--imp-color-primary)]/18 text-xs font-semibold transition-colors shrink-0"
-              title={
-                isRu
-                  ? 'Запустить нового изолированного агента Webbee Code в папке'
-                  : 'Deploy a new isolated Webbee Code folder agent'
-              }
+              title={isRu ? 'Новый агент в папке на этом компьютере' : 'New agent in a folder on this computer'}
               aria-label={isRu ? 'Новый агент' : 'New agent'}
             >
-              <Plus className="h-3.5 w-3.5" />
               <Bot className="h-3.5 w-3.5" />
+              <span>{isRu ? 'Агент' : 'Agent'}</span>
             </button>
           )}
-          <button
+          {listFailed && <button
             type="button"
             onClick={() => loadConversations()}
             disabled={loadingList}
@@ -4306,7 +4366,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             aria-label={t('chat.refresh')}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loadingList ? 'animate-spin' : ''}`} />
-          </button>
+          </button>}
           {drawerOpen && (
             <button
               type="button"
@@ -4340,7 +4400,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               title={isRu ? 'Показать чаты только из одного места: агенты, десктоп, панель, Telegram…' : 'Show chats from one place only: agents, desktop, panel, Telegram…'}
               className="w-full flex items-center gap-2 h-8 px-2.5 rounded-lg border border-hair bg-app text-xs text-muted hover:text-body transition-colors"
             >
-              <span className="shrink-0">{isRu ? 'Откуда:' : 'From:'}</span>
               <span className="font-medium text-body truncate">
                 {selectedRoomId === 'all'
                   ? t('chat.all_rooms')
@@ -4493,6 +4552,23 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               </form>
             )}
 
+            {chatProjects.length === 0 && !creatingProject && (
+              <EmptyActions
+                compact
+                testId="chat-projects-empty"
+                hint={isRu ? 'Проект собирает чаты, агентов, людей и файлы' : 'A project brings chats, agents, people and files together'}
+                actions={[
+                  {
+                    label: isRu ? 'Создать проект' : 'Create project',
+                    icon: <FolderPlus />,
+                    onClick: () => {
+                      setCreatingProject(true);
+                      setNewProjectName('');
+                    },
+                  },
+                ]}
+              />
+            )}
             {chatProjects.length > 0 && (
               <div className="flex flex-col gap-1" data-testid="chat-projects-tree">
                 {chatProjects.map((proj) => {
@@ -4553,18 +4629,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           setExpandedProjects((prev) => ({ ...prev, [proj.id]: true }));
                           setSelectedProjectId(proj.id);
                           setActiveAgentId(null);
-                          void handleCreateNewChat(isRu ? `Чат · ${proj.name}` : `${proj.name} chat`, proj.id).then((created) => {
-                            if (created?.id) void handleAssignConversationProject(created.id, proj.id);
-                          });
+                          // handleCreateNewChat already puts the chat into the project (no second assign)
+                          void handleCreateNewChat(isRu ? `Чат · ${proj.name}` : `${proj.name} chat`, proj.id);
                         }}
-                        onShare={() =>
-                          setShareModalTarget({
-                            resource_type: 'project',
-                            resource_id: proj.id,
-                            resource_label: proj.name,
-                            subtitle: isRu ? 'Пригласить людей и агентов в этот проект' : 'Invite people and agents to this project',
-                          })
-                        }
+                        onShare={() => setShareModalTarget(projectShareTarget(proj, isRu))}
                         onRename={(name) => void handleRenameChatProject(proj.id, name)}
                         onDelete={() => handleDeleteChatProject(proj.id)}
                       />
@@ -4576,15 +4644,27 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           className="ml-3.5 mr-1.5 mb-1.5 pl-2 border-l-2 border-hair/80 flex flex-col gap-0.5"
                         >
                           {projectConvs.length === 0 ? (
-                            <div className="px-2 py-1.5 text-2xs text-subtle italic">
-                              {isDropTarget
-                                ? isRu
-                                  ? 'Отпустите чат, чтобы добавить сюда'
-                                  : 'Drop chat here to move into project'
-                                : isRu
-                                  ? 'Перетащите чат сюда или нажмите +'
-                                  : 'Drag a chat here or click +'}
-                            </div>
+                            isDropTarget ? (
+                              <div className="px-2 py-1.5 text-2xs text-primary">
+                                {isRu ? 'Отпусти чат, чтобы добавить его сюда' : 'Drop the chat to add it here'}
+                              </div>
+                            ) : (
+                              <EmptyActions
+                                compact
+                                testId={`chat-project-empty-${proj.id}`}
+                                actions={[
+                                  {
+                                    label: isRu ? 'Новый чат в этом проекте' : 'New chat in this project',
+                                    icon: <Plus />,
+                                    onClick: () => {
+                                      setSelectedProjectId(proj.id);
+                                      setActiveAgentId(null);
+                                      void handleCreateNewChat(isRu ? `Чат · ${proj.name}` : `${proj.name} chat`, proj.id);
+                                    },
+                                  },
+                                ]}
+                              />
+                            )
                           ) : (
                             projectConvs.map((conv) => renderConversationRow(conv, { nested: true }))
                           )}
@@ -4599,25 +4679,77 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           </div>
 
           {/* Isolated Webbee Code Local / Remote Agent Sessions */}
-          {enableLocalCoding && (selectedRoomId === 'all' || selectedRoomId === 'agents') && (
+          {/* the agents' own section only when there are agents: making one is the "Agent" button and "+ agent" in
+              "Who is with you now" (owner 12-14: three ways to start an agent were on screen at once) */}
+          {(() => {
+            // every agent outside a project; inside one, only the agents given access to it (owner 12-14)
+            const selectedProject = selectedProjectId ? chatProjects.find((p) => p.id === selectedProjectId) || null : null;
+            const localIds = new Set(
+              filteredAgentSessions.flatMap((a) => [a.remoteSessionId, a.id, a.activeRunId, agentCloudId(a)].filter(Boolean) as string[])
+            );
+            const others: Array<{ id: string; name: string; resident?: Resident }> = selectedProject
+              ? projectAgentShares
+                  .filter((sh) => !localIds.has(sh.grantee_id))
+                  .map((sh) => {
+                    const found = residents.find((r) => r.sessionId === sh.grantee_id || r.id === `cloud_${sh.grantee_id}`);
+                    return {
+                      id: sh.grantee_id,
+                      name: (sh.grantee_label || sh.grantee_id).replace(/@.*/, ''),
+                      resident: found || {
+                        id: `cloud_${sh.grantee_id}`,
+                        name: (sh.grantee_label || sh.grantee_id).replace(/@.*/, ''),
+                        kind: 'agent' as const,
+                        state: 'idle' as const,
+                        where: sh.grantee_id.startsWith('mcp-') ? ('mcp' as const) : ('cloud' as const),
+                      },
+                    };
+                  })
+              : residents.filter((r) => r.id.startsWith('cloud_')).map((r) => ({ id: r.id.replace(/^cloud_/, ''), name: r.name, resident: r }));
+            const total = filteredAgentSessions.length + others.length;
+            if (!(selectedProject || total > 0) || !(selectedRoomId === 'all' || selectedRoomId === 'agents')) return null;
+            return (
             <div className={sidebarSectionClass} data-testid="agent-sessions-rail-section">
               <SidebarSectionHeader
                 isRu={isRu}
                 icon={<Bot />}
-                title={isRu ? 'Агенты' : 'Agents'}
-                hint={isRu ? 'Агенты Webbee Code на этом компьютере - каждый работает в своей папке' : 'Webbee Code agents on this computer - each works in its own folder'}
-                count={filteredAgentSessions.length}
+                title={selectedProject ? (isRu ? `Агенты проекта` : 'Project agents') : isRu ? 'Агенты' : 'Agents'}
+                hint={
+                  selectedProject
+                    ? isRu ? `Агенты, которым дан доступ к проекту «${selectedProject.name}»` : `Agents given access to the project “${selectedProject.name}”`
+                    : isRu ? 'Все твои агенты: на этом компьютере и в облаке' : 'All your agents: on this computer and in the cloud'
+                }
+                count={total}
                 open={agentsOpen}
                 onToggle={toggleAgents}
-                action={{
-                  label: isRu ? 'Новый' : 'New',
-                  icon: <Plus />,
-                  title: isRu ? 'Запустить нового агента в папке' : 'Start a new agent in a folder',
-                  onClick: () => handleDeployNewAgent(),
-                }}
+                action={
+                  selectedProject
+                    ? {
+                        label: isRu ? 'Добавить' : 'Add',
+                        icon: <Plus />,
+                        title: isRu ? 'Дать агенту доступ к этому проекту' : 'Give an agent access to this project',
+                        onClick: () => setAddAgentProject(selectedProject),
+                      }
+                    : {
+                        label: isRu ? 'Новый' : 'New',
+                        icon: <Plus />,
+                        title: isRu ? 'Новый агент в папке на этом компьютере' : 'New agent in a folder on this computer',
+                        onClick: () => void handleDeployAgentInPickedFolder(),
+                      }
+                }
               />
               {agentsOpen && (<>
-              {filteredAgentSessions.length === 0 ? (
+              {selectedProject && total === 0 && (
+                <EmptyActions
+                  compact
+                  testId="project-agents-empty"
+                  hint={isRu ? 'В этом проекте пока нет агентов' : 'No agents in this project yet'}
+                  actions={[{ label: isRu ? 'Добавить агента в проект' : 'Add an agent to the project', icon: <Plus />, onClick: () => setAddAgentProject(selectedProject) }]}
+                />
+              )}
+              {filteredAgentSessions.length > 0 && others.length > 0 && (
+                <div className="mb-0.5 px-2.5 text-2xs text-subtle">{isRu ? 'На этом компьютере' : 'On this computer'}</div>
+              )}
+              {filteredAgentSessions.length === 0 ? (selectedProject || others.length > 0 ? null :
                 <button
                   type="button"
                   onClick={() => void handleDeployAgentInPickedFolder()}
@@ -4625,12 +4757,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 >
                   <div className="text-xs font-medium text-body flex items-center gap-1.5">
                     <FolderOpen className="h-3.5 w-3.5 text-primary shrink-0" />
-                    <span>{isRu ? 'Запустить агента в папке' : 'Deploy folder agent'}</span>
+                    <span>{isRu ? 'Новый агент в папке' : 'New agent in a folder'}</span>
                   </div>
                   <div className="text-2xs text-muted mt-0.5 leading-snug">
                     {isRu
-                      ? 'Изолированный Webbee Code с режимами и терминалом'
-                      : 'Isolated Webbee Code session with modes & shell'}
+                      ? 'Выбери папку - Webbee будет работать в ней на этом компьютере'
+                      : 'Choose a folder - Webbee works in it on this computer'}
                   </div>
                 </button>
               ) : (
@@ -4657,11 +4789,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       data-testid={`agent-session-item-${sess.id}`}
                       className={`group rounded-xl border px-2.5 py-2 transition-colors ${
                         isActive
-                          ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/40'
+                          ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/35'
                           : 'border-transparent hover:bg-card/70'
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-1.5">
+                      <div className="flex items-center justify-between gap-1.5">
                         <button
                           type="button"
                           onClick={() => {
@@ -4669,80 +4801,47 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             if (sess.project) onSelectProject?.(sess.project);
                             setDrawerOpen(false);
                           }}
-                          className="flex-1 min-w-0 text-left flex items-start gap-1"
+                          title={[
+                            sess.project ? `${isRu ? 'папка' : 'folder'} ${sess.project.name}` : isRu ? 'без папки' : 'no folder',
+                            sess.mode === 'autopilot' ? (isRu ? 'автопилот' : 'autopilot') : sess.mode === 'plan' ? (isRu ? 'план' : 'plan') : isRu ? 'обычный режим' : 'default mode',
+                            agentShareSummary?.shared ? `${isRu ? 'общий' : 'shared'}: ${agentShareSummary.recipients.map((r) => r.label).join(', ')}` : '',
+                            agentAccess.length ? `${isRu ? 'доступы' : 'access'}: ${agentAccess.map((sh) => sh.resource_label || sh.resource_id).join(', ')}` : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                          className="flex-1 min-w-0 text-left flex items-center gap-1.5"
                         >
-                          {/* same grid as a chat row (owner 12-13): the grip slot, icon, title; meta line under the icon */}
-                          <span className="w-3 shrink-0" aria-hidden="true" />
-                          <span className="flex-1 min-w-0">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            {sess.kind === 'remote' ? (
-                              <Radio className="h-3.5 w-3.5 text-primary shrink-0" />
-                            ) : (
-                              <Terminal className="h-3.5 w-3.5 text-primary shrink-0" />
-                            )}
-                            <span className="text-xs font-medium text-body truncate">
-                              {sess.title}
+                          {/* one line, the same grid as a chat row (owner 12-14: "everything aligned"); its state is its cell */}
+                          <HiveCell
+                            resident={{
+                              id: sess.id,
+                              name: sess.title,
+                              kind: 'agent',
+                              state: sess.pendingConfirm ? 'wait' : sess.running ? 'work' : 'idle',
+                            }}
+                            size={16}
+                          />
+                          <span className="flex-1 min-w-0 truncate text-xs font-medium text-body">{sess.title}</span>
+                          {/* what it IS (quiet, not buttons): shared with N people, has N accesses; on hover the place
+                              goes to what you can DO (owner 12-14: status and actions were mixed in one row of icons) */}
+                          {(agentShareSummary?.shared || agentAccess.length > 0) && !isConfirmingAgentClose && (
+                            <span className="shrink-0 inline-flex items-center gap-1.5 text-2xs text-subtle tabular-nums group-hover:hidden group-focus-within:hidden">
+                              {agentShareSummary?.shared && (
+                                <span className="inline-flex items-center gap-0.5" aria-label={isRu ? 'общий' : 'shared'}>
+                                  <Users className="h-3 w-3" />
+                                  {agentShareSummary.recipients.length}
+                                </span>
+                              )}
+                              {agentAccess.length > 0 && (
+                                <span className="inline-flex items-center gap-0.5" aria-label={isRu ? 'доступы' : 'access'}>
+                                  <ShieldCheck className="h-3 w-3" />
+                                  {agentAccess.length}
+                                </span>
+                              )}
                             </span>
-                            <span
-                              title={
-                                sess.pendingConfirm
-                                  ? isRu ? 'Ждёт тебя' : 'Waiting for you'
-                                  : sess.running
-                                    ? isRu ? 'Работает' : 'Working'
-                                    : isRu ? 'Свободен' : 'Idle'
-                              }
-                              className={`status-dot shrink-0 ${
-                                sess.pendingConfirm
-                                  ? 'status-dot-wait'
-                                  : sess.running
-                                    ? 'status-dot-work'
-                                    : 'status-dot-idle'
-                              }`}
-                            />
-                          </div>
-                          <div className="text-2xs text-muted mt-0.5 flex items-center gap-1.5 truncate">
-                            <span className="truncate" title={sess.project?.path}>
-                              {sess.project ? sess.project.name : isRu ? 'Без папки' : 'No folder'}
-                            </span>
-                            <span>·</span>
-                            <span className="shrink-0">
-                              {sess.mode === 'autopilot'
-                                ? isRu ? 'Автопилот' : 'Autopilot'
-                                : sess.mode === 'plan'
-                                  ? isRu ? 'План' : 'Plan'
-                                  : isRu ? 'Обычный' : 'Default'}
-                            </span>
-                            {agentShareSummary?.shared && (
-                              <span
-                                data-testid={`agent-shared-badge-${sess.id}`}
-                                className="inline-flex items-center gap-0.5 px-1 rounded bg-[var(--imp-color-primary)]/12 text-2xs text-primary shrink-0"
-                                title={
-                                  agentShareSummary.recipients
-                                    .map((r) => r.label)
-                                    .join(', ')
-                                }
-                              >
-                                <Users className="h-2.5 w-2.5 shrink-0" />
-                                <span>{agentShareSummary.count}</span>
-                              </span>
-                            )}
-                            {agentAccess.length > 0 && (
-                              <span
-                                data-testid={`agent-access-badge-${sess.id}`}
-                                className="inline-flex items-center gap-0.5 px-1 rounded bg-emerald-500/12 text-2xs text-emerald-500 shrink-0"
-                                title={
-                                  (isRu ? 'Доступы агента: ' : 'Agent’s access: ') +
-                                  agentAccess.map((sh) => `${sh.resource_label || sh.resource_id} (${sh.right})`).join(', ')
-                                }
-                              >
-                                <ShieldCheck className="h-2.5 w-2.5 shrink-0" />
-                                <span>{agentAccess.length}</span>
-                              </span>
-                            )}
-                          </div>
-                          </span>
+                          )}
                         </button>
-                        <div className="flex items-center gap-0.5 shrink-0">
+                        <div className={`${isConfirmingAgentClose ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'} items-center gap-0.5 shrink-0`}>
                           <button
                             type="button"
                             data-testid={`agent-share-btn-${sess.id}`}
@@ -4756,11 +4855,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                                 subtitle: sess.project?.name || (isRu ? 'Агент Webbee Code' : 'Webbee Code Agent'),
                               });
                             }}
-                            className={`${
-                              agentShareSummary?.shared
-                                ? 'inline-flex text-primary'
-                                : 'hidden group-hover:inline-flex group-focus-within:inline-flex text-muted hover:text-primary'
-                            } p-1 rounded hover:bg-card shrink-0`}
+                            className="inline-flex p-1 rounded text-muted hover:text-primary hover:bg-card shrink-0"
                             title={isRu ? 'Поделиться агентом с командой' : 'Share agent with team'}
                             aria-label={isRu ? 'Поделиться агентом' : 'Share agent'}
                           >
@@ -4773,9 +4868,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                               e.stopPropagation();
                               setDeletingAgentId((prev) => (prev === sess.id ? null : sess.id));
                             }}
-                            className={`${
-                              isConfirmingAgentClose ? 'inline-flex' : 'hidden group-hover:inline-flex group-focus-within:inline-flex'
-                            } p-1 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card shrink-0`}
+                            className="inline-flex p-1 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card shrink-0"
                             title={t('machine.close_tab')}
                             aria-label={t('machine.close_tab')}
                           >
@@ -4817,9 +4910,44 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   );
                 })
               )}
+              {/* where each agent lives, said once per group (owner 12-14: local, cloud and MCP agents told apart) */}
+              {(['cloud', 'mcp'] as const).map((where) => {
+                const rows = others.filter((o) => (o.resident?.where || 'cloud') === where);
+                if (!rows.length) return null;
+                return (
+                  <React.Fragment key={where}>
+                    <div className="mt-2 mb-0.5 px-2.5 text-2xs text-subtle">
+                      {where === 'mcp' ? (isRu ? 'Внешние (MCP)' : 'Outside agents (MCP)') : isRu ? 'В облаке' : 'In the cloud'}
+                    </div>
+                    {rows.map((o) => (
+                      <button
+                        key={`other_${o.id}`}
+                        type="button"
+                        data-testid={`agent-other-${o.id}`}
+                        onClick={() => (o.resident?.onOpen ? o.resident.onOpen() : (requestOpenAgent(o.id), onNavigate ? onNavigate('agents') : shell?.setActiveNav?.('agents')))}
+                        title={o.resident?.fullName || o.name}
+                        className={`w-full flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                          o.resident?.active ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/35' : 'border-transparent hover:bg-card/70'
+                        }`}
+                      >
+                        <HiveCell resident={o.resident || { id: o.id, name: o.name, kind: 'agent', state: 'idle' }} size={16} />
+                        <span className="flex-1 min-w-0 truncate text-xs font-medium text-body">{o.name}</span>
+                        <span
+                          className={`shrink-0 text-2xs tabular-nums ${
+                            o.resident?.state === 'work' ? 'text-[var(--imp-status-work-ink)]' : o.resident?.state === 'wait' ? 'text-[var(--imp-status-wait-ink)]' : 'text-subtle'
+                          }`}
+                        >
+                          {agentStateWord(o.resident?.state, o.resident?.movedAt, isRu)}
+                        </span>
+                      </button>
+                    ))}
+                  </React.Fragment>
+                );
+              })}
               </>)}
             </div>
-          )}
+            );
+          })()}
 
           {/* Cloud & Channel Conversations (drop target to remove a thread from a project) */}
           {selectedRoomId !== 'agents' && (
@@ -4838,11 +4966,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 title={
                   selectedProjectId
                     ? chatProjects.find((p) => p.id === selectedProjectId)?.name || t('chat.history')
-                    : chatProjects.length > 0
-                      ? isRu
-                        ? 'Чаты без проекта'
-                        : 'Chats without a project'
-                      : t('chat.history')
+                    : t('chat.history')
                 }
                 count={filteredConversations.length}
                 open={chatsOpen}
@@ -4868,32 +4992,46 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 </div>
               )}
               {filteredConversations.length === 0 ? (
-                <div className="px-3 py-5 text-center flex flex-col items-center gap-1.5">
-                  <div className="text-xs font-medium text-muted">
-                    {loadingList
-                      ? '...'
-                      : selectedProjectId
-                        ? isRu
-                          ? 'В этом проекте пока нет чатов'
-                          : 'No chats in this project yet'
-                        : chatProjects.length > 0 && conversations.length > 0
-                          ? isRu
-                            ? 'Все чаты разложены по проектам'
-                            : 'All chats are organized in projects'
-                          : t('chat.no_conversations')}
+                loadingList ? (
+                  <div className="px-3 py-4 text-center text-xs text-subtle">…</div>
+                ) : chatProjects.length > 0 && conversations.length > 0 && !selectedProjectId ? (
+                  <div className="px-3 py-3 text-center text-2xs text-subtle">
+                    {isRu ? 'Все чаты разложены по проектам' : 'All chats are in projects'}
                   </div>
-                  {!loadingList && !(chatProjects.length > 0 && conversations.length > 0 && !selectedProjectId) && (
-                    <div className="text-xs text-subtle leading-relaxed">
-                      {selectedProjectId
-                        ? isRu
-                          ? 'Начните новый чат или перетащите существующий в проект.'
-                          : 'Start a new chat or drag an existing one into this project.'
-                        : t('chat.no_conversations_desc')}
-                    </div>
-                  )}
-                </div>
+                ) : (
+                  <EmptyActions
+                    testId="chats-empty"
+                    hint={
+                      selectedProjectId
+                        ? isRu ? 'В этом проекте пока нет чатов' : 'No chats in this project yet'
+                        : isRu ? 'Здесь будут твои чаты со всех устройств' : 'Your chats from every device show here'
+                    }
+                    actions={[{ label: isRu ? 'Новый чат' : 'New chat', icon: <Plus />, primary: true, onClick: startNewChat }]}
+                  />
+                )
               ) : (
-                filteredConversations.map((conv) => renderConversationRow(conv, { nested: false }))
+                (() => {
+                  // the person's chats first, the agents' own chats in a group of their own (owner 12-14)
+                  const isAgentChat = (c: ConversationSummary) =>
+                    classifyConversationChannel(c as Partial<ConversationSummary> & Record<string, unknown>).kind === 'agents';
+                  const mine = filteredConversations.filter((c) => !isAgentChat(c));
+                  const agentChats = filteredConversations.filter(isAgentChat);
+                  return (
+                    <>
+                      {mine.map((conv) => renderConversationRow(conv, { nested: false }))}
+                      {agentChats.length > 0 && (
+                        <>
+                          <div data-testid="agent-chats-group" className="mt-3 mb-1 px-2 flex items-center gap-1.5 text-2xs text-subtle">
+                            <Bot className="h-3 w-3 text-primary" />
+                            <span>{isRu ? 'Чаты агентов' : "Agents' chats"}</span>
+                            <span className="tabular-nums">{agentChats.length}</span>
+                          </div>
+                          {agentChats.map((conv) => renderConversationRow(conv, { nested: false }))}
+                        </>
+                      )}
+                    </>
+                  );
+                })()
               )}
               </>)}
             </div>
@@ -4914,13 +5052,25 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           // one pane per agent: its unsent text, attachments and open menus never show in another agent
           key={activeAgent.id}
           session={activeAgent}
+          onOpenAgentsRoom={() => (onNavigate ? onNavigate('agents') : shell?.setActiveNav?.('agents'))}
+          // "Who may work with it" opens the one share window, the same as the agent row's share button
+          onShareAgent={() =>
+            setShareModalTarget({
+              resource_type: 'agent',
+              resource_id: agentCloudId(activeAgent) || activeAgent.id,
+              resource_label: activeAgent.title,
+              subtitle: activeAgent.project?.name || (isRu ? 'Агент Webbee Code' : 'Webbee Code Agent'),
+            })
+          }
+          sharedCount={computeShareSummaryForResource('agent', agentCloudId(activeAgent) || activeAgent.id, cloudShares)?.count ?? 0}
+          sharedWith={computeShareSummaryForResource('agent', agentCloudId(activeAgent) || activeAgent.id, cloudShares)?.recipients ?? []}
           settings={effectiveSettings}
           resolvedTheme={effectiveTheme}
           onUpdateSession={(updater) => updateAgentSession(activeAgent.id, updater)}
           onUpdateSettings={effectiveUpdateSettings}
           onPickFolder={() => handlePickFolderForAgent(activeAgent.id)}
           onCreateNewAgent={() => handleDeployNewAgent()}
-          onSendTask={(text) => handleAgentSendTask(activeAgent.id, text)}
+          onSendTask={(text, files) => handleAgentSendTask(activeAgent.id, text, files)}
           onRemoveQueued={(queueId) => handleAgentRemoveQueued(activeAgent.id, queueId)}
           onClearQueue={() => handleAgentClearQueue(activeAgent.id)}
           onStop={() => handleAgentStop(activeAgent.id)}
@@ -4961,6 +5111,37 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           }
         }}
       >
+        {/* inside a project: its chats as one slim strip, not a second chat app with its own list and search
+            (owner 12-14: "the project is where people and agents work together") */}
+        {lockedChatProjectId && (
+          <div data-testid="project-chat-strip" className="shrink-0 h-11 px-4 border-b border-hair flex items-center gap-1.5 overflow-x-auto">
+            {(conversationsByProject[lockedChatProjectId] || []).map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => {
+                  setActiveAgentId(null);
+                  setSelectedConv(c);
+                }}
+                title={c.title || ''}
+                className={`shrink-0 max-w-[220px] truncate rounded-lg px-2.5 py-1 text-xs transition-colors ${
+                  selectedConv?.id === c.id ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold' : 'text-muted hover:text-body hover:bg-card/60'
+                }`}
+              >
+                {c.title || (isRu ? 'Чат' : 'Chat')}
+              </button>
+            ))}
+            <button
+              type="button"
+              data-testid="project-new-chat"
+              onClick={startNewChat}
+              className="shrink-0 inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs text-primary hover:bg-[var(--imp-color-primary)]/10"
+            >
+              <Plus className="h-3 w-3" />
+              {isRu ? 'Новый чат' : 'New chat'}
+            </button>
+          </div>
+        )}
         {dragOver && (
           <div
             data-testid="chat-drop-overlay"
@@ -5010,6 +5191,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
+            {/* an agent's chat: one way to see it among the others, on the canvas (owner 12-14) */}
+            {selectedConv &&
+              classifyConversationChannel(selectedConv as Partial<ConversationSummary> & Record<string, unknown>).kind === 'agents' && (
+                <button
+                  type="button"
+                  data-testid="chat-open-in-agents-room"
+                  onClick={() => {
+                    requestOpenAgent(selectedConv.id);
+                    if (onNavigate) onNavigate('agents');
+                    else shell?.setActiveNav?.('agents');
+                  }}
+                  title={isRu ? 'Показать этого агента в комнате агентов - кто с кем работает' : 'Show this agent in the Agents room - who works with whom'}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-app border border-hair hover:border-[var(--imp-color-primary)] text-xs text-body transition-colors"
+                >
+                  <Network className="h-3 w-3 text-primary" />
+                  <span>{isRu ? 'В комнате агентов' : 'In the Agents room'}</span>
+                </button>
+              )}
             {selectedConv && (() => {
               const headerShare = computeShareSummaryForResource(
                 'conversation',
@@ -5017,7 +5216,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 cloudShares,
                 selectedConv.share_summary
               );
-              const names = headerShare?.recipients?.slice(0, 2).map((r) => r.label).join(', ');
+              // names, never addresses (owner 12-14)
+              const names = headerShare?.recipients?.slice(0, 2).map((r) => (r.label.includes('@') ? r.label.split('@')[0] : r.label)).join(', ');
               return (
                 <button
                   type="button"
@@ -5051,11 +5251,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     <Share2 className="h-3 w-3 shrink-0" />
                   )}
                   <span className="truncate">
+                    {/* short words (owner 12-14), the full sentence is in the tooltip */}
                     {headerShare?.shared
-                      ? `${isRu ? 'Этот чат открыт для' : 'This chat is shared with'}${names ? ` ${names}` : ` ${headerShare.count}`}`
+                      ? `${isRu ? 'Открыт' : 'Shared'}: ${names || headerShare.count}`
                       : isRu
-                        ? 'Поделиться только этим чатом'
-                        : 'Share this chat only'}
+                        ? 'Поделиться'
+                        : 'Share'}
                   </span>
                 </button>
               );
@@ -5077,6 +5278,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             <button
               type="button"
               onClick={handleCycleVoicePref}
+              // the mode in words stays (owner 12-14: it has several modes - off, always, when spoken)
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-app border border-hair hover:border-[var(--imp-color-primary)] text-xs text-muted hover:text-body transition-colors"
               title={voiceModeLabel}
             >
@@ -5092,18 +5294,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         )}
 
         {error && (
-          <div className="mx-4 mt-2 rounded-xl border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-3 py-2 text-xs text-body flex items-center justify-between gap-2 shrink-0">
-            <span className="flex items-center gap-2 min-w-0">
-              <AlertCircle className="h-4 w-4 text-[var(--imp-color-danger)] shrink-0" />
-              <span className="truncate">{error}</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setError(null)}
-              className="p-1 text-muted hover:text-body"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+          <div className="mx-4 mt-2 shrink-0">
+            <ChatErrorLine
+              text={error}
+              isRu={isRu}
+              inFeed={false}
+              onDismiss={() => setError(null)}
+              action={listFailed ? { label: isRu ? 'Повторить' : 'Retry', onClick: () => void loadConversations() } : undefined}
+            />
           </div>
         )}
 
@@ -5114,67 +5312,45 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             {loadingMessages && messages.length === 0 ? (
               <ChatLoadingPlaceholder isRu={isRu} />
             ) : messages.length === 0 && !sending && !loadingMessages ? (
-              <div data-testid="hub-chat-welcome" className="mx-auto max-w-md px-3 sm:px-4 py-4 sm:py-8 w-full">
-                <div className="text-center">
-                  <div className="mx-auto mb-3 inline-flex items-center justify-center">
-                    <WebbeeAvatar size="lg" />
-                  </div>
-                  <h2 className="text-lg font-semibold text-body">{t('chat.empty_title')}</h2>
-                  <p className="mt-1 text-sm text-muted">
-                    {enableLocalCoding
-                      ? t('chat.empty_desc')
-                      : isRu
-                        ? 'Спрашивай, прикрепляй файлы или общайся голосом — всё синхронизировано с твоим облаком.'
-                        : 'Ask anything, attach files, or talk by voice — synced seamlessly with your cloud.'}
-                  </p>
-                </div>
-
-                <div className="mt-6 flex flex-col gap-2.5">
-                  {welcomeSteps.map((s) => (
-                    <div
-                      key={s.title}
-                      className="flex items-start gap-3 rounded-xl border border-hair bg-panel/70 p-3.5 text-left"
-                    >
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-card text-base leading-none">
-                        {s.icon}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium text-body">{s.title}</div>
-                        <p className="mt-0.5 text-xs leading-relaxed text-muted">{s.body}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="mt-5 flex flex-col items-center gap-3">
-                  {onNavigate && (
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('apps')}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-500"
-                    >
-                      <span>{isRu ? 'Открыть Marketplace' : 'Browse Marketplace'}</span>
-                      <span aria-hidden="true">→</span>
-                    </button>
-                  )}
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    {quickPrompts.map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        onClick={() => void handleSendText(q)}
-                        disabled={sending}
-                        className="rounded-full border border-hair bg-panel px-3 py-1 text-xs text-body transition-colors hover:border-blue-500 hover:text-primary"
-                      >
-                        {q}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
+              (() => {
+                // inside a project its own start (owner 12-14: the project's empty chat showed every waiting thing of the
+                // person): its agents' questions only, no general greeting
+                const projId = lockedChatProjectId || selectedProjectId;
+                const proj = projId ? chatProjects.find((p) => p.id === projId) || null : null;
+                if (!proj) {
+                  return (
+                    <HiveHome
+                      isRu={isRu}
+                      userName={hiveUserName}
+                      residents={residents}
+                      gates={live?.pendingConfirmations ?? []}
+                      busyGateId={live?.pendingGateId ?? null}
+                      onDecide={live?.decideConfirmation}
+                    />
+                  );
+                }
+                const memberShares = cloudShares.filter(
+                  (sh) => sh.resource_type === 'project' && sh.resource_id === proj.id && !['revoked', 'declined', 'expired'].includes(String(sh.status || ''))
+                );
+                const agentIds = new Set(memberShares.filter((sh) => sh.grantee_kind === 'agent').map((sh) => sh.grantee_id));
+                const projResidents = residents.filter((r) => r.sessionId ? agentIds.has(r.sessionId) : agentIds.has(r.id.replace(/^cloud_/, '')));
+                return (
+                  <HiveHome
+                    isRu={isRu}
+                    userName={hiveUserName}
+                    residents={projResidents}
+                    gates={[]}
+                    project={{ name: proj.name, agents: agentIds.size, people: memberShares.filter((sh) => sh.grantee_kind !== 'agent').length + 1 }}
+                  />
+                );
+              })()
             ) : (
               <div data-testid="hub-message-feed" className="flex flex-col gap-3 select-text">
                 {messages.map((m, idx) => {
+                  // a day line where the day changes: the date once, the time under each message (owner 12-14)
+                  const day = dayLabel(m.created_at, isRu);
+                  const prevDay = idx > 0 ? dayLabel(messages[idx - 1].created_at, isRu) : '';
+                  const node = ((): React.ReactNode => {
                   const isUser = m.role === 'user';
                   const isAssistant = !isUser;
                   const pos = getGroupPosition(messages, idx);
@@ -5183,7 +5359,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   // more air between bubbles (owner 12-12): a new speaker starts further away, the same speaker too
                   const gap = pos === 'first' || pos === 'single' ? 'mt-4' : 'mt-1.5';
                   // the exact date and time of every message (owner 12-12)
-                  const time = m.created_at ? formatIsoExact(m.created_at) : '';
+                  const time = m.created_at ? formatMessageTime(m.created_at) : '';
                   const isLastMessage = m.id === lastUserOrAsstId && isAssistant && !sending;
 
                   if (isAgentMessage(m.content, m.surface)) {
@@ -5349,6 +5525,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       }
                     />
                   );
+                  })();
+                  return day && day !== prevDay ? (
+                    <React.Fragment key={`day_${m.id || idx}`}>
+                      <div className="my-2 flex items-center gap-3 text-2xs text-subtle select-none" data-testid="chat-day-line">
+                        <span className="h-px flex-1 bg-hair" />
+                        <span>{day}</span>
+                        <span className="h-px flex-1 bg-hair" />
+                      </div>
+                      {node}
+                    </React.Fragment>
+                  ) : (
+                    node
+                  );
                 })}
 
                 {/* Live Streaming Assistant Turn: conversational Guide messages + collapsible live steps + streaming reply */}
@@ -5361,7 +5550,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           <WebbeeAvatar size="sm" pulsing />
                         </div>
                       </div>
-                      <div className="flex flex-col gap-1.5 max-w-[90%] sm:max-w-[82%] md:max-w-[75%]">
+                      <div className={`flex flex-col gap-1.5 ${ANSWER_COLUMN}`}>
                         {liveSegments.map((seg, segIdx) => {
                           const isLatestSeg = segIdx === liveSegments.length - 1;
                           if (seg.kind === 'guide') {
@@ -5676,6 +5865,148 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         </div>
       )}
 
+      {showDeployAgentModal && (
+        <div
+          data-testid="deploy-agent-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="deploy-agent-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowDeployAgentModal(false);
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl border border-hair bg-panel p-5 shadow-2xl space-y-4 overflow-hidden">
+            <div className="flex items-center justify-between gap-3 pb-1 border-b border-hair">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--imp-color-primary)]/15 text-primary">
+                  <Bot className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <h3 id="deploy-agent-modal-title" className="text-sm font-semibold text-body truncate">
+                    {isRu ? 'Новый агент Webbee Code' : 'New Webbee Code Agent'}
+                  </h3>
+                  <p className="text-xs text-muted truncate">
+                    {isRu ? 'Локальный автономный агент на твоём компьютере' : 'Local autonomous agent on your machine'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDeployAgentModal(false)}
+                className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded-lg text-muted hover:text-body hover:bg-card transition-colors"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-hair bg-app/80 p-3 text-xs text-body leading-relaxed space-y-1.5">
+              <div className="font-medium text-body flex items-center gap-1.5">
+                <Bot className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span>{isRu ? 'Что такое агент и как он работает?' : 'What is an agent and how does it work?'}</span>
+              </div>
+              <p className="text-muted text-2xs sm:text-xs">
+                {isRu
+                  ? 'Агент запускается в изолированной сессии и работает прямо в выбранной локальной папке проекта. Он может анализировать кодовую базу, писать код, запускать тесты и сборку, отчитываясь о каждом шаге в реальном времени.'
+                  : 'An agent runs in an isolated session directly within your chosen local project folder. It inspects the codebase, writes code, runs builds and tests, reporting progress step by step.'}
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-2xs font-semibold uppercase tracking-wider text-muted block">
+                {isRu ? 'Рабочая папка проекта' : 'Project Folder'}
+              </label>
+              {deployModalFolder ? (
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-[var(--imp-color-primary)]/35 bg-[var(--imp-color-primary)]/8">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Folder className="h-4 w-4 text-primary shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-body truncate">{deployModalFolder.name}</div>
+                      <div className="text-2xs text-muted font-mono truncate" title={deployModalFolder.path}>
+                        {deployModalFolder.path}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const p = await pickProjectFromOs();
+                      if (p) setDeployModalFolder(p);
+                    }}
+                    className="px-2.5 py-1 text-2xs rounded-lg border border-hair bg-panel text-body hover:border-primary transition-colors shrink-0"
+                  >
+                    {isRu ? 'Сменить папку' : 'Change folder'}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const p = await pickProjectFromOs();
+                    if (p) setDeployModalFolder(p);
+                  }}
+                  className="w-full flex items-center justify-center gap-2 p-3 rounded-xl border border-dashed border-[var(--imp-color-primary)]/40 hover:border-primary bg-[var(--imp-color-primary)]/5 text-primary text-xs font-medium transition-colors"
+                >
+                  <FolderOpen className="h-4 w-4" />
+                  <span>{isRu ? 'Выбрать папку на компьютере…' : 'Choose folder on computer…'}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-2xs font-semibold uppercase tracking-wider text-muted block">
+                {isRu ? 'Название агента (опционально)' : 'Agent Name (optional)'}
+              </label>
+              <input
+                type="text"
+                value={deployModalTitle}
+                onChange={(e) => setDeployModalTitle(e.target.value)}
+                placeholder={
+                  deployModalFolder
+                    ? deployModalFolder.name
+                    : (isRu ? 'Например: Рефакторинг API' : 'e.g. API Refactor')
+                }
+                className="w-full px-3 py-2 rounded-xl border border-hair bg-app text-xs text-body focus:outline-none focus:border-primary"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-hair">
+              <button
+                type="button"
+                onClick={() => setShowDeployAgentModal(false)}
+                className="px-3.5 py-2 text-xs font-medium rounded-xl border border-hair bg-app text-muted hover:text-body transition-colors"
+              >
+                {isRu ? 'Отмена' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={!deployModalFolder}
+                onClick={handleConfirmDeployAgent}
+                className="px-4 py-2 text-xs font-semibold rounded-xl bg-primary text-[var(--imp-color-text-on-primary)] hover:opacity-95 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-sm"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{isRu ? 'Создать агента' : 'Create Agent'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* "Add an agent to this project": the simple window; exact rights open the Share window (one door) */}
+      <AddAgentToProjectDialog
+        open={Boolean(addAgentProject)}
+        project={addAgentProject}
+        alreadyIn={new Set(projectAgentShares.map((sh) => sh.grantee_id))}
+        isRu={isRu}
+        onClose={() => setAddAgentProject(null)}
+        onAdded={handleCloudShareCreated}
+        onAdvanced={() => {
+          const proj = addAgentProject;
+          setAddAgentProject(null);
+          if (proj) setShareModalTarget(projectShareTarget(proj, isRu, 'agent'));
+        }}
+      />
       <ShareModal
         open={Boolean(shareModalTarget)}
         target={shareModalTarget}

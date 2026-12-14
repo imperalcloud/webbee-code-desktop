@@ -60,6 +60,7 @@ import { getConnectivity, subscribeConnectivity, startConnectivity } from './lib
 import { getNextAgentModelTier } from './features/code/codeCommands';
 import { useSectionHints } from './components/SectionHintBar';
 import { api } from './lib/api';
+import { LiveCenterProvider } from './features/verification/LiveCenter';
 import { resolveBootAuthSession, verifyStoredSession } from './lib/authBootstrap';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from './lib/bridge';
 import {
@@ -1636,6 +1637,7 @@ export function App() {
             orchestraFooter: orchestraFooterNode,
           }}
         >
+          <LiveCenterProvider gatewayUrl={settings.gateway_url}>
           {platformCaps.isMobile ? (
             <MobileUltraShell
               token={api.getToken()}
@@ -1729,6 +1731,7 @@ export function App() {
               onClose={showFirstRunWizard ? undefined : () => setWizardOpen(false)}
             />
           )}
+          </LiveCenterProvider>
         </DesktopShellProvider>
       </ImperalUIProvider>
     </I18nProvider>

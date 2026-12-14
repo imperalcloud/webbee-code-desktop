@@ -74,8 +74,8 @@ export const RemoteControlPanel: React.FC<{
         <div className="min-w-0">
           <div className="text-[12px] font-semibold text-[var(--imp-color-text)]">
             {sessionId
-              ? isRu ? 'Удалённое управление этой сессией' : 'Remote control of this session'
-              : isRu ? 'Удалённое управление всеми сессиями' : 'Remote control of all sessions'}
+              ? isRu ? 'Remote Control этой сессией' : 'Remote Control of this session'
+              : isRu ? 'Remote Control всеми сессиями' : 'Remote Control of all sessions'}
           </div>
           <div className="text-2xs text-[var(--imp-color-text-muted)] truncate">
             {sessionId ? sessionTitle || sessionId : isRu ? 'Действует для каждой сессии и новых, если у сессии нет своей настройки' : 'Applies to every session and new ones, unless a session has its own'}
@@ -87,8 +87,8 @@ export const RemoteControlPanel: React.FC<{
       {/* what remote control is, in one plain paragraph (owner 12-13) */}
       <p className="text-xs leading-snug text-[var(--imp-color-text-muted)]">
         {isRu
-          ? 'Удалённое управление - защищённый канал между твоими устройствами. Сессию, которая идёт в терминале или в этом приложении, видно в Telegram, веб-панели, телефоне или на этом десктопе - и оттуда же ей можно писать, останавливать её, отвечать на её вопросы. Канал только твой: вход по твоему аккаунту, каждое действие видно в ленте сессии.'
-          : 'Remote control is a protected channel between your own devices. A session running in the terminal or in this app can be seen in Telegram, the web panel, your phone or this desktop - and written to, stopped and answered from there. The channel is yours only: your own account signs in, and every action shows in the session’s feed.'}
+          ? 'Remote Control - защищённый канал между твоими устройствами. Сессию, которая идёт в терминале или в этом приложении, видно в Telegram, веб-панели, телефоне или на этом десктопе - и оттуда же ей можно писать, останавливать её, отвечать на её вопросы. Канал только твой: вход по твоему аккаунту, каждое действие видно в ленте сессии.'
+          : 'Remote Control is a protected channel between your own devices. A session running in the terminal or in this app can be seen in Telegram, the web panel, your phone or this desktop - and written to, stopped and answered from there. The channel is yours only: your own account signs in, and every action shows in the session’s feed.'}
       </p>
 
       {!status && !error && (
@@ -197,7 +197,7 @@ export const RemoteControlPanel: React.FC<{
                     setNote((isRu ? 'Не выключилось: ' : 'Not turned off: ') + (e instanceof Error ? e.message : String(e)));
                   }
                 }}
-                title={isRu ? 'Выключить удалённое управление везде - для всех сессий' : 'Turn off remote control everywhere - every session'}
+                title={isRu ? 'Выключить Remote Control везде - для всех сессий' : 'Turn off Remote Control everywhere - every session'}
                 question={isRu ? 'Выключить везде?' : 'Turn off everywhere?'}
                 confirmLabel={isRu ? 'Выключить' : 'Turn off'}
                 icon={

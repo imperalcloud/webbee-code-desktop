@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Check, Copy, Square, Volume2 } from 'lucide-react';
 import { UiMarkdown } from '../lib/ui-helpers';
 import { WebbeeAvatar } from './WebbeeAvatar';
+import { ANSWER_COLUMN, AVATAR_GUTTER, MESSAGE_TEXT, USER_COLUMN } from './chatLayout';
 
 /**
  * The one message bubble of every chat (owner 12-13: the agent chat looked like another product - other sizes,
@@ -74,19 +75,16 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       onMouseLeave={() => onHoverChange?.(false)}
     >
       {!isUser && (
-        <div className="w-8 shrink-0 hidden sm:flex items-end justify-center mr-1">
-          {showAvatar && (
-            <div className="mb-0.5">
-              <WebbeeAvatar size="sm" />
-            </div>
-          )}
+        <div className={`${AVATAR_GUTTER} items-start pt-0.5`}>
+          {/* beside the start of the answer, not under it by the time line (owner 12-14) */}
+          {showAvatar && <WebbeeAvatar size="sm" />}
         </div>
       )}
 
-      <div className="flex flex-col gap-1.5 min-w-0 max-w-[90%] sm:max-w-[82%] md:max-w-[75%]">
+      <div className={`flex flex-col gap-1.5 ${isUser ? USER_COLUMN : ANSWER_COLUMN}`}>
         {above}
         <div
-          className={`group relative px-3.5 py-2.5 text-[13.5px] leading-relaxed select-text ${radius} ${
+          className={`group relative px-3.5 py-2.5 ${MESSAGE_TEXT} select-text ${radius} ${
             isUser ? 'bg-blue-600 text-white shadow-sm' : 'bg-panel border border-hair text-body'
           }`}
         >

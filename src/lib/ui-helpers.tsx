@@ -1,6 +1,6 @@
 import React, { useEffect, createContext, useContext, useMemo } from 'react';
 import { setUiLanguage } from './acceptLanguage';
-import { DeclarativeRenderer, UINode } from '@imperal/ui-kit';
+import { DeclarativeRenderer, DMarkdown, UINode } from '@imperal/ui-kit';
 import type { LanguageMode } from '../types';
 import { EN_MESSAGES } from './i18n/en';
 import { RU_CORE_MESSAGES } from './i18n/ruCore';
@@ -63,6 +63,20 @@ export function useI18n(): I18nContextValue {
  * exact Imperal Panel visual grammar and design tokens.
  */
 
+class MarkdownFallback extends React.Component<{ content: string; children: React.ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidUpdate(prev: { content: string }) {
+    if (prev.content !== this.props.content && this.state.failed) this.setState({ failed: false });
+  }
+  render() {
+    if (this.state.failed) return <div className="whitespace-pre-wrap break-words">{this.props.content}</div>;
+    return this.props.children;
+  }
+}
+
 export const UiMarkdown: React.FC<{ content: string; className?: string }> = ({
   content,
   className,
@@ -71,9 +85,13 @@ export const UiMarkdown: React.FC<{ content: string; className?: string }> = ({
     type: 'markdown',
     props: { content },
   };
+  // a message whose Markdown cannot be drawn still shows its words (owner 12-14: "This section failed to render"
+  // stood in place of an answer) - the plain text, never an empty error box
   return (
     <div className={className ? `imp-ui-markdown ${className}` : 'imp-ui-markdown'}>
-      <DeclarativeRenderer node={node} />
+      <MarkdownFallback content={content}>
+        <DMarkdown node={node} />
+      </MarkdownFallback>
     </div>
   );
 };
@@ -198,6 +216,25 @@ export function formatIsoShort(iso?: string | null): string {
 }
 
 /** The exact moment, date and time, in the person's locale and time zone: "13 Dec 2026, 00:41". */
+/** The time under a message (owner 12-14: "Dec 14, 2026 at 02:01 AM" under every line was noise): today - the time;
+ *  this year - day, month and time; older - with the year. The exact moment stays in the hover title. */
+export function formatMessageTime(iso?: string | null, now: Date = new Date()): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const sameDay = d.toDateString() === now.toDateString();
+  const opts: Intl.DateTimeFormatOptions = sameDay
+    ? { hour: '2-digit', minute: '2-digit' }
+    : d.getFullYear() === now.getFullYear()
+      ? { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }
+      : { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' };
+  try {
+    return new Intl.DateTimeFormat(undefined, opts).format(d);
+  } catch {
+    return d.toISOString();
+  }
+}
+
 export function formatIsoExact(iso?: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);

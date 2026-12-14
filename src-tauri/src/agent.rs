@@ -46,6 +46,8 @@ const PLAN_SAFE_TOOLS: &[&str] = &[
     "grep",
     "repo_profile",
     "orient",
+    "outline",
+    "read_symbol",
 ];
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -59,6 +61,13 @@ pub struct ChatAttachment {
     pub content_preview: Option<String>,
     #[serde(default)]
     pub size_bytes: Option<u64>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct FileRef {
+    pub file_id: String,
+    #[serde(default)]
+    pub name: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -80,6 +89,9 @@ pub struct StartTurnRequest {
     pub conversation_id: Option<String>,
     #[serde(default)]
     pub attachments: Option<Vec<ChatAttachment>>,
+    /// files from the file bus by number, sent as the gateway's attachments field (2761d1a)
+    #[serde(default)]
+    pub file_refs: Option<Vec<FileRef>>,
     #[serde(default)]
     pub gateway_url: Option<String>,
     #[serde(default)]
@@ -596,6 +608,8 @@ pub enum LocalAgentTool {
     MultiEdit,
     Bash,
     RepoProfile,
+    Outline,
+    ReadSymbol,
 }
 
 pub const SUPPORTED_LOCAL_TOOLS: &[&str] = &[
@@ -611,6 +625,8 @@ pub const SUPPORTED_LOCAL_TOOLS: &[&str] = &[
     "bash",
     "repo_profile",
     "orient",
+    "outline",
+    "read_symbol",
 ];
 
 impl LocalAgentTool {
@@ -626,6 +642,8 @@ impl LocalAgentTool {
             "multi_edit" => Some(Self::MultiEdit),
             "bash" => Some(Self::Bash),
             "repo_profile" | "orient" => Some(Self::RepoProfile),
+            "outline" => Some(Self::Outline),
+            "read_symbol" => Some(Self::ReadSymbol),
             _ => None,
         }
     }
@@ -755,6 +773,58 @@ fn change_place(target: &std::path::Path) -> Value {
     }
 }
 
+/// A number argument as the terminal webbee takes it (`int(a.get(...))`): a JSON number or a number written as
+/// text ("59"). Models often send numbers as strings; before, the desktop ignored them and read the whole file while
+/// the kernel counted the window it asked for (owner 12-14, Ignat: "lines 1-59" asked, "1-260" returned).
+fn arg_num(args: &Value, key: &str) -> Option<u64> {
+    match args.get(key)? {
+        Value::Number(n) => n.as_u64().or_else(|| n.as_f64().filter(|f| *f >= 0.0).map(|f| f as u64)),
+        Value::String(s) => s.trim().parse::<f64>().ok().filter(|f| *f >= 0.0).map(|f| f as u64),
+        _ => None,
+    }
+}
+
+/// The declarations of a code file, line by line - the terminal webbee's outline for any language, read by the line's
+/// first words (no parser): what a part is called and where it starts. Top-level and one level in.
+fn outline_parts(text: &str) -> Vec<(usize, usize, String, String)> {
+    const KEYS: [&str; 34] = [
+        "export default async function ", "export default function ", "export async function ", "export function ",
+        "export const ", "export let ", "export class ", "export interface ", "export type ", "export enum ",
+        "async function ", "function ", "class ", "interface ", "type ", "enum ", "const ", "let ",
+        "async def ", "def ", "pub(crate) async fn ", "pub(crate) fn ", "pub async fn ", "pub fn ", "async fn ", "fn ",
+        "pub struct ", "struct ", "pub enum ", "pub trait ", "trait ", "impl ", "func ", "module ",
+    ];
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let indent = line.len() - line.trim_start().len();
+        if indent > 4 {
+            continue;
+        }
+        let t = line.trim_start();
+        for k in KEYS {
+            if let Some(rest) = t.strip_prefix(k) {
+                let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$').collect();
+                if name.is_empty() && !k.starts_with("impl") {
+                    break;
+                }
+                let name = if name.is_empty() { rest.chars().take(40).collect() } else { name };
+                out.push((i + 1, indent, name, k.trim().to_string()));
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// A numbered window of lines, the way read_file shows them
+fn numbered(lines: &[&str], from: usize, to: usize) -> String {
+    let mut s = String::new();
+    for (i, l) in lines[from - 1..to].iter().enumerate() {
+        s.push_str(&format!("{:>6}\t{}\n", from + i, l));
+    }
+    s
+}
+
 pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Value {
     let Some(kind) = LocalAgentTool::from_name(tool) else {
         return json!({
@@ -784,16 +854,8 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
             let text = String::from_utf8_lossy(&raw);
             let lines: Vec<&str> = text.lines().collect();
             let total = lines.len();
-            let offset = args
-                .get("offset")
-                .and_then(|v| v.as_u64())
-                .map(|n| n.saturating_sub(1) as usize)
-                .unwrap_or(0);
-            let limit = args
-                .get("limit")
-                .and_then(|v| v.as_u64())
-                .map(|n| n as usize)
-                .unwrap_or(400);
+            let offset = arg_num(args, "offset").map(|n| n.saturating_sub(1) as usize).unwrap_or(0);
+            let limit = arg_num(args, "limit").filter(|n| *n > 0).map(|n| n as usize).unwrap_or(400);
             let start = offset.min(total);
             let end = (start + limit).min(total);
             let mut out = format!("File: {} ({} lines total, showing {}-{})\n", path, total, start + 1, end);
@@ -805,7 +867,7 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
 
         LocalAgentTool::ListDir => {
             let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-            let depth = args.get("depth").and_then(|v| v.as_u64()).unwrap_or(1).clamp(1, 3) as usize;
+            let depth = arg_num(args, "depth").unwrap_or(1).clamp(1, 3) as usize;
             let target = match workspace::resolve_within_workspace(workspace_root, rel) {
                 Ok(p) => p,
                 Err(e) => return json!({ "ok": false, "content": e }),
@@ -835,7 +897,7 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
             if pattern.is_empty() {
                 return json!({ "ok": false, "content": "missing required argument: pattern" });
             }
-            let max_results = args.get("k").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+            let max_results = arg_num(args, "k").unwrap_or(50) as usize;
             match workspace::search_in_workspace_sync(workspace_root, pattern, false, max_results) {
                 Ok(matches) => {
                     if matches.is_empty() {
@@ -1057,6 +1119,65 @@ pub fn execute_local_tool(workspace_root: &str, tool: &str, args: &Value) -> Val
                 Ok(out) => bash_result(out),
                 Err(e) => json!({ "ok": false, "content": format!("failed to spawn shell: {}", e) }),
             }
+        }
+
+        LocalAgentTool::Outline | LocalAgentTool::ReadSymbol => {
+            let path_owned = match arg_path(args) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "content": e }),
+            };
+            let path = path_owned.as_str();
+            let target = match workspace::resolve_within_workspace(workspace_root, path) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "content": e }),
+            };
+            let text = match fs::read_to_string(&target) {
+                Ok(t) => t,
+                Err(e) => return json!({ "ok": false, "content": format!("cannot read {}: {}", path, e) }),
+            };
+            let lines: Vec<&str> = text.lines().collect();
+            let total = lines.len();
+            let parts = outline_parts(&text);
+            if matches!(LocalAgentTool::from_name(tool), Some(LocalAgentTool::Outline)) {
+                let body: String = parts
+                    .iter()
+                    .map(|(ln, ind, name, kind)| format!("L{}{} {} {}\n", ln, " ".repeat(*ind / 2), kind, name))
+                    .collect();
+                return json!({
+                    "ok": true,
+                    "content": format!("{} ({} lines) - {} parts\n{}", path, total, parts.len(), if body.is_empty() { "(no declarations found - read it with read_file)".to_string() } else { body })
+                });
+            }
+            // read_symbol: "L120-180" / "L120" is a line window; otherwise the part with that name
+            let name = arg_text(args, &["name", "symbol"]).trim().to_string();
+            let window = name.strip_prefix('L').or_else(|| name.strip_prefix('l')).and_then(|r| {
+                let mut it = r.splitn(2, '-');
+                let a = it.next()?.trim().parse::<usize>().ok()?;
+                let b = it.next().map(|x| x.trim().parse::<usize>().ok()).unwrap_or(Some(a + 60))?;
+                Some((a, b))
+            });
+            let (from, to, label) = if let Some((a, b)) = window {
+                (a.max(1).min(total.max(1)), b.max(a).min(total.max(1)), format!("lines {}-{}", a, b))
+            } else {
+                let found = parts.iter().position(|p| p.2 == name).or_else(|| parts.iter().position(|p| p.2.eq_ignore_ascii_case(&name)));
+                let Some(i) = found else {
+                    return json!({ "ok": false, "content": format!("read_symbol: no part named '{}' in {} -- outline(path) lists them", name, path) });
+                };
+                let (start, indent, _, _) = parts[i];
+                let next = parts[i + 1..].iter().find(|p| p.1 <= indent).map(|p| p.0 - 1).unwrap_or(total);
+                let end = next.min(start + 400).max(start);
+                (start, end, name.clone())
+            };
+            if total == 0 {
+                return json!({ "ok": true, "content": format!("{} is empty", path) });
+            }
+            json!({
+                "ok": true,
+                "content": format!("{} - {} (showing {}-{} of {})\n{}", path, label, from, to, total, numbered(&lines, from, to)),
+                "shown_from": from,
+                "shown_to": to,
+                "total_lines": total
+            })
         }
 
         LocalAgentTool::RepoProfile => {
@@ -1335,6 +1456,102 @@ async fn resolve_imperal_id(
     }
 }
 
+/// One row of the repositories map the kernel reads (coding_context["checkouts"], kernel ef53ca12, the same form as
+/// the terminal webbee 71d6d06): every git checkout in the working folder - each repository first, then its worktree
+/// copies - so the model sees where the real repository is and which folders are copies on other branches (owner
+/// 12-14: Ignat's agent stalled on twins of files in .scratch worktrees).
+fn parse_worktrees(porcelain: &str, ws: &Path) -> Vec<Value> {
+    let mut rows: Vec<Value> = Vec::new();
+    let mut main_rel: Option<String> = None;
+    for block in porcelain.split("\n\n") {
+        let mut path = None;
+        let mut head = String::new();
+        let mut branch: Option<String> = None;
+        let mut detached = false;
+        for line in block.lines() {
+            if let Some(p) = line.strip_prefix("worktree ") {
+                path = Some(p.to_string());
+            } else if let Some(h) = line.strip_prefix("HEAD ") {
+                head = h.chars().take(8).collect();
+            } else if let Some(b) = line.strip_prefix("branch ") {
+                branch = Some(b.trim_start_matches("refs/heads/").to_string());
+            } else if line.trim() == "detached" {
+                detached = true;
+            }
+        }
+        let Some(abs) = path else { continue };
+        let abs_path = Path::new(&abs);
+        let rel = match abs_path.strip_prefix(ws) {
+            Ok(r) if r.as_os_str().is_empty() => ".".to_string(),
+            Ok(r) => r.to_string_lossy().to_string(),
+            Err(_) => abs.clone(),
+        };
+        let mut row = json!({ "path": rel, "branch": branch, "head": head, "detached": detached });
+        match &main_rel {
+            None => main_rel = Some(row["path"].as_str().unwrap_or(".").to_string()),
+            Some(m) => {
+                row["worktree_of"] = Value::String(m.clone());
+            }
+        }
+        rows.push(row);
+    }
+    rows
+}
+
+/// The working folder's checkouts: its own repository when the folder is one, else the repositories inside it (3
+/// levels deep, node_modules and hidden folders skipped). At most 40 rows; a row with a field over 300 chars is
+/// dropped (the kernel would drop it anyway).
+pub(crate) fn collect_checkouts(workspace_root: &str) -> Vec<Value> {
+    let ws = fs::canonicalize(workspace_root).unwrap_or_else(|_| Path::new(workspace_root).to_path_buf());
+    let list = |dir: &Path| -> Vec<Value> {
+        crate::workspace::hidden_command("git")
+            .args(["worktree", "list", "--porcelain"])
+            .current_dir(dir)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| parse_worktrees(&String::from_utf8_lossy(&o.stdout), &ws))
+            .unwrap_or_default()
+    };
+    let mut rows: Vec<Value> = Vec::new();
+    if ws.join(".git").exists() {
+        rows = list(&ws);
+    } else {
+        let mut stack = vec![(ws.clone(), 0usize)];
+        while let Some((dir, depth)) = stack.pop() {
+            if depth > 3 || rows.len() >= 40 {
+                continue;
+            }
+            let git = dir.join(".git");
+            if dir != ws && git.is_dir() {
+                for r in list(&dir) {
+                    let p = r["path"].as_str().unwrap_or("").to_string();
+                    if !rows.iter().any(|x| x["path"].as_str() == Some(p.as_str())) {
+                        rows.push(r);
+                    }
+                }
+                continue;
+            }
+            if let Ok(rd) = fs::read_dir(&dir) {
+                for e in rd.flatten() {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if name == "node_modules" || (name.starts_with('.') && name != ".scratch") {
+                        continue;
+                    }
+                    if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                        stack.push((e.path(), depth + 1));
+                    }
+                }
+            }
+        }
+    }
+    rows.retain(|r| {
+        ["path", "branch", "worktree_of"].iter().all(|k| r[*k].as_str().map(|v| v.len() <= 300).unwrap_or(true))
+    });
+    rows.truncate(40);
+    rows
+}
+
 fn build_coding_context_json(
     workspace_root: &str,
     mode: &str,
@@ -1364,9 +1581,13 @@ fn build_coding_context_json(
         "tree": tree.join("\n"),
         "repo_key": repo_key,
         "repo_root": root_path.to_string_lossy().to_string(),
+        "checkouts": collect_checkouts(workspace_root),
         "client_os": client_os,
         "client_version": CLIENT_VERSION,
         "client_capabilities": CLIENT_CAPABILITIES,
+        // the local tools this client runs - the kernel offers the model only these (owner 12-14: read_symbol came
+        // to the desktop, which did not have it: "unsupported local tool")
+        "client_tools": SUPPORTED_LOCAL_TOOLS,
         "mode": mode,
     });
 
@@ -1520,6 +1741,8 @@ async fn post_result_or_note(
                     "session_id": session_id,
                     "type": "note",
                     "req_id": req_id,
+                    // the screen says it in people's words by this code; the raw line stays as the details
+                    "code": "result_undelivered",
                     "text": format!("Could not deliver {} result to gateway after retries (req {}: {})", label, req_id, reason),
                 }),
                 session_id,
@@ -1677,6 +1900,17 @@ pub async fn start_agent_turn(
         }
         // spec v1 R/§D: no `marathon` flag and no separate goal -- the kernel names the turn's shape (the gateway
         // has ignored the flag since K2); `marathon` stays only as this window's own end rule for the stream
+        if let Some(files) = req.file_refs.as_ref().filter(|f| !f.is_empty()) {
+            let list: Vec<Value> = files
+                .iter()
+                .filter(|f| !f.file_id.trim().is_empty())
+                .take(20)
+                .map(|f| json!({ "file_id": f.file_id, "name": f.name }))
+                .collect();
+            if !list.is_empty() {
+                obj.insert("attachments".to_string(), Value::Array(list));
+            }
+        }
         if let Some(goal) = req.goal.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != req.task.trim()) {
             obj.insert("goal".to_string(), Value::String(goal.to_string()));
         }
@@ -2493,6 +2727,7 @@ pub async fn stop_agent_turn(
                 json!({
                     "session_id": sid,
                     "type": "note",
+                    "code": "cancel_unconfirmed",
                     "text": "Stopped in this window; Imperal Cloud did not confirm the cancel -- the turn may still finish there.",
                 }),
                 &sid,
@@ -2824,6 +3059,54 @@ mod tests {
     }
 
     #[test]
+    fn test_read_window_taken_from_numbers_written_as_text() {
+        let dir = std::env::temp_dir().join(format!("webbee-read-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.to_string_lossy().to_string();
+        let body: String = (1..=260).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(dir.join("f.txt"), body).unwrap();
+        let r = execute_local_tool(&root, "read_file", &json!({ "path": "f.txt", "offset": "1", "limit": "59" }));
+        let c = r["content"].as_str().unwrap();
+        assert!(c.contains("showing 1-59"), "{c}");
+        let r2 = execute_local_tool(&root, "read_file", &json!({ "path": "f.txt", "offset": 60, "limit": 10 }));
+        assert!(r2["content"].as_str().unwrap().contains("showing 60-69"));
+    }
+
+    #[test]
+    fn test_worktree_porcelain_gives_the_repositories_map() {
+        let ws = Path::new("/w");
+        let porcelain = "worktree /w/core/sdk\nHEAD 0123456789abcdef\nbranch refs/heads/main\n\nworktree /w/.scratch/lane\nHEAD fedcba9876543210\nbranch refs/heads/lane/ch11\n\nworktree /w/.scratch/old\nHEAD aaaaaaaabbbbbbbb\ndetached\n";
+        let rows = parse_worktrees(porcelain, ws);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["path"], "core/sdk");
+        assert_eq!(rows[0]["branch"], "main");
+        assert_eq!(rows[0]["head"], "01234567");
+        assert!(rows[0].get("worktree_of").is_none());
+        assert_eq!(rows[1]["worktree_of"], "core/sdk");
+        assert_eq!(rows[1]["branch"], "lane/ch11");
+        assert_eq!(rows[2]["detached"], true);
+        assert!(rows[2]["branch"].is_null());
+    }
+
+    #[test]
+    fn test_outline_and_read_symbol_like_the_terminal() {
+        let dir = std::env::temp_dir().join(format!("webbee-outline-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.to_string_lossy().to_string();
+        std::fs::write(dir.join("m.ts"), "import x from 'y';\nexport function alpha() {\n  return 1;\n}\n\nexport const beta = () => 2;\n").unwrap();
+        let o = execute_local_tool(&root, "outline", &json!({ "path": "m.ts" }));
+        let oc = o["content"].as_str().unwrap();
+        assert!(oc.contains("L2") && oc.contains("alpha") && oc.contains("beta"), "{oc}");
+        let r = execute_local_tool(&root, "read_symbol", &json!({ "path": "m.ts", "name": "alpha" }));
+        let rc = r["content"].as_str().unwrap();
+        assert!(rc.contains("return 1") && !rc.contains("beta"), "{rc}");
+        let w = execute_local_tool(&root, "read_symbol", &json!({ "path": "m.ts", "name": "L5-6", "target": "local" }));
+        assert!(w["content"].as_str().unwrap().contains("showing 5-6"), "{}", w);
+        let miss = execute_local_tool(&root, "read_symbol", &json!({ "path": "m.ts", "name": "gamma" }));
+        assert_eq!(miss["ok"], false);
+    }
+
+    #[test]
     fn test_change_diff_counts_what_really_changed() {
         let d = change_diff("a.ts", "one\ntwo\nthree\n", "one\nTWO\nTWO2\nthree\n");
         assert!(d.starts_with("--- a/a.ts\n+++ b/a.ts\n@@ -2,1 +2,2 @@\n"), "{d}");
@@ -2852,6 +3135,8 @@ mod tests {
             "bash",
             "repo_profile",
             "orient",
+            "outline",
+            "read_symbol",
         ];
         assert_eq!(SUPPORTED_LOCAL_TOOLS, expected_local_tools.as_slice());
 
@@ -2873,6 +3158,8 @@ mod tests {
             "grep",
             "repo_profile",
             "orient",
+            "outline",
+            "read_symbol",
         ];
         assert_eq!(PLAN_SAFE_TOOLS, expected_plan_safe.as_slice());
 

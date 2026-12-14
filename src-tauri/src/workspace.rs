@@ -1464,3 +1464,142 @@ mod tests {
         ));
     }
 }
+
+
+/// One repository's share of what an agent changed: files not committed yet and commits made since the agent began.
+#[derive(Debug, Serialize, Clone)]
+pub struct RepoChanges {
+    pub path: String,
+    pub rel: String,
+    pub branch: String,
+    pub files: Vec<GitFileStatus>,
+    pub commits: Vec<CommitRow>,
+    /// the commits are the repository's latest, made before the agent began (it has none of its own yet)
+    pub before_agent: bool,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct CommitRow {
+    pub hash: String,
+    pub when: i64,
+    pub subject: String,
+}
+
+fn porcelain_files(porcelain: &str) -> Vec<GitFileStatus> {
+    let mut files = Vec::new();
+    for line in porcelain.lines() {
+        if line.len() < 4 {
+            continue;
+        }
+        let bytes = line.as_bytes();
+        let x = bytes[0] as char;
+        let y = bytes[1] as char;
+        let status = line[..2].trim().to_string();
+        files.push(GitFileStatus {
+            path: line[3..].trim().trim_matches('"').to_string(),
+            code: status.clone(),
+            status,
+            staged: x != ' ' && x != '?',
+            unstaged: y != ' ' && y != '?',
+            untracked: x == '?' && y == '?',
+        });
+    }
+    files
+}
+
+fn parse_commits(log: &str) -> Vec<CommitRow> {
+    log.lines()
+        .filter_map(|l| {
+            let mut it = l.splitn(3, '\t');
+            let hash = it.next()?.trim().to_string();
+            let when = it.next()?.trim().parse().ok()?;
+            let subject = it.next().unwrap_or("").trim().to_string();
+            (!hash.is_empty()).then_some(CommitRow { hash, when, subject })
+        })
+        .collect()
+}
+
+/// What the agent changed in its folder (owner 12-14: "Changes" always showed nothing - it looked only at the
+/// folder's own uncommitted diff, while agents work in the repositories and worktrees inside it and commit as
+/// they go). Every checkout of the folder (the same map the agent's turn carries) that has uncommitted files or
+/// commits since `since_secs`; quiet checkouts are left out.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn agent_changes(root: String, since_secs: Option<i64>) -> Result<Vec<RepoChanges>, String> {
+    let ws = fs::canonicalize(&root).map_err(|e| format!("Workspace error: {}", e))?;
+    let mut out = Vec::new();
+    for row in crate::agent::collect_checkouts(&ws.to_string_lossy()) {
+        let rel = row["path"].as_str().unwrap_or(".").to_string();
+        let abs = if Path::new(&rel).is_absolute() { PathBuf::from(&rel) } else if rel == "." { ws.clone() } else { ws.join(&rel) };
+        let dir = abs.to_string_lossy().to_string();
+        let run = |args: &[&str]| {
+            hidden_command("git")
+                .args(["-C", &dir, "-c", "core.quotepath=off"])
+                .args(args)
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+                .unwrap_or_default()
+        };
+        let files = porcelain_files(&run(&["status", "--porcelain=v1"]));
+        let mut commits = match since_secs {
+            Some(s) if s > 0 => parse_commits(&run(&["log", &format!("--since=@{}", s), "--format=%h%x09%ct%x09%s", "-n", "30"])),
+            _ => Vec::new(),
+        };
+        // the folder's own repository is always shown (owner 12-14: "imperal-mcp is a repository, yet empty"):
+        // a clean tree with no new commits still names its branch and its latest commits, marked as before the agent
+        let own = rel == "." || abs == ws;
+        let mut before_agent = false;
+        if files.is_empty() && commits.is_empty() {
+            if !own {
+                continue;
+            }
+            commits = parse_commits(&run(&["log", "--format=%h%x09%ct%x09%s", "-n", "10"]));
+            before_agent = true;
+        }
+        out.push(RepoChanges {
+            path: dir,
+            rel,
+            branch: row["branch"].as_str().map(str::to_string).unwrap_or_else(|| {
+                row["head"].as_str().map(|h| format!("@{}", h)).unwrap_or_default()
+            }),
+            files,
+            commits,
+            before_agent,
+        });
+    }
+    // the work in progress first: repositories with uncommitted files, then those with fresh commits
+    out.sort_by(|a, b| (b.files.len() > 0).cmp(&(a.files.len() > 0)).then(b.commits.len().cmp(&a.commits.len())));
+    Ok(out)
+}
+
+/// One commit as a diff: its message and patch.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn git_show_commit(root: String, hash: String) -> Result<String, String> {
+    if hash.is_empty() || hash.len() > 40 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("not a commit id".into());
+    }
+    let out = hidden_command("git")
+        .args(["-C", &root, "-c", "core.quotepath=off", "show", "--format=commit %h%n%s%n", "--patch", &hash])
+        .output()
+        .map_err(|e| format!("git show failed: {}", e))?;
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+#[cfg(test)]
+mod agent_changes_tests {
+    use super::*;
+
+    #[test]
+    fn test_changes_read_from_porcelain_and_log() {
+        let f = porcelain_files(" M src/a.rs\n?? new.txt\nA  b.ts\n");
+        assert_eq!(f.len(), 3);
+        assert_eq!(f[0].path, "src/a.rs");
+        assert!(f[1].untracked);
+        assert!(f[2].staged);
+        let c = parse_commits("ab12cd3\t1765700000\tFix the thing\nbad line\n");
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].subject, "Fix the thing");
+    }
+}
+

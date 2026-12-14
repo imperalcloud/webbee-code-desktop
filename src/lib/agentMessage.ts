@@ -57,7 +57,8 @@ export function parseAgentMessage(content: string | null | undefined): ParsedAge
     const lines = body.split('\n');
     const thread = THREAD_RE.exec(lines[0]?.trim() ?? '');
     if (thread) {
-      about = (thread[1] ?? '').trim();
+      // the kernel's own hint to the models ("; expects an answer -- reply with reply_to='…'") is not the topic
+      about = (thread[1] ?? '').replace(/;?\s*expects an answer\b[\s\S]*$/i, '').trim();
       body = lines.slice(1).join('\n').trim();
     }
   }

@@ -44,7 +44,10 @@ const KIND_LOOK: Record<string, { icon: React.ReactNode; en: string; ru: string 
 function errText(err: unknown): string {
   // the built-in cloud storage is not browsable through the storages' door yet (gateway): say so plainly
   if (err instanceof ApiRequestError && err.errorCode === 'source_not_found') {
-    return 'Files in this storage cannot be opened yet - the gateway update for it is on its way. / Файлы этого хранилища пока не открываются - обновление шлюза уже в работе.';
+    // one language, the person's (owner 12-14: the message was written in two at once)
+    return document.documentElement.lang?.toLowerCase().startsWith('ru')
+      ? 'Файлы этого хранилища пока не открываются - обновление уже в работе.'
+      : 'Files in this storage cannot be opened yet - the update for it is on its way.';
   }
   if (err instanceof ApiRequestError) return err.detail || err.message;
   return err instanceof Error ? err.message : String(err);

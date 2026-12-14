@@ -1,5 +1,6 @@
 import React from 'react';
 import { CircleStop, Wallet } from 'lucide-react';
+import { ANSWER_COLUMN, AVATAR_GUTTER } from './chatLayout';
 
 /**
  * Why the agent's turn stopped, in words and with what to do (kernel c1a1df6b sends final.stop_reason + code; the
@@ -35,8 +36,8 @@ export const AgentStopNotice: React.FC<{
       : '';
   return (
     <div className="flex justify-start" data-testid={`agent-stop-${reason}`}>
-      <div className="w-8 shrink-0 hidden sm:block mr-1" aria-hidden="true" />
-      <div className="min-w-0 max-w-[90%] sm:max-w-[82%] md:max-w-[75%] rounded-2xl rounded-bl-sm border border-amber-500/35 bg-amber-500/[0.06] px-3.5 py-2.5">
+      <div className={AVATAR_GUTTER} aria-hidden="true" />
+      <div className={`${ANSWER_COLUMN} rounded-2xl rounded-bl-sm border border-amber-500/35 bg-amber-500/[0.06] px-3.5 py-2.5`}>
         <div className="flex items-center gap-1.5 text-[13px] font-semibold text-body">
           {credits ? <Wallet className="h-3.5 w-3.5 text-amber-500 shrink-0" /> : <CircleStop className="h-3.5 w-3.5 text-amber-500 shrink-0" />}
           {title}

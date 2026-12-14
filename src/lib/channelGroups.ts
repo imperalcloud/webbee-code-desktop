@@ -75,6 +75,18 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
   const surface = (strVal(conv.surface) || strVal(conv.primary_surface) || strVal(conv.source)).toLowerCase();
   const kind = (strVal(conv.kind) || strVal(conv.type)).toLowerCase();
 
+  // an agent's own thread (an MCP session's conversation is "mcp-<user>-<tail>"): its own group, not "Other"
+  // (owner 12-14: "the agents' chats and the others must be told apart")
+  if (strVal(conv.id).startsWith('mcp-') || ['mcp', 'agent', 'external-agent'].includes(surface) || kind === 'mcp') {
+    return {
+      id: 'room_agents',
+      nameEn: 'Agents',
+      nameRu: 'Агенты',
+      kind: 'agents',
+      order: CHANNEL_ORDER.agents,
+    };
+  }
+
   if (kind === 'automation' || ['background', 'automation', 'cron', 'scheduler'].includes(surface)) {
     return {
       id: 'room_automations',
@@ -286,6 +298,8 @@ export function originPhrase(kind: string, isRu: boolean, roomName?: string): st
       return isRu ? 'из терминала' : 'from the terminal';
     case 'automation':
       return isRu ? 'автоматизация' : 'automation';
+    case 'agents':
+      return isRu ? 'чат агента' : "an agent's chat";
     case 'room':
       return roomName ? (isRu ? `комната «${roomName}»` : `room “${roomName}”`) : '';
     default:

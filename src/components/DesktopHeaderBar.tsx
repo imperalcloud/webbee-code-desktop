@@ -4,7 +4,8 @@ import { AppVersionChip } from './AppVersionChip';
 import {
   ChevronDown,
   Coins,
-  Cpu,
+  KeyRound,
+  Sparkles,
   CreditCard,
   ExternalLink,
   HelpCircle,
@@ -33,7 +34,7 @@ import {
   isOwnKeyActive,
   normalizeCloudByollmConfig,
 } from '../features/byollm/byollmMeta';
-import { useVerificationCenter } from '../features/verification';
+import { useLiveCenter } from '../features/verification/LiveCenter';
 import type {
   ByollmSlotKey,
   CloudByollmConfig,
@@ -388,13 +389,8 @@ export const DesktopHeaderBar: React.FC = () => {
     };
   }, [probePlatformConnection, isRu, settings.gateway_url]);
 
-  const verification = useVerificationCenter({
-    token: api.getToken(),
-    gatewayUrl: settings.gateway_url,
-    previewMode: isPreviewRuntime(),
-    pollIntervalMs: 25_000,
-    enabled: true,
-  });
+  // the one live feed (features/verification/LiveCenter), shared with the home
+  const verification = useLiveCenter();
 
   const loadTwoStepSettings = useCallback(async () => {
     if (isPreviewRuntime()) {
@@ -850,12 +846,19 @@ export const DesktopHeaderBar: React.FC = () => {
                 ? 'Подключено'
                 : 'Connected';
 
+  // the dot and the number say themselves what they are (owner 12-14: "what is this 5?")
+  const workingLine =
+    activeSessionsCount > 0
+      ? isRu
+        ? `Сейчас в работе: ${activeSessionsCount} (агенты и задачи)`
+        : `Working now: ${activeSessionsCount} (agents and tasks)`
+      : isRu
+        ? 'Сейчас ничего не работает'
+        : 'Nothing is working now';
   const statusTitle =
     platformConn.state === 'connected'
-      ? `${isRu ? 'Активность Imperal Cloud: агенты, задачи, серверы' : 'Imperal Cloud activity: agents, tasks, servers'}${
-          platformConn.latencyMs != null ? ` · ${platformConn.latencyMs} ms` : ''
-        }`
-      : `${statusLabel}${platformConn.detail ? `: ${platformConn.detail}` : ''}`;
+      ? `${workingLine} · ${isRu ? 'нажми, чтобы увидеть всех' : 'press to see them all'}`
+      : `${statusLabel}${platformConn.detail ? `: ${platformConn.detail}` : ''} · ${workingLine}`;
 
   return (
     <div
@@ -1052,39 +1055,49 @@ export const DesktopHeaderBar: React.FC = () => {
 
         {/* 1. Canonical BYOLLM Quick Control Entry Point */}
         <div className={isUpdateReady ? 'relative hidden sm:block' : 'relative'}>
-          <button
-            type="button"
-            data-testid="header-byollm-btn"
-            onClick={() => setOpenMenu((m) => (m === 'byollm' ? null : 'byollm'))}
-            aria-expanded={openMenu === 'byollm'}
-            title={t('header.byollm_title')}
-            className={`h-7 px-1.5 sm:px-2.5 rounded-lg border inline-flex items-center gap-1 sm:gap-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-              openMenu === 'byollm'
-                ? 'bg-[var(--imp-color-primary)]/16 border-[var(--imp-color-primary)] text-body'
-                : isByollmActive
-                  ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/40 text-body hover:border-[var(--imp-color-primary)]'
-                  : 'bg-app border-hair text-body hover:border-[var(--imp-color-primary)]/50'
-            }`}
+          {/* who answers - Imperal AI or the person's own key (owner 12-14: "one of our most important selling points"):
+              a pill of its own, with the brand's edge; it says plainly what runs now and opens the one switch */}
+          <div
+            className={`rounded-[9px] p-px ${
+              isByollmActive
+                ? 'bg-gradient-to-r from-[var(--imp-color-success)] via-[var(--imp-color-primary)] to-violet-500'
+                : 'bg-gradient-to-r from-[var(--imp-color-primary)] via-violet-500 to-fuchsia-500'
+            } ${openMenu === 'byollm' ? 'shadow-[0_0_0_3px_rgba(99,102,241,0.18)]' : ''}`}
           >
-            <span
-              className={`h-2 w-2 rounded-full shrink-0 ${
+            <button
+              type="button"
+              data-testid="header-byollm-btn"
+              onClick={() => setOpenMenu((m) => (m === 'byollm' ? null : 'byollm'))}
+              aria-expanded={openMenu === 'byollm'}
+              title={
                 isByollmActive
-                  ? 'bg-[var(--imp-color-success)]'
-                  : 'bg-[var(--imp-color-primary)]'
-              }`}
-            />
-            <Cpu className="h-3 w-3 text-primary shrink-0" />
-            <span
-              className={`${
-                isUpdateReady ? 'hidden lg:inline' : 'hidden sm:inline'
-              } max-w-[82px] sm:max-w-[125px] truncate`}
+                  ? isRu
+                    ? `Отвечает твой ключ: ${activeProviderLabel}${activeModelShort ? `, модель ${activeModelShort}` : ''}. Нажми, чтобы сменить`
+                    : `Your own key answers: ${activeProviderLabel}${activeModelShort ? `, model ${activeModelShort}` : ''}. Press to change`
+                  : isRu
+                    ? 'Отвечает Imperal AI - лучшие модели под каждую задачу. Нажми, чтобы подключить свой ключ'
+                    : 'Imperal AI answers - the best model for each task. Press to connect your own key'
+              }
+              className="h-[26px] px-2 sm:px-2.5 rounded-[8px] bg-[var(--imp-color-surface-1,#141419)] hover:bg-[var(--imp-color-surface-2,#1d1d24)] inline-flex items-center gap-1.5 text-xs whitespace-nowrap transition-colors"
             >
-              {isByollmActive
-                ? `${activeProviderLabel}${activeModelShort ? ` · ${activeModelShort}` : ''}`
-                : t('header.byollm_managed')}
-            </span>
-            <ChevronDown className="hidden sm:inline-block h-3 w-3 text-muted shrink-0" />
-          </button>
+              {isByollmActive ? (
+                <KeyRound className="h-3.5 w-3.5 text-[var(--imp-color-success)] shrink-0" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5 text-violet-400 shrink-0" />
+              )}
+              <span className={`${isUpdateReady ? 'hidden lg:inline-flex' : 'hidden sm:inline-flex'} items-baseline gap-1 max-w-[220px] min-w-0`}>
+                <span className="font-semibold text-body truncate">
+                  {isByollmActive ? activeProviderLabel : 'Imperal AI'}
+                </span>
+                <span className="text-2xs text-muted truncate">
+                  {isByollmActive
+                    ? activeModelShort || (isRu ? 'свой ключ' : 'own key')
+                    : isRu ? 'авто' : 'auto'}
+                </span>
+              </span>
+              <ChevronDown className="hidden sm:inline-block h-3 w-3 text-muted shrink-0" />
+            </button>
+          </div>
 
           {openMenu === 'byollm' && (
             <div
@@ -1245,11 +1258,11 @@ export const DesktopHeaderBar: React.FC = () => {
               title={
                 twoStep.enabled
                   ? isRu
-                    ? '2-Step Confirmation Gate: ВКЛ (Webbee спрашивает подтверждение)'
-                    : '2-Step Confirmation Gate: ON (Webbee asks before risky actions)'
+                    ? 'Webbee спрашивает твоё «да» перед важными действиями. Нажми, чтобы изменить'
+                    : 'Webbee asks for your yes before important actions. Press to change'
                   : isRu
-                    ? '2-Step Confirmation Gate: ВЫКЛ (Webbee действует на автомате)'
-                    : '2-Step Confirmation Gate: OFF (Webbee acts automatically)'
+                    ? 'Webbee действует сама, не спрашивая подтверждения. Нажми, чтобы изменить'
+                    : 'Webbee acts on her own, without asking. Press to change'
               }
               className={`h-6 px-1.5 inline-flex items-center justify-center gap-1 rounded-lg border text-2xs font-semibold transition-colors whitespace-nowrap ${
                 openMenu === 'twostep'
@@ -1265,7 +1278,7 @@ export const DesktopHeaderBar: React.FC = () => {
                 <Zap className="h-3 w-3 shrink-0" />
               )}
               <span className="hidden md:inline">
-                {twoStep.enabled ? '2-Step' : isRu ? 'Авто' : 'Auto'}
+                {twoStep.enabled ? (isRu ? 'Спрашивает' : 'Asks first') : isRu ? 'Без вопросов' : 'No asking'}
               </span>
             </button>
 
@@ -1498,12 +1511,13 @@ export const DesktopHeaderBar: React.FC = () => {
                 openBilling?.();
               }}
               className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-card text-xs font-mono text-body transition-colors whitespace-nowrap"
-              title={`${t('app.tokens_balance')}: ${balance.toLocaleString()}${
+              title={`${isRu ? 'Баланс' : 'Balance'}: ${balance.toLocaleString()} ${isRu ? 'кредитов' : 'credits'}${
                 wallet?.plan ? ` · ${wallet.plan}` : ''
-              }`}
+              } · ${isRu ? 'нажми, чтобы пополнить' : 'press to top up'}`}
             >
               <Coins className="h-3 w-3 text-primary shrink-0" />
               <span className="tabular-nums">{balance.toLocaleString()}</span>
+              <span className="hidden lg:inline font-sans text-2xs text-muted">{isRu ? 'кредитов' : 'credits'}</span>
             </button>
           )}
 

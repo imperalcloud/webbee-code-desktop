@@ -129,6 +129,8 @@ pub fn run() {
             workspace::fs_search,
             workspace::git_status,
             workspace::git_diff,
+            workspace::agent_changes,
+            workspace::git_show_commit,
             workspace::git_log,
             rooms::list_rooms_and_conversations,
             rooms::get_conversation_messages,
