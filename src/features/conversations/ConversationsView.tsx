@@ -143,6 +143,7 @@ import {
   type AgentSessionRuntimeState,
 } from './agentSessionsStore';
 import { LocalAgentPane } from './LocalAgentPane';
+import { toolDurationMs } from './toolDuration';
 import {
   UnifiedPromptComposer,
   type UnifiedTtsReplyMode,
@@ -1292,7 +1293,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           diff: diffVal ?? item.diff,
                           place: placeVal ?? item.place,
                           places: placesVal ?? item.places,
-                          durationMs: typeof item.timestamp === 'number' ? Math.max(0, now - item.timestamp) : undefined,
+                          durationMs: toolDurationMs(evt.duration_ms, item.timestamp, now),
                         }
                       : item
                   )

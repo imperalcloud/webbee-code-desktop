@@ -1511,6 +1511,9 @@ async fn handle_stream_frame(
                 // every tool runs in the terminal's own executor (owner 12-14: one executor, nothing hard-coded here);
                 // a newer runner is taken in here, between steps
                 crate::jobs::tool_started(&req_id, &sid_c, &tool, &args);
+                // the call's own run time, measured here where it runs (owner 12-15: a step's time is its call's, never
+                // the gap between two frames the window happened to receive -- `ls -la` was shown as 1560.0s)
+                let mut call_ms: Option<u64> = None;
                 let result_val = match crate::tools_runner::for_step(&ws_c, &gw_c, &tok_c).await {
                     None => {
                         let why = crate::tools_runner::why_not(&ws_c).await;
@@ -1536,10 +1539,16 @@ async fn handle_stream_frame(
                     Some(r) => {
                         let mut v = if r.changes(&tool) {
                             let _write_guard = lock_c.write().await;
-                            crate::tools_runner::call(&r, &tool, &args, &tok_c, &sid_c).await
+                            let t0 = std::time::Instant::now();
+                            let out = crate::tools_runner::call(&r, &tool, &args, &tok_c, &sid_c).await;
+                            call_ms = Some(t0.elapsed().as_millis() as u64);
+                            out
                         } else {
                             let _read_guard = lock_c.read().await;
-                            crate::tools_runner::call(&r, &tool, &args, &tok_c, &sid_c).await
+                            let t0 = std::time::Instant::now();
+                            let out = crate::tools_runner::call(&r, &tool, &args, &tok_c, &sid_c).await;
+                            call_ms = Some(t0.elapsed().as_millis() as u64);
+                            out
                         };
                         // where a changed file is (repository, branch, path) - for the person's eyes
                         let rel = v.get("path").and_then(|p| p.as_str()).map(str::to_string);
@@ -1562,6 +1571,7 @@ async fn handle_stream_frame(
                         "tool": tool,
                         "args": args,
                         "result": result_val,
+                        "duration_ms": call_ms,
                     }),
                     &sid_c,
                 );
