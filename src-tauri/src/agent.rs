@@ -1562,6 +1562,13 @@ async fn handle_stream_frame(
                 };
 
                 crate::jobs::tool_finished(&req_id);
+                // one source of a step's time (owner 12-15): the executor's own measure when it sends one, else ours
+                // around the call; it rides the result to the cloud too, so the kernel and every surface show it
+                let call_ms = result_val.get("duration_ms").and_then(|v| v.as_u64()).or(call_ms);
+                let mut result_val = result_val;
+                if let (Some(ms), Some(o)) = (call_ms, result_val.as_object_mut()) {
+                    o.entry("duration_ms".to_string()).or_insert(json!(ms));
+                }
                 emit_agent_frame(
                     &app_c,
                     json!({

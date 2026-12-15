@@ -1,6 +1,6 @@
 [package]
 name = "webbee-code-desktop"
-version = "0.2.14"
+version = "0.2.15"
 description = "Webbee — Imperal Cloud AI OS Unified Desktop & Mobile App"
 authors = ["Imperal, Inc."]
 edition = "2021"
