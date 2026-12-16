@@ -9,12 +9,7 @@ import {
 } from '@imperal/ui-kit';
 import { ApiRequestError, api } from '../../lib/api';
 import { invokeCommand, isTauriRuntime } from '../../lib/bridge';
-import {
-  extractDeclarativeUiNode,
-  filterMarketplaceCatalogApps,
-  filterMarketplaceCategories,
-  mergeMarketplaceCatalogApps,
-} from '../../lib/marketplaceFilters';
+import { extractDeclarativeUiNode, filterMarketplaceCatalogApps, filterMarketplaceCategories, mergeMarketplaceCatalogApps } from '@imperal/ui-kit/shell';
 import { UiAlert, UiEmpty, formatIsoShort, useI18n } from '../../lib/ui-helpers';
 import {
   AppCard,

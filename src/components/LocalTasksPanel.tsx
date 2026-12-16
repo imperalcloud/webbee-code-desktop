@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Bot, ChevronDown, ChevronRight, Cloud, Laptop, MoveDownRight, Square, Terminal, Trash2, Wrench } from 'lucide-react';
 import { DangerButton } from './DangerButton';
-import { KeyCaps } from './KeyCaps';
+import { KeyCaps } from '@imperal/ui-kit/shell';
 import { api } from '../lib/api';
 import { cancelJob, forgetJob, jobLog, sendToBackground, sinceText, stopHeld, type LocalWork } from '../lib/localJobs';
 import type { OrchestraAgentSession } from '../features/verification/types';

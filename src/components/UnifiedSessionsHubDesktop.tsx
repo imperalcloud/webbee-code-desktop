@@ -1,5 +1,5 @@
 import React from 'react';
-import { UnifiedSessionsHub, type UnifiedSessionsHubProps } from './UnifiedSessionsHub';
+import { UnifiedSessionsHub, type UnifiedSessionsHubProps } from '@imperal/ui-kit/work';
 import { LocalTasksPanel, localRunningCount } from './LocalTasksPanel';
 import { ServersQuickList } from './ServersQuickList';
 import { RemoteControlPanel, remoteSummary } from './RemoteControlPanel';

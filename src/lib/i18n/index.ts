@@ -1,3 +1,4 @@
+import { setTextSource } from '@imperal/ui-kit/work';
 /**
  * The interface languages: one file per language in src/locales (owner 12-16: "все языки в своём файле, добавление
  * файла с языком сразу даёт новый язык программе"). Every *.json there is found at build time - no list to edit:
@@ -139,3 +140,13 @@ export function textGroup<T = Record<string, unknown>>(locale: string, prefix: s
   }
   return out as T;
 }
+
+// the kit's pieces speak through these same language files (one translator for the desktop and the kit); set once,
+// where the words live, so the app and the tests both have it
+setTextSource({
+  get locale() {
+    return currentLocale();
+  },
+  t: tx,
+  tCount: txCount,
+});

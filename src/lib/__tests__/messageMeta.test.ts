@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readMessageMeta } from '../../components/MessageMetaRow';
+import { readMessageMeta } from '@imperal/ui-kit/work';
 
 describe('what an answer cost, as in the panel (owner 12-12)', () => {
   it('reads the charged split from the top level or metadata', () => {

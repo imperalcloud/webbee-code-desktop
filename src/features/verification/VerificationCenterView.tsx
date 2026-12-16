@@ -16,9 +16,9 @@ import {
   type ResolvedLocale,
 } from '../../lib/ui-helpers';
 import { AgentsPanel } from './components/AgentsPanel';
-import { ApprovalsPanel } from './components/ApprovalsPanel';
-import { DeviceVerifyCard } from './components/DeviceVerifyCard';
-import { SessionsPanel } from './components/SessionsPanel';
+import { ApprovalsPanel } from '@imperal/ui-kit/work';
+import { DeviceVerifyCard } from '@imperal/ui-kit/work';
+import { SessionsPanel } from '@imperal/ui-kit/work';
 import { getVerificationCopy } from './i18n';
 import {
   useVerificationCenter,

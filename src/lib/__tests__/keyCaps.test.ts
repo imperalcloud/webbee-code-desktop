@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitShortcut } from '../../components/KeyCaps';
+import { splitShortcut } from '@imperal/ui-kit/shell';
 
 describe('a shortcut as separate keys (owner 12-12)', () => {
   it('splits mac symbols and plus-joined keys', () => {

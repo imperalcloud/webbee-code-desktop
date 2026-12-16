@@ -1,11 +1,11 @@
 import { AgentAccessPanel } from '../../components/AgentAccessPanel';
-import { SidebarSectionHeader, SidebarTop, sidebarIconButtonClass, sidebarSectionClass, useSectionOpen } from '../../components/SidebarSection';
-import { EmptyActions } from '../../components/EmptyActions';
-import { cleanAgentName } from '../../components/HiveResidents';
+import { SidebarSectionHeader, SidebarTop, sidebarIconButtonClass, sidebarSectionClass, useSectionOpen } from '@imperal/ui-kit/shell';
+import { EmptyActions } from '@imperal/ui-kit/work';
+import { cleanAgentName } from '@imperal/ui-kit/work';
 import { OPEN_AGENT_EVENT, takeOpenAgentRequest } from '../../lib/openAgentRequest';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AgentReplyBox } from '../../components/AgentReplyBox';
-import { IdChip } from '../../components/IdChip';
+import { IdChip } from '@imperal/ui-kit/work';
 import { OPEN_AGENTS_TARGET_EVENT, takePendingAgentsTarget, type AgentsTarget } from '../../lib/agentsNavigation';
 import {
   AlertTriangle,

@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { api, DEFAULT_PANEL_URL, DeviceAuthResponse } from '../../lib/api';
 import { openExternalUrl } from '../../lib/bridge';
-import { ImperalLogo } from '../../components/BrandIcons';
+import { ImperalLogo } from '@imperal/ui-kit/shell';
 import { usePlatformCapabilities } from '../mobile/platform';
 import { UserAccount } from '../../types';
 import { DevicePairingCard } from '../../components/DevicePairingCard';

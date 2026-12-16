@@ -21,8 +21,8 @@ import type {
 import { api, ApiRequestError } from '../../lib/api';
 import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
 import { UiAlert, UiBadge, UiEmpty, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
-import { useOptionalDesktopShell } from '../../components/DesktopShellContext';
-import { AiEngineSwitch } from '../../components/AiEngineSwitch';
+import { useOptionalDesktopShell } from '@imperal/ui-kit/shell';
+import { AiEngineSwitch } from '@imperal/ui-kit/work';
 import {
   IMPERAL_AI_LABEL,
   isOwnKeyActive,

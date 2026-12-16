@@ -1,5 +1,5 @@
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
-import { PAGE_BAR_H, sidebarRowClass } from '../../components/SidebarSection';
+import { PAGE_BAR_H, sidebarRowClass } from '@imperal/ui-kit/shell';
 import { AppVersionChip } from '../../components/AppVersionChip';
 import React, { useState, useEffect, useCallback } from 'react';
 import { ServerConnections } from '../../components/ServerConnections';

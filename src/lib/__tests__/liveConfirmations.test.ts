@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isLiveConfirmation } from '../../features/verification/liveConfirmations';
+import { isLiveConfirmation } from '@imperal/ui-kit/work';
 import type { ConfirmationGate } from '../../features/verification/types';
 
 const gate = (over: Partial<ConfirmationGate>): ConfirmationGate =>

@@ -18,10 +18,7 @@ import {
   OpenRouterOAuthExchangeResponse,
   OpenRouterOAuthStartResponse,
 } from '../types';
-import {
-  filterMarketplaceCatalogApps,
-  filterMarketplaceCategories,
-} from './marketplaceFilters';
+import { filterMarketplaceCatalogApps, filterMarketplaceCategories } from '@imperal/ui-kit/shell';
 
 export const DEFAULT_GATEWAY_URL = 'https://auth.imperal.io';
 export const DEFAULT_PANEL_URL = 'https://panel.imperal.io';

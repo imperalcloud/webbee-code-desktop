@@ -2,7 +2,7 @@ import { api } from './api';
 import { playWebbeeNotificationSound } from './notifications';
 import { setBellUnseenForBadge } from './appBadge';
 import { isPreviewRuntime } from './ui-helpers';
-import type { BellSource } from '../components/NotificationBell';
+import type { BellSource } from '@imperal/ui-kit/shell';
 
 /** the bell on this desktop: the gateway's records (the panel's own), the Webbee sound, the count on the app's icon */
 export const desktopBellSource: BellSource = {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { setCurrentLocale } from '../i18n';
 import { normalizeBellNotification } from '../api';
-import { relativeTime } from '../../components/NotificationBell';
+import { relativeTime } from '@imperal/ui-kit/shell';
 
 describe('notification bell (panel parity, owner 12-12)', () => {
   it('reads a panel record with its chips; drops empty ones', () => {

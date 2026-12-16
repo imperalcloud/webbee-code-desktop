@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { KitButton } from '../../components/KitButton';
+import { KitButton } from '@imperal/ui-kit/shell';
 import { DBadge, DEmpty, DIcon, DTabs, DText, Grid, type UIAction, type UINode } from '@imperal/ui-kit';
-import { HiveCell } from '../../components/HiveResidents';
-import { PageBar } from '../../components/SidebarSection';
+import { HiveCell } from '@imperal/ui-kit/work';
+import { PageBar } from '@imperal/ui-kit/shell';
 import { ProjectFiles } from '../coworking/ProjectFiles';
 import { roleLabel, useProjectMembers, type ProjectMember } from '../coworking/projectMembers';
 import { formatIsoShort } from '../../lib/ui-helpers';

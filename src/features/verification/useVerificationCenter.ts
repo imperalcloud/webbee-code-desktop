@@ -1,4 +1,4 @@
-import { isLiveConfirmation } from './liveConfirmations';
+import { isLiveConfirmation } from '@imperal/ui-kit/work';
 import { canReleaseOnThisDevice, needsDeviceRelease, signDecision } from '../../lib/deviceRelease';
 
 /** Why the cloud did not take a decision, in plain words (spec 5.4) - never a bare "HTTP 403". */

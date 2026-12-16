@@ -17,7 +17,7 @@ import {
   Sun,
 } from 'lucide-react';
 import type { ResolvedLocale } from '../../lib/ui-helpers';
-import { UnifiedSecurityCenter } from '../../components/UnifiedSecurityCenter';
+import { UnifiedSecurityCenter } from '@imperal/ui-kit/work';
 import { UnifiedSessionsHubDesktop } from '../../components/UnifiedSessionsHubDesktop';
 import { useVerificationCenter } from '../verification/useVerificationCenter';
 import { MobileSheet } from './MobileSheet';

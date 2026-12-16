@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fileChangesOf, stepKind } from '../fileChanges';
+import { fileChangesOf, stepKind } from '@imperal/ui-kit/work';
 
 const inRepo = { path: '/w/app/src/a.ts', repo: 'app', repo_root: '/w/app', rel: 'src/a.ts', branch: 'main' };
 

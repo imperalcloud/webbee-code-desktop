@@ -1,4 +1,4 @@
-import type { ActivityGroupEntry } from '../../components/FunctionCallBlock';
+import type { ActivityGroupEntry } from '@imperal/ui-kit/work';
 import { guideLine } from '../../lib/proofs';
 import type { ConversationMessage } from '../../types';
 import { tx } from '../../lib/i18n';

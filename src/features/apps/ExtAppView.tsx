@@ -23,9 +23,9 @@ import {
 } from '../../lib/extensionPanels';
 import { beginGlobalLoading } from '../../lib/globalLoading';
 import { buildExtensionFileTransferParams, normalizeFileRef } from '../../lib/files';
-import { extractDeclarativeUiNode } from '../../lib/marketplaceFilters';
+import { extractDeclarativeUiNode } from '@imperal/ui-kit/shell';
 import { UiAlert, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
-import { useOptionalDesktopShell } from '../../components/DesktopShellContext';
+import { useOptionalDesktopShell } from '@imperal/ui-kit/shell';
 import { useGlobalLoadingWhile } from '../../lib/globalLoading';
 import type { ExtensionApp } from '../../types';
 import { tx } from '../../lib/i18n';

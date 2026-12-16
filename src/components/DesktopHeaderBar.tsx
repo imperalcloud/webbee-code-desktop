@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { lookupDeviceCode } from '../features/verification/deviceLookup';
 import { canReleaseOnThisDevice } from '../lib/deviceRelease';
-import { useExclusivePopover } from '../lib/popover';
+import { useExclusivePopover } from '@imperal/ui-kit/work';
 import { AppVersionChip } from './AppVersionChip';
 import {
   ChevronDown,
@@ -42,25 +42,18 @@ import type {
   CloudByollmConfig,
   CloudByollmModelItem,
 } from '../types';
-import { WebbeeLogo } from './BrandIcons';
-import {
-  type ByollmQuickChanges,
-  type ByollmQuickTestResult,
-} from './ByollmQuickControl';
-import { DESKTOP_NAV_ITEMS, useDesktopShell } from './DesktopShellContext';
-import { UnifiedSecurityCenter } from './UnifiedSecurityCenter';
-import { NotificationBell } from './NotificationBell';
+import { WebbeeLogo } from '@imperal/ui-kit/shell';
+import { type ByollmQuickChanges, type ByollmQuickTestResult } from '@imperal/ui-kit/work';
+import { DESKTOP_NAV_ITEMS, useDesktopShell } from '@imperal/ui-kit/shell';
+import { UnifiedSecurityCenter } from '@imperal/ui-kit/work';
+import { NotificationBell } from '@imperal/ui-kit/shell';
 import { desktopBellSource } from '../lib/bellSource';
 import { ConnectionBadge } from './ConnectionBadge';
 import { requestOpenAgentsTarget } from '../lib/agentsNavigation';
 import { UnifiedSessionsHubDesktop } from './UnifiedSessionsHubDesktop';
-import { HeaderBar } from './HeaderBar';
+import { HeaderBar } from '@imperal/ui-kit/shell';
 import { ByollmQuickControlDesktop } from './ByollmQuickControlDesktop';
-import {
-  type SessionsHubBackgroundTask,
-  type SessionsHubTab,
-  type SessionsHubConnectedSession,
-} from './UnifiedSessionsHub';
+import { type SessionsHubBackgroundTask, type SessionsHubTab, type SessionsHubConnectedSession } from '@imperal/ui-kit/work';
 import { currentLocale, tx } from '../lib/i18n';
 import { Checkbox } from '@imperal/ui-kit/controls';
 

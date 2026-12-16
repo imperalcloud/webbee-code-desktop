@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CloudSyncBadge } from '../../components/CloudSyncBadge';
+import { CloudSyncBadge } from '@imperal/ui-kit/shell';
 import { ShareStatusBadge } from '../../components/ShareStatusBadge';
 import { DangerButton } from '../../components/DangerButton';
 import {

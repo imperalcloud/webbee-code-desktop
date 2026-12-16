@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Eye, Loader2, SlidersHorizontal, Wrench, X } from 'lucide-react';
-import { HiveCell, type Resident } from './HiveResidents';
+import { HiveCell, type Resident } from '@imperal/ui-kit/work';
 import { agentDisplayName, agentStateWord, agentWhatLine, agentWhere, isPersonChat } from '../lib/agentDirectory';
-import { IdChip } from './IdChip';
+import { IdChip } from '@imperal/ui-kit/work';
 import { createCloudShare } from '../features/coworking/centralShareStore';
 import type { CloudShareRecord, ShareRight } from '../types';
 import type { CloudSharesSyncMode } from '../features/coworking/centralShareStore';

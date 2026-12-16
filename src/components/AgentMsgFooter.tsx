@@ -1,5 +1,5 @@
 import React from 'react';
-import { MessageMetaRow } from './MessageMetaRow';
+import { MessageMetaRow } from '@imperal/ui-kit/work';
 import { formatIsoExact, formatMessageTime } from '../lib/ui-helpers';
 import { tx } from '../lib/i18n';
 

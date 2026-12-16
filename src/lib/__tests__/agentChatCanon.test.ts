@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { withoutClaimMarks } from '../../components/ChatBubble';
+import { withoutClaimMarks } from '@imperal/ui-kit/work';
 import { runFrame } from '../runFrames';
 
 const t = (k: string) => k;

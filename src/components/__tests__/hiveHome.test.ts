@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { setCurrentLocale } from '../../lib/i18n';
-import { hiveStatusLine } from '../HiveHome';
-import type { Resident } from '../HiveResidents';
+import { hiveStatusLine } from '@imperal/ui-kit/work';
+import type { Resident } from '@imperal/ui-kit/work';
 
 const r = (name: string, state: Resident['state'], line?: string): Resident => ({ id: name, name, kind: 'agent', state, line });
 
@@ -21,7 +21,7 @@ describe('the home says plainly what is going on', () => {
   });
 });
 
-import { cleanAgentName } from '../HiveResidents';
+import { cleanAgentName } from '@imperal/ui-kit/work';
 describe('an agent named by its task, cleanly', () => {
   it('drops session numbers and trailing punctuation', () => {
     expect(cleanAgentName('Исполнитель у мастера a9daefbf4340: шлюз и поверхности', 'Агент')).toBe('Исполнитель у мастера шлюз и поверхности');

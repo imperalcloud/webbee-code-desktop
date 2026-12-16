@@ -1,7 +1,8 @@
 import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
+import { AgentReplyBox } from '../../components/AgentReplyBox';
 import { canReleaseOnThisDevice } from '../../lib/deviceRelease';
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
-import { useStickToBottom } from '../../lib/stickToBottom';
+import { useStickToBottom } from '@imperal/ui-kit/work';
 import { agentCloudId, sameAnswerIndex, sameTextIndex, turnAnswerIndex, type AgentFileRef, type QueuedMessageItem } from './agentSessionsStore';
 
 /** the person's own line shows the names of the files that went with it */
@@ -9,9 +10,9 @@ function withFileNames(text: string, files?: AgentFileRef[]): string {
   if (!files || !files.length) return text;
   return [text, ...files.map((f) => `📎 ${f.name}`)].filter(Boolean).join('\n');
 }
-import { useExclusivePopover } from '../../lib/popover';
+import { useExclusivePopover } from '@imperal/ui-kit/work';
 import { DEPLOY_AGENT_EVENT, takeDeployAgentRequest } from '../../lib/deployAgentRequest';
-import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '../../components/SidebarSection';
+import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '@imperal/ui-kit/shell';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   DFileUpload,
@@ -82,34 +83,34 @@ import {
   type NotificationClickTarget,
 } from '../../lib/notifications';
 import { useI18n, formatIsoShort, formatIsoExact, formatMessageTime, isPreviewRuntime, UiMarkdown } from '../../lib/ui-helpers';
-import { ChatErrorLine } from '../../components/ChatErrorLine';
+import { ChatErrorLine } from '@imperal/ui-kit/work';
 import { StartNewDialog } from '../../components/StartNewDialog';
 import { ProjectHome } from './ProjectHome';
-import { KitButton } from '../../components/KitButton';
-import { EmptyActions } from '../../components/EmptyActions';
+import { KitButton } from '@imperal/ui-kit/shell';
+import { EmptyActions } from '@imperal/ui-kit/work';
 import { AddAgentToProjectDialog } from '../../components/AddAgentToProjectDialog';
-import { HiveCell, type Resident } from '../../components/HiveResidents';
+import { HiveCell, type Resident } from '@imperal/ui-kit/work';
 import { accountTotals } from '../../lib/sessionTotals';
 
 /** steps the cloud asks for itself, not the agent's work: refreshing the code index */
 const isCloudBookkeeping = (tool: string) => /^intel_sync_(local|remote)$/.test(tool);
 import { agentDisplayName, agentStateWord, agentWhere, isPersonChat } from '../../lib/agentDirectory';
-import { HiveHome } from '../../components/HiveHome';
+import { HiveHome } from '@imperal/ui-kit/work';
 import { useLiveCenterOptional } from '../verification/LiveCenter';
 import { requestOpenAgent } from '../../lib/openAgentRequest';
 import { createProject, projectShareTarget, removeProject, renameProject } from './projectActions';
 import { ANSWER_COLUMN } from '../../components/chatLayout';
-import { AgentMessageCard } from '../../components/AgentMessageCard';
-import { ChatBubble } from '../../components/ChatBubble';
-import { CloudSyncBadge } from '../../components/CloudSyncBadge';
-import { ProjectRow } from '../../components/ProjectRow';
-import { WebbeeAvatar } from '../../components/WebbeeAvatar';
+import { AgentMessageCard } from '@imperal/ui-kit/work';
+import { ChatBubble } from '@imperal/ui-kit/work';
+import { CloudSyncBadge } from '@imperal/ui-kit/shell';
+import { ProjectRow } from '@imperal/ui-kit/shell';
+import { WebbeeAvatar } from '@imperal/ui-kit/work';
 import { ChatLoadingPlaceholder } from '../../components/ChatLoadingPlaceholder';
-import { MessageMetaRow, readMessageMeta } from '../../components/MessageMetaRow';
+import { MessageMetaRow, readMessageMeta } from '@imperal/ui-kit/work';
 import { MessageKindChip, isFailedKind, messageKind } from '../../components/MessageKindChip';
 import { checkNow as checkConnectivityNow, getConnectivity } from '../../lib/connectivity';
 import { OUTBOX_SENT_EVENT, enqueueOutbox, isNetworkFailure, listOutbox } from '../../lib/outbox';
-import { isAgentMessage, splitLocalFolderNote } from '../../lib/agentMessage';
+import { isAgentMessage, splitLocalFolderNote } from '@imperal/ui-kit/work';
 import {
   finalEndsRun,
   finalNotes,
@@ -119,7 +120,7 @@ import {
   proofLines,
   strictRaised,
 } from '../../lib/proofs';
-import { nextUsage, spendNote, turnFooterLine } from '../../lib/usageSplit';
+import { nextUsage, spendNote, turnFooterLine } from '@imperal/ui-kit/work';
 import { friendlyChatError, runFrame } from '../../lib/runFrames';
 import { clampHistoryWidth } from '../../lib/uiLayout';
 import { SidebarResizeHandle } from '../../components/SidebarResizeHandle';
@@ -134,7 +135,7 @@ import {
 function getChannelLabel(conv: Partial<ConversationSummary> & Record<string, unknown>): string {
   return classifyConversationChannel(conv).name;
 }
-import { useOptionalDesktopShell } from '../../components/DesktopShellContext';
+import { useOptionalDesktopShell } from '@imperal/ui-kit/shell';
 import {
   createLocalAgentSession,
   loadPersistedAgentSessions,
@@ -143,17 +144,10 @@ import {
 } from './agentSessionsStore';
 import { LocalAgentPane } from './LocalAgentPane';
 import { toolDurationMs } from './toolDuration';
-import {
-  UnifiedPromptComposer,
-  type UnifiedTtsReplyMode,
-} from '../../components/UnifiedPromptComposer';
-import { createAttachmentPreviewUrl } from '../../components/FileAttachmentStrip';
+import { UnifiedPromptComposer, type UnifiedTtsReplyMode } from '@imperal/ui-kit/work';
+import { createAttachmentPreviewUrl } from '@imperal/ui-kit/work';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
-import {
-  AgentActivityGroup,
-  GuideDialogueMessage,
-  type ActivityGroupEntry,
-} from '../../components/FunctionCallBlock';
+import { AgentActivityGroup, GuideDialogueMessage, type ActivityGroupEntry } from '@imperal/ui-kit/work';
 import {
   appendChatStreamStep,
   completePendingSteps,
@@ -5361,6 +5355,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     <HiveHome
                       canReleaseHere={canReleaseOnThisDevice()}
                       userName={hiveUserName}
+                      renderReplyBox={(sessionId) => <AgentReplyBox sessionId={sessionId} />}
                       residents={residents}
                       gates={live?.pendingConfirmations ?? []}
                       busyGateId={live?.pendingGateId ?? null}
@@ -5377,6 +5372,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   <HiveHome
                     canReleaseHere={canReleaseOnThisDevice()}
                     userName={hiveUserName}
+                    renderReplyBox={(sessionId) => <AgentReplyBox sessionId={sessionId} />}
                     residents={projResidents}
                     gates={[]}
                     project={{ name: proj.name, agents: agentIds.size, people: memberShares.filter((sh) => sh.grantee_kind !== 'agent').length + 1 }}

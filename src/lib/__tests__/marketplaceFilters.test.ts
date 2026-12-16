@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  extractDeclarativeUiNode,
-  filterMarketplaceCatalogApps,
-  filterMarketplaceCategories,
-  isHiddenMarketplaceCategory,
-  isSystemOrHiddenMarketplaceApp,
-  mergeMarketplaceCatalogApps,
-  reconcileInstalledExtensions,
-} from '../marketplaceFilters';
+import { extractDeclarativeUiNode, filterMarketplaceCatalogApps, filterMarketplaceCategories, isHiddenMarketplaceCategory, isSystemOrHiddenMarketplaceApp, mergeMarketplaceCatalogApps, reconcileInstalledExtensions } from '@imperal/ui-kit/shell';
 import type { ExtensionApp, InstalledExtensionItem, MarketplaceCategoryCount } from '../../types';
 
 function makeApp(overrides: Partial<ExtensionApp>): ExtensionApp {

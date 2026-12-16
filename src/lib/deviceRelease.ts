@@ -14,7 +14,7 @@ export function canReleaseOnThisDevice(): boolean {
   return isTauriEnvironment() && typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
 }
 
-export { needsDeviceRelease } from './gateRules';
+export { needsDeviceRelease } from '@imperal/ui-kit/work';
 
 /** Touch ID, then this device's signature over exactly this decision (the dialog text is built natively). */
 export async function signDecision(gate: ConfirmationGate, decision: string): Promise<DecisionRequestOptions> {

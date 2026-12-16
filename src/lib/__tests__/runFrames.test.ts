@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { translate } from '../i18n';
 import { friendlyChatError, isOutOfCredits, runFrame, stopReportLines } from '../runFrames';
-import { isAgentMessage, parseAgentMessage } from '../agentMessage';
+import { isAgentMessage, parseAgentMessage } from '@imperal/ui-kit/work';
 
 const en = (k: string) => translate('en', k);
 const ru = (k: string) => translate('ru', k);

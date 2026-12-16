@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { combineSync } from '../../components/CloudSyncBadge';
+import { combineSync } from '@imperal/ui-kit/shell';
 
 describe('one cloud sync state for Coworking (owner 12-12)', () => {
   it('is synced only when every store is, and shows the first reason otherwise', () => {

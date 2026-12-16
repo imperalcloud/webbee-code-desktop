@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ActivityGroupEntry } from '../../../components/FunctionCallBlock';
+import type { ActivityGroupEntry } from '@imperal/ui-kit/work';
 import type { ConversationMessage } from '../../../types';
 import {
   appendChatStreamStep,
@@ -181,7 +181,7 @@ describe('chatStreamSteps — Imperal Gateway SSE & persisted steps contract', (
 describe('every call in the actions card (owner 12-13)', () => {
   it('two calls of the same extension tool are two rows; dual-emit of one call stays one row', async () => {
     const { appendChatStreamStep } = await import('../chatStreamSteps');
-    const steps: import('../../../components/FunctionCallBlock').ActivityGroupEntry[] = [];
+    const steps: ActivityGroupEntry[] = [];
     appendChatStreamStep(steps, 'tool_call', { call_id: 'c1', app_id: 'notes', tool: 'create' }, 1);
     appendChatStreamStep(steps, 'step_started', { step_id: 's1', app_id: 'notes', tool: 'create' }, 2);
     appendChatStreamStep(steps, 'tool_call', { call_id: 'c2', app_id: 'notes', tool: 'create' }, 3);
@@ -194,7 +194,7 @@ describe('every call in the actions card (owner 12-13)', () => {
   });
   it('the final functions list adds the calls the stream missed, by count', async () => {
     const { mergeFunctionsCalled } = await import('../chatStreamSteps');
-    const steps: import('../../../components/FunctionCallBlock').ActivityGroupEntry[] = [
+    const steps: ActivityGroupEntry[] = [
       { id: 'a', kind: 'tool', tool: 'notes.create', ok: true },
     ];
     expect(mergeFunctionsCalled(steps, ['create', 'create', { name: 'web.search' }])).toBe(true);

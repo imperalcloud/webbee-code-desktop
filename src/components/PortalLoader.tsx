@@ -1,5 +1,5 @@
 import React from 'react';
-import { ImperalLogo } from './BrandIcons';
+import { ImperalLogo } from '@imperal/ui-kit/shell';
 
 /**
  * The entrance of the ecosystem (owner 12-13: "people should be amazed"): the Imperal mark inside a hexagonal ring

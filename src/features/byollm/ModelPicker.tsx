@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useRef, useEffect } from 'react';
-import { useExclusivePopover } from '../../lib/popover';
+import { useExclusivePopover } from '@imperal/ui-kit/work';
 import { Search, ChevronDown, Check, Sparkles, Lock, X } from 'lucide-react';
 import type { CloudByollmModel } from '../../types';
 import { UiBadge, useI18n } from '../../lib/ui-helpers';

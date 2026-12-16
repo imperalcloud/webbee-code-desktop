@@ -40,13 +40,10 @@ import {
   DEFAULT_ENABLED_MODULES,
   OnboardingWizard,
 } from './features/onboarding/OnboardingWizard';
-import {
-  DesktopShellProvider,
-  type DesktopWalletSummary,
-} from './components/DesktopShellContext';
+import { DesktopShellProvider, type DesktopWalletSummary } from '@imperal/ui-kit/shell';
 import { registerDesktopShellComponents } from './components/DesktopShellSlots';
 import { OrchestraRoomFooter } from './components/OrchestraRoomFooter';
-import { AppIcon } from './components/AppIcon';
+import { AppIcon } from '@imperal/ui-kit/shell';
 import { togglePinned } from './lib/pinnedApps';
 import { GlobalLoadingBar } from './components/GlobalLoadingBar';
 import { TierChangeNotice } from './components/TierChangeNotice';

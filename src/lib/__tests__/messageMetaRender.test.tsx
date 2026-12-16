@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MessageMetaRow, readMessageMeta } from '../../components/MessageMetaRow';
+import { MessageMetaRow, readMessageMeta } from '@imperal/ui-kit/work';
 
 describe('the message id is in the hover line', () => {
   it('renders #tail for a plain message with only an id', () => {

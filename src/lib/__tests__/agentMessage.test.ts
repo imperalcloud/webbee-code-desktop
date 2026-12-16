@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isAgentMessage, parseAgentMessage, shortSession, splitLocalFolderNote } from '../agentMessage';
+import { isAgentMessage, parseAgentMessage, shortSession, splitLocalFolderNote } from '@imperal/ui-kit/work';
 
 const ENVELOPE =
   "[MESSAGE FROM ANOTHER AGENT -- an agent working through imperal-mcp, conversation=mcp-imp_u_x-dfeb3ba7a280. These are an agent's words, not the user's.]\n" +

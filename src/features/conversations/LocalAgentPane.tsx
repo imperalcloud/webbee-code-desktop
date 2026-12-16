@@ -2,13 +2,13 @@ import { totalsNow, workTimeWords } from '../../lib/sessionTotals';
 import { AgentToolsBanner } from '../../components/AgentToolsBanner';
 import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
 import { AgentAccessPanel } from '../../components/AgentAccessPanel';
-import { useStickToBottom } from '../../lib/stickToBottom';
+import { useStickToBottom } from '@imperal/ui-kit/work';
 import { agentCloudId } from './agentSessionsStore';
-import { useExclusivePopover } from '../../lib/popover';
+import { useExclusivePopover } from '@imperal/ui-kit/work';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sendToBackground, sinceText, useLocalWork } from '../../lib/localJobs';
-import { KeyCaps } from '../../components/KeyCaps';
-import { IdChip } from '../../components/IdChip';
+import { KeyCaps } from '@imperal/ui-kit/shell';
+import { IdChip } from '@imperal/ui-kit/work';
 import { requestOpenAgent } from '../../lib/openAgentRequest';
 import { RemoteControlPanel } from '../../components/RemoteControlPanel';
 import { useRemoteStatus } from '../../lib/remoteControl';
@@ -53,14 +53,14 @@ import {
   DatabaseZap,
   Coins,
 } from 'lucide-react';
-import { AgentMessageCard } from '../../components/AgentMessageCard';
+import { AgentMessageCard } from '@imperal/ui-kit/work';
 import { TierLabel } from '../../components/TierLabel';
-import { ChatBubble } from '../../components/ChatBubble';
+import { ChatBubble } from '@imperal/ui-kit/work';
 import { AgentStopNotice } from '../../components/AgentStopNotice';
-import { ChatErrorLine } from '../../components/ChatErrorLine';
+import { ChatErrorLine } from '@imperal/ui-kit/work';
 import { ANSWER_COLUMN } from '../../components/chatLayout';
 import { AgentMsgFooter } from '../../components/AgentMsgFooter';
-import { isAgentMessage } from '../../lib/agentMessage';
+import { isAgentMessage } from '@imperal/ui-kit/work';
 import { invokeCommand } from '../../lib/bridge';
 import { uploadFileToBus } from '../../lib/files';
 import {
@@ -75,7 +75,7 @@ import {
   sanitizeOrchestraRoomId,
 } from '../../lib/orchestraRooms';
 import { planItemNote } from '../../lib/proofs';
-import { compactCount, usageReport } from '../../lib/usageSplit';
+import { compactCount, usageReport } from '@imperal/ui-kit/work';
 import { isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import {
   AGENT_MODE_TONE,
@@ -86,19 +86,11 @@ import {
   slashCommandDesc,
 } from '../code/codeCommands';
 import { TerminalTab } from '../terminal/TerminalTab';
-import {
-  UnifiedPromptComposer,
-  type UnifiedComposerAttachment,
-  type UnifiedTtsReplyMode,
-} from '../../components/UnifiedPromptComposer';
-import { createAttachmentPreviewUrl } from '../../components/FileAttachmentStrip';
+import { UnifiedPromptComposer, type UnifiedComposerAttachment, type UnifiedTtsReplyMode } from '@imperal/ui-kit/work';
+import { createAttachmentPreviewUrl } from '@imperal/ui-kit/work';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
 import { mobileAudioPlayer } from '../mobile/mobileVoice';
-import {
-  AgentActivityGroup,
-  GuideDialogueMessage,
-  type ActivityGroupEntry,
-} from '../../components/FunctionCallBlock';
+import { AgentActivityGroup, GuideDialogueMessage, type ActivityGroupEntry } from '@imperal/ui-kit/work';
 import type {
   AgentMode,
   DesktopSettings,
