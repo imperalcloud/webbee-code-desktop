@@ -956,9 +956,8 @@ export const DesktopHeaderBar: React.FC = () => {
    : 'bg-gradient-to-r from-primary to-accent'
    } ${openMenu === 'byollm' ? 'ring-[3px] ring-focus/20' : ''}`}
             >
-              <Button
-                variant="secondary"
-                size="xs"
+              <button
+                type="button"
                 data-testid="header-byollm-btn"
                 onClick={() => setOpenMenu((m) => (m === 'byollm' ? null : 'byollm'))}
                 aria-expanded={openMenu === 'byollm'}
@@ -970,7 +969,7 @@ export const DesktopHeaderBar: React.FC = () => {
                       })
                     : tx('desktopHeaderBar.imperal_ai_answers_the_best')
                 }
-                className="whitespace-nowrap"
+                className="h-[26px] px-2 sm:px-2.5 rounded-[8px] bg-panel hover:bg-card inline-flex items-center gap-1.5 text-xs whitespace-nowrap transition-colors"
               >
                 {isByollmActive ? (
                   <KeyRound className="h-3.5 w-3.5 text-success shrink-0" />
@@ -988,7 +987,7 @@ export const DesktopHeaderBar: React.FC = () => {
                   </span>
                 </span>
                 <ChevronDown className="hidden sm:inline-block h-3 w-3 text-muted shrink-0" />
-              </Button>
+              </button>
             </div>
 
             {openMenu === 'byollm' && (
