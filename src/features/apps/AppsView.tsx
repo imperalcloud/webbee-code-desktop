@@ -19,6 +19,7 @@ import { MarketplaceTab } from '../marketplace/MarketplaceTab';
 import { McpTab } from '../mcp/McpTab';
 import type { ExtensionApp, InstalledExtensionItem, McpServerConfig } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
+import { CountBadge, SegmentedControl } from '@imperal/ui-kit/controls';
 
 interface AppsViewProps {
   apps: ExtensionApp[];
@@ -341,33 +342,29 @@ export const AppsView: React.FC<AppsViewProps> = ({
             <p className="text-xs text-muted mt-0.5">{t('apps.subtitle')}</p>
           </div>
 
-          <div
-            role="tablist"
-            className="flex flex-wrap items-center gap-1 surface p-1 border max-w-full self-start lg:self-auto"
-          >
-            {(
+          <SegmentedControl
+            size="sm"
+            className="max-w-full self-start lg:self-auto"
+            aria-label={t('apps.title')}
+            value={subTab}
+            onValueChange={(v) => setSubTab(v)}
+            options={(
               [
                 ['installed', t('apps.tab_installed'), Package, reconciledInstalled.length],
                 ['marketplace', t('apps.tab_marketplace'), ShoppingBag, marketplaceTotal || apps.length],
                 ['mcp', t('apps.tab_mcp'), Database, mcpServers.length],
               ] as const
-            ).map(([id, label, Icon, count]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={subTab === id}
-                onClick={() => setSubTab(id)}
-                className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs transition-colors ${
- subTab === id ? 'bg-card text-body font-semibold' : 'text-muted hover:text-body'
- }`}
-              >
-                <Icon className="h-3.5 w-3.5 text-primary shrink-0" />
-                <span>{label}</span>
-                <span className="text-2xs tabular-nums px-1.5 rounded bg-panel text-muted">{count}</span>
-              </button>
-            ))}
-          </div>
+            ).map(([id, label, Icon, count]) => ({
+              value: id,
+              icon: <Icon className="h-3.5 w-3.5 shrink-0" />,
+              label: (
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  {label}
+                  <CountBadge count={count} quiet={subTab !== id} showZero />
+                </span>
+              ),
+            }))}
+          />
         </div>
       </div>
 

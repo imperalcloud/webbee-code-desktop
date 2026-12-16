@@ -30,7 +30,7 @@ import {
 import { useI18n } from '../../lib/ui-helpers';
 import { api } from '../../lib/api';
 import { tx } from '../../lib/i18n';
-import { Checkbox, Input, Select } from '@imperal/ui-kit/controls';
+import { Checkbox, Input, SegmentedControl, Select } from '@imperal/ui-kit/controls';
 
 export interface ShareAgentOption {
   id: string;
@@ -402,42 +402,18 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                   ? tx('shareModal.who_to_invite_email')
                   : tx('shareModal.grant_access_to')}
             </span>
-            <div
-              className={`${lockedKind ? 'hidden' : 'inline-flex'} rounded-lg border border-hair bg-app p-0.5`}
-              role="tablist"
-              aria-label={tx('shareModal.recipient_type')}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={granteeKind === 'user'}
-                data-testid="share-grantee-kind-user"
-                onClick={() => setGranteeKind('user')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
- granteeKind === 'user'
- ? 'bg-primary text-on-primary'
- : 'text-muted hover:text-body'
- }`}
-              >
-                <User className="h-3.5 w-3.5" />
-                <span>{tx('shareModal.person')}</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={granteeKind === 'agent'}
-                data-testid="share-grantee-kind-agent"
-                onClick={() => setGranteeKind('agent')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
- granteeKind === 'agent'
- ? 'bg-primary text-on-primary'
- : 'text-muted hover:text-body'
- }`}
-              >
-                <Bot className="h-3.5 w-3.5" />
-                <span>{tx('shareModal.agent')}</span>
-              </button>
-            </div>
+            {!lockedKind && (
+              <SegmentedControl
+                size="xs"
+                aria-label={tx('shareModal.recipient_type')}
+                value={granteeKind}
+                onValueChange={(v) => setGranteeKind(v)}
+                options={[
+                  { value: 'user', label: tx('shareModal.person'), icon: <User className="h-3.5 w-3.5" /> },
+                  { value: 'agent', label: tx('shareModal.agent'), icon: <Bot className="h-3.5 w-3.5" /> },
+                ]}
+              />
+            )}
           </div>
 
           {granteeKind === 'user' ? (
