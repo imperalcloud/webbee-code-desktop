@@ -1,6 +1,6 @@
 import type { ActivityGroupEntry } from '@imperal/ui-kit/work';
 import { guideLine } from '../../lib/proofs';
-import type { ConversationMessage } from '../../types';
+import type { ConversationMessage } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
 
 // the phases with a label of their own: chatStreamSteps.phase.<phase> in the language files

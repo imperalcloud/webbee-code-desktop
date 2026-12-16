@@ -1,4 +1,4 @@
-import type { AgentMode, ModelTier } from '../../types';
+import type { AgentMode, ModelTier } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
 
 export type CodeSlashCommand =

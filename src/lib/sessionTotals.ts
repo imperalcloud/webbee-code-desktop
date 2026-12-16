@@ -10,7 +10,7 @@
  * The kernel's own session totals (session_tokens / session_credits) are a second lower bound - it may count what
  * this window missed while closed, this window counts across cloud runs; the view shows the larger.
  */
-import type { AgentUsage } from '../types';
+import type { AgentUsage } from '@imperal/ui-kit/work';
 import { tx } from './i18n';
 
 export interface SessionTotals {

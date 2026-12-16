@@ -1,6 +1,6 @@
 import React from 'react';
 import { CircleStop, Wallet } from 'lucide-react';
-import { ANSWER_COLUMN, AVATAR_GUTTER } from './chatLayout';
+import { ANSWER_COLUMN, AVATAR_GUTTER } from '@imperal/ui-kit/work';
 import { tx } from '../lib/i18n';
 
 /**

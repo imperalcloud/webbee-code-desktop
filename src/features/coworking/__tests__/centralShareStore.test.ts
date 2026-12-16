@@ -11,7 +11,7 @@ import {
   updateCloudShare,
   type CentralShareTransport,
 } from '../centralShareStore';
-import type { CloudShareRecord } from '../../../types';
+import type { CloudShareRecord } from '@imperal/ui-kit/work';
 
 function makeMemoryStorage() {
   const store = new Map<string, string>();

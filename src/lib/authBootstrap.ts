@@ -1,7 +1,7 @@
 import { ApiRequestError } from './api';
 import { tokenKind } from './deviceInfo';
 import type { DesktopWalletSummary } from '@imperal/ui-kit/shell';
-import type { UserAccount } from '../types';
+import type { UserAccount } from '@imperal/ui-kit/work';
 
 export interface StoredBootCredentials {
   token: string;

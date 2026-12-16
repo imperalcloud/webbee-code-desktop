@@ -19,16 +19,7 @@
  *   human UI clicks in the footer dialog. Never exposed to the embedded agent.
  */
 
-import type {
-  LanguageMode,
-  OrchestraRole,
-  OrchestraRoom,
-  OrchestraRoomActPayload,
-  OrchestraRoomState,
-  OrchestraRoomsHttpResult,
-  OrchestraSessionRoomEntry,
-  OrchestraSessionRoomsHttpResult,
-} from '../types';
+import type { LanguageMode, OrchestraRole, OrchestraRoom, OrchestraRoomActPayload, OrchestraRoomState, OrchestraRoomsHttpResult, OrchestraSessionRoomEntry, OrchestraSessionRoomsHttpResult } from '@imperal/ui-kit/work';
 import { api } from './api';
 import { invokeCommand, isTauriRuntime } from './bridge';
 import { resolveLocaleCode, textGroup } from './i18n';

@@ -12,7 +12,7 @@ import { api, DEFAULT_PANEL_URL, DeviceAuthResponse } from '../../lib/api';
 import { openExternalUrl } from '../../lib/bridge';
 import { ImperalLogo } from '@imperal/ui-kit/shell';
 import { usePlatformCapabilities } from '../mobile/platform';
-import { UserAccount } from '../../types';
+import { UserAccount } from '@imperal/ui-kit/work';
 import { DevicePairingCard } from '../../components/DevicePairingCard';
 import { HiveAtmosphere } from '@imperal/ui-kit';
 import { tx } from '../../lib/i18n';

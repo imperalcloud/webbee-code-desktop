@@ -1,14 +1,5 @@
 import { accountTotals, EMPTY_TOTALS, feedWorkMs, type SessionTotals } from '../../lib/sessionTotals';
-import type {
-  AgentMode,
-  AgentTimelineItem,
-  AgentUsage,
-  DesktopSettings,
-  LiveTodoItem,
-  ModelTier,
-  PendingConfirm,
-  WorkspaceProject,
-} from '../../types';
+import type { AgentMode, AgentTimelineItem, AgentUsage, DesktopSettings, LiveTodoItem, ModelTier, PendingConfirm, WorkspaceProject } from '@imperal/ui-kit/work';
 
 export const AGENT_SESSIONS_STORAGE_KEY = 'webbee_desktop_agent_sessions_v1';
 const MAX_PERSISTED_SESSIONS = 24;

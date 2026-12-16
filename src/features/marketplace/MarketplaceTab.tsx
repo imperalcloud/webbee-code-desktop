@@ -27,11 +27,7 @@ import {
   CatalogSkeleton,
   CatalogToolbar,
 } from '../../components/CatalogPage';
-import type {
-  ExtensionApp,
-  MarketplaceCategoryCount,
-  MarketplaceReview,
-} from '../../types';
+import type { ExtensionApp, MarketplaceCategoryCount, MarketplaceReview } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
 
 interface MarketplaceTabProps {

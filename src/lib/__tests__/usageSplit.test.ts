@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { hasText, keysWithPrefix, translate } from '../i18n';
 import { compactCount, nextUsage, spendNote, turnFooterLine, usageChip, usageReport } from '@imperal/ui-kit/work';
-import type { AgentUsage } from '../../types';
+import type { AgentUsage } from '@imperal/ui-kit/work';
 
 const zero: AgentUsage = { tokens: 0, credits: 0 };
 const en = (key: string) => translate('en', key);

@@ -27,7 +27,7 @@ import { api } from '../lib/api';
 import { openExternalUrl } from '../lib/bridge';
 import { detectMacosPlatform } from '../lib/macosIntegration';
 import { useI18n } from '../lib/ui-helpers';
-import type { NavSection } from '../types';
+import type { NavSection } from '@imperal/ui-kit/work';
 import { DesktopHeaderBar } from './DesktopHeaderBar';
 import { DESKTOP_NAV_ITEMS, useDesktopShell } from '@imperal/ui-kit/shell';
 import { NavRail } from '@imperal/ui-kit/shell';
@@ -36,7 +36,7 @@ import { SectionHintBar } from './SectionHintBar';
 import { StartLauncher } from '@imperal/ui-kit/shell';
 import { desktopLauncherSource, fetchInstalledExtensions } from '../lib/installedApps';
 import { resolvePinned } from '../lib/pinnedApps';
-import type { InstalledExtensionItem } from '../types';
+import type { InstalledExtensionItem } from '@imperal/ui-kit/work';
 import { tx } from '../lib/i18n';
 
 /**

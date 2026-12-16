@@ -1,4 +1,4 @@
-import type { ConversationSummary, RoomGroup } from '../types';
+import type { ConversationSummary, RoomGroup } from '@imperal/ui-kit/work';
 import { tx } from './i18n';
 
 export type CanonicalChannelKind =

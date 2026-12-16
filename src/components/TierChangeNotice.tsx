@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { ModelTier } from '../types';
+import type { ModelTier } from '@imperal/ui-kit/work';
 import { agentModelTierLook } from '../features/code/codeCommands';
 import { TierLabel } from './TierLabel';
 import { tx } from '../lib/i18n';

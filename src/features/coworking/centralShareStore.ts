@@ -16,16 +16,7 @@
 
 import { api } from '../../lib/api';
 import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
-import type {
-  CloudAgency,
-  CloudRole,
-  CloudShareRecord,
-  ConversationShareSummary,
-  ShareGranteeKind,
-  ShareRecipientSummary,
-  ShareResourceType,
-  ShareRight,
-} from '../../types';
+import type { CloudAgency, CloudRole, CloudShareRecord, ConversationShareSummary, ShareGranteeKind, ShareRecipientSummary, ShareResourceType, ShareRight } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
 
 export type CloudSharesSyncMode = 'cloud' | 'fallback' | 'error';

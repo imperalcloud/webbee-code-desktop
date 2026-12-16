@@ -17,7 +17,7 @@ import { normalizeExtensionUiManifest } from '../../lib/extensionPanels';
 import { UiAlert, UiBadge, UiEmpty, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import { MarketplaceTab } from '../marketplace/MarketplaceTab';
 import { McpTab } from '../mcp/McpTab';
-import type { ExtensionApp, InstalledExtensionItem, McpServerConfig } from '../../types';
+import type { ExtensionApp, InstalledExtensionItem, McpServerConfig } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
 
 interface AppsViewProps {

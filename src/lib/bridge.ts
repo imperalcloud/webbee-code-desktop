@@ -1,18 +1,7 @@
 // Dual-Run Bridge: Seamless execution in Tauri v2 and pure Browser/Vitest
 
 import { tx } from './i18n';
-import type {
-  AgentsBoardSaveResult,
-  AgentsBoardsResponse,
-  AgentsRoomSnapshot,
-  DesktopSettings,
-  DirEntry,
-  GitCommitItem,
-  GitStatusInfo,
-  RoomInfo,
-  SearchMatch,
-  WorkspaceProject,
-} from '../types';
+import type { AgentsBoardSaveResult, AgentsBoardsResponse, AgentsRoomSnapshot, DesktopSettings, DirEntry, GitCommitItem, GitStatusInfo, RoomInfo, SearchMatch, WorkspaceProject } from '@imperal/ui-kit/work';
 
 export interface TauriInvokeBridge {
   invoke<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T>;

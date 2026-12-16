@@ -54,16 +54,7 @@ import {
   normalizeVoiceSpeed,
   type VoicePlaybackSpeed,
 } from '../mobile/mobileVoice';
-import type {
-  AgentMode,
-  DesktopSettings,
-  ModelTier,
-  SystemResourcesInfo,
-  ThemeMode,
-  UserAccount,
-  VoiceOption,
-  VoiceReplyPref,
-} from '../../types';
+import type { AgentMode, DesktopSettings, ModelTier, SystemResourcesInfo, ThemeMode, UserAccount, VoiceOption, VoiceReplyPref } from '@imperal/ui-kit/work';
 import { Checkbox, Slider } from '@imperal/ui-kit/controls';
 
 export type SettingsSection =

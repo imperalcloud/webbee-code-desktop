@@ -4,7 +4,7 @@ import { HiveCell, type Resident } from '@imperal/ui-kit/work';
 import { agentDisplayName, agentStateWord, agentWhatLine, agentWhere, isPersonChat } from '@imperal/ui-kit/work';
 import { IdChip } from '@imperal/ui-kit/work';
 import { createCloudShare } from '../features/coworking/centralShareStore';
-import type { CloudShareRecord, ShareRight } from '../types';
+import type { CloudShareRecord, ShareRight } from '@imperal/ui-kit/work';
 import type { CloudSharesSyncMode } from '../features/coworking/centralShareStore';
 import { agentCloudId, loadPersistedAgentSessions } from '../features/conversations/agentSessionsStore';
 import { useLiveCenterOptional } from '../features/verification/LiveCenter';

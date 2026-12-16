@@ -74,17 +74,7 @@ import {
   useMacosIntegration,
   type MacosNavView,
 } from './lib/macosIntegration';
-import type {
-  CloudByollmConfig,
-  DesktopEnabledModules,
-  DesktopSettings,
-  ExtensionApp,
-  McpServerConfig,
-  ModelTier,
-  NavSection,
-  UserAccount,
-  WorkspaceProject,
-} from './types';
+import type { CloudByollmConfig, DesktopEnabledModules, DesktopSettings, ExtensionApp, McpServerConfig, ModelTier, NavSection, UserAccount, WorkspaceProject } from '@imperal/ui-kit/work';
 
 registerDesktopShellComponents();
 

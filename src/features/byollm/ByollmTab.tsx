@@ -11,13 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { InlineError, Skeleton } from '@imperal/ui-kit';
-import type {
-  CloudByollmConfig,
-  CloudByollmModel,
-  CloudByollmProviderId,
-  FallbackMode,
-  ReasoningEffort,
-} from '../../types';
+import type { CloudByollmConfig, CloudByollmModel, CloudByollmProviderId, FallbackMode, ReasoningEffort } from '@imperal/ui-kit/work';
 import { api, ApiRequestError } from '../../lib/api';
 import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
 import { UiAlert, UiBadge, UiEmpty, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';

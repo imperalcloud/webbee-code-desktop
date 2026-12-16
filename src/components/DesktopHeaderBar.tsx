@@ -32,11 +32,7 @@ import { isPreviewRuntime, useI18n } from '../lib/ui-helpers';
 import { useAppUpdater } from '../lib/updater';
 import { buildCloudByollmModelsPayload, getProviderMeta, isOwnKeyActive, normalizeCloudByollmConfig } from '@imperal/ui-kit/work';
 import { useLiveCenter } from '../features/verification/LiveCenter';
-import type {
-  ByollmSlotKey,
-  CloudByollmConfig,
-  CloudByollmModelItem,
-} from '../types';
+import type { ByollmSlotKey, CloudByollmConfig, CloudByollmModelItem } from '@imperal/ui-kit/work';
 import { WebbeeLogo } from '@imperal/ui-kit/shell';
 import { type ByollmQuickChanges, type ByollmQuickTestResult } from '@imperal/ui-kit/work';
 import { DESKTOP_NAV_ITEMS, useDesktopShell } from '@imperal/ui-kit/shell';

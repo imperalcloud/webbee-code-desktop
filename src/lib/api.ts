@@ -4,24 +4,12 @@ import { getClientSurface } from '../features/mobile/platform';
 import { pairingClientInfo } from './deviceInfo';
 import { parsePinned } from './pinnedApps';
 // Imperal Cloud Gateway API Client
-import {
-  UserAccount,
-  ExtensionApp,
-  MarketplaceCategoryCount,
-  MarketplaceListResponse,
-  MarketplaceReview,
-  CloudByollmConfig,
-  CloudByollmModelsResponse,
-  CloudByollmTestRequest,
-  CloudByollmTestResponse,
-  CloudByollmUpdatePayload,
-  OpenRouterOAuthExchangeResponse,
-  OpenRouterOAuthStartResponse,
-} from '../types';
+import { UserAccount, ExtensionApp, MarketplaceCategoryCount, MarketplaceListResponse, MarketplaceReview, CloudByollmConfig, CloudByollmModelsResponse, CloudByollmTestRequest, CloudByollmTestResponse, CloudByollmUpdatePayload, OpenRouterOAuthExchangeResponse, OpenRouterOAuthStartResponse } from '@imperal/ui-kit/work';
 import { filterMarketplaceCatalogApps, filterMarketplaceCategories } from '@imperal/ui-kit/shell';
 
 export const DEFAULT_GATEWAY_URL = 'https://auth.imperal.io';
-export const DEFAULT_PANEL_URL = 'https://panel.imperal.io';
+import { DEFAULT_PANEL_URL } from '@imperal/ui-kit/work';
+export { DEFAULT_PANEL_URL };
 
 export class ApiRequestError extends Error {
   status: number;

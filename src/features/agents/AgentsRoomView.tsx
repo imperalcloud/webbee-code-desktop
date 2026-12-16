@@ -44,16 +44,7 @@ import {
   orchestraStrings,
   sanitizeOrchestraRoomId,
 } from '../../lib/orchestraRooms';
-import type {
-  AgentBoard,
-  AgentLink,
-  AgentNode,
-  AgentsBoardsResponse,
-  AgentsRoomResponse,
-  OrchestraRole,
-  OrchestraRoom,
-  SaveAgentsBoardsResponse,
-} from '../../types';
+import type { AgentBoard, AgentLink, AgentNode, AgentsBoardsResponse, AgentsRoomResponse, OrchestraRole, OrchestraRoom, SaveAgentsBoardsResponse } from '@imperal/ui-kit/work';
 import { useI18n, formatUnixRelative, isPreviewRuntime, UiEmpty } from '../../lib/ui-helpers';
 import { currentLocale, tx } from '../../lib/i18n';
 

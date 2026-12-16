@@ -16,16 +16,7 @@
 
 import { api, ApiRequestError } from './api';
 import { gatewayFetch, invokeCommand, isTauriEnvironment } from './bridge';
-import type {
-  FileBusContentResult,
-  FileBusDeleteResult,
-  FileBusGetResult,
-  FileBusListResult,
-  FileBusScope,
-  FileBusSignedUrlResult,
-  FileBusUploadResult,
-  FileRef,
-} from '../types';
+import type { FileBusContentResult, FileBusDeleteResult, FileBusGetResult, FileBusListResult, FileBusScope, FileBusSignedUrlResult, FileBusUploadResult, FileRef } from '@imperal/ui-kit/work';
 
 import { FILE_TOO_LARGE, MAX_FILE_BUS_BASE64_LEN, MAX_FILE_BUS_UPLOAD_BYTES } from './fileLimits';
 export { MAX_FILE_BUS_BASE64_LEN, MAX_FILE_BUS_UPLOAD_BYTES };

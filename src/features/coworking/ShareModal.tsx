@@ -20,14 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { DButton, DBadge } from '@imperal/ui-kit';
-import type {
-  CloudAgency,
-  CloudRole,
-  CloudShareRecord,
-  ShareGranteeKind,
-  ShareResourceType,
-  ShareRight,
-} from '../../types';
+import type { CloudAgency, CloudRole, CloudShareRecord, ShareGranteeKind, ShareResourceType, ShareRight } from '@imperal/ui-kit/work';
 import {
   createCloudShare,
   deleteCloudShare,

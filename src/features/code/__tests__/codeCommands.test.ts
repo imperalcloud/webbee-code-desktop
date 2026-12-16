@@ -11,7 +11,7 @@ import {
   parseCodeSlashCommand,
 } from '../codeCommands';
 import { attachMacosIntegration } from '../../../lib/macosIntegration';
-import type { ModelTier } from '../../../types';
+import type { ModelTier } from '@imperal/ui-kit/work';
 
 describe('codeCommands (Webbee Code terminal parity)', () => {
   it('returns null for normal prompts without leading slash', () => {

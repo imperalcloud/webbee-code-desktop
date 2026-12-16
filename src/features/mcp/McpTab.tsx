@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Database, Globe, Play, Plus, Trash2, Zap } from 'lucide-react';
-import { McpServerConfig } from '../../types';
+import { McpServerConfig } from '@imperal/ui-kit/work';
 import { invokeCommand } from '../../lib/bridge';
 import { UiAlert, UiEmpty, useI18n } from '../../lib/ui-helpers';
 import {

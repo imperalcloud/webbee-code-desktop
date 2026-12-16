@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { extractPersistedMessageSteps } from '../../features/conversations/chatStreamSteps';
-import type { ConversationMessage } from '../../types';
+import type { ConversationMessage } from '@imperal/ui-kit/work';
 
 describe('a function-call reply shows which actions ran (owner 12-12)', () => {
   it('reads steps kept on the message itself, as the gateway sends them', () => {

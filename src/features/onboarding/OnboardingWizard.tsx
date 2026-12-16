@@ -9,7 +9,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { DesktopEnabledModules, DesktopSettings } from '../../types';
+import type { DesktopEnabledModules, DesktopSettings } from '@imperal/ui-kit/work';
 import { LOCALES, tx } from '../../lib/i18n';
 
 export interface OnboardingWizardProps {

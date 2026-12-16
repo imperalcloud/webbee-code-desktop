@@ -1,10 +1,11 @@
 import React, { useEffect, createContext, useContext, useMemo } from 'react';
 import { setUiLanguage } from './acceptLanguage';
-import type { LanguageMode } from '../types';
+import type { LanguageMode } from '@imperal/ui-kit/work';
 import { FALLBACK_LOCALE, resolveLocaleCode, setCurrentLocale, translate, type TxParams } from './i18n';
 
 /** a language code there is a file for in src/locales (lib/i18n) */
-export type ResolvedLocale = string;
+import type { ResolvedLocale } from '@imperal/ui-kit/work';
+export type { ResolvedLocale };
 
 export function resolveLocale(lang?: LanguageMode | string): ResolvedLocale {
   return resolveLocaleCode(lang);

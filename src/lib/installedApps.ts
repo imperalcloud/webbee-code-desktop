@@ -1,6 +1,6 @@
 import { api } from './api';
 import { invokeCommand, isTauriRuntime } from './bridge';
-import type { InstalledExtensionItem } from '../types';
+import type { InstalledExtensionItem } from '@imperal/ui-kit/work';
 import type { StartLauncherSource } from '@imperal/ui-kit/shell';
 
 /** The user's installed apps - the one load the Start launcher and the rail's pins share (GET /v1/me/extensions,

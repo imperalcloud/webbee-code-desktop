@@ -58,7 +58,7 @@ import { TierLabel } from '../../components/TierLabel';
 import { ChatBubble } from '@imperal/ui-kit/work';
 import { AgentStopNotice } from '../../components/AgentStopNotice';
 import { ChatErrorLine } from '@imperal/ui-kit/work';
-import { ANSWER_COLUMN } from '../../components/chatLayout';
+import { ANSWER_COLUMN } from '@imperal/ui-kit/work';
 import { AgentMsgFooter } from '../../components/AgentMsgFooter';
 import { isAgentMessage } from '@imperal/ui-kit/work';
 import { invokeCommand } from '../../lib/bridge';
@@ -91,16 +91,7 @@ import { createAttachmentPreviewUrl } from '@imperal/ui-kit/work';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
 import { mobileAudioPlayer } from '../mobile/mobileVoice';
 import { AgentActivityGroup, GuideDialogueMessage, type ActivityGroupEntry } from '@imperal/ui-kit/work';
-import type {
-  AgentMode,
-  DesktopSettings,
-  ModelTier,
-  RepoChanges,
-  OrchestraRole,
-  OrchestraRoom,
-  OrchestraRoomState,
-  WorkspaceProject,
-} from '../../types';
+import type { AgentMode, DesktopSettings, ModelTier, RepoChanges, OrchestraRole, OrchestraRoom, OrchestraRoomState, WorkspaceProject } from '@imperal/ui-kit/work';
 import type { AgentSessionRuntimeState } from './agentSessionsStore';
 import { tx, txOr } from '../../lib/i18n';
 import { SegmentedControl, Select } from '@imperal/ui-kit/controls';

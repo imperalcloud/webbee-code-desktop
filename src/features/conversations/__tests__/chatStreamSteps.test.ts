@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ActivityGroupEntry } from '@imperal/ui-kit/work';
-import type { ConversationMessage } from '../../../types';
+import type { ConversationMessage } from '@imperal/ui-kit/work';
 import {
   appendChatStreamStep,
   completePendingSteps,

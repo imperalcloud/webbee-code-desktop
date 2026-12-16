@@ -14,14 +14,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type {
-  AgentMode,
-  LanguageMode,
-  ModelTier,
-  OrchestraRole,
-  OrchestraRoom,
-  OrchestraRoomState,
-} from '../types';
+import type { AgentMode, LanguageMode, ModelTier, OrchestraRole, OrchestraRoom, OrchestraRoomState } from '@imperal/ui-kit/work';
 import {
   ORCHESTRA_ROLES,
   OrchestraRoomError,

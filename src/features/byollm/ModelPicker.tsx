@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { useExclusivePopover } from '@imperal/ui-kit/work';
 import { Search, ChevronDown, Check, Sparkles, Lock, X } from 'lucide-react';
-import type { CloudByollmModel } from '../../types';
+import type { CloudByollmModel } from '@imperal/ui-kit/work';
 import { UiBadge, useI18n } from '../../lib/ui-helpers';
 import { formatContextTokens, formatModelPrice, getProviderMeta } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';

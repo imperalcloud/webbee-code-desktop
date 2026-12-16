@@ -13,7 +13,7 @@ import {
   uploadFileToBus,
   type FileBusTransport,
 } from '../files';
-import type { FileRef } from '../../types';
+import type { FileRef } from '@imperal/ui-kit/work';
 
 describe('Unified File Bus v1 (src/lib/files.ts)', () => {
   afterEach(() => {

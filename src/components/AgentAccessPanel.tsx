@@ -4,7 +4,7 @@ import { DangerButton } from './DangerButton';
 import { ShareStatusBadge } from './ShareStatusBadge';
 import { api } from '../lib/api';
 import { deleteCloudShare, syncCloudShares } from '../features/coworking/centralShareStore';
-import type { CloudShareRecord } from '../types';
+import type { CloudShareRecord } from '@imperal/ui-kit/work';
 import { currentLocale, tx, txOr } from '../lib/i18n';
 
 /**

@@ -1,7 +1,7 @@
 import { saveAccountVoice } from '../../lib/voicePrefs';
 // these are the kit's (one implementation on every surface)
-import { VOICE_SPEED_OPTIONS, DEFAULT_VOICE_SPEED, normalizeVoiceSpeed } from '@imperal/ui-kit/work';
-export { VOICE_SPEED_OPTIONS, DEFAULT_VOICE_SPEED, normalizeVoiceSpeed, formatVoiceSpeed } from '@imperal/ui-kit/work';
+import { VOICE_SPEED_OPTIONS, DEFAULT_VOICE_SPEED, normalizeVoiceSpeed, type VoicePlaybackSpeed } from '@imperal/ui-kit/work';
+export { VOICE_SPEED_OPTIONS, DEFAULT_VOICE_SPEED, normalizeVoiceSpeed, formatVoiceSpeed, type VoicePlaybackSpeed } from '@imperal/ui-kit/work';
 /**
  * Mobile & iOS WKWebView Voice Engine for Webbee.
  *
@@ -20,7 +20,6 @@ export interface AudioFormatChoice {
   useWavFallback: boolean;
 }
 
-export type VoicePlaybackSpeed = (typeof VOICE_SPEED_OPTIONS)[number];
 
 export const VOICE_SPEED_STORAGE_KEY = 'webbee_voice_playback_rate';
 

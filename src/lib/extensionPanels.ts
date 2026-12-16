@@ -1,9 +1,4 @@
-import type {
-  ExtensionApp,
-  ExtensionPanelSlotConfig,
-  ExtensionUiManifest,
-  MarketplaceToolInfo,
-} from '../types';
+import type { ExtensionApp, ExtensionPanelSlotConfig, ExtensionUiManifest, MarketplaceToolInfo } from '@imperal/ui-kit/work';
 import { api } from './api';
 import { invokeCommand, isTauriRuntime } from './bridge';
 

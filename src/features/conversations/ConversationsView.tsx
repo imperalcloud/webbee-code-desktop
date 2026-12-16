@@ -51,12 +51,7 @@ import {
   ShieldCheck,
   Network,
 } from 'lucide-react';
-import type {
-  CloudAgency,
-  CloudRole,
-  CloudShareRecord,
-  FilePlace,
-} from '../../types';
+import type { CloudAgency, CloudRole, CloudShareRecord, FilePlace } from '@imperal/ui-kit/work';
 import {
   buildPreviewAgencies,
   buildPreviewRoles,
@@ -99,7 +94,7 @@ import { HiveHome } from '@imperal/ui-kit/work';
 import { useLiveCenterOptional } from '../verification/LiveCenter';
 import { requestOpenAgent } from '../../lib/openAgentRequest';
 import { createProject, projectShareTarget, removeProject, renameProject } from './projectActions';
-import { ANSWER_COLUMN } from '../../components/chatLayout';
+import { ANSWER_COLUMN } from '@imperal/ui-kit/work';
 import { AgentMessageCard } from '@imperal/ui-kit/work';
 import { ChatBubble } from '@imperal/ui-kit/work';
 import { CloudSyncBadge } from '@imperal/ui-kit/shell';
@@ -173,22 +168,7 @@ import {
   sanitizeSpeakText,
 } from '../mobile/mobileVoice';
 import { getClientSurface } from '../mobile/platform';
-import type {
-  AgentEventPayload,
-  AgentMode,
-  AgentTimelineItem,
-  ChatAttachmentRef,
-  ChatSendResponse,
-  ConversationMessage,
-  ConversationSummary,
-  DesktopSettings,
-  ModelTier,
-  NavSection,
-  RoomGroup,
-  RoomsSnapshot,
-  VoiceReplyPref,
-  WorkspaceProject,
-} from '../../types';
+import type { AgentEventPayload, AgentMode, AgentTimelineItem, ChatAttachmentRef, ChatSendResponse, ConversationMessage, ConversationSummary, DesktopSettings, ModelTier, NavSection, RoomGroup, RoomsSnapshot, VoiceReplyPref, WorkspaceProject } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
 
 export interface ConversationsViewProps {

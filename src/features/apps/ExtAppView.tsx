@@ -27,7 +27,7 @@ import { extractDeclarativeUiNode } from '@imperal/ui-kit/shell';
 import { UiAlert, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import { useOptionalDesktopShell } from '@imperal/ui-kit/shell';
 import { useGlobalLoadingWhile } from '../../lib/globalLoading';
-import type { ExtensionApp } from '../../types';
+import type { ExtensionApp } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
 
 export interface ExtAppViewProps {

@@ -13,7 +13,7 @@ import {
   sanitizeOrchestraRoomId,
   type OrchestraRoomsTransport,
 } from '../orchestraRooms';
-import type { OrchestraRoomState } from '../../types';
+import type { OrchestraRoomState } from '@imperal/ui-kit/work';
 
 describe('tandem rooms wording & formatting (synced with terminal webbee/i18n.py)', () => {
   it('matches exact role labels in Russian and English', () => {

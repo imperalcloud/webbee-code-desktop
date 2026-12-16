@@ -1,4 +1,4 @@
-import type { DesktopSettings } from '../types';
+import type { DesktopSettings } from '@imperal/ui-kit/work';
 import { noteIncomingForBadge } from './appBadge';
 import { invokeCommand, isTauriEnvironment } from './bridge';
 import { isPreviewRuntime } from './ui-helpers';

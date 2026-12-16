@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { HelpCircle, X } from 'lucide-react';
 import { useI18n } from '../lib/ui-helpers';
-import type { NavSection } from '../types';
+import type { NavSection } from '@imperal/ui-kit/work';
 
 const DISMISSED_KEY = 'webbee_desktop_dismissed_hints_v1';
 

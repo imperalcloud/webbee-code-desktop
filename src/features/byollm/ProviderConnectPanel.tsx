@@ -9,14 +9,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { ActionProgress, InlineError } from '@imperal/ui-kit';
-import type {
-  CloudByollmConfig,
-  CloudByollmModel,
-  CloudByollmProviderId,
-  CloudByollmTestResponse,
-  OAuthLoopbackResult,
-  OAuthLoopbackSession,
-} from '../../types';
+import type { CloudByollmConfig, CloudByollmModel, CloudByollmProviderId, CloudByollmTestResponse, OAuthLoopbackResult, OAuthLoopbackSession } from '@imperal/ui-kit/work';
 import { api, ApiRequestError } from '../../lib/api';
 import { invokeCommand, isTauriRuntime } from '../../lib/bridge';
 import { UiAlert, UiBadge, useI18n } from '../../lib/ui-helpers';

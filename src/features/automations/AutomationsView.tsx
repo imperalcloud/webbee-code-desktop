@@ -3,7 +3,7 @@ import { Clock, Pause, Play, RefreshCw, Trash2, MessageSquare } from 'lucide-rea
 import { api } from '../../lib/api';
 import { invokeCommand, isTauriRuntime } from '../../lib/bridge';
 import { UiAlert, UiBadge, UiEmpty, formatIsoShort, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
-import type { AutomationItem } from '../../types';
+import type { AutomationItem } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
 
 interface AutomationsViewProps {
