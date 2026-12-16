@@ -608,9 +608,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [search, setSearch] = useState('');
   // the search sits folded as an icon by "Start new" (owner 12-16); it unfolds with its source filter
   const [searchOpen, setSearchOpen] = useState(false);
+  // clipped only while it slides; once open the source menu may hang over the list below
+  const [searchUnfolded, setSearchUnfolded] = useState(false);
   const searchFieldRef = useRef<HTMLInputElement>(null);
   const searchActive = search.trim() !== '' || selectedRoomId !== 'all';
   const closeSearch = () => {
+    setSearchUnfolded(false);
     setSearchOpen(false);
     setSearch('');
     setSelectedRoomId('all');
@@ -4520,6 +4523,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   else {
                     setSearchOpen(true);
                     requestAnimationFrame(() => searchFieldRef.current?.focus());
+                    // with motion off no transition ends: unclip it anyway once the slide would be over
+                    window.setTimeout(() => setSearchUnfolded(true), 260);
                   }
                 }}
               />
@@ -4548,9 +4553,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
         <div
           id="chat-search-panel"
-          className={`overflow-hidden transition-all duration-200 ease-out motion-reduce:transition-none ${
-            searchOpen || lockedChatProjectId ? 'max-h-20 opacity-100' : 'max-h-0 opacity-0'
+          className={`relative z-20 transition-all duration-200 ease-out motion-reduce:transition-none ${
+            searchOpen || lockedChatProjectId
+              ? searchUnfolded || lockedChatProjectId
+                ? 'max-h-20 opacity-100 overflow-visible'
+                : 'max-h-20 opacity-100 overflow-hidden'
+              : 'max-h-0 opacity-0 overflow-hidden'
           }`}
+          onTransitionEnd={(e) => {
+            if (e.target === e.currentTarget && searchOpen) setSearchUnfolded(true);
+          }}
           inert={!(searchOpen || lockedChatProjectId)}
         >
         <div className="px-3 py-2 border-b divide-hairline flex flex-col gap-2">
