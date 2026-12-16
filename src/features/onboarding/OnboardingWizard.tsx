@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { DesktopEnabledModules, DesktopSettings } from '@imperal/ui-kit/work';
 import { LOCALES, tx } from '../../lib/i18n';
-import { Button, IconButton, Select } from '@imperal/ui-kit/controls';
+import { Button, IconButton, ListRow, Select, Switch } from '@imperal/ui-kit/controls';
 
 export interface OnboardingWizardProps {
   settings: DesktopSettings;
@@ -217,22 +217,14 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               ).map((preset) => {
                 const selected = activePreset === preset.id;
                 return (
-                  <button
+                  <ListRow
                     key={preset.id}
-                    type="button"
+                    selected={selected}
                     onClick={() => setModules({ ...PRESETS[preset.id] })}
-                    className={`p-3 rounded-xl border text-left transition-colors ${
- selected
- ? 'state-selected'
- : 'border-hair bg-app hover:border-default'
- }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-body">{preset.title}</span>
-                      {selected && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
-                    </div>
-                    <p className="text-xs text-muted mt-1 leading-relaxed">{preset.desc}</p>
-                  </button>
+                    title={preset.title}
+                    description={preset.desc}
+                    meta={selected ? <Check className="h-3.5 w-3.5 text-primary shrink-0" /> : undefined}
+                  />
                 );
               })}
             </div>
@@ -247,9 +239,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               {moduleList.map((item) => {
                 const checked = modules[item.key];
                 return (
-                  <button
+                  <ListRow
                     key={item.key}
-                    type="button"
                     disabled={item.locked}
                     onClick={() =>
                       setModules((prev) => ({
@@ -257,27 +248,24 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                         [item.key]: !prev[item.key],
                       }))
                     }
-                    className={`flex items-center justify-between gap-3 p-3 rounded-xl border text-left transition-colors ${
- checked
- ? 'border-primary/45 bg-app'
- : 'border-hair bg-app/50 opacity-75 hover:opacity-100'
- } ${item.locked ? 'cursor-default' : 'cursor-pointer'}`}
-                  >
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <div className="mt-0.5 shrink-0">{item.icon}</div>
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-body truncate">{item.label}</div>
-                        <div className="text-xs text-muted truncate mt-0.5">{item.desc}</div>
-                      </div>
-                    </div>
-                    <span
-                      className={`h-5 w-9 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
- checked ? 'bg-primary justify-end' : 'bg-card border border-hair justify-start'
- }`}
-                    >
-                      <span className="h-3.5 w-3.5 rounded-full bg-white shadow-xs" />
-                    </span>
-                  </button>
+                    leading={item.icon}
+                    title={item.label}
+                    description={item.desc}
+                    actions={
+                      <Switch
+                        size="sm"
+                        checked={checked}
+                        disabled={item.locked}
+                        aria-label={item.label}
+                        onCheckedChange={() =>
+                          setModules((prev) => ({
+                            ...prev,
+                            [item.key]: !prev[item.key],
+                          }))
+                        }
+                      />
+                    }
+                  />
                 );
               })}
             </div>

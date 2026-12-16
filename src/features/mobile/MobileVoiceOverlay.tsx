@@ -27,7 +27,7 @@ import {
   type SynthesizedAudioChunk,
 } from './liveVoicePipeline';
 import { textGroup } from '../../lib/i18n';
-import { Button } from '@imperal/ui-kit/controls';
+import { Button, IconButton, SegmentedControl } from '@imperal/ui-kit/controls';
 
 export type MobileVoicePhase =
   | 'idle'
@@ -619,46 +619,36 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
     >
       {/* Minimalist Top Row: Mode Switcher + Speed Pill + Close */}
       <div className="imp-voice-header">
-        <div className="inline-flex items-center rounded-full border border-hair bg-surface-card p-0.5">
-          <button
-            type="button"
-            data-testid="voice-mode-live"
-            onClick={() => {
-              mobileAudioPlayer.unlock();
-              setMode('live');
-              modeRef.current = 'live';
+        <SegmentedControl<MobileVoiceMode>
+          aria-label={c.title}
+          value={mode}
+          onValueChange={(next) => {
+            mobileAudioPlayer.unlock();
+            setMode(next);
+            modeRef.current = next;
+            if (next === 'live') {
               if (phase === 'idle' || phase === 'error') {
                 void startListening();
               }
-            }}
-            className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors ${
- mode === 'live'
- ? 'bg-primary text-on-primary'
- : 'text-muted'
- }`}
-          >
-            <Radio className="h-3.5 w-3.5" />
-            <span>{c.liveMode}</span>
-          </button>
-          <button
-            type="button"
-            data-testid="voice-mode-push"
-            onClick={() => {
-              mobileAudioPlayer.unlock();
-              setMode('push');
-              modeRef.current = 'push';
+            } else {
               stopAll();
-            }}
-            className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors ${
- mode === 'push'
- ? 'bg-primary text-on-primary'
- : 'text-muted'
- }`}
-          >
-            <Mic className="h-3.5 w-3.5" />
-            <span>{c.pushMode}</span>
-          </button>
-        </div>
+            }
+          }}
+          options={[
+            {
+              value: 'live',
+              icon: <Radio className="h-3.5 w-3.5" />,
+              label: <span data-testid="voice-mode-live">{c.liveMode}</span>,
+              title: c.liveMode,
+            },
+            {
+              value: 'push',
+              icon: <Mic className="h-3.5 w-3.5" />,
+              label: <span data-testid="voice-mode-push">{c.pushMode}</span>,
+              title: c.pushMode,
+            },
+          ]}
+        />
 
         <div className="flex items-center gap-1.5">
           <Button
@@ -671,18 +661,16 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
             {formatVoiceSpeed(speed)}
           </Button>
 
-          <button
-            type="button"
+          <IconButton
+            size="lg"
             onClick={() => {
               stopAll();
               onClose();
             }}
-            aria-label={c.close}
+            label={c.close}
             data-testid="voice-overlay-close"
-            className="imp-mobile-icon-btn"
-          >
-            <X className="h-5 w-5" />
-          </button>
+            icon={<X className="h-5 w-5" />}
+          />
         </div>
       </div>
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, RefreshCw, Star, Wrench } from 'lucide-react';
+import { Download, Star, Wrench } from 'lucide-react';
 import { UiBadge } from '../lib/ui-helpers';
+import { Button, type ButtonVariant as KitButtonVariant } from '@imperal/ui-kit/controls';
 import { tx } from '../lib/i18n';
 
 /**
@@ -155,11 +156,10 @@ export const AppCardIconBox: React.FC<{ children: React.ReactNode }> = ({ childr
 
 type ButtonVariant = 'primary' | 'default' | 'danger';
 
-const BUTTON_CLASS: Record<ButtonVariant, string> = {
-  primary: 'bg-primary text-on-primary font-semibold hover:opacity-90',
-  default: 'border border-hair bg-app text-body hover:border-primary',
-  danger:
-    'border border-hair bg-app text-danger hover:bg-danger/10 hover:border-danger/40',
+const KIT_VARIANT: Record<ButtonVariant, KitButtonVariant> = {
+  primary: 'primary',
+  default: 'secondary',
+  danger: 'ghost-danger',
 };
 
 export const AppCardButton: React.FC<{
@@ -172,17 +172,19 @@ export const AppCardButton: React.FC<{
   title?: string;
   testId?: string;
 }> = ({ label, icon, onClick, variant = 'default', disabled, busy, title, testId }) => (
-  <button
-    type="button"
+  <Button
+    variant={KIT_VARIANT[variant]}
+    size="xs"
     data-testid={testId}
     onClick={onClick}
-    disabled={disabled || busy}
+    disabled={disabled}
+    loading={busy}
     title={title || label}
-    className={`inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors disabled:opacity-50 ${BUTTON_CLASS[variant]}`}
+    className="whitespace-nowrap"
+    leading={icon}
   >
-    {busy ? <RefreshCw className="h-3 w-3 animate-spin" /> : icon}
     <span>{label}</span>
-  </button>
+  </Button>
 );
 
 /**
@@ -208,10 +210,12 @@ export const AppCardConfirmButton: React.FC<{
     []
   );
   return (
-    <button
-      type="button"
+    <Button
+      variant={asking ? 'danger-solid' : 'ghost-danger'}
+      size="xs"
       data-testid={testId}
-      disabled={disabled || busy}
+      disabled={disabled}
+      loading={busy}
       title={asking ? confirmLabel : title || label}
       onKeyDown={(e) => {
         if (e.key === 'Escape') setAsking(false);
@@ -228,15 +232,11 @@ export const AppCardConfirmButton: React.FC<{
         setAsking(false);
         onConfirm();
       }}
-      className={`inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors disabled:opacity-50 ${
- asking
- ? 'bg-danger-fill text-on-primary font-semibold'
- : BUTTON_CLASS.danger
- }`}
+      className="whitespace-nowrap"
+      leading={icon}
     >
-      {busy ? <RefreshCw className="h-3 w-3 animate-spin" /> : icon}
       <span>{asking ? confirmLabel : label}</span>
-    </button>
+    </Button>
   );
 };
 

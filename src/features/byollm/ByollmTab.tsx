@@ -21,7 +21,7 @@ import { IMPERAL_AI_LABEL, isOwnKeyActive, ALL_PROVIDERS, PRIMARY_PROVIDERS, Pro
 import { ModelPicker } from './ModelPicker';
 import { ProviderConnectPanel } from './ProviderConnectPanel';
 import { tx } from '../../lib/i18n';
-import { Button } from '@imperal/ui-kit/controls';
+import { Button, Chip, CountBadge, SegmentedControl } from '@imperal/ui-kit/controls';
 
 
 type ByollmSubTab = 'providers' | 'models' | 'fallback';
@@ -496,20 +496,16 @@ export function ByollmTab() {
         <span className="text-xs text-muted mr-1">
           {tx('byollmTab.reasoning_effort')}
         </span>
-        {REASONING_EFFORT_OPTIONS.map((opt) => (
-          <button
-            key={`${slot}-${opt.value}`}
-            type="button"
-            onClick={() => onChangeEffort(opt.value)}
-            className={`px-2 py-1 rounded-md text-xs border transition-colors ${
- value === opt.value
- ? 'state-selected text-body font-semibold'
- : 'border-hair bg-app text-muted hover:text-body'
- }`}
-          >
-            {reasoningEffortLabel(opt.value)}
-          </button>
-        ))}
+        <SegmentedControl<ReasoningEffort>
+          size="xs"
+          aria-label={tx('byollmTab.reasoning_effort')}
+          value={value}
+          onValueChange={onChangeEffort}
+          options={REASONING_EFFORT_OPTIONS.map((opt) => ({
+            value: opt.value,
+            label: reasoningEffortLabel(opt.value),
+          }))}
+        />
       </div>
     );
   };
@@ -697,44 +693,38 @@ export function ByollmTab() {
       <>
       {/* Section Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
-        <div className="flex flex-wrap items-center gap-1 surface p-1 border max-w-full">
-          {(
+        <SegmentedControl<ByollmSubTab>
+          className="max-w-full"
+          value={subTab}
+          onValueChange={(id) => {
+            setConfirmResetCloud(false);
+            setSubTab(id);
+          }}
+          options={(
             [
               ['providers', tx('byollmTab.providers'), KeyRound, connectedCloudProviders.length],
               ['models', tx('byollmTab.models_roles'), Sliders, modelsBySlot.main_model.length || null],
               ['fallback', tx('byollmTab.fallback_safety'), Shield, null],
             ] as const
-          ).map(([id, label, Icon, count]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                setConfirmResetCloud(false);
-                setSubTab(id);
-              }}
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs transition-colors ${
- subTab === id
- ? 'bg-card text-body font-semibold shadow-sm'
- : 'text-muted hover:text-body'
- }`}
-            >
-              <Icon className="h-3.5 w-3.5 text-primary shrink-0" />
-              <span>{label}</span>
-              {count !== null && count > 0 && (
-                <span className="text-2xs font-mono px-1.5 rounded bg-app text-muted">
-                  {count}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
+          ).map(([id, label, Icon, count]) => ({
+            value: id,
+            title: label,
+            icon: <Icon className="h-3.5 w-3.5 text-primary shrink-0" />,
+            label: (
+              <>
+                {label}
+                {count !== null && <CountBadge count={count} quiet className="ml-1.5" />}
+              </>
+            ),
+          }))}
+        />
 
         {hasUnsaved && (
           <span data-testid="byollm-unsaved" className="text-2xs text-warning inline-flex items-center gap-2">
             {tx('byollmTab.unsaved_changes')}
-            <button type="button" onClick={handleDropChanges} className="underline underline-offset-2 text-muted hover:text-body">
+            <Button variant="link" size="xs" onClick={handleDropChanges}>
               {tx('byollmTab.cancel')}
-            </button>
+            </Button>
           </span>
         )}
         {(subTab !== 'providers' || hasUnsaved) && (
@@ -785,18 +775,21 @@ export function ByollmTab() {
                       {tx('byollmTab.connect_multiple_providers_at_once')}
                     </p>
                   </div>
-                  <button
-                    type="button"
+                  <Button
+                    variant="link"
+                    size="xs"
                     onClick={() => setShowMoreProviders((v) => !v)}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline whitespace-nowrap shrink-0"
+                    className="whitespace-nowrap shrink-0"
+                    trailing={
+                      showMoreProviders ? (
+                        <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                      )
+                    }
                   >
-                    <span>{tx('byollmTab.more_providers')}</span>
-                    {showMoreProviders ? (
-                      <ChevronUp className="h-3.5 w-3.5 shrink-0" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                    )}
-                  </button>
+                    {tx('byollmTab.more_providers')}
+                  </Button>
                 </div>
 
                 <div className={`grid grid-cols-3 lg:grid-cols-5 gap-2.5`}>
@@ -834,30 +827,22 @@ export function ByollmTab() {
                       const m = ALL_PROVIDERS.find((x) => x.id === pid);
                       const isSecondary = SECONDARY_PROVIDERS.some((x) => x.id === pid);
                       return (
-                        <button
+                        <Chip
                           key={pid}
-                          type="button"
                           onClick={() => {
                             if (isSecondary) setShowMoreProviders(true);
                             setSelectedAvatar(pid as ProviderAvatarId);
                           }}
-                          className="inline-flex items-center hover:opacity-85 transition-opacity"
+                          className="text-success"
                         >
-                          <UiBadge
-                            label={`${m?.label || pid}${info.models_count ? ` (${info.models_count})` : ''}`}
-                            variant="success"
-                          />
-                        </button>
+                          {`${m?.label || pid}${info.models_count ? ` (${info.models_count})` : ''}`}
+                        </Chip>
                       );
                     })}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setSubTab('models')}
-                    className="text-xs font-medium text-primary hover:underline"
-                  >
+                  <Button variant="link" size="xs" onClick={() => setSubTab('models')}>
                     {tx('byollmTab.configure_models')}
-                  </button>
+                  </Button>
                 </div>
               )}
             </div>
@@ -1085,56 +1070,29 @@ export function ByollmTab() {
                           {tx('byollmTab.verifies_response_quality_and_format')}
                         </div>
                       </div>
-                      <div className="inline-flex surface border p-0.5 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDirtyModels(true);
-                            setCheckerTestResult(null);
-                            setCloudConfig((prev) => ({
-                              ...prev,
-                              models: {
-                                ...prev.models,
-                                answer_checker: {
-                                  ...prev.models.answer_checker,
-                                  mode: 'platform',
-                                },
+                      <SegmentedControl<'platform' | 'custom'>
+                        size="xs"
+                        aria-label={tx('byollmTab.answer_checker')}
+                        value={checkerSlot.mode === 'custom' ? 'custom' : 'platform'}
+                        onValueChange={(mode) => {
+                          setDirtyModels(true);
+                          setCheckerTestResult(null);
+                          setCloudConfig((prev) => ({
+                            ...prev,
+                            models: {
+                              ...prev.models,
+                              answer_checker: {
+                                ...prev.models.answer_checker,
+                                mode,
                               },
-                            }));
-                          }}
-                          className={`px-2.5 py-1 rounded-md transition-colors ${
- checkerSlot.mode === 'platform'
- ? 'bg-card text-body font-semibold'
- : 'text-muted hover:text-body'
- }`}
-                        >
-                          {tx('byollmTab.recommended', { IMPERAL_AI_LABEL })}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDirtyModels(true);
-                            setCheckerTestResult(null);
-                            setCloudConfig((prev) => ({
-                              ...prev,
-                              models: {
-                                ...prev.models,
-                                answer_checker: {
-                                  ...prev.models.answer_checker,
-                                  mode: 'custom',
-                                },
-                              },
-                            }));
-                          }}
-                          className={`px-2.5 py-1 rounded-md transition-colors ${
- checkerSlot.mode === 'custom'
- ? 'bg-card text-body font-semibold'
- : 'text-muted hover:text-body'
- }`}
-                        >
-                          {tx('byollmTab.custom_model')}
-                        </button>
-                      </div>
+                            },
+                          }));
+                        }}
+                        options={[
+                          { value: 'platform', label: tx('byollmTab.recommended', { IMPERAL_AI_LABEL }) },
+                          { value: 'custom', label: tx('byollmTab.custom_model') },
+                        ]}
+                      />
                     </div>
 
                     {checkerSlot.mode === 'custom' && (

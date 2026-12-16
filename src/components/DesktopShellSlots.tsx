@@ -38,7 +38,7 @@ import { desktopLauncherSource, fetchInstalledExtensions } from '../lib/installe
 import { resolvePinned } from '../lib/pinnedApps';
 import type { InstalledExtensionItem } from '@imperal/ui-kit/work';
 import { tx } from '../lib/i18n';
-import { IconButton } from '@imperal/ui-kit/controls';
+import { Button, IconButton, ListRow } from '@imperal/ui-kit/controls';
 
 /**
  * The rail's pinned apps, as the Panel shows them (owner 12-16): the account's pins (attributes.pinned_apps, read
@@ -153,33 +153,23 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between pb-2 mb-2 border-b divide-hairline">
                 <span className="text-xs font-bold text-body">{t('app.name')}</span>
-                <IconButton label="Close" icon={<X className="h-4 w-4" />}
+                <IconButton label={tx('apps.close')} icon={<X className="h-4 w-4" />}
                   onClick={() => setMobileNavOpen(false)}
                   size="xs" />
               </div>
               {visibleNavItems.map((item) => {
                 const active = activeNav === item.id;
                 return (
-                  <button
+                  <ListRow
                     key={item.id}
-                    type="button"
+                    selected={active}
                     onClick={() => {
                       setActiveNav(item.id);
                       setMobileNavOpen(false);
                     }}
-                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs ${
- active
- ? 'bg-primary/14 text-body font-semibold border border-primary/30'
- : 'text-muted hover:text-body'
- }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <span className={active ? 'text-primary' : 'text-muted'}>
-                        {NAV_ICON[item.id]}
-                      </span>
-                      <span>{t(item.labelKey)}</span>
-                    </span>
-                  </button>
+                    leading={<span className={active ? 'text-primary' : 'text-muted'}>{NAV_ICON[item.id]}</span>}
+                    title={t(item.labelKey)}
+                  />
                 );
               })}
             </div>
@@ -313,13 +303,9 @@ export const DesktopRightDockSlot: UIComponent = () => {
         <div className="text-xs text-muted truncate">
           {activeProject ? activeProject.path : t('chat.no_folder')}
         </div>
-        <button
-          type="button"
-          onClick={() => setActiveNav('conversation')}
-          className="mt-1 text-left text-xs text-primary hover:underline"
-        >
+        <Button variant="link" size="xs" onClick={() => setActiveNav('conversation')} className="mt-1 justify-start text-left">
           {t('nav.conversation')} →
-        </button>
+        </Button>
       </div>
 
       <div className="surface border p-3 flex flex-col gap-1">

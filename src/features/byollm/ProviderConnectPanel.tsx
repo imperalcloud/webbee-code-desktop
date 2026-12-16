@@ -15,7 +15,7 @@ import { invokeCommand, isTauriRuntime } from '../../lib/bridge';
 import { UiAlert, UiBadge, useI18n } from '../../lib/ui-helpers';
 import { ProviderMeta, normalizeCloudByollmConfig, providerConsoleLabel, providerDescription, sanitizeCandidateKey, validateCustomEndpointUrl, validateKeyFormat } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
-import { Button, Input } from '@imperal/ui-kit/controls';
+import { Button, IconButton, Input } from '@imperal/ui-kit/controls';
 
 export interface ProviderConnectPanelProps {
   meta: ProviderMeta;
@@ -415,13 +415,12 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
         </div>
 
         {onClose && (
-          <button
-            type="button"
+          <IconButton
+            size="xs"
             onClick={onClose}
-            data-size="xs" className="button-ghost icon-btn"
-          >
-            <X className="h-4 w-4" />
-          </button>
+            label={tx('apps.close')}
+            icon={<X className="h-4 w-4" />}
+          />
         )}
       </div>
 
@@ -437,15 +436,15 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
               </span>
             )}
           </div>
-          <button
-            type="button"
+          <Button
+            variant="ghost-danger"
+            size="xs"
             onClick={handleDisconnectCloud}
             disabled={busyAction !== 'none'}
-            className="inline-flex items-center gap-1 text-xs font-medium text-danger hover:underline disabled:opacity-50"
+            leading={<Trash2 className="h-3 w-3" />}
           >
-            <Trash2 className="h-3 w-3" />
-            <span>{tx('providerConnectPanel.disconnect_remove_key')}</span>
-          </button>
+            {tx('providerConnectPanel.disconnect_remove_key')}
+          </Button>
         </div>
       )}
 
@@ -487,15 +486,16 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
+          <Button
+            variant="link"
+            size="xs"
             onClick={() => setShowManualForOAuth((v) => !v)}
-            className="self-start text-xs text-muted hover:text-body underline"
+            className="self-start"
           >
             {showManualForOAuth
               ? tx('providerConnectPanel.hide_manual_api_key_entry')
               : tx('providerConnectPanel.or_enter_an_api_key')}
-          </button>
+          </Button>
         </div>
       )}
 
@@ -522,14 +522,14 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
                 {tx('providerConnectPanel.api_key_write_only')}
               </label>
               {meta.consoleUrl && (
-                <button
-                  type="button"
+                <Button
+                  variant="link"
+                  size="xs"
                   onClick={() => void openExternalBrowser(meta.consoleUrl!)}
-                  className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                  trailing={<ExternalLink className="h-3 w-3" />}
                 >
-                  <span>{providerConsoleLabel(meta.id)}</span>
-                  <ExternalLink className="h-3 w-3" />
-                </button>
+                  {providerConsoleLabel(meta.id)}
+                </Button>
               )}
             </div>
             <Input

@@ -12,7 +12,7 @@ import {
   type RemoteRoute,
 } from '../lib/remoteControl';
 import { tx } from '../lib/i18n';
-import { Button, Checkbox } from '@imperal/ui-kit/controls';
+import { Button, Checkbox, SegmentedControl } from '@imperal/ui-kit/controls';
 
 /**
  * "Control from afar" - one control for a session or the whole account (owner 12-13): pick the places the session is
@@ -106,20 +106,16 @@ export const RemoteControlPanel: React.FC<{
       {status && (
         <>
           {sessionId && (
-            <div className="inline-flex surface border p-0.5 self-start">
-              {[true, false].map((v) => (
-                <button
-                  key={String(v)}
-                  type="button"
-                  onClick={() => setAsAccount(v)}
-                  className={`px-2 py-0.5 rounded-md text-2xs font-medium ${
- asAccount === v ? 'bg-surface-card text-body shadow-xs' : 'text-muted'
- }`}
-                >
-                  {v ? (tx('remoteControlPanel.as_for_all')) : tx('remoteControlPanel.its_own')}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl<'account' | 'own'>
+              size="xs"
+              className="self-start"
+              options={[
+                { value: 'account', label: tx('remoteControlPanel.as_for_all') },
+                { value: 'own', label: tx('remoteControlPanel.its_own') },
+              ]}
+              value={asAccount ? 'account' : 'own'}
+              onValueChange={(v) => setAsAccount(v === 'account')}
+            />
           )}
 
           <div className="flex flex-col gap-1.5">

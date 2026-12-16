@@ -19,7 +19,7 @@ import { MarketplaceTab } from '../marketplace/MarketplaceTab';
 import { McpTab } from '../mcp/McpTab';
 import type { ExtensionApp, InstalledExtensionItem, McpServerConfig } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
-import { CountBadge, SegmentedControl } from '@imperal/ui-kit/controls';
+import { Button, CountBadge, SegmentedControl } from '@imperal/ui-kit/controls';
 
 interface AppsViewProps {
   apps: ExtensionApp[];
@@ -425,17 +425,18 @@ export const AppsView: React.FC<AppsViewProps> = ({
                       <span className="text-sm font-semibold text-body truncate">{activeExt.name}</span>
                       <UiBadge label={activeExt.app_id} variant="default" />
                     </div>
-                    <button
-                      type="button"
+                    <Button
+                      variant="ghost"
+                      size="xs"
                       onClick={() => {
                         setActiveExt(null);
                         setActiveUi(null);
                       }}
-                      className="inline-flex items-center gap-1 text-xs text-muted hover:text-body"
+                      className="text-muted"
+                      leading={<X className="h-4 w-4" />}
                     >
-                      <X className="h-4 w-4" />
                       <span>{tx('appsView.close')}</span>
-                    </button>
+                    </Button>
                   </div>
 
                   <div className="min-h-[140px] surface border p-4">

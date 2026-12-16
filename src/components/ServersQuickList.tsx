@@ -140,22 +140,22 @@ export const ServersQuickList: React.FC<{ onManage?: () => void }> = ({ onManage
       )}
       {state !== 'not_on_plan' && (
         <div className="grid grid-cols-2 gap-1.5 pt-1">
-          <button
-            type="button"
+          <Button
+            size="sm"
+            fullWidth
             onClick={() => setAdding((v) => !v)}
-            className="min-h-[30px] rounded-[var(--imp-radius-md)] border border-hair bg-app hover:bg-card text-xs font-medium text-body inline-flex items-center justify-center gap-1.5"
+            leading={<Plus className="h-3.5 w-3.5 text-primary" />}
           >
-            <Plus className="h-3.5 w-3.5 text-primary" />
             {tx('serversQuickList.add_a_server')}
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            size="sm"
+            fullWidth
             onClick={() => onManage?.()}
-            className="min-h-[30px] rounded-[var(--imp-radius-md)] border border-hair bg-app hover:bg-card text-xs font-medium text-body inline-flex items-center justify-center gap-1.5"
+            leading={<Settings2 className="h-3.5 w-3.5 text-primary" />}
           >
-            <Settings2 className="h-3.5 w-3.5 text-primary" />
             {tx('serversQuickList.manage_servers')}
-          </button>
+          </Button>
         </div>
       )}
     </div>

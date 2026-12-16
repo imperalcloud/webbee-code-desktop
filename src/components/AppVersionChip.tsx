@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useAppUpdater } from '../lib/updater';
 import { invokeCommand, isTauriEnvironment } from '../lib/bridge';
 import { tx } from '../lib/i18n';
+import { Button } from '@imperal/ui-kit/controls';
 
 /**
  * The app's version (owner 12-13: "the version must be seen, neat and handy"): a small mark next to the app name at
@@ -78,18 +79,15 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
           <span className="text-xs font-semibold text-body">Webbee Desktop</span>
           <span className="text-xs text-muted tabular-nums">{version}</span>
         </div>
-        <button
-          type="button"
+        <Button
+          variant={isReady ? 'primary' : 'secondary'}
+          size="sm"
+          fullWidth
           onClick={() => void onClick()}
           disabled={busy}
-          className={`w-full h-8 inline-flex items-center justify-center rounded-lg border text-xs font-medium transition-colors disabled:opacity-60 ${
- isReady
- ? 'border-transparent bg-primary text-on-primary hover:opacity-90'
- : 'border-hair bg-app text-body hover:border-primary'
- }`}
         >
           {note || actionLabel}
-        </button>
+        </Button>
       </div>
       <AgentToolsVersion />
       </div>
@@ -97,24 +95,21 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
   }
 
   return (
-    <button
-      type="button"
+    <Button
+      variant="ghost"
+      size="xs"
       data-testid="app-version-chip"
       onClick={() => void onClick()}
       disabled={busy}
       title={note || (downloading ? actionLabel : title)}
       aria-label={title}
-      className={`relative hidden sm:inline-flex items-center h-5 px-1.5 rounded-md border text-2xs tabular-nums transition-colors whitespace-nowrap ${
- isReady
- ? 'border-primary/45 text-primary font-semibold'
- : 'divide-hairline text-subtle hover:text-body hover:border-border-strong'
- }`}
+      className={`relative hidden sm:inline-flex tabular-nums whitespace-nowrap ${isReady ? 'text-primary font-semibold' : 'text-subtle'}`}
     >
       {downloading ? `v${version} ↓${pct != null ? `${pct}%` : ''}` : mark ? `v${version} ${mark}` : `v${version}`}
       {isReady && (
         <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
       )}
-    </button>
+    </Button>
   );
 };
 
@@ -166,14 +161,9 @@ const AgentToolsVersion: React.FC = () => {
         </span>
       </div>
       {st?.last_error && !updating && <div className="text-2xs text-danger break-words">{st.last_error}</div>}
-      <button
-        type="button"
-        onClick={() => void update()}
-        disabled={updating || !isTauriEnvironment()}
-        className="w-full h-8 inline-flex items-center justify-center rounded-lg border border-hair bg-app text-xs font-medium text-body hover:border-primary disabled:opacity-60"
-      >
+      <Button size="sm" fullWidth onClick={() => void update()} disabled={updating || !isTauriEnvironment()}>
         {updating ? (tx('appVersionChip.updating_the_tools')) : tx('appVersionChip.update_the_agent_tools')}
-      </button>
+      </Button>
     </div>
   );
 };

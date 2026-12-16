@@ -392,24 +392,26 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
           {/* Subtle desktop-native SSO helpers (quiet, preserves 1:1 panel card clarity) */}
           {!platformCaps.isMobile && mode === 'password' && (
             <div className="mt-5 flex items-center justify-between gap-2 border-t divide-hairline pt-4 text-xs">
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="xs"
                 onClick={() => handleModeChange('device')}
                 disabled={loading}
-                className="inline-flex min-h-[32px] items-center gap-1 text-muted hover:text-body transition-colors"
+                className="text-muted"
+                leading={<ExternalLink className="h-3 w-3" />}
               >
-                <ExternalLink className="h-3 w-3" />
                 <span>{tx('loginScreen.sign_in_from_another_device_2')}</span>
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
                 onClick={handleConnectLocalCli}
                 disabled={loading}
-                className="inline-flex min-h-[32px] items-center gap-1 text-muted hover:text-body transition-colors"
+                className="text-muted"
+                leading={<ShieldCheck className="h-3.5 w-3.5 text-success" />}
               >
-                <ShieldCheck className="h-3.5 w-3.5 text-success" />
                 <span>Use CLI session</span>
-              </button>
+              </Button>
             </div>
           )}
         </div>

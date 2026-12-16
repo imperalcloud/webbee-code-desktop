@@ -1,5 +1,5 @@
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
-import { PAGE_BAR_H, sidebarRowClass } from '@imperal/ui-kit/shell';
+import { PAGE_BAR_H } from '@imperal/ui-kit/shell';
 import { AppVersionChip } from '../../components/AppVersionChip';
 import React, { useState, useEffect, useCallback } from 'react';
 import { ServerConnections } from '../../components/ServerConnections';
@@ -55,7 +55,7 @@ import {
   type VoicePlaybackSpeed,
 } from '../mobile/mobileVoice';
 import type { AgentMode, DesktopSettings, ModelTier, SystemResourcesInfo, ThemeMode, UserAccount, VoiceOption, VoiceReplyPref } from '@imperal/ui-kit/work';
-import { Button, Checkbox, Input, Select, Slider } from '@imperal/ui-kit/controls';
+import { Button, Checkbox, Input, ListRow, SegmentedControl, Select, Slider } from '@imperal/ui-kit/controls';
 
 export type SettingsSection =
   | 'account'
@@ -533,22 +533,16 @@ export function SettingsTab({
           {navItems.map((item) => {
             const active = section === item.id;
             return (
-              <button
+              <ListRow
                 key={item.id}
-                type="button"
+                size="sm"
+                selected={active}
                 onClick={() => setSection(item.id)}
-                className={`${sidebarRowClass(active)} flex items-center md:items-start gap-2 text-left shrink-0 md:shrink ${
- active ? 'text-body' : 'text-muted hover:text-body'
- }`}
-              >
-                <span className={`md:mt-0.5 ${active ? 'text-primary' : 'text-muted'}`}>
-                  {item.icon}
-                </span>
-                <div className="min-w-0">
-                  <div className="text-xs md:text-xs font-semibold md:truncate">{item.label}</div>
-                  <div className="hidden md:block text-2xs text-muted truncate mt-0.5">{item.desc}</div>
-                </div>
-              </button>
+                className="shrink-0 md:shrink"
+                leading={<span className={active ? 'text-primary' : 'text-muted'}>{item.icon}</span>}
+                title={item.label}
+                description={<span className="hidden md:block truncate">{item.desc}</span>}
+              />
             );
           })}
         </nav>
@@ -954,22 +948,14 @@ export function SettingsTab({
                         },
                       ] as Array<{ id: AgentMode; title: string; desc: string; icon: React.ReactNode }>
                     ).map((m) => (
-                      <button
+                      <ListRow
                         key={m.id}
-                        type="button"
+                        selected={draft.default_agent_mode === m.id}
                         onClick={() => patchDraft('default_agent_mode', m.id)}
-                        className={`p-3.5 rounded-xl border text-left transition-colors ${
- draft.default_agent_mode === m.id
- ? 'state-selected'
- : 'border-hair bg-app hover:border-default'
- }`}
-                      >
-                        <div className="flex items-center gap-2 text-xs font-semibold text-body">
-                          {m.icon}
-                          <span>{m.title}</span>
-                        </div>
-                        <p className="text-xs text-muted mt-1.5 leading-relaxed">{m.desc}</p>
-                      </button>
+                        leading={m.icon}
+                        title={m.title}
+                        description={m.desc}
+                      />
                     ))}
                   </div>
 
@@ -1205,19 +1191,13 @@ export function SettingsTab({
                         ['light', t('app.theme_light'), tx('settingsTab.light_ui_kit_theme')],
                       ] as Array<[ThemeMode, string, string]>
                     ).map(([id, label, desc]) => (
-                      <button
+                      <ListRow
                         key={id}
-                        type="button"
+                        selected={draft.theme === id}
                         onClick={() => patchDraft('theme', id)}
-                        className={`p-3.5 rounded-xl border text-left transition-colors ${
- draft.theme === id
- ? 'state-selected'
- : 'border-hair bg-app hover:border-default'
- }`}
-                      >
-                        <div className="text-xs font-semibold text-body">{label}</div>
-                        <div className="text-xs text-muted mt-1">{desc}</div>
-                      </button>
+                        title={label}
+                        description={desc}
+                      />
                     ))}
                   </div>
                 </div>
@@ -1284,28 +1264,19 @@ export function SettingsTab({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-1.5">
-                    {UI_SCALE.presets.map((scaleVal) => {
-                      const pct = Math.round(scaleVal * 100);
-                      const active = Math.abs((draft.ui_scale ?? UI_SCALE.default) - scaleVal) < 0.015;
-                      return (
-                        <button
-                          key={pct}
-                          type="button"
-                          data-testid={`settings-ui-scale-preset-${pct}`}
-                          aria-pressed={active}
-                          onClick={() => patchDraft('ui_scale', scaleVal)}
-                          className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-colors ${
- active
- ? 'state-selected text-body font-semibold'
- : 'border-hair bg-app text-muted hover:text-body'
- }`}
-                        >
-                          {pct}%
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <SegmentedControl
+                    size="sm"
+                    className="flex-wrap"
+                    aria-label={t('settings.ui_scale')}
+                    value={String(
+                      UI_SCALE.presets.find((scaleVal) => Math.abs((draft.ui_scale ?? UI_SCALE.default) - scaleVal) < 0.015) ?? ''
+                    )}
+                    onValueChange={(v) => patchDraft('ui_scale', Number(v))}
+                    options={UI_SCALE.presets.map((scaleVal) => ({
+                      value: String(scaleVal),
+                      label: <span className="font-mono">{Math.round(scaleVal * 100)}%</span>,
+                    }))}
+                  />
 
                   <Slider
                     data-testid="settings-ui-scale-range"
@@ -1402,29 +1373,19 @@ export function SettingsTab({
                   <label className="text-xs font-semibold text-body block mb-2">
                     {t('settings.voice_reply_label')}
                   </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    {(
+                  <SegmentedControl
+                    fullWidth
+                    aria-label={t('settings.voice_reply_label')}
+                    value={voicePref.reply_mode}
+                    onValueChange={(mode) => handleSaveVoicePref({ ...voicePref, reply_mode: mode })}
+                    options={(
                       [
                         ['off', t('chat.voice_off')],
                         ['when_spoken', t('chat.voice_only')],
                         ['always', t('chat.voice_always')],
                       ] as const
-                    ).map(([mode, label]) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        disabled={savingVoice}
-                        onClick={() => handleSaveVoicePref({ ...voicePref, reply_mode: mode })}
-                        className={`p-3 rounded-xl border text-left text-xs font-medium transition-colors ${
- voicePref.reply_mode === mode
- ? 'state-selected text-body'
- : 'border-hair bg-app text-muted hover:text-body'
- }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+                    ).map(([mode, label]) => ({ value: mode, label, disabled: savingVoice }))}
+                  />
                 </div>
 
                 <div>
@@ -1463,38 +1424,25 @@ export function SettingsTab({
                       {formatVoiceSpeed(voiceSpeed)}
                     </span>
                   </div>
-                  <div
-                    role="group"
+                  <SegmentedControl
+                    fullWidth
                     aria-label={tx('settingsTab.voice_playback_speed')}
-                    className="grid grid-cols-5 gap-2"
-                  >
-                    {VOICE_SPEED_OPTIONS.map((spd) => {
-                      const active = voiceSpeed === spd;
-                      return (
-                        <button
-                          key={spd}
-                          type="button"
-                          data-testid={`settings-voice-speed-${spd}`}
-                          aria-pressed={active}
-                          onClick={() => {
-                            const applied = mobileAudioPlayer.setPlaybackRate(spd);
-                            setVoiceSpeed(applied);
-                            setSavedToast(
-                              tx('settingsTab.voice_speed', { p: formatVoiceSpeed(applied) })
-                            );
-                            setTimeout(() => setSavedToast(null), 1800);
-                          }}
-                          className={`min-h-[38px] rounded-xl border text-xs font-mono font-semibold transition-colors ${
- active
- ? 'state-selected text-primary'
- : 'border-hair bg-app text-muted hover:text-body hover:border-default'
- }`}
-                        >
-                          {formatVoiceSpeed(spd)}
-                        </button>
+                    value={String(voiceSpeed)}
+                    onValueChange={(v) => {
+                      const spd = VOICE_SPEED_OPTIONS.find((o) => String(o) === v);
+                      if (spd === undefined) return;
+                      const applied = mobileAudioPlayer.setPlaybackRate(spd);
+                      setVoiceSpeed(applied);
+                      setSavedToast(
+                        tx('settingsTab.voice_speed', { p: formatVoiceSpeed(applied) })
                       );
-                    })}
-                  </div>
+                      setTimeout(() => setSavedToast(null), 1800);
+                    }}
+                    options={VOICE_SPEED_OPTIONS.map((spd) => ({
+                      value: String(spd),
+                      label: <span className="font-mono">{formatVoiceSpeed(spd)}</span>,
+                    }))}
+                  />
                 </div>
               </div>
             )}
@@ -1570,8 +1518,12 @@ export function SettingsTab({
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap gap-1.5">
-                      {(
+                    <SegmentedControl
+                      size="sm"
+                      className="flex-wrap"
+                      value={String(draft.memory_limit_mb ?? 0)}
+                      onValueChange={(v) => patchDraft('memory_limit_mb', Number(v))}
+                      options={(
                         [
                           [0, tx('settingsTab.auto')],
                           [2048, '2 GB'],
@@ -1579,24 +1531,8 @@ export function SettingsTab({
                           [8192, '8 GB'],
                           [16384, '16 GB'],
                         ] as Array<[number, string]>
-                      ).map(([mb, label]) => {
-                        const active = (draft.memory_limit_mb ?? 0) === mb;
-                        return (
-                          <button
-                            key={mb}
-                            type="button"
-                            onClick={() => patchDraft('memory_limit_mb', mb)}
-                            className={`px-2.5 py-1 rounded-lg border text-xs font-mono transition-colors ${
- active
- ? 'state-selected text-body font-semibold'
- : 'border-hair bg-panel text-muted hover:text-body'
- }`}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                      ).map(([mb, label]) => ({ value: String(mb), label: <span className="font-mono">{label}</span> }))}
+                    />
 
                     <Slider
                       min={0}
@@ -1867,32 +1803,20 @@ export function SettingsTab({
                         {tx('settingsTab.where_to_mirror_active_local')}
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {(
+                    <SegmentedControl
+                      size="sm"
+                      fullWidth
+                      value={draft.notify_mirror ?? 'off'}
+                      onValueChange={(mode) => patchDraft('notify_mirror', mode)}
+                      options={(
                         [
                           ['off', tx('settingsTab.off')],
                           ['tg', 'Telegram'],
                           ['panel', tx('settingsTab.web_panel')],
                           ['both', tx('settingsTab.both')],
                         ] as Array<[NonNullable<DesktopSettings['notify_mirror']>, string]>
-                      ).map(([mode, label]) => {
-                        const active = (draft.notify_mirror ?? 'off') === mode;
-                        return (
-                          <button
-                            key={mode}
-                            type="button"
-                            onClick={() => patchDraft('notify_mirror', mode)}
-                            className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
- active
- ? 'state-selected text-body'
- : 'border-hair bg-panel text-muted hover:text-body'
- }`}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                      ).map(([mode, label]) => ({ value: mode, label }))}
+                    />
                   </div>
                 </div>
               </>

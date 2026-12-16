@@ -34,7 +34,7 @@ import {
   type SourceListing,
 } from '../../lib/projectSources';
 import { tx } from '../../lib/i18n';
-import { Button, IconButton, Input, Textarea } from '@imperal/ui-kit/controls';
+import { Button, IconButton, Input, ListRow, SegmentedControl, Textarea } from '@imperal/ui-kit/controls';
 
 // each kind's words are in the language files ("projectFiles.kind.*")
 const KIND_LOOK: Record<string, { icon: React.ReactNode }> = {
@@ -114,26 +114,21 @@ const ConnectStorageDialog: React.FC<{
           <IconButton label={tx('projectFiles.close')} icon={<X className="h-4 w-4" />} onClick={onClose} size="xs" />
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5">
-          {(['s3', 'webdav', 'sftp'] as ConnectableKind[]).map((k) => (
-            <button
-              key={k}
-              type="button"
-              data-testid={`connect-kind-${k}`}
-              onClick={() => {
-                setKind(k);
-                setValues({});
-                setError(null);
-              }}
-              className={`flex flex-col items-center gap-1 rounded-xl border px-2 py-2.5 text-xs transition-colors ${
- kind === k ? 'state-selected text-body font-semibold' : 'divide-hairline text-muted hover:text-body'
- }`}
-            >
-              {KIND_LOOK[k].icon}
-              {tx(`projectFiles.kind.${k}`)}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl<ConnectableKind>
+            fullWidth
+            data-testid="connect-kind"
+            options={(['s3', 'webdav', 'sftp'] as ConnectableKind[]).map((k) => ({
+              value: k,
+              label: tx(`projectFiles.kind.${k}`),
+              icon: KIND_LOOK[k].icon,
+            }))}
+            value={kind}
+            onValueChange={(k) => {
+              setKind(k);
+              setValues({});
+              setError(null);
+            }}
+          />
 
         <label className="flex flex-col gap-1 text-xs text-muted">
           {tx('projectFiles.name_in_the_project')}
@@ -174,25 +169,16 @@ const ConnectStorageDialog: React.FC<{
 
         <div className="flex flex-col gap-1.5">
           <span className="text-xs text-muted">{tx('projectFiles.what_may_be_done_with')}</span>
-          <div className="grid grid-cols-2 gap-1.5">
-            {(
-              [
-                ['read', tx('projectFiles.only_view_and_download')],
-                ['read_write', tx('projectFiles.view_upload_and_change')],
-              ] as const
-            ).map(([r, text]) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => setRights(r)}
-                className={`rounded-lg border px-2.5 py-2 text-xs text-left ${
- rights === r ? 'state-selected text-body font-semibold' : 'divide-hairline text-muted'
- }`}
-              >
-                {text}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl<'read' | 'read_write'>
+            fullWidth
+            size="sm"
+            options={[
+              { value: 'read', label: tx('projectFiles.only_view_and_download') },
+              { value: 'read_write', label: tx('projectFiles.view_upload_and_change') },
+            ]}
+            value={rights}
+            onValueChange={setRights}
+          />
           <span className="text-xs text-subtle">
             {tx('projectFiles.project_agents_only_view_by')}
           </span>
@@ -317,22 +303,20 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
         </div>
         {sourcesError && <div className="text-xs text-danger px-1">{sourcesError}</div>}
         {(sources || []).map((s) => (
-          <button
+          <ListRow
             key={s.id}
-            type="button"
+            size="sm"
+            selected={s.id === activeId}
             onClick={() => {
               setActiveId(s.id);
               setPath('/');
             }}
-            className={`w-full text-left rounded-xl border px-2.5 py-2 transition-colors ${
- s.id === activeId ? 'border-primary/45 bg-primary/10' : 'border-hair bg-app/70 hover:bg-card'
- }`}
-          >
-            <div className="flex items-center gap-2 text-xs font-medium text-body">
-              <span className="text-primary">{KIND_LOOK[s.kind]?.icon ?? <HardDrive className="h-4 w-4" />}</span>
-              <span className="truncate flex-1">{s.kind === 'imperal' ? tx('projectFiles.kind.imperal') : s.label}</span>
+            leading={<span className="text-primary">{KIND_LOOK[s.kind]?.icon ?? <HardDrive className="h-4 w-4" />}</span>}
+            title={s.kind === 'imperal' ? tx('projectFiles.kind.imperal') : s.label}
+            description={s.rights === 'read_write' ? (tx('projectFiles.view_and_change')) : tx('projectFiles.view_only')}
+            meta={
               <span
-                className={`h-2 w-2 rounded-full shrink-0 ${s.status === 'ok' ? 'bg-success' : s.status === 'failed' ? 'bg-danger-fill' : 'bg-warning'}`}
+                className={`status-dot shrink-0 ${s.status === 'ok' ? 'status-dot-work' : s.status === 'failed' ? 'status-dot-fail' : 'status-dot-wait'}`}
                 title={
                   s.status === 'ok'
                     ? tx('projectFiles.access_checked')
@@ -341,11 +325,8 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
                       : tx('projectFiles.not_checked_yet')
                 }
               />
-            </div>
-            <div className="text-2xs text-muted mt-0.5">
-              {s.rights === 'read_write' ? (tx('projectFiles.view_and_change')) : tx('projectFiles.view_only')}
-            </div>
-          </button>
+            }
+          />
         ))}
         <Button
           data-testid="connect-storage-btn"
@@ -382,9 +363,9 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
                 {pathCrumbs(path).map((c, i) => (
                   <React.Fragment key={c.path}>
                     {i > 0 && <ChevronRight className="h-3 w-3 text-subtle shrink-0" />}
-                    <button type="button" onClick={() => setPath(c.path)} className="px-1 py-0.5 item-interactive text-body truncate">
+                    <Button variant="ghost" size="xs" onClick={() => setPath(c.path)} className="truncate">
                       {c.name === '/' ? active.label : c.name}
-                    </button>
+                    </Button>
                   </React.Fragment>
                 ))}
               </div>
@@ -447,18 +428,19 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
                   <span className={e.kind === 'dir' ? 'text-primary' : 'text-muted'}>
                     {e.kind === 'dir' ? <Folder className="h-4 w-4" /> : <FileIcon className="h-4 w-4" />}
                   </span>
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={() =>
                       e.kind === 'dir'
                         ? setPath(e.path)
                         : void act(async () => openExternalUrl(await sourceFileLink(projectId, active.id, e.path)))
                     }
-                    className="flex-1 min-w-0 text-left text-sm text-body truncate"
+                    className="flex-1 min-w-0 justify-start text-left truncate"
                     title={e.kind === 'dir' ? (tx('projectFiles.open_folder')) : tx('projectFiles.open_file')}
                   >
                     {e.name}
-                  </button>
+                  </Button>
                   <span className="text-xs text-subtle w-20 text-right">{e.kind === 'file' ? sizeText(e.size) : ''}</span>
                   <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100">
                     {e.kind === 'file' && (

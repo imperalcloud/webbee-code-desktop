@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Copy, ExternalLink, RefreshCw, ShieldCheck, Smartphone, Monitor } from 'lucide-react';
+import { Button } from '@imperal/ui-kit/controls';
 import { openExternalUrl } from '../lib/bridge';
 import { tx } from '../lib/i18n';
 
@@ -66,8 +67,8 @@ export const DevicePairingCard: React.FC<{
 
       <div className="flex flex-col items-center gap-1">
         <span className="text-2xs uppercase tracking-wider text-muted">{tx('devicePairingCard.confirmation_code')}</span>
-        <button
-          type="button"
+        <Button
+          size="lg"
           onClick={() => {
             void navigator.clipboard?.writeText(userCode).then(() => {
               setCopied(true);
@@ -75,11 +76,11 @@ export const DevicePairingCard: React.FC<{
             });
           }}
           title={tx('devicePairingCard.copy_the_code')}
-          className="inline-flex items-center gap-2 rounded-lg border border-hair bg-panel px-4 py-2 font-mono text-xl font-bold tracking-widest text-body hover:border-primary"
+          className="font-mono text-xl font-bold tracking-widest"
+          trailing={<Copy className="h-3.5 w-3.5 text-muted" />}
         >
           {userCode}
-          <Copy className="h-3.5 w-3.5 text-muted" />
-        </button>
+        </Button>
         {copied && <span className="text-2xs text-success">{tx('devicePairingCard.copied')}</span>}
       </div>
 

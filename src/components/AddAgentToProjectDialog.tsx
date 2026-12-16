@@ -10,7 +10,7 @@ import { agentCloudId, loadPersistedAgentSessions } from '../features/conversati
 import { useLiveCenterOptional } from '../features/verification/LiveCenter';
 import { tx } from '../lib/i18n';
 import { useI18n } from '../lib/ui-helpers';
-import { Button, IconButton } from '@imperal/ui-kit/controls';
+import { Button, IconButton, ListRow, RadioGroup } from '@imperal/ui-kit/controls';
 
 /** Every agent of the person, one list for every screen: this computer's agents and the cloud's (MCP ones apart).
  * Who counts as an agent and how it is named comes from the one directory (lib/agentDirectory). */
@@ -192,44 +192,40 @@ export const AddAgentToProjectDialog: React.FC<{
                   const inAlready = alreadyIn.has(a.id);
                   const on = picked === a.id;
                   return (
-                    <button
+                    <ListRow
                       key={a.id}
-                      type="button"
+                      size="sm"
                       disabled={inAlready}
+                      selected={on}
                       onClick={() => setPicked(a.id)}
-                      title={a.id}
-                      className={`w-full flex items-center gap-2.5 rounded-xl border px-2.5 py-1.5 text-left transition-colors disabled:opacity-50 ${
- on ? 'border-primary/50 bg-primary/12' : 'border-transparent hover:bg-card/70'
- }`}
-                    >
-                      <HiveCell resident={{ id: a.id, name: a.name, kind: 'agent', state: a.state }} size={22} />
-                      {/* who it is: its name, what it does and where; its state on the right */}
-                      <span className="flex-1 min-w-0">
-                        <span className="block truncate text-xs font-medium text-body">{a.name}</span>
-                        {a.line && <span className="block truncate text-2xs text-muted">{a.line}</span>}
-                      </span>
-                      <span className="shrink-0 flex flex-col items-end gap-0.5">
-                        {inAlready ? (
-                          <span className="text-2xs text-subtle">{tx('addAgentToProjectDialog.already_in')}</span>
-                        ) : on ? (
-                          <Check className="h-3.5 w-3.5 text-primary" />
-                        ) : (
-                          <span className={`text-2xs ${a.state === 'work' ? 'text-[var(--imp-status-work-ink)]' : a.state === 'wait' ? 'text-[var(--imp-status-wait-ink)]' : 'text-subtle'}`}>{a.stateWord}</span>
-                        )}
-                        {on && <IdChip id={a.id} />}
-                      </span>
-                    </button>
+                      leading={<HiveCell resident={{ id: a.id, name: a.name, kind: 'agent', state: a.state }} size={22} />}
+                      /* who it is: its name, what it does and where; its state on the right */
+                      title={<span title={a.id}>{a.name}</span>}
+                      description={a.line || undefined}
+                      meta={
+                        <span className="shrink-0 flex flex-col items-end gap-0.5">
+                          {inAlready ? (
+                            <span className="text-2xs text-subtle">{tx('addAgentToProjectDialog.already_in')}</span>
+                          ) : on ? (
+                            <Check className="h-3.5 w-3.5 text-primary" />
+                          ) : (
+                            <span className={`text-2xs ${a.state === 'work' ? 'text-[var(--imp-status-work-ink)]' : a.state === 'wait' ? 'text-[var(--imp-status-wait-ink)]' : 'text-subtle'}`}>{a.stateWord}</span>
+                          )}
+                          {on && <IdChip id={a.id} />}
+                        </span>
+                      }
+                    />
                   );
                 })}
               </React.Fragment>
             );
           })}
           {oldCount > 0 && (
-            <button type="button" onClick={() => setShowOld((v) => !v)} className="mt-1 px-2 py-1 text-left text-2xs text-muted hover:text-body">
+            <Button variant="link" size="xs" onClick={() => setShowOld((v) => !v)} className="mt-1 justify-start text-left text-muted">
               {showOld
                 ? tx('addAgentToProjectDialog.hide_older_sessions')
                 : tx('addAgentToProjectDialog.show_older_sessions_not_seen', { oldCount })}
-            </button>
+            </Button>
           )}
         </div>
 
@@ -240,43 +236,37 @@ export const AddAgentToProjectDialog: React.FC<{
               : tx('addAgentToProjectDialog.2_what_the_agent_may')}
           </div>
           {/* two plain choices, as radio rows: an icon, what it means in full words */}
-          <div role="radiogroup" className="flex flex-col gap-1.5">
-            {(
+          <RadioGroup
+            options={(
               [
                 ['view', Eye, tx('addAgentToProjectDialog.only_look'), tx('addAgentToProjectDialog.reads_the_project_s_chats')],
                 ['work', Wrench, tx('addAgentToProjectDialog.work_together_with_everyone'), tx('addAgentToProjectDialog.writes_in_the_project_s')],
               ] as const
-            ).map(([key, Icon, label, hint]) => (
-              <button
-                key={key}
-                type="button"
-                role="radio"
-                aria-checked={right === key}
-                onClick={() => setRight(key)}
-                className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors ${
- right === key ? 'border-primary/60 bg-primary/10' : 'border-hair hover:border-primary/40'
- }`}
-              >
-                <span className={`h-3.5 w-3.5 shrink-0 rounded-full border-2 ${right === key ? 'border-primary bg-primary shadow-[inset_0_0_0_2px_var(--imp-color-surface-1)]' : 'divide-hairline'}`} />
-                <Icon className="h-3.5 w-3.5 shrink-0 text-primary" />
-                <span className="min-w-0">
-                  <span className="block text-xs font-semibold text-body">{label}</span>
-                  <span className="block text-2xs text-muted">{hint}</span>
+            ).map(([key, Icon, label, hint]) => ({
+              value: key,
+              label: (
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                  <Icon className="h-3.5 w-3.5 shrink-0 text-primary" />
+                  {label}
                 </span>
-              </button>
-            ))}
-          </div>
+              ),
+              description: hint,
+            }))}
+            value={right}
+            onValueChange={(v) => setRight(v as ShareRight)}
+          />
           {error && <div className="text-xs text-danger">{error}</div>}
           <div className="flex items-center gap-2">
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="xs"
               onClick={onAdvanced}
               title={tx('addAgentToProjectDialog.the_decides_and_manages_rights')}
-              className="inline-flex items-center gap-1 text-2xs text-muted hover:text-body"
+              className="text-muted"
+              leading={<SlidersHorizontal className="h-3 w-3" />}
             >
-              <SlidersHorizontal className="h-3 w-3" />
               {tx('addAgentToProjectDialog.other_rights_and_expiry')}
-            </button>
+            </Button>
             <span className="flex-1" />
             <Button variant="primary"
               data-testid="add-agent-confirm"

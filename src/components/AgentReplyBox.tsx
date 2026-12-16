@@ -55,21 +55,18 @@ export const AgentReplyBox: React.FC<{ sessionId: string; options?: string[] }> 
     <div className="flex flex-col gap-1.5 min-w-0" data-testid="agent-reply-box" onClick={(e) => e.stopPropagation()}>
       <div className="flex flex-wrap gap-1">
         {quick.map((q, i) => (
-          <button
+          <Button
             key={q}
-            type="button"
+            size="xs"
+            variant={!options?.length && i === 1 ? 'ghost-danger' : 'secondary'}
             disabled={busy}
             onClick={() => void send(q)}
-            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-2xs font-medium disabled:opacity-50 ${
- !options?.length && i === 1
- ? 'border-danger/35 text-danger hover:bg-danger/10'
- : 'border-success/40 text-success hover:bg-success/10'
- }`}
+            className={!options?.length && i === 1 ? undefined : 'text-success'}
             title={tx('agentReplyBox.answer_the_agent', { q })}
+            leading={!options?.length && i === 1 ? <X className="h-3 w-3" /> : <Check className="h-3 w-3" />}
           >
-            {!options?.length && i === 1 ? <X className="h-3 w-3" /> : <Check className="h-3 w-3" />}
             {q}
-          </button>
+          </Button>
         ))}
       </div>
       <div className="flex items-center gap-1 min-w-0">

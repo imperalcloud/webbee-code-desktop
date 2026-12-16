@@ -26,7 +26,7 @@ import {
 } from './useVerificationCenter';
 
 import type { VerificationSection } from '@imperal/ui-kit/work';
-import { Button } from '@imperal/ui-kit/controls';
+import { Button, Chip, CountBadge } from '@imperal/ui-kit/controls';
 
 type ConcreteVerificationSection = Exclude<VerificationSection, 'all'>;
 
@@ -357,33 +357,18 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
               {sectionTabs.map((tab) => {
                 const isActive = activeSection === tab.id;
                 return (
-                  <button
+                  <Chip
                     key={tab.id}
-                    type="button"
                     data-testid={`verification-tab-${tab.id}`}
-                    aria-pressed={isActive}
+                    selected={isActive}
                     onClick={() => setActiveSection(tab.id)}
-                    className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-medium transition-colors ${
- compact ? 'min-h-[32px] px-3 py-1' : 'min-h-[44px] min-w-[44px] px-4 py-2'
- } ${
- isActive
- ? 'bg-primary text-on-primary'
- : 'border border-hair bg-surface-card text-muted hover:text-body'
- }`}
+                    className="shrink-0"
                   >
                     <span>{tab.label}</span>
                     {tab.badge !== undefined && tab.badge > 0 && (
-                      <span
-                        className={`inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 text-2xs font-semibold ${
- isActive
- ? 'bg-white/20 text-on-primary'
- : 'bg-card text-body'
- }`}
-                      >
-                        {tab.badge}
-                      </span>
+                      <CountBadge count={tab.badge} quiet={!isActive} />
                     )}
-                  </button>
+                  </Chip>
                 );
               })}
             </nav>

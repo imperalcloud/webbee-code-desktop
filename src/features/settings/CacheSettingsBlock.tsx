@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { FolderOpen, HardDrive, RefreshCw, Trash2 } from 'lucide-react';
 import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
 import { tx } from '../../lib/i18n';
-import { Button, Slider } from '@imperal/ui-kit/controls';
+import { Button, SegmentedControl, Slider } from '@imperal/ui-kit/controls';
 
 interface CacheUsage {
   root: string;
@@ -73,20 +73,14 @@ export const CacheSettingsBlock: React.FC<{
         {tx('cacheSettingsBlock.how_many_temporary_files_webbee')}
       </p>
 
-      <div className="flex flex-wrap gap-1.5">
-        {[500, 1024, 2048, 5120, 10240].map((mb) => (
-          <button
-            key={mb}
-            type="button"
-            onClick={() => onChange({ cache_max_mb: mb })}
-            className={`px-2.5 py-1 rounded-lg border text-xs font-mono transition-colors ${
- limit === mb ? 'state-selected text-body font-semibold' : 'border-hair bg-panel text-muted hover:text-body'
- }`}
-          >
-            {mbText(mb)}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        size="sm"
+        className="flex-wrap"
+        aria-label={tx('cacheSettingsBlock.cache_limit')}
+        options={[500, 1024, 2048, 5120, 10240].map((mb) => ({ value: String(mb), label: <span className="font-mono">{mbText(mb)}</span> }))}
+        value={String(limit)}
+        onValueChange={(v) => onChange({ cache_max_mb: Number(v) })}
+      />
       <Slider
         min={MIN_MB}
         max={MAX_MB}

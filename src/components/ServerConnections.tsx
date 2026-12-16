@@ -14,7 +14,7 @@ import {
   type ServerConnection,
 } from '../lib/serverConnections';
 import { tx } from '../lib/i18n';
-import { Button, IconButton, Input, Textarea } from '@imperal/ui-kit/controls';
+import { Button, IconButton, Input, SegmentedControl, Textarea } from '@imperal/ui-kit/controls';
 
 /**
  * "Cloud SSH" - the same list as the panel's Connections and the terminal's ssh:<id> targets (owner 12-12:
@@ -272,11 +272,6 @@ export const AddServerForm: React.FC<{ onClose: () => void; onAdded: () => void 
     }
   };
 
-  const tab = (active: boolean) =>
-    `px-3 py-1.5 text-xs rounded-lg border transition-colors ${
-      active ? 'border-primary/50 bg-primary/15 text-primary' : 'divide-hairline text-muted hover:text-body'
-    }`;
-
   return (
     <form onSubmit={submit} className="surface border p-4 flex flex-col gap-3" data-testid="server-add-form">
       <div className="flex items-center justify-between">
@@ -298,14 +293,16 @@ export const AddServerForm: React.FC<{ onClose: () => void; onAdded: () => void 
         </label>
         <div className="flex flex-col gap-1">
           <span className="text-xs text-muted">{tx('serverConnections.how_to_sign_in')}</span>
-          <div className="flex gap-1.5">
-            <button type="button" className={tab(mode === 'key')} onClick={() => setMode('key')}>
-              {tx('serverConnections.ssh_key')}
-            </button>
-            <button type="button" className={tab(mode === 'password')} onClick={() => setMode('password')}>
-              {tx('serverConnections.password')}
-            </button>
-          </div>
+          <SegmentedControl<typeof mode>
+            size="sm"
+            aria-label={tx('serverConnections.how_to_sign_in')}
+            options={[
+              { value: 'key', label: tx('serverConnections.ssh_key') },
+              { value: 'password', label: tx('serverConnections.password') },
+            ]}
+            value={mode}
+            onValueChange={setMode}
+          />
         </div>
       </div>
       <label className="flex flex-col gap-1">

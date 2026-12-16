@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { IconButton } from '@imperal/ui-kit/controls';
+import { tx } from '../../lib/i18n';
 
 export interface MobileSheetProps {
   open: boolean;
@@ -308,15 +310,13 @@ export const MobileSheet: React.FC<MobileSheetProps> = ({
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               {headerAction}
-              <button
-                type="button"
+              <IconButton
+                size="lg"
                 onClick={onClose}
-                aria-label="Close"
+                label={tx('apps.close')}
                 data-testid={testId ? `${testId}-close` : 'mobile-sheet-close'}
-                className="imp-mobile-icon-btn"
-              >
-                <X className="h-4 w-4" />
-              </button>
+                icon={<X className="h-4 w-4" />}
+              />
             </div>
           </div>
         </div>

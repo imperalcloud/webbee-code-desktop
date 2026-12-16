@@ -7,7 +7,7 @@ import { cancelJob, forgetJob, jobLog, sendToBackground, sinceText, stopHeld, ty
 import type { OrchestraAgentSession } from '@imperal/ui-kit/work';
 import { tx } from '../lib/i18n';
 import { useI18n } from '../lib/ui-helpers';
-import { Button, Select } from '@imperal/ui-kit/controls';
+import { Button, SegmentedControl, Select } from '@imperal/ui-kit/controls';
 
 /**
  * The Tasks tab (owner 12-12: "a person looking there never gets confused and sees everything"): ONE list of all
@@ -277,37 +277,30 @@ export const LocalTasksPanel: React.FC<{
     }
   };
 
-  const seg = (active: boolean) =>
-    `px-2 py-0.5 rounded-md text-2xs font-medium transition-colors ${
-      active ? 'bg-surface-card text-body shadow-xs' : 'text-muted hover:text-body'
-    }`;
-
   return (
     <div className="flex flex-col gap-2 min-w-0" data-testid="tasks-panel">
       {/* filters: what state, where, whose */}
       <div className="flex flex-wrap items-center gap-1.5">
-        <div className="inline-flex surface border p-0.5">
-          <button type="button" className={seg(phaseFilter === 'all')} onClick={() => setPhaseFilter('all')}>
-            {tx('localTasksPanel.all')} {shown.length}
-          </button>
-          <button type="button" className={seg(phaseFilter === 'running')} onClick={() => setPhaseFilter('running')}>
-            {tx('localTasksPanel.running')} {runningN}
-          </button>
-          <button type="button" className={seg(phaseFilter === 'ended')} onClick={() => setPhaseFilter('ended')}>
-            {tx('localTasksPanel.ended')} {shown.length - runningN}
-          </button>
-        </div>
-        <div className="inline-flex surface border p-0.5">
-          <button type="button" className={seg(whereFilter === 'all')} onClick={() => setWhereFilter('all')} title={tx('localTasksPanel.everywhere')}>
-            {tx('localTasksPanel.all_places')}
-          </button>
-          <button type="button" className={seg(whereFilter === 'here')} onClick={() => setWhereFilter('here')} title={tx('localTasksPanel.only_on_this_computer')}>
-            <Laptop className="h-3 w-3 inline -mt-0.5" /> {tx('localTasksPanel.here')}
-          </button>
-          <button type="button" className={seg(whereFilter === 'cloud')} onClick={() => setWhereFilter('cloud')} title={tx('localTasksPanel.only_in_the_imperal_cloud')}>
-            <Cloud className="h-3 w-3 inline -mt-0.5" /> {tx('localTasksPanel.cloud')}
-          </button>
-        </div>
+        <SegmentedControl
+          size="xs"
+          value={phaseFilter}
+          onValueChange={setPhaseFilter}
+          options={[
+            { value: 'all', label: `${tx('localTasksPanel.all')} ${shown.length}` },
+            { value: 'running', label: `${tx('localTasksPanel.running')} ${runningN}` },
+            { value: 'ended', label: `${tx('localTasksPanel.ended')} ${shown.length - runningN}` },
+          ]}
+        />
+        <SegmentedControl
+          size="xs"
+          value={whereFilter}
+          onValueChange={setWhereFilter}
+          options={[
+            { value: 'all', label: tx('localTasksPanel.all_places'), title: tx('localTasksPanel.everywhere') },
+            { value: 'here', label: tx('localTasksPanel.here'), icon: <Laptop className="h-3 w-3" />, title: tx('localTasksPanel.only_on_this_computer') },
+            { value: 'cloud', label: tx('localTasksPanel.cloud'), icon: <Cloud className="h-3 w-3" />, title: tx('localTasksPanel.only_in_the_imperal_cloud') },
+          ]}
+        />
         {sessions.length > 1 && (
           <Select
             value={sessionFilter}
@@ -365,16 +358,17 @@ export const LocalTasksPanel: React.FC<{
                 </div>
                 {/* 2: whose, where, state */}
                 <div className="flex items-center gap-1.5 text-2xs text-muted min-w-0">
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="xs"
                     disabled={!agent || !onOpenAgent}
                     onClick={() => agent && onOpenAgent?.(agent)}
                     title={agent ? (tx('localTasksPanel.open_the_session', { owner })) : owner}
-                    className="inline-flex items-center gap-1 min-w-0 max-w-[55%] rounded px-1 -mx-1 font-medium text-body enabled:hover:bg-card"
+                    leading={<Bot className="h-2.5 w-2.5 shrink-0" />}
+                    className="min-w-0 max-w-1/2 -mx-1 text-body"
                   >
-                    <Bot className="h-2.5 w-2.5 shrink-0" />
                     <span className="truncate">{owner}</span>
-                  </button>
+                  </Button>
                   <span className="shrink-0">·</span>
                   <span className="inline-flex items-center gap-0.5 shrink-0" title={r.where === 'here' ? (tx('localTasksPanel.runs_on_this_computer')) : tx('localTasksPanel.runs_in_the_imperal_cloud')}>
                     {r.where === 'here' ? <Laptop className="h-2.5 w-2.5" /> : <Cloud className="h-2.5 w-2.5" />}
@@ -398,15 +392,16 @@ export const LocalTasksPanel: React.FC<{
                       </Button>
                     )}
                     {r.jobName && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="xs"
                         onClick={() => void toggleLog(r.jobName!)}
-                        className="inline-flex items-center gap-0.5 item-interactive px-1.5 py-0.5 text-2xs text-body"
                         title={tx('localTasksPanel.show_this_job_s_output')}
+                        aria-expanded={openLog === r.jobName}
+                        leading={openLog === r.jobName ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                       >
-                        {openLog === r.jobName ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                         {tx('localTasksPanel.output')}
-                      </button>
+                      </Button>
                     )}
                     {r.phase === 'running' && r.kind === 'command' && r.reqId && (
                       <DangerButton
@@ -467,14 +462,14 @@ export const LocalTasksPanel: React.FC<{
             ))}
           </div>
           {oldN > 0 && (
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="xs"
               onClick={() => setShowOld((v) => !v)}
-              className="item-interactive px-1.5 py-0.5 text-body"
               title={tx('localTasksPanel.jobs_that_ended_over_a')}
             >
               {showOld ? (tx('localTasksPanel.hide_old_ones')) : tx('localTasksPanel.show_old_ones', { oldN })}
-            </button>
+            </Button>
           )}
           {endedLocal.length > 1 && (
             <DangerButton

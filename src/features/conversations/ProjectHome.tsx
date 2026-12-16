@@ -3,6 +3,7 @@ import { KitButton } from '@imperal/ui-kit/shell';
 import { DBadge, DEmpty, DIcon, DTabs, DText, Grid, type UIAction, type UINode } from '@imperal/ui-kit';
 import { HiveCell } from '@imperal/ui-kit/work';
 import { PageBar } from '@imperal/ui-kit/shell';
+import { Button } from '@imperal/ui-kit/controls';
 import { ProjectFiles } from '../coworking/ProjectFiles';
 import { roleLabel, useProjectMembers, type ProjectMember } from '../coworking/projectMembers';
 import { formatIsoShort } from '../../lib/ui-helpers';
@@ -110,9 +111,9 @@ export const ProjectHome: React.FC<{
       <div className="flex flex-col divide-y divide-hair">
         {shown.map(memberRow)}
         {typeof limit === 'number' && members.length > limit && (
-          <button type="button" onClick={() => setTab('members')} className="pt-2 text-left text-xs text-primary">
+          <Button variant="link" size="xs" onClick={() => setTab('members')} className="mt-2 justify-start text-left">
             {tx('projectHome.all_members', { membersCount: members.length })}
-          </button>
+          </Button>
         )}
       </div>
     );

@@ -21,6 +21,7 @@ import {
   type WorkspaceViewDef,
   type WorkspaceViewId,
 } from '@imperal/ui-kit';
+import { Button, SegmentedControl } from '@imperal/ui-kit/controls';
 import { LoginScreen } from './features/auth/LoginScreen';
 import { SettingsTab, type SettingsSection } from './features/settings/SettingsTab';
 import { ConversationsView } from './features/conversations/ConversationsView';
@@ -1422,16 +1423,17 @@ export function App() {
                   <span className="text-xs leading-relaxed text-white/80">
                     {L('app.portal.keychain_waiting')}
                   </span>
-                  <button
-                    type="button"
+                  <Button
+                    variant="link"
+                    size="xs"
                     onClick={() => {
                       setKeychainWaiting(false);
                       setAuthChecking(false);
                     }}
-                    className="text-xs text-white/60 underline underline-offset-2 hover:text-white"
+                    className="text-white/60"
                   >
                     {L('app.portal.sign_in_again_instead')}
-                  </button>
+                  </Button>
                 </div>
               ) : (
                 <div className="text-xs text-white/70 flex items-center gap-2.5">
@@ -1460,8 +1462,12 @@ export function App() {
                 <Sparkles className="h-4 w-4 text-primary" />
                 <span className="text-xs font-semibold">Webbee Desktop Tools</span>
               </div>
-              <div className="flex items-center gap-1 surface p-1 border">
-                {(
+              <SegmentedControl
+                size="sm"
+                aria-label={L('app.tools')}
+                value={toolsTab}
+                onValueChange={setToolsTab}
+                options={(
                   [
                     ['terminal', L('app.tools.terminal'), TerminalIcon],
                     ['byollm', 'BYOLLM', Cpu],
@@ -1469,22 +1475,8 @@ export function App() {
                     ['marketplace', 'Marketplace', ShoppingBag],
                     ['settings', L('app.tools.settings'), Settings],
                   ] as const
-                ).map(([id, label, Icon]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setToolsTab(id)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors ${
- toolsTab === id
- ? 'bg-card text-body font-semibold'
- : 'text-muted hover:text-body'
- }`}
-                  >
-                    <Icon className="h-3.5 w-3.5 text-primary" />
-                    <span>{label}</span>
-                  </button>
-                ))}
-              </div>
+                ).map(([id, label, Icon]) => ({ value: id, label, icon: <Icon className="h-3.5 w-3.5 text-primary" /> }))}
+              />
             </header>
             <div className="flex-1 overflow-auto p-4">
               {toolsTab === 'terminal' && (

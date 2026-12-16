@@ -5,7 +5,7 @@ import type { CloudByollmModel } from '@imperal/ui-kit/work';
 import { UiBadge, useI18n } from '../../lib/ui-helpers';
 import { formatContextTokens, formatModelPrice, getProviderMeta } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
-import { Input } from '@imperal/ui-kit/controls';
+import { Button, IconButton, Input, ListRow } from '@imperal/ui-kit/controls';
 
 export interface ModelPickerProps {
   models: CloudByollmModel[];
@@ -81,11 +81,13 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
 
   return (
     <div ref={containerRef} className="relative w-full">
-      <button
-        type="button"
+      <Button
+        size="sm"
+        fullWidth
         disabled={disabled || loading}
         onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center justify-between gap-2 rounded-lg border border-hair bg-app px-3 py-2 text-left text-xs text-body hover:border-primary focus:outline-none focus:border-primary transition-colors disabled:opacity-50"
+        className="justify-between text-left"
+        trailing={<ChevronDown className={`h-3.5 w-3.5 shrink-0 text-muted transition-transform ${open ? 'rotate-180' : ''}`} />}
       >
         <div className="min-w-0 flex-1 flex items-center gap-2">
           <span className={`truncate ${provider && model ? 'text-body font-medium' : 'text-muted'}`}>
@@ -100,8 +102,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
             <Sparkles className="h-3 w-3 shrink-0 text-primary" />
           ) : null}
         </div>
-        <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-muted transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
+      </Button>
 
       {open && (
         <div className="absolute z-40 mt-1.5 w-full surface-overlay border overflow-hidden">
@@ -120,34 +121,27 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
               className="text-xs"
             />
             {query && (
-              <button
-                type="button"
+              <IconButton
+                size="xs"
                 onClick={() => setQuery('')}
-                className="text-muted hover:text-body"
-                aria-label={tx('modelPicker.clear_search')}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+                label={tx('modelPicker.clear_search')}
+                icon={<X className="h-3.5 w-3.5" />}
+              />
             )}
           </div>
 
           <div className="max-h-72 overflow-y-auto p-1.5 flex flex-col gap-1">
             {allowEmpty && (
-              <button
-                type="button"
+              <ListRow
+                size="sm"
+                selected={!provider && !model}
                 onClick={() => {
                   onChange('', '');
                   setOpen(false);
                 }}
-                className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
- !provider && !model
- ? 'bg-primary/12 text-body font-medium'
- : 'text-muted hover:bg-app hover:text-body'
- }`}
-              >
-                <span>{emptyLabel || (tx('modelPicker.inherit_from_main_model'))}</span>
-                {!provider && !model && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
-              </button>
+                title={emptyLabel || (tx('modelPicker.inherit_from_main_model'))}
+                meta={!provider && !model ? <Check className="h-3.5 w-3.5 text-primary shrink-0" /> : undefined}
+              />
             )}
 
             {grouped.length === 0 ? (

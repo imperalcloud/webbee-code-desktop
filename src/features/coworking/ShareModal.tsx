@@ -30,7 +30,7 @@ import {
 import { useI18n } from '../../lib/ui-helpers';
 import { api } from '../../lib/api';
 import { tx } from '../../lib/i18n';
-import { Button, Checkbox, IconButton, Input, SegmentedControl, Select } from '@imperal/ui-kit/controls';
+import { Button, Checkbox, Chip, IconButton, Input, ListRow, SegmentedControl, Select } from '@imperal/ui-kit/controls';
 
 export interface ShareAgentOption {
   id: string;
@@ -460,22 +460,17 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                     );
                     if (alreadyIn) return null;
                     return (
-                      <button
+                      <Chip
                         key={ag.id}
-                        type="button"
+                        selected={selected}
                         onClick={() => {
                           setSelectedAgentId(selected ? '' : ag.id);
                           setGranteeInput(selected ? '' : ag.id);
                         }}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition-colors ${
- selected
- ? 'state-selected text-body font-medium'
- : 'border-hair bg-app text-muted hover:text-body hover:border-primary/40'
- }`}
+                        leading={<Bot className="h-3 w-3 text-primary shrink-0" />}
                       >
-                        <Bot className="h-3 w-3 text-primary shrink-0" />
-                        <span className="truncate max-w-[150px]">{ag.label}</span>
-                      </button>
+                        <span className="truncate max-w-40">{ag.label}</span>
+                      </Chip>
                     );
                   })}
                 </div>
@@ -527,26 +522,16 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           </span>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {rightsMeta.map((r) => (
-              <button
+              <ListRow
                 key={r.id}
-                type="button"
                 data-testid={`share-right-option-${r.id}`}
+                selected={right === r.id}
                 onClick={() => setRight(r.id)}
-                className={`text-left rounded-xl border p-2.5 flex flex-col gap-1 transition-colors ${
- right === r.id
- ? 'state-selected'
- : 'border-hair bg-app hover:border-primary/40'
- }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-body">
-                    {r.icon}
-                    <span>{r.label}</span>
-                  </div>
-                  {right === r.id && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
-                </div>
-                <p className="text-xs text-muted leading-snug">{r.desc}</p>
-              </button>
+                leading={r.icon}
+                title={r.label}
+                description={r.desc}
+                meta={right === r.id ? <Check className="h-3.5 w-3.5 text-primary shrink-0" /> : undefined}
+              />
             ))}
           </div>
         </div>
@@ -558,29 +543,18 @@ export const ShareModal: React.FC<ShareModalProps> = ({
               <Clock className="h-3.5 w-3.5 text-primary" />
               <span>{tx('shareModal.access_expiry')}</span>
             </span>
-            <div className="flex flex-wrap gap-1">
-              {(
-                [
-                  { id: 'never', label: tx('shareModal.no_expiry') },
-                  { id: '24h', label: '24h' },
-                  { id: '7d', label: tx('shareModal.7d') },
-                  { id: '30d', label: tx('shareModal.30d') },
-                ] as const
-              ).map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setExpiryPreset(p.id)}
-                  className={`px-2 py-1 rounded-md text-xs border transition-colors ${
- expiryPreset === p.id
- ? 'state-selected text-body font-medium'
- : 'border-hair bg-panel text-muted hover:text-body'
- }`}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl<ExpiryPreset>
+              size="xs"
+              aria-label={tx('shareModal.access_expiry')}
+              options={[
+                { value: 'never', label: tx('shareModal.no_expiry') },
+                { value: '24h', label: '24h' },
+                { value: '7d', label: tx('shareModal.7d') },
+                { value: '30d', label: tx('shareModal.30d') },
+              ]}
+              value={expiryPreset}
+              onValueChange={setExpiryPreset}
+            />
           </div>
 
           {(agencies.length > 0 || roles.length > 0) && target.resource_type === 'account' && (

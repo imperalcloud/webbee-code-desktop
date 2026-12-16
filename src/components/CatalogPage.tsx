@@ -1,6 +1,6 @@
 import React from 'react';
 import { RefreshCw, Search, X } from 'lucide-react';
-import { Button, Input, Select } from '@imperal/ui-kit/controls';
+import { Button, Chip, IconButton, Input, Select } from '@imperal/ui-kit/controls';
 
 /**
  * One catalog page for every tab of the Apps screen (Installed, Marketplace, MCP Servers): the same width, the same
@@ -54,15 +54,14 @@ export const CatalogToolbar: React.FC<{
         placeholder={placeholder}
         size="sm" className="w-full pl-9 pr-8" />
       {search && (
-        <button
-          type="button"
+        <IconButton
           onClick={() => onSearch('')}
-          aria-label={clearLabel}
+          label={clearLabel}
           title={clearLabel}
-          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted hover:text-body"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
+          size="xs"
+          className="absolute right-1.5 top-1/2 -translate-y-1/2"
+          icon={<X className="h-3.5 w-3.5" />}
+        />
       )}
     </div>
 
@@ -125,20 +124,17 @@ export const CatalogToolbarButton: React.FC<{
   title?: string;
   disabled?: boolean;
 }> = ({ icon, label, onClick, primary, title, disabled }) => (
-  <button
-    type="button"
+  <Button
+    variant={primary ? 'primary' : 'secondary'}
+    size="sm"
     onClick={onClick}
     title={title || label}
     disabled={disabled}
-    className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-medium transition-colors disabled:opacity-50 ${
- primary
- ? 'bg-primary text-on-primary font-semibold hover:opacity-90'
- : 'border border-hair bg-panel text-body hover:border-primary'
- }`}
+    className="whitespace-nowrap"
+    leading={icon}
   >
-    {icon}
     <span>{label}</span>
-  </button>
+  </Button>
 );
 
 export interface CatalogChip {
@@ -161,23 +157,19 @@ export const CatalogChips: React.FC<{
       {items.map((chip) => {
         const on = chip.id === active;
         return (
-          <button
+          <Chip
             key={chip.id}
-            type="button"
+            selected={on}
             onClick={() => onChange(chip.id)}
             title={chip.title || chip.label}
-            className={`shrink-0 inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors ${
- on
- ? 'bg-primary text-on-primary font-semibold'
- : 'bg-panel border border-hair text-muted hover:text-body'
- }`}
+            className="shrink-0"
+            leading={chip.icon ? <span aria-hidden="true">{chip.icon}</span> : undefined}
           >
-            {chip.icon && <span aria-hidden="true">{chip.icon}</span>}
             <span>{chip.label}</span>
             {typeof chip.count === 'number' && (
               <span className="text-2xs tabular-nums opacity-75">{chip.count}</span>
             )}
-          </button>
+          </Chip>
         );
       })}
     </div>

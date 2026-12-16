@@ -27,7 +27,7 @@ import {
   sanitizeOrchestraRoomId,
 } from '../lib/orchestraRooms';
 import { resolveLocaleCode, translate } from '../lib/i18n';
-import { Button, IconButton, Input } from '@imperal/ui-kit/controls';
+import { Button, IconButton, Input, SegmentedControl } from '@imperal/ui-kit/controls';
 
 export interface OrchestraRoomFooterProps {
   sessionId: string;
@@ -215,12 +215,7 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
 
   const membershipByRoom = new Map(state.inRooms.map((entry) => [entry.room, entry]));
 
-  const chipClasses =
-    chip.kind === 'active'
-      ? 'bg-success/16 border-success/45 text-success hover:border-success/70'
-      : chip.kind === 'unavailable'
-        ? 'bg-warning/16 border-warning/45 text-warning hover:border-warning/70'
-        : 'bg-app border-hair text-body hover:border-primary/60';
+  const chipInk = chip.kind === 'active' ? 'text-success' : chip.kind === 'unavailable' ? 'text-warning' : 'text-body';
 
   const modelLabel = agentModelTierLook(modelTier).label;
   const modeLook = AGENT_MODE_LOOK[agentMode] ?? AGENT_MODE_LOOK.default;
@@ -232,74 +227,83 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
           data-testid="desktop-footer"
           className={`flex flex-col gap-1.5 w-full select-none text-xs ${compact ? 'items-center' : ''}`}
         >
-          <button
-            type="button"
-            data-testid="orchestra-room-chip"
-            data-room-kind={chip.kind}
-            onClick={handleOpenDialog}
-            className={
-              compact
-                ? `h-10 w-10 inline-flex items-center justify-center rounded-xl border font-medium transition-colors ${chipClasses}`
-                : `w-full inline-flex items-center justify-between gap-2 min-h-[38px] px-2.5 py-1.5 rounded-xl border font-medium transition-colors min-w-0 ${chipClasses}`
-            }
-            title={
-              chip.kind === 'unavailable' && state.error
-                ? `${chip.text}: ${state.error}`
-                : `${chip.text} · ${strings.modalTitle}`
-            }
-            aria-label={chip.text}
-          >
-            {compact ? (
-              chip.kind === 'unavailable' ? (
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-              ) : (
-                <Layers className="h-4 w-4 text-primary shrink-0" />
-              )
-            ) : (
-              <>
-                <span className="flex items-center gap-2 min-w-0">
-                  {chip.kind === 'unavailable' ? (
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  ) : (
-                    <Layers className="h-3.5 w-3.5 text-primary shrink-0" />
-                  )}
-                  <span className="truncate text-xs">{chip.text}</span>
-                </span>
-                <ChevronDown className="h-3.5 w-3.5 opacity-80 shrink-0" />
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenModels}
-            className={
-              compact
-                ? 'h-10 w-10 inline-flex items-center justify-center rounded-xl bg-app border border-hair text-body hover:border-primary/50 transition-colors'
-                : 'w-full inline-flex items-center justify-between gap-2 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-app border border-hair text-body hover:border-primary/50 transition-colors min-w-0'
-            }
-            title={`${modelLabel} · ${agentMode}${projectName ? ` · ${projectName}` : ''} (${strings.sessionLabel}: ${sessionId})`}
-            aria-label={`${modelLabel} · ${agentMode}`}
-          >
-            {compact ? (
-              <SlidersHorizontal className="h-4 w-4 text-primary shrink-0" />
-            ) : (
-              <>
-                <span className="flex items-center gap-1.5 min-w-0">
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-primary shrink-0" />
-                  <span className="text-xs truncate">
-                    <TierLabel tier={modelTier} /> <span className="text-muted">·</span>{' '}
-                    <span style={{ color: modeLook.color, fontWeight: modeLook.bold ? 700 : 500 }}>{agentMode}</span>
-                  </span>
-                </span>
-                {projectName && (
-                  <span className="text-2xs text-muted truncate max-w-[72px] shrink-0">
-                    {projectName}
-                  </span>
+          {compact ? (
+            <IconButton
+              data-testid="orchestra-room-chip"
+              data-room-kind={chip.kind}
+              onClick={handleOpenDialog}
+              variant="secondary"
+              className={chipInk}
+              title={
+                chip.kind === 'unavailable' && state.error
+                  ? `${chip.text}: ${state.error}`
+                  : `${chip.text} · ${strings.modalTitle}`
+              }
+              label={chip.text}
+              icon={
+                chip.kind === 'unavailable' ? (
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                ) : (
+                  <Layers className="h-4 w-4 text-primary shrink-0" />
+                )
+              }
+            />
+          ) : (
+            <Button
+              data-testid="orchestra-room-chip"
+              data-room-kind={chip.kind}
+              onClick={handleOpenDialog}
+              fullWidth
+              className={`justify-between min-w-0 ${chipInk}`}
+              title={
+                chip.kind === 'unavailable' && state.error
+                  ? `${chip.text}: ${state.error}`
+                  : `${chip.text} · ${strings.modalTitle}`
+              }
+              aria-label={chip.text}
+              trailing={<ChevronDown className="h-3.5 w-3.5 opacity-80 shrink-0" />}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                {chip.kind === 'unavailable' ? (
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <Layers className="h-3.5 w-3.5 text-primary shrink-0" />
                 )}
-              </>
-            )}
-          </button>
+                <span className="truncate text-xs">{chip.text}</span>
+              </span>
+            </Button>
+          )}
+
+          {compact ? (
+            <IconButton
+              onClick={onOpenModels}
+              variant="secondary"
+              title={`${modelLabel} · ${agentMode}${projectName ? ` · ${projectName}` : ''} (${strings.sessionLabel}: ${sessionId})`}
+              label={`${modelLabel} · ${agentMode}`}
+              icon={<SlidersHorizontal className="h-4 w-4 text-primary shrink-0" />}
+            />
+          ) : (
+            <Button
+              onClick={onOpenModels}
+              fullWidth
+              className="justify-between min-w-0"
+              title={`${modelLabel} · ${agentMode}${projectName ? ` · ${projectName}` : ''} (${strings.sessionLabel}: ${sessionId})`}
+              aria-label={`${modelLabel} · ${agentMode}`}
+            >
+              <span className="flex items-center gap-1.5 min-w-0">
+                <SlidersHorizontal className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span className="text-xs truncate">
+                  <TierLabel tier={modelTier} /> <span className="text-muted">·</span>{' '}
+                  <span style={{ color: modeLook.color, fontWeight: modeLook.bold ? 700 : 500 }}>{agentMode}</span>
+                </span>
+              </span>
+              {projectName && (
+                <span className="text-2xs text-muted truncate max-w-18 shrink-0">
+                  {projectName}
+                </span>
+              )}
+            </Button>
+          )}
         </div>
       ) : (
         <footer
@@ -319,26 +323,27 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
             </Button>
 
             {/* Tandem room button (exact terminal wording) */}
-            <button
-              type="button"
+            <Button
               data-testid="orchestra-room-chip"
               data-room-kind={chip.kind}
               onClick={handleOpenDialog}
-              className={`inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-lg border font-medium transition-colors min-w-0 md:shrink-0 max-w-full sm:max-w-[340px] ${chipClasses}`}
+              className={`min-w-0 md:shrink-0 max-w-full sm:max-w-sm ${chipInk}`}
               title={
                 chip.kind === 'unavailable' && state.error
                   ? `${chip.text}: ${state.error}`
                   : strings.modalTitle
               }
+              leading={
+                chip.kind === 'unavailable' ? (
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <Users className="h-3.5 w-3.5 shrink-0" />
+                )
+              }
+              trailing={<ChevronDown className="h-3.5 w-3.5 opacity-80 shrink-0" />}
             >
-              {chip.kind === 'unavailable' ? (
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              ) : (
-                <Users className="h-3.5 w-3.5 shrink-0" />
-              )}
               <span className="truncate whitespace-nowrap text-xs">{chip.text}</span>
-              <ChevronDown className="h-3.5 w-3.5 opacity-80 shrink-0" />
-            </button>
+            </Button>
           </div>
 
           <div className="hidden md:flex items-center gap-3 text-xs min-w-0 shrink overflow-hidden">
@@ -485,27 +490,12 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1">
-                          {ORCHESTRA_ROLES.map((r) => {
-                            const active = chosenRole === r;
-                            return (
-                              <button
-                                key={r}
-                                type="button"
-                                onClick={() =>
-                                  setSelectedRoles((prev) => ({ ...prev, [room.id]: r }))
-                                }
-                                className={`px-2 py-1 rounded-md text-xs border transition-colors ${
- active
- ? 'bg-primary/18 border-primary/45 text-body font-medium'
- : 'bg-panel border-hair text-muted hover:text-body'
- }`}
-                              >
-                                {orchestraRoleLabel(r, language)}
-                              </button>
-                            );
-                          })}
-                        </div>
+                        <SegmentedControl<OrchestraRole>
+                          size="xs"
+                          options={ORCHESTRA_ROLES.map((r) => ({ value: r, label: orchestraRoleLabel(r, language) }))}
+                          value={chosenRole}
+                          onValueChange={(r) => setSelectedRoles((prev) => ({ ...prev, [room.id]: r }))}
+                        />
 
                         <div className="flex items-center gap-1.5">
                           <Button variant="primary"

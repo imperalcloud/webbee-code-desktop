@@ -29,7 +29,7 @@ import { useOptionalDesktopShell } from '@imperal/ui-kit/shell';
 import { useGlobalLoadingWhile } from '../../lib/globalLoading';
 import type { ExtensionApp } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
-import { Button, IconButton } from '@imperal/ui-kit/controls';
+import { Button, Chip, IconButton, SegmentedControl } from '@imperal/ui-kit/controls';
 
 export interface ExtAppViewProps {
   appId: string;
@@ -596,19 +596,16 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
           </Button>
 
           {hasSplitSidebar && (
-            <button
-              type="button"
+            <IconButton
               onClick={() => setLeftOpen((v) => !v)}
-              className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border transition-colors shrink-0 ${
- leftOpen
- ? 'border-primary/40 bg-primary/12 text-primary'
- : 'border-hair bg-app text-muted hover:text-body'
- }`}
+              variant="secondary"
+              size="sm"
+              pressed={leftOpen}
+              className="shrink-0"
               title={panels.left?.title || (tx('extAppView.sidebar'))}
-              aria-label={tx('extAppView.toggle_sidebar')}
-            >
-              <PanelLeft className="h-3.5 w-3.5" />
-            </button>
+              label={tx('extAppView.toggle_sidebar')}
+              icon={<PanelLeft className="h-3.5 w-3.5" />}
+            />
           )}
 
           <DeclarativeRenderer
@@ -644,36 +641,26 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
 
         <div className="flex items-center gap-2 shrink-0">
           {appId === 'billing' && (
-            <div className="hidden md:flex items-center gap-1 surface p-1 border">
-              {(
-                [
-                  ['account', tx('extAppView.overview_plan')],
-                  ['invoices', tx('extAppView.invoices')],
-                  ['analytics', tx('extAppView.analytics')],
-                ] as const
-              ).map(([sec, label]) => (
-                <button
-                  key={sec}
-                  type="button"
-                  onClick={() => {
-                    setBillingSection(sec);
-                    void invokeAction('__panel__dashboard', { section: sec });
-                  }}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
- billingSection === sec
- ? 'bg-card text-body font-semibold'
- : 'text-muted hover:text-body'
- }`}
-                >
-                  {label}
-                </button>
-              ))}
+            <div className="hidden md:flex">
+              <SegmentedControl<'account' | 'invoices' | 'analytics'>
+                size="xs"
+                options={[
+                  { value: 'account', label: tx('extAppView.overview_plan') },
+                  { value: 'invoices', label: tx('extAppView.invoices') },
+                  { value: 'analytics', label: tx('extAppView.analytics') },
+                ]}
+                value={billingSection}
+                onValueChange={(sec) => {
+                  setBillingSection(sec);
+                  void invokeAction('__panel__dashboard', { section: sec });
+                }}
+              />
             </div>
           )}
 
           {hasRightDrawer && (
-            <button
-              type="button"
+            <Chip
+              selected={rightOpen}
               onClick={() => {
                 const next = !rightOpen;
                 setRightOpen(next);
@@ -681,17 +668,12 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                   void loadRightPanel();
                 }
               }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition-colors ${
- rightOpen
- ? 'border-primary/45 bg-primary/12 text-primary font-medium'
- : 'border-hair bg-app text-muted hover:text-body'
- }`}
+              leading={<KeyRound className="h-3.5 w-3.5" />}
             >
-              <KeyRound className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">
                 {panels.right?.title || (tx('extAppView.secrets'))}
               </span>
-            </button>
+            </Chip>
           )}
 
           <Button

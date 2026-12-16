@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { ResolvedLocale } from '../../lib/ui-helpers';
 import { UnifiedSecurityCenter } from '@imperal/ui-kit/work';
+import { CountBadge, IconButton, ListRow } from '@imperal/ui-kit/controls';
 import { UnifiedSessionsHubDesktop } from '../../components/UnifiedSessionsHubDesktop';
 import { useVerificationCenter } from '../verification/useVerificationCenter';
 import { MobileSheet } from './MobileSheet';
@@ -131,16 +132,14 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
         <div className="imp-mobile-header-inner">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             {onOpenThreads && (
-              <button
-                type="button"
+              <IconButton
+                size="lg"
                 onClick={onOpenThreads}
-                aria-label={c.threads}
-                title={c.threads}
+                label={c.threads}
                 data-testid="mobile-header-threads-btn"
-                className="imp-mobile-icon-btn shrink-0"
-              >
-                <PanelLeftOpen className="h-[18px] w-[18px]" />
-              </button>
+                className="shrink-0"
+                icon={<PanelLeftOpen className="h-4.5 w-4.5" />}
+              />
             )}
 
             <span
@@ -153,27 +152,24 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
 
           <div className="flex shrink-0 items-center gap-1">
             {onNewChat && (
-              <button
-                type="button"
+              <IconButton
+                size="lg"
                 onClick={onNewChat}
-                aria-label={c.newChat}
-                title={c.newChat}
+                label={c.newChat}
                 data-testid="mobile-header-new-chat-btn"
-                className="imp-mobile-icon-btn"
-              >
-                <Plus className="h-[18px] w-[18px]" />
-              </button>
+                icon={<Plus className="h-4.5 w-4.5" />}
+              />
             )}
 
-            <button
-              type="button"
+            <IconButton
+              size="lg"
               onClick={() => setActiveSheet('menu')}
-              aria-label={c.menu}
-              title={c.menu}
+              label={c.menu}
               data-testid="mobile-header-menu-btn"
-              className="imp-mobile-icon-btn relative"
-            >
-              <Menu className="h-[18px] w-[18px]" />
+              className="relative"
+              icon={
+                <>
+              <Menu className="h-4.5 w-4.5" />
               {menuBadge > 0 && (
                 <span
                   data-testid="mobile-menu-badge"
@@ -188,7 +184,9 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
                   className="absolute right-2 top-2 h-2 w-2 rounded-full bg-primary"
                 />
               )}
-            </button>
+                </>
+              }
+            />
           </div>
         </div>
       </header>
@@ -204,15 +202,13 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
         onClose={() => setActiveSheet(null)}
         testId="mobile-sheet-security"
         headerAction={
-          <button
-            type="button"
+          <IconButton
+            size="lg"
             onClick={() => void vc.refresh()}
             disabled={vc.refreshing}
-            aria-label={c.refresh}
-            className="imp-mobile-icon-btn"
-          >
-            <RefreshCw className={`h-4 w-4 ${vc.refreshing ? 'animate-spin' : ''}`} />
-          </button>
+            label={c.refresh}
+            icon={<RefreshCw className={`h-4 w-4 ${vc.refreshing ? 'animate-spin' : ''}`} />}
+          />
         }
       >
         <div className="p-3">
@@ -250,15 +246,13 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
         onClose={() => setActiveSheet(null)}
         testId="mobile-sheet-activity"
         headerAction={
-          <button
-            type="button"
+          <IconButton
+            size="lg"
             onClick={() => void vc.refresh()}
             disabled={vc.refreshing}
-            aria-label={c.refresh}
-            className="imp-mobile-icon-btn"
-          >
-            <RefreshCw className={`h-4 w-4 ${vc.refreshing ? 'animate-spin' : ''}`} />
-          </button>
+            label={c.refresh}
+            icon={<RefreshCw className={`h-4 w-4 ${vc.refreshing ? 'animate-spin' : ''}`} />}
+          />
         }
       >
         <div className="p-3">
@@ -287,165 +281,110 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
         testId="mobile-sheet-menu"
       >
         <div className="space-y-1.5 p-3">
-          <button
-            type="button"
+          <ListRow
             onClick={() => setActiveSheet('security')}
             data-testid="mobile-menu-security"
-            className="imp-mobile-menu-row"
-          >
-            <span className="imp-mobile-menu-icon relative">
-              <ShieldCheck className="h-4 w-4 text-primary" />
-            </span>
-            <span className="min-w-0 flex-1 text-left">
-              <span className="block text-[13px] font-medium text-body">
-                {c.security}
+            leading={
+              <span className="imp-mobile-menu-icon relative">
+                <ShieldCheck className="h-4 w-4 text-primary" />
               </span>
-              <span className="block truncate text-xs text-muted">
-                {c.securitySub}
-              </span>
-            </span>
-            {securityBadge > 0 && (
-              <span
-                data-testid="mobile-security-badge"
-                className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-danger-fill px-1.5 py-0.5 text-2xs font-bold text-on-danger-fill"
-              >
-                {securityBadge > 99 ? '99+' : securityBadge}
-              </span>
-            )}
-            <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
-          </button>
+            }
+            title={c.security}
+            description={c.securitySub}
+            meta={<CountBadge count={securityBadge} tone="danger" data-testid="mobile-security-badge" />}
+            actions={<ChevronRight className="h-4 w-4 shrink-0 text-muted" />}
+          />
 
-          <button
-            type="button"
+          <ListRow
             onClick={() => setActiveSheet('activity')}
             data-testid="mobile-menu-activity"
-            className="imp-mobile-menu-row"
-          >
-            <span className="imp-mobile-menu-icon">
-              <Activity className="h-4 w-4 text-primary" />
-            </span>
-            <span className="min-w-0 flex-1 text-left">
-              <span className="block text-[13px] font-medium text-body">
-                {c.activity}
+            leading={
+              <span className="imp-mobile-menu-icon">
+                <Activity className="h-4 w-4 text-primary" />
               </span>
-              <span className="block truncate text-xs text-muted">
-                {c.activitySub}
-              </span>
-            </span>
-            {activityBadge > 0 && (
-              <span
-                data-testid="mobile-activity-badge"
-                className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-2xs font-bold text-on-primary"
-              >
-                {activityBadge > 99 ? '99+' : activityBadge}
-              </span>
-            )}
-            <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
-          </button>
+            }
+            title={c.activity}
+            description={c.activitySub}
+            meta={<CountBadge count={activityBadge} tone="primary" data-testid="mobile-activity-badge" />}
+            actions={<ChevronRight className="h-4 w-4 shrink-0 text-muted" />}
+          />
 
           {renderByollm && (
-            <button
-              type="button"
+            <ListRow
               onClick={() => setActiveSheet('byollm')}
               data-testid="mobile-menu-byollm"
-              className="imp-mobile-menu-row"
-            >
-              <span className="imp-mobile-menu-icon">
-                <Cpu className="h-4 w-4 text-primary" />
-              </span>
-              <span className="min-w-0 flex-1 text-left">
-                <span className="block text-[13px] font-medium text-body">
-                  {c.byollm}
+              leading={
+                <span className="imp-mobile-menu-icon">
+                  <Cpu className="h-4 w-4 text-primary" />
                 </span>
-                <span className="block truncate text-xs text-muted">
-                  {activeModelLabel ? `${activeModelLabel} · ${c.byollmSub}` : c.byollmSub}
-                </span>
-              </span>
-              <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
-            </button>
+              }
+              title={c.byollm}
+              description={activeModelLabel ? `${activeModelLabel} · ${c.byollmSub}` : c.byollmSub}
+              actions={<ChevronRight className="h-4 w-4 shrink-0 text-muted" />}
+            />
           )}
 
           {renderApps && (
-            <button
-              type="button"
+            <ListRow
               onClick={() => setActiveSheet('apps')}
               data-testid="mobile-menu-apps"
-              className="imp-mobile-menu-row"
-            >
-              <span className="imp-mobile-menu-icon">
-                <Grid2x2 className="h-4 w-4 text-primary" />
-              </span>
-              <span className="min-w-0 flex-1 text-left">
-                <span className="block text-[13px] font-medium text-body">
-                  {c.apps}
+              leading={
+                <span className="imp-mobile-menu-icon">
+                  <Grid2x2 className="h-4 w-4 text-primary" />
                 </span>
-                <span className="block truncate text-xs text-muted">
-                  {c.appsSub}
-                </span>
-              </span>
-              <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
-            </button>
+              }
+              title={c.apps}
+              description={c.appsSub}
+              actions={<ChevronRight className="h-4 w-4 shrink-0 text-muted" />}
+            />
           )}
 
           {renderSettings && (
-            <button
-              type="button"
+            <ListRow
               onClick={() => setActiveSheet('settings')}
               data-testid="mobile-menu-settings"
-              className="imp-mobile-menu-row"
-            >
-              <span className="imp-mobile-menu-icon">
-                <Settings className="h-4 w-4 text-body" />
-              </span>
-              <span className="min-w-0 flex-1 text-left">
-                <span className="block text-[13px] font-medium text-body">
-                  {c.settings}
+              leading={
+                <span className="imp-mobile-menu-icon">
+                  <Settings className="h-4 w-4 text-body" />
                 </span>
-                <span className="block truncate text-xs text-muted">
-                  {c.settingsSub}
-                </span>
-              </span>
-              <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
-            </button>
+              }
+              title={c.settings}
+              description={c.settingsSub}
+              actions={<ChevronRight className="h-4 w-4 shrink-0 text-muted" />}
+            />
           )}
 
           <div className="my-2 border-t divide-hairline" />
 
-          <button
-            type="button"
+          <ListRow
             onClick={onToggleTheme}
             data-testid="mobile-menu-theme"
-            className="imp-mobile-menu-row"
-          >
-            <span className="imp-mobile-menu-icon">
-              {resolvedTheme === 'dark' ? (
-                <Sun className="h-4 w-4 text-primary" />
-              ) : (
-                <Moon className="h-4 w-4 text-primary" />
-              )}
-            </span>
-            <span className="min-w-0 flex-1 text-left text-[13px] font-medium text-body">
-              {resolvedTheme === 'dark' ? c.themeLight : c.themeDark}
-            </span>
-          </button>
+            leading={
+              <span className="imp-mobile-menu-icon">
+                {resolvedTheme === 'dark' ? (
+                  <Sun className="h-4 w-4 text-primary" />
+                ) : (
+                  <Moon className="h-4 w-4 text-primary" />
+                )}
+              </span>
+            }
+            title={resolvedTheme === 'dark' ? c.themeLight : c.themeDark}
+          />
 
           {onLogout && (
-            <button
-              type="button"
+            <ListRow
               onClick={() => {
                 setActiveSheet(null);
                 onLogout();
               }}
               data-testid="mobile-menu-logout"
-              className="imp-mobile-menu-row text-danger"
-            >
-              <span className="imp-mobile-menu-icon">
-                <LogOut className="h-4 w-4 text-danger" />
-              </span>
-              <span className="min-w-0 flex-1 text-left text-[13px] font-medium">
-                {c.signOut}
-              </span>
-            </button>
+              leading={
+                <span className="imp-mobile-menu-icon">
+                  <LogOut className="h-4 w-4 text-danger" />
+                </span>
+              }
+              title={<span className="text-danger">{c.signOut}</span>}
+            />
           )}
         </div>
       </MobileSheet>
