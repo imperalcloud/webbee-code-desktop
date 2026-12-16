@@ -4505,13 +4505,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             </span>
           </div>
           {!lockedChatProjectId && (
-            <span className="relative shrink-0">
+            <span className="shrink-0">
               <IconButton
                 data-testid="chat-search-toggle"
                 variant="secondary"
                 label={searchOpen ? tx('conversationsView.close_search') : t('chat.search')}
                 icon={<Search className="h-3.5 w-3.5" />}
                 pressed={searchOpen}
+                className={!searchOpen && searchActive ? 'text-primary' : undefined}
                 aria-expanded={searchOpen}
                 aria-controls="chat-search-panel"
                 onClick={() => {
@@ -4522,9 +4523,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   }
                 }}
               />
-              {!searchOpen && searchActive && (
-                <span aria-hidden="true" className="pointer-events-none absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-primary ring-2 ring-panel" />
-              )}
             </span>
           )}
           {listFailed && <IconButton
@@ -4550,13 +4548,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
         <div
           id="chat-search-panel"
-          className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${
-            searchOpen || lockedChatProjectId ? 'grid-rows-[1fr] opacity-100 border-b divide-hairline' : 'grid-rows-[0fr] opacity-0'
+          className={`overflow-hidden transition-all duration-200 ease-out motion-reduce:transition-none ${
+            searchOpen || lockedChatProjectId ? 'max-h-20 opacity-100' : 'max-h-0 opacity-0'
           }`}
           inert={!(searchOpen || lockedChatProjectId)}
         >
-        <div className="min-h-0 overflow-hidden">
-        <div className="px-3 py-2 flex flex-col gap-2">
+        <div className="px-3 py-2 border-b divide-hairline flex flex-col gap-2">
           {/* one field: the search, and the source filter inside it on the right (owner 12-16) */}
           <div ref={surfaceMenuRef} className="relative" data-testid="channels-filter-bar">
             <div data-size="sm" className="control-base flex items-center gap-2 focus-within:border-primary">
@@ -4628,7 +4625,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               )}
             </div>
           </div>
-        </div>
         </div>
         </div>
 
