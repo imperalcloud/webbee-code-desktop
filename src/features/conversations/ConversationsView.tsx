@@ -606,6 +606,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const pendingNotificationConvIdRef = useRef<string | null>(null);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [search, setSearch] = useState('');
+  // the search sits folded as an icon by "Start new" (owner 12-16); it unfolds with its source filter
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchFieldRef = useRef<HTMLInputElement>(null);
+  const searchActive = search.trim() !== '' || selectedRoomId !== 'all';
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setSearch('');
+    setSelectedRoomId('all');
+    setSurfaceMenuOpen(false);
+  };
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   // Integrated Webbee Code local/remote isolated agent sessions (Desktop only when enableLocalCoding=true)
@@ -4494,6 +4504,29 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               />
             </span>
           </div>
+          {!lockedChatProjectId && (
+            <span className="relative shrink-0">
+              <IconButton
+                data-testid="chat-search-toggle"
+                variant="secondary"
+                label={searchOpen ? tx('conversationsView.close_search') : t('chat.search')}
+                icon={<Search className="h-3.5 w-3.5" />}
+                pressed={searchOpen}
+                aria-expanded={searchOpen}
+                aria-controls="chat-search-panel"
+                onClick={() => {
+                  if (searchOpen) closeSearch();
+                  else {
+                    setSearchOpen(true);
+                    requestAnimationFrame(() => searchFieldRef.current?.focus());
+                  }
+                }}
+              />
+              {!searchOpen && searchActive && (
+                <span aria-hidden="true" className="pointer-events-none absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-primary ring-2 ring-panel" />
+              )}
+            </span>
+          )}
           {listFailed && <IconButton
             variant="secondary"
             size="sm"
@@ -4515,7 +4548,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           )}
         </div>
 
-        <div className="px-3 py-2 border-b divide-hairline flex flex-col gap-2">
+        <div
+          id="chat-search-panel"
+          className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${
+            searchOpen || lockedChatProjectId ? 'grid-rows-[1fr] opacity-100 border-b divide-hairline' : 'grid-rows-[0fr] opacity-0'
+          }`}
+          inert={!(searchOpen || lockedChatProjectId)}
+        >
+        <div className="min-h-0 overflow-hidden">
+        <div className="px-3 py-2 flex flex-col gap-2">
           {/* one field: the search, and the source filter inside it on the right (owner 12-16) */}
           <div ref={surfaceMenuRef} className="relative" data-testid="channels-filter-bar">
             <div data-size="sm" className="control-base flex items-center gap-2 focus-within:border-primary">
@@ -4524,8 +4565,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 bare
                 size="sm"
                 type="text"
+                ref={searchFieldRef}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && !lockedChatProjectId) closeSearch();
+                }}
                 placeholder={t('chat.search')}
                 className="flex-1 min-w-0"
               />
@@ -4572,8 +4617,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   ]}
                 />
               )}
+              {!lockedChatProjectId && (
+                <IconButton
+                  size="xs"
+                  label={tx('conversationsView.close_search')}
+                  icon={<X className="h-3.5 w-3.5" />}
+                  onClick={closeSearch}
+                  className="shrink-0"
+                />
+              )}
             </div>
           </div>
+        </div>
+        </div>
         </div>
 
         <div className="flex-1 overflow-y-auto px-2 pb-2 flex flex-col">
