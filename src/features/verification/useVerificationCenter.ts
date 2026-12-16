@@ -22,17 +22,7 @@ import {
   VerificationApiClient,
   VerificationApiError,
 } from './verificationApi';
-import type {
-  ActiveSession,
-  ConfirmationGate,
-  DecisionRequestOptions,
-  DeviceApproveResponse,
-  DeviceDenyResponse,
-  GateDecision,
-  OrchestraAgentSession,
-  OrchestraRoomSummary,
-  VerificationSnapshot,
-} from './types';
+import type { ActiveSession, ConfirmationGate, DecisionRequestOptions, DeviceApproveResponse, DeviceDenyResponse, GateDecision, OrchestraAgentSession, OrchestraRoomSummary, VerificationSnapshot } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
 
 export interface UseVerificationCenterOptions {

@@ -31,9 +31,7 @@ import { streamBrowserLiveVoiceTurn, type LiveVoiceTurnHooks } from './features/
 import { usePlatformCapabilities } from './features/mobile/platform';
 import { TerminalTab } from './features/terminal/TerminalTab';
 import { ByollmTab } from './features/byollm/ByollmTab';
-import {
-  IMPERAL_AI_LABEL,
-  isOwnKeyActive, normalizeCloudByollmConfig } from './features/byollm/byollmMeta';
+import { IMPERAL_AI_LABEL, isOwnKeyActive, normalizeCloudByollmConfig } from '@imperal/ui-kit/work';
 import { McpTab } from './features/mcp/McpTab';
 import { MarketplaceTab } from './features/marketplace/MarketplaceTab';
 import {

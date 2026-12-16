@@ -1,5 +1,4 @@
-export * from './types';
-export * from './i18n';
+// the verification types and copy live in the kit (@imperal/ui-kit/work)
 export * from './verificationApi';
 export * from './useVerificationCenter';
 export * from './VerificationCenterView';

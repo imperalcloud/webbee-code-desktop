@@ -3,11 +3,7 @@ import { useExclusivePopover } from '@imperal/ui-kit/work';
 import { Search, ChevronDown, Check, Sparkles, Lock, X } from 'lucide-react';
 import type { CloudByollmModel } from '../../types';
 import { UiBadge, useI18n } from '../../lib/ui-helpers';
-import {
-  formatContextTokens,
-  formatModelPrice,
-  getProviderMeta,
-} from './byollmMeta';
+import { formatContextTokens, formatModelPrice, getProviderMeta } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
 
 export interface ModelPickerProps {

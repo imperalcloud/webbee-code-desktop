@@ -94,7 +94,7 @@ import { accountTotals } from '../../lib/sessionTotals';
 
 /** steps the cloud asks for itself, not the agent's work: refreshing the code index */
 const isCloudBookkeeping = (tool: string) => /^intel_sync_(local|remote)$/.test(tool);
-import { agentDisplayName, agentStateWord, agentWhere, isPersonChat } from '../../lib/agentDirectory';
+import { agentDisplayName, agentStateWord, agentWhere, isPersonChat } from '@imperal/ui-kit/work';
 import { HiveHome } from '@imperal/ui-kit/work';
 import { useLiveCenterOptional } from '../verification/LiveCenter';
 import { requestOpenAgent } from '../../lib/openAgentRequest';

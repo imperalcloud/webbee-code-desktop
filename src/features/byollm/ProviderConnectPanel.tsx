@@ -20,15 +20,7 @@ import type {
 import { api, ApiRequestError } from '../../lib/api';
 import { invokeCommand, isTauriRuntime } from '../../lib/bridge';
 import { UiAlert, UiBadge, useI18n } from '../../lib/ui-helpers';
-import {
-  ProviderMeta,
-  normalizeCloudByollmConfig,
-  providerConsoleLabel,
-  providerDescription,
-  sanitizeCandidateKey,
-  validateCustomEndpointUrl,
-  validateKeyFormat,
-} from './byollmMeta';
+import { ProviderMeta, normalizeCloudByollmConfig, providerConsoleLabel, providerDescription, sanitizeCandidateKey, validateCustomEndpointUrl, validateKeyFormat } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
 
 export interface ProviderConnectPanelProps {

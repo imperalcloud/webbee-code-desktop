@@ -30,12 +30,7 @@ import { useLocalWork } from '../lib/localJobs';
 import { localRunningCount } from './LocalTasksPanel';
 import { isPreviewRuntime, useI18n } from '../lib/ui-helpers';
 import { useAppUpdater } from '../lib/updater';
-import {
-  buildCloudByollmModelsPayload,
-  getProviderMeta,
-  isOwnKeyActive,
-  normalizeCloudByollmConfig,
-} from '../features/byollm/byollmMeta';
+import { buildCloudByollmModelsPayload, getProviderMeta, isOwnKeyActive, normalizeCloudByollmConfig } from '@imperal/ui-kit/work';
 import { useLiveCenter } from '../features/verification/LiveCenter';
 import type {
   ByollmSlotKey,

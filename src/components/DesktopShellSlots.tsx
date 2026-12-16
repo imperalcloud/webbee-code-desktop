@@ -31,7 +31,7 @@ import type { NavSection } from '../types';
 import { DesktopHeaderBar } from './DesktopHeaderBar';
 import { DESKTOP_NAV_ITEMS, useDesktopShell } from '@imperal/ui-kit/shell';
 import { NavRail } from '@imperal/ui-kit/shell';
-import { IMPERAL_AI_LABEL, getProviderMeta, isOwnKeyActive } from '../features/byollm/byollmMeta';
+import { IMPERAL_AI_LABEL, getProviderMeta, isOwnKeyActive } from '@imperal/ui-kit/work';
 import { SectionHintBar } from './SectionHintBar';
 import { StartLauncher } from '@imperal/ui-kit/shell';
 import { desktopLauncherSource, fetchInstalledExtensions } from '../lib/installedApps';

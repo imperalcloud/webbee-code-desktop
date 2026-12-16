@@ -1,7 +1,7 @@
 import React from 'react';
 import { ByollmQuickControl, type ByollmQuickControlProps } from '@imperal/ui-kit/work';
 import { ProviderConnectPanel } from '../features/byollm/ProviderConnectPanel';
-import { PRIMARY_PROVIDERS, SECONDARY_PROVIDERS } from '../features/byollm/byollmMeta';
+import { PRIMARY_PROVIDERS, SECONDARY_PROVIDERS } from '@imperal/ui-kit/work';
 
 type HostFed = 'primaryProviders' | 'secondaryProviders' | 'renderConnect';
 

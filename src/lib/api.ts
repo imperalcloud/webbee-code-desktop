@@ -52,14 +52,9 @@ export function isDoorMissing(err: ApiRequestError): boolean {
 }
 
 /** One bell record as the panel shows it (gateway imperal:notifications list). */
-export interface BellNotification {
-  message: string;
-  timestamp: string;
-  extension_id: string;
-  channel: string;
-  chips: Array<{ label: string; kind: string; value?: number }>;
-  status?: string;
-}
+// the bell's record type is the kit's (the bell itself is the kit's NotificationBell)
+import type { BellNotification } from '@imperal/ui-kit/shell';
+export type { BellNotification };
 
 export function normalizeBellNotification(raw: unknown): BellNotification | null {
   if (!raw || typeof raw !== 'object') return null;

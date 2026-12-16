@@ -19,13 +19,13 @@ import { AgentsPanel } from './components/AgentsPanel';
 import { ApprovalsPanel } from '@imperal/ui-kit/work';
 import { DeviceVerifyCard } from '@imperal/ui-kit/work';
 import { SessionsPanel } from '@imperal/ui-kit/work';
-import { getVerificationCopy } from './i18n';
+import { getVerificationCopy } from '@imperal/ui-kit/work';
 import {
   useVerificationCenter,
   type UseVerificationCenterResult,
 } from './useVerificationCenter';
 
-import type { VerificationSection } from './types';
+import type { VerificationSection } from '@imperal/ui-kit/work';
 
 type ConcreteVerificationSection = Exclude<VerificationSection, 'all'>;
 

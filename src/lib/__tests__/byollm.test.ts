@@ -2,18 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCurrentLocale } from '../i18n';
 import { api, ApiRequestError } from '../api';
 import { invokeCommand } from '../bridge';
-import {
-  ALL_PROVIDERS,
-  PRIMARY_PROVIDERS,
-  buildCloudByollmModelsPayload,
-  defaultCloudByollmConfig,
-  formatContextTokens,
-  formatModelPrice,
-  normalizeCloudByollmConfig,
-  sanitizeCandidateKey,
-  validateCustomEndpointUrl,
-  validateKeyFormat,
-} from '../../features/byollm/byollmMeta';
+import { ALL_PROVIDERS, PRIMARY_PROVIDERS, buildCloudByollmModelsPayload, defaultCloudByollmConfig, formatContextTokens, formatModelPrice, normalizeCloudByollmConfig, sanitizeCandidateKey, validateCustomEndpointUrl, validateKeyFormat } from '@imperal/ui-kit/work';
 
 describe('Desktop BYOLLM v3 — API client, validation & dual-run contracts', () => {
   const originalFetch = globalThis.fetch;

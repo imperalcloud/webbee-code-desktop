@@ -30,7 +30,7 @@ describe('an agent named by its task, cleanly', () => {
   });
 });
 
-import { isPersonChat, agentDisplayName } from '../../lib/agentDirectory';
+import { isPersonChat, agentDisplayName } from '@imperal/ui-kit/work';
 describe('who is an agent', () => {
   it('a person chat, Webbee herself or a bare number is not an agent', () => {
     expect(isPersonChat({ id: 'a', surface: 'telegram' })).toBe(true);

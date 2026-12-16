@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isLiveConfirmation } from '@imperal/ui-kit/work';
-import type { ConfirmationGate } from '../../features/verification/types';
+import type { ConfirmationGate } from '@imperal/ui-kit/work';
 
 const gate = (over: Partial<ConfirmationGate>): ConfirmationGate =>
   ({ confirmation_id: 'c', action: 'x', user_id: 'u', status: 'pending', requires_panel_release: false, human_only: false, ...over }) as ConfirmationGate;

@@ -23,22 +23,7 @@ import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
 import { UiAlert, UiBadge, UiEmpty, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import { useOptionalDesktopShell } from '@imperal/ui-kit/shell';
 import { AiEngineSwitch } from '@imperal/ui-kit/work';
-import {
-  IMPERAL_AI_LABEL,
-  isOwnKeyActive,
-  ALL_PROVIDERS,
-  PRIMARY_PROVIDERS,
-  ProviderAvatarId,
-  ProviderMeta,
-  REASONING_EFFORT_OPTIONS,
-  SECONDARY_PROVIDERS,
-  buildCloudByollmModelsPayload,
-  defaultCloudByollmConfig,
-  getProviderMeta,
-  normalizeCloudByollmConfig,
-  providerDescription,
-  reasoningEffortLabel,
-} from './byollmMeta';
+import { IMPERAL_AI_LABEL, isOwnKeyActive, ALL_PROVIDERS, PRIMARY_PROVIDERS, ProviderAvatarId, ProviderMeta, REASONING_EFFORT_OPTIONS, SECONDARY_PROVIDERS, buildCloudByollmModelsPayload, defaultCloudByollmConfig, getProviderMeta, normalizeCloudByollmConfig, providerDescription, reasoningEffortLabel } from '@imperal/ui-kit/work';
 import { ModelPicker } from './ModelPicker';
 import { ProviderConnectPanel } from './ProviderConnectPanel';
 import { tx } from '../../lib/i18n';

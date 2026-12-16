@@ -4,7 +4,7 @@ import { DangerButton } from './DangerButton';
 import { KeyCaps } from '@imperal/ui-kit/shell';
 import { api } from '../lib/api';
 import { cancelJob, forgetJob, jobLog, sendToBackground, sinceText, stopHeld, type LocalWork } from '../lib/localJobs';
-import type { OrchestraAgentSession } from '../features/verification/types';
+import type { OrchestraAgentSession } from '@imperal/ui-kit/work';
 import { tx } from '../lib/i18n';
 import { useI18n } from '../lib/ui-helpers';
 

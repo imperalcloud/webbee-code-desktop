@@ -6,7 +6,7 @@
  */
 import { api } from './api';
 import { invokeCommand, isTauriEnvironment } from './bridge';
-import type { ConfirmationGate, DecisionRequestOptions } from '../features/verification/types';
+import type { ConfirmationGate, DecisionRequestOptions } from '@imperal/ui-kit/work';
 import { currentLocale, tx } from './i18n';
 
 /** This device can release: the desktop app on a Mac (Windows Hello / Linux and phones come later). */
