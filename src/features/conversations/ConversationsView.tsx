@@ -170,7 +170,7 @@ import {
 import { getClientSurface } from '../mobile/platform';
 import type { AgentEventPayload, AgentMode, AgentTimelineItem, ChatAttachmentRef, ChatSendResponse, ConversationMessage, ConversationSummary, DesktopSettings, ModelTier, NavSection, RoomGroup, RoomsSnapshot, VoiceReplyPref, WorkspaceProject } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
-import { Button, Input } from '@imperal/ui-kit/controls';
+import { Button, IconButton, Input } from '@imperal/ui-kit/controls';
 
 export interface ConversationsViewProps {
   userBalance?: number;
@@ -4155,8 +4155,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 >
                   <Share2 className="h-3 w-3" />
                 </button>
-                <button
-                  type="button"
+                <IconButton label={t('chat.rename')} icon={<Pencil className="h-3 w-3" />}
                   onClick={(e) => {
                     e.stopPropagation();
                     setAssigningProjectConvId(null);
@@ -4164,14 +4163,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     setEditingId(conv.id);
                     setEditTitle(conv.title);
                   }}
-                  data-size="xs" className="button-ghost icon-btn"
-                  title={t('chat.rename')}
-                  aria-label={t('chat.rename')}
-                >
-                  <Pencil className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
+                  size="xs" />
+                <IconButton variant="ghost-danger" label={t('chat.delete')} icon={<Trash2 className="h-3 w-3" />}
                   data-testid={`conv-delete-btn-${conv.id}`}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -4180,12 +4173,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       prev === conv.id ? null : conv.id
                     );
                   }}
-                  data-size="xs" className="button-ghost-danger icon-btn"
-                  title={t('chat.delete')}
-                  aria-label={t('chat.delete')}
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
+                  size="xs" />
               </div>
             </div>
 
@@ -4341,8 +4329,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             )}
           </button>
           <div className={`${isConfirmingAgentClose ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'} items-center gap-0.5 shrink-0`}>
-            <button
-              type="button"
+            <IconButton label={tx('conversationsView.share_agent')} icon={<Share2 className="h-3 w-3" />}
               data-testid={`agent-share-btn-${sess.id}`}
               onClick={(e) => {
                 e.stopPropagation();
@@ -4354,25 +4341,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   subtitle: sess.project?.name || (tx('conversationsView.webbee_code_agent')),
                 });
               }}
-              data-size="xs" className="button-ghost icon-btn hover:text-primary shrink-0"
-              title={tx('conversationsView.share_agent_with_team')}
-              aria-label={tx('conversationsView.share_agent')}
-            >
-              <Share2 className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
+              size="xs" className="hover:text-primary shrink-0"
+              title={tx('conversationsView.share_agent_with_team')} />
+            <IconButton variant="ghost-danger" label={t('machine.close_tab')} icon={<Trash2 className="h-3 w-3" />}
               data-testid={`agent-delete-btn-${sess.id}`}
               onClick={(e) => {
                 e.stopPropagation();
                 setDeletingAgentId((prev) => (prev === sess.id ? null : sess.id));
               }}
-              data-size="xs" className="button-ghost-danger icon-btn shrink-0"
-              title={t('machine.close_tab')}
-              aria-label={t('machine.close_tab')}
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
+              size="xs" className="shrink-0" />
           </div>
         </div>
         {isConfirmingAgentClose && (
@@ -4716,27 +4693,17 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   autoFocus
                   className="flex-1 min-w-0 text-xs"
                 />
-                <button
+                <IconButton label={tx('conversationsView.create_project')} icon={<Check className="h-3.5 w-3.5" />}
                   type="submit"
                   disabled={!newProjectName.trim()}
-                  data-size="xs" className="icon-btn button-ghost text-primary"
-                  title={tx('conversationsView.create')}
-                  aria-label={tx('conversationsView.create_project')}
-                >
-                  <Check className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
+                  size="xs" className="text-primary"
+                  title={tx('conversationsView.create')} />
+                <IconButton label={tx('conversationsView.cancel')} icon={<X className="h-3.5 w-3.5" />}
                   onClick={() => {
                     setCreatingProject(false);
                     setNewProjectName('');
                   }}
-                  data-size="xs" className="button-ghost icon-btn"
-                  title={tx('conversationsView.cancel')}
-                  aria-label={tx('conversationsView.cancel')}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                  size="xs" />
               </form>
             )}
 

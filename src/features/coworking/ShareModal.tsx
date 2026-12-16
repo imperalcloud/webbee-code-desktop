@@ -30,7 +30,7 @@ import {
 import { useI18n } from '../../lib/ui-helpers';
 import { api } from '../../lib/api';
 import { tx } from '../../lib/i18n';
-import { Button, Checkbox, Input, SegmentedControl, Select } from '@imperal/ui-kit/controls';
+import { Button, Checkbox, IconButton, Input, SegmentedControl, Select } from '@imperal/ui-kit/controls';
 
 export interface ShareAgentOption {
   id: string;
@@ -376,14 +376,9 @@ export const ShareModal: React.FC<ShareModalProps> = ({
               )}
             </div>
           </div>
-          <button
-            type="button"
+          <IconButton label={t('coworking.close')} icon={<X className="h-4 w-4" />}
             onClick={onClose}
-            data-size="xs" className="button-ghost icon-btn shrink-0"
-            aria-label={t('coworking.close')}
-          >
-            <X className="h-4 w-4" />
-          </button>
+            size="xs" className="shrink-0" />
         </div>
 
         {error && (

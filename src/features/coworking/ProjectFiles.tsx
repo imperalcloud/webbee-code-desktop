@@ -34,7 +34,7 @@ import {
   type SourceListing,
 } from '../../lib/projectSources';
 import { tx } from '../../lib/i18n';
-import { Button, Input, Textarea } from '@imperal/ui-kit/controls';
+import { Button, IconButton, Input, Textarea } from '@imperal/ui-kit/controls';
 
 // each kind's words are in the language files ("projectFiles.kind.*")
 const KIND_LOOK: Record<string, { icon: React.ReactNode }> = {
@@ -111,9 +111,7 @@ const ConnectStorageDialog: React.FC<{
               {tx('projectFiles.keys_go_once_to_imperal')}
             </div>
           </div>
-          <button type="button" onClick={onClose} aria-label={tx('projectFiles.close')} data-size="xs" className="button-ghost icon-btn">
-            <X className="h-4 w-4" />
-          </button>
+          <IconButton label={tx('projectFiles.close')} icon={<X className="h-4 w-4" />} onClick={onClose} size="xs" />
         </div>
 
         <div className="grid grid-cols-3 gap-1.5">
@@ -464,22 +462,17 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
                   <span className="text-xs text-subtle w-20 text-right">{e.kind === 'file' ? sizeText(e.size) : ''}</span>
                   <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100">
                     {e.kind === 'file' && (
-                      <button
-                        type="button"
-                        title={tx('projectFiles.download_file')}
-                        aria-label={tx('projectFiles.download_file')}
+                      <IconButton label={tx('projectFiles.download_file')} icon={<Download className="h-3.5 w-3.5" />}
+                       
+                       
                         onClick={() => void act(async () => openExternalUrl(await sourceFileLink(projectId, active.id, e.path)))}
-                        data-size="xs" className="button-ghost icon-btn"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                      </button>
+                        size="xs" />
                     )}
                     {canWrite && (
                       <>
-                        <button
-                          type="button"
-                          title={tx('projectFiles.rename')}
-                          aria-label={tx('projectFiles.rename')}
+                        <IconButton label={tx('projectFiles.rename')} icon={<Pencil className="h-3.5 w-3.5" />}
+                         
+                         
                           onClick={() => {
                             const name = window.prompt(tx('projectFiles.new_name'), e.name);
                             if (name && name !== e.name) {
@@ -487,22 +480,15 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
                               void act(() => moveSourceFile(projectId, active.id, e.path, joinPath(dir, name)));
                             }
                           }}
-                          data-size="xs" className="button-ghost icon-btn"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          title={tx('projectFiles.delete')}
-                          aria-label={tx('projectFiles.delete')}
+                          size="xs" />
+                        <IconButton label={tx('projectFiles.delete')} icon={<Trash2 className="h-3.5 w-3.5" />}
+                         
+                         
                           onClick={() => {
                             const ok = window.confirm(tx('projectFiles.delete_from_the_storage', { name: e.name }));
                             if (ok) void act(() => deleteSourceFile(projectId, active.id, e.path));
                           }}
-                          data-size="xs" className="button-ghost icon-btn"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                          size="xs" />
                       </>
                     )}
                   </div>

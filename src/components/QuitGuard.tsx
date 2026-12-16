@@ -7,7 +7,7 @@ import { listOutbox } from '../lib/outbox';
 import { sendWebbeeOsNotification } from '../lib/notifications';
 import { tx } from '../lib/i18n';
 import { useI18n } from '../lib/ui-helpers';
-import { Button, Checkbox } from '@imperal/ui-kit/controls';
+import { Button, Checkbox, IconButton } from '@imperal/ui-kit/controls';
 
 /**
  * Closing and quitting, safely (owner 12-13). Closing the window only hides it - Webbee keeps working in the menu
@@ -95,15 +95,10 @@ export const QuitGuard: React.FC = () => {
     <div className="fixed inset-0 z-[200] flex items-center justify-center p-4" data-testid="quit-guard">
       <div className="absolute inset-0 bg-black/55 backdrop-blur-sm" onClick={() => !busy && setOpen(false)} />
       <div role="dialog" aria-modal="true" className="relative w-full max-w-md surface-overlay border p-5 flex flex-col gap-4">
-        <button
-          type="button"
+        <IconButton label={tx('quitGuard.cancel_do_not_quit')} icon={<X className="h-4 w-4" />}
           onClick={() => setOpen(false)}
           disabled={busy}
-          data-size="xs" className="button-ghost icon-btn absolute top-3 right-3"
-          title={tx('quitGuard.cancel_do_not_quit')}
-        >
-          <X className="h-4 w-4" />
-        </button>
+          size="xs" className="absolute top-3 right-3" />
         <div className="flex items-start gap-3">
           <div className="h-9 w-9 rounded-xl bg-primary/15 flex items-center justify-center shrink-0">
             <LogOut className="h-4 w-4 text-primary" />

@@ -6,6 +6,7 @@ import { Terminal as TerminalIcon, RefreshCw, Trash2, FolderOpen, X } from 'luci
 import { invokeCommand, listenEvent } from '../../lib/bridge';
 import { useI18n } from '../../lib/ui-helpers';
 import { tx } from '../../lib/i18n';
+import { IconButton } from '@imperal/ui-kit/controls';
 
 interface TerminalTabProps {
   activeSessionId?: string;
@@ -245,34 +246,17 @@ export function TerminalTab({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
+          <IconButton label={t('terminal.clear', tx('terminalTab.clear_terminal'))} icon={<Trash2 className="h-3.5 w-3.5" />}
             onClick={handleClear}
-            data-size="xs" className="button-ghost icon-btn h-6 w-6"
-            title={t('terminal.clear', tx('terminalTab.clear_terminal'))}
-            aria-label={t('terminal.clear', tx('terminalTab.clear_terminal'))}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
+            size="xs" className="h-6 w-6" />
+          <IconButton label={t('terminal.restart', tx('terminalTab.restart_shell'))} icon={<RefreshCw className="h-3.5 w-3.5" />}
             onClick={handleReset}
-            data-size="xs" className="button-ghost icon-btn h-6 w-6"
-            title={t('terminal.restart', tx('terminalTab.restart_shell'))}
-            aria-label={t('terminal.restart', tx('terminalTab.restart_shell'))}
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
+            size="xs" className="h-6 w-6" />
           {onClose && (
-            <button
-              type="button"
+            <IconButton label={tx('terminalTab.hide_terminal')} icon={<X className="h-3.5 w-3.5" />}
               onClick={onClose}
-              data-size="xs" className="button-ghost icon-btn h-6 w-6"
-              title={tx('terminalTab.hide_terminal_j')}
-              aria-label={tx('terminalTab.hide_terminal')}
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+              size="xs" className="h-6 w-6"
+              title={tx('terminalTab.hide_terminal_j')} />
           )}
         </div>
       </div>

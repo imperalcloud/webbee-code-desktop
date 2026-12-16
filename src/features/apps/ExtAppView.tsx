@@ -29,7 +29,7 @@ import { useOptionalDesktopShell } from '@imperal/ui-kit/shell';
 import { useGlobalLoadingWhile } from '../../lib/globalLoading';
 import type { ExtensionApp } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
-import { Button } from '@imperal/ui-kit/controls';
+import { Button, IconButton } from '@imperal/ui-kit/controls';
 
 export interface ExtAppViewProps {
   appId: string;
@@ -824,14 +824,9 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
               <span className="text-xs font-semibold text-body truncate">
                 {panels.right?.title || (tx('extAppView.settings_secrets'))}
               </span>
-              <button
-                type="button"
+              <IconButton label={tx('extAppView.close')} icon={<X className="h-3.5 w-3.5" />}
                 onClick={() => setRightOpen(false)}
-                data-size="xs" className="button-ghost icon-btn h-7 w-7"
-                aria-label={tx('extAppView.close')}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+                size="xs" className="h-7 w-7" />
             </div>
             <div className="flex-1 overflow-y-auto p-3">
               {rightLoading ? (

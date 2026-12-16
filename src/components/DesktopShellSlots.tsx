@@ -38,6 +38,7 @@ import { desktopLauncherSource, fetchInstalledExtensions } from '../lib/installe
 import { resolvePinned } from '../lib/pinnedApps';
 import type { InstalledExtensionItem } from '@imperal/ui-kit/work';
 import { tx } from '../lib/i18n';
+import { IconButton } from '@imperal/ui-kit/controls';
 
 /**
  * The rail's pinned apps, as the Panel shows them (owner 12-16): the account's pins (attributes.pinned_apps, read
@@ -152,14 +153,9 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between pb-2 mb-2 border-b divide-hairline">
                 <span className="text-xs font-bold text-body">{t('app.name')}</span>
-                <button
-                  type="button"
+                <IconButton label="Close" icon={<X className="h-4 w-4" />}
                   onClick={() => setMobileNavOpen(false)}
-                  data-size="xs" className="button-ghost icon-btn"
-                  aria-label="Close"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                  size="xs" />
               </div>
               {visibleNavItems.map((item) => {
                 const active = activeNav === item.id;

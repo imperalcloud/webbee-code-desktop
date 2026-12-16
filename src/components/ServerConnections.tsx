@@ -14,7 +14,7 @@ import {
   type ServerConnection,
 } from '../lib/serverConnections';
 import { tx } from '../lib/i18n';
-import { Button, Input, Textarea } from '@imperal/ui-kit/controls';
+import { Button, IconButton, Input, Textarea } from '@imperal/ui-kit/controls';
 
 /**
  * "Cloud SSH" - the same list as the panel's Connections and the terminal's ssh:<id> targets (owner 12-12:
@@ -281,9 +281,7 @@ export const AddServerForm: React.FC<{ onClose: () => void; onAdded: () => void 
     <form onSubmit={submit} className="surface border p-4 flex flex-col gap-3" data-testid="server-add-form">
       <div className="flex items-center justify-between">
         <h4 className="text-xs font-semibold text-body">{tx('serverConnections.new_server')}</h4>
-        <button type="button" onClick={onClose} title={tx('serverConnections.close')} data-size="xs" className="button-ghost icon-btn">
-          <X className="h-3.5 w-3.5" />
-        </button>
+        <IconButton label={tx('serverConnections.close')} icon={<X className="h-3.5 w-3.5" />} onClick={onClose} size="xs" />
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <label className="flex flex-col gap-1">

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { HelpCircle, X } from 'lucide-react';
 import { useI18n } from '../lib/ui-helpers';
 import type { NavSection } from '@imperal/ui-kit/work';
+import { IconButton } from '@imperal/ui-kit/controls';
 
 const DISMISSED_KEY = 'webbee_desktop_dismissed_hints_v1';
 
@@ -120,15 +121,9 @@ export const SectionHintBar: React.FC<{
           )}
         </div>
       </div>
-      <button
-        type="button"
+      <IconButton label={t('hint.dismiss')} icon={<X className="h-3.5 w-3.5" />}
         onClick={onDismiss}
-        data-size="xs" className="button-ghost icon-btn h-6 w-6 shrink-0"
-        title={t('hint.dismiss')}
-        aria-label={t('hint.dismiss')}
-      >
-        <X className="h-3.5 w-3.5" />
-      </button>
+        size="xs" className="h-6 w-6 shrink-0" />
     </div>
   );
 };

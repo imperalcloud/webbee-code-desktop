@@ -94,7 +94,7 @@ import { AgentActivityGroup, GuideDialogueMessage, type ActivityGroupEntry } fro
 import type { AgentMode, DesktopSettings, ModelTier, RepoChanges, OrchestraRole, OrchestraRoom, OrchestraRoomState, WorkspaceProject } from '@imperal/ui-kit/work';
 import type { AgentSessionRuntimeState } from './agentSessionsStore';
 import { tx, txOr } from '../../lib/i18n';
-import { Button, Input, SegmentedControl, Select } from '@imperal/ui-kit/controls';
+import { Button, IconButton, Input, SegmentedControl, Select } from '@imperal/ui-kit/controls';
 
 export interface LocalAgentPaneProps {
   session: AgentSessionRuntimeState;
@@ -1179,9 +1179,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 >
                   {tx('localAgentPane.refresh')}
                 </Button>
-                <button type="button" onClick={() => setGitDiffPanel(null)} data-size="xs" className="button-ghost icon-btn" aria-label={tx('localAgentPane.close')}>
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                <IconButton label={tx('localAgentPane.close')} icon={<X className="h-3.5 w-3.5" />} onClick={() => setGitDiffPanel(null)} size="xs" />
               </div>
             </div>
 
@@ -1877,25 +1875,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
                     <div className="flex items-center gap-1 shrink-0">
                       {tandemTab === 'rooms' && (
-                        <button
-                          type="button"
+                        <IconButton label={roomStrings.refreshBtn} icon={<RefreshCw className={`h-3 w-3 ${roomLoading ? 'animate-spin' : ''}`} />}
                           onClick={() => void reloadOrchestraRooms()}
                           disabled={roomLoading}
-                          data-size="xs" className="button-ghost icon-btn"
-                          title={roomStrings.refreshBtn}
-                          aria-label={roomStrings.refreshBtn}
-                        >
-                          <RefreshCw className={`h-3 w-3 ${roomLoading ? 'animate-spin' : ''}`} />
-                        </button>
+                          size="xs" />
                       )}
-                      <button
-                        type="button"
+                      <IconButton label={tx('localAgentPane.close')} icon={<X className="h-3 w-3" />}
                         onClick={() => setRoomPopoverOpen(false)}
-                        data-size="xs" className="button-ghost icon-btn"
-                        aria-label={tx('localAgentPane.close')}
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
+                        size="xs" />
                     </div>
                   </div>
 

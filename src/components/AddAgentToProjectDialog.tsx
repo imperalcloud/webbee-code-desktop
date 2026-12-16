@@ -10,7 +10,7 @@ import { agentCloudId, loadPersistedAgentSessions } from '../features/conversati
 import { useLiveCenterOptional } from '../features/verification/LiveCenter';
 import { tx } from '../lib/i18n';
 import { useI18n } from '../lib/ui-helpers';
-import { Button } from '@imperal/ui-kit/controls';
+import { Button, IconButton } from '@imperal/ui-kit/controls';
 
 /** Every agent of the person, one list for every screen: this computer's agents and the cloud's (MCP ones apart).
  * Who counts as an agent and how it is named comes from the one directory (lib/agentDirectory). */
@@ -172,9 +172,7 @@ export const AddAgentToProjectDialog: React.FC<{
               {tx('addAgentToProjectDialog.the_agent_sees_the_project')}
             </div>
           </div>
-          <button type="button" onClick={onClose} aria-label={tx('addAgentToProjectDialog.close')} data-size="xs" className="button-ghost icon-btn">
-            <X className="h-4 w-4" />
-          </button>
+          <IconButton label={tx('addAgentToProjectDialog.close')} icon={<X className="h-4 w-4" />} onClick={onClose} size="xs" />
         </div>
 
         <div className="px-5 pb-1 text-xs font-semibold text-body">{tx('addAgentToProjectDialog.1_which_agent_to_add')}</div>

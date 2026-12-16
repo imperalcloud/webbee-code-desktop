@@ -47,7 +47,7 @@ import {
 import type { AgentBoard, AgentLink, AgentNode, AgentsBoardsResponse, AgentsRoomResponse, OrchestraRole, OrchestraRoom, SaveAgentsBoardsResponse } from '@imperal/ui-kit/work';
 import { useI18n, formatUnixRelative, isPreviewRuntime, UiEmpty } from '../../lib/ui-helpers';
 import { currentLocale, tx } from '../../lib/i18n';
-import { Button, Input, Select } from '@imperal/ui-kit/controls';
+import { Button, IconButton, Input, Select } from '@imperal/ui-kit/controls';
 
 type CanonicalState = 'work' | 'wait' | 'fail' | 'idle';
 
@@ -819,14 +819,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
-            <button
-                type="button"
+            <IconButton label="Close" icon={<X className="h-3.5 w-3.5" />}
                 onClick={() => setSidebarOpen(false)}
-                data-size="xs" className="button-ghost icon-btn md:hidden"
-                aria-label="Close"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+                size="xs" className="md:hidden" />
           </SidebarTop>
 
           {showCreateBoard && (
@@ -1497,14 +1492,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
             <span className="text-xs font-semibold text-body truncate">
               {t('agents.inspector')}
             </span>
-            <button
-              type="button"
+            <IconButton label="Close" icon={<X className="h-3.5 w-3.5" />}
               onClick={() => setSelectedNodeId(null)}
-              data-size="xs" className="button-ghost icon-btn"
-              aria-label="Close"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+              size="xs" />
           </div>
           <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3 text-xs">
             <div>
@@ -1512,8 +1502,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                 <div className="font-semibold text-body text-sm truncate">
                   {displayName(selectedNode)}
                 </div>
-                <button
-                  type="button"
+                <IconButton label={t('agents.rename')} icon={<Pencil className="h-3.5 w-3.5" />}
                   onClick={() => {
                     setEditingNameId(selectedNode.id);
                     setEditingNameValue(
@@ -1523,11 +1512,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                         selectedNode.id
                     );
                   }}
-                  data-size="xs" className="button-ghost icon-btn"
-                  title={t('agents.rename')}
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </button>
+                  size="xs" />
               </div>
               <IdChip id={selectedNode.id} className="mt-1.5" />
               {editingNameId === selectedNode.id && (

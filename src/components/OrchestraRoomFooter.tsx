@@ -27,7 +27,7 @@ import {
   sanitizeOrchestraRoomId,
 } from '../lib/orchestraRooms';
 import { resolveLocaleCode, translate } from '../lib/i18n';
-import { Button, Input } from '@imperal/ui-kit/controls';
+import { Button, IconButton, Input } from '@imperal/ui-kit/controls';
 
 export interface OrchestraRoomFooterProps {
   sessionId: string;
@@ -394,14 +394,9 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
                     <span>{strings.newRoomBtn}</span>
                   </Button>
                 )}
-                <button
-                  type="button"
+                <IconButton label={strings.closeBtn} icon={<X className="h-4 w-4" />}
                   onClick={() => setDialogOpen(false)}
-                  data-size="xs" className="button-ghost icon-btn"
-                  aria-label={strings.closeBtn}
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                  size="xs" />
               </div>
             </div>
 

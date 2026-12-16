@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { DesktopEnabledModules, DesktopSettings } from '@imperal/ui-kit/work';
 import { LOCALES, tx } from '../../lib/i18n';
-import { Button, Select } from '@imperal/ui-kit/controls';
+import { Button, IconButton, Select } from '@imperal/ui-kit/controls';
 
 export interface OnboardingWizardProps {
   settings: DesktopSettings;
@@ -183,14 +183,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
             </div>
           </div>
           {!isFirstRun && onClose && (
-            <button
-              type="button"
+            <IconButton label={tx('onboardingWizard.close')} icon={<X className="h-4 w-4" />}
               onClick={onClose}
-              data-size="xs" className="button-ghost icon-btn"
-              aria-label={tx('onboardingWizard.close')}
-            >
-              <X className="h-4 w-4" />
-            </button>
+              size="xs" />
           )}
         </div>
 
