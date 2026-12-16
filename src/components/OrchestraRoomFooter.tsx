@@ -27,6 +27,7 @@ import {
   sanitizeOrchestraRoomId,
 } from '../lib/orchestraRooms';
 import { resolveLocaleCode, translate } from '../lib/i18n';
+import { Input } from '@imperal/ui-kit/controls';
 
 export interface OrchestraRoomFooterProps {
   sessionId: string;
@@ -424,26 +425,24 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
                     <label className="block text-xs font-medium text-body mb-1">
                       {strings.nameLabel}
                     </label>
-                    <input
+                    <Input
                       type="text"
                       value={newRoomName}
                       onChange={(e) => setNewRoomName(e.target.value)}
                       placeholder="desktop-team"
-                      data-size="sm" className="control-base w-full"
-                      autoFocus
-                    />
+                      size="sm" className="w-full"
+                      autoFocus />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-body mb-1">
                       {strings.goalLabel}
                     </label>
-                    <input
+                    <Input
                       type="text"
                       value={newRoomGoal}
                       onChange={(e) => setNewRoomGoal(e.target.value)}
                       placeholder=""
-                      data-size="sm" className="control-base w-full"
-                    />
+                      size="sm" className="w-full" />
                   </div>
                   <div className="flex items-center justify-end gap-2 pt-1">
                     <button

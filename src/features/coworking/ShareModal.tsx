@@ -30,7 +30,7 @@ import {
 import { useI18n } from '../../lib/ui-helpers';
 import { api } from '../../lib/api';
 import { tx } from '../../lib/i18n';
-import { Checkbox } from '@imperal/ui-kit/controls';
+import { Checkbox, Input, Select } from '@imperal/ui-kit/controls';
 
 export interface ShareAgentOption {
   id: string;
@@ -442,7 +442,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
           {granteeKind === 'user' ? (
             <div className="flex flex-col sm:flex-row gap-2">
-              <input
+              <Input
                 type="text"
                 data-testid="share-grantee-email-input"
                 value={granteeInput}
@@ -456,8 +456,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 placeholder={
                   tx('shareModal.teammate_email_or_imperal_id')
                 }
-                data-size="sm" className="control-base flex-1 min-w-0"
-              />
+                size="sm" className="flex-1 min-w-0" />
               <DButton
                 node={{
                   id: 'share-modal-grant-user-btn',
@@ -511,7 +510,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 </div>
               )}
               <div className="flex flex-col sm:flex-row gap-2">
-                <input
+                <Input
                   type="text"
                   data-testid="share-grantee-agent-input"
                   value={granteeInput}
@@ -528,8 +527,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                   placeholder={
                     tx('shareModal.agent_or_session_id_e')
                   }
-                  data-size="sm" className="control-base flex-1 min-w-0"
-                />
+                  size="sm" className="flex-1 min-w-0" />
                 <DButton
                   node={{
                     id: 'share-modal-grant-agent-btn',
@@ -619,10 +617,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({
               {agencies.length > 0 && (
                 <label className="flex flex-col gap-1 text-xs text-muted">
                   <span>{tx('shareModal.organization_agency')}</span>
-                  <select
+                  <Select
                     value={selectedAgencyId}
                     onChange={(e) => setSelectedAgencyId(e.target.value)}
-                    data-size="sm" className="control-base"
+                    size="sm" 
                   >
                     <option value="">{tx('shareModal.personal_account')}</option>
                     {agencies.map((ag) => (
@@ -630,16 +628,16 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                         {ag.display_name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
               )}
               {roles.length > 0 && (
                 <label className="flex flex-col gap-1 text-xs text-muted">
                   <span>{tx('shareModal.policy_role_rbac')}</span>
-                  <select
+                  <Select
                     value={selectedRoleName}
                     onChange={(e) => setSelectedRoleName(e.target.value)}
-                    data-size="sm" className="control-base"
+                    size="sm" 
                   >
                     <option value="">{tx('shareModal.match_selected_right')}</option>
                     {roles.map((r) => (
@@ -647,7 +645,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                         {r.display_name || r.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
               )}
             </div>
@@ -736,18 +734,18 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                             : tx('shareModal.link')}
                       </button>
                     )}
-                    <select
+                    <Select
                       aria-label={tx('shareModal.change_right')}
                       disabled={updatingId === s.id || s.direction === 'incoming'}
                       value={s.right}
                       onChange={(e) => void handleChangeRight(s, e.target.value as ShareRight)}
-                      data-size="sm" className="control-base font-medium"
+                      size="sm" className="font-medium"
                     >
                       <option value="view">{t('coworking.right_view')}</option>
                       <option value="work">{t('coworking.right_work')}</option>
                       <option value="decide">{t('coworking.right_decide')}</option>
                       <option value="manage">{t('coworking.right_manage')}</option>
-                    </select>
+                    </Select>
                     <DangerButton
                       testId={`share-revoke-btn-${s.id}`}
                       disabled={updatingId === s.id}

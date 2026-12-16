@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Check, Loader2, Send, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { tx } from '../lib/i18n';
+import { Input } from '@imperal/ui-kit/controls';
 
 /**
  * Answer an agent that waits on you, right on its card (owner 12-13: "cards with questions must have answers - in
@@ -72,7 +73,7 @@ export const AgentReplyBox: React.FC<{ sessionId: string; options?: string[] }> 
         ))}
       </div>
       <div className="flex items-center gap-1 min-w-0">
-        <input
+        <Input
           type="text"
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -80,8 +81,7 @@ export const AgentReplyBox: React.FC<{ sessionId: string; options?: string[] }> 
             if (e.key === 'Enter') void send(text);
           }}
           placeholder={tx('agentReplyBox.your_answer_to_the_agent')}
-          data-size="sm" className="control-base flex-1 min-w-0"
-        />
+          size="sm" className="flex-1 min-w-0" />
         <button
           type="button"
           disabled={busy || !text.trim()}

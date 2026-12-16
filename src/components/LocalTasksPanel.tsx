@@ -7,6 +7,7 @@ import { cancelJob, forgetJob, jobLog, sendToBackground, sinceText, stopHeld, ty
 import type { OrchestraAgentSession } from '@imperal/ui-kit/work';
 import { tx } from '../lib/i18n';
 import { useI18n } from '../lib/ui-helpers';
+import { Select } from '@imperal/ui-kit/controls';
 
 /**
  * The Tasks tab (owner 12-12: "a person looking there never gets confused and sees everything"): ONE list of all
@@ -308,11 +309,11 @@ export const LocalTasksPanel: React.FC<{
           </button>
         </div>
         {sessions.length > 1 && (
-          <select
+          <Select
             value={sessionFilter}
             onChange={(e) => setSessionFilter(e.target.value)}
             title={tx('localTasksPanel.show_the_tasks_of_one')}
-            data-size="sm" className="control-base w-auto max-w-[180px] truncate"
+            size="sm" className="w-auto max-w-[180px] truncate"
           >
             <option value="all">{tx('localTasksPanel.all_sessions')}</option>
             {sessions.map(([key, s]) => (
@@ -320,7 +321,7 @@ export const LocalTasksPanel: React.FC<{
                 {s.label} ({s.n})
               </option>
             ))}
-          </select>
+          </Select>
         )}
       </div>
 

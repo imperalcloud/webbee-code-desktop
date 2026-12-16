@@ -16,6 +16,7 @@ import { UserAccount } from '@imperal/ui-kit/work';
 import { DevicePairingCard } from '../../components/DevicePairingCard';
 import { HiveAtmosphere } from '@imperal/ui-kit';
 import { tx } from '../../lib/i18n';
+import { Input } from '@imperal/ui-kit/controls';
 
 interface LoginScreenProps {
   onSuccess: (account: UserAccount) => void;
@@ -283,7 +284,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                 >
                   Email
                 </label>
-                <input
+                <Input
                   id="imperal-login-email"
                   type="email"
                   autoComplete="email"
@@ -291,8 +292,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                   placeholder="your@email.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="control-base min-h-[44px] w-full"
-                />
+                  className="min-h-[44px] w-full" />
               </div>
 
               <div>
@@ -317,7 +317,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                   </a>
                 </div>
                 <div className="relative">
-                  <input
+                  <Input
                     id="imperal-login-password"
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="current-password"
@@ -325,8 +325,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                     placeholder="••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="control-base min-h-[44px] w-full pl-3.5 pr-11"
-                  />
+                    className="min-h-[44px] w-full pl-3.5 pr-11" />
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}

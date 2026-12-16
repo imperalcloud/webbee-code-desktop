@@ -55,7 +55,7 @@ import {
   type VoicePlaybackSpeed,
 } from '../mobile/mobileVoice';
 import type { AgentMode, DesktopSettings, ModelTier, SystemResourcesInfo, ThemeMode, UserAccount, VoiceOption, VoiceReplyPref } from '@imperal/ui-kit/work';
-import { Checkbox, Slider } from '@imperal/ui-kit/controls';
+import { Checkbox, Input, Select, Slider } from '@imperal/ui-kit/controls';
 
 export type SettingsSection =
   | 'account'
@@ -985,16 +985,16 @@ export function SettingsTab({
                     ))}
                   </div>
 
-                  <select
+                  <Select
                     value={draft.default_model_tier}
                     onChange={(e) => patchDraft('default_model_tier', e.target.value as ModelTier)}
-                    data-size="sm" className="control-base w-full sm:w-80"
+                    size="sm" className="w-full sm:w-80"
                   >
                     <option value="">{tx('settingsTab.server_default_auto')}</option>
                     <option value="webbeesmart">WebbeeSmart</option>
                     <option value="supersmart">SuperSmart</option>
                     <option value="ultrasmart">UltraSmart</option>
-                  </select>
+                  </Select>
 
                   <div className="flex flex-col gap-2.5 pt-2 border-t divide-hairline">
                     {(
@@ -1141,7 +1141,7 @@ export function SettingsTab({
                         <label className="text-xs font-semibold text-body block mb-1">
                           {tx('settingsTab.max_tool_rounds')}
                         </label>
-                        <input
+                        <Input
                           type="number"
                           min={1}
                           max={50}
@@ -1152,15 +1152,14 @@ export function SettingsTab({
                               max_tool_rounds: Number(e.target.value) || 15,
                             }))
                           }
-                          data-size="sm" className="control-base w-full font-mono"
-                        />
+                          size="sm" className="w-full font-mono" />
                       </div>
 
                       <div className="p-3 surface border">
                         <label className="text-xs font-semibold text-body block mb-1">
                           {tx('settingsTab.max_response_tokens')}
                         </label>
-                        <input
+                        <Input
                           type="number"
                           min={1000}
                           max={64000}
@@ -1172,15 +1171,14 @@ export function SettingsTab({
                               max_response_tokens: Number(e.target.value) || 16000,
                             }))
                           }
-                          data-size="sm" className="control-base w-full font-mono"
-                        />
+                          size="sm" className="w-full font-mono" />
                       </div>
 
                       <div className="p-3 surface border">
                         <label className="text-xs font-semibold text-body block mb-1">
                           {tx('settingsTab.history_ttl_days')}
                         </label>
-                        <input
+                        <Input
                           type="number"
                           min={1}
                           max={90}
@@ -1191,8 +1189,7 @@ export function SettingsTab({
                               history_ttl_days: Number(e.target.value) || 3,
                             }))
                           }
-                          data-size="sm" className="control-base w-full font-mono"
-                        />
+                          size="sm" className="w-full font-mono" />
                       </div>
                     </div>
                   </div>
@@ -1245,12 +1242,12 @@ export function SettingsTab({
                       <label className="text-xs font-semibold text-body block mb-1.5">
                         {t('settings.language_label')}
                       </label>
-                      <select
+                      <Select
                         value={draft.language}
                         onChange={(e) =>
                           patchDraft('language', e.target.value as DesktopSettings['language'])
                         }
-                        data-size="sm" className="control-base w-full"
+                        size="sm" className="w-full"
                       >
                         {/* every language there is a file for in src/locales (lib/i18n) */}
                         {LOCALES.map((l) => (
@@ -1259,7 +1256,7 @@ export function SettingsTab({
                           </option>
                         ))}
                         <option value="auto">{tx('settingsTab.auto_system')}</option>
-                      </select>
+                      </Select>
                     </div>
 
                     <label className="flex items-center justify-between gap-3 p-3 surface border cursor-pointer self-end">
@@ -1452,11 +1449,11 @@ export function SettingsTab({
                   <label className="text-xs font-semibold text-body block mb-1.5">
                     {t('settings.voice_model_label')}
                   </label>
-                  <select
+                  <Select
                     value={voicePref.voice || ''}
                     disabled={savingVoice}
                     onChange={(e) => handleSaveVoicePref({ ...voicePref, voice: e.target.value })}
-                    data-size="sm" className="control-base w-full sm:w-80"
+                    size="sm" className="w-full sm:w-80"
                   >
                     <option value="">{tx('settingsTab.system_default_voice')}</option>
                     {voices.map((v) => (
@@ -1464,7 +1461,7 @@ export function SettingsTab({
                         {v.label || v.id} {v.language ? `(${v.language})` : ''}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
 
                 <div className="pt-2 border-t divide-hairline">
@@ -1707,13 +1704,12 @@ export function SettingsTab({
                     <label className="text-xs font-semibold text-body block mb-1.5">
                       {tx('settingsTab.terminal_shell_empty_system_shell')}
                     </label>
-                    <input
+                    <Input
                       type="text"
                       value={draft.terminal_shell}
                       onChange={(e) => patchDraft('terminal_shell', e.target.value)}
                       placeholder="/bin/zsh"
-                      data-size="sm" className="control-base w-full font-mono"
-                    />
+                      size="sm" className="w-full font-mono" />
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1780,26 +1776,24 @@ export function SettingsTab({
                     <label className="text-xs font-semibold text-body block mb-1">
                       Imperal Cloud Auth URL
                     </label>
-                    <input
+                    <Input
                       type="text"
                       value={draft.gateway_url}
                       onChange={(e) => patchDraft('gateway_url', e.target.value)}
                       placeholder="https://auth.imperal.io"
-                      data-size="sm" className="control-base w-full font-mono"
-                    />
+                      size="sm" className="w-full font-mono" />
                   </div>
 
                   <div>
                     <label className="text-xs font-semibold text-body block mb-1">
                       Imperal Web Panel URL
                     </label>
-                    <input
+                    <Input
                       type="text"
                       value={draft.panel_url}
                       onChange={(e) => patchDraft('panel_url', e.target.value)}
                       placeholder="https://panel.imperal.io"
-                      data-size="sm" className="control-base w-full font-mono"
-                    />
+                      size="sm" className="w-full font-mono" />
                   </div>
                 </div>
 

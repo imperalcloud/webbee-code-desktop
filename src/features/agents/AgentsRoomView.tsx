@@ -47,6 +47,7 @@ import {
 import type { AgentBoard, AgentLink, AgentNode, AgentsBoardsResponse, AgentsRoomResponse, OrchestraRole, OrchestraRoom, SaveAgentsBoardsResponse } from '@imperal/ui-kit/work';
 import { useI18n, formatUnixRelative, isPreviewRuntime, UiEmpty } from '../../lib/ui-helpers';
 import { currentLocale, tx } from '../../lib/i18n';
+import { Input, Select } from '@imperal/ui-kit/controls';
 
 type CanonicalState = 'work' | 'wait' | 'fail' | 'idle';
 
@@ -759,21 +760,19 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
       onSubmit={(e) => void handleCreateOrchestraRoom(e)}
       className="p-2 rounded-lg border border-hair bg-app/80 flex flex-col gap-1.5"
     >
-      <input
+      <Input
         type="text"
         value={newOrchestraRoomName}
         onChange={(e) => setNewOrchestraRoomName(e.target.value)}
         placeholder={tx('agentsRoomView.room_name_e_g_release')}
-        data-size="sm" className="control-base"
-        autoFocus
-      />
-      <input
+        size="sm" 
+        autoFocus />
+      <Input
         type="text"
         value={newOrchestraRoomGoal}
         onChange={(e) => setNewOrchestraRoomGoal(e.target.value)}
         placeholder={tx('agentsRoomView.goal_optional')}
-        data-size="sm" className="control-base"
-      />
+        size="sm" />
       <div className="flex justify-end gap-1">
         <button
           type="button"
@@ -835,21 +834,19 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               onSubmit={handleCreateBoard}
               className="p-3 border-b border-hair bg-app/70 flex flex-col gap-2"
             >
-              <input
+              <Input
                 type="text"
                 value={newBoardName}
                 onChange={(e) => setNewBoardName(e.target.value)}
                 placeholder={tx('agentsRoomView.board_name')}
-                data-size="sm" className="control-base"
-                autoFocus
-              />
-              <input
+                size="sm" 
+                autoFocus />
+              <Input
                 type="text"
                 value={newBoardGoal}
                 onChange={(e) => setNewBoardGoal(e.target.value)}
                 placeholder={tx('agentsRoomView.board_goal_optional')}
-                data-size="sm" className="control-base"
-              />
+                size="sm" />
               <div className="flex items-center gap-1.5">
                 {BOARD_COLORS.map((c) => (
                   <button
@@ -1347,7 +1344,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                               className="flex items-center gap-1"
                               onClick={(e) => e.stopPropagation()}
                             >
-                              <input
+                              <Input
                                 type="text"
                                 value={editingNameValue}
                                 onChange={(e) => setEditingNameValue(e.target.value)}
@@ -1355,9 +1352,8 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                                   if (e.key === 'Enter') handleSaveCustomName(node.id);
                                   if (e.key === 'Escape') setEditingNameId(null);
                                 }}
-                                data-size="sm" className="control-base flex-1 min-w-0"
-                                autoFocus
-                              />
+                                size="sm" className="flex-1 min-w-0"
+                                autoFocus />
                               <button
                                 type="button"
                                 onClick={() => handleSaveCustomName(node.id)}
@@ -1539,7 +1535,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               <IdChip id={selectedNode.id} className="mt-1.5" />
               {editingNameId === selectedNode.id && (
                 <div className="mt-2 flex items-center gap-1">
-                  <input
+                  <Input
                     type="text"
                     value={editingNameValue}
                     onChange={(e) => setEditingNameValue(e.target.value)}
@@ -1547,9 +1543,8 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                       if (e.key === 'Enter') handleSaveCustomName(selectedNode.id);
                       if (e.key === 'Escape') setEditingNameId(null);
                     }}
-                    data-size="sm" className="control-base flex-1 min-w-0"
-                    autoFocus
-                  />
+                    size="sm" className="flex-1 min-w-0"
+                    autoFocus />
                   <button
                     type="button"
                     onClick={() => handleSaveCustomName(selectedNode.id)}
@@ -1710,7 +1705,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                           )}
                         </div>
                         <div className="flex items-center gap-1.5">
-                          <select
+                          <Select
                             aria-label={`${r.name || r.id} role`}
                             value={currentRole}
                             onChange={(e) =>
@@ -1720,14 +1715,14 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                               }))
                             }
                             disabled={Boolean(orchestraBusy)}
-                            data-size="sm" className="control-base flex-1 min-w-0"
+                            size="sm" className="flex-1 min-w-0"
                           >
                             {ORCHESTRA_ROLES.map((roleOpt) => (
                               <option key={roleOpt} value={roleOpt}>
                                 {orchestraRoleLabel(roleOpt, currentLocale())}
                               </option>
                             ))}
-                          </select>
+                          </Select>
                           {(!member || roleChanged) && (
                             <button
                               type="button"

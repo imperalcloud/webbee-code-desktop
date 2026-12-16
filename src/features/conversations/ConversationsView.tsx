@@ -170,6 +170,7 @@ import {
 import { getClientSurface } from '../mobile/platform';
 import type { AgentEventPayload, AgentMode, AgentTimelineItem, ChatAttachmentRef, ChatSendResponse, ConversationMessage, ConversationSummary, DesktopSettings, ModelTier, NavSection, RoomGroup, RoomsSnapshot, VoiceReplyPref, WorkspaceProject } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
+import { Input } from '@imperal/ui-kit/controls';
 
 export interface ConversationsViewProps {
   userBalance?: number;
@@ -4025,7 +4026,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       >
         {isEditing ? (
           <div className="flex items-center gap-1">
-            <input
+            <Input
               type="text"
               value={editTitle}
               onChange={(e) => setEditTitle(e.target.value)}
@@ -4034,8 +4035,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 if (e.key === 'Escape') setEditingId(null);
               }}
               autoFocus
-              data-size="sm" className="control-base flex-1 min-w-0"
-            />
+              size="sm" className="flex-1 min-w-0" />
             <button
               type="button"
               onClick={() => void handleRenameConversation(conv.id)}
@@ -5987,7 +5987,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               <label className="text-2xs font-semibold uppercase tracking-wider text-muted block">
                 {tx('conversationsView.agent_name_optional')}
               </label>
-              <input
+              <Input
                 type="text"
                 value={deployModalTitle}
                 onChange={(e) => setDeployModalTitle(e.target.value)}
@@ -5996,8 +5996,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     ? deployModalFolder.name
                     : (tx('conversationsView.e_g_api_refactor'))
                 }
-                data-size="sm" className="control-base w-full"
-              />
+                size="sm" className="w-full" />
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t divide-hairline">

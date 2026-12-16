@@ -34,6 +34,7 @@ import {
   type SourceListing,
 } from '../../lib/projectSources';
 import { tx } from '../../lib/i18n';
+import { Input, Textarea } from '@imperal/ui-kit/controls';
 
 // each kind's words are in the language files ("projectFiles.kind.*")
 const KIND_LOOK: Record<string, { icon: React.ReactNode }> = {
@@ -138,12 +139,11 @@ const ConnectStorageDialog: React.FC<{
 
         <label className="flex flex-col gap-1 text-xs text-muted">
           {tx('projectFiles.name_in_the_project')}
-          <input
+          <Input
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             placeholder={tx(`projectFiles.kind.${kind}`)}
-            data-size="sm" className="control-base"
-          />
+            size="sm" />
         </label>
 
         {fields.map((f) => (
@@ -154,24 +154,22 @@ const ConnectStorageDialog: React.FC<{
               {f.secret && <span className="ml-1 text-2xs text-subtle">{tx('projectFiles.goes_to_the_key_vault')}</span>}
             </span>
             {f.multiline ? (
-              <textarea
+              <Textarea
                 rows={4}
                 value={values[f.key] || ''}
                 onChange={(e) => setValues((p) => ({ ...p, [f.key]: e.target.value }))}
                 autoComplete="off"
                 spellCheck={false}
-                data-size="sm" className="control-base font-mono"
-              />
+                size="sm" className="font-mono" />
             ) : (
-              <input
+              <Input
                 type={f.secret ? 'password' : 'text'}
                 value={values[f.key] || ''}
                 onChange={(e) => setValues((p) => ({ ...p, [f.key]: e.target.value }))}
                 placeholder={f.placeholder}
                 autoComplete="off"
                 spellCheck={false}
-                data-size="sm" className="control-base"
-              />
+                size="sm" />
             )}
           </label>
         ))}

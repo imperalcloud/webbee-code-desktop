@@ -94,7 +94,7 @@ import { AgentActivityGroup, GuideDialogueMessage, type ActivityGroupEntry } fro
 import type { AgentMode, DesktopSettings, ModelTier, RepoChanges, OrchestraRole, OrchestraRoom, OrchestraRoomState, WorkspaceProject } from '@imperal/ui-kit/work';
 import type { AgentSessionRuntimeState } from './agentSessionsStore';
 import { tx, txOr } from '../../lib/i18n';
-import { SegmentedControl, Select } from '@imperal/ui-kit/controls';
+import { Input, SegmentedControl, Select } from '@imperal/ui-kit/controls';
 
 export interface LocalAgentPaneProps {
   session: AgentSessionRuntimeState;
@@ -1962,21 +1962,19 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                           onSubmit={(e) => void handleCreateOrchestraRoom(e)}
                           className="surface border p-2.5 flex flex-col gap-2"
                         >
-                          <input
+                          <Input
                             type="text"
                             value={newRoomName}
                             onChange={(e) => setNewRoomName(e.target.value)}
                             placeholder={roomStrings.nameLabel}
-                            data-size="sm" className="control-base w-full"
-                            autoFocus
-                          />
-                          <input
+                            size="sm" className="w-full"
+                            autoFocus />
+                          <Input
                             type="text"
                             value={newRoomGoal}
                             onChange={(e) => setNewRoomGoal(e.target.value)}
                             placeholder={roomStrings.goalLabel}
-                            data-size="sm" className="control-base w-full"
-                          />
+                            size="sm" className="w-full" />
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               type="button"

@@ -15,6 +15,7 @@ import { invokeCommand, isTauriRuntime } from '../../lib/bridge';
 import { UiAlert, UiBadge, useI18n } from '../../lib/ui-helpers';
 import { ProviderMeta, normalizeCloudByollmConfig, providerConsoleLabel, providerDescription, sanitizeCandidateKey, validateCustomEndpointUrl, validateKeyFormat } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
+import { Input } from '@imperal/ui-kit/controls';
 
 export interface ProviderConnectPanelProps {
   meta: ProviderMeta;
@@ -508,13 +509,12 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
               <label className="block text-muted mb-1 font-medium">
                 {tx('providerConnectPanel.public_https_base_url')}
               </label>
-              <input
+              <Input
                 type="url"
                 value={baseUrlInput}
                 onChange={(e) => setBaseUrlInput(e.target.value)}
                 placeholder="https://api.example.com/v1"
-                className="control-base w-full font-mono"
-              />
+                className="w-full font-mono" />
             </div>
           )}
 
@@ -534,7 +534,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
                 </button>
               )}
             </div>
-            <input
+            <Input
               type="password"
               autoComplete="off"
               value={apiKeyInput}
@@ -547,8 +547,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
                   ? tx('providerConnectPanel.leave_blank_to_keep_existing')
                   : meta.keyPlaceholder || 'sk-...'
               }
-              className="control-base w-full font-mono"
-            />
+              className="w-full font-mono" />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

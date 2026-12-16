@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { DesktopEnabledModules, DesktopSettings } from '@imperal/ui-kit/work';
 import { LOCALES, tx } from '../../lib/i18n';
+import { Select } from '@imperal/ui-kit/controls';
 
 export interface OnboardingWizardProps {
   settings: DesktopSettings;
@@ -293,10 +294,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               <label className="text-xs font-semibold text-muted block mb-1.5">
                 {tx('onboardingWizard.language')}
               </label>
-              <select
+              <Select
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as DesktopSettings['language'])}
-                data-size="sm" className="control-base w-full"
+                size="sm" className="w-full"
               >
                 {/* every language there is a file for in src/locales */}
                 {LOCALES.map((l) => (
@@ -305,21 +306,21 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   </option>
                 ))}
                 <option value="auto">{tx('onboardingWizard.auto_system')}</option>
-              </select>
+              </Select>
             </div>
             <div>
               <label className="text-xs font-semibold text-muted block mb-1.5">
                 {tx('onboardingWizard.theme')}
               </label>
-              <select
+              <Select
                 value={theme}
                 onChange={(e) => setTheme(e.target.value as DesktopSettings['theme'])}
-                data-size="sm" className="control-base w-full"
+                size="sm" className="w-full"
               >
                 <option value="system">{tx('onboardingWizard.system')}</option>
                 <option value="dark">{tx('onboardingWizard.dark')}</option>
                 <option value="light">{tx('onboardingWizard.light')}</option>
-              </select>
+              </Select>
             </div>
           </div>
         </div>

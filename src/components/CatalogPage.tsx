@@ -1,5 +1,6 @@
 import React from 'react';
 import { RefreshCw, Search, X } from 'lucide-react';
+import { Input } from '@imperal/ui-kit/controls';
 
 /**
  * One catalog page for every tab of the Apps screen (Installed, Marketplace, MCP Servers): the same width, the same
@@ -46,13 +47,12 @@ export const CatalogToolbar: React.FC<{
   <div className="flex flex-wrap items-center gap-2">
     <div className="relative w-full sm:w-72 shrink-0">
       <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted pointer-events-none" />
-      <input
+      <Input
         type="text"
         value={search}
         onChange={(e) => onSearch(e.target.value)}
         placeholder={placeholder}
-        data-size="sm" className="control-base w-full pl-9 pr-8"
-      />
+        size="sm" className="w-full pl-9 pr-8" />
       {search && (
         <button
           type="button"

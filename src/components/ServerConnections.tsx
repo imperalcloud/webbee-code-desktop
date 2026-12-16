@@ -14,6 +14,7 @@ import {
   type ServerConnection,
 } from '../lib/serverConnections';
 import { tx } from '../lib/i18n';
+import { Input, Textarea } from '@imperal/ui-kit/controls';
 
 /**
  * "Cloud SSH" - the same list as the panel's Connections and the terminal's ssh:<id> targets (owner 12-12:
@@ -33,8 +34,7 @@ function statusText(status: string): string {
   return tx('serverConnections.not_checked_yet');
 }
 
-const FIELD =
-  'control-base w-full';
+const FIELD = 'w-full';
 
 export const SERVER_CONNECTIONS_CHANGED = 'imperal:server-connections-changed';
 
@@ -290,15 +290,15 @@ export const AddServerForm: React.FC<{ onClose: () => void; onAdded: () => void 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <label className="flex flex-col gap-1">
           <span className="text-xs text-muted">{tx('serverConnections.name_optional')}</span>
-          <input className={FIELD} value={label} onChange={(e) => setLabel(e.target.value)} placeholder={tx('serverConnections.prod_box')} maxLength={100} />
+          <Input className={FIELD} value={label} onChange={(e) => setLabel(e.target.value)} placeholder={tx('serverConnections.prod_box')} maxLength={100} />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-xs text-muted">{tx('serverConnections.address_host_or_host_port')}</span>
-          <input className={FIELD} value={endpoint} onChange={(e) => setEndpoint(e.target.value)} placeholder="1.2.3.4:22" required />
+          <Input className={FIELD} value={endpoint} onChange={(e) => setEndpoint(e.target.value)} placeholder="1.2.3.4:22" required />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-xs text-muted">{tx('serverConnections.user')}</span>
-          <input className={FIELD} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="root" required />
+          <Input className={FIELD} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="root" required />
         </label>
         <div className="flex flex-col gap-1">
           <span className="text-xs text-muted">{tx('serverConnections.how_to_sign_in')}</span>
@@ -315,7 +315,7 @@ export const AddServerForm: React.FC<{ onClose: () => void; onAdded: () => void 
       <label className="flex flex-col gap-1">
         <span className="text-xs text-muted">{mode === 'key' ? (tx('serverConnections.private_ssh_key')) : tx('serverConnections.password')}</span>
         {mode === 'key' ? (
-          <textarea
+          <Textarea
             className={`${FIELD} font-mono resize-none`}
             rows={4}
             spellCheck={false}
@@ -323,10 +323,9 @@ export const AddServerForm: React.FC<{ onClose: () => void; onAdded: () => void 
             value={signInSecret}
             onChange={(e) => setSignInSecret(e.target.value)}
             placeholder="-----BEGIN OPENSSH ..."
-            required
-          />
+            required />
         ) : (
-          <input className={FIELD} type="password" autoComplete="new-password" value={signInSecret} onChange={(e) => setSignInSecret(e.target.value)} required />
+          <Input className={FIELD} type="password" autoComplete="new-password" value={signInSecret} onChange={(e) => setSignInSecret(e.target.value)} required />
         )}
         <span className="text-xs text-muted">
           {tx('serverConnections.kept_encrypted_in_imperal_vault')}

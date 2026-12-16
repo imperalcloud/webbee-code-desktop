@@ -18,6 +18,7 @@ import {
   CatalogToolbarButton,
 } from '../../components/CatalogPage';
 import { tx } from '../../lib/i18n';
+import { Input } from '@imperal/ui-kit/controls';
 
 type McpStatusFilter = 'all' | 'connected' | 'not_tested' | 'error';
 
@@ -232,8 +233,6 @@ export function McpTab({ servers, setServers }: McpTabProps) {
     return { label: tx('mcpTab.not_tested'), tone: 'default' };
   };
 
-  const inputClass = 'control-base';
-
   return (
     <CatalogPage
       testId="apps-mcp"
@@ -295,29 +294,26 @@ export function McpTab({ servers, setServers }: McpTabProps) {
             {tx('mcpTab.new_mcp_server')}
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <input
+            <Input
               type="text"
               placeholder={tx('mcpTab.server_name_e_g_postgres')}
               value={newServerName}
               onChange={e => setNewServerName(e.target.value)}
-              data-size="sm" className={inputClass}
-            />
-            <input
+              size="sm" />
+            <Input
               type="text"
               placeholder={tx('mcpTab.command_e_g_npx_or')}
               value={newServerCommand}
               onChange={e => setNewServerCommand(e.target.value)}
-              data-size="sm" className={inputClass}
-            />
-            <input
+              size="sm" />
+            <Input
               type="text"
               placeholder={
                 tx('mcpTab.arguments_e_g_y_modelcontextprotocol')
               }
               value={newServerArgs}
               onChange={e => setNewServerArgs(e.target.value)}
-              data-size="sm" className={inputClass}
-            />
+              size="sm" />
           </div>
           <div className="flex justify-end gap-2">
             <AppCardButton label={tx('mcpTab.cancel')} onClick={() => setShowAddForm(false)} />
