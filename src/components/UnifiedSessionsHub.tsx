@@ -1,12 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { IdChip } from './IdChip';
 import { DecisionCard } from './DecisionCard';
-import { LocalTasksPanel, localRunningCount } from './LocalTasksPanel';
-import { ServersQuickList } from './ServersQuickList';
-import { RemoteControlPanel, remoteSummary } from './RemoteControlPanel';
-import { AgentReplyBox } from './AgentReplyBox';
-import { routeForSession, useRemoteStatus } from '../lib/remoteControl';
-import { useLocalWork } from '../lib/localJobs';
 import {
   Activity,
   Bot,
@@ -100,6 +94,21 @@ export interface UnifiedSessionsHubProps {
     options?: DecisionRequestOptions
   ) => Promise<{ ok: boolean; panelOnly?: boolean; alreadyResolved?: boolean; error?: string }>;
   className?: string;
+  /* --- what the host feeds in (the hub itself never calls the desktop, the cloud or a store: kit-ready) --- */
+  /** work on this computer: how much runs, how much waits for the person (the Tasks tab's badge and alert) */
+  localWork?: { running: number; held: number };
+  /** control from afar: is it on for the account, its one-line summary (null: not set up), a session's own route */
+  remote?: { accountOn: boolean; accountSummary: string | null; routeFor: (sessionId: string) => string | null };
+  /** the control-from-afar panel, opened from the Agents tab */
+  renderRemotePanel?: (onDone: () => void) => React.ReactNode;
+  /** the Servers tab's content */
+  serversPanel?: React.ReactNode;
+  /** the Tasks tab's content */
+  tasksPanel?: React.ReactNode;
+  /** the answer box in an open agent card */
+  renderReplyBox?: (sessionId: string) => React.ReactNode;
+  /** this device can release a person-only decision itself */
+  canReleaseHere?: boolean;
 }
 
 interface SurfaceBadgeInfo {
@@ -239,6 +248,13 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
   pendingGateId = null,
   onDecideConfirmation,
   className = '',
+  localWork,
+  remote,
+  renderRemotePanel,
+  serversPanel,
+  tasksPanel,
+  renderReplyBox,
+  canReleaseHere = false,
 }) => {
   const isSheet = variant === 'sheet';
   const [activeTab, setActiveTab] = useState<SessionsHubTab>(initialTab);
@@ -246,14 +262,12 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
     setActiveTab(initialTab);
   }, [initialTab]);
   // agent work on this computer: waited-for commands, running tools, background jobs (owner 12-12)
-  const localWork = useLocalWork(variant !== 'sheet');
-  const localRunning = localRunningCount(localWork);
+  const localRunning = localWork?.running ?? 0;
   // control from afar for the account: summary from the free door only
   const [remoteOpen, setRemoteOpen] = useState(false);
   // the agent card that is open (answer / see in the room)
   const [expandedAgent, setExpandedAgent] = useState<string | null>(null);
-  const { status: remoteStatus } = useRemoteStatus(Boolean(onManageServers), true);
-  const remoteAccountOn = Boolean(remoteStatus?.account.enabled);
+  const remoteAccountOn = Boolean(remote?.accountOn);
   useEffect(() => {
     if (openRemoteSignal) {
       setActiveTab('agents');
@@ -489,7 +503,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               icon: <Layers className="h-3.5 w-3.5 shrink-0" />,
               label: tx('unifiedSessionsHub.tasks'),
               badge: localRunning + (runningTasksCount || backgroundTasks.length),
-              alert: localWork.held.length > 0,
+              alert: (localWork?.held ?? 0) > 0,
             },
             ...(onManageServers
               ? [
@@ -551,7 +565,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                 <Radio className={`h-3.5 w-3.5 shrink-0 ${remoteAccountOn ? 'text-success' : 'text-muted'}`} />
                 <span className="text-xs text-body truncate flex-1">
                   {tx('unifiedSessionsHub.remote_control')}
-                  <span className="font-medium">{remoteStatus ? remoteSummary(remoteStatus.account) : tx('unifiedSessionsHub.set_up')}</span>
+                  <span className="font-medium">{remote?.accountSummary ?? tx('unifiedSessionsHub.set_up')}</span>
                 </span>
                 <button
                   type="button"
@@ -562,7 +576,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
                   {remoteOpen ? (tx('unifiedSessionsHub.hide')) : tx('unifiedSessionsHub.set_up_2')}
                 </button>
               </div>
-              {remoteOpen && <RemoteControlPanel compact onDone={() => setRemoteOpen(false)} />}
+              {remoteOpen && renderRemotePanel?.(() => setRemoteOpen(false))}
             </div>
           )}
 
@@ -653,6 +667,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
               </div>
               {pendingConfirmations.slice(0, 4).map((gate) => (
                 <DecisionCard
+                  canReleaseHere={canReleaseHere}
                   key={gate.confirmation_id}
                   gate={gate}
                   busy={pendingGateId === gate.confirmation_id}
@@ -744,16 +759,15 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
 
                       {(() => {
                         // remote control at a glance (owner 12-13): only for a coding session the gateway knows
-                        if (!remoteStatus?.tabs.some((t) => t.session_id === agent.id)) return null;
-                        const route = routeForSession(remoteStatus, agent.id);
-                        if (!route?.enabled || !route.places.length) return null;
+                        const route = remote?.routeFor(agent.id);
+                        if (!route) return null;
                         return (
                           <span
                             className="inline-flex items-center gap-1 rounded-md border border-success/40 bg-success/10 px-1.5 py-0.5 font-medium text-success"
-                            title={tx('unifiedSessionsHub.remote_control_is_on', { places: remoteSummary(route) })}
+                            title={tx('unifiedSessionsHub.remote_control_is_on', { places: route })}
                           >
                             <Radio className="h-2.5 w-2.5" />
-                            {remoteSummary(route)}
+                            {route}
                           </span>
                         );
                       })()}
@@ -813,7 +827,7 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
  : 'border-hair bg-app'
  }`}
                     >
-                      <AgentReplyBox sessionId={agent.id} />
+                      {renderReplyBox?.(agent.id)}
                       {onSelectAgent && (
                         <button
                           type="button"
@@ -967,16 +981,9 @@ export const UnifiedSessionsHub: React.FC<UnifiedSessionsHubProps> = ({
         </div>
       )}
 
-      {activeTab === 'servers' && onManageServers && <ServersQuickList onManage={onManageServers} />}
+      {activeTab === 'servers' && onManageServers && serversPanel}
 
-      {activeTab === 'tasks' && (
-        <LocalTasksPanel
-          work={localWork}
-          cloud={backgroundTasks}
-          agents={agents}
-          onOpenAgent={onSelectAgent}
-        />
-      )}
+      {activeTab === 'tasks' && tasksPanel}
 
       {/* Footer Quick Navigation - only where it belongs (agents and rooms) */}
       {(activeTab === 'agents' || activeTab === 'rooms') && (onOpenAgentsRoom || onOpenPendingControl) && (

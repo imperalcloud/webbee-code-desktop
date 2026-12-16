@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lookupDeviceCode } from '../features/verification/deviceLookup';
+import { canReleaseOnThisDevice } from '../lib/deviceRelease';
 import { useExclusivePopover } from '../lib/popover';
 import { AppVersionChip } from './AppVersionChip';
 import {
@@ -42,17 +44,19 @@ import type {
 } from '../types';
 import { WebbeeLogo } from './BrandIcons';
 import {
-  ByollmQuickControl,
   type ByollmQuickChanges,
   type ByollmQuickTestResult,
 } from './ByollmQuickControl';
 import { DESKTOP_NAV_ITEMS, useDesktopShell } from './DesktopShellContext';
 import { UnifiedSecurityCenter } from './UnifiedSecurityCenter';
 import { NotificationBell } from './NotificationBell';
+import { desktopBellSource } from '../lib/bellSource';
 import { ConnectionBadge } from './ConnectionBadge';
 import { requestOpenAgentsTarget } from '../lib/agentsNavigation';
+import { UnifiedSessionsHubDesktop } from './UnifiedSessionsHubDesktop';
+import { HeaderBar } from './HeaderBar';
+import { ByollmQuickControlDesktop } from './ByollmQuickControlDesktop';
 import {
-  UnifiedSessionsHub,
   type SessionsHubBackgroundTask,
   type SessionsHubTab,
   type SessionsHubConnectedSession,
@@ -843,742 +847,123 @@ export const DesktopHeaderBar: React.FC = () => {
       : `${statusLabel}${platformConn.detail ? `: ${platformConn.detail}` : ''} · ${workingLine}`;
 
   return (
-    <div
-      ref={rootRef}
-      data-macos-titlebar
-      data-tauri-drag-region
-      className="flex items-center justify-between gap-1 sm:gap-2 w-full max-w-full min-w-0 h-8"
-    >
-      {/* Left cluster: Mobile menu + Logical App Menu + Current Section */}
-      <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 shrink-0" data-macos-no-drag>
-        <button
-          type="button"
-          onClick={() => setMobileNavOpen((prev) => !prev)}
-          className="md:hidden h-7 w-7 inline-flex items-center justify-center surface border text-muted hover:text-body shrink-0"
-          aria-label={t('app.menu')}
-        >
-          <Menu className="h-3.5 w-3.5" />
-        </button>
-
-        {/* Logical App Menu Dropdown */}
-        <div className="relative">
+    <HeaderBar
+      rootRef={rootRef}
+      frameAttrs={{ 'data-macos-titlebar': 'true' }}
+      dragAttrs={{ 'data-tauri-drag-region': 'true' }}
+      noDragAttrs={{ 'data-macos-no-drag': 'true' }}
+      left={
+        <>
           <button
             type="button"
-            data-testid="desktop-app-menu-btn"
-            onClick={() => setOpenMenu((m) => (m === 'app' ? null : 'app'))}
-            aria-expanded={openMenu === 'app'}
-            aria-label={t('header.app_menu')}
-            className={`h-7 px-1.5 sm:px-2 rounded-lg border inline-flex items-center gap-1 sm:gap-1.5 text-xs font-semibold transition-colors ${
- openMenu === 'app'
- ? 'bg-raised border-primary/45 text-body'
- : 'bg-app/80 border-hair text-body hover:bg-card hover:border-border-strong'
- }`}
+            onClick={() => setMobileNavOpen((prev) => !prev)}
+            className="md:hidden h-7 w-7 inline-flex items-center justify-center surface border text-muted hover:text-body shrink-0"
+            aria-label={t('app.menu')}
           >
-            <WebbeeLogo className="h-4 w-4 rounded-md" alt="Webbee" />
-            <span className="hidden sm:inline tracking-tight whitespace-nowrap">{t('app.name')}</span>
-            <ChevronDown className="h-3 w-3 text-muted shrink-0" />
+            <Menu className="h-3.5 w-3.5" />
           </button>
 
-          {openMenu === 'app' && (
-            <div
-              role="menu"
-              data-testid="desktop-app-menu-popover"
-              className="absolute left-0 top-full mt-1.5 w-60 surface-overlay border p-1.5 z-50 flex flex-col gap-0.5 text-xs"
-            >
-              <div className="px-2 py-1 text-2xs font-semibold uppercase tracking-wider text-subtle">
-                {t('nav.section_space')}
-              </div>
-              {visibleNavItems.map((item) => {
-                const active = activeNav === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setActiveNav(item.id);
-                      setOpenMenu(null);
-                    }}
-                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-colors ${
- active
- ? 'bg-primary/14 text-body font-semibold'
- : 'text-muted hover:text-body hover:bg-card'
- }`}
-                  >
-                    <span>{t(item.labelKey)}</span>
-                    <span className="text-2xs font-mono text-subtle">{item.shortcut}</span>
-                  </button>
-                );
-              })}
-
-              <div className="my-1 border-t divide-hairline" />
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setActiveNav('conversation');
-                  triggerNewChat();
-                  setOpenMenu(null);
-                }}
-                className="w-full flex items-center justify-between px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Plus className="h-3.5 w-3.5 text-primary" />
-                  <span>{t('cmd.new_chat')}</span>
-                </span>
-                <span className="text-2xs font-mono text-subtle">⌘N</span>
-              </button>
-
-              {openWizard && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    openWizard();
-                    setOpenMenu(null);
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-muted hover:text-body transition-colors"
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />
-                  <span>{t('header.configure_modules')}</span>
-                </button>
-              )}
-
-              {onToggleHint && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onToggleHint();
-                    setOpenMenu(null);
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-muted hover:text-body transition-colors"
-                >
-                  <HelpCircle className="h-3.5 w-3.5 text-primary" />
-                  <span>{t('header.toggle_hint')}</span>
-                </button>
-              )}
-
-              <div className="my-1 border-t divide-hairline" />
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onOpenCloudPanel();
-                  setOpenMenu(null);
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-muted hover:text-body transition-colors"
-              >
-                <ExternalLink className="h-3.5 w-3.5 text-primary" />
-                <span>{t('header.tray_panel')}</span>
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* the app's version, right by its name (owner 12-13); click checks for updates or installs a ready one */}
-        <AppVersionChip variant="header" />
-
-        {/* Active Section Breadcrumb */}
-        <span className="hidden lg:inline-block text-subtle text-xs select-none">/</span>
-        <span className="hidden lg:inline-block text-xs font-medium text-muted truncate max-w-[140px]">
-          {t(`nav.${activeNav}`)}
-        </span>
-      </div>
-
-      {/* Generous middle drag spacer so the user can always grab and drag the window cleanly */}
-      <div
-        data-tauri-drag-region
-        className="flex-1 min-w-0 sm:min-w-[24px] h-full cursor-grab active:cursor-grabbing"
-        aria-hidden="true"
-      />
-
-      {/* Right cluster: Update Ready + Unified BYOLLM Pill + Canonical System Tray (Sessions · Security · Credits · Theme · Account) */}
-      <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 shrink-0" data-macos-no-drag>
-        {isUpdateReady && (
-          <button
-            type="button"
-            data-testid="desktop-restart-update-btn"
-            disabled={isRestartingToUpdate}
-            onClick={() => void restartToUpdate()}
-            title={
-              updateRestartError
-                ? updateRestartError
-                : t('header.restart_to_update_title').replace(
-                    '{version}',
-                    updateStatus.available_version ? `v${updateStatus.available_version}` : ''
-                  )
-            }
-            data-size="xs" className="button-base button-primary border transition-opacity whitespace-nowrap shrink-0"
-          >
-            <RefreshCw
-              className={`h-3 w-3 shrink-0 ${isRestartingToUpdate ? 'animate-spin' : ''}`}
-            />
-            <span>
-              {isRestartingToUpdate
-                ? t('header.restarting_to_update')
-                : t('header.restart_to_update')}
-            </span>
-          </button>
-        )}
-        {/* a failed update says why, right there (owner 12-13: it only spun; the reason hid in a tooltip) */}
-        {isUpdateReady && updateRestartError && !isRestartingToUpdate && (
-          <span
-            role="alert"
-            data-testid="desktop-update-error"
-            title={updateRestartError}
-            className="hidden md:inline max-w-[280px] truncate text-2xs text-danger cursor-help"
-          >
-            {updateRestartError}
-          </span>
-        )}
-
-        {/* 1. Canonical BYOLLM Quick Control Entry Point */}
-        <div className={isUpdateReady ? 'relative hidden sm:block' : 'relative'}>
-          {/* who answers - Imperal AI or the person's own key (owner 12-14: "one of our most important selling points"):
-              a pill of its own, with the brand's edge; it says plainly what runs now and opens the one switch */}
-          <div
-            className={`rounded-[9px] p-px ${
- isByollmActive
- ? 'bg-gradient-to-r from-success via-primary to-accent'
- : 'bg-gradient-to-r from-primary via-accent to-fuchsia-500'
- } ${openMenu === 'byollm' ? 'shadow-[0_0_0_3px_rgba(99,102,241,0.18)]' : ''}`}
-          >
-            <button
-              type="button"
-              data-testid="header-byollm-btn"
-              onClick={() => setOpenMenu((m) => (m === 'byollm' ? null : 'byollm'))}
-              aria-expanded={openMenu === 'byollm'}
-              title={
-                isByollmActive
-                  ? tx('desktopHeaderBar.your_own_key_answers', {
-                      provider: activeProviderLabel,
-                      model: activeModelShort ? tx('desktopHeaderBar.comma_model', { model: activeModelShort }) : '',
-                    })
-                  : tx('desktopHeaderBar.imperal_ai_answers_the_best')
-              }
-              className="h-[26px] px-2 sm:px-2.5 rounded-[8px] bg-panel hover:bg-card inline-flex items-center gap-1.5 text-xs whitespace-nowrap transition-colors"
-            >
-              {isByollmActive ? (
-                <KeyRound className="h-3.5 w-3.5 text-success shrink-0" />
-              ) : (
-                <Sparkles className="h-3.5 w-3.5 text-accent shrink-0" />
-              )}
-              <span className={`${isUpdateReady ? 'hidden lg:inline-flex' : 'hidden sm:inline-flex'} items-baseline gap-1 max-w-[220px] min-w-0`}>
-                <span className="font-semibold text-body truncate">
-                  {isByollmActive ? activeProviderLabel : 'Imperal AI'}
-                </span>
-                <span className="text-2xs text-muted truncate">
-                  {isByollmActive
-                    ? activeModelShort || (tx('desktopHeaderBar.own_key'))
-                    : tx('desktopHeaderBar.auto')}
-                </span>
-              </span>
-              <ChevronDown className="hidden sm:inline-block h-3 w-3 text-muted shrink-0" />
-            </button>
-          </div>
-
-          {openMenu === 'byollm' && (
-            <div
-              role="dialog"
-              data-testid="header-byollm-popover"
-              className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(370px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden surface-overlay border p-3 z-50"
-            >
-              <ByollmQuickControl
-                config={effectiveCloudByollm}
-                variant="popover"
-                busy={byollmBusy}
-                error={byollmError}
-                errorHint={byollmErrorHint}
-                onSaveChanges={handleSaveQuickChanges}
-                onLoadSlotModels={handleLoadSlotModels}
-                onTestSlot={handleTestSlot}
-                onOpenFullSettings={() => goToSettingsTab('ai')}
-                onProviderUpdated={applyByollmConfig}
-              />
-            </div>
-          )}
-        </div>
-
-        {/* Canonical System Tray Cluster (Panel-style right tray — zero duplicate triggers) */}
-        <div
-          data-testid="desktop-system-tray"
-          className="inline-flex items-center gap-1 rounded-xl border border-hair bg-app/90 px-1.5 py-px"
-        >
-          {/* 2. Canonical Sessions & Agents Hub Entry Point */}
+          {/* Logical App Menu Dropdown */}
           <div className="relative">
             <button
               type="button"
-              data-testid="desktop-platform-status-btn"
-              data-connection-state={platformConn.state}
-              aria-expanded={openMenu === 'sessions'}
-              onClick={() => {
-                const next = openMenu === 'sessions' ? null : 'sessions';
-                setOpenMenu(next);
-                if (next === 'sessions') {
-                  void probePlatformConnection();
-                  void loadBackgroundActivity();
-                  void verification.refresh();
-                }
-              }}
-              className={`h-6 inline-flex items-center justify-center gap-1 rounded-lg transition-colors ${
- activeSessionsCount > 0 ? 'px-1.5' : 'w-6'
- } ${
- openMenu === 'sessions'
- ? 'bg-primary/16 text-primary'
- : 'hover:bg-card text-muted hover:text-body'
- }`}
-              title={statusTitle}
-              aria-label={statusTitle}
+              data-testid="desktop-app-menu-btn"
+              onClick={() => setOpenMenu((m) => (m === 'app' ? null : 'app'))}
+              aria-expanded={openMenu === 'app'}
+              aria-label={t('header.app_menu')}
+              className={`h-7 px-1.5 sm:px-2 rounded-lg border inline-flex items-center gap-1 sm:gap-1.5 text-xs font-semibold transition-colors ${
+   openMenu === 'app'
+   ? 'bg-raised border-primary/45 text-body'
+   : 'bg-app/80 border-hair text-body hover:bg-card hover:border-border-strong'
+   }`}
             >
-              <span className={`status-dot ${statusDotClass}`} />
-              {activeSessionsCount > 0 && (
-                <span className="min-w-[14px] h-[14px] px-1 rounded-full bg-primary/18 text-primary text-2xs font-mono font-bold inline-flex items-center justify-center leading-none">
-                  {activeSessionsCount > 9 ? '9+' : activeSessionsCount}
-                </span>
-              )}
-            </button>
-
-            {openMenu === 'sessions' && (
-              <div
-                role="dialog"
-                data-testid="desktop-sessions-hub-popover"
-                className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(420px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden surface-overlay border p-3 z-50"
-              >
-                <UnifiedSessionsHub
-                  agents={verification.agents}
-                  rooms={verification.rooms}
-                  connectedSessions={connectedSessions}
-                  backgroundTasks={activeTasks}
-                  initialTab={hubTab}
-                  openRemoteSignal={remoteSignal}
-                  onManageServers={() => {
-                    setOpenMenu(null);
-                    if (openSettingsSection) openSettingsSection('servers');
-                    else setActiveNav('settings');
-                  }}
-                  connection={{
-                    state: platformConn.state,
-                    gatewayUrl: settings.gateway_url,
-                    latencyMs: platformConn.latencyMs,
-                    detail: platformConn.detail,
-                  }}
-                  variant="popover"
-                  refreshing={tasksLoading || verification.refreshing}
-                  onRefresh={async () => {
-                    await Promise.all([
-                      probePlatformConnection(),
-                      loadBackgroundActivity(),
-                      verification.refresh(),
-                    ]);
-                  }}
-                  onSelectAgent={(agent) => {
-                    setOpenMenu(null);
-                    setActiveNav('agents');
-                    if (agent?.id) requestOpenAgentsTarget({ kind: 'agent', id: agent.id });
-                  }}
-                  onAttachConnectedSession={() => {
-                    setOpenMenu(null);
-                    setActiveNav('conversation');
-                  }}
-                  onOpenAgentsRoom={(roomId) => {
-                    setOpenMenu(null);
-                    setActiveNav('agents');
-                    if (roomId) requestOpenAgentsTarget({ kind: 'room', id: roomId });
-                  }}
-                  pendingAttentionCount={securityPendingCount}
-                  pendingConfirmations={verification.pendingConfirmations}
-                  pendingGateId={verification.pendingGateId}
-                  onDecideConfirmation={verification.decideConfirmation}
-                  onOpenPendingControl={() => {
-                    setOpenMenu(null);
-                    setActiveNav('verify');
-                  }}
-                />
-              </div>
-            )}
-          </div>
-
-          {/* the connection, only when something is wrong (network spec 10c) */}
-          <ConnectionBadge />
-
-          {/* Notification bell as in the panel, with the sound switch in its header (owner 12-12) */}
-          <NotificationBell
-            soundOn={settings.notifications_sound !== false}
-            onToggleSound={(next) => onPatchSettings({ notifications_sound: next })}
-            open={openMenu === 'bell'}
-            onOpenChange={(next) => setOpenMenu(next ? 'bell' : null)}
-          />
-
-          {/* 3. Canonical 2-Step Confirmation Gate Toggle (Global Autopilot vs Ask-Before-Act, synced with /v1/me/settings) */}
-          <div className="relative">
-            <button
-              type="button"
-              data-testid="desktop-twostep-btn"
-              data-twostep-enabled={twoStep.enabled ? 'true' : 'false'}
-              onClick={() => {
-                const next = openMenu === 'twostep' ? null : 'twostep';
-                setOpenMenu(next);
-                if (next === 'twostep') void loadTwoStepSettings();
-              }}
-              aria-expanded={openMenu === 'twostep'}
-              aria-label={
-                twoStep.enabled
-                  ? tx('desktopHeaderBar.2_step_confirmation_gate_on')
-                  : tx('desktopHeaderBar.2_step_confirmation_gate_off')
-              }
-              title={
-                twoStep.enabled
-                  ? tx('desktopHeaderBar.webbee_asks_for_your_yes')
-                  : tx('desktopHeaderBar.webbee_acts_on_her_own')
-              }
-              className={`h-6 px-1.5 inline-flex items-center justify-center gap-1 rounded-lg border text-2xs font-semibold transition-colors whitespace-nowrap ${
- openMenu === 'twostep'
- ? 'border-primary/30 bg-primary/16 text-primary'
- : twoStep.enabled
- ? 'border-transparent bg-primary/12 text-primary hover:bg-primary/20'
- : 'border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)] hover:brightness-105'
- }`}
-            >
-              {twoStep.enabled ? (
-                <Lock className="h-3 w-3 shrink-0" />
-              ) : (
-                <Zap className="h-3 w-3 shrink-0" />
-              )}
-              <span className="hidden md:inline">
-                {twoStep.enabled ? (tx('desktopHeaderBar.asks_first')) : tx('desktopHeaderBar.no_asking')}
-              </span>
-            </button>
-
-            {openMenu === 'twostep' && (
-              <div
-                role="dialog"
-                data-testid="desktop-twostep-popover"
-                className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(340px,calc(100vw-16px))] surface-overlay border p-3 z-50 flex flex-col gap-2.5 text-xs"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div
-                      className={`h-8 w-8 rounded-lg inline-flex items-center justify-center shrink-0 ${
- twoStep.enabled
- ? 'bg-primary/14 text-primary'
- : 'border border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)]'
- }`}
-                    >
-                      {twoStep.enabled ? (
-                        <Lock className="h-4 w-4" />
-                      ) : (
-                        <Zap className="h-4 w-4" />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-semibold text-body truncate">
-                        {tx('desktopHeaderBar.2_step_confirmation_gate')}
-                      </div>
-                      <div className="text-xs text-muted leading-snug">
-                        {twoStep.enabled
-                          ? tx('desktopHeaderBar.webbee_asks_your_approval_before')
-                          : tx('desktopHeaderBar.auto_mode_webbee_executes_without')}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-1.5 p-1 surface border">
-                  <button
-                    type="button"
-                    data-testid="twostep-mode-on-btn"
-                    disabled={twoStepBusy}
-                    onClick={() => void updateTwoStepSettings({ enabled: true })}
-                    className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors ${
- twoStep.enabled
- ? 'border-transparent bg-primary text-on-primary shadow-xs'
- : 'border-transparent text-muted hover:text-body hover:bg-card'
- }`}
-                  >
-                    <Lock className="h-3.5 w-3.5 shrink-0" />
-                    <span>{tx('desktopHeaderBar.2_step_on')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="twostep-mode-off-btn"
-                    disabled={twoStepBusy}
-                    onClick={() => void updateTwoStepSettings({ enabled: false })}
-                    className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors ${
- !twoStep.enabled
- ? 'border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)] shadow-xs'
- : 'border-transparent text-muted hover:text-body hover:bg-card'
- }`}
-                  >
-                    <Zap className="h-3.5 w-3.5 shrink-0" />
-                    <span>{tx('desktopHeaderBar.auto_mode')}</span>
-                  </button>
-                </div>
-
-                <div className="flex flex-col gap-1.5">
-                  <label
-                    className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-hair bg-app cursor-pointer ${
- !twoStep.enabled ? 'opacity-55' : ''
- }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium text-body">
-                        {tx('desktopHeaderBar.destructive_actions')}
-                      </div>
-                      <div className="text-2xs text-muted">
-                        {tx('desktopHeaderBar.deletes_purges_irreversible_actions')}
-                      </div>
-                    </div>
-                    <Checkbox
-                      data-testid="twostep-destructive-toggle"
-                      disabled={twoStepBusy || !twoStep.enabled}
-                      checked={twoStep.destructive}
-                      onChange={(e) =>
-                        void updateTwoStepSettings({ destructive: e.target.checked })
-                      }
-                      className="h-4 w-4 shrink-0"
-                    />
-                  </label>
-
-                  <label
-                    className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-hair bg-app cursor-pointer ${
- !twoStep.enabled ? 'opacity-55' : ''
- }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium text-body">
-                        {tx('desktopHeaderBar.write_state_changes')}
-                      </div>
-                      <div className="text-2xs text-muted">
-                        {tx('desktopHeaderBar.sending_messages_edits_updates')}
-                      </div>
-                    </div>
-                    <Checkbox
-                      data-testid="twostep-write-toggle"
-                      disabled={twoStepBusy || !twoStep.enabled}
-                      checked={twoStep.write}
-                      onChange={(e) => void updateTwoStepSettings({ write: e.target.checked })}
-                      className="h-4 w-4 shrink-0"
-                    />
-                  </label>
-                </div>
-
-                {twoStepError && (
-                  <div className="text-xs text-danger px-1">
-                    {twoStepError}
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between gap-2 pt-1.5 border-t divide-hairline text-xs text-muted">
-                  <span className="truncate">
-                    {tx('desktopHeaderBar.synced_across_imperal_cloud')}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => goToSettingsTab('ai')}
-                    data-size="xs" className="button-base button-secondary shrink-0"
-                  >
-                    {tx('desktopHeaderBar.full_settings')}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 4. Canonical Security Center Shield (Yellow/Amber Shield: Pending Approvals, Device Codes & Trusted Devices) */}
-          <div className="relative">
-            <button
-              type="button"
-              data-testid="desktop-security-btn"
-              onClick={() => {
-                const next = openMenu === 'security' ? null : 'security';
-                setOpenMenu(next);
-                if (next === 'security') void verification.refresh();
-              }}
-              aria-expanded={openMenu === 'security'}
-              aria-label={tx('desktopHeaderBar.security_center_devices')}
-              title={
-                securityPendingCount > 0
-                  ? tx('desktopHeaderBar.security_center_awaiting_decision', { securityPendingCount })
-                  : tx('desktopHeaderBar.security_center_approvals_device_codes')
-              }
-              className={`h-6 inline-flex items-center justify-center gap-1 rounded-lg transition-colors ${
-                securityPendingCount > 0 ? 'px-1.5' : 'w-6'
-              } ${
-                // one colour rule with the tray (owner 12-12): green all good, yellow waiting, red urgent, grey loading
-                // fixed status colours, the same on every theme (owner 12-12), like the tray's coloured marks
-                securityLevel?.level === 'urgent'
-                  ? 'bg-danger/15 text-danger hover:bg-danger/25'
-                  : securityLevel?.level === 'attention'
-                    ? 'bg-warning/15 text-warning hover:bg-warning/25'
-                    : securityLevel?.level === 'ok'
-                      ? `text-success hover:bg-success/15 ${openMenu === 'security' ? 'bg-success/15' : ''}`
-                      : 'text-muted hover:bg-card'
-              }`}
-            >
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-              {securityPendingCount > 0 && (
-                <span
-                  data-testid="desktop-security-badge"
-                  className="min-w-[15px] h-[15px] px-1 rounded-full bg-danger-fill text-on-primary text-2xs font-bold inline-flex items-center justify-center leading-none"
-                >
-                  {securityPendingCount > 9 ? '9+' : securityPendingCount}
-                </span>
-              )}
-            </button>
-
-            {openMenu === 'security' && (
-              <div
-                role="dialog"
-                data-testid="desktop-security-popover"
-                className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(420px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden surface-overlay border p-3 z-50"
-              >
-                <UnifiedSecurityCenter
-                  confirmations={verification.confirmations}
-                  sessions={verification.sessions}
-                  locale={currentLocale()}
-                  variant="popover"
-                  panelUrl={settings.panel_url}
-                  pendingGateId={verification.pendingGateId}
-                  pendingSessionId={verification.pendingSessionId}
-                  revokingOthers={verification.revokingOthers}
-                  approvingDevice={verification.approvingDevice}
-                  denyingDevice={verification.denyingDevice}
-                  refreshing={verification.refreshing}
-                  errors={verification.snapshot.errors}
-                  onRefresh={verification.refresh}
-                  onDecideConfirmation={verification.decideConfirmation}
-                  onApproveDeviceCode={verification.approveDeviceCode}
-                  onDenyDeviceCode={verification.denyDeviceCode}
-                  onRevokeSession={verification.revokeSession}
-                  onRevokeOtherSessions={verification.revokeOtherSessions}
-                  onOpenExternalUrl={(url) => void openExternalUrl(url)}
-                  onOpenDevicesSettings={() => goToSettingsTab('devices')}
-                />
-              </div>
-            )}
-          </div>
-
-          {/* Live Credits Balance Chip (clickable -> Billing, auto-synced with /v1/billing/wallet) */}
-          {typeof balance === 'number' && (
-            <button
-              type="button"
-              data-testid="desktop-credits-balance-btn"
-              onClick={() => {
-                void refreshWallet?.();
-                openBilling?.();
-              }}
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 item-interactive text-xs font-mono text-body transition-colors whitespace-nowrap"
-              title={`${tx('desktopHeaderBar.balance')}: ${balance.toLocaleString()} ${tx('desktopHeaderBar.credits')}${
-                wallet?.plan ? ` · ${wallet.plan}` : ''
-              } · ${tx('desktopHeaderBar.press_to_top_up')}`}
-            >
-              <Coins className="h-3 w-3 text-primary shrink-0" />
-              <span className="tabular-nums">{balance.toLocaleString()}</span>
-              <span className="hidden lg:inline font-sans text-2xs text-muted">{tx('desktopHeaderBar.credits')}</span>
-            </button>
-          )}
-
-          {/* Theme Toggle */}
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            data-size="xs" className="button-ghost icon-btn h-6 w-6"
-            title={
-              resolvedTheme === 'dark' ? t('app.theme_toggle_light') : t('app.theme_toggle_dark')
-            }
-            aria-label={
-              resolvedTheme === 'dark' ? t('app.theme_toggle_light') : t('app.theme_toggle_dark')
-            }
-          >
-            {resolvedTheme === 'dark' ? (
-              <Sun className="h-3.5 w-3.5" />
-            ) : (
-              <Moon className="h-3.5 w-3.5" />
-            )}
-          </button>
-
-          {/* Account & System Tray Popover Trigger */}
-          <div className="relative">
-            <button
-              type="button"
-              data-testid="desktop-tray-account-btn"
-              onClick={() => {
-                const next = openMenu === 'tray' ? null : 'tray';
-                setOpenMenu(next);
-                if (next === 'tray') void refreshWallet?.();
-              }}
-              aria-expanded={openMenu === 'tray'}
-              aria-label={t('header.tray_account')}
-              title={`${user.nickname || user.email} (${user.plan})`}
-              className="h-6 pl-0.5 pr-1.5 item-interactive inline-flex items-center gap-1 transition-colors"
-            >
-              <span className="h-5 w-5 rounded-full bg-primary/18 border border-primary/40 inline-flex items-center justify-center text-2xs font-bold text-primary shrink-0">
-                {(user.nickname || user.email || 'U')[0].toUpperCase()}
-              </span>
+              <WebbeeLogo className="h-4 w-4 rounded-md" alt="Webbee" />
+              <span className="hidden sm:inline tracking-tight whitespace-nowrap">{t('app.name')}</span>
               <ChevronDown className="h-3 w-3 text-muted shrink-0" />
             </button>
 
-            {openMenu === 'tray' && (
+            {openMenu === 'app' && (
               <div
                 role="menu"
-                data-testid="desktop-tray-popover"
-                className="absolute right-0 top-full mt-2 w-64 surface-overlay border p-2 z-50 flex flex-col gap-1 text-xs"
+                data-testid="desktop-app-menu-popover"
+                className="absolute left-0 top-full mt-1.5 w-60 surface-overlay border p-1.5 z-50 flex flex-col gap-0.5 text-xs"
               >
-                <div className="px-2.5 py-2 surface border">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-body truncate">
-                      {user.nickname || user.email}
-                    </span>
-                    <span className="px-1.5 py-0.5 rounded bg-primary/15 text-primary text-2xs font-mono uppercase shrink-0">
-                      {user.plan || 'pro'}
-                    </span>
-                  </div>
-                  <div className="text-xs text-muted truncate mt-0.5">{user.email}</div>
-                  {typeof balance === 'number' && (
-                    <div className="mt-1.5 pt-1.5 border-t divide-hairline flex items-center justify-between text-xs">
-                      <span className="text-muted">{t('app.tokens_balance')}</span>
-                      <span className="font-mono font-semibold text-body">
-                        {balance.toLocaleString()}
-                      </span>
-                    </div>
-                  )}
+                <div className="px-2 py-1 text-2xs font-semibold uppercase tracking-wider text-subtle">
+                  {t('nav.section_space')}
                 </div>
+                {visibleNavItems.map((item) => {
+                  const active = activeNav === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setActiveNav(item.id);
+                        setOpenMenu(null);
+                      }}
+                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-colors ${
+   active
+   ? 'bg-primary/14 text-body font-semibold'
+   : 'text-muted hover:text-body hover:bg-card'
+   }`}
+                    >
+                      <span>{t(item.labelKey)}</span>
+                      <span className="text-2xs font-mono text-subtle">{item.shortcut}</span>
+                    </button>
+                  );
+                })}
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => goToSettingsTab('account')}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
-                >
-                  <Settings className="h-3.5 w-3.5 text-primary" />
-                  <span>{t('header.tray_settings')}</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => goToSettingsTab('devices')}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
-                >
-                  <Laptop className="h-3.5 w-3.5 text-primary" />
-                  <span>{t('settings.nav_devices')}</span>
-                </button>
+                <div className="my-1 border-t divide-hairline" />
 
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    openBilling?.();
+                    setActiveNav('conversation');
+                    triggerNewChat();
                     setOpenMenu(null);
                   }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
                 >
-                  <CreditCard className="h-3.5 w-3.5 text-primary" />
-                  <span>{t('header.tray_billing')}</span>
+                  <span className="inline-flex items-center gap-2">
+                    <Plus className="h-3.5 w-3.5 text-primary" />
+                    <span>{t('cmd.new_chat')}</span>
+                  </span>
+                  <span className="text-2xs font-mono text-subtle">⌘N</span>
                 </button>
+
+                {openWizard && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      openWizard();
+                      setOpenMenu(null);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-muted hover:text-body transition-colors"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />
+                    <span>{t('header.configure_modules')}</span>
+                  </button>
+                )}
+
+                {onToggleHint && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onToggleHint();
+                      setOpenMenu(null);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-muted hover:text-body transition-colors"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5 text-primary" />
+                    <span>{t('header.toggle_hint')}</span>
+                  </button>
+                )}
+
+                <div className="my-1 border-t divide-hairline" />
 
                 <button
                   type="button"
@@ -1587,31 +972,646 @@ export const DesktopHeaderBar: React.FC = () => {
                     onOpenCloudPanel();
                     setOpenMenu(null);
                   }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-muted hover:text-body transition-colors"
                 >
                   <ExternalLink className="h-3.5 w-3.5 text-primary" />
                   <span>{t('header.tray_panel')}</span>
                 </button>
-
-                <div className="my-1 border-t divide-hairline" />
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setOpenMenu(null);
-                    onLogout();
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-danger hover:bg-danger/10 transition-colors"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span>{t('header.tray_signout')}</span>
-                </button>
               </div>
             )}
           </div>
-        </div>
-      </div>
-    </div>
+
+          {/* the app's version, right by its name (owner 12-13); click checks for updates or installs a ready one */}
+          <AppVersionChip variant="header" />
+
+          {/* Active Section Breadcrumb */}
+          <span className="hidden lg:inline-block text-subtle text-xs select-none">/</span>
+          <span className="hidden lg:inline-block text-xs font-medium text-muted truncate max-w-[140px]">
+            {t(`nav.${activeNav}`)}
+          </span>
+        </>
+      }
+      right={
+        <>
+          {isUpdateReady && (
+            <button
+              type="button"
+              data-testid="desktop-restart-update-btn"
+              disabled={isRestartingToUpdate}
+              onClick={() => void restartToUpdate()}
+              title={
+                updateRestartError
+                  ? updateRestartError
+                  : t('header.restart_to_update_title').replace(
+                      '{version}',
+                      updateStatus.available_version ? `v${updateStatus.available_version}` : ''
+                    )
+              }
+              data-size="xs" className="button-base button-primary border transition-opacity whitespace-nowrap shrink-0"
+            >
+              <RefreshCw
+                className={`h-3 w-3 shrink-0 ${isRestartingToUpdate ? 'animate-spin' : ''}`}
+              />
+              <span>
+                {isRestartingToUpdate
+                  ? t('header.restarting_to_update')
+                  : t('header.restart_to_update')}
+              </span>
+            </button>
+          )}
+          {/* a failed update says why, right there (owner 12-13: it only spun; the reason hid in a tooltip) */}
+          {isUpdateReady && updateRestartError && !isRestartingToUpdate && (
+            <span
+              role="alert"
+              data-testid="desktop-update-error"
+              title={updateRestartError}
+              className="hidden md:inline max-w-[280px] truncate text-2xs text-danger cursor-help"
+            >
+              {updateRestartError}
+            </span>
+          )}
+
+          {/* 1. Canonical BYOLLM Quick Control Entry Point */}
+          <div className={isUpdateReady ? 'relative hidden sm:block' : 'relative'}>
+            {/* who answers - Imperal AI or the person's own key (owner 12-14: "one of our most important selling points"):
+                a pill of its own, with the brand's edge; it says plainly what runs now and opens the one switch */}
+            <div
+              className={`rounded-[9px] p-px ${
+   isByollmActive
+   ? 'bg-gradient-to-r from-success via-primary to-accent'
+   : 'bg-gradient-to-r from-primary via-accent to-fuchsia-500'
+   } ${openMenu === 'byollm' ? 'shadow-[0_0_0_3px_rgba(99,102,241,0.18)]' : ''}`}
+            >
+              <button
+                type="button"
+                data-testid="header-byollm-btn"
+                onClick={() => setOpenMenu((m) => (m === 'byollm' ? null : 'byollm'))}
+                aria-expanded={openMenu === 'byollm'}
+                title={
+                  isByollmActive
+                    ? tx('desktopHeaderBar.your_own_key_answers', {
+                        provider: activeProviderLabel,
+                        model: activeModelShort ? tx('desktopHeaderBar.comma_model', { model: activeModelShort }) : '',
+                      })
+                    : tx('desktopHeaderBar.imperal_ai_answers_the_best')
+                }
+                className="h-[26px] px-2 sm:px-2.5 rounded-[8px] bg-panel hover:bg-card inline-flex items-center gap-1.5 text-xs whitespace-nowrap transition-colors"
+              >
+                {isByollmActive ? (
+                  <KeyRound className="h-3.5 w-3.5 text-success shrink-0" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5 text-accent shrink-0" />
+                )}
+                <span className={`${isUpdateReady ? 'hidden lg:inline-flex' : 'hidden sm:inline-flex'} items-baseline gap-1 max-w-[220px] min-w-0`}>
+                  <span className="font-semibold text-body truncate">
+                    {isByollmActive ? activeProviderLabel : 'Imperal AI'}
+                  </span>
+                  <span className="text-2xs text-muted truncate">
+                    {isByollmActive
+                      ? activeModelShort || (tx('desktopHeaderBar.own_key'))
+                      : tx('desktopHeaderBar.auto')}
+                  </span>
+                </span>
+                <ChevronDown className="hidden sm:inline-block h-3 w-3 text-muted shrink-0" />
+              </button>
+            </div>
+
+            {openMenu === 'byollm' && (
+              <div
+                role="dialog"
+                data-testid="header-byollm-popover"
+                className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(370px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden surface-overlay border p-3 z-50"
+              >
+                <ByollmQuickControlDesktop
+                  config={effectiveCloudByollm}
+                  variant="popover"
+                  busy={byollmBusy}
+                  error={byollmError}
+                  errorHint={byollmErrorHint}
+                  onSaveChanges={handleSaveQuickChanges}
+                  onLoadSlotModels={handleLoadSlotModels}
+                  onTestSlot={handleTestSlot}
+                  onOpenFullSettings={() => goToSettingsTab('ai')}
+                  onProviderUpdated={applyByollmConfig}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Canonical System Tray Cluster (Panel-style right tray — zero duplicate triggers) */}
+          <div
+            data-testid="desktop-system-tray"
+            className="inline-flex items-center gap-1 rounded-xl border border-hair bg-app/90 px-1.5 py-px"
+          >
+            {/* 2. Canonical Sessions & Agents Hub Entry Point */}
+            <div className="relative">
+              <button
+                type="button"
+                data-testid="desktop-platform-status-btn"
+                data-connection-state={platformConn.state}
+                aria-expanded={openMenu === 'sessions'}
+                onClick={() => {
+                  const next = openMenu === 'sessions' ? null : 'sessions';
+                  setOpenMenu(next);
+                  if (next === 'sessions') {
+                    void probePlatformConnection();
+                    void loadBackgroundActivity();
+                    void verification.refresh();
+                  }
+                }}
+                className={`h-6 inline-flex items-center justify-center gap-1 rounded-lg transition-colors ${
+   activeSessionsCount > 0 ? 'px-1.5' : 'w-6'
+   } ${
+   openMenu === 'sessions'
+   ? 'bg-primary/16 text-primary'
+   : 'hover:bg-card text-muted hover:text-body'
+   }`}
+                title={statusTitle}
+                aria-label={statusTitle}
+              >
+                <span className={`status-dot ${statusDotClass}`} />
+                {activeSessionsCount > 0 && (
+                  <span className="min-w-[14px] h-[14px] px-1 rounded-full bg-primary/18 text-primary text-2xs font-mono font-bold inline-flex items-center justify-center leading-none">
+                    {activeSessionsCount > 9 ? '9+' : activeSessionsCount}
+                  </span>
+                )}
+              </button>
+
+              {openMenu === 'sessions' && (
+                <div
+                  role="dialog"
+                  data-testid="desktop-sessions-hub-popover"
+                  className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(420px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden surface-overlay border p-3 z-50"
+                >
+                  <UnifiedSessionsHubDesktop
+                    agents={verification.agents}
+                    rooms={verification.rooms}
+                    connectedSessions={connectedSessions}
+                    backgroundTasks={activeTasks}
+                    initialTab={hubTab}
+                    openRemoteSignal={remoteSignal}
+                    onManageServers={() => {
+                      setOpenMenu(null);
+                      if (openSettingsSection) openSettingsSection('servers');
+                      else setActiveNav('settings');
+                    }}
+                    connection={{
+                      state: platformConn.state,
+                      gatewayUrl: settings.gateway_url,
+                      latencyMs: platformConn.latencyMs,
+                      detail: platformConn.detail,
+                    }}
+                    variant="popover"
+                    refreshing={tasksLoading || verification.refreshing}
+                    onRefresh={async () => {
+                      await Promise.all([
+                        probePlatformConnection(),
+                        loadBackgroundActivity(),
+                        verification.refresh(),
+                      ]);
+                    }}
+                    onSelectAgent={(agent) => {
+                      setOpenMenu(null);
+                      setActiveNav('agents');
+                      if (agent?.id) requestOpenAgentsTarget({ kind: 'agent', id: agent.id });
+                    }}
+                    onAttachConnectedSession={() => {
+                      setOpenMenu(null);
+                      setActiveNav('conversation');
+                    }}
+                    onOpenAgentsRoom={(roomId) => {
+                      setOpenMenu(null);
+                      setActiveNav('agents');
+                      if (roomId) requestOpenAgentsTarget({ kind: 'room', id: roomId });
+                    }}
+                    pendingAttentionCount={securityPendingCount}
+                    pendingConfirmations={verification.pendingConfirmations}
+                    pendingGateId={verification.pendingGateId}
+                    onDecideConfirmation={verification.decideConfirmation}
+                    onOpenPendingControl={() => {
+                      setOpenMenu(null);
+                      setActiveNav('verify');
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* the connection, only when something is wrong (network spec 10c) */}
+            <ConnectionBadge />
+
+            {/* Notification bell as in the panel, with the sound switch in its header (owner 12-12) */}
+            <NotificationBell
+              source={desktopBellSource}
+              soundOn={settings.notifications_sound !== false}
+              onToggleSound={(next) => onPatchSettings({ notifications_sound: next })}
+              open={openMenu === 'bell'}
+              onOpenChange={(next) => setOpenMenu(next ? 'bell' : null)}
+            />
+
+            {/* 3. Canonical 2-Step Confirmation Gate Toggle (Global Autopilot vs Ask-Before-Act, synced with /v1/me/settings) */}
+            <div className="relative">
+              <button
+                type="button"
+                data-testid="desktop-twostep-btn"
+                data-twostep-enabled={twoStep.enabled ? 'true' : 'false'}
+                onClick={() => {
+                  const next = openMenu === 'twostep' ? null : 'twostep';
+                  setOpenMenu(next);
+                  if (next === 'twostep') void loadTwoStepSettings();
+                }}
+                aria-expanded={openMenu === 'twostep'}
+                aria-label={
+                  twoStep.enabled
+                    ? tx('desktopHeaderBar.2_step_confirmation_gate_on')
+                    : tx('desktopHeaderBar.2_step_confirmation_gate_off')
+                }
+                title={
+                  twoStep.enabled
+                    ? tx('desktopHeaderBar.webbee_asks_for_your_yes')
+                    : tx('desktopHeaderBar.webbee_acts_on_her_own')
+                }
+                className={`h-6 px-1.5 inline-flex items-center justify-center gap-1 rounded-lg border text-2xs font-semibold transition-colors whitespace-nowrap ${
+   openMenu === 'twostep'
+   ? 'border-primary/30 bg-primary/16 text-primary'
+   : twoStep.enabled
+   ? 'border-transparent bg-primary/12 text-primary hover:bg-primary/20'
+   : 'border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)] hover:brightness-105'
+   }`}
+              >
+                {twoStep.enabled ? (
+                  <Lock className="h-3 w-3 shrink-0" />
+                ) : (
+                  <Zap className="h-3 w-3 shrink-0" />
+                )}
+                <span className="hidden md:inline">
+                  {twoStep.enabled ? (tx('desktopHeaderBar.asks_first')) : tx('desktopHeaderBar.no_asking')}
+                </span>
+              </button>
+
+              {openMenu === 'twostep' && (
+                <div
+                  role="dialog"
+                  data-testid="desktop-twostep-popover"
+                  className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(340px,calc(100vw-16px))] surface-overlay border p-3 z-50 flex flex-col gap-2.5 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div
+                        className={`h-8 w-8 rounded-lg inline-flex items-center justify-center shrink-0 ${
+   twoStep.enabled
+   ? 'bg-primary/14 text-primary'
+   : 'border border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)]'
+   }`}
+                      >
+                        {twoStep.enabled ? (
+                          <Lock className="h-4 w-4" />
+                        ) : (
+                          <Zap className="h-4 w-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-body truncate">
+                          {tx('desktopHeaderBar.2_step_confirmation_gate')}
+                        </div>
+                        <div className="text-xs text-muted leading-snug">
+                          {twoStep.enabled
+                            ? tx('desktopHeaderBar.webbee_asks_your_approval_before')
+                            : tx('desktopHeaderBar.auto_mode_webbee_executes_without')}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5 p-1 surface border">
+                    <button
+                      type="button"
+                      data-testid="twostep-mode-on-btn"
+                      disabled={twoStepBusy}
+                      onClick={() => void updateTwoStepSettings({ enabled: true })}
+                      className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors ${
+   twoStep.enabled
+   ? 'border-transparent bg-primary text-on-primary shadow-xs'
+   : 'border-transparent text-muted hover:text-body hover:bg-card'
+   }`}
+                    >
+                      <Lock className="h-3.5 w-3.5 shrink-0" />
+                      <span>{tx('desktopHeaderBar.2_step_on')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="twostep-mode-off-btn"
+                      disabled={twoStepBusy}
+                      onClick={() => void updateTwoStepSettings({ enabled: false })}
+                      className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors ${
+   !twoStep.enabled
+   ? 'border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)] shadow-xs'
+   : 'border-transparent text-muted hover:text-body hover:bg-card'
+   }`}
+                    >
+                      <Zap className="h-3.5 w-3.5 shrink-0" />
+                      <span>{tx('desktopHeaderBar.auto_mode')}</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <label
+                      className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-hair bg-app cursor-pointer ${
+   !twoStep.enabled ? 'opacity-55' : ''
+   }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-body">
+                          {tx('desktopHeaderBar.destructive_actions')}
+                        </div>
+                        <div className="text-2xs text-muted">
+                          {tx('desktopHeaderBar.deletes_purges_irreversible_actions')}
+                        </div>
+                      </div>
+                      <Checkbox
+                        data-testid="twostep-destructive-toggle"
+                        disabled={twoStepBusy || !twoStep.enabled}
+                        checked={twoStep.destructive}
+                        onChange={(e) =>
+                          void updateTwoStepSettings({ destructive: e.target.checked })
+                        }
+                        className="h-4 w-4 shrink-0"
+                      />
+                    </label>
+
+                    <label
+                      className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-hair bg-app cursor-pointer ${
+   !twoStep.enabled ? 'opacity-55' : ''
+   }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-body">
+                          {tx('desktopHeaderBar.write_state_changes')}
+                        </div>
+                        <div className="text-2xs text-muted">
+                          {tx('desktopHeaderBar.sending_messages_edits_updates')}
+                        </div>
+                      </div>
+                      <Checkbox
+                        data-testid="twostep-write-toggle"
+                        disabled={twoStepBusy || !twoStep.enabled}
+                        checked={twoStep.write}
+                        onChange={(e) => void updateTwoStepSettings({ write: e.target.checked })}
+                        className="h-4 w-4 shrink-0"
+                      />
+                    </label>
+                  </div>
+
+                  {twoStepError && (
+                    <div className="text-xs text-danger px-1">
+                      {twoStepError}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t divide-hairline text-xs text-muted">
+                    <span className="truncate">
+                      {tx('desktopHeaderBar.synced_across_imperal_cloud')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => goToSettingsTab('ai')}
+                      data-size="xs" className="button-base button-secondary shrink-0"
+                    >
+                      {tx('desktopHeaderBar.full_settings')}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 4. Canonical Security Center Shield (Yellow/Amber Shield: Pending Approvals, Device Codes & Trusted Devices) */}
+            <div className="relative">
+              <button
+                type="button"
+                data-testid="desktop-security-btn"
+                onClick={() => {
+                  const next = openMenu === 'security' ? null : 'security';
+                  setOpenMenu(next);
+                  if (next === 'security') void verification.refresh();
+                }}
+                aria-expanded={openMenu === 'security'}
+                aria-label={tx('desktopHeaderBar.security_center_devices')}
+                title={
+                  securityPendingCount > 0
+                    ? tx('desktopHeaderBar.security_center_awaiting_decision', { securityPendingCount })
+                    : tx('desktopHeaderBar.security_center_approvals_device_codes')
+                }
+                className={`h-6 inline-flex items-center justify-center gap-1 rounded-lg transition-colors ${
+                  securityPendingCount > 0 ? 'px-1.5' : 'w-6'
+                } ${
+                  // one colour rule with the tray (owner 12-12): green all good, yellow waiting, red urgent, grey loading
+                  // fixed status colours, the same on every theme (owner 12-12), like the tray's coloured marks
+                  securityLevel?.level === 'urgent'
+                    ? 'bg-danger/15 text-danger hover:bg-danger/25'
+                    : securityLevel?.level === 'attention'
+                      ? 'bg-warning/15 text-warning hover:bg-warning/25'
+                      : securityLevel?.level === 'ok'
+                        ? `text-success hover:bg-success/15 ${openMenu === 'security' ? 'bg-success/15' : ''}`
+                        : 'text-muted hover:bg-card'
+                }`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                {securityPendingCount > 0 && (
+                  <span
+                    data-testid="desktop-security-badge"
+                    className="min-w-[15px] h-[15px] px-1 rounded-full bg-danger-fill text-on-primary text-2xs font-bold inline-flex items-center justify-center leading-none"
+                  >
+                    {securityPendingCount > 9 ? '9+' : securityPendingCount}
+                  </span>
+                )}
+              </button>
+
+              {openMenu === 'security' && (
+                <div
+                  role="dialog"
+                  data-testid="desktop-security-popover"
+                  className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(420px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden surface-overlay border p-3 z-50"
+                >
+                  <UnifiedSecurityCenter
+                    onLookupDeviceCode={lookupDeviceCode}
+                    canReleaseHere={canReleaseOnThisDevice()}
+                    confirmations={verification.confirmations}
+                    sessions={verification.sessions}
+                    locale={currentLocale()}
+                    variant="popover"
+                    panelUrl={settings.panel_url}
+                    pendingGateId={verification.pendingGateId}
+                    pendingSessionId={verification.pendingSessionId}
+                    revokingOthers={verification.revokingOthers}
+                    approvingDevice={verification.approvingDevice}
+                    denyingDevice={verification.denyingDevice}
+                    refreshing={verification.refreshing}
+                    errors={verification.snapshot.errors}
+                    onRefresh={verification.refresh}
+                    onDecideConfirmation={verification.decideConfirmation}
+                    onApproveDeviceCode={verification.approveDeviceCode}
+                    onDenyDeviceCode={verification.denyDeviceCode}
+                    onRevokeSession={verification.revokeSession}
+                    onRevokeOtherSessions={verification.revokeOtherSessions}
+                    onOpenExternalUrl={(url) => void openExternalUrl(url)}
+                    onOpenDevicesSettings={() => goToSettingsTab('devices')}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Live Credits Balance Chip (clickable -> Billing, auto-synced with /v1/billing/wallet) */}
+            {typeof balance === 'number' && (
+              <button
+                type="button"
+                data-testid="desktop-credits-balance-btn"
+                onClick={() => {
+                  void refreshWallet?.();
+                  openBilling?.();
+                }}
+                className="hidden sm:inline-flex items-center gap-1 px-2 py-1 item-interactive text-xs font-mono text-body transition-colors whitespace-nowrap"
+                title={`${tx('desktopHeaderBar.balance')}: ${balance.toLocaleString()} ${tx('desktopHeaderBar.credits')}${
+                  wallet?.plan ? ` · ${wallet.plan}` : ''
+                } · ${tx('desktopHeaderBar.press_to_top_up')}`}
+              >
+                <Coins className="h-3 w-3 text-primary shrink-0" />
+                <span className="tabular-nums">{balance.toLocaleString()}</span>
+                <span className="hidden lg:inline font-sans text-2xs text-muted">{tx('desktopHeaderBar.credits')}</span>
+              </button>
+            )}
+
+            {/* Theme Toggle */}
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              data-size="xs" className="button-ghost icon-btn h-6 w-6"
+              title={
+                resolvedTheme === 'dark' ? t('app.theme_toggle_light') : t('app.theme_toggle_dark')
+              }
+              aria-label={
+                resolvedTheme === 'dark' ? t('app.theme_toggle_light') : t('app.theme_toggle_dark')
+              }
+            >
+              {resolvedTheme === 'dark' ? (
+                <Sun className="h-3.5 w-3.5" />
+              ) : (
+                <Moon className="h-3.5 w-3.5" />
+              )}
+            </button>
+
+            {/* Account & System Tray Popover Trigger */}
+            <div className="relative">
+              <button
+                type="button"
+                data-testid="desktop-tray-account-btn"
+                onClick={() => {
+                  const next = openMenu === 'tray' ? null : 'tray';
+                  setOpenMenu(next);
+                  if (next === 'tray') void refreshWallet?.();
+                }}
+                aria-expanded={openMenu === 'tray'}
+                aria-label={t('header.tray_account')}
+                title={`${user.nickname || user.email} (${user.plan})`}
+                className="h-6 pl-0.5 pr-1.5 item-interactive inline-flex items-center gap-1 transition-colors"
+              >
+                <span className="h-5 w-5 rounded-full bg-primary/18 border border-primary/40 inline-flex items-center justify-center text-2xs font-bold text-primary shrink-0">
+                  {(user.nickname || user.email || 'U')[0].toUpperCase()}
+                </span>
+                <ChevronDown className="h-3 w-3 text-muted shrink-0" />
+              </button>
+
+              {openMenu === 'tray' && (
+                <div
+                  role="menu"
+                  data-testid="desktop-tray-popover"
+                  className="absolute right-0 top-full mt-2 w-64 surface-overlay border p-2 z-50 flex flex-col gap-1 text-xs"
+                >
+                  <div className="px-2.5 py-2 surface border">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-body truncate">
+                        {user.nickname || user.email}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-primary/15 text-primary text-2xs font-mono uppercase shrink-0">
+                        {user.plan || 'pro'}
+                      </span>
+                    </div>
+                    <div className="text-xs text-muted truncate mt-0.5">{user.email}</div>
+                    {typeof balance === 'number' && (
+                      <div className="mt-1.5 pt-1.5 border-t divide-hairline flex items-center justify-between text-xs">
+                        <span className="text-muted">{t('app.tokens_balance')}</span>
+                        <span className="font-mono font-semibold text-body">
+                          {balance.toLocaleString()}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => goToSettingsTab('account')}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
+                  >
+                    <Settings className="h-3.5 w-3.5 text-primary" />
+                    <span>{t('header.tray_settings')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => goToSettingsTab('devices')}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
+                  >
+                    <Laptop className="h-3.5 w-3.5 text-primary" />
+                    <span>{t('settings.nav_devices')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      openBilling?.();
+                      setOpenMenu(null);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
+                  >
+                    <CreditCard className="h-3.5 w-3.5 text-primary" />
+                    <span>{t('header.tray_billing')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onOpenCloudPanel();
+                      setOpenMenu(null);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 text-primary" />
+                    <span>{t('header.tray_panel')}</span>
+                  </button>
+
+                  <div className="my-1 border-t divide-hairline" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onLogout();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-danger hover:bg-danger/10 transition-colors"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>{t('header.tray_signout')}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      }
+    />
   );
 };

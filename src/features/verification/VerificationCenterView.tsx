@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { lookupDeviceCode } from './deviceLookup';
+import { canReleaseOnThisDevice } from '../../lib/deviceRelease';
 import {
   Bot,
   KeyRound,
@@ -407,6 +409,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
           <div className={`${hideHeader && compact && allowedSections.length <= 1 ? '' : 'mt-3'} space-y-3 min-w-0 max-w-full`}>
             {showApprovals && (
               <ApprovalsPanel
+                canReleaseHere={canReleaseOnThisDevice()}
                 gates={vc.confirmations}
                 locale={locale}
                 copy={copy.approvals}
@@ -420,6 +423,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
 
             {showDevice && (
               <DeviceVerifyCard
+                onLookup={lookupDeviceCode}
                 copy={copy.device}
                 busy={vc.approvingDevice}
                 denying={vc.denyingDevice}

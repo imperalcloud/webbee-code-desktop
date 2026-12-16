@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { api } from '../../../lib/api';
 import { CheckCircle2, KeyRound, Loader2, Monitor, ShieldCheck, ShieldOff } from 'lucide-react';
 import { UiAlert } from '../../../lib/ui-helpers';
 import { formatDeviceCodeInput, normalizeDeviceCode } from '../verificationApi';
@@ -14,7 +13,12 @@ export interface DeviceVerifyCardProps {
   compact?: boolean;
   onApprove: (normalizedCode: string) => Promise<DeviceApproveResponse>;
   onDeny?: (normalizedCode: string) => Promise<DeviceDenyResponse>;
+  /** who asks to sign in with this code (the host asks the gateway); without it the card shows no asker */
+  onLookup?: (normalizedCode: string) => Promise<DeviceAsker>;
 }
+
+/** who asks to sign in - shown before "Approve" */
+export type DeviceAsker = { client_kind?: string; device_name?: string; os_name?: string; os_version?: string; app_version?: string; ip?: string; created_at?: string | number };
 
 export const DeviceVerifyCard: React.FC<DeviceVerifyCardProps> = ({
   copy,
@@ -23,6 +27,7 @@ export const DeviceVerifyCard: React.FC<DeviceVerifyCardProps> = ({
   compact = false,
   onApprove,
   onDeny,
+  onLookup,
 }) => {
   const [rawCode, setRawCode] = useState('');
   const [feedback, setFeedback] = useState<{
@@ -35,19 +40,18 @@ export const DeviceVerifyCard: React.FC<DeviceVerifyCardProps> = ({
 
   // who asks to sign in - shown before "Approve" (zero-trust, owner 12-13): a code the gateway does not know
   // or that has expired cannot be approved
-  type Asker = { client_kind?: string; device_name?: string; os_name?: string; os_version?: string; app_version?: string; ip?: string; created_at?: string | number };
+  type Asker = DeviceAsker;
   const [asker, setAsker] = useState<{ state: 'idle' | 'loading' | 'ok' | 'missing'; who?: Asker; why?: string }>({ state: 'idle' });
   const compact8 = normalized.replace(/-/g, '');
   useEffect(() => {
-    if (compact8.length < 8) {
+    if (compact8.length < 8 || !onLookup) {
       setAsker({ state: 'idle' });
       return;
     }
     let stop = false;
     setAsker({ state: 'loading' });
     const t = window.setTimeout(() => {
-      api
-        .gateway<Asker>(`/v1/auth/cli/device/${encodeURIComponent(normalized)}`, { method: 'GET', silent: true })
+      onLookup(normalized)
         .then((who) => !stop && setAsker({ state: 'ok', who }))
         .catch((err: unknown) => {
           if (stop) return;

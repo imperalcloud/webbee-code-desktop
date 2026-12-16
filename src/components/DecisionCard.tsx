@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Fingerprint } from 'lucide-react';
-import { canReleaseOnThisDevice, needsDeviceRelease } from '../lib/deviceRelease';
+import { needsDeviceRelease } from '../lib/gateRules';
 import type { ConfirmationGate, DecisionRequestOptions, GateDecision } from '../features/verification/types';
 import { tx } from '../lib/i18n';
 
@@ -31,7 +31,9 @@ export const DecisionCard: React.FC<{
   onDecide?: Decide;
   onOpenPendingControl?: () => void;
   size?: 'compact' | 'large';
-}> = ({ gate, busy = false, onDecide, onOpenPendingControl, size = 'compact' }) => {
+  /** this device can release a person-only decision itself (the host knows: Touch ID on the Mac app) */
+  canReleaseHere?: boolean;
+}> = ({ gate, busy = false, onDecide, onOpenPendingControl, size = 'compact', canReleaseHere = false }) => {
   const [draft, setDraft] = useState('');
   const [feedback, setFeedback] = useState('');
   const decide = async (decision: 'approve' | 'reject' | 'answer', answerOverride?: string) => {
@@ -45,7 +47,7 @@ export const DecisionCard: React.FC<{
     if (res.alreadyResolved) setFeedback(tx('decisionCard.already_decided_on_another_device'));
     else if (res.panelOnly)
       setFeedback(
-        canReleaseOnThisDevice()
+        canReleaseHere
           ? tx('decisionCard.the_cloud_does_not_take')
           : tx('decisionCard.this_is_allowed_only_in')
       );
@@ -83,7 +85,7 @@ export const DecisionCard: React.FC<{
           </div>
         )}
 
-        {gate.human_only && gate.requires_panel_release && !canReleaseOnThisDevice() ? (
+        {gate.human_only && gate.requires_panel_release && !canReleaseHere ? (
           <div className="flex items-center justify-between gap-2">
             <span className="text-2xs text-muted">
               {tx('decisionCard.web_panel_release_required')}
@@ -144,7 +146,7 @@ export const DecisionCard: React.FC<{
                 onClick={() => void decide('approve')}
                 className="flex-1 px-2 py-1 rounded-[var(--imp-radius-sm)] bg-success/18 border border-success/40 text-success text-2xs font-semibold hover:bg-success/25 disabled:opacity-50"
               >
-                {needsDeviceRelease(gate) && canReleaseOnThisDevice() ? (
+                {needsDeviceRelease(gate) && canReleaseHere ? (
                   <span className="inline-flex items-center gap-1" title={tx('decisionCard.confirm_with_touch_id_or')}>
                     <Fingerprint className="h-3 w-3" />
                     {tx('decisionCard.allow_with_touch_id')}

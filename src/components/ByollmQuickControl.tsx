@@ -14,8 +14,7 @@ import {
   Shield,
 } from 'lucide-react';
 import { AiEngineSwitch } from './AiEngineSwitch';
-import { ProviderConnectPanel } from '../features/byollm/ProviderConnectPanel';
-import { PRIMARY_PROVIDERS, SECONDARY_PROVIDERS } from '../features/byollm/byollmMeta';
+import type { ProviderMeta } from '../features/byollm/byollmMeta';
 import {
   IMPERAL_AI_LABEL,
   isOwnKeyActive, getProviderMeta } from '../features/byollm/byollmMeta';
@@ -76,6 +75,12 @@ export interface ByollmQuickControlProps {
   /** a provider was connected, changed or removed right here (the same ProviderConnectPanel as in Settings) */
   onProviderUpdated?: (next: CloudByollmConfig) => void;
   className?: string;
+  /* --- what the host feeds in (the control never calls the cloud or the computer itself: kit-ready) --- */
+  /** the providers shown first, and the rest behind "More providers" */
+  primaryProviders?: ProviderMeta[];
+  secondaryProviders?: ProviderMeta[];
+  /** the connect form for a picked provider (the host's, with its own key and sign-in flow) */
+  renderConnect?: (meta: ProviderMeta, onClose: () => void) => React.ReactNode;
 }
 
 // a slot's name on screen: tx(`byollmQuickControl.slot.${key}`)
@@ -132,8 +137,10 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
   onLoadSlotModels,
   onTestSlot,
   onOpenFullSettings,
-  onProviderUpdated,
   className = '',
+  primaryProviders = [],
+  secondaryProviders = [],
+  renderConnect,
 }) => {
   const isSheet = variant === 'sheet';
 
@@ -167,7 +174,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
   // the provider being set up right here (nothing is chosen until the person presses one)
   const [pickedProvider, setPickedProvider] = useState<string | null>(null);
   const [showMoreProviders, setShowMoreProviders] = useState(false);
-  const pickedMeta = pickedProvider ? [...PRIMARY_PROVIDERS, ...SECONDARY_PROVIDERS].find((m) => m.id === pickedProvider) : undefined;
+  const pickedMeta = pickedProvider ? [...primaryProviders, ...secondaryProviders].find((m) => m.id === pickedProvider) : undefined;
   const savedFallback: FallbackMode = config?.fallback_mode === 'error' ? 'error' : 'platform';
   const fallbackMode: FallbackMode = draftFallback ?? savedFallback;
   const engineChanged = previewOwnKey !== null && previewOwnKey !== isByollmActive;
@@ -373,8 +380,8 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
           </span>
           <div className="flex flex-wrap gap-1">
             {[
-              ...PRIMARY_PROVIDERS,
-              ...SECONDARY_PROVIDERS.filter((m) => showMoreProviders || connectedIds.has(m.id)),
+              ...primaryProviders,
+              ...secondaryProviders.filter((m) => showMoreProviders || connectedIds.has(m.id)),
             ].map((m) => {
               const on = connectedIds.has(m.id);
               const picked = pickedProvider === m.id;
@@ -397,7 +404,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
                 </button>
               );
             })}
-            {SECONDARY_PROVIDERS.some((m) => !connectedIds.has(m.id)) && (
+            {secondaryProviders.some((m) => !connectedIds.has(m.id)) && (
               <button
                 type="button"
                 onClick={() => setShowMoreProviders((v) => !v)}
@@ -409,12 +416,7 @@ export const ByollmQuickControl: React.FC<ByollmQuickControlProps> = ({
           </div>
           {pickedMeta && (
             <div className="surface border p-2 min-w-0">
-              <ProviderConnectPanel
-                meta={pickedMeta}
-                cloudConfig={config ?? null}
-                onCloudUpdated={(next) => onProviderUpdated?.(next)}
-                onClose={() => setPickedProvider(null)}
-              />
+              {renderConnect?.(pickedMeta, () => setPickedProvider(null))}
             </div>
           )}
           {connectedProviders.length === 0 && !pickedMeta && (

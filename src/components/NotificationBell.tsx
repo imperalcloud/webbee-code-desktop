@@ -1,9 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bell, BellOff, Volume2, VolumeX } from 'lucide-react';
-import { api, type BellNotification } from '../lib/api';
-import { playWebbeeNotificationSound } from '../lib/notifications';
-import { setBellUnseenForBadge } from '../lib/appBadge';
-import { isPreviewRuntime } from '../lib/ui-helpers';
+import type { BellNotification } from '../lib/api';
 import { tx } from '../lib/i18n';
 
 const POLL_MS = 30_000;
@@ -45,13 +42,26 @@ const CHIP_STYLES: Record<string, string> = {
  * unseen count, polled every 30 s and on open; a new record plays the Webbee sound when sound is on. The sound
  * switch sits in the bell's own header, where notifications are (owner: "в удобном месте").
  */
+/** where the bell's records come from (the host: the desktop's gateway client, the panel's) */
+export interface BellSource {
+  list: (limit: number) => Promise<{ available: boolean; items: BellNotification[]; unseen: number }>;
+  markSeen: () => Promise<unknown>;
+  /** a new record arrived while the sound is on */
+  onNewArrived?: () => void;
+  /** the unseen count changed (the desktop puts it on the app's icon) */
+  onUnseenChange?: (unseen: number) => void;
+  /** false: show nothing from a server (preview) */
+  enabled?: boolean;
+}
+
 export const NotificationBell: React.FC<{
+  source: BellSource;
   soundOn: boolean;
   onToggleSound: (next: boolean) => void;
   /** owned by the header: one card of the header is open at a time (owner 12-12) */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-}> = ({ soundOn, onToggleSound, open: openProp, onOpenChange }) => {
+}> = ({ source, soundOn, onToggleSound, open: openProp, onOpenChange }) => {
   const [openLocal, setOpenLocal] = useState(false);
   const open = openProp ?? openLocal;
   const setOpen = (next: boolean | ((v: boolean) => boolean)) => {
@@ -69,23 +79,23 @@ export const NotificationBell: React.FC<{
   const boxRef = useRef<HTMLDivElement | null>(null);
 
   const load = useCallback(async () => {
-    if (isPreviewRuntime()) return;
+    if (source.enabled === false) return;
     try {
-      const res = await api.listMyNotifications(30);
+      const res = await source.list(30);
       setAvailable(res.available);
       setItems(res.items);
       setUnseen(res.unseen);
-      setBellUnseenForBadge(res.unseen);
+      source.onUnseenChange?.(res.unseen);
       setError(null);
       const top = res.items[0] ? `${res.items[0].timestamp}|${res.items[0].message}` : null;
       if (lastTopRef.current !== null && top && top !== lastTopRef.current && soundRef.current) {
-        void playWebbeeNotificationSound();
+        source.onNewArrived?.();
       }
       lastTopRef.current = top ?? '';
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, []);
+  }, [source]);
 
   useEffect(() => {
     void load();
@@ -96,12 +106,12 @@ export const NotificationBell: React.FC<{
   useEffect(() => {
     if (!open) return;
     void load().then(() => {
-      void api.markMyNotificationsSeen().then(() => {
+      void source.markSeen().then(() => {
         setUnseen(0);
-        setBellUnseenForBadge(0);
+        source.onUnseenChange?.(0);
       }).catch(() => {});
     });
-  }, [open, load]);
+  }, [open, load, source]);
   // open/close is the header's (open + onOpenChange): the header's popover rule covers the bell too
 
   const label = tx('notificationBell.notifications');

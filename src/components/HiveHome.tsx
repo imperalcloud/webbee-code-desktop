@@ -38,6 +38,8 @@ export function hiveStatusLine(residents: Resident[], gates: number): string {
  */
 export const HiveHome: React.FC<{
   userName: string;
+  /** this device can release a person-only decision itself */
+  canReleaseHere?: boolean;
   residents: Resident[];
   gates: ConfirmationGate[];
   busyGateId?: string | null;
@@ -48,7 +50,7 @@ export const HiveHome: React.FC<{
   ) => Promise<{ ok: boolean; panelOnly?: boolean; alreadyResolved?: boolean; error?: string }>;
   /** inside a project: the project's own start - its name, who works in it, only its agents' questions */
   project?: { name: string; agents: number; people: number } | null;
-}> = ({ userName, residents, gates, busyGateId, onDecide, project }) => {
+}> = ({ userName, residents, gates, busyGateId, onDecide, project, canReleaseHere = false }) => {
   const waiting = residents.filter((r) => r.state === 'wait');
   const webbeeWorks = residents.some((r) => r.kind === 'webbee' && r.state === 'work');
   const count = gates.length + waiting.length;
@@ -77,7 +79,7 @@ export const HiveHome: React.FC<{
             {tx('hiveHome.waiting_for_you')} · {count}
           </div>
           {gates.map((g) => (
-            <DecisionCard key={g.confirmation_id} gate={g} busy={busyGateId === g.confirmation_id} onDecide={onDecide} size="large" />
+            <DecisionCard key={g.confirmation_id} gate={g} busy={busyGateId === g.confirmation_id} onDecide={onDecide} size="large" canReleaseHere={canReleaseHere} />
           ))}
           {waiting.map((r) => (
             <div

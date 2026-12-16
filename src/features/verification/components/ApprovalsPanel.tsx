@@ -15,9 +15,10 @@ import { UiAlert, UiBadge, UiEmpty, type ResolvedLocale } from '../../../lib/ui-
 import type { VerificationCopy } from '../i18n';
 import type { ConfirmationGate, GateDecision } from '../types';
 import { DEFAULT_PANEL_URL } from '../verificationApi';
-import { canReleaseOnThisDevice } from '../../../lib/deviceRelease';
 
 export interface ApprovalsPanelProps {
+  /** this device can release a person-only decision itself (the host knows) */
+  canReleaseHere?: boolean;
   gates: ConfirmationGate[];
   locale: ResolvedLocale;
   copy: VerificationCopy['approvals'];
@@ -39,6 +40,7 @@ interface GateFeedback {
 const VALID_DECISIONS = new Set<GateDecision>(['confirm', 'cancel', 'accept', 'reject']);
 
 export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
+  canReleaseHere = false,
   gates,
   locale,
   copy,
@@ -100,7 +102,7 @@ export const ApprovalsPanel: React.FC<ApprovalsPanelProps> = ({
       const decision: GateDecision = rawDecision === "cancel" ? "reject" : (rawDecision as GateDecision);
       const targetGate = gates.find((g) => g.confirmation_id === confirmationId);
       // on a Mac the money "allow" goes through Touch ID and this device's key; elsewhere it stays in the panel
-      if (targetGate?.requires_panel_release && (decision === 'confirm' || decision === 'accept') && !canReleaseOnThisDevice()) {
+      if (targetGate?.requires_panel_release && (decision === 'confirm' || decision === 'accept') && !canReleaseHere) {
         setFeedback({ kind: 'info', message: copy.panelOnlyError });
         return;
       }

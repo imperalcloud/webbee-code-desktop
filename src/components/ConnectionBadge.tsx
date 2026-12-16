@@ -9,9 +9,12 @@ import { tx } from '../lib/i18n';
  * "No connection" when the system has no network or the gateway stays silent - with how many messages wait to go
  * out. A click checks again at once.
  */
-export const ConnectionBadge: React.FC = () => {
-  const state = useConnectivity();
-  const waiting = useOutboxCount();
+/** the badge itself (kit-ready): the host says the state, how many messages wait, and what "check now" does */
+export const ConnectionBadgeView: React.FC<{
+  state: 'online' | 'offline' | string;
+  waiting: number;
+  onCheck: () => void;
+}> = ({ state, waiting, onCheck }) => {
   if (state === 'online' && waiting === 0) return null;
   const offline = state === 'offline';
   const text =
@@ -24,7 +27,7 @@ export const ConnectionBadge: React.FC = () => {
     <button
       type="button"
       data-testid="connection-badge"
-      onClick={() => checkNow()}
+      onClick={onCheck}
       title={
         tx('connectionBadge.title', {
           state: offline ? tx('connectionBadge.no_connection_to_imperal') : tx('connectionBadge.the_connection_dropped_retrying'),
@@ -42,4 +45,11 @@ export const ConnectionBadge: React.FC = () => {
       {waiting > 0 && state !== 'online' && <span className="tabular-nums">· {waiting}</span>}
     </button>
   );
+};
+
+/** the badge on this desktop: its own network watch and outbox */
+export const ConnectionBadge: React.FC = () => {
+  const state = useConnectivity();
+  const waiting = useOutboxCount();
+  return <ConnectionBadgeView state={state} waiting={waiting} onCheck={() => checkNow()} />;
 };

@@ -24,8 +24,6 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { api } from '../lib/api';
-import { invokeCommand, isTauriRuntime } from '../lib/bridge';
 import {
   buildLaunchpadSections,
   buildMyAppsCategoryPills,
@@ -52,64 +50,6 @@ import { translate, tx } from '../lib/i18n';
 function searchWords(id: string): string[] {
   const words = (text: string) => text.split(',').map((w) => w.trim()).filter(Boolean);
   return Array.from(new Set([...words(translate('en', `startLauncher.search_words.${id}`)), ...words(tx(`startLauncher.search_words.${id}`))]));
-}
-
-/** The user's installed apps - the one load the Start launcher and the rail's pins share (GET /v1/me/extensions,
- * through the desktop's own command when it runs in Tauri). */
-export async function fetchInstalledExtensions(): Promise<InstalledExtensionItem[]> {
-  const raw = await (isTauriRuntime()
-    ? invokeCommand<unknown>('list_installed_extensions').catch(() => api.getInstalledExtensions())
-    : api.getInstalledExtensions()
-  ).catch(() => []);
-  return parseInstalled(raw);
-}
-
-function parseInstalled(raw: unknown): InstalledExtensionItem[] {
-  const arr = Array.isArray(raw)
-    ? raw
-    : raw && typeof raw === 'object'
-      ? ((raw as Record<string, unknown>).extensions as unknown[]) ||
-        ((raw as Record<string, unknown>).apps as unknown[]) ||
-        ((raw as Record<string, unknown>).items as unknown[]) ||
-        []
-      : [];
-
-  return arr
-    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-    .map((item) => {
-      const appId = String(item.app_id || item.id || '').trim();
-      const name = String(item.name || item.title || item.display_name || appId);
-      const description = String(item.description || item.short_description || '');
-      const enabled = item.enabled !== false && item.disabled !== true;
-      const isInstalled =
-        typeof item.is_installed === 'boolean'
-          ? item.is_installed
-          : typeof item.installed === 'boolean'
-            ? item.installed
-            : undefined;
-      return {
-        app_id: appId,
-        name,
-        description,
-        icon: typeof item.icon === 'string' ? item.icon : undefined,
-        category: typeof item.category === 'string' ? item.category : undefined,
-        enabled,
-        owner_id: typeof item.owner_id === 'string' ? item.owner_id : undefined,
-        is_owner: typeof item.is_owner === 'boolean' ? item.is_owner : undefined,
-        is_installed: isInstalled,
-        installed: isInstalled,
-        is_system:
-          typeof item.is_system === 'boolean'
-            ? item.is_system
-            : typeof item.system === 'boolean'
-              ? item.system
-              : undefined,
-        hidden: typeof item.hidden === 'boolean' ? item.hidden : undefined,
-        is_hidden: typeof item.is_hidden === 'boolean' ? item.is_hidden : undefined,
-        visibility: typeof item.visibility === 'string' ? item.visibility : undefined,
-      };
-    })
-    .filter((x) => x.app_id.length > 0);
 }
 
 /** an app's icon in the launcher: the app's one icon (components/AppIcon) */
@@ -153,7 +93,18 @@ function DesktopActionIcon({
 const STORE_PAGE_SIZE = 60;
 let storeCache: { apps: ExtensionApp[]; total: number; page: number; at: number } | null = null;
 
-export const StartLauncher: React.FC = () => {
+/** Where the launcher's data comes from: the host's (the desktop through its own commands, the panel through the
+ *  gateway) - the launcher itself calls nothing (kit-ready, owner 12-16 "one ecosystem"). */
+export interface StartLauncherSource {
+  /** the person's installed apps */
+  loadInstalled: () => Promise<InstalledExtensionItem[]>;
+  /** one page of the store, most installed first */
+  loadStorePage: (page: number, perPage: number) => Promise<{ apps?: ExtensionApp[]; total?: number }>;
+  /** install an app for the person */
+  install: (appId: string) => Promise<unknown>;
+}
+
+export const StartLauncher: React.FC<{ source: StartLauncherSource }> = ({ source }) => {
   const { locale } = useI18n();
   const {
     apps,
@@ -332,8 +283,8 @@ export const StartLauncher: React.FC = () => {
     try {
       const fallbackApps = appsRef.current;
       const [parsedInstalled, page] = await Promise.all([
-        fetchInstalledExtensions(),
-        api.getMarketplaceAppsPage({ page: 1, per_page: STORE_PAGE_SIZE, sort: 'installs' }).catch(() => ({
+        source.loadInstalled().catch(() => []),
+        source.loadStorePage(1, STORE_PAGE_SIZE).catch(() => ({
           apps: fallbackApps,
           total: fallbackApps.length,
         })),
@@ -357,14 +308,14 @@ export const StartLauncher: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [locale, setApps]);
+  }, [locale, setApps, source]);
 
   const loadMoreStore = useCallback(async () => {
     if (loadingMore || storeTotal == null || catalog.length >= storeTotal || storePage < 1) return;
     setLoadingMore(true);
     try {
       const next = storePage + 1;
-      const page = await api.getMarketplaceAppsPage({ page: next, per_page: STORE_PAGE_SIZE, sort: 'installs' });
+      const page = await source.loadStorePage(next, STORE_PAGE_SIZE);
       const more = filterMarketplaceCatalogApps(page.apps || []);
       setCatalog((prev) => {
         const seen = new Set(prev.map((a) => a.app_id));
@@ -380,7 +331,7 @@ export const StartLauncher: React.FC = () => {
     } finally {
       setLoadingMore(false);
     }
-  }, [loadingMore, storeTotal, catalog.length, storePage]);
+  }, [loadingMore, storeTotal, catalog.length, storePage, source]);
 
   // a search looks through the whole store: the remaining pages load one after another while a query is typed
   useEffect(() => {
@@ -632,7 +583,7 @@ export const StartLauncher: React.FC = () => {
       setInstallingId(app.app_id);
       try {
         if (!isPreviewRuntime()) {
-          await api.installExtension(app.app_id);
+          await source.install(app.app_id);
         }
         setInstalled((prev) => {
           if (prev.some((x) => x.app_id === app.app_id)) return prev;

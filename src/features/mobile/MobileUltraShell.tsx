@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { lookupDeviceCode } from '../../features/verification/deviceLookup';
+import { canReleaseOnThisDevice } from '../../lib/deviceRelease';
 import {
   Activity,
   ChevronRight,
@@ -16,7 +18,7 @@ import {
 } from 'lucide-react';
 import type { ResolvedLocale } from '../../lib/ui-helpers';
 import { UnifiedSecurityCenter } from '../../components/UnifiedSecurityCenter';
-import { UnifiedSessionsHub } from '../../components/UnifiedSessionsHub';
+import { UnifiedSessionsHubDesktop } from '../../components/UnifiedSessionsHubDesktop';
 import { useVerificationCenter } from '../verification/useVerificationCenter';
 import { MobileSheet } from './MobileSheet';
 import { MobileVoiceOverlay } from './MobileVoiceOverlay';
@@ -215,6 +217,8 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
       >
         <div className="p-3">
           <UnifiedSecurityCenter
+            onLookupDeviceCode={lookupDeviceCode}
+            canReleaseHere={canReleaseOnThisDevice()}
             confirmations={vc.confirmations}
             sessions={vc.sessions}
             locale={locale}
@@ -258,7 +262,7 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
         }
       >
         <div className="p-3">
-          <UnifiedSessionsHub
+          <UnifiedSessionsHubDesktop
             agents={vc.agents}
             rooms={vc.rooms}
             variant="sheet"

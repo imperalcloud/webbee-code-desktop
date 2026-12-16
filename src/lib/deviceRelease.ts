@@ -14,10 +14,7 @@ export function canReleaseOnThisDevice(): boolean {
   return isTauriEnvironment() && typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
 }
 
-/** A decision only a person may make: money, or marked person-only by the kernel. */
-export function needsDeviceRelease(gate: Pick<ConfirmationGate, 'requires_panel_release' | 'requires_device_assertion' | 'human_only'> | undefined): boolean {
-  return Boolean(gate && (gate.requires_panel_release || gate.requires_device_assertion || gate.human_only));
-}
+export { needsDeviceRelease } from './gateRules';
 
 /** Touch ID, then this device's signature over exactly this decision (the dialog text is built natively). */
 export async function signDecision(gate: ConfirmationGate, decision: string): Promise<DecisionRequestOptions> {

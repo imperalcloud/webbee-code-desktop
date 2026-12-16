@@ -1,4 +1,5 @@
 import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
+import { canReleaseOnThisDevice } from '../../lib/deviceRelease';
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
 import { useStickToBottom } from '../../lib/stickToBottom';
 import { agentCloudId, sameAnswerIndex, sameTextIndex, turnAnswerIndex, type AgentFileRef, type QueuedMessageItem } from './agentSessionsStore';
@@ -5358,6 +5359,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 if (!proj) {
                   return (
                     <HiveHome
+                      canReleaseHere={canReleaseOnThisDevice()}
                       userName={hiveUserName}
                       residents={residents}
                       gates={live?.pendingConfirmations ?? []}
@@ -5373,6 +5375,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 const projResidents = residents.filter((r) => r.sessionId ? agentIds.has(r.sessionId) : agentIds.has(r.id.replace(/^cloud_/, '')));
                 return (
                   <HiveHome
+                    canReleaseHere={canReleaseOnThisDevice()}
                     userName={hiveUserName}
                     residents={projResidents}
                     gates={[]}

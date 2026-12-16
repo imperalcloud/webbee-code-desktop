@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { UiAlert, type ResolvedLocale } from '../lib/ui-helpers';
 import { ApprovalsPanel } from '../features/verification/components/ApprovalsPanel';
-import { DeviceVerifyCard } from '../features/verification/components/DeviceVerifyCard';
+import { DeviceVerifyCard, type DeviceVerifyCardProps } from '../features/verification/components/DeviceVerifyCard';
 import { SessionsPanel } from '../features/verification/components/SessionsPanel';
 import { getVerificationCopy } from '../features/verification/i18n';
 import type {
@@ -55,6 +55,10 @@ export interface UnifiedSecurityCenterProps {
   onOpenExternalUrl?: (url: string) => void | Promise<void>;
   onOpenDevicesSettings?: () => void;
   className?: string;
+  /** this device can release a person-only decision itself (the host knows: Touch ID on the Mac app) */
+  canReleaseHere?: boolean;
+  /** who asks to sign in with a device code (the host asks the gateway) */
+  onLookupDeviceCode?: DeviceVerifyCardProps['onLookup'];
 }
 
 /**
@@ -66,6 +70,8 @@ export interface UnifiedSecurityCenterProps {
  * and mobile >= 44px touch targets.
  */
 export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
+  canReleaseHere = false,
+  onLookupDeviceCode,
   confirmations,
   sessions,
   locale = 'en',
@@ -272,6 +278,7 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
             compact={isCompact}
             onDecide={onDecideConfirmation}
             onOpenExternalUrl={onOpenExternalUrl}
+            canReleaseHere={canReleaseHere}
           />
         )}
 
@@ -283,6 +290,7 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
             compact={isCompact}
             onApprove={onApproveDeviceCode}
             onDeny={onDenyDeviceCode}
+            onLookup={onLookupDeviceCode}
           />
         )}
 
