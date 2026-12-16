@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { setCurrentLocale } from '../../../lib/i18n';
 import { signInErrorText } from '../LoginScreen';
 import { isImperalHttpsUrl } from '../../../components/DevicePairingCard';
 
@@ -13,10 +14,10 @@ describe('sign-in safety', () => {
     expect(isImperalHttpsUrl('')).toBe(false);
   });
   it('failures read as plain words, never a raw status line', () => {
-    expect(signInErrorText(new Error('API Error [401]: invalid credentials'), true)).toBe('Неверная почта или пароль.');
-    expect(signInErrorText(new Error('API Error [429]: too many'), false)).toMatch(/Too many attempts/);
-    expect(signInErrorText(new Error('Failed to fetch'), true)).toMatch(/Нет связи/);
-    expect(signInErrorText(new Error('API Error [502]'), false)).toMatch(/not answering/);
-    expect(signInErrorText(new Error('weird'), true)).not.toMatch(/weird/);
+    setCurrentLocale('ru'); expect(signInErrorText(new Error('API Error [401]: invalid credentials'))).toBe('Неверная почта или пароль.');
+    setCurrentLocale('en'); expect(signInErrorText(new Error('API Error [429]: too many'))).toMatch(/Too many attempts/);
+    setCurrentLocale('ru'); expect(signInErrorText(new Error('Failed to fetch'))).toMatch(/Нет связи/);
+    setCurrentLocale('en'); expect(signInErrorText(new Error('API Error [502]'))).toMatch(/not answering/);
+    setCurrentLocale('ru'); expect(signInErrorText(new Error('weird'))).not.toMatch(/weird/);
   });
 });

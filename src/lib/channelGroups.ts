@@ -1,4 +1,5 @@
 import type { ConversationSummary, RoomGroup } from '../types';
+import { tx } from './i18n';
 
 export type CanonicalChannelKind =
   | 'agents'
@@ -14,8 +15,8 @@ export type CanonicalChannelKind =
 
 export interface ClassifiedChannel {
   id: string;
-  nameEn: string;
-  nameRu: string;
+  /** the channel's name in the language on screen (a room keeps its own name) */
+  name: string;
   kind: CanonicalChannelKind;
   order: number;
 }
@@ -50,8 +51,7 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
     const label = roomName || `Room ${roomId.slice(0, 8)}`;
     return {
       id: roomId,
-      nameEn: label,
-      nameRu: label,
+      name: label,
       kind: 'room',
       order: CHANNEL_ORDER.room,
     };
@@ -65,8 +65,7 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
   ) {
     return {
       id: roomId || `room_${roomName.toLowerCase().replace(/\s+/g, '_')}`,
-      nameEn: roomName,
-      nameRu: roomName,
+      name: roomName,
       kind: 'room',
       order: CHANNEL_ORDER.room,
     };
@@ -80,8 +79,7 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
   if (strVal(conv.id).startsWith('mcp-') || ['mcp', 'agent', 'external-agent'].includes(surface) || kind === 'mcp') {
     return {
       id: 'room_agents',
-      nameEn: 'Agents',
-      nameRu: 'Агенты',
+      name: tx('channelGroups.agents'),
       kind: 'agents',
       order: CHANNEL_ORDER.agents,
     };
@@ -90,8 +88,7 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
   if (kind === 'automation' || ['background', 'automation', 'cron', 'scheduler'].includes(surface)) {
     return {
       id: 'room_automations',
-      nameEn: 'Automations',
-      nameRu: 'Автоматизации',
+      name: tx('channelGroups.automations'),
       kind: 'automation',
       order: CHANNEL_ORDER.automation,
     };
@@ -100,8 +97,7 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
   if (['terminal', 'cli', 'code', 'webbee-code', 'webbee_code'].includes(surface)) {
     return {
       id: 'room_terminal',
-      nameEn: 'Terminal',
-      nameRu: 'Терминал',
+      name: tx('channelGroups.terminal'),
       kind: 'terminal',
       order: CHANNEL_ORDER.terminal,
     };
@@ -110,8 +106,7 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
   if (['desktop', 'webbee-desktop', 'webbee_desktop', 'macos', 'windows', 'linux'].includes(surface)) {
     return {
       id: 'room_desktop',
-      nameEn: 'Desktop',
-      nameRu: 'Десктоп',
+      name: tx('channelGroups.desktop'),
       kind: 'desktop',
       order: CHANNEL_ORDER.desktop,
     };
@@ -120,8 +115,7 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
   if (['web-panel', 'web_panel', 'panel', 'web'].includes(surface)) {
     return {
       id: 'room_panel',
-      nameEn: 'Panel',
-      nameRu: 'Панель',
+      name: tx('channelGroups.panel'),
       kind: 'panel',
       order: CHANNEL_ORDER.panel,
     };
@@ -130,8 +124,7 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
   if (['telegram', 'tg', 'telegram-bot'].includes(surface)) {
     return {
       id: 'room_telegram',
-      nameEn: 'Telegram',
-      nameRu: 'Telegram',
+      name: 'Telegram',
       kind: 'telegram',
       order: CHANNEL_ORDER.telegram,
     };
@@ -146,8 +139,7 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
   ) {
     return {
       id: 'channel:ios',
-      nameEn: 'iPhone',
-      nameRu: 'iPhone',
+      name: 'iPhone',
       kind: 'ios',
       order: CHANNEL_ORDER.ios,
     };
@@ -159,8 +151,7 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
   ) {
     return {
       id: 'channel:mobile',
-      nameEn: 'Android',
-      nameRu: 'Android',
+      name: 'Android',
       kind: 'mobile',
       order: CHANNEL_ORDER.mobile,
     };
@@ -168,8 +159,7 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
 
   return {
     id: 'room_general',
-    nameEn: 'Other',
-    nameRu: 'Прочие',
+    name: tx('channelGroups.other'),
     kind: 'general',
     order: CHANNEL_ORDER.general,
   };
@@ -178,12 +168,8 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
 /**
  * Resolves a human-friendly localized surface label for a conversation row.
  */
-export function formatSurfaceLabel(
-  conv: Partial<ConversationSummary> & Record<string, unknown>,
-  isRu: boolean
-): string {
-  const ch = classifyConversationChannel(conv);
-  return isRu ? ch.nameRu : ch.nameEn;
+export function formatSurfaceLabel(conv: Partial<ConversationSummary> & Record<string, unknown>): string {
+  return classifyConversationChannel(conv).name;
 }
 
 /**
@@ -194,8 +180,7 @@ export function formatSurfaceLabel(
  */
 export function buildChannelGroups(
   conversations: ConversationSummary[],
-  backendRooms: RoomGroup[] = [],
-  isRu = false
+  backendRooms: RoomGroup[] = []
 ): RoomGroup[] {
   const buckets = new Map<string, { order: number; group: RoomGroup }>();
 
@@ -232,7 +217,7 @@ export function buildChannelGroups(
         order: ch.order,
         group: {
           id: ch.id,
-          name: isRu ? ch.nameRu : ch.nameEn,
+          name: ch.name,
           kind: ch.kind,
           conversation_count: 1,
           conversations: [conv],
@@ -251,7 +236,7 @@ export function buildChannelGroups(
  * Always displays iOS devices specifically as "iOS" (or "Apple Watch" for watchOS),
  * never as a generic "mobile" or "phone".
  */
-export function formatSurfaceBadge(surface: string | null | undefined, isRu = false): string {
+export function formatSurfaceBadge(surface: string | null | undefined): string {
   const s = (surface || '').trim().toLowerCase();
   if (!s) return '';
   if (s === 'ios' || s === 'ios-phone' || s === 'ios-pad' || s === 'iphone' || s === 'ipad') {
@@ -264,16 +249,16 @@ export function formatSurfaceBadge(surface: string | null | undefined, isRu = fa
     return 'Android';
   }
   if (s === 'web-panel' || s === 'panel' || s === 'web') {
-    return isRu ? 'Панель' : 'Panel';
+    return tx('channelGroups.panel');
   }
   if (s === 'desktop' || s === 'macos' || s === 'windows' || s === 'linux') {
-    return isRu ? 'Десктоп' : 'Desktop';
+    return tx('channelGroups.desktop');
   }
   if (s === 'telegram' || s === 'tg' || s === 'telegram-bot') {
     return 'Telegram';
   }
   if (s === 'terminal' || s === 'cli' || s === 'webbee-code' || s === 'mcp') {
-    return isRu ? 'Терминал' : 'Terminal';
+    return tx('channelGroups.terminal');
   }
   return surface ? surface.trim() : '';
 }
@@ -282,42 +267,42 @@ export function formatSurfaceBadge(surface: string | null | undefined, isRu = fa
  * Where a chat or a message came from, as a person says it (owner 12-12: "Telegram, Desktop, General - непонятно
  * что это"): "from Telegram", "on the desktop", "from iPhone"... A chat with no particular source says nothing ('').
  */
-export function originPhrase(kind: string, isRu: boolean, roomName?: string): string {
+export function originPhrase(kind: string, roomName?: string): string {
   switch (kind) {
     case 'telegram':
-      return isRu ? 'из Telegram' : 'from Telegram';
+      return tx('channelGroups.from_telegram');
     case 'desktop':
-      return isRu ? 'с десктопа' : 'from the desktop';
+      return tx('channelGroups.from_the_desktop');
     case 'panel':
-      return isRu ? 'из панели' : 'from the panel';
+      return tx('channelGroups.from_the_panel');
     case 'ios':
-      return isRu ? 'с iPhone' : 'from iPhone';
+      return tx('channelGroups.from_iphone');
     case 'mobile':
-      return isRu ? 'с Android' : 'from Android';
+      return tx('channelGroups.from_android');
     case 'terminal':
-      return isRu ? 'из терминала' : 'from the terminal';
+      return tx('channelGroups.from_the_terminal');
     case 'automation':
-      return isRu ? 'автоматизация' : 'automation';
+      return tx('channelGroups.automation');
     case 'agents':
-      return isRu ? 'чат агента' : "an agent's chat";
+      return tx('channelGroups.an_agent_s_chat');
     case 'room':
-      return roomName ? (isRu ? `комната «${roomName}»` : `room “${roomName}”`) : '';
+      return roomName ? (tx('channelGroups.room', { roomName })) : '';
     default:
       return '';
   }
 }
 
 /** The tooltip that says what the source means. */
-export function originHint(kind: string, isRu: boolean): string {
-  const where = originPhrase(kind, isRu);
-  if (!where) return isRu ? 'Чат без особого источника' : 'A chat with no particular source';
-  return isRu ? `Чат начат ${where}` : `Chat started ${where}`;
+export function originHint(kind: string): string {
+  const where = originPhrase(kind);
+  if (!where) return tx('channelGroups.a_chat_with_no_particular');
+  return tx('channelGroups.chat_started', { where });
 }
 
 /** A message's source, or '' when it is the same as the message before it (no need to repeat it each time). */
-export function messageOriginPhrase(surface: string | null | undefined, prevSurface: string | null | undefined, isRu: boolean): string {
+export function messageOriginPhrase(surface: string | null | undefined, prevSurface: string | null | undefined): string {
   const kind = classifyConversationChannel({ surface: surface ?? '' } as Record<string, unknown>).kind;
   const prevKind = prevSurface ? classifyConversationChannel({ surface: prevSurface } as Record<string, unknown>).kind : null;
   if (prevKind === kind) return '';
-  return originPhrase(kind, isRu);
+  return originPhrase(kind);
 }

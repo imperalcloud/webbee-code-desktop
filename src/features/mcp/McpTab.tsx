@@ -17,6 +17,7 @@ import {
   CatalogToolbar,
   CatalogToolbarButton,
 } from '../../components/CatalogPage';
+import { tx } from '../../lib/i18n';
 
 type McpStatusFilter = 'all' | 'connected' | 'not_tested' | 'error';
 
@@ -40,8 +41,7 @@ export function McpTab({ servers, setServers }: McpTabProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<McpStatusFilter>('all');
   const [reloading, setReloading] = useState(false);
-  const { t, locale } = useI18n();
-  const isRu = locale === 'ru';
+  const { t } = useI18n();
 
   const filteredServers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -83,7 +83,7 @@ export function McpTab({ servers, setServers }: McpTabProps) {
     } catch (e: unknown) {
       setStatusMessage({
         type: 'error',
-        text: `${isRu ? 'Не удалось прочитать список MCP-серверов' : 'Failed to read MCP servers'}: ${String(e)}`,
+        text: `${tx('mcpTab.failed_to_read_mcp_servers')}: ${String(e)}`,
       });
     } finally {
       setReloading(false);
@@ -226,14 +226,13 @@ export function McpTab({ servers, setServers }: McpTabProps) {
   };
 
   const statusOf = (server: McpServerConfig): { label: string; tone: AppCardTone } => {
-    if (server.enabled === false) return { label: isRu ? 'Выключен' : 'Disabled', tone: 'default' };
-    if (server.status === 'connected') return { label: isRu ? 'Подключён' : 'Connected', tone: 'success' };
-    if (server.status === 'error') return { label: isRu ? 'Ошибка' : 'Error', tone: 'danger' };
-    return { label: isRu ? 'Не проверен' : 'Not tested', tone: 'default' };
+    if (server.enabled === false) return { label: tx('mcpTab.disabled'), tone: 'default' };
+    if (server.status === 'connected') return { label: tx('mcpTab.connected'), tone: 'success' };
+    if (server.status === 'error') return { label: tx('mcpTab.error'), tone: 'danger' };
+    return { label: tx('mcpTab.not_tested'), tone: 'default' };
   };
 
-  const inputClass =
-    'h-8 rounded-lg border border-hair bg-panel px-3 text-xs text-body placeholder:text-muted focus:outline-none focus:border-[var(--imp-color-primary)]';
+  const inputClass = 'control-base';
 
   return (
     <CatalogPage
@@ -242,18 +241,18 @@ export function McpTab({ servers, setServers }: McpTabProps) {
         <CatalogToolbar
           search={search}
           onSearch={setSearch}
-          placeholder={isRu ? 'Поиск MCP-серверов...' : 'Search MCP servers...'}
+          placeholder={tx('mcpTab.search_mcp_servers')}
           clearLabel={t('apps.close')}
           filters={
             <CatalogSelect<McpStatusFilter>
-              label={isRu ? 'Статус' : 'Status'}
+              label={tx('mcpTab.status')}
               value={statusFilter}
               onChange={setStatusFilter}
               options={[
-                { value: 'all', label: isRu ? 'Все' : 'All' },
-                { value: 'connected', label: isRu ? 'Подключён' : 'Connected' },
-                { value: 'not_tested', label: isRu ? 'Не проверен' : 'Not tested' },
-                { value: 'error', label: isRu ? 'Ошибка' : 'Error' },
+                { value: 'all', label: tx('mcpTab.all') },
+                { value: 'connected', label: tx('mcpTab.connected') },
+                { value: 'not_tested', label: tx('mcpTab.not_tested') },
+                { value: 'error', label: tx('mcpTab.error') },
               ]}
             />
           }
@@ -261,18 +260,16 @@ export function McpTab({ servers, setServers }: McpTabProps) {
             <>
               <CatalogToolbarButton
                 icon={<Zap className="h-3.5 w-3.5 text-primary" />}
-                label={isRu ? 'Подключить Imperal MCP' : 'Add Imperal MCP'}
+                label={tx('mcpTab.add_imperal_mcp')}
                 title={
-                  isRu
-                    ? 'Добавить готовый сервер imperal-mcp и проверить подключение'
-                    : 'Add the ready imperal-mcp server and test the connection'
+                  tx('mcpTab.add_the_ready_imperal_mcp')
                 }
                 onClick={() => void handleQuickConnectImperal()}
               />
               <CatalogToolbarButton
                 primary
                 icon={<Plus className="h-3.5 w-3.5" />}
-                label={isRu ? 'Добавить сервер' : 'Add server'}
+                label={tx('mcpTab.add_server')}
                 onClick={() => setShowAddForm(!showAddForm)}
               />
             </>
@@ -293,42 +290,40 @@ export function McpTab({ servers, setServers }: McpTabProps) {
 
       {/* Add Server Form */}
       {showAddForm && (
-        <div className="rounded-xl border border-hair bg-panel p-4 flex flex-col gap-3">
+        <div className="surface border p-4 flex flex-col gap-3">
           <h2 className="text-sm font-semibold text-body">
-            {isRu ? 'Новый MCP-сервер' : 'New MCP server'}
+            {tx('mcpTab.new_mcp_server')}
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <input
               type="text"
-              placeholder={isRu ? 'Название (например, Postgres MCP)' : 'Server name (e.g. Postgres MCP)'}
+              placeholder={tx('mcpTab.server_name_e_g_postgres')}
               value={newServerName}
               onChange={e => setNewServerName(e.target.value)}
-              className={inputClass}
+              data-size="sm" className={inputClass}
             />
             <input
               type="text"
-              placeholder={isRu ? 'Команда (например, npx или docker)' : 'Command (e.g. npx or docker)'}
+              placeholder={tx('mcpTab.command_e_g_npx_or')}
               value={newServerCommand}
               onChange={e => setNewServerCommand(e.target.value)}
-              className={inputClass}
+              data-size="sm" className={inputClass}
             />
             <input
               type="text"
               placeholder={
-                isRu
-                  ? 'Аргументы (например, -y @modelcontextprotocol/server-postgres)'
-                  : 'Arguments (e.g. -y @modelcontextprotocol/server-postgres)'
+                tx('mcpTab.arguments_e_g_y_modelcontextprotocol')
               }
               value={newServerArgs}
               onChange={e => setNewServerArgs(e.target.value)}
-              className={inputClass}
+              data-size="sm" className={inputClass}
             />
           </div>
           <div className="flex justify-end gap-2">
-            <AppCardButton label={isRu ? 'Отмена' : 'Cancel'} onClick={() => setShowAddForm(false)} />
+            <AppCardButton label={tx('mcpTab.cancel')} onClick={() => setShowAddForm(false)} />
             <AppCardButton
               variant="primary"
-              label={isRu ? 'Сохранить сервер' : 'Save server'}
+              label={tx('mcpTab.save_server')}
               onClick={() => void handleAddServer()}
             />
           </div>
@@ -339,17 +334,11 @@ export function McpTab({ servers, setServers }: McpTabProps) {
         <UiEmpty
           title={
             servers.length === 0
-              ? isRu
-                ? 'MCP-серверы ещё не добавлены'
-                : 'No MCP servers yet'
-              : isRu
-                ? 'Нет серверов по этому запросу'
-                : 'No MCP servers match your search'
+              ? tx('mcpTab.no_mcp_servers_yet')
+              : tx('mcpTab.no_mcp_servers_match_your')
           }
           description={
-            isRu
-              ? 'Подключите внешние инструменты, базы данных и сервисы - они станут доступны агенту в терминале и сессиях.'
-              : 'Connect external tools, databases and services - they become available to the agent in the terminal and sessions.'
+            tx('mcpTab.connect_external_tools_databases_and')
           }
         />
       ) : (
@@ -360,9 +349,9 @@ export function McpTab({ servers, setServers }: McpTabProps) {
             const toolCount = server.tool_count ?? server.tools_count ?? (tools.length || undefined);
             const isError = server.status === 'error';
             const description = isError
-              ? server.last_message || (isRu ? 'Сервер не ответил' : 'The server did not respond')
+              ? server.last_message || (tx('mcpTab.the_server_did_not_respond'))
               : tools.length > 0
-                ? `${isRu ? 'Инструменты' : 'Tools'}: ${tools.join(', ')}`
+                ? `${tx('mcpTab.tools')}: ${tools.join(', ')}`
                 : server.last_message;
             const remote = server.type === 'http' || server.type === 'sse' || Boolean(server.url);
             return (
@@ -380,29 +369,23 @@ export function McpTab({ servers, setServers }: McpTabProps) {
                 description={description}
                 descriptionTone={isError ? 'danger' : 'muted'}
                 descriptionFallback={
-                  isRu
-                    ? 'Ещё не проверен - нажмите «Проверить», чтобы увидеть инструменты сервера.'
-                    : 'Not tested yet - press Test to list the tools of this server.'
+                  tx('mcpTab.not_tested_yet_press_test')
                 }
                 meta={{
                   category: {
                     label: remote
-                      ? isRu
-                        ? `Удалённый (${server.type || 'http'})`
-                        : `Remote (${server.type || 'http'})`
-                      : isRu
-                        ? 'Локальный (stdio)'
-                        : 'Local (stdio)',
+                      ? tx('mcpTab.remote', { p: server.type || 'http' })
+                      : tx('mcpTab.local_stdio'),
                   },
                   tools: toolCount,
-                  toolsTitle: tools.length > 0 ? tools.join(', ') : isRu ? 'Инструменты' : 'Tools',
+                  toolsTitle: tools.length > 0 ? tools.join(', ') : tx('mcpTab.tools'),
                 }}
                 secondary={
                   <AppCardConfirmButton
-                    label={isRu ? 'Удалить' : 'Remove'}
-                    confirmLabel={isRu ? 'Подтвердить удаление?' : 'Confirm removal?'}
+                    label={tx('mcpTab.remove')}
+                    confirmLabel={tx('mcpTab.confirm_removal')}
                     icon={<Trash2 className="h-3 w-3" />}
-                    title={isRu ? 'Удалить сервер' : 'Remove server'}
+                    title={tx('mcpTab.remove_server')}
                     onConfirm={() => void handleDeleteServer(server.id)}
                   />
                 }
@@ -410,9 +393,9 @@ export function McpTab({ servers, setServers }: McpTabProps) {
                   <AppCardButton
                     variant="primary"
                     label={
-                      testing ? (isRu ? 'Подключение...' : 'Connecting...') : isRu ? 'Проверить' : 'Test'
+                      testing ? (tx('mcpTab.connecting')) : tx('mcpTab.test')
                     }
-                    title={isRu ? 'Проверить подключение' : 'Test connection'}
+                    title={tx('mcpTab.test_connection')}
                     icon={<Play className="h-3 w-3" />}
                     busy={testing}
                     onClick={() => void handleTestServer(server.id)}

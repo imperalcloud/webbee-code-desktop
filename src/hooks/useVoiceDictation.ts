@@ -10,6 +10,7 @@ import {
   VOICE_SPEED_STORAGE_KEY,
   type VoicePlaybackSpeed,
 } from '../features/mobile/mobileVoice';
+import { tx } from '../lib/i18n';
 
 export type ComposerSendShortcut = 'enter' | 'mod_enter';
 
@@ -53,7 +54,6 @@ export function saveVoiceAutoSendPref(next: boolean): void {
 }
 
 export interface UseVoiceDictationOptions {
-  isRu: boolean;
   /** Called when speech is recognized and user chose auto-send (or tapped Send while recording). */
   onAutoSend: (text: string) => void | Promise<void>;
   /** Called when speech is recognized and should be inserted into the prompt input. */
@@ -87,7 +87,6 @@ const IDLE_BANDS = new Array<number>(14).fill(0.08);
  * Chats and Webbee Code Agents.
  */
 export function useVoiceDictation({
-  isRu,
   onAutoSend,
   onInsertText,
   onError,
@@ -206,7 +205,7 @@ export function useVoiceDictation({
         void invokeCommand('update_live_activity', {
           phase: 'transcribing',
           mode: 'push',
-          subtitle: isRu ? 'Распознаю голос…' : 'Transcribing…',
+          subtitle: tx('useVoiceDictation.transcribing'),
           transcript: '',
           reply: '',
         }).catch(() => {});
@@ -216,9 +215,7 @@ export function useVoiceDictation({
         const clip = await rec.stop();
         if (!isValidRecordedClip(clip)) {
           onError?.(
-            isRu
-              ? 'Слишком короткая или пустая запись — говорите чуть дольше.'
-              : 'Recording too short or empty — please speak a bit longer.'
+            tx('useVoiceDictation.recording_too_short_or_empty')
           );
           return;
         }
@@ -250,9 +247,7 @@ export function useVoiceDictation({
           }
         } else {
           onError?.(
-            isRu
-              ? 'Не удалось распознать речь — попробуйте говорить чуть ближе к микрофону.'
-              : 'No speech detected — please try speaking a bit closer to the microphone.'
+            tx('useVoiceDictation.no_speech_detected_please_try')
           );
         }
       } catch (err) {
@@ -264,7 +259,7 @@ export function useVoiceDictation({
         }
       }
     },
-    [isRu, onAutoSend, onError, onInsertText, stopTimer]
+    [onAutoSend, onError, onInsertText, stopTimer]
   );
 
   const toggleRecord = useCallback(async () => {
@@ -276,9 +271,7 @@ export function useVoiceDictation({
 
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       onError?.(
-        isRu
-          ? 'Запись с микрофона недоступна в этой среде.'
-          : 'Microphone recording is unavailable in this runtime.'
+        tx('useVoiceDictation.microphone_recording_is_unavailable_in')
       );
       return;
     }
@@ -305,7 +298,7 @@ export function useVoiceDictation({
         void invokeCommand('update_live_activity', {
           phase: 'listening',
           mode: 'push',
-          subtitle: isRu ? 'Диктовка голосом…' : 'Voice dictation…',
+          subtitle: tx('useVoiceDictation.voice_dictation'),
           transcript: '',
           reply: '',
         }).catch(() => {});
@@ -318,7 +311,7 @@ export function useVoiceDictation({
       setBands(IDLE_BANDS);
       onError?.(err instanceof Error ? err.message : String(err));
     }
-  }, [isRu, onError, recording, stopAndTranscribe, stopTimer]);
+  }, [onError, recording, stopAndTranscribe, stopTimer]);
 
   const finishAndSend = useCallback(async () => {
     if (recording && recorderRef.current) {

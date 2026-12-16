@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { api } from './api';
 import { invokeCommand, isTauriEnvironment } from './bridge';
 import { isPreviewRuntime } from './ui-helpers';
+import { tx } from './i18n';
 
 export interface HeldCommand {
   req_id: string;
@@ -75,7 +76,7 @@ export async function heldCommands(sessionId?: string): Promise<HeldCommand[]> {
  * terminal's own code does it in its executor (the kernel gives the number, the folder takes the job's name, the
  * wait ends; the process is not touched). One line per command says what happened.
  */
-export async function sendToBackground(sessionId: string, _isRu: boolean): Promise<string[]> {
+export async function sendToBackground(sessionId: string): Promise<string[]> {
   const lines = await invokeCommand<string[]>('agent_to_background', { session_id: sessionId }).catch((err) => [String(err)]);
   changed();
   return lines;
@@ -229,9 +230,9 @@ export function useLocalWork(enabled = true): LocalWork {
 }
 
 /** "3 min 12 s" / "45 s" */
-export function sinceText(startedSecs: number, isRu: boolean, nowMs = Date.now()): string {
+export function sinceText(startedSecs: number, nowMs = Date.now()): string {
   const secs = Math.max(0, Math.floor(nowMs / 1000 - startedSecs));
-  if (secs >= 3600) return isRu ? `${Math.floor(secs / 3600)} ч ${Math.floor((secs % 3600) / 60)} мин` : `${Math.floor(secs / 3600)} h ${Math.floor((secs % 3600) / 60)} min`;
-  if (secs >= 60) return isRu ? `${Math.floor(secs / 60)} мин ${secs % 60} с` : `${Math.floor(secs / 60)} min ${secs % 60} s`;
-  return isRu ? `${secs} с` : `${secs} s`;
+  if (secs >= 3600) return tx('localJobs.h_min', { p: Math.floor(secs / 3600), p2: Math.floor((secs % 3600) / 60) });
+  if (secs >= 60) return tx('localJobs.min_s', { p: Math.floor(secs / 60), p2: secs % 60 });
+  return tx('localJobs.s', { secs });
 }

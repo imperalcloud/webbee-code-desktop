@@ -6,6 +6,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import type { ResolvedLocale } from '../../lib/ui-helpers';
+import { textGroup, tx } from '../../lib/i18n';
 
 export type MobilePrimaryTab = 'hub' | 'verify' | 'apps' | 'settings';
 
@@ -25,20 +26,6 @@ export interface MobileBottomNavProps {
   tabs?: MobileTabItem[];
 }
 
-const DEFAULT_LABELS: Record<ResolvedLocale, Record<MobilePrimaryTab, string>> = {
-  en: {
-    hub: 'Hub',
-    verify: 'Verify',
-    apps: 'Apps',
-    settings: 'Settings',
-  },
-  ru: {
-    hub: 'Хаб',
-    verify: 'Центр',
-    apps: 'Приложения',
-    settings: 'Настройки',
-  },
-};
 
 function TabIcon({ id, active }: { id: MobilePrimaryTab; active: boolean }) {
   const cls = active ? 'h-5 w-5 stroke-[2.25]' : 'h-5 w-5 stroke-[1.75]';
@@ -61,7 +48,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   verifyBadgeCount = 0,
   tabs,
 }) => {
-  const labels = DEFAULT_LABELS[locale] ?? DEFAULT_LABELS.en;
+  const labels = textGroup<Record<MobilePrimaryTab, string>>(locale, 'mobile.tabs.');
   const resolvedTabs: MobileTabItem[] = tabs ?? [
     { id: 'hub', label: labels.hub },
     { id: 'verify', label: labels.verify, badgeCount: verifyBadgeCount },
@@ -71,7 +58,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 
   return (
     <nav
-      aria-label={locale === 'ru' ? 'Основная навигация' : 'Primary navigation'}
+      aria-label={tx('mobileBottomNav.primary_navigation')}
       data-testid="mobile-bottom-nav"
       className="imp-mobile-tabbar"
       style={{ '--imp-tab-count': resolvedTabs.length } as React.CSSProperties}

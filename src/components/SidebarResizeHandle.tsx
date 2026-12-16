@@ -84,7 +84,7 @@ export const SidebarResizeHandle: React.FC<SidebarResizeHandleProps> = ({ width,
         onPreview(HISTORY_WIDTH.default);
         onCommit(HISTORY_WIDTH.default);
       }}
-      className="absolute top-0 right-0 h-full w-1.5 z-20 cursor-col-resize select-none touch-none bg-transparent hover:bg-[var(--imp-color-primary)]/35 focus-visible:bg-[var(--imp-color-primary)]/50 focus-visible:outline-none transition-colors"
+      className="absolute top-0 right-0 h-full w-1.5 z-20 cursor-col-resize select-none touch-none bg-transparent hover:bg-primary/35 focus-visible:bg-primary/50 focus-visible:outline-none transition-colors"
     />
   );
 };

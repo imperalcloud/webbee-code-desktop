@@ -2,19 +2,19 @@ import { isLiveConfirmation } from './liveConfirmations';
 import { canReleaseOnThisDevice, needsDeviceRelease, signDecision } from '../../lib/deviceRelease';
 
 /** Why the cloud did not take a decision, in plain words (spec 5.4) - never a bare "HTTP 403". */
-export function decisionErrorText(err: { status: number; detail: string; code?: string }, isRu: boolean): string {
+export function decisionErrorText(err: { status: number; detail: string; code?: string }): string {
   const human = err.detail && !/^HTTP \d+$/.test(err.detail) && !/^[A-Za-z_]+$/.test(err.detail) ? err.detail : '';
   const code = (err.code || '').toLowerCase();
-  if (err.status === 401) return isRu ? 'Вход истёк - войди заново и повтори.' : 'Your sign-in expired - sign in again and retry.';
-  if (err.status === 404) return isRu ? 'Этого подтверждения уже нет.' : 'This confirmation is no longer there.';
-  if (err.status === 410 || code.includes('expired')) return isRu ? 'Время на решение вышло.' : 'The time to decide has run out.';
-  if (err.status === 429) return isRu ? 'Слишком часто - попробуй через минуту.' : 'Too many tries - try again in a minute.';
+  if (err.status === 401) return tx('useVerificationCenter.your_sign_in_expired_sign');
+  if (err.status === 404) return tx('useVerificationCenter.this_confirmation_is_no_longer');
+  if (err.status === 410 || code.includes('expired')) return tx('useVerificationCenter.the_time_to_decide_has');
+  if (err.status === 429) return tx('useVerificationCenter.too_many_tries_try_again');
   if (code.includes('device') || code.includes('assertion'))
-    return isRu ? 'Облако не приняло подтверждение с этого компьютера.' + (human ? ` ${human}` : '') : 'The cloud did not accept this computer’s confirmation.' + (human ? ` ${human}` : '');
-  if (err.status === 403) return human || (isRu ? 'У тебя нет права решать это.' : 'You may not decide this.');
-  if (err.status === 422) return isRu ? `Облако не приняло ответ${human ? `: ${human}` : '.'}` : `The cloud did not take the answer${human ? `: ${human}` : '.'}`;
-  if (err.status >= 500) return isRu ? 'Облако сейчас не отвечает - попробуй ещё раз.' : 'The cloud does not answer now - try again.';
-  return human || (isRu ? `Не получилось (код ${err.status}).` : `It did not work (code ${err.status}).`);
+    return tx('useVerificationCenter.the_cloud_did_not_accept_this_computer') + (human ? ` ${human}` : '');
+  if (err.status === 403) return human || (tx('useVerificationCenter.you_may_not_decide_this'));
+  if (err.status === 422) return tx('useVerificationCenter.the_cloud_did_not_take', { p: human ? `: ${human}` : '.' });
+  if (err.status >= 500) return tx('useVerificationCenter.the_cloud_does_not_answer');
+  return human || (tx('useVerificationCenter.it_did_not_work_code', { status: err.status }));
 }
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -33,6 +33,7 @@ import type {
   OrchestraRoomSummary,
   VerificationSnapshot,
 } from './types';
+import { tx } from '../../lib/i18n';
 
 export interface UseVerificationCenterOptions {
   /** Bearer JWT for auth.imperal.io. When absent and previewMode is false, client stays unauthenticated. */
@@ -256,12 +257,12 @@ export function useVerificationCenter(
         const approving = decision === 'approve' || decision === 'confirm' || decision === 'accept';
         if (approving && needsDeviceRelease(gate) && canReleaseOnThisDevice() && gate && !options?.deviceAssertion) {
           try {
-            opts = { ...(options ?? {}), ...(await signDecision(gate, 'approve', Boolean(options?.isRu))) };
+            opts = { ...(options ?? {}), ...(await signDecision(gate, 'approve')) };
           } catch (err) {
             return {
               ok: false,
               error:
-                (options?.isRu ? 'Не подтверждено на этом компьютере: ' : 'Not confirmed on this computer: ') +
+                tx('useVerificationCenter.not_confirmed_on_this_computer') +
                 (err instanceof Error ? err.message : String(err)),
             };
           }
@@ -299,7 +300,7 @@ export function useVerificationCenter(
             void refresh();
             return { ok: false, alreadyResolved: true, error: err.detail };
           }
-          return { ok: false, error: decisionErrorText(err, Boolean(options?.isRu)) };
+          return { ok: false, error: decisionErrorText(err) };
         }
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       } finally {

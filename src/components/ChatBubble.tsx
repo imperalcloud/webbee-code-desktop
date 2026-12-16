@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { Check, Copy, Square, Volume2 } from 'lucide-react';
 import { UiMarkdown } from '../lib/ui-helpers';
 import { WebbeeAvatar } from './WebbeeAvatar';
-import { ANSWER_COLUMN, AVATAR_GUTTER, MESSAGE_TEXT, USER_COLUMN } from './chatLayout';
+import { ANSWER_COLUMN, AVATAR_GUTTER, MESSAGE_TEXT, USER_COLUMN, USER_ROW_MEASURE } from './chatLayout';
+import { tx } from '../lib/i18n';
 
 /**
  * The one message bubble of every chat (owner 12-13: the agent chat looked like another product - other sizes,
@@ -19,7 +20,6 @@ export interface ChatBubbleProps {
   showAvatar?: boolean;
   /** space between this bubble and the one before (a new speaker starts further away) */
   gapClass?: string;
-  isRu: boolean;
   /** read-aloud: on when this bubble is being spoken */
   speaking?: boolean;
   onSpeak?: () => void;
@@ -51,7 +51,6 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
   radiusClass,
   showAvatar = true,
   gapClass = '',
-  isRu,
   speaking = false,
   onSpeak,
   speakLabel,
@@ -65,12 +64,12 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
   const isUser = role === 'user';
   const [copied, setCopied] = useState(false);
   const radius = radiusClass || (isUser ? DEFAULT_USER_RADIUS : DEFAULT_ASSISTANT_RADIUS);
-  const speakText = speaking ? (isRu ? 'Остановить озвучку' : 'Stop playback') : speakLabel || (isRu ? 'Озвучить' : 'Read aloud');
+  const speakText = speaking ? (tx('chatBubble.stop_playback')) : speakLabel || (tx('chatBubble.read_aloud'));
 
   return (
     <div
       data-testid={testId}
-      className={`group/msg flex ${isUser ? 'justify-end' : 'justify-start'} ${gapClass}`}
+      className={`group/msg flex ${isUser ? `justify-end ${USER_ROW_MEASURE}` : 'justify-start'} ${gapClass}`}
       onMouseEnter={() => onHoverChange?.(true)}
       onMouseLeave={() => onHoverChange?.(false)}
     >
@@ -85,13 +84,13 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
         {above}
         <div
           className={`group relative px-3.5 py-2.5 ${MESSAGE_TEXT} select-text ${radius} ${
-            isUser ? 'bg-blue-600 text-white shadow-sm' : 'bg-panel border border-hair text-body'
-          }`}
+ isUser ? 'bg-primary text-on-primary shadow-sm' : 'bg-panel border border-hair text-body'
+ }`}
         >
           <div
             className={`${
-              speaking ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
-            } transition-opacity absolute -top-3 ${isUser ? 'left-2' : 'right-2'} flex items-center gap-0.5 rounded-lg border border-hair bg-panel px-1 py-0.5 shadow-md select-none`}
+ speaking ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+ } transition-opacity absolute -top-3 ${isUser ? 'left-2' : 'right-2'} flex items-center gap-0.5 rounded-lg border border-hair bg-panel px-1 py-0.5 shadow-md select-none`}
           >
             <button
               type="button"
@@ -100,19 +99,19 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
                 setCopied(true);
                 window.setTimeout(() => setCopied(false), 1500);
               }}
-              className="p-1 rounded text-muted hover:text-body"
-              title={isRu ? 'Копировать' : 'Copy'}
-              aria-label={isRu ? 'Копировать' : 'Copy'}
+              data-size="xs" className="button-ghost icon-btn"
+              title={tx('chatBubble.copy')}
+              aria-label={tx('chatBubble.copy')}
             >
-              {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+              {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
             </button>
             {onSpeak && (
               <button
                 type="button"
                 onClick={onSpeak}
                 className={`p-1 rounded transition-colors ${
-                  speaking ? 'text-primary bg-[var(--imp-color-primary)]/12' : 'text-muted hover:text-body'
-                }`}
+ speaking ? 'text-primary bg-primary/12' : 'text-muted hover:text-body'
+ }`}
                 title={speakText}
                 aria-label={speakText}
               >

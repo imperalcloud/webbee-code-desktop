@@ -1,19 +1,19 @@
 import React, { useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Folder, FolderOpen, Pencil, Plus, Share2, Trash2, Users, X } from 'lucide-react';
+import { Bot, Check, ChevronDown, ChevronRight, Folder, FolderOpen, MessageSquare, Pencil, Plus, Settings, Share2, Trash2, Users, X } from 'lucide-react';
+import { Menu } from '@imperal/ui-kit/controls';
+import { tx } from '../lib/i18n';
 
 /**
- * One project row for every list of projects (Chats and Coworking, owner 12-12: "единый стиль"): folder, name,
- * shared mark, chat count, and on hover - new chat in this project, share this project, rename, delete (asks
- * first; the chats stay). Rename and the delete question live inside the row.
+ * One project row for every list of projects (owner 12-12: "единый стиль"; 12-16: calm): folder, name, a pencil to
+ * rename it, who it is shared with - and on the right only + (a new chat or agent in it) and the gear (invite, rename,
+ * delete, which asks first; the chats stay). Rename and the delete question live inside the row.
  */
 export const ProjectRow: React.FC<{
   id: string;
   name: string;
-  isRu: boolean;
   active?: boolean;
   expanded?: boolean;
   dropTarget?: boolean;
-  count?: number;
   shared?: boolean;
   sharedCount?: number;
   sharedTitle?: string;
@@ -21,17 +21,16 @@ export const ProjectRow: React.FC<{
   onToggle?: () => void;
   onSelect: () => void;
   onNewChat?: () => void;
+  onNewAgent?: () => void;
   onShare?: () => void;
   onRename?: (name: string) => void;
   onDelete?: () => void;
 }> = ({
   id,
   name,
-  isRu,
   active,
   expanded,
   dropTarget,
-  count,
   shared,
   sharedCount,
   sharedTitle,
@@ -39,6 +38,7 @@ export const ProjectRow: React.FC<{
   onToggle,
   onSelect,
   onNewChat,
+  onNewAgent,
   onShare,
   onRename,
   onDelete,
@@ -50,14 +50,14 @@ export const ProjectRow: React.FC<{
 
   return (
     <>
-      <div className="group flex items-center justify-between gap-1 px-1.5 py-1.5 text-xs">
+      <div className="group flex items-center justify-between gap-1 px-1.5 py-1 min-h-8 text-xs">
         {onToggle && (
           <button
             type="button"
             data-testid={`chat-project-toggle-${id}`}
             onClick={onToggle}
-            className="p-0.5 rounded text-muted hover:text-body hover:bg-card shrink-0"
-            aria-label={expanded ? (isRu ? 'Свернуть проект' : 'Collapse project') : isRu ? 'Раскрыть проект' : 'Expand project'}
+            data-size="xs" className="icon-btn button-ghost"
+            aria-label={expanded ? (tx('projectRow.collapse_project')) : tx('projectRow.expand_project')}
             aria-expanded={expanded}
           >
             {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
@@ -83,72 +83,22 @@ export const ProjectRow: React.FC<{
                 if (e.key === 'Escape') setEditing(false);
               }}
               autoFocus
-              className="flex-1 min-w-0 bg-panel border border-[var(--imp-color-primary)]/45 rounded px-1.5 py-0.5 text-xs text-body focus:outline-none"
+              data-size="sm" className="control-base flex-1 min-w-0"
             />
-            <button type="submit" disabled={!draft.trim()} className="p-0.5 rounded text-primary hover:bg-card disabled:opacity-40" title={isRu ? 'Сохранить новое имя' : 'Save the new name'}>
+            <button type="submit" disabled={!draft.trim()} data-size="xs" className="icon-btn button-ghost text-primary" title={tx('projectRow.save_the_new_name')}>
               <Check className="h-3 w-3" />
             </button>
-            <button type="button" onClick={() => setEditing(false)} className="p-0.5 rounded text-muted hover:text-body hover:bg-card" title={isRu ? 'Отмена' : 'Cancel'}>
+            <button type="button" onClick={() => setEditing(false)} data-size="xs" className="icon-btn button-ghost" title={tx('projectRow.cancel')}>
               <X className="h-3 w-3" />
             </button>
           </form>
         ) : (
-          <button type="button" data-testid={`project-row-${id}`} onClick={onSelect} className="flex-1 min-w-0 flex items-center gap-1.5 text-left">
-            {expanded ? <FolderOpen className={`h-3.5 w-3.5 shrink-0 ${iconTone}`} /> : <Folder className={`h-3.5 w-3.5 shrink-0 ${iconTone}`} />}
-            <span className="truncate font-medium text-body">{name}</span>
-            {pendingCloud && (
-              <span className="h-2 w-2 rounded-full bg-amber-400 shrink-0" title={isRu ? 'Проект пока только на этом устройстве' : 'This project is on this device only so far'} />
-            )}
-            {shared && (
-              <span
-                data-testid={`chat-project-shared-badge-${id}`}
-                className="inline-flex items-center gap-0.5 px-1 rounded bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 text-2xs text-primary shrink-0"
-                title={sharedTitle || (isRu ? 'Общий проект' : 'Shared project')}
-              >
-                <Users className="h-2.5 w-2.5 shrink-0" />
-                {sharedCount ? <span>{sharedCount}</span> : null}
-              </span>
-            )}
-            {count != null && (
-              <span className="text-2xs font-mono text-subtle px-1 rounded bg-panel border border-hair shrink-0" title={isRu ? 'Чатов в проекте' : 'Chats in the project'}>
-                {count}
-              </span>
-            )}
-          </button>
-        )}
-        {!editing && (
-          <div className={`${confirmDelete ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'} items-center gap-0.5 shrink-0`}>
-            {onNewChat && (
-              <button
-                type="button"
-                data-testid={`chat-project-new-chat-${id}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onNewChat();
-                }}
-                className="p-0.5 rounded text-muted hover:text-primary hover:bg-card"
-                title={isRu ? 'Новый чат в этом проекте' : 'New chat in this project'}
-                aria-label={isRu ? 'Новый чат в этом проекте' : 'New chat in this project'}
-              >
-                <Plus className="h-3 w-3" />
-              </button>
-            )}
-            {onShare && (
-              <button
-                type="button"
-                data-testid={`chat-project-share-btn-${id}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setConfirmDelete(false);
-                  onShare();
-                }}
-                className={`p-0.5 rounded hover:bg-card ${shared ? 'text-primary' : 'text-muted hover:text-primary'}`}
-                title={isRu ? 'Пригласить людей и агентов в этот проект' : 'Invite people and agents to this project'}
-                aria-label={isRu ? 'Пригласить людей и агентов в этот проект' : 'Invite people and agents to this project'}
-              >
-                <Share2 className="h-3 w-3" />
-              </button>
-            )}
+          <div className="flex-1 min-w-0 flex items-center gap-1">
+            <button type="button" data-testid={`project-row-${id}`} onClick={onSelect} className="min-w-0 flex items-center gap-1.5 text-left">
+              {expanded ? <FolderOpen className={`h-3.5 w-3.5 shrink-0 ${iconTone}`} /> : <Folder className={`h-3.5 w-3.5 shrink-0 ${iconTone}`} />}
+              <span className="truncate font-medium text-body">{name}</span>
+              {pendingCloud && <span className="status-dot status-dot-wait shrink-0" title={tx('projectRow.this_project_is_on_this')} />}
+            </button>
             {onRename && (
               <button
                 type="button"
@@ -159,43 +109,93 @@ export const ProjectRow: React.FC<{
                   setDraft(name);
                   setEditing(true);
                 }}
-                className="p-0.5 rounded text-muted hover:text-primary hover:bg-card"
-                title={isRu ? 'Переименовать проект' : 'Rename project'}
-                aria-label={isRu ? 'Переименовать проект' : 'Rename project'}
+                data-size="xs"
+                className="icon-btn button-ghost text-subtle"
+                title={tx('projectRow.rename_project')}
+                aria-label={tx('projectRow.rename_project')}
               >
                 <Pencil className="h-3 w-3" />
               </button>
             )}
-            {onDelete && (
-              <button
-                type="button"
-                data-testid={`chat-project-delete-btn-${id}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setConfirmDelete((v) => !v);
-                }}
-                className="p-0.5 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card"
-                title={isRu ? 'Удалить проект (чаты сохранятся)' : 'Delete project (the chats stay)'}
-                aria-label={isRu ? 'Удалить проект' : 'Delete project'}
+            {/* who it is shared with: a plain mark, no frame or fill (owner 12-16) */}
+            {shared && (
+              <span
+                data-testid={`chat-project-shared-badge-${id}`}
+                className="inline-flex items-center gap-0.5 text-2xs text-primary shrink-0"
+                title={sharedTitle || tx('projectRow.shared_project')}
               >
-                <Trash2 className="h-3 w-3" />
-              </button>
+                <Users className="h-3 w-3 shrink-0" />
+                {sharedCount ? <span className="tabular-nums">{sharedCount}</span> : null}
+              </span>
             )}
           </div>
+        )}
+        {/* on the right only two doors, always in place (owner 12-16): + makes something new in the project,
+            the gear holds everything else; both open a small menu like the tray's */}
+        {!editing && (onNewChat || onNewAgent) && (
+          <Menu
+            align="end"
+            label={tx('projectRow.new_in_this_project')}
+            trigger={(p) => (
+              <button
+                {...p}
+                type="button"
+                data-testid={`chat-project-new-menu-${id}`}
+                data-size="xs"
+                className="icon-btn button-ghost hover:text-primary"
+                title={tx('projectRow.new_in_this_project')}
+                aria-label={tx('projectRow.new_in_this_project')}
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            )}
+            items={[
+              ...(onNewChat ? [{ label: tx('projectRow.new_chat'), icon: <MessageSquare className="h-3.5 w-3.5" />, onSelect: onNewChat }] : []),
+              ...(onNewAgent ? [{ label: tx('projectRow.new_agent'), icon: <Bot className="h-3.5 w-3.5" />, onSelect: onNewAgent }] : []),
+            ]}
+          />
+        )}
+        {!editing && (onShare || onRename || onDelete) && (
+          <Menu
+            align="end"
+            label={tx('projectRow.project_settings')}
+            trigger={(p) => (
+              <button
+                {...p}
+                type="button"
+                data-testid={`chat-project-settings-${id}`}
+                data-size="xs"
+                className="icon-btn button-ghost"
+                title={tx('projectRow.project_settings')}
+                aria-label={tx('projectRow.project_settings')}
+              >
+                <Settings className="h-3.5 w-3.5" />
+              </button>
+            )}
+            items={[
+              ...(onShare
+                ? [{ label: tx('projectRow.invite_people_and_agents_to'), icon: <Share2 className="h-3.5 w-3.5" />, onSelect: () => { setConfirmDelete(false); onShare(); } }]
+                : []),
+              ...(onRename
+                ? [{ label: tx('projectRow.rename_project'), icon: <Pencil className="h-3.5 w-3.5" />, onSelect: () => { setConfirmDelete(false); setDraft(name); setEditing(true); } }]
+                : []),
+              ...(onDelete ? ['separator' as const, { label: tx('projectRow.delete_project'), icon: <Trash2 className="h-3.5 w-3.5" />, danger: true, onSelect: () => setConfirmDelete(true) }] : []),
+            ]}
+          />
         )}
       </div>
 
       {confirmDelete && onDelete && (
         <div
           data-testid={`chat-project-delete-confirm-${id}`}
-          className="mx-1.5 mb-1.5 pt-1.5 border-t border-[var(--imp-color-danger)]/30 flex items-center justify-between gap-1.5 text-xs"
+          className="mx-1.5 mb-1.5 pt-1.5 border-t border-danger/30 flex items-center justify-between gap-1.5 text-xs"
         >
-          <span className="text-[var(--imp-color-danger)] font-medium truncate">
-            {isRu ? 'Удалить проект? Чаты останутся.' : 'Delete the project? The chats stay.'}
+          <span className="text-danger font-medium truncate">
+            {tx('projectRow.delete_the_project_the_chats')}
           </span>
           <div className="flex items-center gap-1 shrink-0">
-            <button type="button" onClick={() => setConfirmDelete(false)} className="px-1.5 py-0.5 rounded border border-hair bg-app text-muted hover:text-body">
-              {isRu ? 'Отмена' : 'Cancel'}
+            <button type="button" onClick={() => setConfirmDelete(false)} data-size="xs" className="button-base button-secondary">
+              {tx('projectRow.cancel')}
             </button>
             <button
               type="button"
@@ -204,9 +204,9 @@ export const ProjectRow: React.FC<{
                 onDelete();
                 setConfirmDelete(false);
               }}
-              className="px-1.5 py-0.5 rounded bg-[var(--imp-color-danger)] text-white font-semibold hover:opacity-90"
+              data-size="xs" className="button-base button-danger"
             >
-              {isRu ? 'Удалить' : 'Delete'}
+              {tx('projectRow.delete')}
             </button>
           </div>
         </div>

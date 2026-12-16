@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { setCurrentLocale } from '../i18n';
 import { normalizeBellNotification } from '../api';
 import { relativeTime } from '../../components/NotificationBell';
 
@@ -26,8 +27,8 @@ describe('notification bell (panel parity, owner 12-12)', () => {
 
   it('says the time plainly', () => {
     const now = Date.parse('2026-12-12T20:10:00Z');
-    expect(relativeTime('2026-12-12T20:09:40Z', false, now)).toBe('just now');
-    expect(relativeTime('2026-12-12T20:05:00Z', true, now)).toBe('5 мин назад');
-    expect(relativeTime('2026-12-12T18:10:00Z', false, now)).toBe('2 h ago');
+    setCurrentLocale('en'); expect(relativeTime('2026-12-12T20:09:40Z', now)).toBe('just now');
+    setCurrentLocale('ru'); expect(relativeTime('2026-12-12T20:05:00Z', now)).toBe('5 мин назад');
+    setCurrentLocale('en'); expect(relativeTime('2026-12-12T18:10:00Z', now)).toBe('2 h ago');
   });
 });

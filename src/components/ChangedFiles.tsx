@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { ChevronDown, ChevronRight, FilePen, FilePlus2, FileX2, GitBranch } from 'lucide-react';
 import type { FileChange } from '../lib/fileChanges';
+import { tx } from '../lib/i18n';
 
 /** The files the agent changed in this turn, always in sight (not folded into the steps): where each file is -
  *  repository, branch and path, or the full path outside git - and +added -removed; a click shows the diff. */
-export const ChangedFiles: React.FC<{ changes: FileChange[]; isRu: boolean }> = ({ changes, isRu }) => {
+export const ChangedFiles: React.FC<{ changes: FileChange[]; }> = ({ changes }) => {
   const [open, setOpen] = useState<string | null>(null);
   if (changes.length === 0) return null;
   return (
@@ -15,10 +16,10 @@ export const ChangedFiles: React.FC<{ changes: FileChange[]; isRu: boolean }> = 
         const isOpen = open === c.key;
         const Icon = c.failed ? FileX2 : c.created ? FilePlus2 : FilePen;
         const verb = c.failed
-          ? isRu ? 'не изменён' : 'not changed'
+          ? tx('changedFiles.not_changed')
           : c.created
-            ? isRu ? 'создан' : 'created'
-            : isRu ? 'изменён' : 'changed';
+            ? tx('changedFiles.created')
+            : tx('changedFiles.changed');
         return (
           <div key={c.key} className="min-w-0">
             <button
@@ -36,15 +37,15 @@ export const ChangedFiles: React.FC<{ changes: FileChange[]; isRu: boolean }> = 
               )}
               <Icon
                 className={`h-3.5 w-3.5 shrink-0 ${
-                  c.failed ? 'text-[var(--imp-color-danger)]' : c.created ? 'text-[var(--imp-color-success)]' : 'text-primary'
-                }`}
+ c.failed ? 'text-danger' : c.created ? 'text-success' : 'text-primary'
+ }`}
               />
               <span className="sr-only">{verb}</span>
               {inGit ? (
                 <span className="min-w-0 flex-1 flex items-center gap-1.5 truncate">
                   <span className="text-muted shrink-0">{p.repo}</span>
                   {p.branch && (
-                    <span className="inline-flex items-center gap-0.5 text-subtle shrink-0" title={isRu ? 'ветка' : 'branch'}>
+                    <span className="inline-flex items-center gap-0.5 text-subtle shrink-0" title={tx('changedFiles.branch')}>
                       <GitBranch className="h-3 w-3" />
                       {p.branch}
                     </span>
@@ -59,13 +60,13 @@ export const ChangedFiles: React.FC<{ changes: FileChange[]; isRu: boolean }> = 
               <span className="shrink-0 text-2xs text-subtle">{verb}</span>
               {!c.failed && (
                 <span className="shrink-0 tabular-nums text-2xs">
-                  <span className="text-[var(--imp-color-success)]">+{c.added}</span>{' '}
-                  <span className="text-[var(--imp-color-danger)]">−{c.removed}</span>
+                  <span className="text-success">+{c.added}</span>{' '}
+                  <span className="text-danger">−{c.removed}</span>
                 </span>
               )}
             </button>
             {isOpen && (
-              <pre className="mx-1.5 mb-1 max-h-72 overflow-auto rounded-lg border border-hair bg-app px-2 py-1.5 font-mono text-[11px] leading-snug select-text">
+              <pre className="mx-1.5 mb-1 max-h-72 overflow-auto surface border px-2 py-1.5 font-mono text-[11px] leading-snug select-text">
                 {c.diffs.join('\n').split('\n').map((line, i) => (
                   <div
                     key={i}
@@ -73,9 +74,9 @@ export const ChangedFiles: React.FC<{ changes: FileChange[]; isRu: boolean }> = 
                       line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@')
                         ? 'text-subtle'
                         : line.startsWith('+')
-                          ? 'text-[var(--imp-color-success)]'
+                          ? 'text-success'
                           : line.startsWith('-')
-                            ? 'text-[var(--imp-color-danger)]'
+                            ? 'text-danger'
                             : 'text-muted'
                     }
                   >

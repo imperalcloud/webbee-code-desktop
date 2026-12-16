@@ -15,6 +15,7 @@ import { usePlatformCapabilities } from '../mobile/platform';
 import { UserAccount } from '../../types';
 import { DevicePairingCard } from '../../components/DevicePairingCard';
 import { HiveAtmosphere } from '@imperal/ui-kit';
+import { tx } from '../../lib/i18n';
 
 interface LoginScreenProps {
   onSuccess: (account: UserAccount) => void;
@@ -24,23 +25,22 @@ interface LoginScreenProps {
 
 
 /** A sign-in failure in plain words (owner 12-13): never a raw stack or status line. */
-export function signInErrorText(err: unknown, isRu: boolean): string {
+export function signInErrorText(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err ?? '');
   const status = /\b(401|403|429|5\d\d)\b/.exec(raw)?.[1];
   if (status === '401' || status === '403' || /invalid (credentials|email|password)|unauthori[sz]ed/i.test(raw))
-    return isRu ? 'Неверная почта или пароль.' : 'Wrong email or password.';
+    return tx('loginScreen.wrong_email_or_password');
   if (status === '429' || /too many|rate.?limit/i.test(raw))
-    return isRu ? 'Слишком много попыток. Подожди минуту и попробуй снова.' : 'Too many attempts. Wait a minute and try again.';
+    return tx('loginScreen.too_many_attempts_wait_a');
   if (status && status.startsWith('5'))
-    return isRu ? 'Сервис входа сейчас не отвечает. Попробуй чуть позже.' : 'The sign-in service is not answering. Try again shortly.';
+    return tx('loginScreen.the_sign_in_service_is');
   if (/failed to fetch|network|timeout|offline/i.test(raw))
-    return isRu ? 'Нет связи с Imperal. Проверь интернет.' : 'No connection to Imperal. Check the internet.';
-  return isRu ? 'Не удалось войти. Попробуй ещё раз.' : 'Could not sign in. Try again.';
+    return tx('loginScreen.no_connection_to_imperal_check');
+  return tx('loginScreen.could_not_sign_in_try');
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) => {
   const platformCaps = usePlatformCapabilities();
-  const isRu = typeof navigator !== 'undefined' && /^ru/i.test(navigator.language || '');
   const [mode, setMode] = useState<'password' | 'device'>('password');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -107,7 +107,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
             } catch (err) {
               api.setToken('');
               setDeviceFlow(null);
-              setError(signInErrorText(err, isRu));
+              setError(signInErrorText(err));
               setLoading(false);
             }
             return;
@@ -121,17 +121,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
           } else if (res.error) {
             setError(
               res.error === 'expired_token'
-                ? isRu ? 'Код устарел. Покажи новый код.' : 'The code expired. Show a new one.'
+                ? tx('loginScreen.the_code_expired_show_a')
                 : res.error === 'access_denied'
-                  ? isRu ? 'Вход отклонён на другом устройстве.' : 'Sign-in was declined on the other device.'
-                  : signInErrorText(new Error(String(res.error)), isRu)
+                  ? tx('loginScreen.sign_in_was_declined_on')
+                  : signInErrorText(new Error(String(res.error)))
             );
             setDeviceFlow(null);
             setLoading(false);
           }
         } catch (err: unknown) {
           if (!cancelledRef.current) {
-            setError(signInErrorText(err, isRu));
+            setError(signInErrorText(err));
             setLoading(false);
           }
         }
@@ -139,7 +139,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
 
       pollTimerRef.current = setTimeout(poll, intervalSec * 1000);
     } catch (err: unknown) {
-      setError(signInErrorText(err, isRu));
+      setError(signInErrorText(err));
       setLoading(false);
     }
   };
@@ -182,7 +182,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
     } catch (err: unknown) {
       api.setToken('');
       setPassword('');
-      setError(signInErrorText(err, isRu));
+      setError(signInErrorText(err));
     } finally {
       setLoading(false);
     }
@@ -205,8 +205,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
       api.setToken('');
       setError(
         /No saved credentials/.test(err instanceof Error ? err.message : '')
-          ? isRu ? 'На этом компьютере нет входа из терминала Webbee.' : 'No Webbee terminal sign-in on this computer.'
-          : signInErrorText(err, isRu)
+          ? tx('loginScreen.no_webbee_terminal_sign_in')
+          : signInErrorText(err)
       );
     } finally {
       setLoading(false);
@@ -224,7 +224,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
       {/* calm, and a veil in front of it: the hive is the room, the card is what to do (owner 12-13: with all the
           moving text and icons "Sign in" was hard to see and got lost) */}
       <HiveAtmosphere density="calm" />
-      <div className="pointer-events-none fixed inset-0 z-[15] bg-[var(--imp-color-surface-0,#05070d)]/70" aria-hidden="true" />
+      <div className="pointer-events-none fixed inset-0 z-[15] bg-app/70" aria-hidden="true" />
       {/* Drag region for macOS frameless window on login screen */}
       <div
         data-tauri-drag-region
@@ -234,10 +234,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
 
       <div
         data-suppress-global-glow="true"
-        className="relative z-20 w-full max-w-[392px] overflow-hidden rounded-2xl border border-white/15 bg-[var(--imp-color-surface-1)]/95 backdrop-blur-xl shadow-[0_24px_80px_rgba(0,0,0,0.6)]"
+        className="relative z-20 w-full max-w-[392px] overflow-hidden rounded-2xl border border-white/15 bg-panel/95 backdrop-blur-xl shadow-[0_24px_80px_rgba(0,0,0,0.6)]"
       >
         {/* Signature Imperal Panel top blue accent bar */}
-        <div className="h-[3px] w-full bg-[var(--imp-color-primary,#4f86f7)]" />
+        <div className="h-[3px] w-full bg-primary" />
 
         <div className="px-7 py-8 sm:px-8">
           {/* Official Imperal Logo + Panel Login Heading */}
@@ -246,10 +246,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
               <ImperalLogo className="h-[64px] w-[64px]" title="Imperal Cloud" />
             </div>
             <h1 className="text-[22px] font-semibold tracking-tight text-body">
-              {mode === 'password' ? 'Sign in' : isRu ? 'Вход с другого устройства' : 'Sign in from another device'}
+              {mode === 'password' ? 'Sign in' : tx('loginScreen.sign_in_from_another_device')}
             </h1>
             <p className="mt-1 text-[13px] text-muted">
-              {isRu ? 'Imperal Cloud - твоя облачная ОС с ИИ' : 'to Imperal Cloud, your AI Cloud OS'}
+              {tx('loginScreen.to_imperal_cloud_your_ai')}
             </p>
           </div>
 
@@ -257,9 +257,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
             <div
               role="status"
               data-testid="login-notice"
-              className="mb-5 flex items-start gap-2.5 rounded-xl border border-[var(--imp-color-primary,#4f86f7)]/35 bg-[var(--imp-color-primary,#4f86f7)]/10 p-3 text-xs text-body"
+              className="mb-5 flex items-start gap-2.5 rounded-xl border border-primary/35 bg-primary/10 p-3 text-xs text-body"
             >
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--imp-color-primary,#4f86f7)]" />
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
               <p className="leading-relaxed">{notice}</p>
             </div>
           )}
@@ -267,7 +267,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
           {error && (
             <div
               role="alert"
-              className="mb-5 flex items-start gap-2.5 rounded-xl border border-[var(--imp-color-danger)]/35 bg-[var(--imp-color-danger)]/10 p-3 text-xs text-[var(--imp-color-danger)]"
+              className="mb-5 flex items-start gap-2.5 rounded-xl border border-danger/35 bg-danger/10 p-3 text-xs text-danger"
             >
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <p className="leading-relaxed">{error}</p>
@@ -291,7 +291,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                   placeholder="your@email.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="min-h-[44px] w-full rounded-xl border border-hair bg-app px-3.5 py-2.5 text-sm text-body placeholder:text-muted/60 transition-colors focus:border-[var(--imp-color-primary,#4f86f7)] focus:outline-none focus:ring-2 focus:ring-[var(--imp-color-primary,#4f86f7)]/25"
+                  className="control-base min-h-[44px] w-full"
                 />
               </div>
 
@@ -311,7 +311,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                       e.preventDefault();
                       void openExternalUrl(forgotPasswordUrl);
                     }}
-                    className="inline-flex min-h-[28px] items-center text-xs font-medium text-[var(--imp-color-primary,#4f86f7)] hover:underline"
+                    className="inline-flex min-h-[28px] items-center text-xs font-medium text-primary hover:underline"
                   >
                     Forgot your password?
                   </a>
@@ -325,7 +325,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                     placeholder="••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="min-h-[44px] w-full rounded-xl border border-hair bg-app pl-3.5 pr-11 py-2.5 text-sm text-body placeholder:text-muted/60 transition-colors focus:border-[var(--imp-color-primary,#4f86f7)] focus:outline-none focus:ring-2 focus:ring-[var(--imp-color-primary,#4f86f7)]/25"
+                    className="control-base min-h-[44px] w-full pl-3.5 pr-11"
                   />
                   <button
                     type="button"
@@ -346,7 +346,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                 type="submit"
                 disabled={loading}
                 data-testid="login-submit-btn"
-                className="mt-2 min-h-[44px] flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--imp-color-primary,#4f86f7)] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-95 disabled:opacity-50"
+                className="button-base button-primary border text-sm mt-2 w-full transition-opacity"
               >
                 {loading ? (
                   <RefreshCw className="h-4 w-4 animate-spin" />
@@ -362,13 +362,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                   type="button"
                   onClick={handleStartDeviceFlow}
                   disabled={loading}
-                  className="min-h-[44px] flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--imp-color-primary,#4f86f7)] px-4 py-2.5 text-sm font-semibold text-white hover:opacity-95 transition disabled:opacity-50"
+                  className="button-base button-primary border text-sm w-full"
                 >
                   {loading ? (
                     <RefreshCw className="h-4 w-4 animate-spin" />
                   ) : (
                     <>
-                      <span>{isRu ? 'Показать код и QR для входа' : 'Show a sign-in code and QR'}</span>
+                      <span>{tx('loginScreen.show_a_sign_in_code')}</span>
                       <ExternalLink className="h-3.5 w-3.5" />
                     </>
                   )}
@@ -378,24 +378,23 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                   userCode={deviceFlow.user_code}
                   verificationUri={deviceFlow.verification_uri}
                   verificationUriComplete={deviceFlow.verification_uri_complete}
-                  isRu={isRu}
                 />
               )}
 
               <button
                 type="button"
                 onClick={() => handleModeChange('password')}
-                className="min-h-[40px] flex w-full items-center justify-center gap-1.5 rounded-xl border border-hair bg-app px-3 py-2 text-xs font-medium text-muted hover:text-body transition-colors"
+                className="button-base button-secondary text-sm w-full"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                <span>{isRu ? 'Назад: вход по почте и паролю' : 'Back to email & password'}</span>
+                <span>{tx('loginScreen.back_to_email_password')}</span>
               </button>
             </div>
           )}
 
           {/* Subtle desktop-native SSO helpers (quiet, preserves 1:1 panel card clarity) */}
           {!platformCaps.isMobile && mode === 'password' && (
-            <div className="mt-5 flex items-center justify-between gap-2 border-t border-hair pt-4 text-xs">
+            <div className="mt-5 flex items-center justify-between gap-2 border-t divide-hairline pt-4 text-xs">
               <button
                 type="button"
                 onClick={() => handleModeChange('device')}
@@ -403,7 +402,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                 className="inline-flex min-h-[32px] items-center gap-1 text-muted hover:text-body transition-colors"
               >
                 <ExternalLink className="h-3 w-3" />
-                <span>{isRu ? 'Войти с другого устройства' : 'Sign in from another device'}</span>
+                <span>{tx('loginScreen.sign_in_from_another_device_2')}</span>
               </button>
               <button
                 type="button"
@@ -411,7 +410,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                 disabled={loading}
                 className="inline-flex min-h-[32px] items-center gap-1 text-muted hover:text-body transition-colors"
               >
-                <ShieldCheck className="h-3.5 w-3.5 text-[var(--imp-color-success)]" />
+                <ShieldCheck className="h-3.5 w-3.5 text-success" />
                 <span>Use CLI session</span>
               </button>
             </div>

@@ -123,7 +123,7 @@ export const SectionHintBar: React.FC<{
       <button
         type="button"
         onClick={onDismiss}
-        className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted hover:text-body hover:bg-card transition-colors shrink-0"
+        data-size="xs" className="button-ghost icon-btn h-6 w-6 shrink-0"
         title={t('hint.dismiss')}
         aria-label={t('hint.dismiss')}
       >

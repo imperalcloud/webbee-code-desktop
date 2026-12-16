@@ -35,10 +35,12 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Settings2,
   Terminal as TerminalIcon,
   Users,
   X,
-  XCircle,
+  PauseCircle,
+  MessageSquare,
   Zap,
   Network,
   GitCommitHorizontal,
@@ -76,12 +78,12 @@ import { planItemNote } from '../../lib/proofs';
 import { compactCount, usageReport } from '../../lib/usageSplit';
 import { isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import {
-  AGENT_MODE_LOOK,
-  agentModelTierLook,
+  AGENT_MODE_TONE,
   filterSlashSuggestions,
   formatCodeHelpMarkdown,
   handleAgentModelCycleShortcut,
   parseCodeSlashCommand,
+  slashCommandDesc,
 } from '../code/codeCommands';
 import { TerminalTab } from '../terminal/TerminalTab';
 import {
@@ -108,6 +110,8 @@ import type {
   WorkspaceProject,
 } from '../../types';
 import type { AgentSessionRuntimeState } from './agentSessionsStore';
+import { tx, txOr } from '../../lib/i18n';
+import { SegmentedControl, Select } from '@imperal/ui-kit/controls';
 
 export interface LocalAgentPaneProps {
   session: AgentSessionRuntimeState;
@@ -144,11 +148,12 @@ export interface LocalAgentPaneProps {
 
 const MODE_ORDER: AgentMode[] = ['default', 'plan', 'autopilot'];
 
-const TIER_OPTIONS: Array<{ value: ModelTier; label: string; hintEn: string; hintRu: string }> = [
-  { value: '', label: 'Auto', hintEn: 'Adaptive', hintRu: 'Автовыбор' },
-  { value: 'webbeesmart', label: 'WebbeeSmart', hintEn: 'Fast & balanced', hintRu: 'Быстрая' },
-  { value: 'supersmart', label: 'SuperSmart', hintEn: 'Deep reasoning', hintRu: 'Глубокий анализ' },
-  { value: 'ultrasmart', label: 'UltraSmart', hintEn: 'Max intelligence', hintRu: 'Максимум' },
+// a tier's hint on screen: localAgentPane.tier_hint.<value or auto>
+const TIER_OPTIONS: Array<{ value: ModelTier; label: string }> = [
+  { value: '', label: 'Auto' },
+  { value: 'webbeesmart', label: 'WebbeeSmart' },
+  { value: 'supersmart', label: 'SuperSmart' },
+  { value: 'ultrasmart', label: 'UltraSmart' },
 ];
 
 /** Each agent keeps its own unsent text (owner 12-13: a line typed for one agent appeared in every other one). */
@@ -183,7 +188,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   onOpenLiveVoice,
 }) => {
   const { t, locale } = useI18n();
-  const isRu = locale === 'ru';
 
   const [prompt, setPromptState] = useState(() => agentDrafts.get(session.id) ?? '');
   const setPrompt = useCallback(
@@ -200,9 +204,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const [agentAttachments, setAgentAttachments] = useState<
     Array<UnifiedComposerAttachment & { textContent?: string; rawFile?: File }>
   >([]);
-  const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
-  const [openRoleRoomId, setOpenRoleRoomId] = useState<string | null>(null);
-  const tierPopoverRef = useRef<HTMLDivElement>(null);
   const [todosOpen, setTodosOpen] = useState(true);
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
@@ -233,7 +234,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   );
   const [roomLoading, setRoomLoading] = useState(false);
   const [roomPopoverOpen, setRoomPopoverOpen] = useState(false);
-  const [tandemTab, setTandemTab] = useState<'rooms' | 'share'>('rooms');
+  const [tandemTab, setTandemTab] = useState<'model' | 'rooms' | 'share'>('model');
   const [roomCreateMode, setRoomCreateMode] = useState(false);
   const [newRoomName, setNewRoomName] = useState('');
   const [newRoomGoal, setNewRoomGoal] = useState('');
@@ -253,12 +254,9 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   useEffect(() => {
     setGitDiffPanel(null);
     setRoomPopoverOpen(false);
-    setTierPopoverOpen(false);
-    setOpenRoleRoomId(null);
     setConfirmingClear(false);
   }, [session.id]);
 
-  useExclusivePopover('agent-tier', tierPopoverOpen, () => setTierPopoverOpen(false), tierPopoverRef);
 
   const reloadOrchestraRooms = useCallback(async () => {
     if (isPreviewRuntime()) {
@@ -289,6 +287,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   useExclusivePopover('agent-rooms', roomPopoverOpen, () => setRoomPopoverOpen(false), roomPopoverRef);
 
   const roomChip = formatOrchestraRoomChip(roomState, settings.language);
+  const activeTier = TIER_OPTIONS.find((opt) => opt.value === session.modelTier) ?? TIER_OPTIONS[0];
   const roomMembershipMap = useMemo(
     () => new Map(roomState.inRooms.map((entry) => [entry.room, entry])),
     [roomState.inRooms]
@@ -338,9 +337,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     const roomId = sanitizeOrchestraRoomId(trimmed);
     if (!trimmed || !roomId) {
       setRoomError(
-        isRu
-          ? 'Введите название комнаты (латиница, цифры или дефис).'
-          : 'Enter a valid room name (Latin letters, digits, or hyphens).'
+        tx('localAgentPane.enter_a_valid_room_name')
       );
       return;
     }
@@ -397,7 +394,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     async (projectOverride?: WorkspaceProject | null) => {
       const proj = projectOverride ?? session.project;
       if (!proj?.path) {
-        appendNote(isRu ? 'Сначала выберите папку для этого агента - тогда будет видно, что он изменил.' : 'Pick a folder for this agent first - then you can see what it changed.', 'note');
+        appendNote(tx('localAgentPane.pick_a_folder_for_this'), 'note');
         return;
       }
       setLoadingDiff(true);
@@ -426,7 +423,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         setLoadingDiff(false);
       }
     },
-    [session.project, session.createdAt, appendNote, isRu, t, loadPickDiff]
+    [session.project, session.createdAt, appendNote, locale, t, loadPickDiff]
   );
 
   const handleSelectDiffFile = useCallback(
@@ -489,12 +486,12 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const backgroundHeld = useCallback(async () => {
     const sids = Array.from(new Set(heldHere.map((h) => h.session_id)));
     const lines: string[] = [];
-    for (const sid of sids) lines.push(...(await sendToBackground(sid, isRu)));
+    for (const sid of sids) lines.push(...(await sendToBackground(sid)));
     if (lines.length) {
       setBackgroundNotes(lines);
       window.setTimeout(() => setBackgroundNotes([]), 12_000);
     }
-  }, [heldHere, isRu]);
+  }, [heldHere, locale]);
   useEffect(() => {
     if (heldHere.length === 0) return;
     const onKey = (e: KeyboardEvent) => {
@@ -582,7 +579,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       if (!customText) setPrompt('');
       switch (slashCmd.type) {
         case 'help':
-          appendNote(formatCodeHelpMarkdown(isRu), 'assistant');
+          appendNote(formatCodeHelpMarkdown(), 'assistant');
           return;
         case 'clear':
           onUpdateSession((prev) => ({
@@ -605,70 +602,58 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         case 'mode':
           if (slashCmd.invalid) {
             appendNote(
-              isRu
-                ? `Неизвестный режим "${slashCmd.invalid}". Доступно: default, plan, autopilot.`
-                : `Unknown mode "${slashCmd.invalid}". Valid: default, plan, autopilot.`,
+              tx('localAgentPane.unknown_mode_valid_default_plan', { invalid: slashCmd.invalid }),
               'error'
             );
           } else if (slashCmd.value) {
             await onModeChange(slashCmd.value);
             appendNote(
-              isRu ? `Режим переключён: ${slashCmd.value}` : `Mode switched to: ${slashCmd.value}`
+              tx('localAgentPane.mode_switched_to', { value: slashCmd.value })
             );
           } else {
             appendNote(
-              isRu ? `Текущий режим: ${session.mode}` : `Current mode: ${session.mode}`
+              tx('localAgentPane.current_mode', { mode: session.mode })
             );
           }
           return;
         case 'model':
           if (slashCmd.invalid) {
             appendNote(
-              isRu
-                ? `Неизвестный уровень модели "${slashCmd.invalid}". Доступно: auto, webbeesmart, supersmart, ultrasmart.`
-                : `Unknown model tier "${slashCmd.invalid}". Valid: auto, webbeesmart, supersmart, ultrasmart.`,
+              tx('localAgentPane.unknown_model_tier_valid_auto', { invalid: slashCmd.invalid }),
               'error'
             );
           } else if (slashCmd.value !== undefined) {
             await onTierChange(slashCmd.value);
             appendNote(
-              isRu
-                ? `Модель переключена: ${slashCmd.value || 'Auto'}`
-                : `Model tier set to: ${slashCmd.value || 'Auto'}`
+              tx('localAgentPane.model_tier_set_to', { p: slashCmd.value || 'Auto' })
             );
           } else {
             appendNote(
-              isRu
-                ? `Текущий уровень модели: ${session.modelTier || 'Auto'}`
-                : `Current model tier: ${session.modelTier || 'Auto'}`
+              tx('localAgentPane.current_model_tier', { p: session.modelTier || 'Auto' })
             );
           }
           return;
         case 'facts':
           if (slashCmd.invalid) {
             appendNote(
-              isRu ? 'Использование: /facts [on|off]' : 'Usage: /facts [on|off]',
+              tx('localAgentPane.usage_facts_on_off'),
               'error'
             );
           } else if (typeof slashCmd.value === 'boolean') {
             onUpdateSettings({ show_kernel_notes: slashCmd.value });
             appendNote(
-              isRu
-                ? `Строка фактов ядра: ${slashCmd.value ? 'ВКЛ' : 'ВЫКЛ'}`
-                : `Kernel facts line: ${slashCmd.value ? 'ON' : 'OFF'}`
+              tx('localAgentPane.kernel_facts_line', { state: tx(slashCmd.value ? 'localAgentPane.on' : 'localAgentPane.off') })
             );
           } else {
             appendNote(
-              isRu
-                ? `Строка фактов ядра сейчас: ${settings.show_kernel_notes ? 'ВКЛ' : 'ВЫКЛ'}`
-                : `Kernel facts line is currently: ${settings.show_kernel_notes ? 'ON' : 'OFF'}`
+              tx('localAgentPane.kernel_facts_line_now', { state: tx(settings.show_kernel_notes ? 'localAgentPane.on' : 'localAgentPane.off') })
             );
           }
           return;
         case 'marathon':
           if (slashCmd.invalid) {
             appendNote(
-              isRu ? 'Использование: /marathon [on|off]' : 'Usage: /marathon [on|off]',
+              tx('localAgentPane.usage_marathon_on_off'),
               'error'
             );
           } else if (typeof slashCmd.value === 'boolean') {
@@ -682,7 +667,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         case 'rename':
           if (!slashCmd.name) {
             appendNote(
-              isRu ? 'Использование: /rename <название>' : 'Usage: /rename <name>',
+              tx('localAgentPane.usage_rename_name'),
               'error'
             );
           } else {
@@ -692,7 +677,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               updatedAt: new Date().toISOString(),
             }));
             appendNote(
-              isRu ? `Сессия переименована в «${slashCmd.name}»` : `Session renamed to "${slashCmd.name}"`
+              tx('localAgentPane.session_renamed_to', { name: slashCmd.name })
             );
           }
           return;
@@ -703,13 +688,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           const ramTxt =
             settings.memory_limit_mb && settings.memory_limit_mb > 0
               ? `${settings.memory_limit_mb} MB`
-              : isRu
-                ? 'Авто'
-                : 'Auto';
+              : tx('localAgentPane.auto');
           const lines = [
             `**Webbee Code Session Status**`,
             `- **slot:** \`${session.slotId}\``,
-            `- **cwd:** \`${session.project?.path || (isRu ? 'не выбрана' : 'not selected')}\``,
+            `- **cwd:** \`${session.project?.path || (tx('localAgentPane.not_selected'))}\``,
             `- **git:** \`${session.project?.git_branch || '-'}\``,
             `- **mode:** \`${session.mode}\` · **tier:** \`${session.modelTier || 'auto'}\` · **marathon:** \`${session.marathon ? 'on' : 'off'}\``,
             `- **facts:** \`${settings.show_kernel_notes ? 'on' : 'off'}\` · **RAM limit:** \`${ramTxt}\``,
@@ -720,9 +703,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         }
         case 'unknown':
           appendNote(
-            isRu
-              ? `Неизвестная команда ${slashCmd.raw}. Введите /help для списка команд.`
-              : `Unknown command ${slashCmd.raw}. Type /help for available commands.`,
+            tx('localAgentPane.unknown_command_type_help_for', { raw: slashCmd.raw }),
             'error'
           );
           return;
@@ -769,7 +750,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         updateItem({
           status: 'error',
           progress: 0,
-          error: isRu ? `Превышен лимит ${MAX_FILE_MB} МБ` : `Exceeds ${MAX_FILE_MB} MB limit`,
+          error: tx('localAgentPane.exceeds_mb_limit', { MAX_FILE_MB }),
         });
         return;
       }
@@ -829,7 +810,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         });
       }
     },
-    [isRu, session.remoteSessionId, t]
+    [locale, session.remoteSessionId, t]
   );
 
   const handleAttachAgentFiles = useCallback(
@@ -883,7 +864,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   );
 
   const agentVoice = useVoiceDictation({
-    isRu,
     onAutoSend: (spoken) => handleSubmit(spoken),
     onInsertText: (spoken) => {
       setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
@@ -932,7 +912,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           <button
             type="button"
             onClick={onOpenDrawer}
-            className="lg:hidden p-1.5 rounded-lg border border-hair bg-app text-muted hover:text-body"
+            data-size="xs" className="button-base button-secondary lg:hidden"
             aria-label={t('nav.conversation')}
           >
             <PanelLeftOpen className="h-4 w-4" />
@@ -940,12 +920,12 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
           <span
             className={`status-dot shrink-0 ${
-              session.pendingConfirm
-                ? 'status-dot-wait'
-                : session.running
-                  ? 'status-dot-work'
-                  : 'status-dot-idle'
-            }`}
+ session.pendingConfirm
+ ? 'status-dot-wait'
+ : session.running
+ ? 'status-dot-work'
+ : 'status-dot-idle'
+ }`}
           />
 
           {/* one line of identity (owner 12-13: the top was a mess of chips): the name, and under it the folder and
@@ -954,7 +934,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="text-sm font-semibold text-body truncate max-w-[260px]">{session.title}</span>
               {/* the agent's id in plain sight, one click copies it - to paste into a share (owner 12-14) */}
-              <IdChip id={orchestraSessionId || session.id} isRu={isRu} className="shrink-0" />
+              <IdChip id={orchestraSessionId || session.id} className="shrink-0" />
             </div>
             <button
               type="button"
@@ -963,7 +943,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-body transition-colors min-w-0 max-w-[320px] text-left"
               title={
                 session.project?.path ||
-                (isRu ? 'Выбрать рабочую папку агента' : 'Pick isolated working folder for this agent')
+                (tx('localAgentPane.pick_isolated_working_folder_for'))
               }
             >
               <FolderOpen className="h-3 w-3 text-primary shrink-0" />
@@ -979,7 +959,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 <>
                   <span aria-hidden="true">·</span>
                   <Radio className="h-3 w-3 text-primary shrink-0" />
-                  <span>{isRu ? 'в облаке' : 'in the cloud'}</span>
+                  <span>{tx('localAgentPane.in_the_cloud')}</span>
                 </>
               )}
             </button>
@@ -996,20 +976,18 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             // six numbers of the whole agent session, each with its word (owner 12-14): time, steps, tokens in,
             // from cache, out, credits; a part the provider did not report says so instead of a false zero
             const parts: Array<{ key: string; Icon: typeof Clock; value: string; word: string; tip: string; live?: boolean }> = [
-              { key: 'time', Icon: Clock, value: workTimeWords(tot.workMs, isRu), word: isRu ? 'работы' : 'worked', tip: isRu ? 'Сколько агент работал за всю сессию (все ходы марафона)' : 'How long the agent worked over the whole session (every turn)', live: session.running },
-              { key: 'steps', Icon: Footprints, value: String(tot.steps), word: isRu ? 'шагов' : 'steps', tip: isRu ? 'Шаги агента: чтения, правки, команды' : "The agent's steps: reads, edits, commands" },
-              { key: 'in', Icon: ArrowDownToLine, value: split ? compactCount(split.fresh_in) : '—', word: isRu ? 'вход' : 'in', tip: isRu ? 'Новые токены на входе модели' : 'Fresh input tokens' },
-              { key: 'cache', Icon: DatabaseZap, value: split ? compactCount(split.cache_read) : '—', word: isRu ? 'кэш' : 'cache', tip: isRu ? 'Токены из кэша - дешевле новых' : 'Tokens read from cache - cheaper than fresh ones' },
-              { key: 'out', Icon: ArrowUpFromLine, value: split ? compactCount(split.out) : '—', word: isRu ? 'выход' : 'out', tip: isRu ? 'Токены, которые написала модель' : 'Tokens the model wrote' },
-              { key: 'cr', Icon: Coins, value: tot.credits.toLocaleString(), word: isRu ? 'кредитов' : 'credits', tip: isRu ? 'Кредиты, потраченные за всю сессию' : 'Credits spent over the whole session' },
+              { key: 'time', Icon: Clock, value: workTimeWords(tot.workMs), word: tx('localAgentPane.worked'), tip: tx('localAgentPane.how_long_the_agent_worked'), live: session.running },
+              { key: 'steps', Icon: Footprints, value: String(tot.steps), word: tx('localAgentPane.steps'), tip: tx('localAgentPane.the_agent_s_steps_reads') },
+              { key: 'in', Icon: ArrowDownToLine, value: split ? compactCount(split.fresh_in) : '—', word: tx('localAgentPane.in'), tip: tx('localAgentPane.fresh_input_tokens') },
+              { key: 'cache', Icon: DatabaseZap, value: split ? compactCount(split.cache_read) : '—', word: tx('localAgentPane.cache'), tip: tx('localAgentPane.tokens_read_from_cache_cheaper') },
+              { key: 'out', Icon: ArrowUpFromLine, value: split ? compactCount(split.out) : '—', word: tx('localAgentPane.out'), tip: tx('localAgentPane.tokens_the_model_wrote') },
+              { key: 'cr', Icon: Coins, value: tot.credits.toLocaleString(), word: tx('localAgentPane.credits'), tip: tx('localAgentPane.credits_spent_over_the_whole') },
             ];
-            const noSplit = isRu
-              ? '\n\nВход, кэш и выход приходят от облака после оплаты хода; «—» - пока не приходили (например, свой ключ провайдера).'
-              : '\n\nIn, cache and out come from the cloud after a turn is charged; "—" - none yet (for example, your own provider key).';
+            const noSplit = tx('localAgentPane.in_cache_and_out_come');
             return (
               <div
                 data-testid="agent-session-glance"
-                className="hidden md:flex items-stretch rounded-lg border border-hair bg-app divide-x divide-[var(--imp-color-hair,rgba(255,255,255,0.08))] overflow-hidden"
+                className="hidden md:flex items-stretch surface border divide-x divide-hair overflow-hidden"
               >
                 {parts.map(({ key, Icon, value, word, tip, live }) => (
                   <span
@@ -1041,26 +1019,23 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               onClick={() => setRemoteOpen((v) => !v)}
               aria-expanded={remoteOpen}
               title={
-                isRu
-                  ? `Remote Control: управляй этим агентом с телефона, планшета или другого компьютера${remoteOn ? ' - сейчас включено' : ''}`
-                  : `Remote Control: run this agent from your phone, tablet or another computer${remoteOn ? ' - on now' : ''}`
+                tx('localAgentPane.remote_control_title') + (remoteOn ? tx('localAgentPane.remote_control_on_now') : '')
               }
               className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-medium transition-colors ${
-                remoteOpen
-                  ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body'
-                  : remoteOn
-                    ? 'border-emerald-500/50 bg-emerald-500/10 text-body'
-                    : 'border-hair bg-app text-muted hover:text-body hover:border-[var(--imp-color-primary)]'
-              }`}
+ remoteOpen
+ ? 'state-selected text-body'
+ : remoteOn
+ ? 'border-success/50 bg-success/10 text-body'
+ : 'border-hair bg-app text-muted hover:text-body hover:border-primary'
+ }`}
             >
-              <MonitorSmartphone className={`h-3.5 w-3.5 ${remoteOn ? 'text-emerald-500' : 'text-primary'}`} />
+              <MonitorSmartphone className={`h-3.5 w-3.5 ${remoteOn ? 'text-success' : 'text-primary'}`} />
               <span className="hidden sm:inline">Remote Control</span>
-              {remoteOn && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-label={isRu ? 'включено' : 'on'} />}
+              {remoteOn && <span className="h-1.5 w-1.5 rounded-full bg-success" aria-label={tx('localAgentPane.on')} />}
             </button>
             {remoteOpen && (
-              <div className="absolute right-0 top-full mt-2 z-50 w-[min(340px,calc(100vw-24px))] rounded-2xl border border-hair bg-panel shadow-2xl p-3">
+              <div className="absolute right-0 top-full mt-2 z-50 w-[min(340px,calc(100vw-24px))] surface-overlay border p-3">
                 <RemoteControlPanel
-                  isRu={isRu}
                   sessionId={orchestraSessionId}
                   sessionTitle={session.title || session.project?.name}
                   onDone={() => setRemoteOpen(false)}
@@ -1082,14 +1057,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             }}
             disabled={loadingDiff}
             className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-medium transition-colors ${
-              gitDiffPanel
-                ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body'
-                : 'border-hair bg-app hover:border-[var(--imp-color-primary)] text-muted hover:text-body'
-            }`}
-            title={isRu ? 'Что изменил агент: файлы и коммиты по репозиториям и веткам (/diff)' : 'What the agent changed: files and commits by repository and branch (/diff)'}
+ gitDiffPanel
+ ? 'state-selected text-body'
+ : 'border-hair bg-app hover:border-primary text-muted hover:text-body'
+ }`}
+            title={tx('localAgentPane.what_the_agent_changed_files')}
           >
             <FileDiff className="h-3 w-3 text-primary" />
-            <span className="hidden sm:inline">{loadingDiff ? '...' : isRu ? 'Изменения' : 'Changes'}</span>
+            <span className="hidden sm:inline">{loadingDiff ? '...' : tx('localAgentPane.changes')}</span>
           </button>
 
           <div ref={setMoreRoot} className="relative">
@@ -1098,22 +1073,22 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               data-testid="agent-more-btn"
               onClick={() => setMoreOpen((v) => !v)}
               aria-expanded={moreOpen}
-              title={isRu ? 'Ещё: комната агентов, терминал, начать заново' : 'More: the Agents room, terminal, start over'}
+              title={tx('localAgentPane.more_the_agents_room_terminal')}
               className={`inline-flex items-center px-2 py-1 rounded-lg border text-xs transition-colors ${
-                moreOpen || accessOpen || remoteOpen ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body' : 'border-hair bg-app text-muted hover:text-body hover:border-[var(--imp-color-primary)]'
-              }`}
+ moreOpen || accessOpen || remoteOpen ? 'state-selected text-body' : 'border-hair bg-app text-muted hover:text-body hover:border-primary'
+ }`}
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
             </button>
             {moreOpen && (
-              <div data-testid="agent-more-menu" className="absolute right-0 top-full mt-2 z-50 w-64 rounded-xl border border-hair bg-panel shadow-2xl p-1.5 text-xs">
+              <div data-testid="agent-more-menu" className="absolute right-0 top-full mt-2 z-50 w-64 surface-overlay border p-1.5 text-xs">
                 {(
                   [
                     ...(orchestraSessionId
-                      ? [{ key: 'room', icon: <Network className="h-3.5 w-3.5 text-primary" />, label: isRu ? 'Показать в комнате агентов' : 'Show in the Agents room', hint: '', run: () => { requestOpenAgent(orchestraSessionId); onOpenAgentsRoom?.(); } }]
+                      ? [{ key: 'room', icon: <Network className="h-3.5 w-3.5 text-primary" />, label: tx('localAgentPane.show_in_the_agents_room'), hint: '', run: () => { requestOpenAgent(orchestraSessionId); onOpenAgentsRoom?.(); } }]
                       : []),
-                    { key: 'shell', icon: <TerminalIcon className="h-3.5 w-3.5 text-primary" />, label: isRu ? 'Терминал' : 'Terminal', hint: '⌘J', run: () => setTerminalOpen((v) => !v) },
-                    { key: 'clear', icon: <RotateCcw className="h-3.5 w-3.5 text-primary" />, label: isRu ? 'Начать заново' : 'Start over', hint: '', run: () => setConfirmingClear(true), disabled: session.running || session.timeline.length === 0 },
+                    { key: 'shell', icon: <TerminalIcon className="h-3.5 w-3.5 text-primary" />, label: tx('localAgentPane.terminal'), hint: '⌘J', run: () => setTerminalOpen((v) => !v) },
+                    { key: 'clear', icon: <RotateCcw className="h-3.5 w-3.5 text-primary" />, label: tx('localAgentPane.start_over'), hint: '', run: () => setConfirmingClear(true), disabled: session.running || session.timeline.length === 0 },
                   ] as Array<{ key: string; icon: React.ReactNode; label: string; hint: string; run: () => void; disabled?: boolean }>
                 ).map((it) => (
                   <button
@@ -1125,7 +1100,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       setMoreOpen(false);
                       it.run();
                     }}
-                    className="w-full flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-body hover:bg-card disabled:opacity-40"
+                    className="w-full flex items-center gap-2 item-interactive px-2 py-1.5 text-left text-body disabled:opacity-40"
                   >
                     {it.icon}
                     <span className="flex-1">{it.label}</span>
@@ -1139,10 +1114,10 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           {confirmingClear && (
             <div
               data-testid="agent-clear-confirm"
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-2 py-0.5 text-xs"
+              className="inline-flex items-center gap-1 rounded-lg border border-danger/40 bg-danger/10 px-2 py-0.5 text-xs"
             >
-              <span className="text-[var(--imp-color-danger)] font-medium hidden sm:inline">
-                {isRu ? 'Очистить?' : 'Clear?'}
+              <span className="text-danger font-medium hidden sm:inline">
+                {tx('localAgentPane.clear')}
               </span>
               <button
                 type="button"
@@ -1157,17 +1132,17 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   }));
                   setConfirmingClear(false);
                 }}
-                className="px-1.5 py-0.5 rounded bg-[var(--imp-color-danger)] text-white font-semibold hover:opacity-90 transition-opacity"
+                data-size="xs" className="button-base button-danger transition-opacity"
               >
-                {isRu ? 'Да' : 'Yes'}
+                {tx('localAgentPane.yes')}
               </button>
               <button
                 type="button"
                 data-testid="agent-clear-confirm-no"
                 onClick={() => setConfirmingClear(false)}
-                className="px-1.5 py-0.5 rounded border border-hair bg-app text-muted hover:text-body transition-colors"
+                data-size="xs" className="button-base button-secondary"
               >
-                {isRu ? 'Отмена' : 'Cancel'}
+                {tx('localAgentPane.cancel')}
               </button>
             </div>
           )}
@@ -1175,7 +1150,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       </div>
 
       {/* Collapsible Enhanced Git Diff Panel (unstaged / staged / untracked + color-coded unified diff) */}
-      <AgentToolsBanner isRu={isRu} />
+      <AgentToolsBanner />
       {gitDiffPanel && (() => {
         const { repos, pick, diff } = gitDiffPanel;
         const diffLines = diff ? diff.split('\n') : [];
@@ -1190,7 +1165,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         const repoName = (r: RepoChanges) => (r.rel === '.' ? session.project?.name || r.path.split('/').pop() : r.rel);
         const rowCls = (on: boolean) =>
           `w-full text-left px-2 py-1 rounded-md text-xs flex items-center gap-1.5 transition-colors ${
-            on ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold' : 'text-muted hover:text-body hover:bg-card/60'
+            on ? 'bg-primary/14 text-body font-semibold' : 'text-muted hover:text-body hover:bg-card/60'
           }`;
         return (
           <div
@@ -1198,23 +1173,21 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             data-testid="agent-git-diff-panel"
             // over the chat, under the header (owner 12-13: it pushed the chat down); one popover at a time
             style={{ top: (headerRowRef.current?.offsetHeight ?? 56) + 6 }}
-            className="absolute left-3 right-3 z-30 rounded-2xl border border-hair bg-panel shadow-2xl max-h-[60vh] flex flex-col overflow-hidden"
+            className="absolute left-3 right-3 z-30 surface-overlay border max-h-[60vh] flex flex-col overflow-hidden"
           >
-            <div className="px-3.5 py-1.5 border-b border-hair flex items-center justify-between gap-2 text-xs">
+            <div className="px-3.5 py-1.5 border-b divide-hairline flex items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 min-w-0">
                 <FileDiff className="h-3.5 w-3.5 text-primary shrink-0" />
-                <span className="font-semibold text-body truncate">{isRu ? 'Что изменил агент' : 'What the agent changed'}</span>
+                <span className="font-semibold text-body truncate">{tx('localAgentPane.what_the_agent_changed')}</span>
                 <span className="text-2xs text-muted truncate">
                   {repos.length === 0
-                    ? isRu ? 'пока ничего' : 'nothing yet'
-                    : isRu
-                      ? `${fileCount} файл. не закоммичено · ${commitCount} коммит. с начала работы`
-                      : `${fileCount} uncommitted files · ${commitCount} commits since it began`}
+                    ? tx('localAgentPane.nothing_yet')
+                    : tx('localAgentPane.uncommitted_files_commits_since_it', { fileCount, commitCount })}
                 </span>
                 {(addedCount > 0 || removedCount > 0) && (
                   <span className="inline-flex items-center gap-1 font-mono text-2xs">
-                    <span className="text-emerald-400">+{addedCount}</span>
-                    <span className="text-rose-400">-{removedCount}</span>
+                    <span className="text-success">+{addedCount}</span>
+                    <span className="text-danger">-{removedCount}</span>
                   </span>
                 )}
               </div>
@@ -1223,11 +1196,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   type="button"
                   onClick={() => void handleLoadGitDiff()}
                   disabled={loadingDiff}
-                  className="px-2 py-0.5 rounded border border-hair bg-app hover:bg-card text-2xs text-muted hover:text-body"
+                  data-size="xs" className="button-base button-secondary"
                 >
-                  {isRu ? 'Обновить' : 'Refresh'}
+                  {tx('localAgentPane.refresh')}
                 </button>
-                <button type="button" onClick={() => setGitDiffPanel(null)} className="p-1 rounded text-muted hover:text-body hover:bg-card" aria-label={isRu ? 'Закрыть' : 'Close'}>
+                <button type="button" onClick={() => setGitDiffPanel(null)} data-size="xs" className="button-ghost icon-btn" aria-label={tx('localAgentPane.close')}>
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -1235,9 +1208,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
             {repos.length === 0 ? (
               <div className="p-4 text-xs text-muted">
-                {isRu
-                  ? `В папке «${session.project?.name || ''}» нет незакоммиченных файлов и новых коммитов с начала работы агента.`
-                  : `No uncommitted files and no new commits in “${session.project?.name || ''}” since the agent began.`}
+                {tx('localAgentPane.no_uncommitted_files_and_no', { p: session.project?.name || '' })}
               </div>
             ) : (
               <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -1250,23 +1221,23 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                         {r.branch && <span className="font-mono text-subtle truncate">· {r.branch}</span>}
                       </div>
                       {r.files.length === 0 && (
-                        <div className="px-2 pb-0.5 text-2xs text-subtle">{isRu ? 'Незакоммиченных изменений нет' : 'No uncommitted changes'}</div>
+                        <div className="px-2 pb-0.5 text-2xs text-subtle">{tx('localAgentPane.no_uncommitted_changes')}</div>
                       )}
                       {r.commits.length > 0 && (
                         <div className="px-2 pt-1 text-2xs text-subtle">
-                          {r.before_agent ? (isRu ? 'Последние коммиты (до агента)' : 'Latest commits (before the agent)') : isRu ? 'Коммиты с начала работы агента' : 'Commits since the agent began'}
+                          {r.before_agent ? (tx('localAgentPane.latest_commits_before_the_agent')) : tx('localAgentPane.commits_since_the_agent_began')}
                         </div>
                       )}
                       {r.files.map((f) => {
                         const code = (f.code || '').trim();
-                        const color = code === '??' || code.includes('A') ? 'text-emerald-400' : code.includes('D') ? 'text-rose-400' : 'text-amber-400';
+                        const color = code === '??' || code.includes('A') ? 'text-success' : code.includes('D') ? 'text-danger' : 'text-warning';
                         const on = pick?.repo === r.path && pick.kind === 'file' && pick.key === f.path;
                         return (
                           <button
                             key={`f:${f.path}`}
                             type="button"
                             onClick={() => void handleSelectDiffFile({ repo: r.path, kind: 'file', key: f.path, untracked: f.untracked })}
-                            title={`${f.untracked ? (isRu ? 'новый' : 'new') : code} ${f.path}`}
+                            title={`${f.untracked ? (tx('localAgentPane.new')) : code} ${f.path}`}
                             className={rowCls(on)}
                           >
                             <span className={`font-mono text-2xs shrink-0 w-4 ${color}`}>{code === '??' ? 'N' : code || 'M'}</span>
@@ -1297,7 +1268,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   {loadingFileDiff ? (
                     <div className="p-4 text-xs text-muted flex items-center gap-2">
                       <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
-                      <span>{isRu ? 'Загрузка...' : 'Loading...'}</span>
+                      <span>{tx('localAgentPane.loading')}</span>
                     </div>
                   ) : diff.trim() ? (
                     <div className="py-1 font-mono text-xs leading-[1.5]">
@@ -1306,13 +1277,13 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                         if (line.startsWith('diff --git') || line.startsWith('new file') || line.startsWith('commit ')) {
                           cls = 'px-3 py-0.5 whitespace-pre-wrap break-all font-semibold text-body bg-panel/90 border-y border-hair/60 mt-1 first:mt-0';
                         } else if (line.startsWith('@@')) {
-                          cls = 'px-3 whitespace-pre-wrap break-all text-primary bg-[var(--imp-color-primary)]/10';
+                          cls = 'px-3 whitespace-pre-wrap break-all text-primary bg-primary/10';
                         } else if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('index ')) {
                           cls = 'px-3 whitespace-pre-wrap break-all text-subtle';
                         } else if (line.startsWith('+')) {
-                          cls = 'px-3 whitespace-pre-wrap break-all bg-emerald-500/12 text-emerald-400';
+                          cls = 'px-3 whitespace-pre-wrap break-all bg-success/12 text-success';
                         } else if (line.startsWith('-')) {
-                          cls = 'px-3 whitespace-pre-wrap break-all bg-rose-500/12 text-rose-400';
+                          cls = 'px-3 whitespace-pre-wrap break-all bg-danger/12 text-danger';
                         }
                         return (
                           <div key={idx} className={cls}>
@@ -1322,7 +1293,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       })}
                     </div>
                   ) : (
-                    <div className="p-3 text-xs text-muted">{isRu ? 'Выбери файл или коммит слева.' : 'Pick a file or a commit on the left.'}</div>
+                    <div className="p-3 text-xs text-muted">{tx('localAgentPane.pick_a_file_or_a')}</div>
                   )}
                 </div>
               </div>
@@ -1355,7 +1326,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   )}
                 </span>
                 <span className="inline-flex items-center gap-2 font-mono text-xs text-muted shrink-0">
-                  <span className="px-1.5 py-0.5 rounded bg-app border border-hair text-2xs">
+                  <span className="px-1.5 py-0.5 surface border text-2xs">
                     {completedTodos}/{session.todos.length}
                   </span>
                   {todosOpen ? (
@@ -1375,20 +1346,26 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       <div
                         key={item.n}
                         className={`flex items-start gap-2 text-xs rounded-lg px-2 py-1 ${
-                          isActive
-                            ? 'bg-[var(--imp-color-primary)]/10 border border-[var(--imp-color-primary)]/25'
-                            : ''
-                        }`}
+ isActive
+ ? 'bg-primary/10 border border-primary/25'
+ : ''
+ }`}
                       >
                         {isDone ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 mt-0.5 text-[var(--imp-color-success)] shrink-0" />
+                          <CheckCircle2 className="h-3.5 w-3.5 mt-0.5 text-success shrink-0" />
                         ) : isBlocked ? (
-                          <XCircle className="h-3.5 w-3.5 mt-0.5 text-[var(--imp-color-danger)] shrink-0" />
+                          // waiting is not failing (owner 12-16: an answered item showed a red X):
+                          // answered -> a quiet reply mark, waiting -> the "wait" colour of the status canon
+                          item.answered ? (
+                            <MessageSquare className="h-3.5 w-3.5 mt-0.5 text-muted shrink-0" />
+                          ) : (
+                            <PauseCircle className="h-3.5 w-3.5 mt-0.5 text-[var(--imp-status-wait-ink)] shrink-0" />
+                          )
                         ) : (
                           <span
                             className={`mt-1.5 status-dot shrink-0 ${
-                              isActive ? 'status-dot-wait' : 'status-dot-idle'
-                            }`}
+ isActive ? 'status-dot-wait' : 'status-dot-idle'
+ }`}
                           />
                         )}
                         <span
@@ -1426,27 +1403,23 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         <div className="w-full flex flex-col gap-5">
           {session.timeline.length === 0 ? (
             <div className="py-10 flex flex-col items-center text-center gap-4">
-              <div className="h-12 w-12 rounded-2xl bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/30 flex items-center justify-center text-primary">
+              <div className="h-12 w-12 rounded-2xl bg-primary/14 border border-primary/30 flex items-center justify-center text-primary">
                 <Sparkles className="h-6 w-6" />
               </div>
               <div className="max-w-md">
                 {/* who it is and where it works, said once (owner 12-14: "opensiif.org · opensiif.org", "Isolated agent…") */}
-                <h2 className="text-base font-semibold text-body">{session.project ? session.title : isRu ? 'Новый агент' : 'New agent'}</h2>
+                <h2 className="text-base font-semibold text-body">{session.project ? session.title : tx('localAgentPane.new_agent')}</h2>
                 <p className="text-xs text-muted mt-1.5 leading-relaxed" title={session.project?.path}>
                   {session.project
-                    ? isRu
-                      ? `Работает в папке ${session.project.name} на этом компьютере. Что ему сделать?`
-                      : `Works in the folder ${session.project.name} on this computer. What should it do?`
-                    : isRu
-                      ? 'Выбери папку - агент будет работать в ней.'
-                      : 'Choose a folder - the agent works in it.'}
+                    ? tx('localAgentPane.works_in_the_folder_on', { name: session.project.name })
+                    : tx('localAgentPane.choose_a_folder_the_agent')}
                 </p>
               </div>
               {!session.project && (
                 <button
                   type="button"
                   onClick={() => void onPickFolder()}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 transition-opacity"
+                  className="button-base button-primary border text-sm transition-opacity"
                 >
                   <FolderOpen className="h-4 w-4" />
                   <span>{t('machine.pick_local_folder')}</span>
@@ -1462,7 +1435,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                         type="button"
                         onClick={() => void handleSubmit(qText)}
                         disabled={session.running}
-                        className="text-left px-3.5 py-2.5 rounded-xl border border-hair bg-panel hover:border-[var(--imp-color-primary)]/60 text-xs text-body transition-colors disabled:opacity-40"
+                        className="button-base button-secondary text-sm text-left"
                       >
                         {qText}
                       </button>
@@ -1548,7 +1521,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     <AgentActivityGroup
                       entries={block.entries}
                       running={live}
-                      isRu={isRu}
                       defaultOpen={live}
                       variant="terminal"
                       compact
@@ -1562,7 +1534,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     item.id,
                     <GuideDialogueMessage
                       text={item.text || ''}
-                      isRu={isRu}
                       compact
                       live={session.running && blockIdx === blocks.length - 1}
                     />
@@ -1574,20 +1545,19 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       key={item.id}
                       reason={item.stopReason}
                       words={item.text || ''}
-                      isRu={isRu}
                       canContinue={!session.running}
                       onTopUp={() => window.dispatchEvent(new Event('webbee-open-billing'))}
                       onContinue={() =>
-                        void handleSubmit(isRu ? 'Продолжай с того места, где остановилась.' : 'Go on from where you stopped.')
+                        void handleSubmit(tx('localAgentPane.go_on_from_where_you'))
                       }
                     />
                   );
                 }
                 if (item.kind === 'agent_out') {
-                  return <AgentMessageCard key={item.id} direction="out" to={item.to} content={item.text || ''} isRu={isRu} />;
+                  return <AgentMessageCard key={item.id} direction="out" to={item.to} content={item.text || ''} />;
                 }
                 if (item.kind === 'user' && isAgentMessage(item.text)) {
-                  return <AgentMessageCard key={item.id} content={item.text || ''} isRu={isRu} />;
+                  return <AgentMessageCard key={item.id} content={item.text || ''} />;
                 }
                 if (item.kind === 'user') {
                   // the same bubble as every chat (components/ChatBubble)
@@ -1596,7 +1566,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       key={item.id}
                       role="user"
                       content={item.text || ''}
-                      isRu={isRu}
                       speaking={speakingMsgId === item.id}
                       onSpeak={onSpeakMessage ? () => void onSpeakMessage(item.id, item.text || '') : undefined}
                       speakLabel={t('chat.voice_speak')}
@@ -1605,17 +1574,17 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                         <div className="flex flex-col items-end">
                           {item.midTurn && (
                             <span className="text-2xs text-subtle pr-1">
-                              {isRu ? 'передано во время работы - агент учтёт на следующем шаге' : 'handed over during the work - taken at the next step'}
+                              {tx('localAgentPane.handed_over_during_the_work')}
                             </span>
                           )}
-                          <AgentMsgFooter timestamp={item.timestamp} serverId={item.serverId} isRu={isRu} alignEnd hovered={hoveredItemId === item.id} />
+                          <AgentMsgFooter timestamp={item.timestamp} serverId={item.serverId} alignEnd hovered={hoveredItemId === item.id} />
                         </div>
                       }
                     />
                   );
                 }
                 if (item.kind === 'error') {
-                  return <ChatErrorLine key={item.id} text={item.text || t('machine.error')} isRu={isRu} />;
+                  return <ChatErrorLine key={item.id} text={item.text || t('machine.error')} />;
                 }
                 if (item.kind === 'note') {
                   // a quiet line; its technical details (if any) on hover
@@ -1630,7 +1599,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     key={item.id}
                     role="assistant"
                     content={item.text ?? ''}
-                    isRu={isRu}
                     speaking={speakingMsgId === item.id}
                     onSpeak={onSpeakMessage ? () => void onSpeakMessage(item.id, item.text || '') : undefined}
                     speakLabel={t('chat.voice_speak')}
@@ -1639,7 +1607,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       <AgentMsgFooter
                         timestamp={item.timestamp}
                         serverId={item.serverId}
-                        isRu={isRu}
                         hovered={hoveredItemId === item.id}
                         checked={item.checked}
                         details={item.details}
@@ -1653,9 +1620,9 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           )}
 
           {session.pendingConfirm && (
-            <div className="rounded-2xl border-2 border-[var(--imp-color-warning)]/60 bg-panel p-4 flex flex-col gap-3 shadow-lg">
+            <div className="rounded-2xl border-2 border-warning/60 bg-panel p-4 flex flex-col gap-3 shadow-lg">
               <div className="flex items-center gap-2">
-                <ShieldAlert className="h-4 w-4 text-[var(--imp-color-warning)] shrink-0" />
+                <ShieldAlert className="h-4 w-4 text-warning shrink-0" />
                 <div className="text-xs font-semibold text-body">
                   {t('chat.confirm_title')} · <code className="font-mono">{session.pendingConfirm.tool}</code>
                 </div>
@@ -1664,7 +1631,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 {session.pendingConfirm.summary || t('machine.confirm_desc')}
               </p>
               {session.pendingConfirm.args && (
-                <pre className="p-2.5 rounded-lg bg-app border border-hair text-xs font-mono text-body overflow-x-auto max-h-36">
+                <pre className="p-2.5 surface border text-xs font-mono text-body overflow-x-auto max-h-36">
                   {JSON.stringify(session.pendingConfirm.args, null, 2)}
                 </pre>
               )}
@@ -1672,14 +1639,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 <button
                   type="button"
                   onClick={() => void onRespondConfirm('yes')}
-                  className="flex-1 px-3 py-2 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90"
+                  className="button-base button-primary border text-sm flex-1"
                 >
                   {t('chat.confirm_allow')}
                 </button>
                 <button
                   type="button"
                   onClick={() => void onRespondConfirm('no')}
-                  className="flex-1 px-3 py-2 rounded-lg bg-app border border-hair text-xs font-semibold text-body hover:border-[var(--imp-color-danger)]"
+                  className="button-base button-secondary text-sm flex-1"
                 >
                   {t('chat.confirm_deny')}
                 </button>
@@ -1697,21 +1664,21 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           {heldHere.map((h) => (
             <div
               key={h.req_id}
-              className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/8 px-3 py-1.5 text-xs min-w-0"
+              className="flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/8 px-3 py-1.5 text-xs min-w-0"
             >
-              <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
-              <span className="text-muted shrink-0">{isRu ? 'Выполняется' : 'Running'}</span>
+              <span className="h-2 w-2 rounded-full bg-warning animate-pulse shrink-0" />
+              <span className="text-muted shrink-0">{tx('localAgentPane.running')}</span>
               <code className="font-mono text-body truncate" title={h.command}>
                 {h.title}
               </code>
-              <span className="text-muted shrink-0">· {sinceText(h.started, isRu)}</span>
+              <span className="text-muted shrink-0">· {sinceText(h.started)}</span>
               <button
                 type="button"
                 onClick={() => void backgroundHeld()}
-                title={isRu ? 'Команда продолжит работать в фоне, агент пойдёт дальше. Её видно в «Задачах».' : 'The command runs on in the background and the agent goes on. It shows in Tasks.'}
-                className="ml-auto shrink-0 inline-flex items-center gap-1.5 rounded-md border border-hair bg-app px-2 py-0.5 text-body hover:border-[var(--imp-color-primary)]"
+                title={tx('localAgentPane.the_command_runs_on_in')}
+                data-size="xs" className="button-base button-secondary ml-auto shrink-0"
               >
-                {isRu ? 'В фон' : 'To background'}
+                {tx('localAgentPane.to_background')}
                 <KeyCaps shortcut={isMacPlatform ? '⌘⇧B' : 'Ctrl+Shift+B'} />
               </button>
             </div>
@@ -1740,7 +1707,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         textareaRef={textareaRef}
         running={session.running}
         onStop={() => void onStop()}
-        isRu={isRu}
         testIdPrefix="agent-composer"
         fieldTestId="agent-composer-field"
         queueTestId="agent-message-queue"
@@ -1789,34 +1755,28 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             <button
               type="button"
               onClick={() => void onPickFolder()}
-              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs text-body hover:bg-card transition-colors min-h-[36px]"
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 item-interactive text-left text-xs text-body transition-colors min-h-[36px]"
             >
               <span className="inline-flex items-center gap-2 min-w-0">
                 <FolderOpen className="h-3.5 w-3.5 text-primary shrink-0" />
                 <span className="truncate">
                   {session.project
-                    ? `${isRu ? 'Папка' : 'Folder'}: ${session.project.name}`
-                    : isRu
-                      ? 'Выбрать рабочую папку'
-                      : 'Pick working folder'}
+                    ? `${tx('localAgentPane.folder')}: ${session.project.name}`
+                    : tx('localAgentPane.pick_working_folder')}
                 </span>
               </span>
             </button>
             <button
               type="button"
               onClick={() => setTerminalOpen((v) => !v)}
-              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs text-body hover:bg-card transition-colors min-h-[36px]"
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 item-interactive text-left text-xs text-body transition-colors min-h-[36px]"
             >
               <span className="inline-flex items-center gap-2 min-w-0">
                 <TerminalIcon className="h-3.5 w-3.5 text-primary shrink-0" />
                 <span className="truncate">
                   {terminalOpen
-                    ? isRu
-                      ? 'Скрыть встроенный терминал'
-                      : 'Hide embedded terminal'
-                    : isRu
-                      ? 'Открыть встроенный терминал'
-                      : 'Open embedded terminal'}
+                    ? tx('localAgentPane.hide_embedded_terminal')
+                    : tx('localAgentPane.open_embedded_terminal')}
                 </span>
               </span>
               <kbd className="kbd-chip">⌘J</kbd>
@@ -1825,18 +1785,12 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         }
         placeholder={
           session.running
-            ? isRu
-              ? 'Напишите следующее сообщение — стрелка или Enter добавит в очередь...'
-              : 'Type a follow-up — arrow or Enter queues it right away...'
+            ? tx('localAgentPane.type_a_follow_up_arrow')
             : session.kind === 'remote'
-              ? isRu
-                ? `Сообщение в сессию ${session.title}... (или /help)`
-                : `Send message to session ${session.title}... (or /help)`
+              ? tx('localAgentPane.send_message_to_session_or', { title: session.title })
               : session.project
                 ? `${t('machine.prompt_placeholder')} ${session.project.name}${t('machine.prompt_suffix')} · /help`
-                : isRu
-                  ? 'Выберите папку проекта и опишите задачу, или /help...'
-                  : 'Pick a project folder and enter a task, or /help...'
+                : tx('localAgentPane.pick_a_project_folder_and')
         }
         onKeyDown={(e) => {
           if (e.key === 'Tab' && !e.shiftKey && slashSuggestions.length > 0) {
@@ -1851,10 +1805,10 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         onClearQueue={onClearQueue}
         aboveSlot={
           slashSuggestions.length > 0 ? (
-            <div className="absolute bottom-full left-0 right-0 mb-1.5 rounded-xl border border-hair bg-panel shadow-xl p-1.5 z-30 max-h-56 overflow-y-auto">
+            <div className="absolute bottom-full left-0 right-0 mb-1.5 surface-overlay border p-1.5 z-30 max-h-56 overflow-y-auto">
               <div className="px-2 py-1 text-2xs font-semibold uppercase tracking-wider text-muted flex items-center gap-1.5">
                 <SlidersHorizontal className="h-3 w-3 text-primary" />
-                <span>{isRu ? 'Команды Webbee Code' : 'Webbee Code Commands'}</span>
+                <span>{tx('localAgentPane.webbee_code_commands')}</span>
               </div>
               {slashSuggestions.map((s) => (
                 <button
@@ -1864,11 +1818,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     const needsArg = s.usage.includes(' ');
                     setPrompt(needsArg ? `${s.cmd} ` : s.cmd);
                   }}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-card flex items-center justify-between gap-3 text-xs transition-colors"
+                  className="w-full text-left px-2.5 py-1.5 item-interactive flex items-center justify-between gap-3 text-xs transition-colors"
                 >
                   <code className="font-mono text-primary font-semibold">{s.usage}</code>
                   <span className="text-xs text-muted truncate">
-                    {isRu ? s.descRu : s.descEn}
+                    {slashCommandDesc(s)}
                   </span>
                 </button>
               ))}
@@ -1877,99 +1831,21 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         }
         bottomBarLeft={
           <>
-            <div className="inline-flex rounded-lg bg-app border border-hair p-0.5">
-              {MODE_ORDER.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => void onModeChange(m)}
-                  title={`${modeMeta[m].desc} (Shift+Tab)`}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs transition-colors ${
-                    session.mode === m ? '' : 'text-muted hover:text-body font-medium'
-                  }`}
-                  style={
-                    session.mode === m
-                      ? {
-                          // terminal parity: the active mode in its own colour (default cyan, plan violet, autopilot amber bold)
-                          color: AGENT_MODE_LOOK[m].color,
-                          background: `${AGENT_MODE_LOOK[m].color}24`,
-                          boxShadow: `inset 0 0 0 1px ${AGENT_MODE_LOOK[m].color}66`,
-                          fontWeight: AGENT_MODE_LOOK[m].bold ? 700 : 600,
-                        }
-                      : undefined
-                  }
-                >
-                  {modeMeta[m].icon}
-                  <span>{modeMeta[m].label}</span>
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              size="xs"
+              aria-label={t('chat.mode')}
+              value={session.mode}
+              onValueChange={(m) => void onModeChange(m as AgentMode)}
+              options={MODE_ORDER.map((m) => ({
+                value: m,
+                label: modeMeta[m].label,
+                icon: modeMeta[m].icon,
+                title: `${modeMeta[m].desc} (Shift+Tab)`,
+                tone: AGENT_MODE_TONE[m],
+              }))}
+            />
 
-            {/* Custom Model Tier Popover (zero native <select>, strictly --imp-* tokens) */}
-            <div ref={tierPopoverRef} className="relative">
-              {(() => {
-                const activeTier =
-                  TIER_OPTIONS.find((opt) => opt.value === session.modelTier) ?? TIER_OPTIONS[0];
-                return (
-                  <>
-                    <button
-                      type="button"
-                      data-testid="agent-tier-trigger"
-                      aria-label={t('machine.model_tier')}
-                      aria-keyshortcuts="Control+B Meta+B"
-                      aria-expanded={tierPopoverOpen}
-                      aria-haspopup="listbox"
-                      title={`${t('machine.model_tier')} (${isMacPlatform ? '⌘B' : 'Ctrl+B'})`}
-                      onClick={() => setTierPopoverOpen((v) => !v)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-hair bg-app hover:border-[var(--imp-color-primary)]/50 text-xs font-medium text-body transition-colors"
-                    >
-                      <Sparkles className="h-3 w-3 shrink-0" style={{ color: agentModelTierLook(activeTier.value).color }} />
-                      <TierLabel tier={activeTier.value} label={activeTier.label} />
-                      <ChevronDown className="h-3 w-3 opacity-70 shrink-0" />
-                    </button>
-
-                    {tierPopoverOpen && (
-                      <div
-                        role="listbox"
-                        data-testid="agent-tier-popover"
-                        aria-label={t('machine.model_tier')}
-                        className="absolute left-0 bottom-full mb-2 w-56 max-w-[calc(100vw-24px)] rounded-xl border border-hair bg-panel shadow-2xl p-1.5 z-50 flex flex-col gap-0.5"
-                      >
-                        {TIER_OPTIONS.map((opt) => {
-                          const selected = session.modelTier === opt.value;
-                          return (
-                            <button
-                              key={opt.value || 'auto'}
-                              type="button"
-                              role="option"
-                              aria-selected={selected}
-                              onClick={() => {
-                                setTierPopoverOpen(false);
-                                void onTierChange(opt.value);
-                              }}
-                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs transition-colors min-h-[36px] ${
-                                selected
-                                  ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold'
-                                  : 'text-body hover:bg-card'
-                              }`}
-                            >
-                              <span className="min-w-0">
-                                <TierLabel tier={opt.value} label={opt.label} className="block truncate" />
-                                <span className="block text-2xs text-muted truncate">
-                                  {isRu ? opt.hintRu : opt.hintEn}
-                                </span>
-                              </span>
-                              {selected && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </>
-                );
-              })()}
-            </div>
-
+            {/* one settings door for the agent (owner 12-16): its model, its rooms and who may work with it */}
             {/* Tandem Room & Granular Share Access Control (replaces redundant Marathon & Facts buttons) */}
             <div ref={roomPopoverRef} className="relative flex flex-wrap items-center gap-1.5 min-w-0">
               {/* one control for the agent's team (owner 12-13: "share access" and "not in tandem" opened the same window):
@@ -1977,33 +1853,26 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               <button
                 type="button"
                 data-testid="agent-tandem-control-btn"
+                aria-expanded={roomPopoverOpen}
+                aria-keyshortcuts="Control+B Meta+B"
                 onClick={() => {
                   const nextOpen = !roomPopoverOpen;
                   setRoomPopoverOpen(nextOpen);
                   if (nextOpen) void reloadOrchestraRooms();
                 }}
-                title={
-                  isRu
-                    ? `Команда агента: кто может с ним работать${sharedCount ? ` (${sharedCount})` : ''} и в каких комнатах он работает. ${roomChip.text}`
-                    : `The agent's team: who may work with it${sharedCount ? ` (${sharedCount})` : ''} and the rooms it works in. ${roomChip.text}`
-                }
-                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border text-xs font-medium transition-colors max-w-[220px] ${
-                  roomChip.kind === 'active'
-                    ? 'border-[var(--imp-color-primary)]/45 bg-[var(--imp-color-primary)]/12 text-body'
-                    : roomChip.kind === 'unavailable'
-                      ? 'border-[var(--imp-color-warning)]/40 bg-[var(--imp-color-warning)]/10 text-[var(--imp-color-warning)]'
-                      : 'border-hair bg-app text-muted hover:text-body hover:border-[var(--imp-color-primary)]/40'
-                }`}
+                title={tx('localAgentPane.agent_settings_title', { tier: activeTier.label, team: roomChip.text })}
+                data-size="xs"
+                className={`button-base button-secondary max-w-[260px] ${roomChip.kind === 'unavailable' ? 'text-warning' : ''}`}
               >
                 {roomChip.kind === 'unavailable' ? (
                   <AlertTriangle className="h-3 w-3 shrink-0" />
                 ) : (
-                  <Users className="h-3 w-3 text-primary shrink-0" />
+                  <Settings2 className="h-3 w-3 shrink-0" />
                 )}
-                <span className="shrink-0">{isRu ? 'Команда' : 'Team'}</span>
+                <TierLabel tier={activeTier.value} label={activeTier.label} />
                 <span className="truncate text-muted">· {roomChip.text}</span>
                 {sharedCount > 0 && (
-                  <span className="inline-flex items-center gap-0.5 px-1 rounded bg-[var(--imp-color-primary)]/15 text-2xs font-mono text-primary shrink-0">
+                  <span className="inline-flex items-center gap-0.5 text-2xs text-primary shrink-0">
                     <Share2 className="h-2.5 w-2.5" />
                     {sharedCount}
                   </span>
@@ -2014,46 +1883,31 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               {roomPopoverOpen && (
                 <div
                   data-testid="agent-tandem-popover"
-                  className="absolute left-0 bottom-full mb-2 w-[340px] max-w-[calc(100vw-24px)] rounded-xl border border-hair bg-panel shadow-2xl p-3 z-50 flex flex-col gap-2.5 text-xs"
+                  className="absolute left-0 bottom-full mb-2 w-[360px] max-w-[calc(100vw-24px)] surface-overlay border p-3 z-50 flex flex-col gap-2.5 text-xs min-w-0 overflow-x-hidden"
                 >
-                  {/* Popover Header + Mode Switcher: Tandem Rooms / Share Access */}
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="inline-flex rounded-lg bg-app border border-hair p-0.5 text-xs">
-                      <button
-                        type="button"
-                        data-testid="tandem-tab-rooms"
-                        onClick={() => setTandemTab('rooms')}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-colors ${
-                          tandemTab === 'rooms'
-                            ? 'bg-primary text-[var(--imp-color-text-on-primary)]'
-                            : 'text-muted hover:text-body'
-                        }`}
-                      >
-                        <Users className="h-3 w-3" />
-                        <span>{isRu ? 'Комнаты' : 'Rooms'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="tandem-tab-share"
-                        onClick={() => setTandemTab('share')}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-colors ${
-                          tandemTab === 'share'
-                            ? 'bg-primary text-[var(--imp-color-text-on-primary)]'
-                            : 'text-muted hover:text-body'
-                        }`}
-                      >
-                        <Share2 className="h-3 w-3" />
-                        <span>{isRu ? 'Кто может работать с агентом' : 'Who may work with it'}</span>
-                      </button>
-                    </div>
+                  {/* the window's tabs and its close: nothing here may leave the window (owner 12-16) */}
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <SegmentedControl
+                      size="xs"
+                      fullWidth
+                      className="flex-1 min-w-0"
+                      aria-label={tx('localAgentPane.agent_settings')}
+                      value={tandemTab}
+                      onValueChange={(v) => setTandemTab(v as 'model' | 'rooms' | 'share')}
+                      options={[
+                        { value: 'model', label: tx('localAgentPane.tab_model'), title: t('machine.model_tier'), icon: <Sparkles className="h-3 w-3" /> },
+                        { value: 'rooms', label: tx('localAgentPane.rooms'), title: tx('localAgentPane.the_agent_works_with_others'), icon: <Users className="h-3 w-3" /> },
+                        { value: 'share', label: tx('localAgentPane.tab_access'), title: tx('localAgentPane.who_may_work_with_it'), icon: <Share2 className="h-3 w-3" /> },
+                      ]}
+                    />
 
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 shrink-0">
                       {tandemTab === 'rooms' && (
                         <button
                           type="button"
                           onClick={() => void reloadOrchestraRooms()}
                           disabled={roomLoading}
-                          className="p-1 rounded-lg hover:bg-card text-muted hover:text-body disabled:opacity-50"
+                          data-size="xs" className="button-ghost icon-btn"
                           title={roomStrings.refreshBtn}
                           aria-label={roomStrings.refreshBtn}
                         >
@@ -2063,25 +1917,51 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       <button
                         type="button"
                         onClick={() => setRoomPopoverOpen(false)}
-                        className="p-1 rounded-lg hover:bg-card text-muted hover:text-body"
-                        aria-label={isRu ? 'Закрыть' : 'Close'}
+                        data-size="xs" className="button-ghost icon-btn"
+                        aria-label={tx('localAgentPane.close')}
                       >
                         <X className="h-3 w-3" />
                       </button>
                     </div>
                   </div>
 
-                  {tandemTab === 'rooms' ? (
+                  {tandemTab === 'model' ? (
+                    <div role="listbox" data-testid="agent-tier-popover" aria-label={t('machine.model_tier')} className="flex flex-col gap-0.5">
+                      {TIER_OPTIONS.map((opt) => {
+                        const selected = session.modelTier === opt.value;
+                        return (
+                          <button
+                            key={opt.value || 'auto'}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            onClick={() => void onTierChange(opt.value)}
+                            className={`item-interactive border w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left text-xs ${
+                              selected ? 'state-selected font-semibold' : 'border-transparent'
+                            }`}
+                          >
+                            <span className="min-w-0">
+                              <TierLabel tier={opt.value} label={opt.label} className="block truncate" />
+                              <span className="block text-2xs text-muted truncate">
+                                {tx(`localAgentPane.tier_hint.${opt.value || 'auto'}`)}
+                              </span>
+                            </span>
+                            {selected && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : tandemTab === 'rooms' ? (
                     <>
                       <div className="text-2xs text-muted flex items-center justify-between gap-2">
-                        <span className="truncate">{isRu ? 'Агент работает вместе с другими в комнате' : 'The agent works with others in a room'}</span>
+                        <span className="truncate">{tx('localAgentPane.the_agent_works_with_others')}</span>
                         <button
                           type="button"
                           onClick={() => {
                             setRoomCreateMode((v) => !v);
                             setRoomError(null);
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-hair bg-app hover:border-[var(--imp-color-primary)] text-2xs font-medium text-body shrink-0"
+                          data-size="xs" className="button-base button-secondary shrink-0"
                         >
                           <Plus className="h-2.5 w-2.5 text-primary" />
                           <span>{roomStrings.newRoomBtn}</span>
@@ -2089,7 +1969,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       </div>
 
                       {roomError && (
-                        <div className="rounded-lg border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-2.5 py-1.5 text-xs text-[var(--imp-color-danger)]">
+                        <div className="rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1.5 text-xs text-danger">
                           {roomError}
                         </div>
                       )}
@@ -2097,14 +1977,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       {roomCreateMode && (
                         <form
                           onSubmit={(e) => void handleCreateOrchestraRoom(e)}
-                          className="rounded-lg border border-hair bg-app p-2.5 flex flex-col gap-2"
+                          className="surface border p-2.5 flex flex-col gap-2"
                         >
                           <input
                             type="text"
                             value={newRoomName}
                             onChange={(e) => setNewRoomName(e.target.value)}
                             placeholder={roomStrings.nameLabel}
-                            className="w-full rounded-md border border-hair bg-panel px-2 py-1.5 text-xs text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                            data-size="sm" className="control-base w-full"
                             autoFocus
                           />
                           <input
@@ -2112,7 +1992,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                             value={newRoomGoal}
                             onChange={(e) => setNewRoomGoal(e.target.value)}
                             placeholder={roomStrings.goalLabel}
-                            className="w-full rounded-md border border-hair bg-panel px-2 py-1.5 text-xs text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                            data-size="sm" className="control-base w-full"
                           />
                           <div className="flex items-center justify-end gap-1.5">
                             <button
@@ -2120,12 +2000,12 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                               onClick={() => setRoomCreateMode(false)}
                               className="px-2 py-1 rounded-md text-xs text-muted hover:text-body"
                             >
-                              {isRu ? 'Отмена' : 'Cancel'}
+                              {tx('localAgentPane.cancel')}
                             </button>
                             <button
                               type="submit"
                               disabled={roomBusy === 'open'}
-                              className="px-2.5 py-1 rounded-md bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                              data-size="xs" className="button-base button-primary border"
                             >
                               {roomStrings.createBtn}
                             </button>
@@ -2136,7 +2016,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto">
                         {roomLoading && roomState.rooms.length === 0 ? (
                           <div className="py-4 text-center text-xs text-muted">
-                            {isRu ? 'Загрузка комнат…' : 'Loading rooms…'}
+                            {tx('localAgentPane.loading_rooms')}
                           </div>
                         ) : roomState.rooms.length === 0 ? (
                           <div className="py-4 text-center text-xs text-muted">
@@ -2158,10 +2038,10 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                               <div
                                 key={room.id}
                                 className={`rounded-lg border p-2 flex flex-col gap-1.5 ${
-                                  membership
-                                    ? 'border-[var(--imp-color-primary)]/45 bg-[var(--imp-color-primary)]/8'
-                                    : 'border-hair bg-app/70'
-                                }`}
+ membership
+ ? 'border-primary/45 bg-primary/8'
+ : 'border-hair bg-app/70'
+ }`}
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="min-w-0">
@@ -2179,71 +2059,27 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                                   </span>
                                 </div>
                                 <div className="flex items-center gap-1.5">
-                                  <div className="relative flex-1 min-w-0">
-                                    <button
-                                      type="button"
-                                      disabled={isRoomBusy}
-                                      onClick={() =>
-                                        setOpenRoleRoomId((prev) =>
-                                          prev === room.id ? null : room.id
-                                        )
-                                      }
-                                      aria-label={isRu ? 'Роль в комнате' : 'Room role'}
-                                      aria-expanded={openRoleRoomId === room.id}
-                                      className="w-full inline-flex items-center justify-between gap-1.5 rounded-md border border-hair bg-panel px-2 py-1 text-xs text-body hover:border-[var(--imp-color-primary)]/50 focus:outline-none focus:border-[var(--imp-color-primary)] disabled:opacity-50"
-                                    >
-                                      <span className="truncate">
-                                        {orchestraRoleLabel(currentRole, settings.language)}
-                                      </span>
-                                      <ChevronDown className="h-3 w-3 opacity-70 shrink-0" />
-                                    </button>
-                                    {openRoleRoomId === room.id && (
-                                      <div
-                                        role="listbox"
-                                        className="absolute left-0 bottom-full mb-1 w-full min-w-[160px] rounded-lg border border-hair bg-panel shadow-xl p-1 z-50 flex flex-col gap-0.5"
-                                      >
-                                        {ORCHESTRA_ROLES.map((r) => {
-                                          const activeRole = r === currentRole;
-                                          return (
-                                            <button
-                                              key={r}
-                                              type="button"
-                                              role="option"
-                                              aria-selected={activeRole}
-                                              onClick={() => {
-                                                setOpenRoleRoomId(null);
-                                                setSelectedRoomRoles((prev) => ({
-                                                  ...prev,
-                                                  [room.id]: r,
-                                                }));
-                                                if (membership) {
-                                                  void handleJoinOrchestraRoom(room, r);
-                                                }
-                                              }}
-                                              className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-left text-xs transition-colors ${
-                                                activeRole
-                                                  ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold'
-                                                  : 'text-body hover:bg-card'
-                                              }`}
-                                            >
-                                              <span className="truncate">
-                                                {orchestraRoleLabel(r, settings.language)}
-                                              </span>
-                                              {activeRole && (
-                                                <Check className="h-3 w-3 text-primary shrink-0" />
-                                              )}
-                                            </button>
-                                          );
-                                        })}
-                                      </div>
-                                    )}
-                                  </div>
+                                  {/* the kit's Select: a system list that is never cut by the scrolling room list
+                                      (owner 12-16: "I open the dropdown and it disappears") */}
+                                  <Select
+                                    size="sm"
+                                    className="flex-1 min-w-0"
+                                    disabled={isRoomBusy}
+                                    aria-label={tx('localAgentPane.room_role')}
+                                    value={currentRole}
+                                    options={ORCHESTRA_ROLES.map((r) => ({ value: r, label: orchestraRoleLabel(r, settings.language) }))}
+                                    onValueChange={(v) => {
+                                      const r = v as OrchestraRole;
+                                      setSelectedRoomRoles((prev) => ({ ...prev, [room.id]: r }));
+                                      if (membership) void handleJoinOrchestraRoom(room, r);
+                                    }}
+                                  />
                                   {membership ? (
                                     <button
                                       type="button"
                                       disabled={isRoomBusy}
                                       onClick={() => void handleLeaveOrchestraRoom(room.id)}
-                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[var(--imp-color-danger)]/40 text-[var(--imp-color-danger)] hover:bg-[var(--imp-color-danger)]/10 text-xs font-medium shrink-0 disabled:opacity-50"
+                                      data-size="xs" className="button-base button-danger shrink-0"
                                     >
                                       <LogOut className="h-3 w-3" />
                                       <span>{roomStrings.leaveBtn}</span>
@@ -2253,7 +2089,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                                       type="button"
                                       disabled={isRoomBusy}
                                       onClick={() => void handleJoinOrchestraRoom(room)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 shrink-0 disabled:opacity-50"
+                                      data-size="xs" className="button-base button-primary border shrink-0"
                                     >
                                       <Check className="h-3 w-3" />
                                       <span>{roomStrings.joinBtn}</span>
@@ -2273,26 +2109,20 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       {/* who already works with it (owner 12-14: see who it is shared with, right here) */}
                       <div className="flex flex-col gap-1">
                         <div className="text-2xs font-semibold uppercase tracking-wider text-muted">
-                          {isRu ? `Уже работают с агентом (${sharedWith.length})` : `Already work with it (${sharedWith.length})`}
+                          {tx('localAgentPane.already_work_with_it', { sharedWithCount: sharedWith.length })}
                         </div>
                         {sharedWith.length === 0 ? (
                           <div className="rounded-lg border border-dashed border-hair px-2.5 py-2 text-muted">
-                            {isRu ? 'Пока только ты.' : 'Only you so far.'}
+                            {tx('localAgentPane.only_you_so_far')}
                           </div>
                         ) : (
                           sharedWith.map((r) => {
-                            const rightWord: Record<string, [string, string]> = {
-                              view: ['смотрит', 'views'],
-                              work: ['работает', 'works'],
-                              decide: ['решает', 'decides'],
-                              manage: ['управляет', 'manages'],
-                            };
-                            const rw = r.right ? rightWord[String(r.right)] : undefined;
+                            const rw = r.right ? txOr(`access.right.${String(r.right)}`, String(r.right)) : undefined;
                             return (
                               <div key={`${r.kind}:${r.id}`} className="flex items-center gap-2 rounded-lg px-2 py-1 bg-app/60" title={r.id}>
                                 {r.kind === 'agent' ? <Bot className="h-3.5 w-3.5 text-primary shrink-0" /> : <Users className="h-3.5 w-3.5 text-primary shrink-0" />}
                                 <span className="flex-1 min-w-0 truncate text-body">{r.label}</span>
-                                {rw && <span className="text-2xs text-subtle shrink-0">{isRu ? rw[0] : rw[1]}</span>}
+                                {rw && <span className="text-2xs text-subtle shrink-0">{rw}</span>}
                               </div>
                             );
                           })
@@ -2306,15 +2136,15 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                             setRoomPopoverOpen(false);
                             onShareAgent();
                           }}
-                          className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90"
+                          data-size="xs" className="button-base button-primary border w-full"
                         >
                           <Share2 className="h-3 w-3" />
-                          <span>{isRu ? 'Дать доступ ещё кому-то' : 'Give access to someone else'}</span>
+                          <span>{tx('localAgentPane.give_access_to_someone_else')}</span>
                         </button>
                       )}
                       {/* and what the agent itself may touch - moved here from the "more" menu */}
-                      <div className="pt-2 border-t border-hair">
-                        <AgentAccessPanel agentId={orchestraSessionId} agentIds={agentIdList} isRu={isRu} />
+                      <div className="pt-2 border-t divide-hairline">
+                        <AgentAccessPanel agentId={orchestraSessionId} agentIds={agentIdList} />
                       </div>
                     </div>
                   )}

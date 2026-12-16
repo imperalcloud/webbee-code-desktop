@@ -35,13 +35,13 @@ class RootErrorBoundary extends React.Component<
           <div data-macos-titlebar data-tauri-drag-region className="h-11 w-full shrink-0 border-b border-hair bg-panel" />
           <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
             <div className="text-sm font-semibold text-body">Webbee Desktop encountered a render error</div>
-            <pre className="max-w-xl w-full overflow-auto rounded-xl border border-hair bg-panel p-3 text-left text-xs font-mono text-muted">
+            <pre className="max-w-xl w-full overflow-auto surface border p-3 text-left text-xs font-mono text-muted">
               {this.state.error.message}
             </pre>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-2 rounded-lg bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] text-xs font-semibold"
+              className="button-base button-primary border text-sm"
             >
               Reload
             </button>

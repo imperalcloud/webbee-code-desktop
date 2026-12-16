@@ -1,41 +1,42 @@
 import React from 'react';
+import { tx } from '../lib/i18n';
 
 /**
  * Where a share stands, in words and a fixed colour (owner 12-12: "статус, если человек принял или pending -
  * важнейшая деталь"): waiting to be accepted, accepted, declined, revoked, expired.
  */
-export function shareStatusLook(status: string | null | undefined, isRu: boolean): { text: string; cls: string; hint: string } {
+export function shareStatusLook(status: string | null | undefined): { text: string; cls: string; hint: string } {
   const st = (status || 'active').toLowerCase();
   switch (st) {
     case 'pending':
     case 'invited':
       return {
-        text: isRu ? 'ждёт принятия' : 'waiting to accept',
-        cls: 'bg-amber-500/15 text-amber-500 border-amber-500/30',
-        hint: isRu ? 'Приглашение отправлено, человек ещё не принял его' : 'The invitation is sent; the person has not accepted it yet',
+        text: tx('shareStatusBadge.waiting_to_accept'),
+        cls: 'bg-warning/15 text-warning border-warning/30',
+        hint: tx('shareStatusBadge.the_invitation_is_sent_the'),
       };
     case 'declined':
     case 'rejected':
       return {
-        text: isRu ? 'отклонил' : 'declined',
-        cls: 'bg-red-500/15 text-red-500 border-red-500/30',
-        hint: isRu ? 'Человек отказался от доступа' : 'The person declined the access',
+        text: tx('shareStatusBadge.declined'),
+        cls: 'bg-danger/15 text-danger border-danger/30',
+        hint: tx('shareStatusBadge.the_person_declined_the_access'),
       };
     case 'revoked':
-      return { text: isRu ? 'отозван' : 'revoked', cls: 'bg-panel text-subtle border-hair', hint: isRu ? 'Доступ отозван' : 'Access was revoked' };
+      return { text: tx('shareStatusBadge.revoked'), cls: 'bg-panel text-subtle border-hair', hint: tx('shareStatusBadge.access_was_revoked') };
     case 'expired':
-      return { text: isRu ? 'истёк' : 'expired', cls: 'bg-panel text-subtle border-hair', hint: isRu ? 'Срок доступа истёк' : 'The access has expired' };
+      return { text: tx('shareStatusBadge.expired'), cls: 'bg-panel text-subtle border-hair', hint: tx('shareStatusBadge.the_access_has_expired') };
     default:
       return {
-        text: isRu ? 'принял' : 'accepted',
-        cls: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30',
-        hint: isRu ? 'Человек принял доступ и пользуется им' : 'The person accepted and has the access',
+        text: tx('shareStatusBadge.accepted'),
+        cls: 'bg-success/15 text-success border-success/30',
+        hint: tx('shareStatusBadge.the_person_accepted_and_has'),
       };
   }
 }
 
-export const ShareStatusBadge: React.FC<{ status?: string | null; isRu: boolean; className?: string }> = ({ status, isRu, className }) => {
-  const look = shareStatusLook(status, isRu);
+export const ShareStatusBadge: React.FC<{ status?: string | null; className?: string }> = ({ status, className }) => {
+  const look = shareStatusLook(status);
   return (
     <span data-testid="share-status" title={look.hint} className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-2xs font-medium shrink-0 ${look.cls} ${className ?? ''}`}>
       {look.text}

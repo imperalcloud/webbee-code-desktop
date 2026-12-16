@@ -1,5 +1,6 @@
 import React from 'react';
 import { Cloud, CloudOff, Loader2, RefreshCw } from 'lucide-react';
+import { tx } from '../lib/i18n';
 
 export type CloudSyncState = 'cloud' | 'fallback' | 'error' | null | undefined;
 
@@ -21,18 +22,18 @@ export function combineSync(parts: Array<{ mode: CloudSyncState; error?: string 
 export const CloudSyncBadge: React.FC<{
   mode: CloudSyncState;
   error?: string | null;
-  isRu: boolean;
-  what?: { ru: string; en: string };
+  /** what is being synced, in words (a tx text) */
+  what?: string;
   onRetry?: () => void;
   compact?: boolean;
   testId?: string;
-}> = ({ mode, error, isRu, what, onRetry, compact, testId }) => {
-  const subject = what ? (isRu ? what.ru : what.en) : isRu ? 'Проекты и доступы' : 'Projects and access';
+}> = ({ mode, error, what, onRetry, compact, testId }) => {
+  const subject = what ?? tx('cloudSyncBadge.projects_and_access');
   if (mode == null) {
     return (
       <span data-testid={testId ?? 'cloud-sync-checking'} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-medium normal-case tracking-normal border border-hair text-muted">
         <Loader2 className="h-2.5 w-2.5 animate-spin" />
-        {isRu ? 'Проверяю синхронизацию с облаком…' : 'Checking cloud sync…'}
+        {tx('cloudSyncBadge.checking_cloud_sync')}
       </span>
     );
   }
@@ -41,46 +42,40 @@ export const CloudSyncBadge: React.FC<{
       <span
         data-testid={testId ?? 'cloud-sync-ok'}
         title={
-          isRu
-            ? `${subject} хранятся в облаке Imperal и видны на всех твоих устройствах и у приглашённых.`
-            : `${subject} are stored in Imperal Cloud and visible on all your devices and to the people you invited.`
+          tx('cloudSyncBadge.are_stored_in_imperal_cloud', { subject })
         }
-        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-medium normal-case tracking-normal bg-[var(--imp-color-success)]/12 text-[var(--imp-color-success)] border border-[var(--imp-color-success)]/30"
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-medium normal-case tracking-normal bg-success/12 text-success border border-success/30"
       >
         <Cloud className="h-2.5 w-2.5" />
-        {compact ? (isRu ? 'В облаке' : 'In the cloud') : isRu ? 'Синхронизировано с облаком' : 'Synced with the cloud'}
+        {compact ? (tx('cloudSyncBadge.in_the_cloud')) : tx('cloudSyncBadge.synced_with_the_cloud')}
       </span>
     );
   }
   const reason = (error || '').trim();
   const tip = [
-    isRu
-      ? `${subject} сейчас сохранены только на этом устройстве: облако Imperal их не приняло.`
-      : `${subject} are saved on this device only right now: Imperal Cloud did not take them.`,
-    reason ? `${isRu ? 'Причина' : 'Reason'}: ${reason}` : '',
-    isRu
-      ? 'Ничего не потеряно: как только облако ответит, всё синхронизируется само.'
-      : 'Nothing is lost: as soon as the cloud answers, everything syncs by itself.',
+    tx('cloudSyncBadge.are_saved_on_this_device', { subject }),
+    reason ? `${tx('cloudSyncBadge.reason')}: ${reason}` : '',
+    tx('cloudSyncBadge.nothing_is_lost_as_soon'),
   ]
     .filter(Boolean)
     .join('\n');
   return (
     <span data-testid={testId ?? 'cloud-sync-local'} className="inline-flex items-center gap-1 normal-case tracking-normal" title={tip}>
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-medium normal-case tracking-normal bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/30">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-medium normal-case tracking-normal bg-warning/12 text-warning dark:text-warning border border-warning/30">
         <CloudOff className="h-2.5 w-2.5" />
         {compact
-          ? isRu ? 'Только на этом устройстве' : 'This device only'
-          : isRu ? 'Не синхронизировано - сохранено только на этом устройстве' : 'Not synced - saved on this device only'}
+          ? tx('cloudSyncBadge.this_device_only')
+          : tx('cloudSyncBadge.not_synced_saved_on_this')}
       </span>
       {onRetry && (
         <button
           type="button"
           onClick={onRetry}
-          title={isRu ? 'Попробовать синхронизировать с облаком ещё раз' : 'Try to sync with the cloud again'}
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-2xs text-muted hover:text-body border border-hair"
+          title={tx('cloudSyncBadge.try_to_sync_with_the')}
+          data-size="xs" className="button-base button-secondary"
         >
           <RefreshCw className="h-2.5 w-2.5" />
-          {isRu ? 'Ещё раз' : 'Try again'}
+          {tx('cloudSyncBadge.try_again')}
         </button>
       )}
     </span>

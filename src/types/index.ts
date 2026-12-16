@@ -1,7 +1,8 @@
 // Webbee Code Desktop — Core Types & Contracts
 
 export type ThemeMode = 'dark' | 'light' | 'system';
-export type LanguageMode = 'ru' | 'en' | 'auto';
+/** 'auto' or a language code (one file per language in src/locales, lib/i18n) */
+export type LanguageMode = string;
 export type AgentMode = 'default' | 'plan' | 'autopilot';
 export type ModelTier = '' | 'webbeesmart' | 'supersmart' | 'ultrasmart';
 
@@ -61,6 +62,8 @@ export interface UserAccount {
   signed_in?: boolean;
   email: string;
   nickname: string;
+  /** the name to greet the person by: the first word of attributes.full_name (signup), else attributes.display_name */
+  greet_name?: string;
   plan: string;
   plan_status: string;
   plan_renews?: string;
@@ -68,6 +71,8 @@ export interface UserAccount {
   member_since?: string;
   balance?: number;
   balance_tokens?: number;
+  /** the account's pinned apps (attributes.pinned_apps of /v1/auth/me), parsed - see lib/pinnedApps */
+  pinned_apps?: string[];
 }
 
 export interface AgentSession {
@@ -491,7 +496,8 @@ export interface DesktopSettings {
   gateway_url: string;
   panel_url: string;
   theme: ThemeMode;
-  language: 'ru' | 'en' | 'auto';
+  /** 'auto' or a language code there is a file for in src/locales (lib/i18n) */
+  language: string;
   default_agent_mode: AgentMode;
   default_model_tier: ModelTier;
   marathon_mode: boolean;

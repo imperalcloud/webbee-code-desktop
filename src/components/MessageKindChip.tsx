@@ -1,57 +1,39 @@
 import React from 'react';
+import { tx } from '../lib/i18n';
 
 /**
  * What kind of message this is, above its bubble - Imperal's mark on every surface (owner 12-12), the same icons,
- * names and colours as the panel (imperal-panel components/chat/types.ts TYPE_BADGES). A plain answer has none.
+ * names (in the language files, "messageKind.*") and colours as the panel (imperal-panel components/chat/types.ts TYPE_BADGES). A plain answer has none.
  */
-export const MESSAGE_KINDS: Record<string, { icon: string; en: string; ru: string; color: string; hintEn: string; hintRu: string }> = {
+export const MESSAGE_KINDS: Record<string, { icon: string; color: string }> = {
   function_call: {
     icon: '⚡',
-    en: 'Function call',
-    ru: 'Вызов функции',
     color: 'text-purple-400',
-    hintEn: 'The answer came from an app action Webbee ran for you',
-    hintRu: 'Ответ получен действием приложения, которое Webbee выполнила для тебя',
   },
   automation: {
     icon: '⚙',
-    en: 'AI Cloud Agent',
-    ru: 'Облачный агент',
     color: 'text-yellow-400',
-    hintEn: 'Written by an automation running in the cloud',
-    hintRu: 'Написано автоматизацией, которая работает в облаке',
   },
   notification: {
     icon: '🔔',
-    en: 'Notification',
-    ru: 'Уведомление',
     color: 'text-cyan-400',
-    hintEn: 'A notice for you, not an answer to a message',
-    hintRu: 'Уведомление для тебя, а не ответ на сообщение',
   },
   confirmation: {
     icon: '🛡',
-    en: 'Confirmation',
-    ru: 'Подтверждение',
     color: 'text-orange-400',
-    hintEn: 'An action that waits for your decision',
-    hintRu: 'Действие, которое ждёт твоего решения',
   },
   task_promoted: {
     icon: '📋',
-    en: 'Background task',
-    ru: 'Фоновая задача',
     color: 'text-green-400',
-    hintEn: 'This work went on in the background; its result is here',
-    hintRu: 'Эта работа шла в фоне, здесь её результат',
+  },
+  // a turn the cloud could not finish (it marks it type "error"): said as an error, with a retry under it
+  error: {
+    icon: '⚠️',
+    color: 'text-red-400',
   },
   task_failed: {
     icon: '⚠️',
-    en: 'Task failed',
-    ru: 'Задача не удалась',
     color: 'text-red-400',
-    hintEn: 'A background task ended with an error',
-    hintRu: 'Фоновая задача закончилась ошибкой',
   },
 };
 
@@ -63,14 +45,17 @@ export function messageKind(raw: Record<string, unknown> | null | undefined): st
   return t && t !== 'response' && MESSAGE_KINDS[t] ? t : null;
 }
 
-export const MessageKindChip: React.FC<{ kind: string | null; isRu: boolean }> = ({ kind, isRu }) => {
+/** A kind that means the turn failed: its bubble gets a retry. */
+export const isFailedKind = (kind: string | null): boolean => kind === 'error' || kind === 'task_failed';
+
+export const MessageKindChip: React.FC<{ kind: string | null; }> = ({ kind }) => {
   if (!kind) return null;
   const k = MESSAGE_KINDS[kind];
   if (!k) return null;
   return (
-    <div data-testid="message-kind-chip" title={isRu ? k.hintRu : k.hintEn} className={`${k.color} text-2xs font-medium mb-0.5 ml-1 cursor-default select-none`}>
+    <div data-testid="message-kind-chip" title={tx(`messageKind.${kind}.hint`)} className={`${k.color} text-2xs font-medium mb-0.5 ml-1 cursor-default select-none`}>
       <span>{k.icon}</span>
-      <span className="ml-1">{isRu ? k.ru : k.en}</span>
+      <span className="ml-1">{tx(`messageKind.${kind}.label`)}</span>
     </div>
   );
 };

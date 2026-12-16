@@ -28,14 +28,14 @@ export const GlobalLoadingBar: React.FC<GlobalLoadingBarProps> = ({
       aria-valuemax={100}
       aria-valuenow={Math.round(progress)}
       className={`${
-        inline ? 'absolute inset-x-0 top-0 z-30' : 'fixed inset-x-0 top-0 z-[95]'
-      } h-[3px] pointer-events-none overflow-hidden transition-opacity duration-200 ${
-        visible ? 'opacity-100' : 'opacity-0'
-      }`}
+ inline ? 'absolute inset-x-0 top-0 z-30' : 'fixed inset-x-0 top-0 z-[95]'
+ } h-[3px] pointer-events-none overflow-hidden transition-opacity duration-200 ${
+ visible ? 'opacity-100' : 'opacity-0'
+ }`}
     >
-      <div className="h-full w-full bg-[var(--imp-color-primary)]/14 relative overflow-hidden">
+      <div className="h-full w-full bg-primary/14 relative overflow-hidden">
         <div
-          className="h-full rounded-r-full bg-[var(--imp-color-primary)] shadow-[0_0_8px_var(--imp-color-primary)] transition-[width] duration-200 ease-out relative overflow-hidden"
+          className="h-full rounded-r-full bg-primary shadow-[0_0_8px_var(--imp-color-primary)] transition-[width] duration-200 ease-out relative overflow-hidden"
           style={{ width: `${Math.max(0, Math.min(100, progress))}%` }}
         >
           {isBusy && (

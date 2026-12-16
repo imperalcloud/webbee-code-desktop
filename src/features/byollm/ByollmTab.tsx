@@ -36,9 +36,12 @@ import {
   defaultCloudByollmConfig,
   getProviderMeta,
   normalizeCloudByollmConfig,
+  providerDescription,
+  reasoningEffortLabel,
 } from './byollmMeta';
 import { ModelPicker } from './ModelPicker';
 import { ProviderConnectPanel } from './ProviderConnectPanel';
+import { tx } from '../../lib/i18n';
 
 
 type ByollmSubTab = 'providers' | 'models' | 'fallback';
@@ -60,7 +63,6 @@ const emptyModelsBySlot = (): Record<ByollmModelSlot, CloudByollmModel[]> => ({
 
 export function ByollmTab() {
   const { locale } = useI18n();
-  const isRu = locale === 'ru';
   const desktopShell = useOptionalDesktopShell();
   const syncShellCloudConfig = desktopShell?.setCloudByollm;
 
@@ -129,14 +131,12 @@ export function ByollmTab() {
       setModelsError(
         e instanceof ApiRequestError
           ? e.detail
-          : isRu
-            ? 'Не удалось обновить каталог моделей провайдера.'
-            : 'Could not refresh provider model catalog.'
+          : tx('byollmTab.could_not_refresh_provider_model')
       );
     } finally {
       setLoadingModels(false);
     }
-  }, [isRu]);
+  }, [locale]);
 
   const loadCloudConfig = useCallback(async () => {
     setLoadingConfig(true);
@@ -254,15 +254,13 @@ export function ByollmTab() {
         setErrorHint(e.hint || null);
       } else {
         setErrorMsg(
-          isRu
-            ? 'Не удалось загрузить облачные настройки BYOLLM. Вы по-прежнему можете использовать локальный режим.'
-            : 'Could not load cloud BYOLLM settings. Local on-device mode remains available.'
+          tx('byollmTab.could_not_load_cloud_byollm')
         );
       }
     } finally {
       setLoadingConfig(false);
     }
-  }, [isRu, loadModels, syncShellCloudConfig]);
+  }, [locale, loadModels, syncShellCloudConfig]);
 
   useEffect(() => {
     void loadCloudConfig();
@@ -354,12 +352,12 @@ export function ByollmTab() {
     const nextEnabled = engineChanged ? Boolean(previewOwnKey) : cloudConfig.enabled;
     if (nextEnabled && engineChanged && connectedCloudProviders.length === 0) {
       setSubTab('providers');
-      setErrorMsg(isRu ? 'Сначала подключи ключ провайдера.' : 'Connect a provider key first.');
+      setErrorMsg(tx('byollmTab.connect_a_provider_key_first'));
       return;
     }
     if (nextEnabled && (!cloudConfig.models.main_model.provider || !cloudConfig.models.main_model.model)) {
       setSubTab('models');
-      setErrorMsg(isRu ? 'Сначала выбери основную модель.' : 'Choose a main model first.');
+      setErrorMsg(tx('byollmTab.choose_a_main_model_first'));
       return;
     }
     if (isPreviewRuntime()) {
@@ -384,9 +382,7 @@ export function ByollmTab() {
       syncShellCloudConfig?.(normalized);
       refreshNativeTray();
       setNoticeMsg(
-        isRu
-          ? 'Настройки BYOLLM сохранены и синхронизированы с аккаунтом.'
-          : 'BYOLLM settings saved and synced across your account.'
+        tx('byollmTab.byollm_settings_saved_and_synced')
       );
       setTimeout(() => setNoticeMsg(null), 4000);
     } catch (e: unknown) {
@@ -416,9 +412,7 @@ export function ByollmTab() {
       refreshNativeTray();
       setModelsBySlot(emptyModelsBySlot());
       setNoticeMsg(
-        isRu
-          ? 'Все облачные ключи удалены, включён режим платформы по умолчанию.'
-          : 'All cloud BYOLLM keys removed. Platform default is now active.'
+        tx('byollmTab.all_cloud_byollm_keys_removed')
       );
     } catch (e: unknown) {
       if (e instanceof ApiRequestError) {
@@ -443,28 +437,28 @@ export function ByollmTab() {
         type="button"
         onClick={() => setSelectedAvatar(p.id)}
         className={`group flex flex-col items-center gap-1.5 rounded-xl border p-2 sm:p-2.5 min-w-0 transition-all ${
-          isSelected
-            ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/10'
-            : 'border-hair bg-card hover:border-default'
-        }`}
-        title={isRu ? p.descriptionRu : p.descriptionEn}
+ isSelected
+ ? 'state-selected'
+ : 'border-hair bg-card hover:border-default'
+ }`}
+        title={providerDescription(p.id)}
       >
         <div className="relative">
           <div
             className={`flex h-11 w-11 items-center justify-center rounded-full text-xs font-bold tracking-wide transition-all ${
-              isConnected
-                ? 'ring-2 ring-[var(--imp-color-success)] ring-offset-2 ring-offset-[var(--imp-color-bg-card)]'
-                : isSelected
-                  ? 'ring-2 ring-[var(--imp-color-primary)] ring-offset-2 ring-offset-[var(--imp-color-bg-card)]'
-                  : 'border border-hair'
-            }`}
+ isConnected
+ ? 'ring-2 ring-success ring-offset-2 ring-offset-card'
+ : isSelected
+ ? 'ring-2 ring-primary ring-offset-2 ring-offset-card'
+ : 'border divide-hairline'
+ }`}
             style={{ backgroundColor: p.accentBg, color: p.accentText }}
           >
             {p.monogram}
           </div>
           {isConnected && (
             <span
-              className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--imp-color-success)] text-[var(--imp-color-text-on-primary)]"
+              className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-success text-on-primary"
               aria-label="Connected"
             >
               <CheckCircle2 className="h-3 w-3" />
@@ -474,11 +468,11 @@ export function ByollmTab() {
         <span className="text-xs font-medium text-body truncate max-w-full">{p.shortLabel}</span>
         {p.recommended ? (
           <span className="text-2xs font-semibold uppercase tracking-wider text-primary">
-            {isRu ? 'Рек.' : 'Rec.'}
+            {tx('byollmTab.rec')}
           </span>
         ) : (
           <span className="text-2xs text-muted">
-            {isConnected ? (isRu ? 'Активен' : 'Ready') : '-'}
+            {isConnected ? (tx('byollmTab.ready')) : '-'}
           </span>
         )}
       </button>
@@ -512,9 +506,7 @@ export function ByollmTab() {
     if (!supportsReasoning) {
       return (
         <p className="text-xs text-muted mt-1.5">
-          {isRu
-            ? 'Уровень рассуждений не настраивается для этой модели.'
-            : 'Reasoning effort is not configurable on this model.'}
+          {tx('byollmTab.reasoning_effort_is_not_configurable')}
         </p>
       );
     }
@@ -522,7 +514,7 @@ export function ByollmTab() {
     return (
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         <span className="text-xs text-muted mr-1">
-          {isRu ? 'Уровень рассуждений:' : 'Reasoning effort:'}
+          {tx('byollmTab.reasoning_effort')}
         </span>
         {REASONING_EFFORT_OPTIONS.map((opt) => (
           <button
@@ -530,12 +522,12 @@ export function ByollmTab() {
             type="button"
             onClick={() => onChangeEffort(opt.value)}
             className={`px-2 py-1 rounded-md text-xs border transition-colors ${
-              value === opt.value
-                ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/15 text-body font-semibold'
-                : 'border-hair bg-app text-muted hover:text-body'
-            }`}
+ value === opt.value
+ ? 'state-selected text-body font-semibold'
+ : 'border-hair bg-app text-muted hover:text-body'
+ }`}
           >
-            {isRu ? opt.labelRu : opt.labelEn}
+            {reasoningEffortLabel(opt.value)}
           </button>
         ))}
       </div>
@@ -558,9 +550,7 @@ export function ByollmTab() {
       if (res.ok && res.structured_output_supported !== false) {
         setCheckerTestResult({
           ok: true,
-          message: isRu
-            ? `Модель подтвердила строгий structured output (${res.latency_ms ?? 0} мс).`
-            : `Model passed strict structured-output check (${res.latency_ms ?? 0} ms).`,
+          message: tx('byollmTab.model_passed_strict_structured_output', { p: res.latency_ms ?? 0 }),
         });
       } else {
         setCheckerTestResult({
@@ -568,9 +558,7 @@ export function ByollmTab() {
           message:
             res.message ||
             res.hint ||
-            (isRu
-              ? 'Модель не прошла проверку строгого структурированного вывода.'
-              : 'Model did not pass strict structured-output verification.'),
+            (tx('byollmTab.model_did_not_pass_strict')),
         });
       }
     } catch (e: unknown) {
@@ -579,9 +567,7 @@ export function ByollmTab() {
         message:
           e instanceof ApiRequestError
             ? [e.detail, e.hint].filter(Boolean).join(' ')
-            : isRu
-              ? 'Не удалось выполнить живую проверку модели.'
-              : 'Live structured-output verification failed.',
+            : tx('byollmTab.live_structured_output_verification_failed'),
       });
     } finally {
       setTestingChecker(false);
@@ -622,30 +608,28 @@ export function ByollmTab() {
       {/* Canonical Master BYOLLM Card — aligned 1:1 with Panel AIProviderSection.tsx */}
       <div
         data-testid="byollm-master-card"
-        className="rounded-2xl border border-hair bg-panel p-4 sm:p-5 flex flex-col gap-4 min-w-0"
+        className="surface border p-4 sm:p-5 flex flex-col gap-4 min-w-0"
       >
         {/* Header: AI Provider (BYOLLM) + Refresh (min-h-[44px]) */}
         <div className="flex items-start justify-between gap-3 min-w-0">
           <div className="min-w-0 flex-1">
             <h2 className="text-base font-semibold text-body leading-snug">
-              {isRu ? 'AI-провайдер (BYOLLM)' : 'AI Provider (BYOLLM)'}
+              {tx('byollmTab.ai_provider_byollm')}
             </h2>
             <p className="text-xs text-muted mt-0.5 leading-relaxed">
-              {isRu
-                ? 'Кто отвечает: Imperal AI или твой ключ API. Выбор один на панель, десктоп и телефон.'
-                : 'Who answers: Imperal AI or your own API key. One choice for the panel, desktop and phone.'}
+              {tx('byollmTab.who_answers_imperal_ai_or')}
             </p>
           </div>
           <button
             type="button"
             onClick={() => void loadCloudConfig()}
             disabled={loadingConfig}
-            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-hair bg-card px-3.5 text-xs font-medium text-body hover:border-[var(--imp-color-primary)]/60 disabled:opacity-50 transition-colors shrink-0"
-            title={isRu ? 'Обновить настройки' : 'Refresh'}
-            aria-label={isRu ? 'Обновить настройки' : 'Refresh'}
+            className="button-base button-secondary text-sm shrink-0"
+            title={tx('byollmTab.refresh')}
+            aria-label={tx('byollmTab.refresh')}
           >
             <RefreshCw className={`h-3.5 w-3.5 text-primary ${loadingConfig ? 'animate-spin' : ''}`} />
-            <span>{isRu ? 'Обновить' : 'Refresh'}</span>
+            <span>{tx('byollmTab.refresh_2')}</span>
           </button>
         </div>
 
@@ -654,7 +638,6 @@ export function ByollmTab() {
           active={isOwnKeyActive(cloudConfig)}
           connectedCount={connectedCloudProviders.length}
           busy={saving || loadingConfig}
-          isRu={isRu}
           onChooseImperal={() => {}}
           onChooseOwnKey={() => {}}
           onPreviewChange={setPreviewOwnKey}
@@ -663,23 +646,19 @@ export function ByollmTab() {
         />
 
         {previewOwnKey === false && (
-          <div data-testid="imperal-ai-settings" className="rounded-xl border border-hair bg-app/70 px-3.5 py-3 flex flex-col gap-1.5 text-xs">
-            <div className="font-semibold text-body">{isRu ? `Как работает ${IMPERAL_AI_LABEL}` : `How ${IMPERAL_AI_LABEL} works`}</div>
+          <div data-testid="imperal-ai-settings" className="surface border px-3.5 py-3 flex flex-col gap-1.5 text-xs">
+            <div className="font-semibold text-body">{tx('byollmTab.how_works', { IMPERAL_AI_LABEL })}</div>
             <div className="text-muted">
-              {isRu
-                ? 'Imperal сам подбирает модель под задачу, проверяет ответы и платит провайдерам - ты платишь кредитами Imperal. Ключи не нужны.'
-                : 'Imperal picks the model for each task, checks the answers and pays the providers - you pay in Imperal credits. No keys needed.'}
+              {tx('byollmTab.imperal_picks_the_model_for')}
             </div>
             <div className="text-muted">
-              {isRu
-                ? 'Уровень модели по умолчанию (WebbeeSmart / SuperSmart / UltraSmart) меняется в чате кнопкой тира или ⌘B / Ctrl+B.'
-                : 'The default model tier (WebbeeSmart / SuperSmart / UltraSmart) is changed in chat with the tier button or ⌘B / Ctrl+B.'}
+              {tx('byollmTab.the_default_model_tier_webbeesmart')}
             </div>
             {desktopShell?.wallet?.balance != null && (
               <div className="text-body">
-                {isRu ? 'Баланс: ' : 'Balance: '}
+                {tx('byollmTab.balance')}
                 <span className="font-semibold tabular-nums">{desktopShell.wallet.balance.toLocaleString()}</span>
-                {isRu ? ' кредитов' : ' credits'}
+                {tx('byollmTab.credits')}
               </div>
             )}
           </div>
@@ -690,48 +669,42 @@ export function ByollmTab() {
           data-testid="byollm-status-strip"
           className="grid grid-cols-2 lg:grid-cols-4 gap-2.5"
         >
-          <div className="rounded-xl border border-hair bg-app/70 px-3 py-2.5 min-w-0">
+          <div className="surface border px-3 py-2.5 min-w-0">
             <div className="text-2xs font-medium uppercase tracking-wider text-subtle truncate">
-              {isRu ? 'Провайдеры' : 'Providers'}
+              {tx('byollmTab.providers')}
             </div>
             <div className="text-xs font-semibold text-body mt-0.5 truncate">
-              {isRu
-                ? `${connectedCloudProviders.length} подключено`
-                : `${connectedCloudProviders.length} connected`}
+              {tx('byollmTab.connected', { connectedCloudProvidersCount: connectedCloudProviders.length })}
             </div>
           </div>
 
-          <div className="rounded-xl border border-hair bg-app/70 px-3 py-2.5 min-w-0">
+          <div className="surface border px-3 py-2.5 min-w-0">
             <div className="text-2xs font-medium uppercase tracking-wider text-subtle truncate">
-              {isRu ? 'Слоты моделей' : 'Model slots'}
+              {tx('byollmTab.model_slots')}
             </div>
             <div className="text-xs font-semibold text-body mt-0.5 truncate tabular-nums">
-              {isRu ? `${configuredSlotsCount}/4 настроено` : `${configuredSlotsCount}/4 configured`}
+              {tx('byollmTab.4_configured', { configuredSlotsCount })}
             </div>
           </div>
 
-          <div className="rounded-xl border border-hair bg-app/70 px-3 py-2.5 min-w-0">
+          <div className="surface border px-3 py-2.5 min-w-0">
             <div className="text-2xs font-medium uppercase tracking-wider text-subtle truncate">
-              {isRu ? 'Фолбэк' : 'Fallback'}
+              {tx('byollmTab.fallback')}
             </div>
             <div className="text-xs font-semibold text-body mt-0.5 truncate">
               {cloudConfig.fallback_mode === 'platform'
                 ? IMPERAL_AI_LABEL
-                : isRu
-                  ? 'Строгая ошибка'
-                  : 'Strict error'}
+                : tx('byollmTab.strict_error')}
             </div>
           </div>
 
-          <div className="rounded-xl border border-hair bg-app/70 px-3 py-2.5 min-w-0">
+          <div className="surface border px-3 py-2.5 min-w-0">
             <div className="text-2xs font-medium uppercase tracking-wider text-subtle truncate">
-              {isRu ? 'Расход за месяц' : 'Monthly usage'}
+              {tx('byollmTab.monthly_usage')}
             </div>
             <div className="text-xs font-semibold text-body mt-0.5 truncate tabular-nums">
               {cloudConfig.enabled
-                ? isRu
-                  ? 'Прямой биллинг'
-                  : 'Provider billed'
+                ? tx('byollmTab.provider_billed')
                 : desktopShell?.wallet?.balance != null
                   ? `${desktopShell.wallet.balance.toLocaleString()} tok`
                   : IMPERAL_AI_LABEL}
@@ -745,12 +718,12 @@ export function ByollmTab() {
       <>
       {/* Section Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
-        <div className="flex flex-wrap items-center gap-1 rounded-xl bg-panel p-1 border border-hair max-w-full">
+        <div className="flex flex-wrap items-center gap-1 surface p-1 border max-w-full">
           {(
             [
-              ['providers', isRu ? 'Провайдеры' : 'Providers', KeyRound, connectedCloudProviders.length],
-              ['models', isRu ? 'Модели и роли' : 'Models & Roles', Sliders, modelsBySlot.main_model.length || null],
-              ['fallback', isRu ? 'Фолбэк и защита' : 'Fallback & Safety', Shield, null],
+              ['providers', tx('byollmTab.providers'), KeyRound, connectedCloudProviders.length],
+              ['models', tx('byollmTab.models_roles'), Sliders, modelsBySlot.main_model.length || null],
+              ['fallback', tx('byollmTab.fallback_safety'), Shield, null],
             ] as const
           ).map(([id, label, Icon, count]) => (
             <button
@@ -761,10 +734,10 @@ export function ByollmTab() {
                 setSubTab(id);
               }}
               className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs transition-colors ${
-                subTab === id
-                  ? 'bg-card text-body font-semibold shadow-sm'
-                  : 'text-muted hover:text-body'
-              }`}
+ subTab === id
+ ? 'bg-card text-body font-semibold shadow-sm'
+ : 'text-muted hover:text-body'
+ }`}
             >
               <Icon className="h-3.5 w-3.5 text-primary shrink-0" />
               <span>{label}</span>
@@ -778,10 +751,10 @@ export function ByollmTab() {
         </div>
 
         {hasUnsaved && (
-          <span data-testid="byollm-unsaved" className="text-2xs text-amber-500 inline-flex items-center gap-2">
-            {isRu ? 'Есть несохранённые изменения' : 'Unsaved changes'}
+          <span data-testid="byollm-unsaved" className="text-2xs text-warning inline-flex items-center gap-2">
+            {tx('byollmTab.unsaved_changes')}
             <button type="button" onClick={handleDropChanges} className="underline underline-offset-2 text-muted hover:text-body">
-              {isRu ? 'Отменить' : 'Cancel'}
+              {tx('byollmTab.cancel')}
             </button>
           </span>
         )}
@@ -790,17 +763,13 @@ export function ByollmTab() {
             type="button"
             onClick={handleSaveModelsAndPolicy}
             disabled={saving || loadingConfig}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-[var(--imp-color-text-on-primary)] hover:opacity-90 disabled:opacity-50"
+            className="button-base button-primary border text-sm"
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
             <span>
               {saving
-                ? isRu
-                  ? 'Сохранение...'
-                  : 'Saving...'
-                : isRu
-                  ? 'Сохранить настройки'
-                  : 'Save Settings'}
+                ? tx('byollmTab.saving')
+                : tx('byollmTab.save_settings')}
             </span>
           </button>
         )}
@@ -816,8 +785,8 @@ export function ByollmTab() {
       {noticeMsg && <UiAlert variant="success" message={noticeMsg} />}
 
       {loadingConfig ? (
-        <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-3">
-          <Skeleton height="20px" width="40%" label={isRu ? 'Загрузка настроек моделей' : 'Loading model settings'} />
+        <div className="surface border p-5 flex flex-col gap-3">
+          <Skeleton height="20px" width="40%" label={tx('byollmTab.loading_model_settings')} />
           <Skeleton height="44px" width="100%" />
           <Skeleton height="44px" width="100%" />
           <Skeleton height="24px" width="65%" />
@@ -828,16 +797,14 @@ export function ByollmTab() {
           {subTab === 'providers' && (
             <div className="flex flex-col gap-4">
               {/* Primary 6 round avatars */}
-              <div className="rounded-2xl border border-hair bg-panel p-4 flex flex-col gap-3">
+              <div className="surface border p-4 flex flex-col gap-3">
                 <div className="flex flex-wrap items-start justify-between gap-2 min-w-0">
                   <div className="min-w-0">
                     <h2 className="text-xs font-semibold text-body">
-                      {isRu ? 'Выберите провайдера' : 'Choose a provider'}
+                      {tx('byollmTab.choose_a_provider')}
                     </h2>
                     <p className="text-xs text-muted mt-0.5">
-                      {isRu
-                        ? 'Можно подключить несколько провайдеров одновременно и назначить разные модели на разные роли.'
-                        : 'Connect multiple providers at once and assign different models to each role.'}
+                      {tx('byollmTab.connect_multiple_providers_at_once')}
                     </p>
                   </div>
                   <button
@@ -845,7 +812,7 @@ export function ByollmTab() {
                     onClick={() => setShowMoreProviders((v) => !v)}
                     className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline whitespace-nowrap shrink-0"
                   >
-                    <span>{isRu ? 'Ещё провайдеры' : 'More providers'}</span>
+                    <span>{tx('byollmTab.more_providers')}</span>
                     {showMoreProviders ? (
                       <ChevronUp className="h-3.5 w-3.5 shrink-0" />
                     ) : (
@@ -859,11 +826,9 @@ export function ByollmTab() {
                 </div>
 
                 {showMoreProviders && (
-                  <div className="pt-2 border-t border-hair">
+                  <div className="pt-2 border-t divide-hairline">
                     <div className="text-xs text-muted mb-2">
-                      {isRu
-                        ? 'Дополнительные провайдеры и свой HTTPS-эндпоинт'
-                        : 'Additional providers & custom HTTPS endpoint'}
+                      {tx('byollmTab.additional_providers_custom_https_endpoint')}
                     </div>
                     <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
                       {SECONDARY_PROVIDERS.map(renderAvatarButton)}
@@ -881,11 +846,11 @@ export function ByollmTab() {
 
               {/* Connected cloud providers summary */}
               {connectedCloudProviders.length > 0 && (
-                <div className="rounded-xl border border-hair bg-card p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="surface border p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
                     <Sparkles className="h-3.5 w-3.5 text-primary" />
                     <span className="text-muted">
-                      {isRu ? 'Подключённые провайдеры:' : 'Connected providers:'}
+                      {tx('byollmTab.connected_providers')}
                     </span>
                     {connectedCloudProviders.map(([pid, info]) => {
                       const m = ALL_PROVIDERS.find((x) => x.id === pid);
@@ -913,7 +878,7 @@ export function ByollmTab() {
                     onClick={() => setSubTab('models')}
                     className="text-xs font-medium text-primary hover:underline"
                   >
-                    {isRu ? 'Выбрать модели →' : 'Configure models →'}
+                    {tx('byollmTab.configure_models')}
                   </button>
                 </div>
               )}
@@ -922,26 +887,24 @@ export function ByollmTab() {
 
           {/* TAB 2: MODELS & ROLES (P5) */}
           {subTab === 'models' && (
-            <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-5">
+            <div className="surface border p-5 flex flex-col gap-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-semibold text-body">
-                    {isRu ? 'Выбор моделей по ролям' : 'Model Assignment by Role'}
+                    {tx('byollmTab.model_assignment_by_role')}
                   </h2>
                   <p className="text-xs text-muted mt-0.5">
-                    {isRu
-                      ? 'Показаны только совместимые модели с поддержкой инструментов из живого каталога ваших подключённых провайдеров.'
-                      : 'Showing live tool-capable compatible models discovered from your connected providers.'}
+                    {tx('byollmTab.showing_live_tool_capable_compatible')}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => void loadModels(true)}
                   disabled={loadingModels || connectedCloudProviders.length === 0}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-hair bg-app px-3 py-1.5 text-xs font-medium text-body hover:border-[var(--imp-color-primary)] disabled:opacity-50"
+                  data-size="xs" className="button-base button-secondary"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${loadingModels ? 'animate-spin' : ''}`} />
-                  <span>{isRu ? 'Обновить каталог' : 'Refresh models'}</span>
+                  <span>{tx('byollmTab.refresh_models')}</span>
                 </button>
               </div>
 
@@ -949,29 +912,25 @@ export function ByollmTab() {
 
               {connectedCloudProviders.length === 0 ? (
                 <UiEmpty
-                  title={isRu ? 'Нет подключённых облачных провайдеров' : 'No cloud providers connected yet'}
+                  title={tx('byollmTab.no_cloud_providers_connected_yet')}
                   description={
-                    isRu
-                      ? 'Сначала подключите OpenRouter, Claude, GPT, Gemini или Groq на вкладке «Провайдеры» - список совместимых моделей загрузится автоматически.'
-                      : 'Connect OpenRouter, Claude, GPT, Gemini, or Groq on the Providers tab first to load your live compatible model catalog.'
+                    tx('byollmTab.connect_openrouter_claude_gpt_gemini')
                   }
                 />
               ) : (
                 <div className="flex flex-col gap-4">
                   {/* Main Model */}
-                  <div className="rounded-xl border border-hair bg-card p-4">
+                  <div className="surface border p-4">
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <div>
                         <div className="text-xs font-semibold text-body">
-                          {isRu ? 'Основная модель' : 'Main model'}
+                          {tx('byollmTab.main_model')}
                         </div>
                         <div className="text-xs text-muted">
-                          {isRu
-                            ? 'Обязательна при включённом BYOLLM. Используется для основных диалогов и задач.'
-                            : 'Required when BYOLLM is enabled. Used for primary conversations and tasks.'}
+                          {tx('byollmTab.required_when_byollm_is_enabled')}
                         </div>
                       </div>
-                      <UiBadge label={isRu ? 'Обязательно' : 'Required'} variant="primary" />
+                      <UiBadge label={tx('byollmTab.required')} variant="primary" />
                     </div>
                     <ModelPicker
                       models={modelsBySlot.main_model}
@@ -1018,19 +977,17 @@ export function ByollmTab() {
                   </div>
 
                   {/* Quick Model */}
-                  <div className="rounded-xl border border-hair bg-card p-4">
+                  <div className="surface border p-4">
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <div>
                         <div className="text-xs font-semibold text-body">
-                          {isRu ? 'Быстрая модель' : 'Quick model'}
+                          {tx('byollmTab.quick_model')}
                         </div>
                         <div className="text-xs text-muted">
-                          {isRu
-                            ? 'Необязательно. Используется для быстрых лёгких запросов; если не выбрана - наследует основную.'
-                            : 'Optional. Used for fast lightweight tasks; inherits Main model when unset.'}
+                          {tx('byollmTab.optional_used_for_fast_lightweight')}
                         </div>
                       </div>
-                      <UiBadge label={isRu ? 'Опционально' : 'Optional'} variant="default" />
+                      <UiBadge label={tx('byollmTab.optional')} variant="default" />
                     </div>
                     <ModelPicker
                       models={modelsBySlot.fast_model}
@@ -1038,7 +995,7 @@ export function ByollmTab() {
                       model={fastSlot.model}
                       loading={loadingModels}
                       allowEmpty
-                      emptyLabel={isRu ? 'Наследовать основную модель' : 'Inherit Main model'}
+                      emptyLabel={tx('byollmTab.inherit_main_model')}
                       onChange={(prov, modelId) => {
                         setDirtyModels(true);
                         setCloudConfig((prev) => ({
@@ -1079,19 +1036,17 @@ export function ByollmTab() {
                   </div>
 
                   {/* Reasoning Model */}
-                  <div className="rounded-xl border border-hair bg-card p-4">
+                  <div className="surface border p-4">
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <div>
                         <div className="text-xs font-semibold text-body">
-                          {isRu ? 'Модель рассуждений' : 'Reasoning model'}
+                          {tx('byollmTab.reasoning_model')}
                         </div>
                         <div className="text-xs text-muted">
-                          {isRu
-                            ? 'Необязательно. Используется для сложных аналитических задач; если не выбрана - наследует основную.'
-                            : 'Optional. Used for deep analytical tasks; inherits Main model when unset.'}
+                          {tx('byollmTab.optional_used_for_deep_analytical')}
                         </div>
                       </div>
-                      <UiBadge label={isRu ? 'Опционально' : 'Optional'} variant="default" />
+                      <UiBadge label={tx('byollmTab.optional')} variant="default" />
                     </div>
                     <ModelPicker
                       models={modelsBySlot.reasoning_model}
@@ -1099,7 +1054,7 @@ export function ByollmTab() {
                       model={reasoningSlot.model}
                       loading={loadingModels}
                       allowEmpty
-                      emptyLabel={isRu ? 'Наследовать основную модель' : 'Inherit Main model'}
+                      emptyLabel={tx('byollmTab.inherit_main_model')}
                       onChange={(prov, modelId) => {
                         setDirtyModels(true);
                         setCloudConfig((prev) => ({
@@ -1143,19 +1098,17 @@ export function ByollmTab() {
                   </div>
 
                   {/* Answer Checker */}
-                  <div className="rounded-xl border border-hair bg-card p-4 flex flex-col gap-3">
+                  <div className="surface border p-4 flex flex-col gap-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="text-xs font-semibold text-body">
-                          {isRu ? 'Проверка ответов (Answer checker)' : 'Answer checker'}
+                          {tx('byollmTab.answer_checker')}
                         </div>
                         <div className="text-xs text-muted">
-                          {isRu
-                            ? 'Проверяет качество и структуру ответов. Для своей модели обязательна поддержка строгого структурированного вывода.'
-                            : 'Verifies response quality and format. Custom models must support strict structured output.'}
+                          {tx('byollmTab.verifies_response_quality_and_format')}
                         </div>
                       </div>
-                      <div className="inline-flex rounded-lg border border-hair bg-app p-0.5 text-xs">
+                      <div className="inline-flex surface border p-0.5 text-xs">
                         <button
                           type="button"
                           onClick={() => {
@@ -1173,12 +1126,12 @@ export function ByollmTab() {
                             }));
                           }}
                           className={`px-2.5 py-1 rounded-md transition-colors ${
-                            checkerSlot.mode === 'platform'
-                              ? 'bg-card text-body font-semibold'
-                              : 'text-muted hover:text-body'
-                          }`}
+ checkerSlot.mode === 'platform'
+ ? 'bg-card text-body font-semibold'
+ : 'text-muted hover:text-body'
+ }`}
                         >
-                          {isRu ? `${IMPERAL_AI_LABEL} (рекомендуется)` : `${IMPERAL_AI_LABEL} (recommended)`}
+                          {tx('byollmTab.recommended', { IMPERAL_AI_LABEL })}
                         </button>
                         <button
                           type="button"
@@ -1197,12 +1150,12 @@ export function ByollmTab() {
                             }));
                           }}
                           className={`px-2.5 py-1 rounded-md transition-colors ${
-                            checkerSlot.mode === 'custom'
-                              ? 'bg-card text-body font-semibold'
-                              : 'text-muted hover:text-body'
-                          }`}
+ checkerSlot.mode === 'custom'
+ ? 'bg-card text-body font-semibold'
+ : 'text-muted hover:text-body'
+ }`}
                         >
-                          {isRu ? 'Своя модель' : 'Custom model'}
+                          {tx('byollmTab.custom_model')}
                         </button>
                       </div>
                     </div>
@@ -1216,9 +1169,7 @@ export function ByollmTab() {
                           loading={loadingModels}
                           requireStructuredOutput
                           placeholder={
-                            isRu
-                              ? 'Выберите модель с поддержкой structured output...'
-                              : 'Select a model supporting structured output...'
+                            tx('byollmTab.select_a_model_supporting_structured')
                           }
                           onChange={(prov, modelId) => {
                             setDirtyModels(true);
@@ -1263,25 +1214,19 @@ export function ByollmTab() {
                         )}
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <p className="text-xs text-muted">
-                            {isRu
-                              ? 'При сохранении сервер автоматически выполнит живую проверку структурированного вывода выбранной модели.'
-                              : 'On save, the server runs a live structured-output verification before activating your custom checker.'}
+                            {tx('byollmTab.on_save_the_server_runs')}
                           </p>
                           <button
                             type="button"
                             onClick={() => void handleTestAnswerChecker()}
                             disabled={testingChecker || !checkerSlot.provider || !checkerSlot.model}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-hair bg-app px-2.5 py-1 text-xs font-medium text-body hover:border-[var(--imp-color-primary)] disabled:opacity-50"
+                            data-size="xs" className="button-base button-secondary"
                           >
                             <CheckCircle2 className="h-3 w-3 text-primary" />
                             <span>
                               {testingChecker
-                                ? isRu
-                                  ? 'Проверка...'
-                                  : 'Testing...'
-                                : isRu
-                                  ? 'Проверить модель'
-                                  : 'Test structured output'}
+                                ? tx('byollmTab.testing')
+                                : tx('byollmTab.test_structured_output')}
                             </span>
                           </button>
                         </div>
@@ -1302,39 +1247,21 @@ export function ByollmTab() {
           {/* TAB 3: FALLBACK & SAFETY */}
           {subTab === 'fallback' && (
             <div className="flex flex-col gap-4">
-              <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
+              <div className="surface border p-5 flex flex-col gap-4">
                 <div>
                   <h2 className="text-sm font-semibold text-body">
-                    {isRu ? 'Политика фолбэка при сбое вашего провайдера' : 'Provider Failure Fallback Policy'}
+                    {tx('byollmTab.provider_failure_fallback_policy')}
                   </h2>
                   <p className="text-xs text-muted mt-0.5">
-                    {isRu
-                      ? 'Выберите поведение, если ваш внешний провайдер вернёт ошибку, исчерпает лимит или будет временно недоступен.'
-                      : 'Choose what happens if your external provider fails, hits a rate limit, or is temporarily unreachable.'}
+                    {tx('byollmTab.choose_what_happens_if_your')}
                   </p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {(
                     [
-                      {
-                        mode: 'platform' as FallbackMode,
-                        titleEn: 'Fallback to Imperal platform (Default)',
-                        titleRu: 'Фолбэк на систему Imperal (по умолчанию)',
-                        descEn:
-                          'If your provider fails, Imperal seamlessly completes the request using platform models. Standard platform model usage applies on fallback turns.',
-                        descRu:
-                          'Если ваш провайдер недоступен или вернул ошибку, наша система подхватит запрос автоматически. За резервные ходы действуют стандартные тарифы платформы.',
-                      },
-                      {
-                        mode: 'error' as FallbackMode,
-                        titleEn: 'Disable fallback - return clear error',
-                        titleRu: 'Отключить фолбэк - показать ошибку с объяснением',
-                        descEn:
-                          'Never switch to platform models automatically. If your provider fails, you receive a clear explanation of what happened and why instead of switching models.',
-                        descRu:
-                          'Не переключаться на модели платформы автоматически. При сбое вашего провайдера сразу возвращается понятная ошибка с объяснением причины.',
-                      },
+                      { mode: 'platform' as FallbackMode },
+                      { mode: 'error' as FallbackMode },
                     ] as const
                   ).map((opt) => {
                     const active = cloudConfig.fallback_mode === opt.mode;
@@ -1345,19 +1272,19 @@ export function ByollmTab() {
                         disabled={saving}
                         onClick={() => void handleSelectFallbackMode(opt.mode)}
                         className={`rounded-xl border p-4 text-left transition-colors disabled:opacity-60 ${
-                          active
-                            ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/10'
-                            : 'border-hair bg-card hover:border-default'
-                        }`}
+ active
+ ? 'state-selected'
+ : 'border-hair bg-card hover:border-default'
+ }`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-semibold text-body">
-                            {isRu ? opt.titleRu : opt.titleEn}
+                            {tx(`byollmTab.fallback_title.${opt.mode}`)}
                           </span>
                           {active && <CheckCircle2 className="h-4 w-4 text-primary shrink-0" />}
                         </div>
                         <p className="text-xs text-muted mt-1.5 leading-relaxed">
-                          {isRu ? opt.descRu : opt.descEn}
+                          {tx(`byollmTab.fallback_desc.${opt.mode}`)}
                         </p>
                       </button>
                     );
@@ -1368,49 +1295,45 @@ export function ByollmTab() {
                   <UiAlert
                     variant="info"
                     message={
-                      isRu
-                        ? 'При использовании вашего ключа вы напрямую оплачиваете своего LLM-провайдера. Инструменты, кадры и сервисы платформы тарифицируются по правилам вашего плана; модели платформы задействуются только при фолбэке.'
-                        : 'With your own key, you pay your LLM provider directly for model inference. Platform actions, frames, and tools follow your plan rates; platform models are used only on fallback.'
+                      tx('byollmTab.with_your_own_key_you')
                     }
                   />
                 )}
               </div>
 
               {/* Security & Reset card */}
-              <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-wrap items-center justify-between gap-4">
+              <div className="surface border p-5 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-start gap-3 max-w-xl">
                   <Shield className="h-4 w-4 text-primary mt-0.5 shrink-0" />
                   <div className="text-xs text-muted leading-relaxed">
                     <strong className="text-body font-semibold">
-                      {isRu ? 'Изоляция ключей: ' : 'Key isolation: '}
+                      {tx('byollmTab.key_isolation')}
                     </strong>
-                    {isRu
-                      ? 'Облачные ключи хранятся только в вашем личном Vault и никогда не возвращаются в интерфейс. Локальный режим работает напрямую с 127.0.0.1 и не отправляет ключи в облако.'
-                      : 'Cloud keys live exclusively in your personal Vault and are never returned to the client UI. Local mode connects only to loopback addresses (127.0.0.1) on this machine.'}
+                    {tx('byollmTab.cloud_keys_live_exclusively_in')}
                   </div>
                 </div>
 
                 {confirmResetCloud ? (
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-medium text-[var(--imp-color-danger)]">
-                      {isRu ? 'Удалить все ключи из Vault?' : 'Delete all keys from Vault?'}
+                    <span className="text-xs font-medium text-danger">
+                      {tx('byollmTab.delete_all_keys_from_vault')}
                     </span>
                     <button
                       type="button"
                       onClick={() => setConfirmResetCloud(false)}
                       disabled={saving}
-                      className="inline-flex items-center rounded-lg border border-hair bg-app px-3 py-1.5 text-xs font-medium text-muted hover:text-body disabled:opacity-50"
+                      data-size="xs" className="button-base button-secondary"
                     >
-                      {isRu ? 'Отмена' : 'Cancel'}
+                      {tx('byollmTab.cancel_2')}
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleResetAllCloud()}
                       disabled={saving}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--imp-color-danger)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                      data-size="xs" className="button-base button-danger"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      <span>{isRu ? 'Да, удалить' : 'Confirm delete'}</span>
+                      <span>{tx('byollmTab.confirm_delete')}</span>
                     </button>
                   </div>
                 ) : (
@@ -1418,10 +1341,10 @@ export function ByollmTab() {
                     type="button"
                     onClick={() => setConfirmResetCloud(true)}
                     disabled={saving}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--imp-color-danger)]/40 px-3 py-2 text-xs font-medium text-[var(--imp-color-danger)] hover:bg-[var(--imp-color-danger)]/10 disabled:opacity-50"
+                    className="button-base button-danger text-sm"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    <span>{isRu ? 'Удалить все облачные ключи' : 'Remove all cloud keys'}</span>
+                    <span>{tx('byollmTab.remove_all_cloud_keys')}</span>
                   </button>
                 )}
               </div>

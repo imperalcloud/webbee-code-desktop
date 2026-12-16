@@ -134,6 +134,16 @@ pub fn validate_gateway_url(url: &str) -> Result<(), String> {
     }
 }
 
+/// A BCP 47 language tag in its simple form: a 2-3 letter language, then optional 2-8 letter/digit subtags
+/// ("de", "pt-BR", "zh-Hant"). It also goes out as Accept-Language, so nothing else may pass.
+fn is_language_code(code: &str) -> bool {
+    let mut parts = code.split('-');
+    let lang_ok = parts
+        .next()
+        .is_some_and(|p| (2..=3).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphabetic()));
+    lang_ok && code.len() <= 35 && parts.all(|p| (2..=8).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
 pub fn sanitize_settings(mut s: DesktopSettings) -> Result<DesktopSettings, String> {
     s.gateway_url = s.gateway_url.trim().trim_end_matches('/').to_string();
     if s.gateway_url.is_empty() {
@@ -150,7 +160,9 @@ pub fn sanitize_settings(mut s: DesktopSettings) -> Result<DesktopSettings, Stri
     if !matches!(s.theme.as_str(), "dark" | "light" | "system") {
         s.theme = "system".to_string();
     }
-    if !matches!(s.language.as_str(), "en" | "ru" | "auto") {
+    // "auto" or a language code (a file in src/locales: adding the file adds the language, owner 12-16), never a
+    // fixed list here; an unknown but well-formed code is shown in English by the interface
+    if s.language != "auto" && !is_language_code(&s.language) {
         s.language = "en".to_string();
     }
     if !matches!(s.default_agent_mode.as_str(), "default" | "plan" | "autopilot") {
@@ -316,6 +328,13 @@ mod tests {
         assert_eq!(clean.theme, "system");
         assert_eq!(clean.language, "en");
         assert_eq!(clean.default_agent_mode, "default");
+
+        for (code, kept) in [("de", true), ("pt-BR", true), ("zh-Hant", true), ("auto", true), ("x", false), ("de;rm", false), ("", false)] {
+            let mut s = DesktopSettings::default();
+            s.language = code.to_string();
+            let clean = sanitize_settings(s).unwrap();
+            assert_eq!(clean.language == code, kept, "{code}");
+        }
         assert_eq!(clean.terminal_font_size, 24);
         assert_eq!(clean.editor_font_size, 10);
     }

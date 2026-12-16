@@ -13,6 +13,7 @@ import {
 } from './chatProjectsStore';
 import { isPreviewRuntime } from '../../lib/ui-helpers';
 import type { ShareTarget } from '../coworking/ShareModal';
+import { tx } from '../../lib/i18n';
 
 type SetProjects = (fn: (prev: ChatProject[]) => ChatProject[]) => void;
 
@@ -77,17 +78,17 @@ export async function removeProject(projectId: string, setProjects: SetProjects)
 }
 
 /** What the share window opens with when people or agents are invited into a project - one text everywhere */
-export function projectShareTarget(project: Pick<ChatProject, 'id' | 'name'>, isRu: boolean, grantee?: 'user' | 'agent'): ShareTarget {
+export function projectShareTarget(project: Pick<ChatProject, 'id' | 'name'>, grantee?: 'user' | 'agent'): ShareTarget {
   return {
     resource_type: 'project',
     resource_id: project.id,
     resource_label: project.name,
     subtitle:
       grantee === 'agent'
-        ? isRu ? 'Агент увидит чаты и файлы проекта' : "The agent will see the project's chats and files"
+        ? tx('projectActions.the_agent_will_see_the')
         : grantee === 'user'
-          ? isRu ? 'Человек получит проект на всех своих устройствах' : 'The person gets the project on all their devices'
-          : isRu ? 'Позови людей и агентов в проект' : 'Invite people and agents to the project',
+          ? tx('projectActions.the_person_gets_the_project')
+          : tx('projectActions.invite_people_and_agents_to'),
     ...(grantee ? { grantee } : {}),
   };
 }

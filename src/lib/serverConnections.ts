@@ -4,6 +4,7 @@
  * password) is written once and never read back.
  */
 import { api } from './api';
+import { tx } from './i18n';
 
 export interface ServerConnection {
   id: string;
@@ -107,19 +108,19 @@ export function takeServerTrayAction(): ServerTrayAction | null {
 }
 
 /** Why a server cannot be reached, in plain words (gateway codes 12-13). */
-export function connectionErrorText(code: string | null | undefined, detail: string | null | undefined, isRu: boolean): string {
+export function connectionErrorText(code: string | null | undefined, detail: string | null | undefined): string {
   switch ((code || '').toLowerCase()) {
     case 'egress_denied':
-      return isRu ? 'Этот адрес закрыт для подключения: можно только публичные серверы.' : 'This address is closed for connections: public servers only.';
+      return tx('serverConnections.this_address_is_closed_for');
     case 'host_key_changed':
-      return isRu ? 'Сервер сменил свой ключ.' : 'The server changed its key.';
+      return tx('serverConnections.the_server_changed_its_key_2');
     case 'auth_failed':
-      return isRu ? 'Сервер не принял ключ или пароль.' : 'The server did not accept the key or password.';
+      return tx('serverConnections.the_server_did_not_accept');
     case 'unreachable':
-      return isRu ? 'Сервер не отвечает по этому адресу.' : 'The server does not answer at this address.';
+      return tx('serverConnections.the_server_does_not_answer_2');
     case 'timeout':
-      return isRu ? 'Сервер не ответил вовремя.' : 'The server did not answer in time.';
+      return tx('serverConnections.the_server_did_not_answer');
     default:
-      return detail || (isRu ? 'Не удалось подключиться.' : 'Could not connect.');
+      return detail || (tx('serverConnections.could_not_connect'));
   }
 }

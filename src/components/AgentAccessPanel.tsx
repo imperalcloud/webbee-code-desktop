@@ -5,6 +5,7 @@ import { ShareStatusBadge } from './ShareStatusBadge';
 import { api } from '../lib/api';
 import { deleteCloudShare, syncCloudShares } from '../features/coworking/centralShareStore';
 import type { CloudShareRecord } from '../types';
+import { currentLocale, tx, txOr } from '../lib/i18n';
 
 /**
  * An agent's access and passport, the same wherever the agent is seen - its chat and its card in the Agents Room
@@ -26,18 +27,11 @@ interface Passport {
   source?: string;
 }
 
-const RIGHT: Record<string, { ru: string; en: string }> = {
-  view: { ru: 'смотрит', en: 'views' },
-  work: { ru: 'работает', en: 'works' },
-  decide: { ru: 'решает', en: 'decides' },
-  manage: { ru: 'управляет', en: 'manages' },
-};
-
-function dateText(v: string | number | null | undefined, isRu: boolean): string {
-  if (v == null || v === '') return isRu ? 'без срока' : 'no expiry';
+function dateText(v: string | number | null | undefined): string {
+  if (v == null || v === '') return tx('agentAccessPanel.no_expiry');
   const t = typeof v === 'number' ? (v > 1e12 ? v : v * 1000) : Date.parse(v);
   if (!Number.isFinite(t)) return String(v);
-  return new Date(t).toLocaleDateString(isRu ? 'ru-RU' : 'en-US', { day: 'numeric', month: 'short', year: 'numeric' });
+  return new Date(t).toLocaleDateString(currentLocale(), { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 /** The shares given to an agent, by any of its ids (an agent has a few: local id, cloud session id, run id). */
@@ -59,11 +53,11 @@ export function useAgentShares(agentIds: string[]): { shares: CloudShareRecord[]
   return { shares, reload };
 }
 
-export function rightWord(right: string, isRu: boolean): string {
-  return (RIGHT[right] ?? { ru: right, en: right })[isRu ? 'ru' : 'en'];
+export function rightWord(right: string): string {
+  return txOr(`access.right.${right}`, right);
 }
 
-export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[]; isRu: boolean }> = ({ agentId, agentIds, isRu }) => {
+export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[] }> = ({ agentId, agentIds }) => {
   const { shares, reload } = useAgentShares(agentIds && agentIds.length ? agentIds : [agentId]);
   const [passport, setPassport] = useState<{ state: 'loading' | 'ok' | 'none'; p?: Passport }>({ state: 'loading' });
   const [note, setNote] = useState<string | null>(null);
@@ -84,34 +78,34 @@ export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[]; 
     <div className="flex flex-col gap-3 min-w-0 text-xs" data-testid="agent-access-panel">
       {/* access given to this agent */}
       <div className="flex flex-col gap-1.5">
-        <div className="text-2xs font-semibold uppercase tracking-wider text-muted">{isRu ? 'Доступы агента' : 'Agent’s access'}</div>
+        <div className="text-2xs font-semibold uppercase tracking-wider text-muted">{tx('agentAccessPanel.agent_s_access')}</div>
         {shares === null ? (
           <div className="flex items-center gap-1.5 text-muted">
             <Loader2 className="h-3 w-3 animate-spin" />
-            {isRu ? 'Загружаю…' : 'Loading…'}
+            {tx('agentAccessPanel.loading')}
           </div>
         ) : shares.length === 0 ? (
           <div className="rounded-lg border border-dashed border-hair px-2.5 py-2 text-muted">
-            {isRu ? 'Этому агенту пока ничего не расшарено.' : 'Nothing is shared with this agent yet.'}
+            {tx('agentAccessPanel.nothing_is_shared_with_this')}
           </div>
         ) : (
           shares.map((s) => (
-            <div key={s.id} className="flex items-center gap-2 rounded-lg border border-hair bg-app px-2.5 py-1.5 min-w-0">
+            <div key={s.id} className="flex items-center gap-2 surface border px-2.5 py-1.5 min-w-0">
               <span className="text-primary shrink-0">{icon(s.resource_type)}</span>
               <span className="truncate flex-1 text-body" title={s.resource_label || s.resource_id}>
                 {s.resource_label || s.resource_id}
               </span>
-              <span className="shrink-0 text-muted">{(RIGHT[s.right] ?? { ru: s.right, en: s.right })[isRu ? 'ru' : 'en']}</span>
-              <ShareStatusBadge status={s.status} isRu={isRu} />
+              <span className="shrink-0 text-muted">{txOr(`access.right.${s.right}`, s.right)}</span>
+              <ShareStatusBadge status={s.status} />
               <DangerButton
                 onConfirm={async () => {
                   const r = await deleteCloudShare(s.id);
-                  setNote(r.mode === 'error' ? (isRu ? 'Не удалось отозвать.' : 'Could not revoke.') : isRu ? 'Доступ отозван.' : 'Access revoked.');
+                  setNote(r.mode === 'error' ? (tx('agentAccessPanel.could_not_revoke')) : tx('agentAccessPanel.access_revoked'));
                   void load();
                 }}
-                title={isRu ? 'Отозвать этот доступ у агента' : 'Revoke this access from the agent'}
-                question={isRu ? 'Отозвать?' : 'Revoke?'}
-                confirmLabel={isRu ? 'Отозвать' : 'Revoke'}
+                title={tx('agentAccessPanel.revoke_this_access_from_the')}
+                question={tx('agentAccessPanel.revoke')}
+                confirmLabel={tx('agentAccessPanel.revoke_2')}
                 icon={<Unplug className="h-3 w-3" />}
               />
             </div>
@@ -122,28 +116,26 @@ export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[]; 
 
       {/* the OSIIF passport, as the kernel holds it */}
       <div className="flex flex-col gap-1.5">
-        <div className="text-2xs font-semibold uppercase tracking-wider text-muted">{isRu ? 'Паспорт OSIIF' : 'OSIIF passport'}</div>
+        <div className="text-2xs font-semibold uppercase tracking-wider text-muted">{tx('agentAccessPanel.osiif_passport')}</div>
         {passport.state === 'loading' && (
           <div className="flex items-center gap-1.5 text-muted">
             <Loader2 className="h-3 w-3 animate-spin" />
-            {isRu ? 'Проверяю паспорт…' : 'Checking the passport…'}
+            {tx('agentAccessPanel.checking_the_passport')}
           </div>
         )}
         {passport.state === 'none' && (
           <div className="rounded-lg border border-dashed border-hair px-2.5 py-2 text-muted">
-            {isRu
-              ? 'Паспорт этого агента облако пока не выдаёт. Его права всё равно проверяет ядро перед каждым действием.'
-              : 'The cloud does not give this agent’s passport yet. The kernel still checks its rights before every action.'}
+            {tx('agentAccessPanel.the_cloud_does_not_give')}
           </div>
         )}
         {passport.state === 'ok' && p && (
-          <div className={`rounded-lg border px-2.5 py-2 flex flex-col gap-1 ${p.revoked ? 'border-red-500/40 bg-red-500/8' : 'border-emerald-500/35 bg-emerald-500/6'}`}>
+          <div className={`rounded-lg border px-2.5 py-2 flex flex-col gap-1 ${p.revoked ? 'border-danger/40 bg-danger/8' : 'border-success/35 bg-success/6'}`}>
             <div className="flex items-center gap-1.5 font-medium text-body">
-              {p.revoked ? <ShieldAlert className="h-3.5 w-3.5 text-red-500" /> : <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />}
+              {p.revoked ? <ShieldAlert className="h-3.5 w-3.5 text-danger" /> : <ShieldCheck className="h-3.5 w-3.5 text-success" />}
               {p.revoked
-                ? isRu ? `Отозван ${dateText(p.revoked_at, true)}` : `Revoked ${dateText(p.revoked_at, false)}`
-                : isRu ? 'Действует' : 'Valid'}
-              <span className="ml-auto text-2xs text-muted">{isRu ? 'до' : 'until'} {dateText(p.expires_at, isRu)}</span>
+                ? tx('agentAccessPanel.revoked_on', { date: dateText(p.revoked_at) })
+                : tx('agentAccessPanel.valid')}
+              <span className="ml-auto text-2xs text-muted">{tx('agentAccessPanel.until')} {dateText(p.expires_at)}</span>
             </div>
             {p.did && (
               <div className="flex items-center gap-1 font-mono text-2xs text-muted truncate" title={p.did}>
@@ -157,21 +149,21 @@ export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[]; 
                   <li key={i} className="flex items-center gap-1 text-body">
                     <BadgeCheck className="h-3 w-3 text-primary shrink-0" />
                     <span className="truncate">{[c.action, c.resource].filter(Boolean).join(' · ')}</span>
-                    {c.right && <span className="ml-auto text-muted shrink-0">{(RIGHT[c.right] ?? { ru: c.right, en: c.right })[isRu ? 'ru' : 'en']}</span>}
+                    {c.right && <span className="ml-auto text-muted shrink-0">{txOr(`access.right.${c.right}`, c.right)}</span>}
                   </li>
                 ))}
               </ul>
             )}
             {p.delegated_from && (
               <div className="text-2xs text-muted truncate">
-                {isRu ? 'Права от: ' : 'Rights from: '}
+                {tx('agentAccessPanel.rights_from')}
                 {Array.isArray(p.delegated_from) ? p.delegated_from.join(' → ') : p.delegated_from}
               </div>
             )}
             {p.verified_at && (
               <div className="text-2xs text-muted">
-                {isRu ? 'Проверен ' : 'Verified '}
-                {dateText(p.verified_at, isRu)} · {p.source === 'osiif' ? 'OSIIF' : isRu ? 'ядро Imperal' : 'Imperal kernel'}
+                {tx('agentAccessPanel.verified')}
+                {dateText(p.verified_at)} · {p.source === 'osiif' ? 'OSIIF' : tx('agentAccessPanel.imperal_kernel')}
               </div>
             )}
           </div>

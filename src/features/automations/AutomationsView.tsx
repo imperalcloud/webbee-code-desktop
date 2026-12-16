@@ -4,6 +4,7 @@ import { api } from '../../lib/api';
 import { invokeCommand, isTauriRuntime } from '../../lib/bridge';
 import { UiAlert, UiBadge, UiEmpty, formatIsoShort, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import type { AutomationItem } from '../../types';
+import { tx } from '../../lib/i18n';
 
 interface AutomationsViewProps {
   onOpenConversation?: () => void;
@@ -47,9 +48,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
         setStatusNote({
           kind: 'warning',
           text:
-            locale === 'ru'
-              ? `Сервис недоступен (${obj.error}). Подключитесь к Imperal Cloud для управления автоматизациями.`
-              : `Service unavailable (${obj.error}). Connect to Imperal Cloud to manage automations.`,
+            tx('automationsView.service_unavailable_connect_to_imperal', { error: obj.error }),
         });
       } else {
         setItems(parseAutomationsPayload(raw));
@@ -136,7 +135,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
               <button
                 type="button"
                 onClick={onOpenConversation}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 transition-opacity"
+                data-size="xs" className="button-base button-primary border transition-opacity"
               >
                 <MessageSquare className="h-3.5 w-3.5" />
                 <span>{t('auto.create_hint')}</span>
@@ -146,7 +145,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
               type="button"
               onClick={() => void fetchAutomations()}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-hair bg-panel text-xs text-muted hover:text-body transition-colors disabled:opacity-50"
+              data-size="xs" className="button-base button-secondary"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>{t('chat.refresh')}</span>
@@ -157,9 +156,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
         <UiAlert
           variant="info"
           message={
-            locale === 'ru'
-              ? 'Создание и настройка триггеров новых автоматизаций выполняются через Разговор с Webbee - здесь доступны просмотр, пауза, возобновление и удаление.'
-              : 'New automations are created via Conversation with Webbee - here you can inspect, pause, resume, and remove rules.'
+            tx('automationsView.new_automations_are_created_via')
           }
         />
 
@@ -175,7 +172,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
               return (
                 <div
                   key={item.id}
-                  className="rounded-xl border border-hair bg-panel p-4 flex flex-col gap-3"
+                  className="surface border p-4 flex flex-col gap-3"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
@@ -201,7 +198,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
                         type="button"
                         disabled={isBusy}
                         onClick={() => void handleTogglePause(item)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-hair bg-app text-xs font-medium text-body hover:border-[var(--imp-color-primary)] transition-colors disabled:opacity-50"
+                        data-size="xs" className="button-base button-secondary"
                       >
                         {isPaused ? (
                           <>
@@ -222,7 +219,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleDelete(item.id)}
-                            className="px-2.5 py-1.5 rounded-lg bg-[var(--imp-color-danger)] text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                            data-size="xs" className="button-base button-danger"
                           >
                             {t('auto.delete')}
                           </button>
@@ -230,9 +227,9 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
                             type="button"
                             disabled={isBusy}
                             onClick={() => setConfirmDeleteId(null)}
-                            className="px-2.5 py-1.5 rounded-lg border border-hair bg-app text-xs text-muted hover:text-body"
+                            data-size="xs" className="button-base button-secondary"
                           >
-                            {locale === 'ru' ? 'Отмена' : 'Cancel'}
+                            {tx('automationsView.cancel')}
                           </button>
                         </div>
                       ) : (
@@ -240,7 +237,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
                           type="button"
                           disabled={isBusy}
                           onClick={() => setConfirmDeleteId(item.id)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-hair bg-app text-xs text-muted hover:text-[var(--imp-color-danger)] transition-colors disabled:opacity-50"
+                          data-size="xs" className="button-base button-secondary"
                           title={t('auto.delete')}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -249,7 +246,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-4 text-xs text-muted border-t border-hair pt-2.5">
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-muted border-t divide-hairline pt-2.5">
                     {typeof item.cooldown_seconds === 'number' && (
                       <span>
                         {t('auto.cooldown')}: <strong className="font-mono text-body">{item.cooldown_seconds}s</strong>

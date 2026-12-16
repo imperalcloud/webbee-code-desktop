@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { FolderOpen, HardDrive, RefreshCw, Trash2 } from 'lucide-react';
 import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
+import { tx } from '../../lib/i18n';
+import { Slider } from '@imperal/ui-kit/controls';
 
 interface CacheUsage {
   root: string;
@@ -30,11 +32,10 @@ function mbText(mb: number): string {
  * Clearing never touches settings or sign-in. Folder and limit are saved with the other settings (Save).
  */
 export const CacheSettingsBlock: React.FC<{
-  isRu: boolean;
   cacheDir: string;
   cacheMaxMb: number;
   onChange: (patch: { cache_dir?: string; cache_max_mb?: number }) => void;
-}> = ({ isRu, cacheDir, cacheMaxMb, onChange }) => {
+}> = ({ cacheDir, cacheMaxMb, onChange }) => {
   const [usage, setUsage] = useState<CacheUsage | null>(null);
   const [busy, setBusy] = useState(false);
   const native = isTauriEnvironment();
@@ -57,21 +58,19 @@ export const CacheSettingsBlock: React.FC<{
   const pct = Math.min(100, Math.round((used / (limit * 1024 * 1024)) * 100));
 
   return (
-    <div data-testid="cache-settings" className="p-3.5 rounded-xl bg-app border border-hair flex flex-col gap-3">
+    <div data-testid="cache-settings" className="p-3.5 surface border flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-body inline-flex items-center gap-1.5">
           <HardDrive className="h-3.5 w-3.5 text-primary" />
-          {isRu ? 'Место на диске для кэша' : 'Disk space for the cache'}
+          {tx('cacheSettingsBlock.disk_space_for_the_cache')}
         </span>
         <span className="text-xs font-mono text-primary font-semibold">
-          {isRu ? 'не больше ' : 'at most '}
+          {tx('cacheSettingsBlock.at_most')}
           {mbText(limit)}
         </span>
       </div>
       <p className="text-xs text-muted">
-        {isRu
-          ? 'Сколько временных файлов Webbee может держать на этом компьютере. Когда предел достигнут, самое старое удаляется само - диск не переполнится. Настройки и вход не затрагиваются.'
-          : 'How many temporary files Webbee may keep on this computer. Once the limit is reached, the oldest go first by themselves - the disk never fills up. Settings and sign-in are never touched.'}
+        {tx('cacheSettingsBlock.how_many_temporary_files_webbee')}
       </p>
 
       <div className="flex flex-wrap gap-1.5">
@@ -81,22 +80,21 @@ export const CacheSettingsBlock: React.FC<{
             type="button"
             onClick={() => onChange({ cache_max_mb: mb })}
             className={`px-2.5 py-1 rounded-lg border text-xs font-mono transition-colors ${
-              limit === mb ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-semibold' : 'border-hair bg-panel text-muted hover:text-body'
-            }`}
+ limit === mb ? 'state-selected text-body font-semibold' : 'border-hair bg-panel text-muted hover:text-body'
+ }`}
           >
             {mbText(mb)}
           </button>
         ))}
       </div>
-      <input
-        type="range"
+      <Slider
         min={MIN_MB}
         max={MAX_MB}
         step={100}
         value={limit}
         onChange={(e) => onChange({ cache_max_mb: Number(e.target.value) })}
-        aria-label={isRu ? 'Предел кэша' : 'Cache limit'}
-        className="w-full accent-[var(--imp-color-primary)]"
+        aria-label={tx('cacheSettingsBlock.cache_limit')}
+        className="w-full"
       />
       <div className="flex justify-between text-2xs text-subtle -mt-2">
         <span>{mbText(MIN_MB)}</span>
@@ -104,9 +102,9 @@ export const CacheSettingsBlock: React.FC<{
       </div>
 
       <div className="flex flex-col gap-1">
-        <span className="text-xs text-muted">{isRu ? 'Папка кэша' : 'Cache folder'}</span>
+        <span className="text-xs text-muted">{tx('cacheSettingsBlock.cache_folder')}</span>
         <div className="flex items-center gap-1.5">
-          <span className="flex-1 min-w-0 truncate rounded-lg border border-hair bg-panel px-2.5 py-1.5 text-xs font-mono text-body" title={usage?.root || cacheDir}>
+          <span className="flex-1 min-w-0 truncate surface border px-2.5 py-1.5 text-xs font-mono text-body" title={usage?.root || cacheDir}>
             {usage?.root || (cacheDir ? `${cacheDir}/webbee-cache` : '~/.imperal/cache')}
           </span>
           <button
@@ -117,15 +115,15 @@ export const CacheSettingsBlock: React.FC<{
               const path = typeof picked === 'string' ? picked : picked?.path;
               if (path) onChange({ cache_dir: path });
             }}
-            className="inline-flex items-center gap-1 rounded-lg border border-hair px-2.5 py-1.5 text-xs text-muted hover:text-body disabled:opacity-50"
-            title={isRu ? 'Выбрать другую папку для кэша' : 'Choose another folder for the cache'}
+            data-size="xs" className="button-base button-secondary"
+            title={tx('cacheSettingsBlock.choose_another_folder_for_the')}
           >
             <FolderOpen className="h-3.5 w-3.5" />
-            {isRu ? 'Выбрать папку' : 'Choose folder'}
+            {tx('cacheSettingsBlock.choose_folder')}
           </button>
           {cacheDir && (
-            <button type="button" onClick={() => onChange({ cache_dir: '' })} className="rounded-lg border border-hair px-2.5 py-1.5 text-xs text-muted hover:text-body">
-              {isRu ? 'По умолчанию' : 'Default'}
+            <button type="button" onClick={() => onChange({ cache_dir: '' })} data-size="xs" className="button-base button-secondary">
+              {tx('cacheSettingsBlock.default')}
             </button>
           )}
         </div>
@@ -135,17 +133,15 @@ export const CacheSettingsBlock: React.FC<{
         <div className="flex items-center justify-between text-xs">
           <span className="text-muted">
             {usage
-              ? isRu
-                ? `Занято сейчас: ${sizeText(used)} (кэш Webbee ${sizeText(usage.root_bytes)}, встроенный браузер ${sizeText(usage.webview_cache_bytes)})`
-                : `In use now: ${sizeText(used)} (Webbee cache ${sizeText(usage.root_bytes)}, built-in browser ${sizeText(usage.webview_cache_bytes)})`
+              ? tx('cacheSettingsBlock.in_use_now_webbee_cache', { p: sizeText(used), p2: sizeText(usage.root_bytes), p3: sizeText(usage.webview_cache_bytes) })
               : native
-                ? isRu ? 'Считаю…' : 'Counting…'
-                : isRu ? 'Доступно в приложении для компьютера' : 'Available in the desktop app'}
+                ? tx('cacheSettingsBlock.counting')
+                : tx('cacheSettingsBlock.available_in_the_desktop_app')}
           </span>
           <span className="font-mono text-subtle">{usage ? `${pct}%` : ''}</span>
         </div>
         <div className="h-1.5 rounded-full bg-panel overflow-hidden border border-hair">
-          <div className={`h-full ${pct >= 90 ? 'bg-amber-500' : 'bg-emerald-500'}`} style={{ width: `${pct}%` }} />
+          <div className={`h-full ${pct >= 90 ? 'bg-warning' : 'bg-success'}`} style={{ width: `${pct}%` }} />
         </div>
       </div>
 
@@ -161,21 +157,21 @@ export const CacheSettingsBlock: React.FC<{
               setBusy(false);
             }
           }}
-          className="inline-flex items-center gap-1 rounded-lg border border-hair px-2.5 py-1.5 text-xs text-muted hover:text-red-400 disabled:opacity-50"
-          title={isRu ? 'Удалить временные файлы. Настройки и вход останутся.' : 'Delete the temporary files. Settings and sign-in stay.'}
+          data-size="xs" className="button-base button-secondary"
+          title={tx('cacheSettingsBlock.delete_the_temporary_files_settings')}
         >
           <Trash2 className="h-3.5 w-3.5" />
-          {isRu ? 'Очистить кэш' : 'Clear the cache'}
+          {tx('cacheSettingsBlock.clear_the_cache')}
         </button>
         <button
           type="button"
           disabled={!native}
           onClick={() => void refresh()}
-          className="inline-flex items-center gap-1 rounded-lg border border-hair px-2.5 py-1.5 text-xs text-muted hover:text-body disabled:opacity-50"
-          title={isRu ? 'Посчитать занятое место заново' : 'Count the used space again'}
+          data-size="xs" className="button-base button-secondary"
+          title={tx('cacheSettingsBlock.count_the_used_space_again')}
         >
           <RefreshCw className="h-3.5 w-3.5" />
-          {isRu ? 'Обновить' : 'Refresh'}
+          {tx('cacheSettingsBlock.refresh')}
         </button>
       </div>
     </div>

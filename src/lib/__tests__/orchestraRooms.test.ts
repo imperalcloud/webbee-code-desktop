@@ -110,10 +110,10 @@ describe('tandem rooms wording & formatting (synced with terminal webbee/i18n.py
   it('matches exact modal strings and room id sanitization', () => {
     expect(orchestraStrings('ru').modalTitle).toBe('Комнаты тандема');
     expect(orchestraStrings('ru').createTitle).toBe('Создать комнату');
-    expect(orchestraStrings('ru').newRoomBtn).toBe('+ Новая комната');
+    expect(orchestraStrings('ru').newRoomBtn).toBe('Новая комната'); // the desktop draws the plus as an icon (owner 12-16: "+ + New room")
     expect(orchestraStrings('en').modalTitle).toBe('Tandem Rooms');
     expect(orchestraStrings('en').createTitle).toBe('Create Tandem Room');
-    expect(orchestraStrings('en').newRoomBtn).toBe('+ New room');
+    expect(orchestraStrings('en').newRoomBtn).toBe('New room');
     expect(sanitizeOrchestraRoomId('  Webbee Desktop #1!  ')).toBe('webbee-desktop-1');
   });
 });

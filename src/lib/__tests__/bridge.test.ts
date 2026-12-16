@@ -30,13 +30,13 @@ describe('Bridge Subsystem', () => {
   it('handles Zero-Trust unavailable test_mcp_server in browser/test mode', async () => {
     const result = await invokeCommand<{ ok: boolean; error?: string }>('test_mcp_server', { id: 'mcp-1' });
     expect(result.ok).toBe(false);
-    expect(result.error).toBe('недоступно');
+    expect(result.error).toBe('unavailable');
   });
 
   it('handles Zero-Trust unavailable pty_spawn in browser/test mode', async () => {
     const result = await invokeCommand<{ ok: boolean; error?: string; pty_id?: string }>('pty_spawn', { cols: 80, rows: 24 });
     expect(result.ok).toBe(false);
-    expect(result.error).toBe('недоступно');
+    expect(result.error).toBe('unavailable');
     expect(result.pty_id).toBeUndefined();
   });
 
@@ -48,12 +48,12 @@ describe('Bridge Subsystem', () => {
     expect(room.ok).toBe(false);
     expect(room.nodes).toEqual([]);
     expect(room.links).toEqual([]);
-    expect(room.error).toBe('недоступно');
+    expect(room.error).toBe('unavailable');
 
     const boards = await invokeCommand<{ ok: boolean; boards: unknown[]; error?: string }>('get_agents_boards');
     expect(boards.ok).toBe(false);
     expect(boards.boards).toEqual([]);
-    expect(boards.error).toBe('недоступно');
+    expect(boards.error).toBe('unavailable');
   });
 
   it('handles native desktop host bridge commands in browser/test mode', async () => {

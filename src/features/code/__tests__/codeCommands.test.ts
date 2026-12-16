@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { setCurrentLocale } from '../../../lib/i18n';
 import {
   AGENT_MODEL_TIER_ORDER,
   agentModelTierLook,
@@ -66,8 +67,10 @@ describe('codeCommands (Webbee Code terminal parity)', () => {
   });
 
   it('formats bilingual terminal help markdown', () => {
-    const en = formatCodeHelpMarkdown(false);
-    const ru = formatCodeHelpMarkdown(true);
+    const en = formatCodeHelpMarkdown();
+    setCurrentLocale('ru');
+    const ru = formatCodeHelpMarkdown();
+    setCurrentLocale('en');
     expect(en).toContain('/terminal');
     expect(en).toContain('Shift+Tab');
     expect(en).toContain('Ctrl+B / ⌘B');

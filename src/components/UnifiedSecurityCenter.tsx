@@ -20,6 +20,7 @@ import type {
   GateDecision,
   VerificationSectionErrors,
 } from '../features/verification/types';
+import { tx } from '../lib/i18n';
 
 export type SecurityCenterTab = 'approvals' | 'device' | 'devices';
 
@@ -88,7 +89,6 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
   onOpenDevicesSettings,
   className = '',
 }) => {
-  const isRu = locale === 'ru';
   const isSheet = variant === 'sheet';
   const isCompact = variant !== 'page';
   const copy = useMemo(() => getVerificationCopy(locale), [locale]);
@@ -124,19 +124,19 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
   }> = [
     {
       id: 'approvals',
-      label: isRu ? 'Запросы' : 'Approvals',
+      label: tx('unifiedSecurityCenter.approvals'),
       icon: <ShieldAlert className="h-3.5 w-3.5 shrink-0" />,
       badge: pendingCount > 0 ? pendingCount : undefined,
       badgeTone: 'warning',
     },
     {
       id: 'device',
-      label: isRu ? 'Код входа' : 'Device Code',
+      label: tx('unifiedSecurityCenter.device_code'),
       icon: <KeyRound className="h-3.5 w-3.5 shrink-0" />,
     },
     {
       id: 'devices',
-      label: isRu ? 'Устройства' : 'Devices',
+      label: tx('unifiedSecurityCenter.devices'),
       icon: <Laptop className="h-3.5 w-3.5 shrink-0" />,
       badge: sessions.length > 0 ? sessions.length : undefined,
       badgeTone: 'default',
@@ -154,44 +154,42 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
         <div className="flex items-center gap-2 min-w-0">
           <div
             className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--imp-radius-md)] ${
-              pendingCount > 0
-                ? 'bg-[var(--imp-color-warning)]/16 text-[var(--imp-color-warning)]'
-                : 'bg-[var(--imp-color-primary)]/14 text-[var(--imp-color-primary)]'
-            }`}
+ pendingCount > 0
+ ? 'bg-warning/16 text-warning'
+ : 'bg-primary/14 text-primary'
+ }`}
           >
             <ShieldCheck className="h-4 w-4" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
-              <span className="font-semibold text-[13px] text-[var(--imp-color-text)] truncate">
-                {isRu ? 'Центр безопасности' : 'Security Center'}
+              <span className="font-semibold text-[13px] text-body truncate">
+                {tx('unifiedSecurityCenter.security_center')}
               </span>
               {pendingCount > 0 ? (
                 <span
                   data-testid="security-pending-pill"
-                  className="inline-flex items-center gap-1 rounded-full bg-[var(--imp-color-warning)]/16 px-2 py-0.5 text-2xs font-semibold text-[var(--imp-color-warning)] shrink-0"
+                  className="inline-flex items-center gap-1 rounded-full bg-warning/16 px-2 py-0.5 text-2xs font-semibold text-warning shrink-0"
                 >
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--imp-color-warning)]" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-warning" />
                   <span>
-                    {pendingCount} {isRu ? 'ожидают' : 'pending'}
+                    {pendingCount} {tx('unifiedSecurityCenter.pending')}
                   </span>
                 </span>
               ) : (
                 <span
                   data-testid="security-clear-pill"
-                  className="inline-flex items-center gap-1 rounded-full bg-[var(--imp-color-success)]/14 px-2 py-0.5 text-2xs font-medium text-[var(--imp-color-success)] shrink-0"
+                  className="inline-flex items-center gap-1 rounded-full bg-success/14 px-2 py-0.5 text-2xs font-medium text-success shrink-0"
                 >
                   <CheckCircle2 className="h-3 w-3" />
-                  <span>{isRu ? 'Защищено' : 'All clear'}</span>
+                  <span>{tx('unifiedSecurityCenter.all_clear')}</span>
                 </span>
               )}
             </div>
-            <p className="text-xs text-[var(--imp-color-text-muted)] truncate">
+            <p className="text-xs text-muted truncate">
               {currentSession?.device_name
-                ? `${isRu ? 'Текущее' : 'This device'}: ${currentSession.device_name}`
-                : isRu
-                  ? 'Запросы подтверждения, коды входа и доверенные устройства'
-                  : 'Pending approvals, device codes & trusted devices'}
+                ? `${tx('unifiedSecurityCenter.this_device')}: ${currentSession.device_name}`
+                : tx('unifiedSecurityCenter.pending_approvals_device_codes_trusted')}
             </p>
           </div>
         </div>
@@ -202,11 +200,11 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
             data-testid="security-refresh-btn"
             onClick={() => void onRefresh()}
             disabled={refreshing}
-            aria-label={isRu ? 'Обновить' : 'Refresh'}
-            title={isRu ? 'Обновить' : 'Refresh'}
+            aria-label={tx('unifiedSecurityCenter.refresh')}
+            title={tx('unifiedSecurityCenter.refresh')}
             className={`${
-              isSheet ? 'min-h-[44px] min-w-[44px]' : 'h-7 w-7'
-            } shrink-0 inline-flex items-center justify-center rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)] hover:bg-[var(--imp-color-surface-2)] transition-colors disabled:opacity-50`}
+ isSheet ? 'min-h-[44px] min-w-[44px]' : 'h-7 w-7'
+ } shrink-0 inline-flex items-center justify-center rounded-[var(--imp-radius-md)] border border-hair bg-app text-muted hover:text-body hover:bg-card transition-colors disabled:opacity-50`}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
           </button>
@@ -215,8 +213,8 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
 
       {/* Unified 3-Pillar Segmented Switcher */}
       <nav
-        aria-label={isRu ? 'Разделы безопасности' : 'Security sections'}
-        className="grid grid-cols-3 gap-1 rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] p-1"
+        aria-label={tx('unifiedSecurityCenter.security_sections')}
+        data-size="xs" className="button-base button-secondary"
       >
         {tabs.map((tab) => {
           const active = activeTab === tab.id;
@@ -228,22 +226,22 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
               aria-pressed={active}
               onClick={() => setActiveTab(tab.id)}
               className={`inline-flex items-center justify-center gap-1 rounded-[var(--imp-radius-sm)] px-2 ${
-                isSheet ? 'min-h-[44px]' : 'min-h-[32px]'
-              } text-xs font-medium transition-colors min-w-0 ${
-                active
-                  ? 'bg-[var(--imp-color-surface-1)] text-[var(--imp-color-text)] shadow-xs border border-[var(--imp-color-border-subtle)]'
-                  : 'text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
-              }`}
+ isSheet ? 'min-h-[44px]' : 'min-h-[32px]'
+ } text-xs font-medium transition-colors min-w-0 ${
+ active
+ ? 'bg-panel text-body shadow-xs border border-hair'
+ : 'text-muted hover:text-body'
+ }`}
             >
-              <span className={active ? 'text-[var(--imp-color-primary)]' : ''}>{tab.icon}</span>
+              <span className={active ? 'text-primary' : ''}>{tab.icon}</span>
               <span className="truncate">{tab.label}</span>
               {tab.badge !== undefined && (
                 <span
                   className={`inline-flex min-w-[16px] h-[16px] items-center justify-center rounded-full px-1 text-2xs font-bold leading-none shrink-0 ${
-                    tab.badgeTone === 'warning'
-                      ? 'bg-[var(--imp-color-danger)] text-[var(--imp-color-text-on-primary)]'
-                      : 'bg-[var(--imp-color-surface-2)] text-[var(--imp-color-text)]'
-                  }`}
+ tab.badgeTone === 'warning'
+ ? 'bg-danger-fill text-on-primary'
+ : 'bg-card text-body'
+ }`}
                 >
                   {tab.badge > 99 ? '99+' : tab.badge}
                 </span>
@@ -291,7 +289,6 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
         {activeTab === 'devices' && (
           <SessionsPanel
             sessions={sessions}
-            locale={locale}
             copy={copy.sessions}
             pendingSessionId={pendingSessionId}
             revokingOthers={revokingOthers}
@@ -309,11 +306,11 @@ export const UnifiedSecurityCenter: React.FC<UnifiedSecurityCenterProps> = ({
           data-testid="security-open-settings-btn"
           onClick={onOpenDevicesSettings}
           className={`w-full ${
-            isSheet ? 'min-h-[44px]' : 'min-h-[34px]'
-          } rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] px-3 text-xs font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5 transition-colors`}
+ isSheet ? 'min-h-[44px]' : 'min-h-[34px]'
+ } rounded-[var(--imp-radius-md)] border border-hair bg-app hover:bg-card px-3 text-xs font-medium text-body inline-flex items-center justify-center gap-1.5 transition-colors`}
         >
-          <span>{isRu ? 'Все устройства и ключи доступа' : 'Manage Devices & Security'}</span>
-          <ExternalLink className="h-3 w-3 text-[var(--imp-color-primary)] shrink-0" />
+          <span>{tx('unifiedSecurityCenter.manage_devices_security')}</span>
+          <ExternalLink className="h-3 w-3 text-primary shrink-0" />
         </button>
       )}
     </div>

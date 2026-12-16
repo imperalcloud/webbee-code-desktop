@@ -15,14 +15,12 @@ import {
   UiAlert,
   UiBadge,
   UiEmpty,
-  type ResolvedLocale,
 } from '../../../lib/ui-helpers';
 import type { VerificationCopy } from '../i18n';
 import type { ActiveSession } from '../types';
 
 export interface SessionsPanelProps {
   sessions: ActiveSession[];
-  locale: ResolvedLocale;
   copy: VerificationCopy['sessions'];
   pendingSessionId: string | null;
   revokingOthers: boolean;
@@ -46,12 +44,11 @@ function renderDeviceIcon(session: ActiveSession): React.ReactNode {
 }
 
 function formatSessionTimestamp(
-  value: number | string | undefined,
-  locale: ResolvedLocale
+  value: number | string | undefined
 ): string {
   if (typeof value === 'number' && Number.isFinite(value)) {
     const asSec = value > 1e12 ? Math.floor(value / 1000) : value;
-    return formatUnixRelative(asSec, locale);
+    return formatUnixRelative(asSec);
   }
   if (typeof value === 'string' && value.trim()) {
     return formatIsoShort(value);
@@ -61,7 +58,6 @@ function formatSessionTimestamp(
 
 export const SessionsPanel: React.FC<SessionsPanelProps> = ({
   sessions,
-  locale,
   copy,
   pendingSessionId,
   revokingOthers,
@@ -103,19 +99,19 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
     <section
       data-testid="sessions-panel"
       aria-label={copy.title}
-      className={`min-w-0 max-w-full overflow-hidden rounded-[var(--imp-radius-lg)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] shadow-sm ${
-        compact ? 'p-3' : 'p-4 sm:p-5'
-      }`}
+      className={`min-w-0 max-w-full overflow-hidden rounded-[var(--imp-radius-lg)] border border-hair bg-surface-card shadow-sm ${
+ compact ? 'p-3' : 'p-4 sm:p-5'
+ }`}
     >
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold text-[var(--imp-color-text)]">
+            <h2 className="text-sm font-semibold text-body">
               {copy.title}
             </h2>
             <UiBadge label={String(sessions.length)} variant="default" size="sm" />
           </div>
-          <p className="mt-0.5 text-xs leading-relaxed text-[var(--imp-color-text-muted)]">
+          <p className="mt-0.5 text-xs leading-relaxed text-muted">
             {copy.subtitle}
           </p>
         </div>
@@ -128,7 +124,7 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
                   type="button"
                   onClick={() => setConfirmingOthers(false)}
                   disabled={revokingOthers}
-                  className="inline-flex min-h-[44px] items-center rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-2)] px-3 py-2 text-xs font-medium text-[var(--imp-color-text)]"
+                  className="button-base button-secondary text-sm"
                 >
                   {copy.cancelBtn}
                 </button>
@@ -137,7 +133,7 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
                   data-testid="confirm-revoke-others-btn"
                   onClick={() => void handleConfirmRevokeOthers()}
                   disabled={revokingOthers}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[var(--imp-radius-md)] bg-[var(--imp-color-danger)] px-3 py-2 text-xs font-medium text-[var(--imp-color-text-on-primary)] disabled:opacity-50"
+                  className="button-base button-danger text-sm"
                 >
                   {revokingOthers && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   <span>{copy.confirmRevokeOthersBtn}</span>
@@ -148,9 +144,9 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
                 type="button"
                 data-testid="revoke-others-btn"
                 onClick={() => setConfirmingOthers(true)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-2)] px-3 py-2 text-xs font-medium text-[var(--imp-color-text)] transition-colors hover:bg-[var(--imp-color-surface-3)]"
+                className="button-base button-secondary text-sm"
               >
-                <LogOut className="h-3.5 w-3.5 text-[var(--imp-color-danger)]" aria-hidden="true" />
+                <LogOut className="h-3.5 w-3.5 text-danger" aria-hidden="true" />
                 <span>{copy.revokeOthersBtn}</span>
               </button>
             )}
@@ -161,8 +157,8 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
       {feedback && (
         <div className="mt-3" data-testid="sessions-feedback" role="status" aria-live="polite">
           {feedback.kind === 'success' ? (
-            <div className="flex items-start gap-2 rounded-[var(--imp-radius-md)] border border-[var(--imp-color-success)]/30 bg-[var(--imp-color-success)]/10 px-3 py-2.5 text-xs text-[var(--imp-color-text)]">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--imp-color-success)]" />
+            <div className="flex items-start gap-2 rounded-[var(--imp-radius-md)] border border-success/30 bg-success/10 px-3 py-2.5 text-xs text-body">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
               <span>{feedback.message}</span>
             </div>
           ) : (
@@ -173,7 +169,7 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
 
       <div className="mt-4 space-y-2.5">
         {sessions.length === 0 ? (
-          <div className="rounded-[var(--imp-radius-md)] border border-dashed border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/50 py-2">
+          <div className="rounded-[var(--imp-radius-md)] border border-dashed border-hair bg-app/50 py-2">
             <UiEmpty title={copy.emptyTitle} description={copy.emptyDesc} />
           </div>
         ) : (
@@ -184,7 +180,7 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
               session.platform || session.surface,
               session.ip_address,
               session.last_seen_at
-                ? `${copy.lastActive}: ${formatSessionTimestamp(session.last_seen_at, locale)}`
+                ? `${copy.lastActive}: ${formatSessionTimestamp(session.last_seen_at)}`
                 : null,
             ].filter(Boolean);
 
@@ -192,17 +188,17 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
               <div
                 key={session.session_id}
                 data-testid={`session-row-${session.session_id}`}
-                className={`min-w-0 max-w-full flex flex-col gap-2.5 rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]/60 ${
-                  compact ? 'p-2.5' : 'p-3.5 sm:flex-row sm:items-center sm:justify-between'
-                }`}
+                className={`min-w-0 max-w-full flex flex-col gap-2.5 rounded-[var(--imp-radius-md)] border border-hair bg-app/60 ${
+ compact ? 'p-2.5' : 'p-3.5 sm:flex-row sm:items-center sm:justify-between'
+ }`}
               >
                 <div className="flex min-w-0 items-start gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--imp-radius-md)] bg-[var(--imp-color-surface-2)] text-[var(--imp-color-text-muted)]">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--imp-radius-md)] bg-card text-muted">
                     {renderDeviceIcon(session)}
                   </div>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-sm font-medium text-[var(--imp-color-text)]">
+                      <span className="truncate text-sm font-medium text-body">
                         {session.device_name || copy.unknownDevice}
                       </span>
                       {session.is_current && (
@@ -210,7 +206,7 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
                       )}
                     </div>
                     {metaParts.length > 0 && (
-                      <p className="mt-0.5 truncate text-xs text-[var(--imp-color-text-muted)]">
+                      <p className="mt-0.5 truncate text-xs text-muted">
                         {metaParts.join(' · ')}
                       </p>
                     )}
@@ -225,7 +221,7 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
                           type="button"
                           onClick={() => setConfirmingId(null)}
                           disabled={isBusy}
-                          className="inline-flex min-h-[44px] items-center rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-2)] px-3 py-2 text-xs font-medium text-[var(--imp-color-text)]"
+                          className="button-base button-secondary text-sm"
                         >
                           {copy.cancelBtn}
                         </button>
@@ -234,7 +230,7 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
                           data-testid={`confirm-revoke-${session.session_id}`}
                           onClick={() => void handleConfirmRevoke(session.session_id)}
                           disabled={isBusy}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[var(--imp-radius-md)] bg-[var(--imp-color-danger)] px-3 py-2 text-xs font-medium text-[var(--imp-color-text-on-primary)] disabled:opacity-50"
+                          className="button-base button-danger text-sm"
                         >
                           {isBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                           <span>{copy.confirmRevokeBtn}</span>
@@ -245,7 +241,7 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
                         type="button"
                         data-testid={`revoke-session-${session.session_id}`}
                         onClick={() => setConfirmingId(session.session_id)}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] px-3 py-2 text-xs font-medium text-[var(--imp-color-text)] transition-colors hover:border-[var(--imp-color-danger)]/40 hover:text-[var(--imp-color-danger)]"
+                        className="button-base button-secondary text-sm"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{copy.revokeBtn}</span>

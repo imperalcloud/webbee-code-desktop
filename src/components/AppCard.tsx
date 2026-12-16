@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, RefreshCw, Star, Wrench } from 'lucide-react';
 import { UiBadge } from '../lib/ui-helpers';
+import { tx } from '../lib/i18n';
 
 /**
  * One card for every item on the Apps screen (installed app, Marketplace app, MCP server). Same size and the same
@@ -74,7 +75,7 @@ export const AppCard: React.FC<AppCardProps> = ({
   return (
     <div
       data-testid={testId}
-      className="group flex h-full flex-col rounded-xl border border-hair bg-panel p-4 transition-colors hover:border-[var(--imp-color-primary)]/45"
+      className="group flex h-full flex-col rounded-xl border border-hair bg-panel p-4 transition-colors hover:border-primary/45"
     >
       <div className="flex items-start justify-between gap-2">
         {onHeaderClick ? (
@@ -98,19 +99,19 @@ export const AppCard: React.FC<AppCardProps> = ({
       <p
         title={descriptionTitle || text}
         className={`mt-3 text-xs leading-relaxed line-clamp-2 min-h-[2.5rem] ${
-          descriptionTone === 'danger'
-            ? 'text-[var(--imp-color-danger)]'
-            : description?.trim()
-              ? 'text-muted'
-              : 'text-subtle'
-        }`}
+ descriptionTone === 'danger'
+ ? 'text-danger'
+ : description?.trim()
+ ? 'text-muted'
+ : 'text-subtle'
+ }`}
       >
         {text}
       </p>
 
       <div className="mt-3 flex h-6 items-center gap-2 overflow-hidden text-xs text-subtle">
         {meta?.category && (
-          <span className="inline-flex min-w-0 items-center gap-1 rounded-md border border-hair bg-app px-2 py-0.5 text-muted">
+          <span className="inline-flex min-w-0 items-center gap-1 surface border px-2 py-0.5 text-muted">
             {meta.category.icon && <span aria-hidden="true">{meta.category.icon}</span>}
             <span className="truncate">{meta.category.label}</span>
           </span>
@@ -123,7 +124,7 @@ export const AppCard: React.FC<AppCardProps> = ({
         )}
         {typeof meta?.rating === 'number' && meta.rating > 0 && (
           <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums text-body" title={meta.ratingTitle}>
-            <Star className="h-3 w-3 text-[var(--imp-color-warning)] fill-[var(--imp-color-warning)]" />
+            <Star className="h-3 w-3 text-warning fill-warning" />
             {meta.rating.toFixed(1)}
           </span>
         )}
@@ -136,7 +137,7 @@ export const AppCard: React.FC<AppCardProps> = ({
       </div>
 
       <div className="mt-auto pt-3">
-        <div className="flex items-center justify-between gap-2 border-t border-hair pt-3">
+        <div className="flex items-center justify-between gap-2 border-t divide-hairline pt-3">
           <div className="flex h-7 min-w-0 items-center gap-1.5">{secondary}</div>
           <div className="flex h-7 shrink-0 items-center gap-1.5">{primary}</div>
         </div>
@@ -147,7 +148,7 @@ export const AppCard: React.FC<AppCardProps> = ({
 
 /** The icon tile for items without an app icon (MCP servers); same size as the UI kit app icon. */
 export const AppCardIconBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[var(--imp-color-primary)]/30 bg-[var(--imp-color-primary)]/15 text-primary">
+  <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-primary/30 bg-primary/15 text-primary">
     {children}
   </div>
 );
@@ -155,10 +156,10 @@ export const AppCardIconBox: React.FC<{ children: React.ReactNode }> = ({ childr
 type ButtonVariant = 'primary' | 'default' | 'danger';
 
 const BUTTON_CLASS: Record<ButtonVariant, string> = {
-  primary: 'bg-primary text-[var(--imp-color-text-on-primary)] font-semibold hover:opacity-90',
-  default: 'border border-hair bg-app text-body hover:border-[var(--imp-color-primary)]',
+  primary: 'bg-primary text-on-primary font-semibold hover:opacity-90',
+  default: 'border border-hair bg-app text-body hover:border-primary',
   danger:
-    'border border-hair bg-app text-[var(--imp-color-danger)] hover:bg-[var(--imp-color-danger)]/10 hover:border-[var(--imp-color-danger)]/40',
+    'border border-hair bg-app text-danger hover:bg-danger/10 hover:border-danger/40',
 };
 
 export const AppCardButton: React.FC<{
@@ -228,10 +229,10 @@ export const AppCardConfirmButton: React.FC<{
         onConfirm();
       }}
       className={`inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors disabled:opacity-50 ${
-        asking
-          ? 'bg-[var(--imp-color-danger)] text-[var(--imp-color-text-on-primary)] font-semibold'
-          : BUTTON_CLASS.danger
-      }`}
+ asking
+ ? 'bg-danger-fill text-on-primary font-semibold'
+ : BUTTON_CLASS.danger
+ }`}
     >
       {busy ? <RefreshCw className="h-3 w-3 animate-spin" /> : icon}
       <span>{asking ? confirmLabel : label}</span>
@@ -240,16 +241,16 @@ export const AppCardConfirmButton: React.FC<{
 };
 
 /** Plain words for a Marketplace pricing model; never the raw value. */
-export function pricingLabel(model: string | undefined, isRu: boolean): string {
+export function pricingLabel(model: string | undefined): string {
   const m = (model || 'free').trim().toLowerCase();
-  if (m === 'free' || m === '') return isRu ? 'Бесплатно' : 'Free';
+  if (m === 'free' || m === '') return tx('appCard.free');
   if (m === 'per_action' || m === 'per_call' || m === 'usage' || m === 'pay_per_use' || m === 'metered') {
-    return isRu ? 'Платно за действие' : 'Paid per use';
+    return tx('appCard.paid_per_use');
   }
-  if (m === 'subscription' || m === 'monthly' || m === 'recurring') return isRu ? 'Подписка' : 'Subscription';
-  if (m === 'freemium') return isRu ? 'Бесплатно + платные функции' : 'Free + paid features';
-  if (m === 'one_time' || m === 'onetime' || m === 'once') return isRu ? 'Разовая оплата' : 'One-time payment';
-  return isRu ? 'Платно' : 'Paid';
+  if (m === 'subscription' || m === 'monthly' || m === 'recurring') return tx('appCard.subscription');
+  if (m === 'freemium') return tx('appCard.free_paid_features');
+  if (m === 'one_time' || m === 'onetime' || m === 'once') return tx('appCard.one_time_payment');
+  return tx('appCard.paid');
 }
 
 /** "dev_tools" -> "Dev tools": categories read as plain words, not raw ids. */

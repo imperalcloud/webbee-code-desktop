@@ -31,6 +31,7 @@ import type {
 } from '../types';
 import { api } from './api';
 import { invokeCommand, isTauriRuntime } from './bridge';
+import { resolveLocaleCode, textGroup } from './i18n';
 
 export const ORCHESTRA_ROLES: readonly OrchestraRole[] = [
   'master',
@@ -39,68 +40,14 @@ export const ORCHESTRA_ROLES: readonly OrchestraRole[] = [
   'helps',
 ] as const;
 
-export type ResolvedUiLang = 'ru' | 'en';
-
-export function resolveUiLang(lang?: LanguageMode | string | null): ResolvedUiLang {
-  if (lang === 'en') return 'en';
-  if (lang === 'ru') return 'ru';
-  if (typeof navigator !== 'undefined' && navigator.language) {
-    return navigator.language.toLowerCase().startsWith('ru') ? 'ru' : 'en';
-  }
-  return 'ru';
-}
-
-const STRINGS = {
-  ru: {
-    chipNone: 'не в тандеме',
-    chipUnavailable: 'комнаты недоступны',
-    modalTitle: 'Комнаты тандема',
-    createTitle: 'Создать комнату',
-    newRoomBtn: '+ Новая комната',
-    nameLabel: 'Название:',
-    goalLabel: 'Цель (необязательно):',
-    createBtn: 'Создать',
-    backBtn: 'Назад',
-    joinBtn: 'Войти',
-    leaveBtn: 'Выйти',
-    closeBtn: 'Закрыть',
-    refreshBtn: 'Обновить',
-    emptyRooms: 'Комнат пока нет.',
-    sessionLabel: 'Сессия',
-    roles: {
-      master: 'мастер',
-      leads: 'ведёт',
-      checks: 'проверяет',
-      helps: 'помогает',
-    } as Record<OrchestraRole, string>,
-  },
-  en: {
-    chipNone: 'not in tandem',
-    chipUnavailable: 'rooms unavailable',
-    modalTitle: 'Tandem Rooms',
-    createTitle: 'Create Tandem Room',
-    newRoomBtn: '+ New room',
-    nameLabel: 'Name:',
-    goalLabel: 'Goal (optional):',
-    createBtn: 'Create',
-    backBtn: 'Back',
-    joinBtn: 'Join',
-    leaveBtn: 'Leave',
-    closeBtn: 'Close',
-    refreshBtn: 'Refresh',
-    emptyRooms: 'No rooms yet.',
-    sessionLabel: 'Session',
-    roles: {
-      master: 'master',
-      leads: 'leads',
-      checks: 'checks',
-      helps: 'helps',
-    } as Record<OrchestraRole, string>,
-  },
-} as const;
+type OrchestraStrings = Record<
+  | 'chipNone' | 'chipUnavailable' | 'modalTitle' | 'createTitle' | 'newRoomBtn' | 'nameLabel' | 'goalLabel'
+  | 'createBtn' | 'backBtn' | 'joinBtn' | 'leaveBtn' | 'closeBtn' | 'refreshBtn' | 'emptyRooms' | 'sessionLabel',
+  string
+> & { roles: Record<OrchestraRole, string> };
 
 export function orchestraStrings(lang?: LanguageMode | string | null) {
-  return STRINGS[resolveUiLang(lang)];
+  return textGroup<OrchestraStrings>(resolveLocaleCode(lang), 'orchestra.');
 }
 
 export function orchestraRoleLabel(
@@ -108,7 +55,7 @@ export function orchestraRoleLabel(
   lang?: LanguageMode | string | null
 ): string {
   const normalized = String(role || '').trim().toLowerCase() as OrchestraRole;
-  const dict = STRINGS[resolveUiLang(lang)].roles;
+  const dict = orchestraStrings(lang).roles;
   if (normalized in dict) {
     return dict[normalized];
   }

@@ -11,6 +11,7 @@
  * this window missed while closed, this window counts across cloud runs; the view shows the larger.
  */
 import type { AgentUsage } from '../types';
+import { tx } from './i18n';
 
 export interface SessionTotals {
   steps: number;
@@ -108,11 +109,11 @@ export function totalsNow(s: Accountable, nowMs: number): { steps: number; workM
 }
 
 /** 45 s, 12 min, 3 h 05 min */
-export function workTimeWords(ms: number, isRu: boolean): string {
+export function workTimeWords(ms: number): string {
   const s = Math.floor(ms / 1000);
-  if (s < 60) return `${s} ${isRu ? 'с' : 's'}`;
+  if (s < 60) return `${s} ${tx('sessionTotals.s')}`;
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m} ${isRu ? 'мин' : 'min'}`;
+  if (m < 60) return `${m} ${tx('sessionTotals.min')}`;
   const h = Math.floor(m / 60);
-  return `${h} ${isRu ? 'ч' : 'h'} ${String(m % 60).padStart(2, '0')} ${isRu ? 'мин' : 'min'}`;
+  return `${h} ${tx('sessionTotals.h')} ${String(m % 60).padStart(2, '0')} ${tx('sessionTotals.min')}`;
 }

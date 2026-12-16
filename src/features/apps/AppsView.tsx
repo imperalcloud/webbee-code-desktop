@@ -21,6 +21,7 @@ import { UiAlert, UiBadge, UiEmpty, isPreviewRuntime, useI18n } from '../../lib/
 import { MarketplaceTab } from '../marketplace/MarketplaceTab';
 import { McpTab } from '../mcp/McpTab';
 import type { ExtensionApp, InstalledExtensionItem, McpServerConfig } from '../../types';
+import { tx } from '../../lib/i18n';
 
 interface AppsViewProps {
   apps: ExtensionApp[];
@@ -103,7 +104,7 @@ export const AppsView: React.FC<AppsViewProps> = ({
   onOpenApp,
   onOpenCloudPanel: _onOpenCloudPanel,
 }) => {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const [subTab, setSubTab] = useState<AppsSubTab>(() => {
     if (typeof window !== 'undefined') {
       const tab = new URLSearchParams(window.location.search).get('tab')?.toLowerCase();
@@ -188,8 +189,6 @@ export const AppsView: React.FC<AppsViewProps> = ({
     });
   }, [reconciledInstalled, search, statusFilter, categoryFilter]);
 
-  const isRu = locale === 'ru';
-
   // Catalog facts for installed apps (author, installs, rating, category name), so their cards show the same meta
   const catalogById = useMemo(() => new Map(apps.map((a) => [a.app_id, a])), [apps]);
 
@@ -271,9 +270,7 @@ export const AppsView: React.FC<AppsViewProps> = ({
         setStatusError(lastErr instanceof Error ? lastErr.message : String(lastErr));
       } else {
         setStatusError(
-          locale === 'ru'
-            ? `Расширение "${ext.name}" не вернуло декларативный UI-экран.`
-            : `Extension "${ext.name}" did not return a declarative UI schema.`
+          tx('appsView.extension_did_not_return_a', { name: ext.name })
         );
       }
     } catch (err: unknown) {
@@ -349,7 +346,7 @@ export const AppsView: React.FC<AppsViewProps> = ({
 
           <div
             role="tablist"
-            className="flex flex-wrap items-center gap-1 rounded-lg bg-app p-1 border border-hair max-w-full self-start lg:self-auto"
+            className="flex flex-wrap items-center gap-1 surface p-1 border max-w-full self-start lg:self-auto"
           >
             {(
               [
@@ -365,8 +362,8 @@ export const AppsView: React.FC<AppsViewProps> = ({
                 aria-selected={subTab === id}
                 onClick={() => setSubTab(id)}
                 className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs transition-colors ${
-                  subTab === id ? 'bg-card text-body font-semibold' : 'text-muted hover:text-body'
-                }`}
+ subTab === id ? 'bg-card text-body font-semibold' : 'text-muted hover:text-body'
+ }`}
               >
                 <Icon className="h-3.5 w-3.5 text-primary shrink-0" />
                 <span>{label}</span>
@@ -391,11 +388,11 @@ export const AppsView: React.FC<AppsViewProps> = ({
                   clearLabel={t('apps.close')}
                   filters={
                     <CatalogSelect<InstalledStatusFilter>
-                      label={isRu ? 'Статус' : 'Status'}
+                      label={tx('appsView.status')}
                       value={statusFilter}
                       onChange={setStatusFilter}
                       options={[
-                        { value: 'all', label: isRu ? 'Все' : 'All' },
+                        { value: 'all', label: tx('appsView.all') },
                         { value: 'enabled', label: t('apps.enabled') },
                         { value: 'disabled', label: t('apps.disabled') },
                       ]}
@@ -422,14 +419,14 @@ export const AppsView: React.FC<AppsViewProps> = ({
               {statusError && (
                 <UiAlert
                   variant="warning"
-                  title={isRu ? 'Ответ сервиса' : 'Service notice'}
+                  title={tx('appsView.service_notice')}
                   message={statusError}
                 />
               )}
 
               {activeExt && (
-                <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
-                  <div className="flex items-center justify-between border-b border-hair pb-3">
+                <div className="surface border p-5 flex flex-col gap-4">
+                  <div className="flex items-center justify-between border-b divide-hairline pb-3">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="text-sm font-semibold text-body truncate">{activeExt.name}</span>
                       <UiBadge label={activeExt.app_id} variant="default" />
@@ -443,20 +440,20 @@ export const AppsView: React.FC<AppsViewProps> = ({
                       className="inline-flex items-center gap-1 text-xs text-muted hover:text-body"
                     >
                       <X className="h-4 w-4" />
-                      <span>{isRu ? 'Закрыть' : 'Close'}</span>
+                      <span>{tx('appsView.close')}</span>
                     </button>
                   </div>
 
-                  <div className="min-h-[140px] rounded-xl border border-hair bg-app p-4">
+                  <div className="min-h-[140px] surface border p-4">
                     {extLoading ? (
                       <div className="flex items-center justify-center h-28 text-xs text-muted">
-                        {isRu ? 'Загрузка экрана расширения...' : 'Loading extension view...'}
+                        {tx('appsView.loading_extension_view')}
                       </div>
                     ) : activeUi ? (
                       <DeclarativeRenderer node={activeUi} onAction={handleExtensionAction} />
                     ) : (
                       <div className="text-xs text-muted">
-                        {isRu ? 'Нет декларативного экрана' : 'No declarative UI returned.'}
+                        {tx('appsView.no_declarative_ui_returned')}
                       </div>
                     )}
                   </div>
@@ -467,9 +464,7 @@ export const AppsView: React.FC<AppsViewProps> = ({
                 <UiEmpty
                   title={t('apps.empty_installed')}
                   description={
-                    isRu
-                      ? 'Установите приложения на вкладке «Маркетплейс» или подключите к аккаунту в веб-панели.'
-                      : 'Install apps from Marketplace or manage them in your Imperal account.'
+                    tx('appsView.install_apps_from_marketplace_or')
                   }
                 />
               ) : (
@@ -498,16 +493,14 @@ export const AppsView: React.FC<AppsViewProps> = ({
                           tone: ext.enabled ? 'success' : 'default',
                         }}
                         description={ext.description}
-                        descriptionFallback={isRu ? 'Описание отсутствует' : 'No description provided'}
+                        descriptionFallback={tx('appsView.no_description_provided')}
                         meta={{
                           category: {
                             label:
                               catalog?.category_name ||
                               (ext.category
                                 ? humanizeCategory(ext.category)
-                                : isRu
-                                  ? 'Расширение'
-                                  : 'Extension'),
+                                : tx('appsView.extension')),
                             icon: catalog?.category_icon,
                           },
                           installs: catalog ? formatInstalls(catalog.install_count) : undefined,

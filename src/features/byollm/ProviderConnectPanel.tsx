@@ -23,10 +23,13 @@ import { UiAlert, UiBadge, useI18n } from '../../lib/ui-helpers';
 import {
   ProviderMeta,
   normalizeCloudByollmConfig,
+  providerConsoleLabel,
+  providerDescription,
   sanitizeCandidateKey,
   validateCustomEndpointUrl,
   validateKeyFormat,
 } from './byollmMeta';
+import { tx } from '../../lib/i18n';
 
 export interface ProviderConnectPanelProps {
   meta: ProviderMeta;
@@ -50,8 +53,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
   onCloudUpdated,
   onClose,
 }) => {
-  const { locale } = useI18n();
-  const isRu = locale === 'ru';
+  useI18n(); // re-render when the language changes
 
   const cloudProvId = meta.id as CloudByollmProviderId;
   const existing = cloudProvId ? cloudConfig?.providers?.[cloudProvId] : undefined;
@@ -119,9 +121,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
     if (!isTauriRuntime()) {
       setShowManualForOAuth(true);
       setErrorMsg(
-        isRu
-          ? 'OAuth в 1 клик доступен в настольном приложении Webbee Desktop. В веб-предпросмотре введите API-ключ вручную ниже.'
-          : '1-click OAuth requires the Webbee Desktop app. Enter an API key manually below in web preview.'
+        tx('providerConnectPanel.1_click_oauth_requires_the')
       );
       return;
     }
@@ -130,7 +130,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
     oauthCancelledRef.current = false;
     setBusyAction('oauth');
     setProgressStep(
-      isRu ? 'Запуск локального OAuth-приёмника...' : 'Starting local OAuth callback listener...'
+      tx('providerConnectPanel.starting_local_oauth_callback_listener')
     );
 
     let session: OAuthLoopbackSession | null = null;
@@ -149,7 +149,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       setOauthSessionId(session.session_id);
 
       setProgressStep(
-        isRu ? 'Подготовка PKCE-сессии OpenRouter...' : 'Creating OpenRouter PKCE session...'
+        tx('providerConnectPanel.creating_openrouter_pkce_session')
       );
       const start = await api.startOpenRouterOAuth(session.callback_url);
       if (isAborted()) {
@@ -161,16 +161,12 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       const authUrl = (start.authorize_url || start.auth_url || '').trim();
       if (!authUrl) {
         throw new Error(
-          isRu
-            ? 'Шлюз не вернул ссылку авторизации OpenRouter.'
-            : 'Gateway did not return an OpenRouter authorization URL.'
+          tx('providerConnectPanel.gateway_did_not_return_an')
         );
       }
 
       setProgressStep(
-        isRu
-          ? 'Ожидание подтверждения в браузере...'
-          : 'Waiting for authorization in your browser...'
+        tx('providerConnectPanel.waiting_for_authorization_in_your')
       );
       await openExternalBrowser(authUrl);
       if (isAborted()) {
@@ -194,15 +190,13 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       if (!cb.ok || !cb.code) {
         setErrorMsg(
           cb.error ||
-            (isRu ? 'Авторизация OpenRouter не завершена.' : 'OpenRouter authorization was not completed.')
+            (tx('providerConnectPanel.openrouter_authorization_was_not_completed'))
         );
         return;
       }
 
       setProgressStep(
-        isRu
-          ? 'Сохранение ключа в личное хранилище и загрузка моделей...'
-          : 'Saving key securely and loading compatible models...'
+        tx('providerConnectPanel.saving_key_securely_and_loading')
       );
       const exchanged = await api.exchangeOpenRouterOAuth(cb.code, cb.state || start.state);
       const updatedRaw = exchanged.config || (await api.getMyLlmConfig());
@@ -210,9 +204,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       onCloudUpdated(updated, exchanged.models);
       if (!isAborted()) {
         setSuccessMsg(
-          isRu
-            ? `OpenRouter подключён (${exchanged.key_hint}) - найдено ${exchanged.models_count} совместимых моделей.`
-            : `OpenRouter connected (${exchanged.key_hint}) - ${exchanged.models_count} compatible models ready.`
+          tx('providerConnectPanel.openrouter_connected_compatible_models_ready', { key_hint: exchanged.key_hint, models_count: exchanged.models_count })
         );
       }
     } catch (e: unknown) {
@@ -265,7 +257,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
     let cleanedKey = trimmedKey ? sanitizeCandidateKey(trimmedKey) : '';
 
     if (meta.requiresBaseUrl) {
-      const urlErr = validateCustomEndpointUrl(trimmedUrl, locale);
+      const urlErr = validateCustomEndpointUrl(trimmedUrl);
       if (urlErr) {
         setErrorMsg(urlErr);
         return;
@@ -273,23 +265,21 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
     }
 
     if (trimmedKey) {
-      const formatCheck = validateKeyFormat(cloudProvId, trimmedKey, locale);
+      const formatCheck = validateKeyFormat(cloudProvId, trimmedKey);
       if (!formatCheck.ok) {
-        setErrorMsg(formatCheck.message || (isRu ? 'Неверный формат ключа.' : 'Invalid key format.'));
+        setErrorMsg(formatCheck.message || (tx('providerConnectPanel.invalid_key_format')));
         setErrorHint(formatCheck.hint || null);
         return;
       }
       cleanedKey = formatCheck.cleaned;
     } else if (!existing?.has_key && cloudProvId !== 'openai_compatible') {
-      setErrorMsg(isRu ? 'Введите API-ключ для проверки.' : 'Enter an API key to test.');
+      setErrorMsg(tx('providerConnectPanel.enter_an_api_key_to'));
       return;
     }
 
     setBusyAction('test');
     setProgressStep(
-      isRu
-        ? 'Проверка формата → авторизация → каталог моделей → тест инструментов...'
-        : 'Format check → Auth → Live models → Tool-calling probe...'
+      tx('providerConnectPanel.format_check_auth_live_models')
     );
 
     try {
@@ -300,7 +290,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       });
       setTestResult(res);
       if (!res.ok) {
-        setErrorMsg(res.message || (isRu ? 'Проверка не пройдена.' : 'Verification failed.'));
+        setErrorMsg(res.message || (tx('providerConnectPanel.verification_failed')));
         setErrorHint(res.hint || null);
       }
     } catch (e: unknown) {
@@ -327,7 +317,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
     let cleanedKey = trimmedKey ? sanitizeCandidateKey(trimmedKey) : '';
 
     if (meta.requiresBaseUrl) {
-      const urlErr = validateCustomEndpointUrl(trimmedUrl, locale);
+      const urlErr = validateCustomEndpointUrl(trimmedUrl);
       if (urlErr) {
         setErrorMsg(urlErr);
         return;
@@ -335,21 +325,21 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
     }
 
     if (trimmedKey) {
-      const formatCheck = validateKeyFormat(cloudProvId, trimmedKey, locale);
+      const formatCheck = validateKeyFormat(cloudProvId, trimmedKey);
       if (!formatCheck.ok) {
-        setErrorMsg(formatCheck.message || (isRu ? 'Неверный формат ключа.' : 'Invalid key format.'));
+        setErrorMsg(formatCheck.message || (tx('providerConnectPanel.invalid_key_format')));
         setErrorHint(formatCheck.hint || null);
         return;
       }
       cleanedKey = formatCheck.cleaned;
     } else if (!existing?.has_key && cloudProvId !== 'openai_compatible') {
-      setErrorMsg(isRu ? 'Введите API-ключ перед сохранением.' : 'Enter an API key before saving.');
+      setErrorMsg(tx('providerConnectPanel.enter_an_api_key_before'));
       return;
     }
 
     setBusyAction('save');
     setProgressStep(
-      isRu ? 'Сохранение ключа в защищённое хранилище...' : 'Saving key to your account vault...'
+      tx('providerConnectPanel.saving_key_to_your_account')
     );
     try {
       const providerPayload: Record<string, unknown> = {
@@ -367,9 +357,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       setApiKeyInput('');
       onCloudUpdated(updated, testResult?.ok ? testResult.models : undefined);
       setSuccessMsg(
-        isRu
-          ? `${meta.label} сохранён и синхронизирован с аккаунтом.`
-          : `${meta.label} saved and synced to your account.`
+        tx('providerConnectPanel.saved_and_synced_to_your', { label: meta.label })
       );
     } catch (e: unknown) {
       if (e instanceof ApiRequestError) {
@@ -396,7 +384,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       setTestResult(null);
       onCloudUpdated(normalizeCloudByollmConfig(res.config));
       setSuccessMsg(
-        isRu ? `Ключ ${meta.label} удалён.` : `${meta.label} key removed.`
+        tx('providerConnectPanel.key_removed', { label: meta.label })
       );
     } catch (e: unknown) {
       setErrorMsg(e instanceof ApiRequestError ? e.detail : String(e));
@@ -406,7 +394,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
   };
 
   return (
-    <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
+    <div className="surface border p-5 flex flex-col gap-4">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3">
           <div
@@ -422,12 +410,8 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
                 <UiBadge
                   label={
                     existing.auth_mode === 'oauth_pkce'
-                      ? isRu
-                        ? 'OAuth подключён'
-                        : 'Connected via OAuth'
-                      : isRu
-                        ? 'Подключён'
-                        : 'Connected'
+                      ? tx('providerConnectPanel.connected_via_oauth')
+                      : tx('providerConnectPanel.connected')
                   }
                   variant="success"
                   size="sm"
@@ -435,11 +419,11 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
                 />
               )}
               {meta.recommended && !existing?.has_key && (
-                <UiBadge label={isRu ? 'Рекомендуем' : 'Recommended'} variant="primary" size="sm" />
+                <UiBadge label={tx('providerConnectPanel.recommended')} variant="primary" size="sm" />
               )}
             </div>
             <p className="text-xs text-muted mt-0.5">
-              {isRu ? meta.descriptionRu : meta.descriptionEn}
+              {providerDescription(meta.id)}
             </p>
           </div>
         </div>
@@ -448,7 +432,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-muted hover:text-body hover:bg-app"
+            data-size="xs" className="button-ghost icon-btn"
           >
             <X className="h-4 w-4" />
           </button>
@@ -456,14 +440,14 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       </div>
 
       {existing?.has_key && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-hair bg-app px-3.5 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 surface border px-3.5 py-2.5 text-xs">
           <div className="flex items-center gap-2 text-muted">
             <KeyRound className="h-3.5 w-3.5 text-primary" />
-            <span>{isRu ? 'Сохранённый ключ:' : 'Saved key:'}</span>
+            <span>{tx('providerConnectPanel.saved_key')}</span>
             <code className="font-mono text-body">{existing.key_hint || '••••••••'}</code>
             {typeof existing.models_count === 'number' && existing.models_count > 0 && (
               <span className="text-xs text-muted">
-                · {existing.models_count} {isRu ? 'моделей' : 'models'}
+                · {existing.models_count} {tx('providerConnectPanel.models')}
               </span>
             )}
           </div>
@@ -471,26 +455,24 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
             type="button"
             onClick={handleDisconnectCloud}
             disabled={busyAction !== 'none'}
-            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--imp-color-danger)] hover:underline disabled:opacity-50"
+            className="inline-flex items-center gap-1 text-xs font-medium text-danger hover:underline disabled:opacity-50"
           >
             <Trash2 className="h-3 w-3" />
-            <span>{isRu ? 'Отключить / удалить ключ' : 'Disconnect / remove key'}</span>
+            <span>{tx('providerConnectPanel.disconnect_remove_key')}</span>
           </button>
         </div>
       )}
 
       {/* OpenRouter 1-Click OAuth PKCE */}
       {meta.supportsOAuth && (
-        <div className="rounded-xl border border-[var(--imp-color-primary)]/30 bg-[var(--imp-color-primary)]/5 p-4 flex flex-col gap-3">
+        <div className="rounded-xl border border-primary/30 bg-primary/5 p-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="text-xs font-semibold text-body">
-                {isRu ? 'Подключение OpenRouter в 1 клик (OAuth PKCE)' : '1-Click OpenRouter Sign-In (OAuth PKCE)'}
+                {tx('providerConnectPanel.1_click_openrouter_sign_in')}
               </div>
               <p className="text-xs text-muted mt-0.5 leading-relaxed">
-                {isRu
-                  ? 'Авторизуйтесь в аккаунте OpenRouter и задайте лимит расходов. Ключ сохраняется напрямую на сервере и не попадает на диск.'
-                  : 'Sign in with your OpenRouter account and optionally set a spending limit. Your key is stored directly in your account vault without touching disk.'}
+                {tx('providerConnectPanel.sign_in_with_your_openrouter')}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -498,27 +480,23 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
                 <button
                   type="button"
                   onClick={handleCancelOAuth}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-hair bg-panel px-3 py-2 text-xs font-medium text-body hover:border-[var(--imp-color-danger)]"
+                  className="button-base button-secondary text-sm"
                 >
                   <X className="h-3.5 w-3.5" />
-                  <span>{isRu ? 'Отменить' : 'Cancel'}</span>
+                  <span>{tx('providerConnectPanel.cancel')}</span>
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={handleOpenRouterOAuth}
                   disabled={busyAction !== 'none'}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-[var(--imp-color-text-on-primary)] hover:opacity-90 disabled:opacity-50"
+                  className="button-base button-primary border text-sm"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                   <span>
                     {existing?.has_key
-                      ? isRu
-                        ? 'Переподключить через OpenRouter'
-                        : 'Reconnect with OpenRouter'
-                      : isRu
-                        ? 'Подключить через OpenRouter'
-                        : 'Connect with OpenRouter'}
+                      ? tx('providerConnectPanel.reconnect_with_openrouter')
+                      : tx('providerConnectPanel.connect_with_openrouter')}
                   </span>
                 </button>
               )}
@@ -531,12 +509,8 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
             className="self-start text-xs text-muted hover:text-body underline"
           >
             {showManualForOAuth
-              ? isRu
-                ? 'Скрыть ручной ввод API-ключа'
-                : 'Hide manual API key entry'
-              : isRu
-                ? 'Или ввести API-ключ вручную'
-                : 'Or enter an API key manually'}
+              ? tx('providerConnectPanel.hide_manual_api_key_entry')
+              : tx('providerConnectPanel.or_enter_an_api_key')}
           </button>
         </div>
       )}
@@ -547,14 +521,14 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
           {meta.requiresBaseUrl && (
             <div>
               <label className="block text-muted mb-1 font-medium">
-                {isRu ? 'HTTPS Base URL' : 'Public HTTPS Base URL'}
+                {tx('providerConnectPanel.public_https_base_url')}
               </label>
               <input
                 type="url"
                 value={baseUrlInput}
                 onChange={(e) => setBaseUrlInput(e.target.value)}
                 placeholder="https://api.example.com/v1"
-                className="w-full rounded-lg border border-hair bg-app px-3 py-2 text-body font-mono focus:outline-none focus:border-[var(--imp-color-primary)]"
+                className="control-base w-full font-mono"
               />
             </div>
           )}
@@ -562,7 +536,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="text-muted font-medium">
-                {isRu ? 'API-ключ (только запись)' : 'API Key (write-only)'}
+                {tx('providerConnectPanel.api_key_write_only')}
               </label>
               {meta.consoleUrl && (
                 <button
@@ -570,7 +544,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
                   onClick={() => void openExternalBrowser(meta.consoleUrl!)}
                   className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
                 >
-                  <span>{isRu ? meta.consoleLabelRu : meta.consoleLabelEn}</span>
+                  <span>{providerConsoleLabel(meta.id)}</span>
                   <ExternalLink className="h-3 w-3" />
                 </button>
               )}
@@ -585,12 +559,10 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
               }}
               placeholder={
                 existing?.has_key
-                  ? isRu
-                    ? 'Оставьте пустым, чтобы сохранить текущий ключ'
-                    : 'Leave blank to keep existing key'
+                  ? tx('providerConnectPanel.leave_blank_to_keep_existing')
                   : meta.keyPlaceholder || 'sk-...'
               }
-              className="w-full rounded-lg border border-hair bg-app px-3 py-2 text-body font-mono focus:outline-none focus:border-[var(--imp-color-primary)]"
+              className="control-base w-full font-mono"
             />
           </div>
 
@@ -599,7 +571,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
               type="button"
               onClick={handleTestCloud}
               disabled={busyAction !== 'none'}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-hair bg-app px-3 py-2 text-xs font-medium text-body hover:border-[var(--imp-color-primary)] disabled:opacity-50"
+              className="button-base button-secondary text-sm"
             >
               {busyAction === 'test' ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
@@ -608,12 +580,8 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
               )}
               <span>
                 {busyAction === 'test'
-                  ? isRu
-                    ? 'Проверка...'
-                    : 'Verifying...'
-                  : isRu
-                    ? 'Проверить ключ и модели'
-                    : 'Verify Key & Models'}
+                  ? tx('providerConnectPanel.verifying')
+                  : tx('providerConnectPanel.verify_key_models')}
               </span>
             </button>
 
@@ -621,17 +589,13 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
               type="button"
               onClick={handleSaveCloud}
               disabled={busyAction !== 'none'}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-[var(--imp-color-text-on-primary)] hover:opacity-90 disabled:opacity-50"
+              className="button-base button-primary border text-sm"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               <span>
                 {testResult?.ok
-                  ? isRu
-                    ? 'Сохранить и использовать'
-                    : 'Save & Use'
-                  : isRu
-                    ? 'Сохранить провайдера'
-                    : 'Save Provider'}
+                  ? tx('providerConnectPanel.save_use')
+                  : tx('providerConnectPanel.save_provider')}
               </span>
             </button>
           </div>
@@ -653,14 +617,15 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
         <UiAlert
           variant="success"
           title={
-            isRu
-              ? `Проверка пройдена (${testResult.latency_ms} мс)`
-              : `Verification passed (${testResult.latency_ms} ms)`
+            tx('providerConnectPanel.verification_passed_ms', { latency_ms: testResult.latency_ms })
           }
           message={
-            isRu
-              ? `Найдено совместимых моделей: ${testResult.models_count ?? 0}. Модель ${testResult.model || '-'} поддерживает вызов инструментов.`
-              : `${testResult.models_count ?? 0} compatible models found. ${testResult.model || 'Model'} passed live tool-calling check.`
+            testResult.model
+              ? tx('providerConnectPanel.models_found_tool_check', {
+                  count: testResult.models_count ?? 0,
+                  model: testResult.model,
+                })
+              : tx('providerConnectPanel.models_found_tool_check_no_model', { count: testResult.models_count ?? 0 })
           }
         />
       )}

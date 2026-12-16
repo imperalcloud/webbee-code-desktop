@@ -55,26 +55,23 @@ import type {
   SaveAgentsBoardsResponse,
 } from '../../types';
 import { useI18n, formatUnixRelative, isPreviewRuntime, UiEmpty } from '../../lib/ui-helpers';
+import { currentLocale, tx } from '../../lib/i18n';
 
 type CanonicalState = 'work' | 'wait' | 'fail' | 'idle';
 
 const BOARD_COLORS: Array<{
   id: AgentBoard['color'];
-  labelEn: string;
-  labelRu: string;
   token: string;
 }> = [
-  { id: 'blue', labelEn: 'Blue', labelRu: 'Синий', token: 'var(--imp-color-primary)' },
+  { id: 'blue', token: 'var(--imp-color-primary)' },
   {
     id: 'violet',
-    labelEn: 'Violet',
-    labelRu: 'Фиолетовый',
     token: 'var(--imp-color-accent, var(--imp-color-primary))',
   },
-  { id: 'green', labelEn: 'Green', labelRu: 'Зелёный', token: 'var(--imp-color-success)' },
-  { id: 'amber', labelEn: 'Amber', labelRu: 'Янтарный', token: 'var(--imp-color-warning)' },
-  { id: 'red', labelEn: 'Red', labelRu: 'Красный', token: 'var(--imp-color-danger)' },
-  { id: 'gray', labelEn: 'Gray', labelRu: 'Серый', token: 'var(--imp-color-text-muted)' },
+  { id: 'green', token: 'var(--imp-color-success)' },
+  { id: 'amber', token: 'var(--imp-color-warning)' },
+  { id: 'red', token: 'var(--imp-color-danger)' },
+  { id: 'gray', token: 'var(--imp-color-text-muted)' },
 ];
 
 function canonicalState(state: string | undefined): CanonicalState {
@@ -116,7 +113,6 @@ interface AgentsRoomViewProps {
 
 export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal }) => {
   const { locale, t } = useI18n();
-  const isRu = locale === 'ru';
 
   const [room, setRoom] = useState<AgentsRoomResponse | null>(null);
   const [boardsVersion, setBoardsVersion] = useState<number>(0);
@@ -148,7 +144,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
   const [editingNameValue, setEditingNameValue] = useState('');
 
   // Orchestra Rooms (Tandem Rooms) live state — belongs in Agents section
-  const orchestraStringsObj = orchestraStrings(isRu ? 'ru' : 'en');
+  const orchestraStringsObj = orchestraStrings(currentLocale());
   const [orchestraRooms, setOrchestraRooms] = useState<OrchestraRoom[]>([]);
   const [orchestraVersion, setOrchestraVersion] = useState<number>(0);
   const [orchestraError, setOrchestraError] = useState<string | null>(null);
@@ -251,13 +247,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
           ? roomRes.reason instanceof Error
             ? roomRes.reason.message
             : String(roomRes.reason)
-          : isRu
-            ? 'Неизвестная ошибка'
-            : 'Unknown error';
+          : tx('agentsRoomView.unknown_error');
       setRoomError(
-        isRu
-          ? `Данные агентов сейчас недоступны (${msg})`
-          : `Agents snapshot unavailable (${msg})`
+        tx('agentsRoomView.agents_snapshot_unavailable', { msg })
       );
     }
 
@@ -271,11 +263,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
           ? boardsRes.reason instanceof Error
             ? boardsRes.reason.message
             : String(boardsRes.reason)
-          : isRu
-            ? 'Неизвестная ошибка'
-            : 'Unknown error';
+          : tx('agentsRoomView.unknown_error');
       setBoardsError(
-        isRu ? `Доски агентов недоступны (${msg})` : `Agent boards unavailable (${msg})`
+        tx('agentsRoomView.agent_boards_unavailable', { msg })
       );
     }
 
@@ -291,7 +281,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
     }
 
     setLoading(false);
-  }, [isRu]);
+  }, [locale]);
 
   const handleCreateOrchestraRoom = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -299,9 +289,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
     const roomId = sanitizeOrchestraRoomId(trimmedName);
     if (!trimmedName || !roomId) {
       setOrchestraError(
-        isRu
-          ? 'Введите корректное название комнаты (латиница, цифры или дефис).'
-          : 'Enter a valid room name (Latin letters, digits, or hyphens).'
+        tx('agentsRoomView.enter_a_valid_room_name')
       );
       return;
     }
@@ -406,9 +394,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
           setBoards(res.boards || []);
           setCustomNames(res.names || {});
           setConflictNotice(
-            isRu
-              ? `Доска изменена на другом устройстве (версия аккаунта: v${res.version ?? boardsVersion}). Показана актуальная версия.`
-              : `Board updated from another device (account version: v${res.version ?? boardsVersion}). Showing latest state.`
+            tx('agentsRoomView.board_updated_from_another_device', { p: res.version ?? boardsVersion })
           );
         } else {
           setBoardsVersion(res.version ?? boardsVersion);
@@ -417,15 +403,13 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
         }
       } catch (err) {
         setBoardsError(
-          isRu
-            ? `Не удалось сохранить доски: ${err instanceof Error ? err.message : String(err)}`
-            : `Failed to save boards: ${err instanceof Error ? err.message : String(err)}`
+          tx('agentsRoomView.failed_to_save_boards', { p: err instanceof Error ? err.message : String(err) })
         );
       } finally {
         setSavingBoards(false);
       }
     },
-    [boardsVersion, isRu]
+    [boardsVersion, locale]
   );
 
   const handleCreateBoard = async (e: React.FormEvent) => {
@@ -601,7 +585,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
     const name = (n?.title || n?.name || '').trim();
     const generic = !name || /^(agent|агент)\b/i.test(name);
     if (!generic) return name;
-    return cleanAgentName(n?.task || '', isRu ? 'агент' : 'agent');
+    return cleanAgentName(n?.task || '', tx('agentsRoomView.agent'));
   };
 
   const visibleLinks: AgentLink[] = useMemo(() => {
@@ -788,16 +772,16 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
         type="text"
         value={newOrchestraRoomName}
         onChange={(e) => setNewOrchestraRoomName(e.target.value)}
-        placeholder={isRu ? 'Имя комнаты (напр. release)...' : 'Room name (e.g. release)...'}
-        className="bg-panel border border-hair rounded px-2 py-1 text-xs text-body focus:outline-none focus:border-primary"
+        placeholder={tx('agentsRoomView.room_name_e_g_release')}
+        data-size="sm" className="control-base"
         autoFocus
       />
       <input
         type="text"
         value={newOrchestraRoomGoal}
         onChange={(e) => setNewOrchestraRoomGoal(e.target.value)}
-        placeholder={isRu ? 'Цель (опционально)...' : 'Goal (optional)...'}
-        className="bg-panel border border-hair rounded px-2 py-1 text-xs text-body focus:outline-none focus:border-primary"
+        placeholder={tx('agentsRoomView.goal_optional')}
+        data-size="sm" className="control-base"
       />
       <div className="flex justify-end gap-1">
         <button
@@ -805,12 +789,12 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
           onClick={() => setShowCreateOrchestraRoom(false)}
           className="px-2 py-0.5 rounded text-2xs text-muted hover:text-body"
         >
-          {isRu ? 'Отмена' : 'Cancel'}
+          {tx('agentsRoomView.cancel')}
         </button>
         <button
           type="submit"
           disabled={orchestraBusy === 'open' || !newOrchestraRoomName.trim()}
-          className="px-2 py-0.5 rounded bg-primary text-[var(--imp-color-text-on-primary)] text-2xs font-semibold disabled:opacity-50"
+          data-size="xs" className="button-base button-primary border"
         >
           {orchestraBusy === 'open' ? '...' : orchestraStringsObj.createBtn}
         </button>
@@ -827,9 +811,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
             primary={
               onDeployLocal
                 ? {
-                    label: isRu ? 'Новый агент' : 'New agent',
+                    label: tx('agentsRoomView.new_agent'),
                     icon: <Plus />,
-                    title: isRu ? 'Запустить агента Webbee Code в папке на этом компьютере' : 'Start a Webbee Code agent in a folder on this computer',
+                    title: tx('agentsRoomView.start_a_webbee_code_agent'),
                     onClick: onDeployLocal,
                   }
                 : undefined
@@ -840,7 +824,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               onClick={loadAll}
               disabled={loading}
               className={sidebarIconButtonClass}
-              title={isRu ? 'Обновить агентов' : 'Refresh agents'}
+              title={tx('agentsRoomView.refresh_agents')}
               aria-label={t('chat.refresh')}
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -848,7 +832,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
             <button
                 type="button"
                 onClick={() => setSidebarOpen(false)}
-                className="md:hidden p-1.5 rounded-md text-muted hover:text-body hover:bg-card transition-colors"
+                data-size="xs" className="button-ghost icon-btn md:hidden"
                 aria-label="Close"
               >
                 <X className="h-3.5 w-3.5" />
@@ -864,16 +848,16 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                 type="text"
                 value={newBoardName}
                 onChange={(e) => setNewBoardName(e.target.value)}
-                placeholder={isRu ? 'Название доски...' : 'Board name...'}
-                className="bg-panel border border-hair rounded-md px-2.5 py-1.5 text-xs text-body focus:outline-none focus:border-primary"
+                placeholder={tx('agentsRoomView.board_name')}
+                data-size="sm" className="control-base"
                 autoFocus
               />
               <input
                 type="text"
                 value={newBoardGoal}
                 onChange={(e) => setNewBoardGoal(e.target.value)}
-                placeholder={isRu ? 'Цель доски (опционально)...' : 'Board goal (optional)...'}
-                className="bg-panel border border-hair rounded-md px-2.5 py-1.5 text-xs text-body focus:outline-none focus:border-primary"
+                placeholder={tx('agentsRoomView.board_goal_optional')}
+                data-size="sm" className="control-base"
               />
               <div className="flex items-center gap-1.5">
                 {BOARD_COLORS.map((c) => (
@@ -882,13 +866,13 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                     type="button"
                     onClick={() => setNewBoardColor(c.id)}
                     className={`h-5 w-5 rounded-full flex items-center justify-center border transition-transform ${
-                      newBoardColor === c.id
-                        ? 'border-[var(--imp-color-text)] scale-110'
-                        : 'border-transparent opacity-75 hover:opacity-100'
-                    }`}
+ newBoardColor === c.id
+ ? 'border-body scale-110'
+ : 'border-transparent opacity-75 hover:opacity-100'
+ }`}
                     style={{ backgroundColor: c.token }}
-                    title={isRu ? c.labelRu : c.labelEn}
-                    aria-label={isRu ? c.labelRu : c.labelEn}
+                    title={tx(`agentsRoomView.color.${c.id}`)}
+                    aria-label={tx(`agentsRoomView.color.${c.id}`)}
                   />
                 ))}
               </div>
@@ -898,14 +882,14 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                   onClick={() => setShowCreateBoard(false)}
                   className="px-2 py-1 rounded text-xs text-muted hover:text-body"
                 >
-                  {isRu ? 'Отмена' : 'Cancel'}
+                  {tx('agentsRoomView.cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={savingBoards || !newBoardName.trim()}
-                  className="px-2.5 py-1 rounded bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold disabled:opacity-50"
+                  data-size="xs" className="button-base button-primary border"
                 >
-                  {isRu ? 'Создать' : 'Create'}
+                  {tx('agentsRoomView.create')}
                 </button>
               </div>
             </form>
@@ -916,17 +900,15 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
             <div className={sidebarSectionClass}>
               {/* the one sidebar section of the app (components/SidebarSection) */}
               <SidebarSectionHeader
-                isRu={isRu}
                 icon={<Layers />}
-                title={isRu ? 'Комнаты' : 'Rooms'}
-                hint={isRu ? 'Где агенты работают вместе, и свои группы агентов на холсте' : 'Where agents work together, and your own groups of agents on the canvas'}
+                title={tx('agentsRoomView.rooms')}
+                hint={tx('agentsRoomView.where_agents_work_together_and')}
                 count={roomRows.length}
                 open={boardsOpen}
                 onToggle={toggleBoards}
                 action={{
-                  label: isRu ? 'Новая' : 'New',
-                  icon: <Plus />,
-                  title: isRu ? 'Новая комната или доска' : 'New room or board',
+                  label: tx('agentsRoomView.new'),
+                  title: tx('agentsRoomView.new_room_or_board'),
                   onClick: () => setNewWhatOpen((v) => !v),
                 }}
               />
@@ -939,10 +921,10 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                       setNewWhatOpen(false);
                       setShowCreateOrchestraRoom(true);
                     }}
-                    className="text-left rounded-md px-2 py-1.5 hover:bg-card"
+                    className="text-left item-interactive px-2 py-1.5"
                   >
-                    <div className="text-body font-medium">{isRu ? 'Комната' : 'Room'}</div>
-                    <div className="text-2xs text-subtle">{isRu ? 'агенты работают вместе, у каждого своя роль' : 'agents work together, each with a role'}</div>
+                    <div className="text-body font-medium">{tx('agentsRoomView.room')}</div>
+                    <div className="text-2xs text-subtle">{tx('agentsRoomView.agents_work_together_each_with')}</div>
                   </button>
                   <button
                     type="button"
@@ -950,16 +932,16 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                       setNewWhatOpen(false);
                       setShowCreateBoard(true);
                     }}
-                    className="text-left rounded-md px-2 py-1.5 hover:bg-card"
+                    className="text-left item-interactive px-2 py-1.5"
                   >
-                    <div className="text-body font-medium">{isRu ? 'Доска' : 'Board'}</div>
-                    <div className="text-2xs text-subtle">{isRu ? 'просто группа агентов на холсте' : 'just a group of agents on the canvas'}</div>
+                    <div className="text-body font-medium">{tx('agentsRoomView.board')}</div>
+                    <div className="text-2xs text-subtle">{tx('agentsRoomView.just_a_group_of_agents')}</div>
                   </button>
                 </div>
               )}
               {showCreateOrchestraRoom && roomCreateForm}
               {orchestraError && (
-                <div className="mx-1 px-2 py-1.5 rounded-lg border border-amber-400/40 bg-amber-500/10 text-2xs text-amber-200 flex items-start gap-1.5">
+                <div className="mx-1 px-2 py-1.5 rounded-lg border border-warning/40 bg-warning/10 text-2xs text-warning flex items-start gap-1.5">
                   <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
                   <span className="break-words">{orchestraError}</span>
                 </div>
@@ -972,10 +954,10 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                   setSelectedOrchestraRoomId(null);
                 }}
                 className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors ${
-                  selectedBoardId === 'all' && !selectedOrchestraRoomId
-                    ? 'bg-[var(--imp-color-primary)]/15 text-body font-semibold'
-                    : 'text-muted hover:bg-card hover:text-body'
-                }`}
+ selectedBoardId === 'all' && !selectedOrchestraRoomId
+ ? 'bg-primary/15 text-body font-semibold'
+ : 'text-muted hover:bg-card hover:text-body'
+ }`}
               >
                 <span className="inline-flex items-center gap-2 truncate">
                   <Layers className="h-3.5 w-3.5 text-primary shrink-0" />
@@ -1003,8 +985,8 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                     }}
                     title={row.room?.goal || row.board?.goal || undefined}
                     className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors ${
-                      active ? 'bg-[var(--imp-color-primary)]/15 text-body font-semibold' : 'text-muted hover:bg-card hover:text-body'
-                    }`}
+ active ? 'bg-primary/15 text-body font-semibold' : 'text-muted hover:bg-card hover:text-body'
+ }`}
                   >
                     <span className="inline-flex items-center gap-2 truncate">
                       <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: row.board ? colorObj.token : 'var(--imp-color-success)' }} />
@@ -1012,12 +994,12 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                     </span>
                     <span className="inline-flex items-center gap-1.5 text-2xs text-muted shrink-0">
                       {row.room && (
-                        <span className="inline-flex items-center gap-0.5" title={isRu ? 'участников комнаты' : 'room members'}>
+                        <span className="inline-flex items-center gap-0.5" title={tx('agentsRoomView.room_members')}>
                           <Users className="h-3 w-3" />
                           {members}
                         </span>
                       )}
-                      {row.board && <span className="font-mono" title={isRu ? 'агентов на холсте' : 'agents on the canvas'}>{onCanvas}</span>}
+                      {row.board && <span className="font-mono" title={tx('agentsRoomView.agents_on_the_canvas')}>{onCanvas}</span>}
                     </span>
                   </button>
                 );
@@ -1028,10 +1010,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
             {/* Open threads between agents */}
             <div className={sidebarSectionClass}>
               <SidebarSectionHeader
-                isRu={isRu}
                 icon={<GitBranch />}
-                title={isRu ? 'Разговоры агентов' : 'Agent threads'}
-                hint={isRu ? 'Вопросы и ответы между агентами, которые ещё открыты' : 'Questions and answers between agents that are still open'}
+                title={tx('agentsRoomView.agent_threads')}
+                hint={tx('agentsRoomView.questions_and_answers_between_agents')}
                 count={visibleLinks.length}
                 open={linksOpen}
                 onToggle={toggleLinks}
@@ -1039,14 +1020,14 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               {linksOpen && (<>
               {visibleLinks.length === 0 ? (
                 <div className="px-2 text-xs text-subtle">
-                  {isRu ? 'Нет активных нитей' : 'No active links'}
+                  {tx('agentsRoomView.no_active_links')}
                 </div>
               ) : (
                 <div className="flex flex-col gap-1.5">
                   {visibleLinks.slice(0, threadsAll ? 40 : 5).map((link) => (
                     <div
                       key={link.id}
-                      className="p-2 rounded-lg bg-app/70 border border-hair text-xs flex flex-col gap-1"
+                      className="p-2 surface border text-xs flex flex-col gap-1"
                     >
                       {/* who talks to whom by name (owner 12-14: "daefbf4340 -> 37b24dd518" said nothing) */}
                       <div className="flex items-center gap-1 text-muted text-2xs min-w-0">
@@ -1056,30 +1037,26 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                       </div>
                       {/* both ids, each copied in one click (owner 12-14: an agent's id must be seen and copied) */}
                       <div className="flex flex-wrap items-center gap-1">
-                        <IdChip id={link.from} isRu={isRu} />
+                        <IdChip id={link.from} />
                         <ArrowRight className="h-2.5 w-2.5 shrink-0 text-subtle" />
-                        <IdChip id={link.to} isRu={isRu} />
+                        <IdChip id={link.to} />
                       </div>
                       <div className="text-body line-clamp-2">
-                        {link.about || (isRu ? 'Обмен контекстом' : 'Context handoff')}
+                        {link.about || (tx('agentsRoomView.context_handoff'))}
                       </div>
                       <div className="flex items-center justify-between text-2xs text-muted">
                         <span>
                           {link.expects === 'check'
-                            ? isRu
-                              ? 'ждёт проверку'
-                              : 'expects check'
-                            : isRu
-                              ? 'ждёт ответ'
-                              : 'expects answer'}
+                            ? tx('agentsRoomView.expects_check')
+                            : tx('agentsRoomView.expects_answer')}
                         </span>
-                        <span>{formatUnixRelative(link.at, locale)}</span>
+                        <span>{formatUnixRelative(link.at)}</span>
                       </div>
                     </div>
                   ))}
                   {visibleLinks.length > 5 && (
                     <button type="button" onClick={() => setThreadsAll((v) => !v)} className="text-left px-1 text-2xs text-primary hover:underline">
-                      {threadsAll ? (isRu ? 'Свернуть' : 'Show less') : isRu ? `Ещё ${visibleLinks.length - 5}` : `${visibleLinks.length - 5} more`}
+                      {threadsAll ? (tx('agentsRoomView.show_less')) : tx('agentsRoomView.more', { p: visibleLinks.length - 5 })}
                     </button>
                   )}
                 </div>
@@ -1098,7 +1075,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
             <button
               type="button"
               onClick={() => setSidebarOpen((v) => !v)}
-              className="p-1.5 rounded-lg border border-hair bg-app text-muted hover:text-body transition-colors shrink-0"
+              data-size="xs" className="button-base button-secondary shrink-0"
               title={t('agents.boards')}
               aria-label={t('agents.boards')}
             >
@@ -1134,8 +1111,8 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                     // one line (owner 12-14: "Waiting for you - 5 Waiting for you 5" said one thing three times)
                     status: overallPresenceStatus,
                     action: [
-                      computedCounts.wait > 0 ? `${isRu ? 'ждут' : 'waiting'}: ${computedCounts.wait}` : '',
-                      computedCounts.work > 0 ? `${isRu ? 'работают' : 'working'}: ${computedCounts.work}` : '',
+                      computedCounts.wait > 0 ? `${tx('agentsRoomView.waiting')}: ${computedCounts.wait}` : '',
+                      computedCounts.work > 0 ? `${tx('agentsRoomView.working')}: ${computedCounts.work}` : '',
                     ]
                       .filter(Boolean)
                       .join(' · '),
@@ -1146,13 +1123,13 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
 
 
             {/* what they do: a small switch over the canvas (owner 12-14), not a section of its own */}
-            <div data-testid="agents-state-filter" className="flex items-center rounded-lg bg-app p-0.5 border border-hair">
+            <div data-testid="agents-state-filter" className="flex items-center surface p-0.5 border">
               {(
                 [
-                  ['all', isRu ? 'Все' : 'All', boardNodes.length, ''],
-                  ['work', isRu ? 'Работают' : 'Working', computedCounts.work, 'status-dot-work'],
-                  ['wait', isRu ? 'Ждут' : 'Waiting', computedCounts.wait, 'status-dot-wait'],
-                  ['fail', isRu ? 'Ошибка' : 'Failed', computedCounts.fail, 'status-dot-fail'],
+                  ['all', tx('agentsRoomView.all'), boardNodes.length, ''],
+                  ['work', tx('agentsRoomView.working_2'), computedCounts.work, 'status-dot-work'],
+                  ['wait', tx('agentsRoomView.waiting_2'), computedCounts.wait, 'status-dot-wait'],
+                  ['fail', tx('agentsRoomView.failed'), computedCounts.fail, 'status-dot-fail'],
                 ] as const
               )
                 .filter(([key, , count]) => key === 'all' || count > 0 || stateFilter === key)
@@ -1162,8 +1139,8 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                     type="button"
                     onClick={() => setStateFilter(key)}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors ${
-                      stateFilter === key ? 'bg-card text-body font-semibold' : 'text-muted hover:text-body'
-                    }`}
+ stateFilter === key ? 'bg-card text-body font-semibold' : 'text-muted hover:text-body'
+ }`}
                   >
                     {dot && <span className={`status-dot ${dot}`} />}
                     <span>{label}</span>
@@ -1179,26 +1156,26 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                 onClick={toggleShowAllAgents}
                 title={
                   showAllAgents
-                    ? isRu ? 'Оставить только тех, кто работает сейчас' : 'Keep only the agents working now'
-                    : isRu ? 'Показать и завершённых агентов, которые сейчас ничего не делают' : 'Also show finished agents that do nothing now'
+                    ? tx('agentsRoomView.keep_only_the_agents_working')
+                    : tx('agentsRoomView.also_show_finished_agents_that')
                 }
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-hair bg-app text-xs text-muted hover:text-body transition-colors"
+                data-size="xs" className="button-base button-secondary"
               >
                 {showAllAgents
-                  ? isRu ? 'Только активные' : 'Active only'
-                  : isRu ? `Показать все (+${hiddenAgentsCount})` : `Show all (+${hiddenAgentsCount})`}
+                  ? tx('agentsRoomView.active_only')
+                  : tx('agentsRoomView.show_all', { hiddenAgentsCount })}
               </button>
             )}
 
-            <div className="flex items-center rounded-lg bg-app p-0.5 border border-hair">
+            <div className="flex items-center surface p-0.5 border">
               <button
                 type="button"
                 onClick={() => setViewMode('canvas')}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors ${
-                  viewMode === 'canvas'
-                    ? 'bg-card text-body font-semibold'
-                    : 'text-muted hover:text-body'
-                }`}
+ viewMode === 'canvas'
+ ? 'bg-card text-body font-semibold'
+ : 'text-muted hover:text-body'
+ }`}
               >
                 <Network className="h-3.5 w-3.5" />
                 <span>{t('agents.view_canvas')}</span>
@@ -1207,10 +1184,10 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                 type="button"
                 onClick={() => setViewMode('grid')}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors ${
-                  viewMode === 'grid'
-                    ? 'bg-card text-body font-semibold'
-                    : 'text-muted hover:text-body'
-                }`}
+ viewMode === 'grid'
+ ? 'bg-card text-body font-semibold'
+ : 'text-muted hover:text-body'
+ }`}
               >
                 <LayoutGrid className="h-3.5 w-3.5" />
                 <span>{t('agents.view_grid')}</span>
@@ -1265,9 +1242,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                 <button
                   type="button"
                   onClick={loadAll}
-                  className="px-3 py-2 rounded-lg bg-panel border border-hair text-xs font-medium text-body hover:border-primary shrink-0"
+                  className="button-base button-secondary text-sm shrink-0"
                 >
-                  {isRu ? 'Повторить' : 'Retry'}
+                  {tx('agentsRoomView.retry')}
                 </button>
               </div>
             )}
@@ -1283,11 +1260,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
           ) : !room ? (
             <div className="h-full flex items-center justify-center">
               <UiEmpty
-                title={isRu ? 'Агенты временно недоступны' : 'Agents unavailable'}
+                title={tx('agentsRoomView.agents_unavailable')}
                 description={
-                  isRu
-                    ? 'Не удалось получить снимок агентов от Imperal Cloud. Проверьте авторизацию и сеть.'
-                    : 'Failed to load agents snapshot from Imperal Cloud. Check auth and network.'
+                  tx('agentsRoomView.failed_to_load_agents_snapshot')
                 }
               />
             </div>
@@ -1300,13 +1275,13 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                     <EmptyActions
                       testId="agents-room-empty"
                       hint={t('agents.empty_desc')}
-                      actions={[{ label: isRu ? 'Новый агент' : 'New agent', icon: <Plus />, primary: true, onClick: onDeployLocal }]}
+                      actions={[{ label: tx('agentsRoomView.new_agent'), icon: <Plus />, primary: true, onClick: onDeployLocal }]}
                     />
                   )}
                 </div>
               </div>
             ) : (
-              <div className="h-full w-full min-h-[360px] rounded-2xl border border-hair overflow-hidden bg-panel">
+              <div className="h-full w-full min-h-[360px] surface border overflow-hidden">
                 <DCanvas
                   node={{
                     id: `agents-dcanvas-${selectedBoardId}`,
@@ -1346,7 +1321,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                     <EmptyActions
                       testId="agents-room-empty"
                       hint={t('agents.empty_desc')}
-                      actions={[{ label: isRu ? 'Новый агент' : 'New agent', icon: <Plus />, primary: true, onClick: onDeployLocal }]}
+                      actions={[{ label: tx('agentsRoomView.new_agent'), icon: <Plus />, primary: true, onClick: onDeployLocal }]}
                     />
                   )}
                 </div>
@@ -1369,10 +1344,10 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                       key={node.id}
                       onClick={() => setSelectedNodeId(node.id)}
                       className={`rounded-xl border p-4 bg-panel flex flex-col gap-3 cursor-pointer transition-colors ${
-                        isSelected
-                          ? 'border-primary bg-[var(--imp-color-surface-2)]/70'
-                          : 'border-hair hover:border-[var(--imp-color-border-strong)]'
-                      }`}
+ isSelected
+ ? 'border-primary bg-card/70'
+ : 'divide-hairline hover:border-border-strong'
+ }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
@@ -1389,13 +1364,13 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                                   if (e.key === 'Enter') handleSaveCustomName(node.id);
                                   if (e.key === 'Escape') setEditingNameId(null);
                                 }}
-                                className="flex-1 min-w-0 bg-app border border-primary rounded px-2 py-0.5 text-xs text-body focus:outline-none"
+                                data-size="sm" className="control-base flex-1 min-w-0"
                                 autoFocus
                               />
                               <button
                                 type="button"
                                 onClick={() => handleSaveCustomName(node.id)}
-                                className="p-1 text-[var(--imp-color-success)]"
+                                className="p-1 text-success"
                               >
                                 <Check className="h-3.5 w-3.5" />
                               </button>
@@ -1469,12 +1444,12 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                             {nodeRooms.map(({ room: r, role }) => (
                               <span
                                 key={r.id}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/12 border border-emerald-400/35 text-emerald-300 text-2xs font-medium"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success/12 border border-success/35 text-success text-2xs font-medium"
                               >
                                 <Users className="h-2.5 w-2.5 shrink-0" />
                                 <span className="truncate max-w-[120px]">{r.name || r.id}</span>
                                 <span className="opacity-75">
-                                  · {orchestraRoleLabel(role, isRu ? 'ru' : 'en')}
+                                  · {orchestraRoleLabel(role, currentLocale())}
                                 </span>
                               </span>
                             ))}
@@ -1483,15 +1458,15 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                       })()}
 
                       {node.error && (
-                        <div className="px-2.5 py-1.5 rounded-lg bg-[var(--imp-color-danger)]/10 border border-[var(--imp-color-danger)]/30 text-xs text-body">
+                        <div className="px-2.5 py-1.5 rounded-lg bg-danger/10 border border-danger/30 text-xs text-body">
                           {node.error}
                         </div>
                       )}
 
-                      <div className="flex items-center justify-between pt-2 border-t border-hair text-2xs text-muted gap-2">
+                      <div className="flex items-center justify-between pt-2 border-t divide-hairline text-2xs text-muted gap-2">
                         <span className="inline-flex items-center gap-1 shrink-0">
                           <Clock className="h-3 w-3" />
-                          <span>{formatUnixRelative(node.moved_at, locale)}</span>
+                          <span>{formatUnixRelative(node.moved_at)}</span>
                         </span>
                         {boards.length > 0 && (
                           <div
@@ -1509,10 +1484,10 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                                   disabled={savingBoards}
                                   onClick={() => handleToggleAgentOnBoard(b.id, node.id)}
                                   className={`px-1.5 py-0.5 rounded border text-2xs transition-colors ${
-                                    onBoard
-                                      ? 'border-primary bg-[var(--imp-color-primary)]/15 text-body'
-                                      : 'border-hair text-muted hover:text-body'
-                                  }`}
+ onBoard
+ ? 'state-selected text-body'
+ : 'divide-hairline text-muted hover:text-body'
+ }`}
                                 >
                                   {onBoard ? '✓ ' : '+ '}
                                   {b.name}
@@ -1534,14 +1509,14 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
       {/* Detail Inspector drawer when a node is selected */}
       {selectedNode && (
         <aside className="w-[300px] shrink-0 bg-panel border-l border-hair flex flex-col overflow-hidden z-20 max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:shadow-2xl">
-          <div className="px-4 py-3 border-b border-hair flex items-center justify-between">
+          <div className="px-4 py-3 border-b divide-hairline flex items-center justify-between">
             <span className="text-xs font-semibold text-body truncate">
               {t('agents.inspector')}
             </span>
             <button
               type="button"
               onClick={() => setSelectedNodeId(null)}
-              className="p-1 rounded text-muted hover:text-body"
+              data-size="xs" className="button-ghost icon-btn"
               aria-label="Close"
             >
               <X className="h-3.5 w-3.5" />
@@ -1564,13 +1539,13 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                         selectedNode.id
                     );
                   }}
-                  className="p-1 rounded text-muted hover:text-body"
+                  data-size="xs" className="button-ghost icon-btn"
                   title={t('agents.rename')}
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
               </div>
-              <IdChip id={selectedNode.id} isRu={locale === 'ru'} className="mt-1.5" />
+              <IdChip id={selectedNode.id} className="mt-1.5" />
               {editingNameId === selectedNode.id && (
                 <div className="mt-2 flex items-center gap-1">
                   <input
@@ -1581,13 +1556,13 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                       if (e.key === 'Enter') handleSaveCustomName(selectedNode.id);
                       if (e.key === 'Escape') setEditingNameId(null);
                     }}
-                    className="flex-1 min-w-0 bg-app border border-primary rounded px-2 py-1 text-xs text-body focus:outline-none"
+                    data-size="sm" className="control-base flex-1 min-w-0"
                     autoFocus
                   />
                   <button
                     type="button"
                     onClick={() => handleSaveCustomName(selectedNode.id)}
-                    className="p-1 text-[var(--imp-color-success)]"
+                    className="p-1 text-success"
                   >
                     <Check className="h-3.5 w-3.5" />
                   </button>
@@ -1618,9 +1593,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               }}
             />
 
-            <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-app border border-hair text-xs">
+            <div className="grid grid-cols-2 gap-2 p-2.5 surface border text-xs">
               <div>
-                <div className="text-muted">{isRu ? 'Статус' : 'Status'}</div>
+                <div className="text-muted">{tx('agentsRoomView.status')}</div>
                 <div className="inline-flex items-center gap-1.5 text-body font-medium mt-0.5">
                   <span
                     className={`status-dot ${stateDotClass(canonicalState(selectedNode.state))}`}
@@ -1629,9 +1604,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                 </div>
               </div>
               <div>
-                <div className="text-muted">{isRu ? 'Активность' : 'Updated'}</div>
+                <div className="text-muted">{tx('agentsRoomView.updated')}</div>
                 <div className="text-body font-medium mt-0.5">
-                  {formatUnixRelative(selectedNode.moved_at, locale)}
+                  {formatUnixRelative(selectedNode.moved_at)}
                 </div>
               </div>
             </div>
@@ -1639,9 +1614,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
             {selectedNode.task && (
               <div>
                 <div className="text-2xs font-semibold uppercase tracking-wider text-muted mb-1">
-                  {isRu ? 'Текущая задача' : 'Current task'}
+                  {tx('agentsRoomView.current_task')}
                 </div>
-                <div className="p-2.5 rounded-lg bg-app border border-hair text-body leading-relaxed">
+                <div className="p-2.5 surface border text-body leading-relaxed">
                   {selectedNode.task}
                 </div>
               </div>
@@ -1650,14 +1625,14 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
             {selectedNode.need && (
               <div>
                 <div className="text-2xs font-semibold uppercase tracking-wider text-muted mb-1">
-                  {isRu ? 'Что нужно от человека' : 'Waiting on you'}
+                  {tx('agentsRoomView.waiting_on_you')}
                 </div>
-                <div className="p-2.5 rounded-lg bg-app border border-hair text-body leading-relaxed">
+                <div className="p-2.5 surface border text-body leading-relaxed">
                   {selectedNode.need}
                 </div>
                 {/* answer the agent right here, as in the tray (owner 12-13) */}
                 <div className="mt-2">
-                  <AgentReplyBox sessionId={selectedNode.id} isRu={isRu} />
+                  <AgentReplyBox sessionId={selectedNode.id} />
                 </div>
               </div>
             )}
@@ -1666,14 +1641,14 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
             <details data-testid="inspector-more" className="group/more">
               <summary className="cursor-pointer select-none text-xs text-muted hover:text-body list-none flex items-center gap-1">
                 <span className="transition-transform group-open/more:rotate-90">›</span>
-                {isRu ? 'Подробнее: доступ, комнаты, доски' : 'More: access, rooms, boards'}
+                {tx('agentsRoomView.more_access_rooms_boards')}
               </summary>
               <div className="mt-3 flex flex-col gap-4">
             <div className="text-2xs text-subtle">
-              {isRu ? 'Где работает' : 'Where it works'}: {selectedNode.surface || '-'} · {selectedNode.kind}
+              {tx('agentsRoomView.where_it_works')}: {selectedNode.surface || '-'} · {selectedNode.kind}
             </div>
             {/* what this agent may touch: its shares and its OSIIF passport (owner 12-13) */}
-            <AgentAccessPanel agentId={selectedNode.id} agentIds={[selectedNode.id]} isRu={isRu} />
+            <AgentAccessPanel agentId={selectedNode.id} agentIds={[selectedNode.id]} />
 
             {/* Orchestra Rooms (Tandem Rooms) membership & role assignment for selected agent */}
             <div data-testid="inspector-orchestra-rooms" className="flex flex-col gap-2">
@@ -1693,19 +1668,20 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               </div>
 
               {orchestraError && (
-                <div className="px-2 py-1.5 rounded-lg bg-[var(--imp-color-danger)]/10 border border-[var(--imp-color-danger)]/30 text-xs text-[var(--imp-color-danger)]">
+                <div className="px-2 py-1.5 rounded-lg bg-danger/10 border border-danger/30 text-xs text-danger">
                   {orchestraError}
                 </div>
               )}
 
               {orchestraRooms.length === 0 ? (
-                <div className="p-2.5 rounded-lg bg-app border border-hair text-xs text-muted flex items-center justify-between gap-2">
+                <div className="p-2.5 surface border text-xs text-muted flex items-center justify-between gap-2">
                   <span>{orchestraStringsObj.emptyRooms}</span>
                   <button
                     type="button"
                     onClick={() => setShowCreateOrchestraRoom(true)}
-                    className="text-primary hover:underline shrink-0 font-medium"
+                    className="button-base button-link shrink-0 gap-1"
                   >
+                    <Plus className="h-3 w-3" />
                     {orchestraStringsObj.newRoomBtn}
                   </button>
                 </div>
@@ -1727,18 +1703,18 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                       <div
                         key={r.id}
                         className={`p-2 rounded-lg border flex flex-col gap-1.5 ${
-                          member
-                            ? 'border-emerald-400/40 bg-emerald-500/8'
-                            : 'border-hair bg-app'
-                        }`}
+ member
+ ? 'border-success/40 bg-success/8'
+ : 'border-hair bg-app'
+ }`}
                       >
                         <div className="flex items-center justify-between gap-1.5 min-w-0">
                           <span className="text-xs font-semibold text-body truncate">
                             {r.name || r.id}
                           </span>
                           {member && (
-                            <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-2xs font-medium text-emerald-300 shrink-0">
-                              {orchestraRoleLabel(member.role, isRu ? 'ru' : 'en')}
+                            <span className="px-1.5 py-0.5 rounded-full bg-success/15 border border-success/35 text-2xs font-medium text-success shrink-0">
+                              {orchestraRoleLabel(member.role, currentLocale())}
                             </span>
                           )}
                         </div>
@@ -1753,11 +1729,11 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                               }))
                             }
                             disabled={Boolean(orchestraBusy)}
-                            className="flex-1 min-w-0 rounded-md border border-hair bg-panel px-1.5 py-1 text-xs text-body focus:outline-none focus:border-primary"
+                            data-size="sm" className="control-base flex-1 min-w-0"
                           >
                             {ORCHESTRA_ROLES.map((roleOpt) => (
                               <option key={roleOpt} value={roleOpt}>
-                                {orchestraRoleLabel(roleOpt, isRu ? 'ru' : 'en')}
+                                {orchestraRoleLabel(roleOpt, currentLocale())}
                               </option>
                             ))}
                           </select>
@@ -1768,14 +1744,12 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                               onClick={() =>
                                 void handleJoinNodeToOrchestraRoom(r.id, selectedNode.id, currentRole)
                               }
-                              className="px-2 py-1 rounded-md bg-primary text-[var(--imp-color-text-on-primary)] text-2xs font-semibold hover:opacity-90 disabled:opacity-50 shrink-0"
+                              data-size="xs" className="button-base button-primary border shrink-0"
                             >
                               {busyJoin
                                 ? '...'
                                 : member
-                                  ? isRu
-                                    ? 'Сменить'
-                                    : 'Update'
+                                  ? tx('agentsRoomView.update')
                                   : orchestraStringsObj.joinBtn}
                             </button>
                           )}
@@ -1786,7 +1760,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                               onClick={() =>
                                 void handleLeaveNodeFromOrchestraRoom(r.id, selectedNode.id)
                               }
-                              className="px-2 py-1 rounded-md border border-hair bg-panel text-2xs text-muted hover:text-[var(--imp-color-danger)] hover:border-[var(--imp-color-danger)]/50 disabled:opacity-50 shrink-0"
+                              data-size="xs" className="button-base button-secondary shrink-0"
                             >
                               {busyLeave ? '...' : orchestraStringsObj.leaveBtn}
                             </button>
@@ -1814,10 +1788,10 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                         disabled={savingBoards}
                         onClick={() => handleToggleAgentOnBoard(b.id, selectedNode.id)}
                         className={`px-2 py-1 rounded-md border text-xs transition-colors ${
-                          onBoard
-                            ? 'border-primary bg-[var(--imp-color-primary)]/15 text-body font-medium'
-                            : 'border-hair bg-app text-muted hover:text-body'
-                        }`}
+ onBoard
+ ? 'state-selected text-body font-medium'
+ : 'border-hair bg-app text-muted hover:text-body'
+ }`}
                       >
                         {onBoard ? '✓ ' : '+ '}
                         {b.name}

@@ -8,19 +8,22 @@ import {
   formatChatPhaseLabel,
   splitActivitySegments,
 } from '../chatStreamSteps';
+import { setCurrentLocale } from '../../../lib/i18n';
 
 describe('chatStreamSteps — Imperal Gateway SSE & persisted steps contract', () => {
   it('formats canonical gateway phases in RU and EN', () => {
-    expect(formatChatPhaseLabel('context', true)).toBe('Загрузка контекста');
-    expect(formatChatPhaseLabel('brain', false)).toBe('Thinking');
-    expect(formatChatPhaseLabel('render', false)).toBe('Rendering response');
+    setCurrentLocale('ru');
+    expect(formatChatPhaseLabel('context')).toBe('Загрузка контекста');
+    setCurrentLocale('en');
+    expect(formatChatPhaseLabel('brain')).toBe('Thinking');
+    expect(formatChatPhaseLabel('render')).toBe('Rendering response');
   });
 
   it('reduces all canonical gateway SSE step events and deduplicates dual-emit tool_call + step_started', () => {
     const steps: ActivityGroupEntry[] = [];
 
     // 1. status (both bare phase and explicit gateway label)
-    let res = appendChatStreamStep(steps, 'status', { phase: 'context' }, false);
+    let res = appendChatStreamStep(steps, 'status', { phase: 'context' });
     expect(res.changed).toBe(true);
     expect(res.phase).toBe('context');
     expect(steps).toHaveLength(1);
@@ -29,8 +32,7 @@ describe('chatStreamSteps — Imperal Gateway SSE & persisted steps contract', (
     res = appendChatStreamStep(
       steps,
       'status',
-      { phase: 'brain', label: 'Analyzing Imperal cluster' },
-      false
+      { phase: 'brain', label: 'Analyzing Imperal cluster' }
     );
     expect(res.changed).toBe(true);
     expect(steps[1]).toMatchObject({
@@ -40,19 +42,19 @@ describe('chatStreamSteps — Imperal Gateway SSE & persisted steps contract', (
     });
 
     // 2. thinking delta streaming appends into single thinking block
-    appendChatStreamStep(steps, 'thinking', { delta: 'Checking ' }, false);
-    appendChatStreamStep(steps, 'thinking', { delta: 'wallet balance.' }, false);
+    appendChatStreamStep(steps, 'thinking', { delta: 'Checking ' });
+    appendChatStreamStep(steps, 'thinking', { delta: 'wallet balance.' });
     expect(steps).toHaveLength(3);
     expect(steps[2].kind).toBe('thinking');
     expect(steps[2].text).toBe('Checking wallet balance.');
 
     // 3. guide opening/beat
-    appendChatStreamStep(steps, 'guide', { phase: 'opening', text: 'Inspecting cloud wallet' }, false);
+    appendChatStreamStep(steps, 'guide', { phase: 'opening', text: 'Inspecting cloud wallet' });
     expect(steps[3].kind).toBe('guide');
     expect(steps[3].text).toBe('Inspecting cloud wallet');
 
     // 4. progress
-    appendChatStreamStep(steps, 'progress', { step_id: 's1', llm_text: 'Calling billing tool' }, false);
+    appendChatStreamStep(steps, 'progress', { step_id: 's1', llm_text: 'Calling billing tool' });
     expect(steps[4].kind).toBe('status');
     expect(steps[4].text).toBe('Calling billing tool');
 
@@ -60,8 +62,7 @@ describe('chatStreamSteps — Imperal Gateway SSE & persisted steps contract', (
     appendChatStreamStep(
       steps,
       'tool_call',
-      { call_id: 'c_1', app_id: 'billing', tool: 'get_wallet', intent: 'Fetch live credits' },
-      false
+      { call_id: 'c_1', app_id: 'billing', tool: 'get_wallet', intent: 'Fetch live credits' }
     );
     const countAfterToolCall = steps.length;
     appendChatStreamStep(
@@ -74,8 +75,7 @@ describe('chatStreamSteps — Imperal Gateway SSE & persisted steps contract', (
         tool: 'get_wallet',
         intent: 'Fetch live credits',
         args: { currency: 'credits' },
-      },
-      false
+      }
     );
     expect(steps).toHaveLength(countAfterToolCall);
     const toolRow = steps[steps.length - 1];
@@ -88,8 +88,7 @@ describe('chatStreamSteps — Imperal Gateway SSE & persisted steps contract', (
     appendChatStreamStep(
       steps,
       'tool_result',
-      { call_id: 'c_1', ok: true, duration_ms: 145, summary: 'Balance: 38876 credits' },
-      false
+      { call_id: 'c_1', ok: true, duration_ms: 145, summary: 'Balance: 38876 credits' }
     );
     appendChatStreamStep(
       steps,
@@ -99,8 +98,7 @@ describe('chatStreamSteps — Imperal Gateway SSE & persisted steps contract', (
         ok: true,
         duration_ms: 148,
         summary_facts: { ok: true, entity_kind: 'wallet', count: 1 },
-      },
-      false
+      }
     );
     expect(steps).toHaveLength(countAfterToolCall);
     const finishedRow = steps[steps.length - 1];
@@ -184,14 +182,14 @@ describe('every call in the actions card (owner 12-13)', () => {
   it('two calls of the same extension tool are two rows; dual-emit of one call stays one row', async () => {
     const { appendChatStreamStep } = await import('../chatStreamSteps');
     const steps: import('../../../components/FunctionCallBlock').ActivityGroupEntry[] = [];
-    appendChatStreamStep(steps, 'tool_call', { call_id: 'c1', app_id: 'notes', tool: 'create' }, false, 1);
-    appendChatStreamStep(steps, 'step_started', { step_id: 's1', app_id: 'notes', tool: 'create' }, false, 2);
-    appendChatStreamStep(steps, 'tool_call', { call_id: 'c2', app_id: 'notes', tool: 'create' }, false, 3);
-    appendChatStreamStep(steps, 'step_started', { step_id: 's2', app_id: 'notes', tool: 'create' }, false, 4);
+    appendChatStreamStep(steps, 'tool_call', { call_id: 'c1', app_id: 'notes', tool: 'create' }, 1);
+    appendChatStreamStep(steps, 'step_started', { step_id: 's1', app_id: 'notes', tool: 'create' }, 2);
+    appendChatStreamStep(steps, 'tool_call', { call_id: 'c2', app_id: 'notes', tool: 'create' }, 3);
+    appendChatStreamStep(steps, 'step_started', { step_id: 's2', app_id: 'notes', tool: 'create' }, 4);
     const tools = steps.filter((s) => s.kind === 'tool');
     expect(tools).toHaveLength(2);
-    appendChatStreamStep(steps, 'tool_result', { call_id: 'c2', ok: true }, false, 5);
-    appendChatStreamStep(steps, 'step_finished', { step_id: 's1', ok: false }, false, 6);
+    appendChatStreamStep(steps, 'tool_result', { call_id: 'c2', ok: true }, 5);
+    appendChatStreamStep(steps, 'step_finished', { step_id: 's1', ok: false }, 6);
     expect(tools.map((t) => steps.find((s) => s.id === t.id)?.ok)).toEqual([false, true]);
   });
   it('the final functions list adds the calls the stream missed, by count', async () => {

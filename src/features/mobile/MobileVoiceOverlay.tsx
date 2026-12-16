@@ -26,6 +26,7 @@ import {
   type LiveVoiceTurnSignal,
   type SynthesizedAudioChunk,
 } from './liveVoicePipeline';
+import { textGroup } from '../../lib/i18n';
 
 export type MobileVoicePhase =
   | 'idle'
@@ -50,9 +51,7 @@ export interface MobileVoiceOverlayProps {
   voiceId?: string;
 }
 
-const COPY: Record<
-  ResolvedLocale,
-  {
+type VoiceCopy = {
     title: string;
     liveMode: string;
     pushMode: string;
@@ -71,49 +70,7 @@ const COPY: Record<
     webbee: string;
     noSpeech: string;
     close: string;
-  }
-> = {
-  en: {
-    title: 'Live Conversation',
-    liveMode: 'Live',
-    pushMode: 'Tap',
-    speedAria: 'Voice playback speed',
-    idle: 'Tap to speak with Webbee',
-    listeningLive: 'Listening… speak naturally',
-    listeningPush: 'Listening… tap to send',
-    transcribing: 'Recognizing speech…',
-    thinking: 'Webbee is thinking…',
-    speaking: 'Webbee is speaking…',
-    tapToInterrupt: 'Tap orb to interrupt',
-    tapToSend: 'Tap orb to send now',
-    tapToSpeak: 'Tap orb to speak',
-    endCall: 'End',
-    you: 'You',
-    webbee: 'Webbee',
-    noSpeech: 'Could not hear speech. Try again.',
-    close: 'Close',
-  },
-  ru: {
-    title: 'Живой разговор',
-    liveMode: 'Live',
-    pushMode: 'Нажатие',
-    speedAria: 'Скорость речи',
-    idle: 'Нажмите, чтобы поговорить с Webbee',
-    listeningLive: 'Слушаю… говорите естественно',
-    listeningPush: 'Слушаю… нажмите, чтобы отправить',
-    transcribing: 'Распознаю речь…',
-    thinking: 'Webbee думает…',
-    speaking: 'Webbee отвечает…',
-    tapToInterrupt: 'Нажмите на сферу, чтобы перебить',
-    tapToSend: 'Нажмите, чтобы отправить сейчас',
-    tapToSpeak: 'Нажмите, чтобы говорить',
-    endCall: 'Завершить',
-    you: 'Вы',
-    webbee: 'Webbee',
-    noSpeech: 'Речь не распознана. Попробуйте снова.',
-    close: 'Закрыть',
-  },
-};
+  };
 
 /**
  * Full-screen Live Conversation overlay for Webbee Mobile (iOS / Android).
@@ -133,7 +90,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
   onSendVoiceMessage,
   voiceId,
 }) => {
-  const c = COPY[locale] ?? COPY.en;
+  const c = textGroup<VoiceCopy>(locale, 'mobile.voice.');
   const [mode, setMode] = useState<MobileVoiceMode>('live');
   const [phase, setPhase] = useState<MobileVoicePhase>('idle');
   const [speed, setSpeed] = useState<VoicePlaybackSpeed>(() => loadSavedVoiceSpeed());
@@ -661,7 +618,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
     >
       {/* Minimalist Top Row: Mode Switcher + Speed Pill + Close */}
       <div className="imp-voice-header">
-        <div className="inline-flex items-center rounded-full border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] p-0.5">
+        <div className="inline-flex items-center rounded-full border border-hair bg-surface-card p-0.5">
           <button
             type="button"
             data-testid="voice-mode-live"
@@ -674,10 +631,10 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
               }
             }}
             className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors ${
-              mode === 'live'
-                ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
-                : 'text-[var(--imp-color-text-muted)]'
-            }`}
+ mode === 'live'
+ ? 'bg-primary text-on-primary'
+ : 'text-muted'
+ }`}
           >
             <Radio className="h-3.5 w-3.5" />
             <span>{c.liveMode}</span>
@@ -692,10 +649,10 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
               stopAll();
             }}
             className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors ${
-              mode === 'push'
-                ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
-                : 'text-[var(--imp-color-text-muted)]'
-            }`}
+ mode === 'push'
+ ? 'bg-primary text-on-primary'
+ : 'text-muted'
+ }`}
           >
             <Mic className="h-3.5 w-3.5" />
             <span>{c.pushMode}</span>
@@ -709,7 +666,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
             aria-label={`${c.speedAria}: ${formatVoiceSpeed(speed)}`}
             title={c.speedAria}
             data-testid="voice-speed-btn"
-            className="inline-flex min-h-[38px] min-w-[52px] items-center justify-center rounded-full border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] px-3 text-xs font-semibold tabular-nums text-[var(--imp-color-text)] transition-colors active:opacity-80"
+            data-size="xs" className="button-base button-secondary"
           >
             {formatVoiceSpeed(speed)}
           </button>
@@ -736,14 +693,14 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
           onClick={handleOrbPress}
           data-testid="voice-orb-btn"
           className={`imp-voice-orb ${
-            phase === 'listening'
-              ? 'imp-voice-orb--listening'
-              : phase === 'speaking'
-              ? 'imp-voice-orb--speaking'
-              : phase === 'thinking' || phase === 'transcribing'
-              ? 'imp-voice-orb--working'
-              : ''
-          }`}
+ phase === 'listening'
+ ? 'imp-voice-orb--listening'
+ : phase === 'speaking'
+ ? 'imp-voice-orb--speaking'
+ : phase === 'thinking' || phase === 'transcribing'
+ ? 'imp-voice-orb--working'
+ : ''
+ }`}
           style={{ transform: `scale(${orbScale.toFixed(3)})` }}
         >
           <img
@@ -775,13 +732,13 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
 
         <p
           className={`${
-            phase === 'listening' || phase === 'speaking' ? 'mt-4' : 'mt-8'
-          } text-base font-medium text-[var(--imp-color-text)]`}
+ phase === 'listening' || phase === 'speaking' ? 'mt-4' : 'mt-8'
+ } text-base font-medium text-body`}
         >
           {statusLabel}
         </p>
 
-        <p className="mt-1 text-xs text-[var(--imp-color-text-muted)]">
+        <p className="mt-1 text-xs text-muted">
           {phase === 'speaking' || phase === 'thinking' || phase === 'transcribing'
             ? c.tapToInterrupt
             : phase === 'listening'
@@ -790,7 +747,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
         </p>
 
         {errorMsg && (
-          <div className="mt-4 max-w-xs rounded-xl border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-3 py-2 text-xs text-[var(--imp-color-danger)]">
+          <div className="mt-4 max-w-xs rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
             {errorMsg}
           </div>
         )}
@@ -799,19 +756,19 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
         {(lastUserText || lastReplyText) && (
           <div className="mt-6 w-full max-w-sm space-y-2 text-left">
             {lastUserText && (
-              <div className="rounded-2xl border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)]/80 px-3.5 py-2.5 text-xs">
-                <span className="block text-2xs font-semibold uppercase tracking-wide text-[var(--imp-color-text-muted)]">
+              <div className="rounded-2xl border border-hair bg-surface-card/80 px-3.5 py-2.5 text-xs">
+                <span className="block text-2xs font-semibold uppercase tracking-wide text-muted">
                   {c.you}
                 </span>
-                <p className="mt-0.5 line-clamp-2 text-[var(--imp-color-text)]">{lastUserText}</p>
+                <p className="mt-0.5 line-clamp-2 text-body">{lastUserText}</p>
               </div>
             )}
             {lastReplyText && (
-              <div className="rounded-2xl border border-[var(--imp-color-primary)]/25 bg-[var(--imp-color-primary)]/10 px-3.5 py-2.5 text-xs">
-                <span className="block text-2xs font-semibold uppercase tracking-wide text-[var(--imp-color-primary)]">
+              <div className="rounded-2xl border border-primary/25 bg-primary/10 px-3.5 py-2.5 text-xs">
+                <span className="block text-2xs font-semibold uppercase tracking-wide text-primary">
                   {c.webbee}
                 </span>
-                <p className="mt-0.5 line-clamp-3 text-[var(--imp-color-text)]">{lastReplyText}</p>
+                <p className="mt-0.5 line-clamp-3 text-body">{lastReplyText}</p>
               </div>
             )}
           </div>
@@ -827,7 +784,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
             onClose();
           }}
           data-testid="voice-end-btn"
-          className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[var(--imp-color-danger)] px-7 text-sm font-semibold text-white shadow-sm transition-opacity active:opacity-85"
+          className="button-base button-danger text-sm transition-opacity"
         >
           <PhoneOff className="h-4 w-4" />
           <span>{c.endCall}</span>

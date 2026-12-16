@@ -11,6 +11,8 @@ import {
   type RemotePlace,
   type RemoteRoute,
 } from '../lib/remoteControl';
+import { tx } from '../lib/i18n';
+import { Checkbox } from '@imperal/ui-kit/controls';
 
 /**
  * "Control from afar" - one control for a session or the whole account (owner 12-13): pick the places the session is
@@ -18,14 +20,13 @@ import {
  * everywhere" is one click. What steering from afar may and may not do is said right here.
  */
 export const RemoteControlPanel: React.FC<{
-  isRu: boolean;
   /** a session's own control; without it - the whole account */
   sessionId?: string;
   sessionTitle?: string;
   /** inside a row that already says what it is: no own heading */
   compact?: boolean;
   onDone?: () => void;
-}> = ({ isRu, sessionId, sessionTitle, compact = false, onDone }) => {
+}> = ({ sessionId, sessionTitle, compact = false, onDone }) => {
   const { status, error, reload } = useRemoteStatus(true, true);
   const tab = useMemo(() => (sessionId ? status?.tabs.find((t) => t.session_id === sessionId) : undefined), [status, sessionId]);
   // a session: its own places, or "as the account"
@@ -53,11 +54,11 @@ export const RemoteControlPanel: React.FC<{
     setNote(null);
     try {
       await saveRemoteRoute(sessionId && asAccount ? null : { enabled: places.length > 0, places }, sessionId);
-      setNote(isRu ? 'Сохранено.' : 'Saved.');
+      setNote(tx('remoteControlPanel.saved'));
       reload();
       onDone?.();
     } catch (e) {
-      setNote((isRu ? 'Не сохранилось: ' : 'Not saved: ') + (e instanceof Error ? e.message : String(e)));
+      setNote((tx('remoteControlPanel.not_saved')) + (e instanceof Error ? e.message : String(e)));
     } finally {
       setSaving(false);
     }
@@ -70,36 +71,34 @@ export const RemoteControlPanel: React.FC<{
     <div className="flex flex-col gap-2.5 min-w-0 text-xs" data-testid="remote-control-panel">
       {!compact && (
       <div className="flex items-start gap-2">
-        <Radio className="h-4 w-4 text-[var(--imp-color-primary)] shrink-0 mt-0.5" />
+        <Radio className="h-4 w-4 text-primary shrink-0 mt-0.5" />
         <div className="min-w-0">
-          <div className="text-[12px] font-semibold text-[var(--imp-color-text)]">
+          <div className="text-[12px] font-semibold text-body">
             {sessionId
-              ? isRu ? 'Remote Control этой сессией' : 'Remote Control of this session'
-              : isRu ? 'Remote Control всеми сессиями' : 'Remote Control of all sessions'}
+              ? tx('remoteControlPanel.remote_control_of_this_session')
+              : tx('remoteControlPanel.remote_control_of_all_sessions')}
           </div>
-          <div className="text-2xs text-[var(--imp-color-text-muted)] truncate">
-            {sessionId ? sessionTitle || sessionId : isRu ? 'Действует для каждой сессии и новых, если у сессии нет своей настройки' : 'Applies to every session and new ones, unless a session has its own'}
+          <div className="text-2xs text-muted truncate">
+            {sessionId ? sessionTitle || sessionId : tx('remoteControlPanel.applies_to_every_session_and')}
           </div>
         </div>
       </div>
       )}
 
       {/* what remote control is, in one plain paragraph (owner 12-13) */}
-      <p className="text-xs leading-snug text-[var(--imp-color-text-muted)]">
-        {isRu
-          ? 'Remote Control - защищённый канал между твоими устройствами. Сессию, которая идёт в терминале или в этом приложении, видно в Telegram, веб-панели, телефоне или на этом десктопе - и оттуда же ей можно писать, останавливать её, отвечать на её вопросы. Канал только твой: вход по твоему аккаунту, каждое действие видно в ленте сессии.'
-          : 'Remote Control is a protected channel between your own devices. A session running in the terminal or in this app can be seen in Telegram, the web panel, your phone or this desktop - and written to, stopped and answered from there. The channel is yours only: your own account signs in, and every action shows in the session’s feed.'}
+      <p className="text-xs leading-snug text-muted">
+        {tx('remoteControlPanel.remote_control_is_a_protected')}
       </p>
 
       {!status && !error && (
-        <div className="flex items-center gap-2 text-[var(--imp-color-text-muted)]">
+        <div className="flex items-center gap-2 text-muted">
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          {isRu ? 'Загружаю…' : 'Loading…'}
+          {tx('remoteControlPanel.loading')}
         </div>
       )}
       {error && (
-        <div className="rounded-md border border-red-500/40 bg-red-500/10 px-2 py-1.5 text-red-500">
-          {isRu ? 'Не удалось прочитать настройку: ' : 'Could not read the setting: '}
+        <div className="rounded-md border border-danger/40 bg-danger/10 px-2 py-1.5 text-danger">
+          {tx('remoteControlPanel.could_not_read_the_setting')}
           {error}
         </div>
       )}
@@ -107,17 +106,17 @@ export const RemoteControlPanel: React.FC<{
       {status && (
         <>
           {sessionId && (
-            <div className="inline-flex rounded-lg bg-[var(--imp-color-surface-0)] border border-[var(--imp-color-border-subtle)] p-0.5 self-start">
+            <div className="inline-flex surface border p-0.5 self-start">
               {[true, false].map((v) => (
                 <button
                   key={String(v)}
                   type="button"
                   onClick={() => setAsAccount(v)}
                   className={`px-2 py-0.5 rounded-md text-2xs font-medium ${
-                    asAccount === v ? 'bg-[var(--imp-color-surface-card)] text-[var(--imp-color-text)] shadow-xs' : 'text-[var(--imp-color-text-muted)]'
-                  }`}
+ asAccount === v ? 'bg-surface-card text-body shadow-xs' : 'text-muted'
+ }`}
                 >
-                  {v ? (isRu ? 'Как для всех' : 'As for all') : isRu ? 'Своя настройка' : 'Its own'}
+                  {v ? (tx('remoteControlPanel.as_for_all')) : tx('remoteControlPanel.its_own')}
                 </button>
               ))}
             </div>
@@ -130,30 +129,29 @@ export const RemoteControlPanel: React.FC<{
               const tgMissing = (p === 'tg' && status.telegramLinked === false) || !placeAvailable(p, status);
               const whyMissing =
                 p === 'tg' && status.telegramLinked === false
-                  ? isRu ? 'не привязан - привяжи в панели' : 'not linked - link it in the panel'
-                  : isRu ? 'будет, когда облако начнёт туда транслировать' : 'when the cloud starts delivering there';
+                  ? tx('remoteControlPanel.not_linked_link_it_in')
+                  : tx('remoteControlPanel.when_the_cloud_starts_delivering');
               return (
                 <label
                   key={p}
                   className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 ${
-                    on ? 'border-[var(--imp-color-primary)]/50 bg-[var(--imp-color-primary)]/10' : 'border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]'
-                  } ${locked || tgMissing ? 'opacity-60' : 'cursor-pointer'}`}
+ on ? 'border-primary/50 bg-primary/10' : 'border-hair bg-app'
+ } ${locked || tgMissing ? 'opacity-60' : 'cursor-pointer'}`}
                   title={tgMissing ? whyMissing : undefined}
                 >
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={on}
                     disabled={locked || tgMissing}
                     onChange={(e) => setPlaces((cur) => (e.target.checked ? [...new Set([...cur, p])] : cur.filter((x) => x !== p)))}
-                    className="accent-[var(--imp-color-primary)]"
+                   
                   />
-                  <span className="text-[var(--imp-color-primary)]">{icon(p)}</span>
+                  <span className="text-primary">{icon(p)}</span>
                   <span className="flex-1 min-w-0">
-                    <span className="font-medium text-[var(--imp-color-text)]">{placeName(p, isRu)}</span>
-                    <span className="block text-2xs text-[var(--imp-color-text-muted)]">
+                    <span className="font-medium text-body">{placeName(p)}</span>
+                    <span className="block text-2xs text-muted">
                       {tgMissing
                         ? whyMissing
-                        : isRu ? 'видно, что делает сессия, и можно писать ей оттуда' : 'see what the session does and write to it from there'}
+                        : tx('remoteControlPanel.see_what_the_session_does')}
                     </span>
                   </span>
                 </label>
@@ -161,18 +159,14 @@ export const RemoteControlPanel: React.FC<{
             })}
           </div>
 
-          <div className="flex items-start gap-1.5 rounded-lg border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-2.5 py-2 text-2xs text-[var(--imp-color-text-muted)]">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-500 shrink-0 mt-0.5" />
+          <div className="flex items-start gap-1.5 surface border px-2.5 py-2 text-2xs text-muted">
+            <ShieldCheck className="h-3.5 w-3.5 text-success shrink-0 mt-0.5" />
             <span>
               {/* the note says what is chosen now, in plain words (owner 12-13: "the text must be right") */}
               {effective.length === 0
-                ? isRu
-                  ? 'Сейчас выключено: сессию не видно с других устройств и ей нельзя писать оттуда.'
-                  : 'Off now: the session is not seen from other devices and cannot be written to from there.'
-                : isRu
-                  ? `Сейчас включено: ${effective.map((p) => placeName(p, true)).join(', ')}. Включить автопилот издалека нельзя - об этом всегда спросят здесь.`
-                  : `On now: ${effective.map((p) => placeName(p, false)).join(', ')}. Autopilot can never be switched on from afar - it is always asked here.`}
-              {dirty && (isRu ? ' Изменения применятся после «Сохранить».' : ' Changes apply on Save.')}
+                ? tx('remoteControlPanel.off_now_the_session_is')
+                : tx('remoteControlPanel.on_now_autopilot_never_from_afar', { places: effective.map((p) => placeName(p)).join(', ') })}
+              {dirty && (tx('remoteControlPanel.changes_apply_on_save'))}
             </span>
           </div>
 
@@ -181,38 +175,38 @@ export const RemoteControlPanel: React.FC<{
               type="button"
               onClick={() => void save()}
               disabled={!dirty || saving}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold disabled:opacity-40"
+              data-size="xs" className="button-base button-primary border"
             >
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              {isRu ? 'Сохранить' : 'Save'}
+              {tx('remoteControlPanel.save')}
             </button>
             <div className="ml-auto">
               <DangerButton
                 onConfirm={async () => {
                   try {
                     await turnOffEverywhere();
-                    setNote(isRu ? 'Выключено везде.' : 'Turned off everywhere.');
+                    setNote(tx('remoteControlPanel.turned_off_everywhere'));
                     reload();
                   } catch (e) {
-                    setNote((isRu ? 'Не выключилось: ' : 'Not turned off: ') + (e instanceof Error ? e.message : String(e)));
+                    setNote((tx('remoteControlPanel.not_turned_off')) + (e instanceof Error ? e.message : String(e)));
                   }
                 }}
-                title={isRu ? 'Выключить Remote Control везде - для всех сессий' : 'Turn off Remote Control everywhere - every session'}
-                question={isRu ? 'Выключить везде?' : 'Turn off everywhere?'}
-                confirmLabel={isRu ? 'Выключить' : 'Turn off'}
+                title={tx('remoteControlPanel.turn_off_remote_control_everywhere')}
+                question={tx('remoteControlPanel.turn_off_everywhere')}
+                confirmLabel={tx('remoteControlPanel.turn_off')}
                 icon={
                   <span className="inline-flex items-center gap-1 text-2xs px-0.5">
                     <Power className="h-3 w-3" />
-                    {isRu ? 'Выключить везде' : 'Turn off everywhere'}
+                    {tx('remoteControlPanel.turn_off_everywhere_2')}
                   </span>
                 }
               />
             </div>
           </div>
-          {note && <div className="text-2xs text-[var(--imp-color-text-muted)]">{note}</div>}
+          {note && <div className="text-2xs text-muted">{note}</div>}
           {status.via === 'app' && (
-            <div className="text-2xs text-[var(--imp-color-text-subtle)]">
-              {isRu ? 'Облако сейчас отвечает через приложение Coding Remote: каждое действие здесь стоит 10 кредитов.' : 'The cloud answers through the Coding Remote app right now: each action here costs 10 credits.'}
+            <div className="text-2xs text-subtle">
+              {tx('remoteControlPanel.the_cloud_answers_through_the')}
             </div>
           )}
         </>
@@ -222,7 +216,7 @@ export const RemoteControlPanel: React.FC<{
 };
 
 /** A short line for the current state: "Telegram, Web panel" / "off". */
-export function remoteSummary(route: RemoteRoute | null | undefined, isRu: boolean): string {
-  if (!route || !route.enabled || route.places.length === 0) return isRu ? 'выключено' : 'off';
-  return route.places.map((p) => placeName(p, isRu)).join(', ');
+export function remoteSummary(route: RemoteRoute | null | undefined): string {
+  if (!route || !route.enabled || route.places.length === 0) return tx('remoteControlPanel.off');
+  return route.places.map((p) => placeName(p)).join(', ');
 }

@@ -51,7 +51,7 @@ export const CatalogToolbar: React.FC<{
         value={search}
         onChange={(e) => onSearch(e.target.value)}
         placeholder={placeholder}
-        className="w-full h-8 rounded-lg border border-hair bg-panel pl-9 pr-8 text-xs text-body placeholder:text-muted focus:border-[var(--imp-color-primary)] focus:outline-none"
+        data-size="sm" className="control-base w-full pl-9 pr-8"
       />
       {search && (
         <button
@@ -75,7 +75,7 @@ export const CatalogToolbar: React.FC<{
         onClick={onRefresh}
         disabled={refreshing}
         title={refreshLabel}
-        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-hair bg-panel px-3 text-xs text-muted hover:text-body transition-colors disabled:opacity-50"
+        data-size="xs" className="button-base button-secondary"
       >
         <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
         <span>{refreshLabel}</span>
@@ -97,7 +97,7 @@ export function CatalogSelect<T extends string>({
   options: Array<{ value: T; label: string }>;
 }) {
   return (
-    <label className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-hair bg-panel px-2.5 text-xs text-muted">
+    <label className="inline-flex h-8 items-center gap-1.5 surface border px-2.5 text-xs text-muted">
       <span className="shrink-0">{label}:</span>
       <select
         value={value}
@@ -130,10 +130,10 @@ export const CatalogToolbarButton: React.FC<{
     title={title || label}
     disabled={disabled}
     className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-medium transition-colors disabled:opacity-50 ${
-      primary
-        ? 'bg-primary text-[var(--imp-color-text-on-primary)] font-semibold hover:opacity-90'
-        : 'border border-hair bg-panel text-body hover:border-[var(--imp-color-primary)]'
-    }`}
+ primary
+ ? 'bg-primary text-on-primary font-semibold hover:opacity-90'
+ : 'border border-hair bg-panel text-body hover:border-primary'
+ }`}
   >
     {icon}
     <span>{label}</span>
@@ -166,10 +166,10 @@ export const CatalogChips: React.FC<{
             onClick={() => onChange(chip.id)}
             title={chip.title || chip.label}
             className={`shrink-0 inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors ${
-              on
-                ? 'bg-primary text-[var(--imp-color-text-on-primary)] font-semibold'
-                : 'bg-panel border border-hair text-muted hover:text-body'
-            }`}
+ on
+ ? 'bg-primary text-on-primary font-semibold'
+ : 'bg-panel border border-hair text-muted hover:text-body'
+ }`}
           >
             {chip.icon && <span aria-hidden="true">{chip.icon}</span>}
             <span>{chip.label}</span>

@@ -2,54 +2,38 @@ import React, { useEffect, createContext, useContext, useMemo } from 'react';
 import { setUiLanguage } from './acceptLanguage';
 import { DeclarativeRenderer, DMarkdown, UINode } from '@imperal/ui-kit';
 import type { LanguageMode } from '../types';
-import { EN_MESSAGES } from './i18n/en';
-import { RU_CORE_MESSAGES } from './i18n/ruCore';
-import { RU_VIEWS_MESSAGES } from './i18n/ruViews';
+import { FALLBACK_LOCALE, resolveLocaleCode, setCurrentLocale, translate, tx, type TxParams } from './i18n';
 
-export type ResolvedLocale = 'en' | 'ru';
+/** a language code there is a file for in src/locales (lib/i18n) */
+export type ResolvedLocale = string;
 
 export function resolveLocale(lang?: LanguageMode | string): ResolvedLocale {
-  if (lang === 'en') return 'en';
-  if (lang === 'ru') return 'ru';
-  if (typeof navigator !== 'undefined' && navigator.language) {
-    return navigator.language.toLowerCase().startsWith('ru') ? 'ru' : 'en';
-  }
-  return 'en';
+  return resolveLocaleCode(lang);
 }
-
-const MESSAGES: Record<ResolvedLocale, Record<string, string>> = {
-  en: EN_MESSAGES,
-  ru: {
-    ...RU_CORE_MESSAGES,
-    ...RU_VIEWS_MESSAGES,
-  },
-};
 
 interface I18nContextValue {
   locale: ResolvedLocale;
-  t: (key: string, fallback?: string) => string;
+  /** a text in the language on screen; the second argument is a fallback text or the {placeholder} values */
+  t: (key: string, fallbackOrParams?: string | TxParams) => string;
 }
 
-const I18nContext = createContext<I18nContextValue>({
-  locale: 'en',
-  t: (key: string, fallback?: string) => MESSAGES.en[key] ?? fallback ?? key,
-});
+const tFor = (locale: string) => (key: string, fallbackOrParams?: string | TxParams) =>
+  typeof fallbackOrParams === 'string'
+    ? translate(locale, key, undefined, fallbackOrParams)
+    : translate(locale, key, fallbackOrParams);
+
+const I18nContext = createContext<I18nContextValue>({ locale: FALLBACK_LOCALE, t: tFor(FALLBACK_LOCALE) });
 
 export const I18nProvider: React.FC<{
   language: LanguageMode | string;
   children: React.ReactNode;
 }> = ({ language, children }) => {
   const locale = resolveLocale(language);
+  // the language on screen for `tx` (lib/i18n), set before the children render so they read the new one
+  setCurrentLocale(locale);
   // the interface language goes with every request to Imperal (lib/acceptLanguage)
   useEffect(() => setUiLanguage(locale), [locale]);
-  const value = useMemo<I18nContextValue>(
-    () => ({
-      locale,
-      t: (key: string, fallback?: string) =>
-        MESSAGES[locale]?.[key] ?? MESSAGES.en[key] ?? fallback ?? key,
-    }),
-    [locale]
-  );
+  const value = useMemo<I18nContextValue>(() => ({ locale, t: tFor(locale) }), [locale]);
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 };
 
@@ -185,19 +169,18 @@ export function isPreviewRuntime(): boolean {
   return Boolean(new URLSearchParams(window.location.search).get('preview'));
 }
 
-export function formatUnixRelative(ts?: number | null, locale: ResolvedLocale = 'en'): string {
+export function formatUnixRelative(ts?: number | null): string {
   if (!ts || !Number.isFinite(ts)) return '-';
   const nowSec = Math.floor(Date.now() / 1000);
   const diff = Math.max(0, nowSec - Math.floor(ts));
-  const isRu = locale === 'ru';
-  if (diff < 10) return isRu ? 'только что' : 'just now';
-  if (diff < 60) return isRu ? `${diff} с назад` : `${diff}s ago`;
+  if (diff < 10) return tx('ui-helpers.just_now');
+  if (diff < 60) return tx('ui-helpers.s_ago', { diff });
   const mins = Math.floor(diff / 60);
-  if (mins < 60) return isRu ? `${mins} мин назад` : `${mins}m ago`;
+  if (mins < 60) return tx('ui-helpers.m_ago', { mins });
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return isRu ? `${hrs} ч назад` : `${hrs}h ago`;
+  if (hrs < 24) return tx('ui-helpers.h_ago', { hrs });
   const days = Math.floor(hrs / 24);
-  return isRu ? `${days} дн назад` : `${days}d ago`;
+  return tx('ui-helpers.d_ago', { days });
 }
 
 export function formatIsoShort(iso?: string | null): string {

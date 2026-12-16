@@ -20,7 +20,6 @@ export interface DesktopNavItem {
 
 export const DESKTOP_NAV_ITEMS: DesktopNavItem[] = [
   { id: 'conversation', labelKey: 'nav.conversation', shortcut: '⌘1', group: 'space', moduleKey: 'conversations' },
-  { id: 'coworking', labelKey: 'nav.coworking', shortcut: '⌘2', group: 'space', moduleKey: 'coworking' },
   { id: 'agents', labelKey: 'nav.agents', shortcut: '⌘3', group: 'space', moduleKey: 'agents' },
   { id: 'apps', labelKey: 'nav.apps', shortcut: '⌘4', group: 'ecosystem', moduleKey: 'apps' },
   { id: 'automations', labelKey: 'nav.automations', shortcut: '⌘5', group: 'ecosystem', moduleKey: 'automations' },
@@ -45,6 +44,8 @@ export interface DesktopShellContextValue {
   setActiveNav: (nav: NavSection) => void;
   activeExtAppId?: string | null;
   openExtApp?: (appId: string) => void;
+  /** pin an app to the rail or unpin it - the account's pinned_apps, as in the Panel (lib/pinnedApps) */
+  togglePinnedApp?: (appId: string) => Promise<void>;
   startLauncherOpen?: boolean;
   setStartLauncherOpen?: React.Dispatch<React.SetStateAction<boolean>>;
   toggleStartLauncher?: () => void;

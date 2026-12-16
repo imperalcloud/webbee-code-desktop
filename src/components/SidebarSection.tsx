@@ -1,5 +1,8 @@
 import React, { useCallback, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
+import { DBadge } from '@imperal/ui-kit';
+import { KitButton } from './KitButton';
+import { tx } from '../lib/i18n';
 
 /**
  * The one section of every sidebar in the app (owner 12-13: "all sidebars neatly divided, clear, with meaning").
@@ -32,9 +35,10 @@ export function useSectionOpen(id: string): [boolean, () => void] {
   return [open, toggle];
 }
 
+/** The one action of a section header: always the kit's ghost button with "+" (owner 12-16: one create action,
+ * not "📁 New" here, "+ New" there and "+ Add" elsewhere). The label says what, the title says it in full. */
 export interface SidebarSectionAction {
   label: string;
-  icon?: React.ReactNode;
   title: string;
   onClick: () => void;
   testId?: string;
@@ -50,15 +54,14 @@ export const SidebarSectionHeader: React.FC<{
   badge?: React.ReactNode;
   extra?: React.ReactNode;
   action?: SidebarSectionAction;
-  isRu?: boolean;
-}> = ({ icon, title, hint, count, open = true, onToggle, badge, extra, action, isRu }) => (
+}> = ({ icon, title, hint, count, open = true, onToggle, badge, extra, action }) => (
   <div className="group/sh flex items-center gap-1.5 h-9 px-1.5 min-w-0">
     <button
       type="button"
       onClick={onToggle}
       disabled={!onToggle}
       aria-expanded={open}
-      title={hint || (onToggle ? (open ? (isRu ? 'Свернуть' : 'Collapse') : isRu ? 'Развернуть' : 'Expand') : undefined)}
+      title={hint || (onToggle ? (open ? (tx('sidebarSection.collapse')) : tx('sidebarSection.expand')) : undefined)}
       className="flex items-center gap-1.5 min-w-0 text-left rounded-md enabled:hover:text-body text-muted transition-colors"
     >
       {onToggle && (
@@ -67,8 +70,8 @@ export const SidebarSectionHeader: React.FC<{
       {icon && <span className="shrink-0 text-primary [&>svg]:h-4 [&>svg]:w-4">{icon}</span>}
       <span className="text-sm font-semibold truncate">{title}</span>
       {typeof count === 'number' && (
-        <span className="shrink-0 min-w-[20px] h-[18px] px-1.5 rounded-full bg-[var(--imp-color-surface-2)] text-2xs font-medium text-muted inline-flex items-center justify-center tabular-nums">
-          {count}
+        <span className="shrink-0 tabular-nums">
+          <DBadge node={{ id: 'sidebar-section-count', type: 'Badge', props: { label: String(count), color: 'gray', size: 'sm' } }} />
         </span>
       )}
     </button>
@@ -76,17 +79,9 @@ export const SidebarSectionHeader: React.FC<{
     <span className="flex-1" />
     {extra}
     {action && (
-      <button
-        type="button"
-        data-testid={action.testId}
-        onClick={action.onClick}
-        title={action.title}
-        aria-label={action.title}
-        className="shrink-0 inline-flex items-center gap-1 h-6 px-2 rounded-md text-2xs font-medium text-primary hover:bg-[var(--imp-color-primary)]/12 transition-colors"
-      >
-        {action.icon && <span className="[&>svg]:h-3 [&>svg]:w-3">{action.icon}</span>}
-        <span>{action.label}</span>
-      </button>
+      <span className="shrink-0" data-testid={action.testId} title={action.title}>
+        <KitButton id={action.testId || 'sidebar-section-action'} label={action.label} icon="Plus" variant="ghost" onPress={action.onClick} />
+      </span>
     )}
   </div>
 );
@@ -97,7 +92,7 @@ export const sidebarSectionClass = 'flex flex-col gap-0.5 py-2 border-t border-h
 /** One row of a sidebar list (chat, agent, room): no box, soft hover, primary tint when chosen. */
 export const sidebarRowClass = (active: boolean) =>
   `group rounded-xl border px-2.5 py-2 transition-colors ${
-    active ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/40' : 'border-transparent hover:bg-card/70'
+    active ? 'bg-primary/12 border-primary/40' : 'border-transparent hover:bg-card/70'
   }`;
 
 /** What a sidebar section says when it is empty: quiet text, no frame. */
@@ -122,7 +117,7 @@ export const SidebarTop: React.FC<{
         data-testid={primary.testId}
         onClick={primary.onClick}
         title={primary.title}
-        className="flex-1 min-w-0 h-9 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary,#fff)] text-xs font-semibold hover:opacity-90 transition-opacity [&_svg]:h-3.5 [&_svg]:w-3.5"
+        className="button-base button-primary border text-sm flex-1 min-w-0 transition-opacity"
       >
         {primary.icon}
         <span className="truncate">{primary.label}</span>

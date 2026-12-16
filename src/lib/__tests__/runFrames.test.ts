@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { EN_MESSAGES } from '../i18n/en';
-import { RU_VIEWS_MESSAGES } from '../i18n/ruViews';
+import { translate } from '../i18n';
 import { friendlyChatError, isOutOfCredits, runFrame, stopReportLines } from '../runFrames';
 import { isAgentMessage, parseAgentMessage } from '../agentMessage';
 
-const en = (k: string) => EN_MESSAGES[k] ?? k;
-const ru = (k: string) => RU_VIEWS_MESSAGES[k] ?? k;
+const en = (k: string) => translate('en', k);
+const ru = (k: string) => translate('ru', k);
 
 describe('run frames (terminal parity, spec 2026-12-12 section 7)', () => {
   it('a pause ends the turn with the reason, so the spinner stops', () => {

@@ -1,5 +1,6 @@
 // Dual-Run Bridge: Seamless execution in Tauri v2 and pure Browser/Vitest
 
+import { tx } from './i18n';
 import type {
   AgentsBoardSaveResult,
   AgentsBoardsResponse,
@@ -151,14 +152,14 @@ export async function invokeCommand<T = unknown>(
         server_id: (args.serverId as string) || (args.id as string) || '',
         latency_ms: 0,
         tools_count: 0,
-        error: 'недоступно',
+        error: tx('bridge.unavailable'),
       } as unknown as T;
 
     // ─── PTY Terminal ──────────────────────────────────────────────────
     case 'pty_spawn':
       return {
         ok: false,
-        error: 'недоступно',
+        error: tx('bridge.unavailable'),
       } as unknown as T;
 
     case 'pty_write':
@@ -219,7 +220,7 @@ export async function invokeCommand<T = unknown>(
     case 'workspace_open_project':
     case 'fs_read_file':
     case 'fs_write_file':
-      throw new Error('недоступно: локальная файловая система доступна только в Tauri Desktop');
+      throw new Error(tx('bridge.local_fs'));
 
     case 'workspace_remove_project':
       return [] as WorkspaceProject[] as unknown as T;
@@ -253,7 +254,7 @@ export async function invokeCommand<T = unknown>(
 
     // ─── Native Local Agent Engine ─────────────────────────────────────
     case 'start_agent_turn':
-      throw new Error('недоступно: запуск локального агента требует среды Tauri Desktop');
+      throw new Error(tx('bridge.local_agent'));
 
     case 'respond_agent_confirm':
     case 'stop_agent_turn':
@@ -269,7 +270,7 @@ export async function invokeCommand<T = unknown>(
       return [] as unknown as T;
 
     case 'create_conversation':
-      throw new Error('недоступно: создание беседы требует подключения к шлюзу Imperal');
+      throw new Error(tx('bridge.create_chat'));
 
     case 'rename_conversation':
     case 'update_conversation':
@@ -282,7 +283,7 @@ export async function invokeCommand<T = unknown>(
       return {
         ok: false,
         status: 503,
-        error: 'недоступно: отправка сообщения требует подключения к шлюзу Imperal',
+        error: tx('bridge.send_message'),
       } as unknown as T;
 
     // ─── Unified File Bus v1 (/v1/files*) browser fallbacks ────────────
@@ -295,7 +296,7 @@ export async function invokeCommand<T = unknown>(
         unsupported: false,
         payment_required: false,
         file: null,
-        error: 'недоступно: загрузка файлов требует подключения к шлюзу Imperal',
+        error: tx('bridge.upload'),
       } as unknown as T;
 
     case 'files_list':
@@ -354,19 +355,19 @@ export async function invokeCommand<T = unknown>(
         phase: 'error',
         delta: '',
         done: true,
-        error: 'недоступно',
+        error: tx('bridge.unavailable'),
         cursor: '0-0',
       } as unknown as T;
 
     case 'chat_stop_turn':
-      return { ok: false, error: 'недоступно' } as unknown as T;
+      return { ok: false, error: tx('bridge.unavailable') } as unknown as T;
 
     case 'chat_start_turn_stream':
     case 'chat_stop_turn_stream':
       return false as unknown as T;
 
     case 'chat_get_messages':
-      return { ok: false, messages: [], error: 'недоступно' } as unknown as T;
+      return { ok: false, messages: [], error: tx('bridge.unavailable') } as unknown as T;
 
     // ─── Live Agents Room & Versioned Boards ───────────────────────────
     case 'get_agents_room': {
@@ -380,7 +381,7 @@ export async function invokeCommand<T = unknown>(
         nodes: [],
         links: [],
         counts: { work: 0, wait: 0, fail: 0, idle: 0 },
-        error: 'недоступно',
+        error: tx('bridge.unavailable'),
       };
       return resp as unknown as T;
     }
@@ -391,7 +392,7 @@ export async function invokeCommand<T = unknown>(
         version: 0,
         boards: [],
         names: {},
-        error: 'недоступно',
+        error: tx('bridge.unavailable'),
       };
       return resp as unknown as T;
     }
@@ -401,16 +402,16 @@ export async function invokeCommand<T = unknown>(
         ok: false,
         conflict: false,
         status: 503,
-        error: 'недоступно',
+        error: tx('bridge.unavailable'),
       };
       return resp as unknown as T;
     }
 
     case 'get_cloud_user_settings':
-      return { ok: false, error: 'недоступно' } as unknown as T;
+      return { ok: false, error: tx('bridge.unavailable') } as unknown as T;
 
     case 'update_cloud_user_settings':
-      throw new Error('недоступно: облачные настройки требуют подключения к шлюзу Imperal');
+      throw new Error(tx('bridge.cloud_settings'));
 
     // ─── Centralized Global Share & Coworking (browser fallback) ───────
     case 'list_shares':
@@ -448,12 +449,12 @@ export async function invokeCommand<T = unknown>(
 
     // ─── Automations, Extensions & Voice (browser fallback returns unavailable) ───
     case 'list_automations':
-      return { automations: [], items: [], ok: false, error: 'недоступно' } as unknown as T;
+      return { automations: [], items: [], ok: false, error: tx('bridge.unavailable') } as unknown as T;
 
     case 'pause_automation':
     case 'resume_automation':
     case 'delete_automation':
-      throw new Error('недоступно: управление автоматизациями требует подключения к шлюзу Imperal');
+      throw new Error(tx('bridge.automations'));
 
     case 'list_installed_extensions':
       return { extensions: [], apps: [] } as unknown as T;
@@ -465,7 +466,7 @@ export async function invokeCommand<T = unknown>(
     case 'install_marketplace_app':
     case 'uninstall_marketplace_app':
     case 'call_extension_action':
-      throw new Error('недоступно: управление расширениями требует подключения к шлюзу Imperal');
+      throw new Error(tx('bridge.extensions'));
 
     case 'voice_list_voices':
       return { voices: [] } as unknown as T;
@@ -486,7 +487,7 @@ export async function invokeCommand<T = unknown>(
     case 'voice_transcribe_audio':
     case 'voice_speak':
     case 'activate_conversation':
-      throw new Error('недоступно: действие требует подключения к шлюзу Imperal');
+      throw new Error(tx('bridge.action'));
 
     case 'get_orchestra_rooms':
     case 'act_orchestra_room':
@@ -496,7 +497,7 @@ export async function invokeCommand<T = unknown>(
         version: 0,
         rooms: [],
         conflict: false,
-        error: 'недоступно',
+        error: tx('bridge.unavailable'),
       } as unknown as T;
 
     case 'get_orchestra_session_rooms':
@@ -505,7 +506,7 @@ export async function invokeCommand<T = unknown>(
         ok: false,
         version: 0,
         in: [],
-        error: 'недоступно',
+        error: tx('bridge.unavailable'),
       } as unknown as T;
 
     case 'get_system_resources':
@@ -522,7 +523,7 @@ export async function invokeCommand<T = unknown>(
       } as unknown as T;
 
     default:
-      return { ok: false, error: 'недоступно', cmd } as unknown as T;
+      return { ok: false, error: tx('bridge.unavailable'), cmd } as unknown as T;
   }
 }
 

@@ -1,32 +1,17 @@
 import type { ActivityGroupEntry } from '../../components/FunctionCallBlock';
 import { guideLine } from '../../lib/proofs';
 import type { ConversationMessage } from '../../types';
+import { tx } from '../../lib/i18n';
 
-export function formatChatPhaseLabel(phase: string, isRu: boolean): string {
+// the phases with a label of their own: chatStreamSteps.phase.<phase> in the language files
+const PHASES_WITH_LABEL = new Set([
+  'context', 'brain', 'render', 'memory', 'routing', 'planning', 'plan', 'thinking', 'reasoning', 'progress', 'tool_call', 'tools', 'executing', 'generating', 'streaming', 'verifying', 'checking', 'working',
+]);
+
+export function formatChatPhaseLabel(phase: string): string {
   const key = phase.trim().toLowerCase();
-  const labels: Record<string, [string, string]> = {
-    context: ['Загрузка контекста', 'Loading context'],
-    brain: ['Обдумывание ответа', 'Thinking'],
-    render: ['Формирование ответа', 'Rendering response'],
-    memory: ['Поиск в памяти', 'Searching memory'],
-    routing: ['Выбор инструментов', 'Routing tools'],
-    planning: ['Планирование шагов', 'Planning steps'],
-    plan: ['Обновление плана', 'Updating plan'],
-    thinking: ['Анализ запроса', 'Analyzing request'],
-    reasoning: ['Обдумывание шага', 'Reasoning'],
-    progress: ['Выполнение шага', 'Step in progress'],
-    tool_call: ['Выполнение действия', 'Running tool'],
-    tools: ['Выполнение инструментов', 'Running tools'],
-    executing: ['Выполнение', 'Executing'],
-    generating: ['Формирование ответа', 'Drafting response'],
-    streaming: ['Генерация ответа', 'Streaming response'],
-    verifying: ['Проверка результата', 'Verifying result'],
-    checking: ['Проверка фактов', 'Checking facts'],
-    working: ['Обработка задачи', 'Working on request'],
-  };
-  const pair = labels[key];
-  if (pair) return isRu ? pair[0] : pair[1];
-  return phase.trim() || (isRu ? 'Обработка…' : 'Working…');
+  if (PHASES_WITH_LABEL.has(key)) return tx(`chatStreamSteps.phase.${key}`);
+  return phase.trim() || (tx('chatStreamSteps.working'));
 }
 
 export function completePendingSteps(
@@ -116,7 +101,6 @@ export function appendChatStreamStep(
   steps: ActivityGroupEntry[],
   eventName: string,
   data: Record<string, unknown>,
-  isRu: boolean,
   nowMs = Date.now()
 ): { phase?: string; changed: boolean } {
   const ev = eventName.trim().toLowerCase();
@@ -183,7 +167,7 @@ export function appendChatStreamStep(
 
     const label =
       String(data.label || data.message || data.text || data.detail || '').trim() ||
-      formatChatPhaseLabel(phase, isRu);
+      formatChatPhaseLabel(phase);
     const last = steps[steps.length - 1];
     if (last && last.kind === 'status' && last.phase === phase && last.text === label) {
       return { phase, changed: false };
@@ -266,7 +250,7 @@ export function appendChatStreamStep(
     if (ev === 'step_started' && !rawTool) {
       const label =
         (typeof data.intent === 'string' && data.intent.trim()) ||
-        formatChatPhaseLabel(stepKind || 'working', isRu);
+        formatChatPhaseLabel(stepKind || 'working');
       const id = rawId || `step_${nowMs}_${steps.length}`;
       const existing = steps.findIndex((s) => s.id === id);
       if (existing >= 0) {

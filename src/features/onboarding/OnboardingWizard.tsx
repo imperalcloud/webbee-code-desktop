@@ -9,8 +9,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useI18n } from '../../lib/ui-helpers';
 import type { DesktopEnabledModules, DesktopSettings } from '../../types';
+import { LOCALES, tx } from '../../lib/i18n';
 
 export interface OnboardingWizardProps {
   settings: DesktopSettings;
@@ -70,9 +70,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   onClose,
   isFirstRun = false,
 }) => {
-  const { locale } = useI18n();
-  const isRu = locale === 'ru';
-
   const [modules, setModules] = useState<DesktopEnabledModules>(() => ({
     ...DEFAULT_ENABLED_MODULES,
     ...(settings.enabled_modules || {}),
@@ -107,37 +104,33 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   }> = [
     {
       key: 'conversations',
-      label: isRu ? 'Разговоры и Webbee Code' : 'Conversations & Webbee Code',
-      desc: isRu
-        ? 'Единое пространство: чат, голос, файлы, сессии агентов и работа в папках'
-        : 'Unified workspace: chat, voice, files, agent sessions & local folder coding',
+      label: tx('onboardingWizard.conversations_webbee_code'),
+      desc: tx('onboardingWizard.unified_workspace_chat_voice_files'),
       icon: <MessageSquare className="h-4 w-4 text-primary" />,
       locked: true,
     },
     {
       key: 'coworking',
-      label: isRu ? 'Коворкинг и шаринг' : 'Coworking & Sharing',
-      desc: isRu
-        ? 'Команда, общие проекты, права доступа и роли'
-        : 'Team workspaces, shared projects, permissions & roles',
+      label: tx('onboardingWizard.coworking_sharing'),
+      desc: tx('onboardingWizard.team_workspaces_shared_projects_permissions'),
       icon: <Users className="h-4 w-4 text-primary" />,
     },
     {
       key: 'apps',
-      label: isRu ? 'Приложения и Маркетплейс' : 'Apps & Marketplace',
-      desc: isRu ? 'Установленные расширения и каталог (Start / ⌘K)' : 'Installed extensions & catalog (Start / ⌘K)',
+      label: tx('onboardingWizard.apps_marketplace'),
+      desc: tx('onboardingWizard.installed_extensions_catalog_start_k'),
       icon: <ShoppingBag className="h-4 w-4 text-primary" />,
     },
     {
       key: 'agents',
-      label: isRu ? 'Агенты' : 'Agents',
-      desc: isRu ? 'Доски, связи и живой флот агентов' : 'Boards, links & live agent fleet',
+      label: tx('onboardingWizard.agents'),
+      desc: tx('onboardingWizard.boards_links_live_agent_fleet'),
       icon: <Bot className="h-4 w-4 text-primary" />,
     },
     {
       key: 'automations',
-      label: isRu ? 'Автоматизации' : 'Automations',
-      desc: isRu ? 'Фоновые сценарии и триггеры' : 'Background triggers & workflows',
+      label: tx('onboardingWizard.automations'),
+      desc: tx('onboardingWizard.background_triggers_workflows'),
       icon: <Clock className="h-4 w-4 text-primary" />,
     },
   ];
@@ -171,22 +164,20 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={isRu ? 'Настройка Webbee Desktop' : 'Configure Webbee Desktop'}
+      aria-label={tx('onboardingWizard.configure_webbee_desktop')}
     >
-      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-hair bg-panel shadow-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-hair flex items-center justify-between gap-3 shrink-0">
+      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col surface-overlay border overflow-hidden">
+        <div className="px-5 py-4 border-b divide-hairline flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-9 w-9 rounded-xl bg-[var(--imp-color-primary)]/15 border border-[var(--imp-color-primary)]/35 flex items-center justify-center text-primary shrink-0">
+            <div className="h-9 w-9 rounded-xl bg-primary/15 border border-primary/35 flex items-center justify-center text-primary shrink-0">
               <Sparkles className="h-4 w-4" />
             </div>
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-body truncate">
-                {isRu ? 'Настройте пространство Webbee Desktop' : 'Choose what you need in Webbee Desktop'}
+                {tx('onboardingWizard.choose_what_you_need_in')}
               </h2>
               <p className="text-xs text-muted truncate">
-                {isRu
-                  ? 'Отключённые разделы не загружаются и не загромождают интерфейс - их всегда можно вернуть в настройках.'
-                  : 'Disabled sections are not loaded and stay out of your way - you can change this anytime in Settings.'}
+                {tx('onboardingWizard.disabled_sections_are_not_loaded')}
               </p>
             </div>
           </div>
@@ -194,8 +185,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-muted hover:text-body hover:bg-card transition-colors"
-              aria-label={isRu ? 'Закрыть' : 'Close'}
+              data-size="xs" className="button-ghost icon-btn"
+              aria-label={tx('onboardingWizard.close')}
             >
               <X className="h-4 w-4" />
             </button>
@@ -206,29 +197,25 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           {/* Presets */}
           <div>
             <div className="text-xs font-semibold uppercase tracking-wider text-subtle mb-2">
-              {isRu ? 'Быстрый выбор профиля' : 'Quick profile'}
+              {tx('onboardingWizard.quick_profile')}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {(
                 [
                   {
                     id: 'chat_only',
-                    title: isRu ? 'Минимальный' : 'Minimal',
-                    desc: isRu ? 'Разговоры и Приложения — ничего лишнего' : 'Conversations & Apps — ultra-clean setup',
+                    title: tx('onboardingWizard.minimal'),
+                    desc: tx('onboardingWizard.conversations_apps_ultra_clean_setup'),
                   },
                                     {
                     id: 'focused',
-                    title: isRu ? 'С агентами' : 'With Agents',
-                    desc: isRu
-                      ? 'Разговоры, Коворкинг, Приложения и Агенты'
-                      : 'Conversations, Coworking, Apps & Agents',
+                    title: tx('onboardingWizard.with_agents'),
+                    desc: tx('onboardingWizard.conversations_coworking_apps_agents'),
                   },
                   {
                     id: 'full',
-                    title: isRu ? 'Всё включено' : 'Full Cloud OS',
-                    desc: isRu
-                      ? 'Разговоры, Коворкинг, Приложения, Агенты и Автоматизации'
-                      : 'Conversations, Coworking, Apps, Agents & Automations',
+                    title: tx('onboardingWizard.full_cloud_os'),
+                    desc: tx('onboardingWizard.conversations_coworking_apps_agents_automations'),
                   },
                 ] as const
               ).map((preset) => {
@@ -239,10 +226,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     type="button"
                     onClick={() => setModules({ ...PRESETS[preset.id] })}
                     className={`p-3 rounded-xl border text-left transition-colors ${
-                      selected
-                        ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12'
-                        : 'border-hair bg-app hover:border-default'
-                    }`}
+ selected
+ ? 'state-selected'
+ : 'border-hair bg-app hover:border-default'
+ }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-body">{preset.title}</span>
@@ -258,7 +245,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           {/* Individual Modules */}
           <div>
             <div className="text-xs font-semibold uppercase tracking-wider text-subtle mb-2">
-              {isRu ? 'Модули приложения' : 'Workspace modules'}
+              {tx('onboardingWizard.workspace_modules')}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {moduleList.map((item) => {
@@ -275,10 +262,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       }))
                     }
                     className={`flex items-center justify-between gap-3 p-3 rounded-xl border text-left transition-colors ${
-                      checked
-                        ? 'border-[var(--imp-color-primary)]/45 bg-app'
-                        : 'border-hair bg-app/50 opacity-75 hover:opacity-100'
-                    } ${item.locked ? 'cursor-default' : 'cursor-pointer'}`}
+ checked
+ ? 'border-primary/45 bg-app'
+ : 'border-hair bg-app/50 opacity-75 hover:opacity-100'
+ } ${item.locked ? 'cursor-default' : 'cursor-pointer'}`}
                   >
                     <div className="flex items-start gap-2.5 min-w-0">
                       <div className="mt-0.5 shrink-0">{item.icon}</div>
@@ -289,8 +276,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     </div>
                     <span
                       className={`h-5 w-9 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
-                        checked ? 'bg-primary justify-end' : 'bg-card border border-hair justify-start'
-                      }`}
+ checked ? 'bg-primary justify-end' : 'bg-card border border-hair justify-start'
+ }`}
                     >
                       <span className="h-3.5 w-3.5 rounded-full bg-white shadow-xs" />
                     </span>
@@ -301,33 +288,37 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           </div>
 
           {/* Theme & Language */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-hair">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t divide-hairline">
             <div>
               <label className="text-xs font-semibold text-muted block mb-1.5">
-                {isRu ? 'Язык интерфейса' : 'Language'}
+                {tx('onboardingWizard.language')}
               </label>
               <select
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as DesktopSettings['language'])}
-                className="w-full rounded-lg border border-hair bg-app px-3 py-2 text-xs text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                data-size="sm" className="control-base w-full"
               >
-                <option value="en">English</option>
-                <option value="ru">Русский</option>
-                <option value="auto">{isRu ? 'Авто (система)' : 'Auto (System)'}</option>
+                {/* every language there is a file for in src/locales */}
+                {LOCALES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.name}
+                  </option>
+                ))}
+                <option value="auto">{tx('onboardingWizard.auto_system')}</option>
               </select>
             </div>
             <div>
               <label className="text-xs font-semibold text-muted block mb-1.5">
-                {isRu ? 'Тема оформления' : 'Theme'}
+                {tx('onboardingWizard.theme')}
               </label>
               <select
                 value={theme}
                 onChange={(e) => setTheme(e.target.value as DesktopSettings['theme'])}
-                className="w-full rounded-lg border border-hair bg-app px-3 py-2 text-xs text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                data-size="sm" className="control-base w-full"
               >
-                <option value="system">{isRu ? 'Системная' : 'System'}</option>
-                <option value="dark">{isRu ? 'Тёмная' : 'Dark'}</option>
-                <option value="light">{isRu ? 'Светлая' : 'Light'}</option>
+                <option value="system">{tx('onboardingWizard.system')}</option>
+                <option value="dark">{tx('onboardingWizard.dark')}</option>
+                <option value="light">{tx('onboardingWizard.light')}</option>
               </select>
             </div>
           </div>
@@ -335,9 +326,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
         <div className="px-5 py-3.5 border-t border-hair bg-app/70 flex items-center justify-between gap-3 shrink-0">
           <span className="text-xs text-muted">
-            {isRu
-              ? `Активно модулей: ${VISIBLE_MODULE_KEYS.filter((k) => modules[k]).length} из ${VISIBLE_MODULE_KEYS.length}`
-              : `${VISIBLE_MODULE_KEYS.filter((k) => modules[k]).length} of ${VISIBLE_MODULE_KEYS.length} modules active`}
+            {tx('onboardingWizard.of_modules_active', { p: VISIBLE_MODULE_KEYS.filter((k) => modules[k]).length, VISIBLE_MODULE_KEYSCount: VISIBLE_MODULE_KEYS.length })}
           </span>
           <div className="flex items-center gap-2">
             {isFirstRun && (
@@ -345,9 +334,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 type="button"
                 disabled={saving}
                 onClick={() => void onComplete({ ...DEFAULT_ENABLED_MODULES }, { onboarding_completed: true })}
-                className="px-3 py-2 rounded-xl border border-hair bg-panel text-xs font-medium text-muted hover:text-body transition-colors"
+                className="button-base button-secondary text-sm"
               >
-                {isRu ? 'Пропустить' : 'Skip'}
+                {tx('onboardingWizard.skip')}
               </button>
             )}
             <button
@@ -355,10 +344,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               disabled={saving}
               onClick={() => void handleFinish()}
               data-testid="onboarding-finish-btn"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity"
+              className="button-base button-primary border text-sm transition-opacity"
             >
               <Check className="h-3.5 w-3.5" />
-              <span>{saving ? (isRu ? 'Сохранение...' : 'Saving...') : isRu ? 'Готово' : 'Start using Webbee'}</span>
+              <span>{saving ? (tx('onboardingWizard.saving')) : tx('onboardingWizard.start_using_webbee')}</span>
             </button>
           </div>
         </div>

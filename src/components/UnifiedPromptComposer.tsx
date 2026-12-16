@@ -24,6 +24,7 @@ import {
   formatVoiceSpeed,
   type VoicePlaybackSpeed,
 } from '../features/mobile/mobileVoice';
+import { tx } from '../lib/i18n';
 
 export type UnifiedComposerMode = 'chat' | 'agent';
 export type UnifiedSendShortcut = 'enter' | 'mod_enter';
@@ -141,7 +142,6 @@ export interface UnifiedPromptComposerProps {
   hideSendWhenEmpty?: boolean;
 
   /** Localization & labels */
-  isRu?: boolean;
   sendLabel?: string;
   queueLabel?: string;
   stopLabel?: string;
@@ -202,7 +202,6 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
   bottomBarLeft,
   bottomBarRight,
   hideSendWhenEmpty = false,
-  isRu = false,
   sendLabel,
   queueLabel,
   stopLabel,
@@ -260,21 +259,15 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
   const modKeyLabel = isMac ? '⌘↵' : 'Ctrl+↵';
 
   const resolvedSendTitle = isRecording
-    ? isRu
-      ? 'Завершить и отправить голос'
-      : 'Finish & send voice'
+    ? tx('unifiedPromptComposer.finish_send_voice')
     : running && allowQueue
-      ? queueLabel || (isRu ? 'Добавить в очередь' : 'Queue follow-up')
+      ? queueLabel || (tx('unifiedPromptComposer.queue_follow_up'))
       : sendLabel ||
         (sendShortcut === 'mod_enter'
-          ? isRu
-            ? `Отправить (${modKeyLabel})`
-            : `Send (${modKeyLabel})`
-          : isRu
-            ? 'Отправить (Enter)'
-            : 'Send (Enter)');
+          ? tx('unifiedPromptComposer.send', { modKeyLabel })
+          : tx('unifiedPromptComposer.send_enter'));
 
-  const resolvedStopTitle = stopLabel || (isRu ? 'Остановить' : 'Stop');
+  const resolvedStopTitle = stopLabel || (tx('unifiedPromptComposer.stop'));
 
   const triggerAttach = () => {
     if (onAttachClick) {
@@ -303,9 +296,9 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
         type="button"
         data-testid={`${testIdPrefix}-live-voice`}
         onClick={onOpenLiveVoice}
-        aria-label={isRu ? 'Живой разговор' : 'Live Voice'}
-        title={isRu ? 'Живой разговор' : 'Live Voice'}
-        className="shrink-0 min-h-[44px] min-w-[44px] h-[44px] w-[44px] rounded-full flex items-center justify-center bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] shadow-sm active:scale-95 transition-transform"
+        aria-label={tx('unifiedPromptComposer.live_voice')}
+        title={tx('unifiedPromptComposer.live_voice')}
+        className="icon-btn button-primary"
       >
         <AudioLines className="h-5 w-5" />
       </button>
@@ -315,8 +308,8 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
     <div
       data-composer-mode={mode}
       className="relative shrink-0 min-w-0 max-w-full overflow-x-clip bg-app px-3 pt-2 pb-3 sm:px-4 sm:pt-2.5 sm:pb-4 md:px-6
-        before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6
-        before:bg-gradient-to-t before:from-[var(--imp-color-surface-0)] before:to-transparent"
+ before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6
+ before:bg-gradient-to-t before:from-app before:to-transparent"
     >
       <div className="mx-auto w-full max-w-3xl min-w-0 relative">
         {aboveSlot}
@@ -329,7 +322,6 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
             onRetry={onRetryAttachment}
             onAddMore={allowAttachments && !attachDisabled ? triggerAttach : undefined}
             addMoreDisabled={attachDisabled}
-            isRu={isRu}
             removeTitle={removeAttachmentTitle}
             retryTitle={retryAttachmentTitle}
             testIdPrefix={testIdPrefix}
@@ -340,24 +332,22 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
         {allowQueue && queue.length > 0 && (
           <div
             data-testid={queueTestId}
-            className="mb-2 rounded-2xl border border-hair bg-panel/95 px-3 py-2 flex flex-col gap-1.5 shadow-sm"
+            className="mb-2 surface px-3 py-2 flex flex-col gap-1.5"
           >
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-body inline-flex items-center gap-1.5">
                 <span className="status-dot status-dot-wait" />
                 <span>
-                  {isRu
-                    ? `Очередь сообщений (${queue.length})`
-                    : `Queued follow-ups (${queue.length})`}
+                  {tx('unifiedPromptComposer.queued_follow_ups', { queueCount: queue.length })}
                 </span>
               </span>
               {queue.length > 1 && onClearQueue && (
                 <button
                   type="button"
                   onClick={onClearQueue}
-                  className="text-2xs text-muted hover:text-[var(--imp-color-danger)] transition-colors"
+                  className="text-2xs text-muted hover:text-danger transition-colors"
                 >
-                  {isRu ? 'Очистить всё' : 'Clear all'}
+                  {tx('unifiedPromptComposer.clear_all')}
                 </button>
               )}
             </div>
@@ -365,10 +355,10 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
               {queue.map((q, idx) => (
                 <div
                   key={q.id}
-                  className="flex items-center justify-between gap-2 rounded-xl bg-app border border-hair px-2.5 py-1 text-xs"
+                  className="flex items-center justify-between gap-2 surface border px-2.5 py-1 text-xs"
                 >
                   <span className="min-w-0 truncate text-body">
-                    <span className="font-mono text-2xs text-[var(--imp-color-primary)] mr-1.5">
+                    <span className="font-mono text-2xs text-primary mr-1.5">
                       #{idx + 1}
                     </span>
                     {q.text}
@@ -377,8 +367,8 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                     <button
                       type="button"
                       onClick={() => onRemoveQueued(q.id)}
-                      className="p-0.5 rounded text-muted hover:text-[var(--imp-color-danger)] shrink-0"
-                      aria-label={isRu ? 'Убрать из очереди' : 'Remove from queue'}
+                      data-size="xs" className="icon-btn button-ghost-danger"
+                      aria-label={tx('unifiedPromptComposer.remove_from_queue')}
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -413,9 +403,9 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                   }
                 : undefined
             }
-            className={`composer-field relative flex-1 flex flex-col gap-1.5 rounded-[1.35rem] border px-2.5 sm:px-3.5 py-2 min-w-0 max-w-full ${
-              dragOver ? 'is-drop-target' : ''
-            } ${isRecording ? 'is-recording' : ''}`}
+            className={`composer-field relative flex-1 flex flex-col gap-1.5 p-1.5 min-w-0 max-w-full ${
+ dragOver ? 'is-drop-target' : ''
+ } ${isRecording ? 'is-recording' : ''}`}
           >
             {onAttachFiles && (
               <input
@@ -437,7 +427,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
             {isRecording && voice ? (
               <div
                 data-testid={`${testIdPrefix}-voice-equalizer`}
-                className="flex items-center justify-between gap-2 min-h-[44px] sm:min-h-[36px] min-w-0 px-0.5"
+                className="flex items-center justify-between gap-2 min-w-0 px-0.5"
               >
                 {/* Cancel Recording (left, Telegram style) */}
                 {voice.onCancelRecord && (
@@ -445,9 +435,9 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                     type="button"
                     data-testid={`${testIdPrefix}-voice-cancel`}
                     onClick={voice.onCancelRecord}
-                    className="shrink-0 min-h-[44px] min-w-[44px] sm:min-h-[34px] sm:min-w-[34px] rounded-xl inline-flex items-center justify-center text-muted hover:text-[var(--imp-color-danger)] hover:bg-card transition-colors"
-                    title={isRu ? 'Отменить запись (Esc)' : 'Cancel recording (Esc)'}
-                    aria-label={isRu ? 'Отменить запись' : 'Cancel recording'}
+                    className="icon-btn button-ghost-danger"
+                    title={tx('unifiedPromptComposer.cancel_recording_esc')}
+                    aria-label={tx('unifiedPromptComposer.cancel_recording')}
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -455,10 +445,10 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
 
                 {/* Pulsing Rec Dot + Live mm:ss Timer + Spectrum Equalizer */}
                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[var(--imp-color-danger)] animate-pulse shrink-0" />
+                  <span className="status-dot status-dot-fail animate-pulse shrink-0" />
                   <span
                     data-testid={`${testIdPrefix}-voice-timer`}
-                    className="text-xs font-mono font-semibold tabular-nums text-[var(--imp-color-danger)] shrink-0"
+                    className="text-xs font-mono font-semibold tabular-nums text-danger shrink-0"
                   >
                     {formatTimerMmSs(voice.elapsedSec ?? 0)}
                   </span>
@@ -478,28 +468,16 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                     type="button"
                     data-testid={`${testIdPrefix}-voice-autosend-toggle`}
                     onClick={voice.onToggleAutoSend}
-                    className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-                      voice.autoSend
-                        ? 'border-[var(--imp-color-primary)]/45 bg-[var(--imp-color-primary)]/14 text-[var(--imp-color-primary)]'
-                        : 'border-hair bg-app text-muted hover:text-body'
-                    }`}
+                    data-size="xs" className={`button-base button-secondary pill-shape shrink-0 ${voice.autoSend ? 'state-selected text-primary' : ''}`}
                     title={
                       voice.autoSend
-                        ? isRu
-                          ? 'Отправлять сразу после распознавания'
-                          : 'Send immediately after transcription'
-                        : isRu
-                          ? 'Вставлять текст в поле ввода'
-                          : 'Insert recognized text into input'
+                        ? tx('unifiedPromptComposer.send_immediately_after_transcription')
+                        : tx('unifiedPromptComposer.insert_recognized_text_into_input')
                     }
                   >
                     {voice.autoSend
-                      ? isRu
-                        ? 'Сразу'
-                        : 'Auto-send'
-                      : isRu
-                        ? 'В текст'
-                        : 'To draft'}
+                      ? tx('unifiedPromptComposer.auto_send')
+                      : tx('unifiedPromptComposer.to_draft')}
                   </button>
                 )}
 
@@ -509,9 +487,9 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                     type="button"
                     data-testid={`${testIdPrefix}-voice-stop-draft`}
                     onClick={voice.onToggleRecord}
-                    className="shrink-0 min-h-[44px] min-w-[44px] sm:min-h-[34px] sm:min-w-[34px] rounded-xl inline-flex items-center justify-center border border-hair bg-app text-body hover:bg-card transition-colors"
-                    title={isRu ? 'Остановить в текст' : 'Stop to draft'}
-                    aria-label={isRu ? 'Остановить в текст' : 'Stop to draft'}
+                    className="icon-btn button-secondary"
+                    title={tx('unifiedPromptComposer.stop_to_draft')}
+                    aria-label={tx('unifiedPromptComposer.stop_to_draft')}
                   >
                     <Square className="h-3.5 w-3.5 fill-current" />
                   </button>
@@ -524,7 +502,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                   onClick={handlePrimarySubmit}
                   aria-label={resolvedSendTitle}
                   title={resolvedSendTitle}
-                  className="shrink-0 min-h-[44px] min-w-[44px] sm:min-h-[34px] sm:min-w-[34px] rounded-xl flex items-center justify-center bg-[var(--imp-color-primary)] hover:opacity-90 text-[var(--imp-color-text-on-primary)] transition-all active:scale-95"
+                  className="icon-btn button-primary"
                 >
                   <ArrowUp className="h-4 w-4" />
                 </button>
@@ -538,13 +516,11 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                     data-testid={`${testIdPrefix}-attach`}
                     onClick={triggerAttach}
                     disabled={attachDisabled}
-                    className={`shrink-0 min-h-[44px] min-w-[44px] sm:min-h-[34px] sm:min-w-[34px] rounded-xl flex items-center justify-center transition-colors ${
-                      attachments.length > 0 || attachActive
-                        ? 'text-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12'
-                        : 'text-muted hover:text-body hover:bg-card'
-                    } disabled:opacity-50`}
-                    title={attachTitle || (isRu ? 'Прикрепить файл' : 'Attach file')}
-                    aria-label={attachTitle || (isRu ? 'Прикрепить файл' : 'Attach file')}
+                    className={`icon-btn button-ghost ${
+ attachments.length > 0 || attachActive ? 'text-primary' : ''
+ }`}
+                    title={attachTitle || (tx('unifiedPromptComposer.attach_file'))}
+                    aria-label={attachTitle || (tx('unifiedPromptComposer.attach_file'))}
                   >
                     <Paperclip className="h-4 w-4" />
                   </button>
@@ -598,10 +574,10 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                   placeholder={
                     isTranscribing
                       ? voice?.transcribingTitle ||
-                        (isRu ? 'Распознаём речь…' : 'Transcribing speech…')
+                        (tx('unifiedPromptComposer.transcribing_speech'))
                       : placeholder
                   }
-                  className="flex-1 min-w-0 bg-transparent text-body text-sm leading-relaxed resize-none overflow-y-hidden overflow-x-hidden whitespace-pre-wrap break-words [overflow-wrap:anywhere] focus:outline-none min-h-[36px] sm:min-h-[34px] max-h-[160px] py-1.5 px-1 placeholder:text-subtle select-text"
+                  className="flex-1 min-w-0 bg-transparent text-body text-sm leading-5 resize-none overflow-y-hidden overflow-x-hidden whitespace-pre-wrap break-words [overflow-wrap:anywhere] focus:outline-none min-h-9 max-h-[160px] py-2 px-1 placeholder:text-subtle select-text"
                 />
 
                 {inlineActionsSlot}
@@ -614,13 +590,11 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                       data-testid={`${testIdPrefix}-settings-trigger`}
                       onClick={() => setSettingsOpen((v) => !v)}
                       aria-expanded={settingsOpen}
-                      aria-label={isRu ? 'Настройки ввода и голоса' : 'Input & voice settings'}
-                      title={isRu ? 'Настройки ввода и голоса' : 'Input & voice settings'}
-                      className={`shrink-0 min-h-[44px] min-w-[44px] sm:min-h-[34px] sm:min-w-[34px] rounded-xl flex items-center justify-center transition-colors ${
-                        settingsOpen
-                          ? 'text-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12'
-                          : 'text-muted hover:text-body hover:bg-card'
-                      }`}
+                      aria-label={tx('unifiedPromptComposer.input_voice_settings')}
+                      title={tx('unifiedPromptComposer.input_voice_settings')}
+                      className={`icon-btn button-ghost ${
+ settingsOpen ? 'text-primary' : ''
+ }`}
                     >
                       <SlidersHorizontal className="h-4 w-4" />
                     </button>
@@ -628,20 +602,16 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                     {settingsOpen && (
                       <div
                         data-testid={`${testIdPrefix}-settings-popover`}
-                        className="absolute right-0 bottom-full mb-2 z-50 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-hair bg-panel shadow-2xl p-3 flex flex-col gap-3 text-xs"
+                        className="absolute right-0 bottom-full mb-2 z-50 w-72 max-w-[calc(100vw-1.5rem)] surface-overlay border p-3 flex flex-col gap-3 text-xs"
                       >
                         <div className="flex items-center justify-between">
                           <span className="font-semibold text-body">
-                            {isRu ? 'Настройки ввода' : 'Composer Settings'}
+                            {tx('unifiedPromptComposer.composer_settings')}
                           </span>
-                          <span className="text-2xs font-mono uppercase px-1.5 py-0.5 rounded-md bg-app border border-hair text-muted">
+                          <span className="text-2xs font-mono uppercase px-1.5 py-0.5 surface border text-muted">
                             {mode === 'agent'
-                              ? isRu
-                                ? 'Агент'
-                                : 'Agent'
-                              : isRu
-                                ? 'Чат'
-                                : 'Chat'}
+                              ? tx('unifiedPromptComposer.agent')
+                              : tx('unifiedPromptComposer.chat')}
                           </span>
                         </div>
 
@@ -649,14 +619,14 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                         {preferences && (
                           <div className="flex flex-col gap-1.5">
                             <span className="text-2xs font-semibold uppercase tracking-wider text-subtle flex items-center gap-1">
-                              <CornerDownLeft className="h-3 w-3 text-[var(--imp-color-primary)]" />
-                              <span>{isRu ? 'Отправка сообщения' : 'Send shortcut'}</span>
+                              <CornerDownLeft className="h-3 w-3 text-primary" />
+                              <span>{tx('unifiedPromptComposer.send_shortcut')}</span>
                             </span>
-                            <div className="grid grid-cols-2 gap-1 rounded-xl bg-app border border-hair p-1">
+                            <div className="grid grid-cols-2 gap-1 surface border p-1">
                               {(
                                 [
-                                  ['enter', 'Enter', isRu ? 'Shift+↵ перенос' : 'Shift+↵ newline'],
-                                  ['mod_enter', modKeyLabel, isRu ? '↵ перенос' : '↵ newline'],
+                                  ['enter', 'Enter', tx('unifiedPromptComposer.shift_newline')],
+                                  ['mod_enter', modKeyLabel, tx('unifiedPromptComposer.newline')],
                                 ] as const
                               ).map(([val, title, sub]) => {
                                 const active = preferences.sendShortcut === val;
@@ -667,18 +637,18 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                                     data-testid={`${testIdPrefix}-shortcut-${val}`}
                                     onClick={() => preferences.onChangeSendShortcut(val)}
                                     className={`px-2 py-1.5 rounded-lg text-left transition-colors ${
-                                      active
-                                        ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
-                                        : 'text-muted hover:text-body hover:bg-card'
-                                    }`}
+ active
+ ? 'bg-primary text-on-primary'
+ : 'text-muted hover:text-body hover:bg-card'
+ }`}
                                   >
                                     <div className="font-semibold text-xs leading-tight">
                                       {title}
                                     </div>
                                     <div
                                       className={`text-2xs leading-tight mt-0.5 ${
-                                        active ? 'opacity-85' : 'text-subtle'
-                                      }`}
+ active ? 'opacity-85' : 'text-subtle'
+ }`}
                                     >
                                       {sub}
                                     </div>
@@ -693,14 +663,14 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                         {allowVoice && voice?.onToggleAutoSend && (
                           <div className="flex flex-col gap-1.5">
                             <span className="text-2xs font-semibold uppercase tracking-wider text-subtle flex items-center gap-1">
-                              <Mic className="h-3 w-3 text-[var(--imp-color-primary)]" />
-                              <span>{isRu ? 'Голосовой ввод' : 'Voice dictation'}</span>
+                              <Mic className="h-3 w-3 text-primary" />
+                              <span>{tx('unifiedPromptComposer.voice_dictation')}</span>
                             </span>
-                            <div className="grid grid-cols-2 gap-1 rounded-xl bg-app border border-hair p-1">
+                            <div className="grid grid-cols-2 gap-1 surface border p-1">
                               {(
                                 [
-                                  [false, isRu ? 'В поле ввода' : 'Insert to draft'],
-                                  [true, isRu ? 'Отправлять сразу' : 'Send immediately'],
+                                  [false, tx('unifiedPromptComposer.insert_to_draft')],
+                                  [true, tx('unifiedPromptComposer.send_immediately')],
                                 ] as const
                               ).map(([auto, label]) => {
                                 const active = Boolean(voice.autoSend) === auto;
@@ -714,10 +684,10 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                                       }
                                     }}
                                     className={`px-2 py-1.5 rounded-lg text-xs font-medium transition-colors text-center ${
-                                      active
-                                        ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
-                                        : 'text-muted hover:text-body hover:bg-card'
-                                    }`}
+ active
+ ? 'bg-primary text-on-primary'
+ : 'text-muted hover:text-body hover:bg-card'
+ }`}
                                   >
                                     {label}
                                   </button>
@@ -734,16 +704,16 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                               {preferences.ttsMode === 'off' ? (
                                 <VolumeX className="h-3 w-3 text-muted" />
                               ) : (
-                                <Volume2 className="h-3 w-3 text-[var(--imp-color-primary)]" />
+                                <Volume2 className="h-3 w-3 text-primary" />
                               )}
-                              <span>{isRu ? 'Озвучка ответов' : 'Voice replies (TTS)'}</span>
+                              <span>{tx('unifiedPromptComposer.voice_replies_tts')}</span>
                             </span>
-                            <div className="grid grid-cols-3 gap-1 rounded-xl bg-app border border-hair p-1">
+                            <div className="grid grid-cols-3 gap-1 surface border p-1">
                               {(
                                 [
-                                  ['off', isRu ? 'Выкл' : 'Off'],
-                                  ['when_spoken', isRu ? 'На голос' : 'On voice'],
-                                  ['always', isRu ? 'Всегда' : 'Always'],
+                                  ['off', tx('unifiedPromptComposer.off')],
+                                  ['when_spoken', tx('unifiedPromptComposer.on_voice')],
+                                  ['always', tx('unifiedPromptComposer.always')],
                                 ] as const
                               ).map(([val, label]) => {
                                 const active = preferences.ttsMode === val;
@@ -754,10 +724,10 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                                     data-testid={`${testIdPrefix}-tts-mode-${val}`}
                                     onClick={() => preferences.onChangeTtsMode?.(val)}
                                     className={`px-2 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                                      active
-                                        ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
-                                        : 'text-muted hover:text-body hover:bg-card'
-                                    }`}
+ active
+ ? 'bg-primary text-on-primary'
+ : 'text-muted hover:text-body hover:bg-card'
+ }`}
                                   >
                                     {label}
                                   </button>
@@ -771,12 +741,12 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                         {preferences?.ttsSpeed && preferences.onChangeTtsSpeed && (
                           <div className="flex flex-col gap-1.5">
                             <div className="flex items-center justify-between text-2xs font-semibold uppercase tracking-wider text-subtle">
-                              <span>{isRu ? 'Скорость голоса' : 'Voice speed'}</span>
-                              <span className="font-mono text-[var(--imp-color-primary)]">
+                              <span>{tx('unifiedPromptComposer.voice_speed')}</span>
+                              <span className="font-mono text-primary">
                                 {formatVoiceSpeed(preferences.ttsSpeed)}
                               </span>
                             </div>
-                            <div className="grid grid-cols-5 gap-1 rounded-xl bg-app border border-hair p-1">
+                            <div className="grid grid-cols-5 gap-1 surface border p-1">
                               {VOICE_SPEED_OPTIONS.map((spd) => {
                                 const active = preferences.ttsSpeed === spd;
                                 return (
@@ -786,10 +756,10 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                                     data-testid={`${testIdPrefix}-tts-speed-${spd}`}
                                     onClick={() => preferences.onChangeTtsSpeed?.(spd)}
                                     className={`py-1 rounded-lg text-xs font-mono font-medium transition-colors ${
-                                      active
-                                        ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
-                                        : 'text-muted hover:text-body hover:bg-card'
-                                    }`}
+ active
+ ? 'bg-primary text-on-primary'
+ : 'text-muted hover:text-body hover:bg-card'
+ }`}
                                   >
                                     {formatVoiceSpeed(spd)}
                                   </button>
@@ -802,7 +772,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                         {/* Scenario-specific extra actions (e.g. Telegram link, workspace folder) */}
                         {settingsExtraSlot && (
                           <div
-                            className="pt-2 border-t border-hair flex flex-col gap-1"
+                            className="pt-2 border-t divide-hairline flex flex-col gap-1"
                             onClick={() => setSettingsOpen(false)}
                           >
                             {settingsExtraSlot}
@@ -820,17 +790,15 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                     data-testid={`${testIdPrefix}-voice-btn`}
                     onClick={voice.onToggleRecord}
                     disabled={isTranscribing}
-                    className={`shrink-0 min-h-[44px] min-w-[44px] sm:min-h-[34px] sm:min-w-[34px] rounded-xl flex items-center justify-center transition-colors ${
-                      isTranscribing
-                        ? 'text-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 animate-pulse'
-                        : 'text-muted hover:text-body hover:bg-card'
-                    } disabled:opacity-50`}
+                    className={`icon-btn button-ghost ${
+ isTranscribing ? 'text-primary animate-pulse' : ''
+ }`}
                     title={
                       isTranscribing
-                        ? voice.transcribingTitle || (isRu ? 'Распознаём…' : 'Transcribing…')
-                        : voice.recordTitle || (isRu ? 'Голосовой ввод' : 'Voice dictation')
+                        ? voice.transcribingTitle || (tx('unifiedPromptComposer.transcribing'))
+                        : voice.recordTitle || (tx('unifiedPromptComposer.voice_dictation'))
                     }
-                    aria-label={voice.recordTitle || (isRu ? 'Голосовой ввод' : 'Voice dictation')}
+                    aria-label={voice.recordTitle || (tx('unifiedPromptComposer.voice_dictation'))}
                   >
                     <Mic className="h-4 w-4" />
                   </button>
@@ -844,7 +812,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                     onClick={onStop}
                     aria-label={resolvedStopTitle}
                     title={resolvedStopTitle}
-                    className="shrink-0 min-h-[44px] min-w-[44px] sm:min-h-[34px] sm:min-w-[34px] rounded-xl flex items-center justify-center bg-[var(--imp-color-danger)] hover:opacity-90 active:scale-95 text-[var(--imp-color-text-on-primary)] transition-all"
+                    className="icon-btn button-danger"
                   >
                     <Square className="h-3.5 w-3.5 fill-current" />
                   </button>
@@ -859,7 +827,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
                     disabled={!hasContent || disabled || isTranscribing}
                     aria-label={resolvedSendTitle}
                     title={resolvedSendTitle}
-                    className="shrink-0 min-h-[44px] min-w-[44px] sm:min-h-[34px] sm:min-w-[34px] rounded-xl flex items-center justify-center bg-[var(--imp-color-primary)] hover:opacity-90 text-[var(--imp-color-text-on-primary)] transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="icon-btn button-primary"
                   >
                     {running && allowQueue && hasContent ? (
                       <Check className="h-4 w-4" />
@@ -873,7 +841,7 @@ export const UnifiedPromptComposer: React.FC<UnifiedPromptComposerProps> = ({
 
             {/* Scenario-Specific Bottom Control Strip (e.g. Webbee Code Mode, Tier, Tandem/Share) */}
             {hasBottomBar && (
-              <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-hair/70">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 px-1 pt-1.5 border-t divide-hairline">
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                   {resolvedBottomStart}
                 </div>

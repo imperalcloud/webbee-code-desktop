@@ -1,4 +1,5 @@
 import type { AgentMode, ModelTier } from '../../types';
+import { tx } from '../../lib/i18n';
 
 export type CodeSlashCommand =
   | { type: 'help' }
@@ -18,23 +19,28 @@ export type CodeSlashCommand =
 export interface SlashCommandSuggestion {
   cmd: string;
   usage: string;
-  descEn: string;
-  descRu: string;
+  /** the key under codeCommands.cmd.* that holds the command's description */
+  id: string;
+}
+
+/** a slash command's description in the language on screen */
+export function slashCommandDesc(s: SlashCommandSuggestion): string {
+  return tx(`codeCommands.cmd.${s.id}`);
 }
 
 export const CODE_SLASH_SUGGESTIONS: SlashCommandSuggestion[] = [
-  { cmd: '/help', usage: '/help', descEn: 'Show terminal commands & shortcuts', descRu: 'Показать команды и горячие клавиши' },
-  { cmd: '/mode', usage: '/mode [default|plan|autopilot]', descEn: 'Switch or view consent mode', descRu: 'Переключить режим (default/plan/autopilot)' },
-  { cmd: '/model', usage: '/model [auto|webbeesmart|supersmart|ultrasmart]', descEn: 'Switch or view coding brain tier', descRu: 'Выбрать уровень модели (Auto/Smart/Super/Ultra)' },
-  { cmd: '/terminal', usage: '/terminal', descEn: 'Toggle embedded local PTY shell (⌘J)', descRu: 'Открыть/скрыть встроенный PTY-терминал (⌘J)' },
-  { cmd: '/diff', usage: '/diff', descEn: 'Inspect git status & uncommitted diff', descRu: 'Показать git status и текущий diff проекта' },
-  { cmd: '/status', usage: '/status', descEn: 'Show cwd, git branch, mode, RAM & tokens', descRu: 'Показать папку, ветку, режим, RAM и токены' },
-  { cmd: '/facts', usage: '/facts [on|off]', descEn: 'Toggle kernel facts line under answers', descRu: 'Вкл/выкл строку фактов ядра под ответами' },
-  { cmd: '/marathon', usage: '/marathon [on|off]', descEn: 'Toggle autonomous Marathon Mode', descRu: 'Вкл/выкл автономный Marathon Mode' },
-  { cmd: '/cost', usage: '/cost', descEn: 'Show tokens & credits used in this tab', descRu: 'Показать расход токенов и кредитов в сессии' },
-  { cmd: '/new', usage: '/new', descEn: 'Open a new local session tab (Ctrl+T)', descRu: 'Открыть новую вкладку сессии (Ctrl+T)' },
-  { cmd: '/rename', usage: '/rename <title>', descEn: 'Rename the active session tab', descRu: 'Переименовать текущую вкладку сессии' },
-  { cmd: '/clear', usage: '/clear', descEn: 'Clear current timeline and counters', descRu: 'Очистить историю и счётчики текущей вкладки' },
+  { cmd: '/help', usage: '/help', id: 'help' },
+  { cmd: '/mode', usage: '/mode [default|plan|autopilot]', id: 'mode' },
+  { cmd: '/model', usage: '/model [auto|webbeesmart|supersmart|ultrasmart]', id: 'model' },
+  { cmd: '/terminal', usage: '/terminal', id: 'terminal' },
+  { cmd: '/diff', usage: '/diff', id: 'diff' },
+  { cmd: '/status', usage: '/status', id: 'status' },
+  { cmd: '/facts', usage: '/facts [on|off]', id: 'facts' },
+  { cmd: '/marathon', usage: '/marathon [on|off]', id: 'marathon' },
+  { cmd: '/cost', usage: '/cost', id: 'cost' },
+  { cmd: '/new', usage: '/new', id: 'new' },
+  { cmd: '/rename', usage: '/rename <title>', id: 'rename' },
+  { cmd: '/clear', usage: '/clear', id: 'clear' },
 ];
 
 export function parseCodeSlashCommand(input: string): CodeSlashCommand | null {
@@ -136,6 +142,10 @@ export const AGENT_MODE_LOOK: Record<string, { color: string; bold: boolean }> =
   autopilot: { color: '#e8a317', bold: true },
 };
 
+/** The same modes in the kit's tones (ui-kit SegmentedControl): default info (cyan), plan accent (violet), autopilot
+ * warning (amber) - the terminal's colours through the theme's tokens, never a hex of its own (owner 12-16). */
+export const AGENT_MODE_TONE = { default: 'info', plan: 'accent', autopilot: 'warning' } as const;
+
 export function agentModelTierLook(tier: ModelTier | string | null | undefined) {
   return AGENT_MODEL_TIER_LOOK[tier ?? ''] ?? { label: String(tier), color: '#00afd7', bold: false };
 }
@@ -172,30 +182,20 @@ export function handleAgentModelCycleShortcut(
   return true;
 }
 
-export function formatCodeHelpMarkdown(isRu: boolean): string {
-  const header = isRu ? '**Команды терминала Webbee Code:**' : '**Webbee Code Terminal Commands:**';
-  const lines = CODE_SLASH_SUGGESTIONS.map(
-    (item) => `- \`${item.usage}\` — ${isRu ? item.descRu : item.descEn}`
-  );
-  const keysHeader = isRu ? '\n**Горячие клавиши:**' : '\n**Keyboard Shortcuts:**';
-  const keys = isRu
-    ? [
-        '- `Shift+Tab` — переключить режим (`Default / Plan / Autopilot`)',
-        '- `Ctrl+B / ⌘B` — переключить уровень модели',
-        '- `Ctrl+Shift+B / ⌘⇧B` — отправить команду, которую ждёт агент, в фон',
-        '- `Ctrl+D / ⌘D` — остановить работу агента',
-        '- `Ctrl+Z / ⌘Z` — шаг назад в тексте поля',
-        '- `Ctrl+T` — новая вкладка сессии',
-        '- `⌘J / Ctrl+J` — открыть или скрыть встроенный PTY-терминал',
-      ]
-    : [
-        '- `Shift+Tab` — cycle consent mode (`Default / Plan / Autopilot`)',
-        '- `Ctrl+B / ⌘B` — cycle model tier',
-        '- `Ctrl+Shift+B / ⌘⇧B` — send the command the agent waits for to the background',
-        '- `Ctrl+D / ⌘D` — stop the agent\'s turn',
-        '- `Ctrl+Z / ⌘Z` — step back in the field\'s text',
-        '- `Ctrl+T` — open a new session tab',
-        '- `⌘J / Ctrl+J` — toggle embedded local PTY terminal',
-      ];
+export function formatCodeHelpMarkdown(): string {
+  const header = tx('codeCommands.webbee_code_terminal_commands');
+  const lines = CODE_SLASH_SUGGESTIONS.map((item) => `- \`${item.usage}\` — ${slashCommandDesc(item)}`);
+  const keysHeader = tx('codeCommands.keyboard_shortcuts');
+  const keys = (
+    [
+      ['Shift+Tab', 'codeCommands.key.cycle_consent_mode'],
+      ['Ctrl+B / ⌘B', 'codeCommands.key.cycle_model_tier'],
+      ['Ctrl+Shift+B / ⌘⇧B', 'codeCommands.key.send_the_command_the_agent_waits_for_to_the_background'],
+      ['Ctrl+D / ⌘D', 'codeCommands.key.stop_the_agents_turn'],
+      ['Ctrl+Z / ⌘Z', 'codeCommands.key.step_back_in_the_fields_text'],
+      ['Ctrl+T', 'codeCommands.key.open_a_new_session_tab'],
+      ['⌘J / Ctrl+J', 'codeCommands.key.toggle_embedded_local_pty_terminal'],
+    ] as const
+  ).map(([combo, key]) => `- \`${combo}\` — ${tx(key)}`);
   return [header, ...lines, keysHeader, ...keys].join('\n');
 }

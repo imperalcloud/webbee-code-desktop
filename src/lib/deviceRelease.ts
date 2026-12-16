@@ -7,6 +7,7 @@
 import { api } from './api';
 import { invokeCommand, isTauriEnvironment } from './bridge';
 import type { ConfirmationGate, DecisionRequestOptions } from '../features/verification/types';
+import { currentLocale, tx } from './i18n';
 
 /** This device can release: the desktop app on a Mac (Windows Hello / Linux and phones come later). */
 export function canReleaseOnThisDevice(): boolean {
@@ -19,10 +20,10 @@ export function needsDeviceRelease(gate: Pick<ConfirmationGate, 'requires_panel_
 }
 
 /** Touch ID, then this device's signature over exactly this decision (the dialog text is built natively). */
-export async function signDecision(gate: ConfirmationGate, decision: string, isRu: boolean): Promise<DecisionRequestOptions> {
+export async function signDecision(gate: ConfirmationGate, decision: string): Promise<DecisionRequestOptions> {
   // the key is linked to this session only when it is first needed (owner 12-13: reading it at every start made
   // macOS ask for the keychain password before anything happened)
-  if (gate.user_id) await registerDeviceKey(gate.user_id, isRu);
+  if (gate.user_id) await registerDeviceKey(gate.user_id);
   const signed = await invokeCommand<{ device_assertion: string; nonce: string; ts: number; key_kind: string }>(
     'device_key_sign_decision',
     {
@@ -30,7 +31,7 @@ export async function signDecision(gate: ConfirmationGate, decision: string, isR
       confirmation_id: gate.confirmation_id,
       action: gate.action || '',
       decision,
-      lang: isRu ? 'ru' : 'en',
+      lang: currentLocale(),
     }
   );
   return { deviceAssertion: signed.device_assertion, deviceNonce: signed.nonce, deviceTs: signed.ts, deviceKeyKind: signed.key_kind };
@@ -45,7 +46,7 @@ let registeredFor = '';
  * Doors: GET /v1/auth/sessions/current/device-key, POST .../device-key/challenge, POST .../device-key.
  * A gateway without them yet is no error: money then stays in the web panel.
  */
-export async function registerDeviceKey(account: string, isRu: boolean): Promise<boolean> {
+export async function registerDeviceKey(account: string): Promise<boolean> {
   if (!canReleaseOnThisDevice() || !account || registeredFor === account) return false;
   try {
     const mine = await invokeCommand<{ public_key: string }>('device_key_public', { account });
@@ -61,7 +62,7 @@ export async function registerDeviceKey(account: string, isRu: boolean): Promise
     const proof = await invokeCommand<{ public_key: string; key_kind: string; proof: string }>('device_key_register_proof', {
       account,
       challenge: ch.challenge,
-      lang: isRu ? 'ru' : 'en',
+      lang: currentLocale(),
     });
     const info = await invokeCommand<{ device_name?: string | null }>('get_desktop_info').catch(() => null);
     const linked = await api.gateway<{ status?: string; needs_approval?: boolean; pending_id?: string }>(
@@ -81,7 +82,7 @@ export async function registerDeviceKey(account: string, isRu: boolean): Promise
     );
     // the account already has a key on another device (gateway: HTTP 202 needs_approval): this Mac signs nothing
     // until the person approves it where they are already trusted (panel e0c1281, gateway c233dfd)
-    if (isPendingApproval(linked)) throw new DeviceKeyPendingError(isRu);
+    if (isPendingApproval(linked)) throw new DeviceKeyPendingError();
     registeredFor = account;
     return true;
   } catch (err) {
@@ -96,11 +97,9 @@ export function isPendingApproval(res: { status?: string; needs_approval?: boole
 
 /** This Mac's key waits for the person's approval on a trusted device; the decision is not signed meanwhile. */
 export class DeviceKeyPendingError extends Error {
-  constructor(isRu: boolean) {
+  constructor() {
     super(
-      isRu
-        ? 'этот Mac ещё не одобрен для подтверждений. Одобри его в панели: Настройки → Безопасность (кнопка «Approve key») или с другого своего устройства, потом нажми ещё раз.'
-        : 'this Mac is not approved for confirmations yet. Approve it in the panel: Settings → Security ("Approve key"), or from another device of yours, then try again.'
+      tx('deviceRelease.this_mac_is_not_approved')
     );
     this.name = 'DeviceKeyPendingError';
   }

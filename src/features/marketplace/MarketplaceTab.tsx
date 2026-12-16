@@ -37,6 +37,7 @@ import type {
   MarketplaceCategoryCount,
   MarketplaceReview,
 } from '../../types';
+import { tx } from '../../lib/i18n';
 
 interface MarketplaceTabProps {
   apps: ExtensionApp[];
@@ -84,7 +85,6 @@ export function MarketplaceTab({
   userId,
 }: MarketplaceTabProps) {
   const { t, locale } = useI18n();
-  const isRu = locale === 'ru';
 
   const [catalogApps, setCatalogApps] = useState<ExtensionApp[]>(() =>
     filterMarketplaceCatalogApps(apps)
@@ -368,7 +368,7 @@ export function MarketplaceTab({
       } else {
         setActiveUINode(null);
         setStatusMessage({
-          text: `${title}: ${locale === 'ru' ? 'нет декларативного UI-экрана.' : 'returned no declarative UI payload.'}`,
+          text: `${title}: ${tx('marketplaceTab.returned_no_declarative_ui_payload')}`,
           isError: true,
         });
       }
@@ -453,7 +453,7 @@ export function MarketplaceTab({
       detailApp.developer_nickname ||
       detailApp.developer_id ||
       'Imperal';
-    const priceText = pricingLabel(detailApp.pricing_model, locale === 'ru');
+    const priceText = pricingLabel(detailApp.pricing_model);
     const children: UINode[] = [];
 
     if (detailError) {
@@ -587,9 +587,7 @@ export function MarketplaceTab({
                   props: {
                     label: detailInstalled
                       ? detailConfirmUninstall
-                        ? locale === 'ru'
-                          ? 'Подтвердить удаление?'
-                          : 'Confirm uninstall?'
+                        ? tx('marketplaceTab.confirm_uninstall')
                         : t('apps.uninstall')
                       : t('apps.install'),
                     variant: detailInstalled ? 'danger' : 'primary',
@@ -660,7 +658,7 @@ export function MarketplaceTab({
     }
     if (detailApp.updated_at || detailApp.created_at) {
       kvItems.push({
-        key: locale === 'ru' ? 'Обновлено' : 'Updated',
+        key: tx('marketplaceTab.updated'),
         value: formatIsoShort(detailApp.updated_at || detailApp.created_at),
       });
     }
@@ -910,8 +908,8 @@ export function MarketplaceTab({
 
       {/* Active Declarative Extension Runner */}
       {activeApp && (
-        <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4 shadow-lg">
-          <div className="flex items-center justify-between gap-3 border-b border-hair pb-3">
+        <div className="surface-overlay border p-5 flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-3 border-b divide-hairline pb-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <DAppIcon
                 node={{
@@ -936,14 +934,14 @@ export function MarketplaceTab({
                 setActiveApp(null);
                 setActiveUINode(null);
               }}
-              className="inline-flex items-center gap-1 rounded-lg border border-hair bg-app px-2.5 py-1 text-xs text-muted hover:text-body"
+              data-size="xs" className="button-base button-secondary"
             >
               <X className="h-3.5 w-3.5" />
               <span>{t('apps.close')}</span>
             </button>
           </div>
 
-          <div className="min-h-[150px] p-4 bg-app rounded-xl border border-hair">
+          <div className="min-h-[150px] p-4 surface border">
             {appLoading ? (
               <div className="flex items-center justify-center h-32 text-xs text-muted">
                 {t('apps.loading_details')}
@@ -952,7 +950,7 @@ export function MarketplaceTab({
               <DeclarativeRenderer node={activeUINode} onAction={handleAppAction} />
             ) : (
               <div className="text-xs text-muted">
-                {isRu ? 'Нет декларативного экрана.' : 'No UI schema returned.'}
+                {tx('marketplaceTab.no_ui_schema_returned')}
               </div>
             )}
           </div>
@@ -966,9 +964,7 @@ export function MarketplaceTab({
         <UiEmpty
           title={t('apps.empty_marketplace')}
           description={
-            isRu
-              ? 'Попробуйте изменить поисковый запрос или выбрать другую категорию.'
-              : 'Try adjusting your search query or switching category filters.'
+            tx('marketplaceTab.try_adjusting_your_search_query')
           }
         />
       ) : (
@@ -998,10 +994,10 @@ export function MarketplaceTab({
                 status={
                   installed
                     ? { label: t('apps.installed_badge'), tone: 'primary' }
-                    : { label: pricingLabel(app.pricing_model, isRu), tone: isFree ? 'success' : 'info' }
+                    : { label: pricingLabel(app.pricing_model), tone: isFree ? 'success' : 'info' }
                 }
                 description={getAppSummary(app)}
-                descriptionFallback={isRu ? 'Описание отсутствует' : 'No description provided'}
+                descriptionFallback={tx('marketplaceTab.no_description_provided')}
                 meta={{
                   category: {
                     label: app.category_name || humanizeCategory(app.category || 'tool'),
@@ -1026,7 +1022,7 @@ export function MarketplaceTab({
                     <>
                       <AppCardConfirmButton
                         label={t('apps.uninstall')}
-                        confirmLabel={isRu ? 'Подтвердить удаление?' : 'Confirm uninstall?'}
+                        confirmLabel={tx('marketplaceTab.confirm_uninstall')}
                         icon={<Trash2 className="h-3 w-3" />}
                         onConfirm={() => void handleInstallToggle(app)}
                         busy={busy}
@@ -1056,7 +1052,7 @@ export function MarketplaceTab({
 
       {/* Pagination */}
       {pages > 1 && (
-        <div className="flex items-center justify-between gap-3 border-t border-hair pt-4">
+        <div className="flex items-center justify-between gap-3 border-t divide-hairline pt-4">
           <div className="text-xs text-muted tabular-nums">
             {t('apps.page_of')} {page} / {pages} · {total} {t('apps.catalog_count')}
           </div>
@@ -1065,7 +1061,7 @@ export function MarketplaceTab({
               type="button"
               disabled={page <= 1 || loadingCatalog}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-hair bg-panel px-3 text-xs font-medium text-body hover:border-[var(--imp-color-primary)] disabled:opacity-40 transition-colors"
+              data-size="xs" className="button-base button-secondary"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
               <span>{t('apps.prev_page')}</span>
@@ -1074,7 +1070,7 @@ export function MarketplaceTab({
               type="button"
               disabled={page >= pages || loadingCatalog}
               onClick={() => setPage((p) => Math.min(pages, p + 1))}
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-hair bg-panel px-3 text-xs font-medium text-body hover:border-[var(--imp-color-primary)] disabled:opacity-40 transition-colors"
+              data-size="xs" className="button-base button-secondary"
             >
               <span>{t('apps.next_page')}</span>
               <ChevronRight className="h-3.5 w-3.5" />

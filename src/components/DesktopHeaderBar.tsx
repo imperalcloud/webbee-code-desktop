@@ -57,6 +57,8 @@ import {
   type SessionsHubTab,
   type SessionsHubConnectedSession,
 } from './UnifiedSessionsHub';
+import { currentLocale, tx } from '../lib/i18n';
+import { Checkbox } from '@imperal/ui-kit/controls';
 
 type OpenMenuKind = 'app' | 'byollm' | 'sessions' | 'twostep' | 'security' | 'tray' | 'bell' | null;
 
@@ -220,25 +222,24 @@ function getInitialPreviewMenu(): OpenMenuKind {
   return null;
 }
 
-function extractByollmError(err: unknown, fallbackEn: string, fallbackRu: string, isRu: boolean): {
+function extractByollmError(err: unknown, fallback: string): {
   message: string;
   hint: string | null;
 } {
   if (err instanceof ApiRequestError) {
     return {
-      message: err.detail || (isRu ? fallbackRu : fallbackEn),
+      message: err.detail || fallback,
       hint: err.hint?.trim() || null,
     };
   }
   if (err instanceof Error && err.message.trim()) {
     return { message: err.message.trim(), hint: null };
   }
-  return { message: isRu ? fallbackRu : fallbackEn, hint: null };
+  return { message: fallback, hint: null };
 }
 
 export const DesktopHeaderBar: React.FC = () => {
   const { t, locale } = useI18n();
-  const isRu = locale === 'ru';
   const {
     user,
     wallet,
@@ -331,7 +332,7 @@ export const DesktopHeaderBar: React.FC = () => {
         state: 'offline',
         latencyMs: null,
         lastCheckedAt: Date.now(),
-        detail: isRu ? 'Нет сети' : 'Network offline',
+        detail: tx('desktopHeaderBar.network_offline'),
       });
       return;
     }
@@ -360,7 +361,7 @@ export const DesktopHeaderBar: React.FC = () => {
         detail: status > 0 ? `HTTP ${status}: ${msg}` : msg,
       });
     }
-  }, [isRu]);
+  }, [locale]);
 
   useEffect(() => {
     if (isPreviewRuntime()) return;
@@ -374,7 +375,7 @@ export const DesktopHeaderBar: React.FC = () => {
         state: 'offline',
         latencyMs: null,
         lastCheckedAt: Date.now(),
-        detail: isRu ? 'Нет сети' : 'Network offline',
+        detail: tx('desktopHeaderBar.network_offline'),
       });
     };
     const onFocus = () => void probePlatformConnection();
@@ -387,7 +388,7 @@ export const DesktopHeaderBar: React.FC = () => {
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('focus', onFocus);
     };
-  }, [probePlatformConnection, isRu, settings.gateway_url]);
+  }, [probePlatformConnection, locale, settings.gateway_url]);
 
   // the one live feed (features/verification/LiveCenter), shared with the home
   const verification = useLiveCenter();
@@ -442,9 +443,7 @@ export const DesktopHeaderBar: React.FC = () => {
           (err instanceof Error && /\b403\b|enforced|policy/i.test(err.message));
         setTwoStepError(
           isPolicy403
-            ? isRu
-              ? 'Переключение 2-Step Gate ограничено политикой роли в организации.'
-              : '2-Step Gate is locked by your role policy.'
+            ? tx('desktopHeaderBar.2_step_gate_is_locked')
             : err instanceof Error
               ? err.message
               : String(err)
@@ -454,7 +453,7 @@ export const DesktopHeaderBar: React.FC = () => {
         setTwoStepBusy(false);
       }
     },
-    [twoStepBusy, twoStep.enabled, twoStep.destructive, twoStep.write, loadTwoStepSettings, isRu]
+    [twoStepBusy, twoStep.enabled, twoStep.destructive, twoStep.write, loadTwoStepSettings, locale]
   );
 
   useEffect(() => {
@@ -716,7 +715,7 @@ export const DesktopHeaderBar: React.FC = () => {
           return false;
         }
         if (!nextModels.main_model.provider || !nextModels.main_model.model) {
-          setByollmError(isRu ? 'Сначала выбери основную модель.' : 'Choose a main model first.');
+          setByollmError(tx('desktopHeaderBar.choose_a_main_model_first'));
           setByollmErrorHint(null);
           return false;
         }
@@ -755,7 +754,7 @@ export const DesktopHeaderBar: React.FC = () => {
         applyByollmConfig(updated);
         return true;
       } catch (e: unknown) {
-        const parsed = extractByollmError(e, 'Could not save the AI settings', 'Не удалось сохранить настройки ИИ', isRu);
+        const parsed = extractByollmError(e, tx('desktopHeaderBar.could_not_save_the_ai_settings'));
         setByollmError(parsed.message);
         setByollmErrorHint(parsed.hint);
         return false;
@@ -763,7 +762,7 @@ export const DesktopHeaderBar: React.FC = () => {
         setByollmBusy(false);
       }
     },
-    [byollmBusy, connectedCloudProviders.length, effectiveCloudByollm, goToSettingsTab, applyByollmConfig, isRu]
+    [byollmBusy, connectedCloudProviders.length, effectiveCloudByollm, goToSettingsTab, applyByollmConfig]
   );
 
   const handleTestSlot = useCallback(
@@ -798,12 +797,7 @@ export const DesktopHeaderBar: React.FC = () => {
           model: res.model || model,
         };
       } catch (e: unknown) {
-        const parsed = extractByollmError(
-          e,
-          'Live probe failed',
-          'Ошибка проверки модели',
-          isRu
-        );
+        const parsed = extractByollmError(e, tx('desktopHeaderBar.live_probe_failed'));
         return {
           ok: false,
           detail: parsed.message,
@@ -813,7 +807,7 @@ export const DesktopHeaderBar: React.FC = () => {
         };
       }
     },
-    [isRu]
+    []
   );
 
   const statusDotClass =
@@ -827,37 +821,25 @@ export const DesktopHeaderBar: React.FC = () => {
 
   const statusLabel =
     platformConn.state === 'offline'
-      ? isRu
-        ? 'Нет связи'
-        : 'Offline'
+      ? tx('desktopHeaderBar.offline')
       : platformConn.state === 'degraded'
-        ? isRu
-          ? 'Нестабильно'
-          : 'Degraded'
+        ? tx('desktopHeaderBar.degraded')
         : platformConn.state === 'connecting'
-          ? isRu
-            ? 'Подключение…'
-            : 'Connecting…'
+          ? tx('desktopHeaderBar.connecting')
           : agentStatus.waiting || hasWaitingAgent
             ? t('app.status_waiting')
             : agentStatus.running
               ? t('app.status_working')
-              : isRu
-                ? 'Подключено'
-                : 'Connected';
+              : tx('desktopHeaderBar.connected');
 
   // the dot and the number say themselves what they are (owner 12-14: "what is this 5?")
   const workingLine =
     activeSessionsCount > 0
-      ? isRu
-        ? `Сейчас в работе: ${activeSessionsCount} (агенты и задачи)`
-        : `Working now: ${activeSessionsCount} (agents and tasks)`
-      : isRu
-        ? 'Сейчас ничего не работает'
-        : 'Nothing is working now';
+      ? tx('desktopHeaderBar.working_now_agents_and_tasks', { activeSessionsCount })
+      : tx('desktopHeaderBar.nothing_is_working_now');
   const statusTitle =
     platformConn.state === 'connected'
-      ? `${workingLine} · ${isRu ? 'нажми, чтобы увидеть всех' : 'press to see them all'}`
+      ? `${workingLine} · ${tx('desktopHeaderBar.press_to_see_them_all')}`
       : `${statusLabel}${platformConn.detail ? `: ${platformConn.detail}` : ''} · ${workingLine}`;
 
   return (
@@ -872,7 +854,7 @@ export const DesktopHeaderBar: React.FC = () => {
         <button
           type="button"
           onClick={() => setMobileNavOpen((prev) => !prev)}
-          className="md:hidden h-7 w-7 inline-flex items-center justify-center rounded-lg border border-hair bg-app text-muted hover:text-body shrink-0"
+          className="md:hidden h-7 w-7 inline-flex items-center justify-center surface border text-muted hover:text-body shrink-0"
           aria-label={t('app.menu')}
         >
           <Menu className="h-3.5 w-3.5" />
@@ -887,10 +869,10 @@ export const DesktopHeaderBar: React.FC = () => {
             aria-expanded={openMenu === 'app'}
             aria-label={t('header.app_menu')}
             className={`h-7 px-1.5 sm:px-2 rounded-lg border inline-flex items-center gap-1 sm:gap-1.5 text-xs font-semibold transition-colors ${
-              openMenu === 'app'
-                ? 'bg-raised border-[var(--imp-color-primary)]/45 text-body'
-                : 'bg-app/80 border-hair text-body hover:bg-card hover:border-[var(--imp-color-border-strong)]'
-            }`}
+ openMenu === 'app'
+ ? 'bg-raised border-primary/45 text-body'
+ : 'bg-app/80 border-hair text-body hover:bg-card hover:border-border-strong'
+ }`}
           >
             <WebbeeLogo className="h-4 w-4 rounded-md" alt="Webbee" />
             <span className="hidden sm:inline tracking-tight whitespace-nowrap">{t('app.name')}</span>
@@ -901,7 +883,7 @@ export const DesktopHeaderBar: React.FC = () => {
             <div
               role="menu"
               data-testid="desktop-app-menu-popover"
-              className="absolute left-0 top-full mt-1.5 w-60 rounded-xl border border-hair bg-panel shadow-2xl p-1.5 z-50 flex flex-col gap-0.5 text-xs"
+              className="absolute left-0 top-full mt-1.5 w-60 surface-overlay border p-1.5 z-50 flex flex-col gap-0.5 text-xs"
             >
               <div className="px-2 py-1 text-2xs font-semibold uppercase tracking-wider text-subtle">
                 {t('nav.section_space')}
@@ -918,10 +900,10 @@ export const DesktopHeaderBar: React.FC = () => {
                       setOpenMenu(null);
                     }}
                     className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-colors ${
-                      active
-                        ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold'
-                        : 'text-muted hover:text-body hover:bg-card'
-                    }`}
+ active
+ ? 'bg-primary/14 text-body font-semibold'
+ : 'text-muted hover:text-body hover:bg-card'
+ }`}
                   >
                     <span>{t(item.labelKey)}</span>
                     <span className="text-2xs font-mono text-subtle">{item.shortcut}</span>
@@ -929,7 +911,7 @@ export const DesktopHeaderBar: React.FC = () => {
                 );
               })}
 
-              <div className="my-1 border-t border-hair" />
+              <div className="my-1 border-t divide-hairline" />
 
               <button
                 type="button"
@@ -939,7 +921,7 @@ export const DesktopHeaderBar: React.FC = () => {
                   triggerNewChat();
                   setOpenMenu(null);
                 }}
-                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-body hover:bg-card transition-colors"
+                className="w-full flex items-center justify-between px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
               >
                 <span className="inline-flex items-center gap-2">
                   <Plus className="h-3.5 w-3.5 text-primary" />
@@ -956,7 +938,7 @@ export const DesktopHeaderBar: React.FC = () => {
                     openWizard();
                     setOpenMenu(null);
                   }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-muted hover:text-body hover:bg-card transition-colors"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-muted hover:text-body transition-colors"
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />
                   <span>{t('header.configure_modules')}</span>
@@ -971,14 +953,14 @@ export const DesktopHeaderBar: React.FC = () => {
                     onToggleHint();
                     setOpenMenu(null);
                   }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-muted hover:text-body hover:bg-card transition-colors"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-muted hover:text-body transition-colors"
                 >
                   <HelpCircle className="h-3.5 w-3.5 text-primary" />
                   <span>{t('header.toggle_hint')}</span>
                 </button>
               )}
 
-              <div className="my-1 border-t border-hair" />
+              <div className="my-1 border-t divide-hairline" />
 
               <button
                 type="button"
@@ -987,7 +969,7 @@ export const DesktopHeaderBar: React.FC = () => {
                   onOpenCloudPanel();
                   setOpenMenu(null);
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-muted hover:text-body hover:bg-card transition-colors"
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-muted hover:text-body transition-colors"
               >
                 <ExternalLink className="h-3.5 w-3.5 text-primary" />
                 <span>{t('header.tray_panel')}</span>
@@ -1029,7 +1011,7 @@ export const DesktopHeaderBar: React.FC = () => {
                     updateStatus.available_version ? `v${updateStatus.available_version}` : ''
                   )
             }
-            className="h-7 px-1.5 sm:px-2.5 rounded-lg bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] hover:opacity-90 disabled:opacity-70 inline-flex items-center gap-1 sm:gap-1.5 text-xs font-semibold shadow-sm transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+            data-size="xs" className="button-base button-primary border transition-opacity whitespace-nowrap shrink-0"
           >
             <RefreshCw
               className={`h-3 w-3 shrink-0 ${isRestartingToUpdate ? 'animate-spin' : ''}`}
@@ -1047,7 +1029,7 @@ export const DesktopHeaderBar: React.FC = () => {
             role="alert"
             data-testid="desktop-update-error"
             title={updateRestartError}
-            className="hidden md:inline max-w-[280px] truncate text-2xs text-[var(--imp-color-danger)] cursor-help"
+            className="hidden md:inline max-w-[280px] truncate text-2xs text-danger cursor-help"
           >
             {updateRestartError}
           </span>
@@ -1059,10 +1041,10 @@ export const DesktopHeaderBar: React.FC = () => {
               a pill of its own, with the brand's edge; it says plainly what runs now and opens the one switch */}
           <div
             className={`rounded-[9px] p-px ${
-              isByollmActive
-                ? 'bg-gradient-to-r from-[var(--imp-color-success)] via-[var(--imp-color-primary)] to-violet-500'
-                : 'bg-gradient-to-r from-[var(--imp-color-primary)] via-violet-500 to-fuchsia-500'
-            } ${openMenu === 'byollm' ? 'shadow-[0_0_0_3px_rgba(99,102,241,0.18)]' : ''}`}
+ isByollmActive
+ ? 'bg-gradient-to-r from-success via-primary to-accent'
+ : 'bg-gradient-to-r from-primary via-accent to-fuchsia-500'
+ } ${openMenu === 'byollm' ? 'shadow-[0_0_0_3px_rgba(99,102,241,0.18)]' : ''}`}
           >
             <button
               type="button"
@@ -1071,19 +1053,18 @@ export const DesktopHeaderBar: React.FC = () => {
               aria-expanded={openMenu === 'byollm'}
               title={
                 isByollmActive
-                  ? isRu
-                    ? `Отвечает твой ключ: ${activeProviderLabel}${activeModelShort ? `, модель ${activeModelShort}` : ''}. Нажми, чтобы сменить`
-                    : `Your own key answers: ${activeProviderLabel}${activeModelShort ? `, model ${activeModelShort}` : ''}. Press to change`
-                  : isRu
-                    ? 'Отвечает Imperal AI - лучшие модели под каждую задачу. Нажми, чтобы подключить свой ключ'
-                    : 'Imperal AI answers - the best model for each task. Press to connect your own key'
+                  ? tx('desktopHeaderBar.your_own_key_answers', {
+                      provider: activeProviderLabel,
+                      model: activeModelShort ? tx('desktopHeaderBar.comma_model', { model: activeModelShort }) : '',
+                    })
+                  : tx('desktopHeaderBar.imperal_ai_answers_the_best')
               }
-              className="h-[26px] px-2 sm:px-2.5 rounded-[8px] bg-[var(--imp-color-surface-1,#141419)] hover:bg-[var(--imp-color-surface-2,#1d1d24)] inline-flex items-center gap-1.5 text-xs whitespace-nowrap transition-colors"
+              className="h-[26px] px-2 sm:px-2.5 rounded-[8px] bg-panel hover:bg-card inline-flex items-center gap-1.5 text-xs whitespace-nowrap transition-colors"
             >
               {isByollmActive ? (
-                <KeyRound className="h-3.5 w-3.5 text-[var(--imp-color-success)] shrink-0" />
+                <KeyRound className="h-3.5 w-3.5 text-success shrink-0" />
               ) : (
-                <Sparkles className="h-3.5 w-3.5 text-violet-400 shrink-0" />
+                <Sparkles className="h-3.5 w-3.5 text-accent shrink-0" />
               )}
               <span className={`${isUpdateReady ? 'hidden lg:inline-flex' : 'hidden sm:inline-flex'} items-baseline gap-1 max-w-[220px] min-w-0`}>
                 <span className="font-semibold text-body truncate">
@@ -1091,8 +1072,8 @@ export const DesktopHeaderBar: React.FC = () => {
                 </span>
                 <span className="text-2xs text-muted truncate">
                   {isByollmActive
-                    ? activeModelShort || (isRu ? 'свой ключ' : 'own key')
-                    : isRu ? 'авто' : 'auto'}
+                    ? activeModelShort || (tx('desktopHeaderBar.own_key'))
+                    : tx('desktopHeaderBar.auto')}
                 </span>
               </span>
               <ChevronDown className="hidden sm:inline-block h-3 w-3 text-muted shrink-0" />
@@ -1103,11 +1084,10 @@ export const DesktopHeaderBar: React.FC = () => {
             <div
               role="dialog"
               data-testid="header-byollm-popover"
-              className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(370px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden rounded-2xl border border-hair bg-panel shadow-2xl p-3 z-50"
+              className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(370px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden surface-overlay border p-3 z-50"
             >
               <ByollmQuickControl
                 config={effectiveCloudByollm}
-                locale={isRu ? 'ru' : 'en'}
                 variant="popover"
                 busy={byollmBusy}
                 error={byollmError}
@@ -1125,7 +1105,7 @@ export const DesktopHeaderBar: React.FC = () => {
         {/* Canonical System Tray Cluster (Panel-style right tray — zero duplicate triggers) */}
         <div
           data-testid="desktop-system-tray"
-          className="inline-flex items-center gap-1 rounded-xl border border-hair bg-app/90 px-1.5 py-0.5"
+          className="inline-flex items-center gap-1 rounded-xl border border-hair bg-app/90 px-1.5 py-px"
         >
           {/* 2. Canonical Sessions & Agents Hub Entry Point */}
           <div className="relative">
@@ -1144,18 +1124,18 @@ export const DesktopHeaderBar: React.FC = () => {
                 }
               }}
               className={`h-6 inline-flex items-center justify-center gap-1 rounded-lg transition-colors ${
-                activeSessionsCount > 0 ? 'px-1.5' : 'w-6'
-              } ${
-                openMenu === 'sessions'
-                  ? 'bg-[var(--imp-color-primary)]/16 text-primary'
-                  : 'hover:bg-card text-muted hover:text-body'
-              }`}
+ activeSessionsCount > 0 ? 'px-1.5' : 'w-6'
+ } ${
+ openMenu === 'sessions'
+ ? 'bg-primary/16 text-primary'
+ : 'hover:bg-card text-muted hover:text-body'
+ }`}
               title={statusTitle}
               aria-label={statusTitle}
             >
               <span className={`status-dot ${statusDotClass}`} />
               {activeSessionsCount > 0 && (
-                <span className="min-w-[14px] h-[14px] px-1 rounded-full bg-[var(--imp-color-primary)]/18 text-primary text-2xs font-mono font-bold inline-flex items-center justify-center leading-none">
+                <span className="min-w-[14px] h-[14px] px-1 rounded-full bg-primary/18 text-primary text-2xs font-mono font-bold inline-flex items-center justify-center leading-none">
                   {activeSessionsCount > 9 ? '9+' : activeSessionsCount}
                 </span>
               )}
@@ -1165,7 +1145,7 @@ export const DesktopHeaderBar: React.FC = () => {
               <div
                 role="dialog"
                 data-testid="desktop-sessions-hub-popover"
-                className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(420px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden rounded-2xl border border-hair bg-panel shadow-2xl p-3 z-50"
+                className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(420px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden surface-overlay border p-3 z-50"
               >
                 <UnifiedSessionsHub
                   agents={verification.agents}
@@ -1185,7 +1165,6 @@ export const DesktopHeaderBar: React.FC = () => {
                     latencyMs: platformConn.latencyMs,
                     detail: platformConn.detail,
                   }}
-                  locale={isRu ? 'ru' : 'en'}
                   variant="popover"
                   refreshing={tasksLoading || verification.refreshing}
                   onRefresh={async () => {
@@ -1223,11 +1202,10 @@ export const DesktopHeaderBar: React.FC = () => {
           </div>
 
           {/* the connection, only when something is wrong (network spec 10c) */}
-          <ConnectionBadge isRu={isRu} />
+          <ConnectionBadge />
 
           {/* Notification bell as in the panel, with the sound switch in its header (owner 12-12) */}
           <NotificationBell
-            isRu={isRu}
             soundOn={settings.notifications_sound !== false}
             onToggleSound={(next) => onPatchSettings({ notifications_sound: next })}
             open={openMenu === 'bell'}
@@ -1248,29 +1226,21 @@ export const DesktopHeaderBar: React.FC = () => {
               aria-expanded={openMenu === 'twostep'}
               aria-label={
                 twoStep.enabled
-                  ? isRu
-                    ? '2-Step Gate включён: требуется подтверждение действий'
-                    : '2-Step Confirmation Gate ON: approvals required'
-                  : isRu
-                    ? '2-Step Gate выключен: режим автопилота (действовать автоматически)'
-                    : '2-Step Confirmation Gate OFF: Auto-execute mode'
+                  ? tx('desktopHeaderBar.2_step_confirmation_gate_on')
+                  : tx('desktopHeaderBar.2_step_confirmation_gate_off')
               }
               title={
                 twoStep.enabled
-                  ? isRu
-                    ? 'Webbee спрашивает твоё «да» перед важными действиями. Нажми, чтобы изменить'
-                    : 'Webbee asks for your yes before important actions. Press to change'
-                  : isRu
-                    ? 'Webbee действует сама, не спрашивая подтверждения. Нажми, чтобы изменить'
-                    : 'Webbee acts on her own, without asking. Press to change'
+                  ? tx('desktopHeaderBar.webbee_asks_for_your_yes')
+                  : tx('desktopHeaderBar.webbee_acts_on_her_own')
               }
               className={`h-6 px-1.5 inline-flex items-center justify-center gap-1 rounded-lg border text-2xs font-semibold transition-colors whitespace-nowrap ${
-                openMenu === 'twostep'
-                  ? 'border-[var(--imp-color-primary)]/30 bg-[var(--imp-color-primary)]/16 text-primary'
-                  : twoStep.enabled
-                    ? 'border-transparent bg-[var(--imp-color-primary)]/12 text-primary hover:bg-[var(--imp-color-primary)]/20'
-                    : 'border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)] hover:brightness-105'
-              }`}
+ openMenu === 'twostep'
+ ? 'border-primary/30 bg-primary/16 text-primary'
+ : twoStep.enabled
+ ? 'border-transparent bg-primary/12 text-primary hover:bg-primary/20'
+ : 'border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)] hover:brightness-105'
+ }`}
             >
               {twoStep.enabled ? (
                 <Lock className="h-3 w-3 shrink-0" />
@@ -1278,7 +1248,7 @@ export const DesktopHeaderBar: React.FC = () => {
                 <Zap className="h-3 w-3 shrink-0" />
               )}
               <span className="hidden md:inline">
-                {twoStep.enabled ? (isRu ? 'Спрашивает' : 'Asks first') : isRu ? 'Без вопросов' : 'No asking'}
+                {twoStep.enabled ? (tx('desktopHeaderBar.asks_first')) : tx('desktopHeaderBar.no_asking')}
               </span>
             </button>
 
@@ -1286,16 +1256,16 @@ export const DesktopHeaderBar: React.FC = () => {
               <div
                 role="dialog"
                 data-testid="desktop-twostep-popover"
-                className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(340px,calc(100vw-16px))] rounded-2xl border border-hair bg-panel shadow-2xl p-3 z-50 flex flex-col gap-2.5 text-xs"
+                className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(340px,calc(100vw-16px))] surface-overlay border p-3 z-50 flex flex-col gap-2.5 text-xs"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <div
                       className={`h-8 w-8 rounded-lg inline-flex items-center justify-center shrink-0 ${
-                        twoStep.enabled
-                          ? 'bg-[var(--imp-color-primary)]/14 text-primary'
-                          : 'border border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)]'
-                      }`}
+ twoStep.enabled
+ ? 'bg-primary/14 text-primary'
+ : 'border border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)]'
+ }`}
                     >
                       {twoStep.enabled ? (
                         <Lock className="h-4 w-4" />
@@ -1305,35 +1275,31 @@ export const DesktopHeaderBar: React.FC = () => {
                     </div>
                     <div className="min-w-0">
                       <div className="font-semibold text-body truncate">
-                        {isRu ? '2-Step Confirmation Gate' : '2-Step Confirmation Gate'}
+                        {tx('desktopHeaderBar.2_step_confirmation_gate')}
                       </div>
                       <div className="text-xs text-muted leading-snug">
                         {twoStep.enabled
-                          ? isRu
-                            ? 'Webbee запрашивает подтверждение перед действиями'
-                            : 'Webbee asks your approval before acting'
-                          : isRu
-                            ? 'Автопилот: Webbee действует автоматически'
-                            : 'Auto mode: Webbee executes without asking'}
+                          ? tx('desktopHeaderBar.webbee_asks_your_approval_before')
+                          : tx('desktopHeaderBar.auto_mode_webbee_executes_without')}
                       </div>
                     </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-app border border-hair">
+                <div className="grid grid-cols-2 gap-1.5 p-1 surface border">
                   <button
                     type="button"
                     data-testid="twostep-mode-on-btn"
                     disabled={twoStepBusy}
                     onClick={() => void updateTwoStepSettings({ enabled: true })}
                     className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors ${
-                      twoStep.enabled
-                        ? 'border-transparent bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] shadow-xs'
-                        : 'border-transparent text-muted hover:text-body hover:bg-card'
-                    }`}
+ twoStep.enabled
+ ? 'border-transparent bg-primary text-on-primary shadow-xs'
+ : 'border-transparent text-muted hover:text-body hover:bg-card'
+ }`}
                   >
                     <Lock className="h-3.5 w-3.5 shrink-0" />
-                    <span>{isRu ? '2-Step (Вкл)' : '2-Step ON'}</span>
+                    <span>{tx('desktopHeaderBar.2_step_on')}</span>
                   </button>
                   <button
                     type="button"
@@ -1341,82 +1307,80 @@ export const DesktopHeaderBar: React.FC = () => {
                     disabled={twoStepBusy}
                     onClick={() => void updateTwoStepSettings({ enabled: false })}
                     className={`min-h-[34px] px-2.5 py-1.5 rounded-lg border inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors ${
-                      !twoStep.enabled
-                        ? 'border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)] shadow-xs'
-                        : 'border-transparent text-muted hover:text-body hover:bg-card'
-                    }`}
+ !twoStep.enabled
+ ? 'border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)] shadow-xs'
+ : 'border-transparent text-muted hover:text-body hover:bg-card'
+ }`}
                   >
                     <Zap className="h-3.5 w-3.5 shrink-0" />
-                    <span>{isRu ? 'На автомате' : 'Auto Mode'}</span>
+                    <span>{tx('desktopHeaderBar.auto_mode')}</span>
                   </button>
                 </div>
 
                 <div className="flex flex-col gap-1.5">
                   <label
                     className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-hair bg-app cursor-pointer ${
-                      !twoStep.enabled ? 'opacity-55' : ''
-                    }`}
+ !twoStep.enabled ? 'opacity-55' : ''
+ }`}
                   >
                     <div className="min-w-0">
                       <div className="text-xs font-medium text-body">
-                        {isRu ? 'Опасные операции (destructive)' : 'Destructive actions'}
+                        {tx('desktopHeaderBar.destructive_actions')}
                       </div>
                       <div className="text-2xs text-muted">
-                        {isRu ? 'Удаление, сброс, необратимые команды' : 'Deletes, purges, irreversible actions'}
+                        {tx('desktopHeaderBar.deletes_purges_irreversible_actions')}
                       </div>
                     </div>
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       data-testid="twostep-destructive-toggle"
                       disabled={twoStepBusy || !twoStep.enabled}
                       checked={twoStep.destructive}
                       onChange={(e) =>
                         void updateTwoStepSettings({ destructive: e.target.checked })
                       }
-                      className="h-4 w-4 accent-[var(--imp-color-primary)] shrink-0"
+                      className="h-4 w-4 shrink-0"
                     />
                   </label>
 
                   <label
                     className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-hair bg-app cursor-pointer ${
-                      !twoStep.enabled ? 'opacity-55' : ''
-                    }`}
+ !twoStep.enabled ? 'opacity-55' : ''
+ }`}
                   >
                     <div className="min-w-0">
                       <div className="text-xs font-medium text-body">
-                        {isRu ? 'Операции записи (write)' : 'Write & state changes'}
+                        {tx('desktopHeaderBar.write_state_changes')}
                       </div>
                       <div className="text-2xs text-muted">
-                        {isRu ? 'Отправка писем, правки, изменения настроек' : 'Sending messages, edits & updates'}
+                        {tx('desktopHeaderBar.sending_messages_edits_updates')}
                       </div>
                     </div>
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       data-testid="twostep-write-toggle"
                       disabled={twoStepBusy || !twoStep.enabled}
                       checked={twoStep.write}
                       onChange={(e) => void updateTwoStepSettings({ write: e.target.checked })}
-                      className="h-4 w-4 accent-[var(--imp-color-primary)] shrink-0"
+                      className="h-4 w-4 shrink-0"
                     />
                   </label>
                 </div>
 
                 {twoStepError && (
-                  <div className="text-xs text-[var(--imp-color-danger)] px-1">
+                  <div className="text-xs text-danger px-1">
                     {twoStepError}
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-hair text-xs text-muted">
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t divide-hairline text-xs text-muted">
                   <span className="truncate">
-                    {isRu ? 'Синхронизировано с Imperal Cloud' : 'Synced across Imperal Cloud'}
+                    {tx('desktopHeaderBar.synced_across_imperal_cloud')}
                   </span>
                   <button
                     type="button"
                     onClick={() => goToSettingsTab('ai')}
-                    className="shrink-0 px-2 py-0.5 rounded-md border border-hair bg-app text-body hover:bg-card font-medium transition-colors"
+                    data-size="xs" className="button-base button-secondary shrink-0"
                   >
-                    {isRu ? 'Все настройки' : 'Full settings'}
+                    {tx('desktopHeaderBar.full_settings')}
                   </button>
                 </div>
               </div>
@@ -1434,15 +1398,11 @@ export const DesktopHeaderBar: React.FC = () => {
                 if (next === 'security') void verification.refresh();
               }}
               aria-expanded={openMenu === 'security'}
-              aria-label={isRu ? 'Центр безопасности и устройства' : 'Security Center & Devices'}
+              aria-label={tx('desktopHeaderBar.security_center_devices')}
               title={
                 securityPendingCount > 0
-                  ? isRu
-                    ? `Центр безопасности: ${securityPendingCount} ждут решения`
-                    : `Security Center: ${securityPendingCount} awaiting decision`
-                  : isRu
-                    ? 'Центр безопасности: запросы, коды входа и доверенные устройства'
-                    : 'Security Center: approvals, device codes & trusted devices'
+                  ? tx('desktopHeaderBar.security_center_awaiting_decision', { securityPendingCount })
+                  : tx('desktopHeaderBar.security_center_approvals_device_codes')
               }
               className={`h-6 inline-flex items-center justify-center gap-1 rounded-lg transition-colors ${
                 securityPendingCount > 0 ? 'px-1.5' : 'w-6'
@@ -1450,11 +1410,11 @@ export const DesktopHeaderBar: React.FC = () => {
                 // one colour rule with the tray (owner 12-12): green all good, yellow waiting, red urgent, grey loading
                 // fixed status colours, the same on every theme (owner 12-12), like the tray's coloured marks
                 securityLevel?.level === 'urgent'
-                  ? 'bg-red-500/15 text-red-500 hover:bg-red-500/25'
+                  ? 'bg-danger/15 text-danger hover:bg-danger/25'
                   : securityLevel?.level === 'attention'
-                    ? 'bg-amber-500/15 text-amber-500 hover:bg-amber-500/25'
+                    ? 'bg-warning/15 text-warning hover:bg-warning/25'
                     : securityLevel?.level === 'ok'
-                      ? `text-emerald-500 hover:bg-emerald-500/15 ${openMenu === 'security' ? 'bg-emerald-500/15' : ''}`
+                      ? `text-success hover:bg-success/15 ${openMenu === 'security' ? 'bg-success/15' : ''}`
                       : 'text-muted hover:bg-card'
               }`}
             >
@@ -1462,7 +1422,7 @@ export const DesktopHeaderBar: React.FC = () => {
               {securityPendingCount > 0 && (
                 <span
                   data-testid="desktop-security-badge"
-                  className="min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--imp-color-danger)] text-[var(--imp-color-text-on-primary)] text-2xs font-bold inline-flex items-center justify-center leading-none"
+                  className="min-w-[15px] h-[15px] px-1 rounded-full bg-danger-fill text-on-primary text-2xs font-bold inline-flex items-center justify-center leading-none"
                 >
                   {securityPendingCount > 9 ? '9+' : securityPendingCount}
                 </span>
@@ -1473,12 +1433,12 @@ export const DesktopHeaderBar: React.FC = () => {
               <div
                 role="dialog"
                 data-testid="desktop-security-popover"
-                className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(420px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden rounded-2xl border border-hair bg-panel shadow-2xl p-3 z-50"
+                className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(420px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden surface-overlay border p-3 z-50"
               >
                 <UnifiedSecurityCenter
                   confirmations={verification.confirmations}
                   sessions={verification.sessions}
-                  locale={isRu ? 'ru' : 'en'}
+                  locale={currentLocale()}
                   variant="popover"
                   panelUrl={settings.panel_url}
                   pendingGateId={verification.pendingGateId}
@@ -1510,14 +1470,14 @@ export const DesktopHeaderBar: React.FC = () => {
                 void refreshWallet?.();
                 openBilling?.();
               }}
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-card text-xs font-mono text-body transition-colors whitespace-nowrap"
-              title={`${isRu ? 'Баланс' : 'Balance'}: ${balance.toLocaleString()} ${isRu ? 'кредитов' : 'credits'}${
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 item-interactive text-xs font-mono text-body transition-colors whitespace-nowrap"
+              title={`${tx('desktopHeaderBar.balance')}: ${balance.toLocaleString()} ${tx('desktopHeaderBar.credits')}${
                 wallet?.plan ? ` · ${wallet.plan}` : ''
-              } · ${isRu ? 'нажми, чтобы пополнить' : 'press to top up'}`}
+              } · ${tx('desktopHeaderBar.press_to_top_up')}`}
             >
               <Coins className="h-3 w-3 text-primary shrink-0" />
               <span className="tabular-nums">{balance.toLocaleString()}</span>
-              <span className="hidden lg:inline font-sans text-2xs text-muted">{isRu ? 'кредитов' : 'credits'}</span>
+              <span className="hidden lg:inline font-sans text-2xs text-muted">{tx('desktopHeaderBar.credits')}</span>
             </button>
           )}
 
@@ -1525,7 +1485,7 @@ export const DesktopHeaderBar: React.FC = () => {
           <button
             type="button"
             onClick={onToggleTheme}
-            className="h-6 w-6 inline-flex items-center justify-center rounded-lg text-muted hover:text-body hover:bg-card transition-colors"
+            data-size="xs" className="button-ghost icon-btn h-6 w-6"
             title={
               resolvedTheme === 'dark' ? t('app.theme_toggle_light') : t('app.theme_toggle_dark')
             }
@@ -1553,9 +1513,9 @@ export const DesktopHeaderBar: React.FC = () => {
               aria-expanded={openMenu === 'tray'}
               aria-label={t('header.tray_account')}
               title={`${user.nickname || user.email} (${user.plan})`}
-              className="h-6 pl-0.5 pr-1.5 rounded-lg inline-flex items-center gap-1 hover:bg-card transition-colors"
+              className="h-6 pl-0.5 pr-1.5 item-interactive inline-flex items-center gap-1 transition-colors"
             >
-              <span className="h-5 w-5 rounded-full bg-[var(--imp-color-primary)]/18 border border-[var(--imp-color-primary)]/40 inline-flex items-center justify-center text-2xs font-bold text-primary shrink-0">
+              <span className="h-5 w-5 rounded-full bg-primary/18 border border-primary/40 inline-flex items-center justify-center text-2xs font-bold text-primary shrink-0">
                 {(user.nickname || user.email || 'U')[0].toUpperCase()}
               </span>
               <ChevronDown className="h-3 w-3 text-muted shrink-0" />
@@ -1565,20 +1525,20 @@ export const DesktopHeaderBar: React.FC = () => {
               <div
                 role="menu"
                 data-testid="desktop-tray-popover"
-                className="absolute right-0 top-full mt-2 w-64 rounded-xl border border-hair bg-panel shadow-2xl p-2 z-50 flex flex-col gap-1 text-xs"
+                className="absolute right-0 top-full mt-2 w-64 surface-overlay border p-2 z-50 flex flex-col gap-1 text-xs"
               >
-                <div className="px-2.5 py-2 rounded-lg bg-app border border-hair">
+                <div className="px-2.5 py-2 surface border">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-body truncate">
                       {user.nickname || user.email}
                     </span>
-                    <span className="px-1.5 py-0.5 rounded bg-[var(--imp-color-primary)]/15 text-primary text-2xs font-mono uppercase shrink-0">
+                    <span className="px-1.5 py-0.5 rounded bg-primary/15 text-primary text-2xs font-mono uppercase shrink-0">
                       {user.plan || 'pro'}
                     </span>
                   </div>
                   <div className="text-xs text-muted truncate mt-0.5">{user.email}</div>
                   {typeof balance === 'number' && (
-                    <div className="mt-1.5 pt-1.5 border-t border-hair flex items-center justify-between text-xs">
+                    <div className="mt-1.5 pt-1.5 border-t divide-hairline flex items-center justify-between text-xs">
                       <span className="text-muted">{t('app.tokens_balance')}</span>
                       <span className="font-mono font-semibold text-body">
                         {balance.toLocaleString()}
@@ -1591,7 +1551,7 @@ export const DesktopHeaderBar: React.FC = () => {
                   type="button"
                   role="menuitem"
                   onClick={() => goToSettingsTab('account')}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-body hover:bg-card transition-colors"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
                 >
                   <Settings className="h-3.5 w-3.5 text-primary" />
                   <span>{t('header.tray_settings')}</span>
@@ -1601,7 +1561,7 @@ export const DesktopHeaderBar: React.FC = () => {
                   type="button"
                   role="menuitem"
                   onClick={() => goToSettingsTab('devices')}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-body hover:bg-card transition-colors"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
                 >
                   <Laptop className="h-3.5 w-3.5 text-primary" />
                   <span>{t('settings.nav_devices')}</span>
@@ -1614,7 +1574,7 @@ export const DesktopHeaderBar: React.FC = () => {
                     openBilling?.();
                     setOpenMenu(null);
                   }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-body hover:bg-card transition-colors"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
                 >
                   <CreditCard className="h-3.5 w-3.5 text-primary" />
                   <span>{t('header.tray_billing')}</span>
@@ -1627,13 +1587,13 @@ export const DesktopHeaderBar: React.FC = () => {
                     onOpenCloudPanel();
                     setOpenMenu(null);
                   }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-body hover:bg-card transition-colors"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
                 >
                   <ExternalLink className="h-3.5 w-3.5 text-primary" />
                   <span>{t('header.tray_panel')}</span>
                 </button>
 
-                <div className="my-1 border-t border-hair" />
+                <div className="my-1 border-t divide-hairline" />
 
                 <button
                   type="button"
@@ -1642,7 +1602,7 @@ export const DesktopHeaderBar: React.FC = () => {
                     setOpenMenu(null);
                     onLogout();
                   }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-[var(--imp-color-danger)] hover:bg-[var(--imp-color-danger)]/10 transition-colors"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-danger hover:bg-danger/10 transition-colors"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   <span>{t('header.tray_signout')}</span>

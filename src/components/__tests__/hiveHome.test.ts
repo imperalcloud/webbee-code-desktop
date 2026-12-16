@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { setCurrentLocale } from '../../lib/i18n';
 import { hiveStatusLine } from '../HiveHome';
 import type { Resident } from '../HiveResidents';
 
@@ -6,14 +7,17 @@ const r = (name: string, state: Resident['state'], line?: string): Resident => (
 
 describe('the home says plainly what is going on', () => {
   it('who waits comes first', () => {
-    expect(hiveStatusLine([r('wpanel', 'wait'), r('Webbee', 'work')], 1, true)).toBe('2 дела ждут твоего ответа.');
-    expect(hiveStatusLine([r('wpanel', 'wait')], 0, false)).toBe('One thing waits for your answer.');
+    setCurrentLocale('ru'); expect(hiveStatusLine([r('wpanel', 'wait'), r('Webbee', 'work')], 1)).toBe('2 дела ждут твоего ответа.');
+    expect(hiveStatusLine([r('a', 'wait')], 4)).toBe('5 дел ждут твоего ответа.');
+    setCurrentLocale('en'); expect(hiveStatusLine([r('wpanel', 'wait')], 0)).toBe('One thing waits for your answer.');
+    expect(hiveStatusLine([r('wpanel', 'wait')], 2)).toBe('3 things wait for your answer.');
   });
   it('then who works, with what', () => {
-    expect(hiveStatusLine([r('wpanel', 'work', 'чинит оплату'), r('opensiif', 'work')], 0, true)).toBe('wpanel работает: чинит оплату и ещё 1.');
+    setCurrentLocale('ru'); expect(hiveStatusLine([r('wpanel', 'work', 'чинит оплату'), r('opensiif', 'work')], 0)).toBe('wpanel работает: чинит оплату и ещё 1.');
+    setCurrentLocale('en'); expect(hiveStatusLine([r('wpanel', 'work')], 0)).toBe('wpanel is working.');
   });
   it('else everyone rests', () => {
-    expect(hiveStatusLine([r('a', 'idle')], 0, true)).toBe('Все отдыхают. Скажи, что сделать.');
+    setCurrentLocale('ru'); expect(hiveStatusLine([r('a', 'idle')], 0)).toBe('Все отдыхают. Скажи, что сделать.');
   });
 });
 
@@ -35,6 +39,6 @@ describe('who is an agent', () => {
     expect(isPersonChat({ id: 'd', name: 'Agent (imperal-mcp)', surface: 'mcp' })).toBe(false);
   });
   it('an agent id inside a name is dropped', () => {
-    expect(agentDisplayName({ id: 'x', name: 'agent_1797242521053_8mnzwm · leads' }, false)).toBe('leads');
+    setCurrentLocale('en'); expect(agentDisplayName({ id: 'x', name: 'agent_1797242521053_8mnzwm · leads' })).toBe('leads');
   });
 });

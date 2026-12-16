@@ -1,6 +1,7 @@
 import React from 'react';
 import { Bot, Plus } from 'lucide-react';
 import { WebbeeAvatar } from './WebbeeAvatar';
+import { tx } from '../lib/i18n';
 
 /** What a resident is doing - the kit's four canonical states (work / wait / fail / idle) */
 export type ResidentState = 'work' | 'wait' | 'fail' | 'idle';
@@ -32,14 +33,14 @@ const RING: Record<ResidentState, string> = {
   idle: 'var(--imp-color-border-subtle)',
 };
 
-export function stateWord(state: ResidentState, isRu: boolean): string {
+export function stateWord(state: ResidentState): string {
   return state === 'work'
-    ? isRu ? 'работает' : 'working'
+    ? tx('hiveResidents.working')
     : state === 'wait'
-      ? isRu ? 'ждёт тебя' : 'waiting for you'
+      ? tx('hiveResidents.waiting_for_you')
       : state === 'fail'
-        ? isRu ? 'ошибка' : 'failed'
-        : isRu ? 'отдыхает' : 'resting';
+        ? tx('hiveResidents.failed')
+        : tx('hiveResidents.resting');
 }
 
 const HEX = 'polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%)';
@@ -61,7 +62,7 @@ export const HiveCell: React.FC<{ resident: Resident; size?: number }> = ({ resi
   <div style={{ width: size, height: size * 1.12, clipPath: HEX, background: RING[resident.state], padding: 2 }}>
     <div
       style={resident.kind === 'person' ? { clipPath: HEX, background: hueOf(resident.name) } : { clipPath: HEX }}
-      className={`h-full w-full flex items-center justify-center bg-[var(--imp-color-surface-2)] ${resident.state === 'work' ? 'animate-pulse' : ''}`}
+      className={`h-full w-full flex items-center justify-center bg-card ${resident.state === 'work' ? 'animate-pulse' : ''}`}
     >
       {resident.kind === 'webbee' ? (
         <WebbeeAvatar size="sm" />
@@ -82,25 +83,24 @@ export const HiveCell: React.FC<{ resident: Resident; size?: number }> = ({ resi
  */
 export const HiveResidents: React.FC<{
   residents: Resident[];
-  isRu: boolean;
   onInvite?: () => void;
   max?: number;
-}> = ({ residents, isRu, onInvite, max = 8 }) => {
+}> = ({ residents, onInvite, max = 8 }) => {
   const shown = residents.slice(0, max);
   const more = residents.length - shown.length;
   return (
     <div data-testid="hive-residents" className="px-1">
       <div className="flex items-center mb-1.5">
-        <span className="text-2xs text-subtle">{isRu ? 'Кто с тобой сейчас' : 'Who is with you now'}</span>
+        <span className="text-2xs text-subtle">{tx('hiveResidents.who_is_with_you_now')}</span>
         {onInvite && (
           <button
             type="button"
             onClick={onInvite}
             className="ml-auto inline-flex items-center gap-0.5 text-2xs text-primary hover:underline"
-            title={isRu ? 'Новый агент' : 'New agent'}
+            title={tx('hiveResidents.new_agent')}
           >
             <Plus className="h-3 w-3" />
-            {isRu ? 'агент' : 'agent'}
+            {tx('hiveResidents.agent')}
           </button>
         )}
       </div>
@@ -112,11 +112,11 @@ export const HiveResidents: React.FC<{
             onClick={r.onOpen}
             disabled={!r.onOpen}
             aria-current={r.active ? 'true' : undefined}
-            title={`${r.name} - ${stateWord(r.state, isRu)}${r.line ? `: ${r.line}` : ''}`}
+            title={`${r.name} - ${stateWord(r.state)}${r.line ? `: ${r.line}` : ''}`}
             // the one whose conversation is open now stands out, like the chosen chat in the list (owner 12-14)
             className={`w-[54px] flex flex-col items-center gap-1 rounded-lg py-1 transition-colors disabled:cursor-default ${
-              r.active ? 'bg-[var(--imp-color-primary)]/15 ring-1 ring-[var(--imp-color-primary)]/45' : 'hover:bg-card/60'
-            }`}
+ r.active ? 'bg-primary/15 ring-1 ring-primary/45' : 'hover:bg-card/60'
+ }`}
           >
             <HiveCell resident={r} />
             <span className={`max-w-[52px] truncate text-[11px] ${r.active ? 'text-body font-semibold' : 'text-muted'}`}>{r.name}</span>

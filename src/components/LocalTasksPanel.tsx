@@ -5,6 +5,8 @@ import { KeyCaps } from './KeyCaps';
 import { api } from '../lib/api';
 import { cancelJob, forgetJob, jobLog, sendToBackground, sinceText, stopHeld, type LocalWork } from '../lib/localJobs';
 import type { OrchestraAgentSession } from '../features/verification/types';
+import { tx } from '../lib/i18n';
+import { useI18n } from '../lib/ui-helpers';
 
 /**
  * The Tasks tab (owner 12-12: "a person looking there never gets confused and sees everything"): ONE list of all
@@ -47,10 +49,10 @@ interface Row {
 }
 
 const DOT: Record<Phase, string> = {
-  running: 'bg-amber-500 animate-pulse',
-  done: 'bg-emerald-500',
-  failed: 'bg-red-500',
-  stopped: 'bg-zinc-400',
+  running: 'bg-warning animate-pulse',
+  done: 'bg-success',
+  failed: 'bg-danger-fill',
+  stopped: 'bg-subtle',
 };
 
 /** sj.session_part: how a job folder carries a session id */
@@ -80,12 +82,12 @@ function cloudPhase(status: string): Phase {
 }
 
 /** what kind of cloud work it is, in plain words */
-function originText(kind: string | undefined, isRu: boolean): string {
+function originText(kind: string | undefined): string {
   const k = (kind || '').toLowerCase();
-  const ru: Record<string, string> = { marathon: 'марафон', cron: 'по расписанию', automation: 'автоматизация', job: 'фоновая задача', tool: 'инструмент', ssh: 'команда на сервере' };
-  const en: Record<string, string> = { marathon: 'marathon', cron: 'scheduled', automation: 'automation', job: 'background job', tool: 'tool', ssh: 'command on a server' };
-  return (isRu ? ru : en)[k] || kind || '';
+  return ORIGIN_KINDS.includes(k) ? tx(`localTasksPanel.origin.${k}`) : kind || '';
 }
+
+const ORIGIN_KINDS = ['marathon', 'cron', 'automation', 'job', 'tool', 'ssh'];
 
 function epochSecs(v: string | number | undefined): number | undefined {
   if (v == null) return undefined;
@@ -102,9 +104,9 @@ export const LocalTasksPanel: React.FC<{
   work: LocalWork;
   cloud: CloudTask[];
   agents: OrchestraAgentSession[];
-  isRu: boolean;
   onOpenAgent?: (agent: OrchestraAgentSession) => void;
-}> = ({ work, cloud, agents, isRu, onOpenAgent }) => {
+}> = ({ work, cloud, agents, onOpenAgent }) => {
+  const { locale } = useI18n();
   const [phaseFilter, setPhaseFilter] = useState<'all' | 'running' | 'ended'>('all');
   const [whereFilter, setWhereFilter] = useState<'all' | Where>('all');
   const [sessionFilter, setSessionFilter] = useState<string>('all');
@@ -119,20 +121,20 @@ export const LocalTasksPanel: React.FC<{
   const sessionInfo = useMemo(() => {
     const byKey = new Map<string, { label: string; agent?: OrchestraAgentSession }>();
     for (const a of agents) {
-      const name = a.name || a.title || (isRu ? 'Агент' : 'Agent');
+      const name = a.name || a.title || (tx('localTasksPanel.agent'));
       const label = a.project ? `${name} · ${a.project}` : name;
       byKey.set(a.id, { label, agent: a });
       byKey.set(sessionPart(a.id), { label, agent: a });
     }
     return byKey;
-  }, [agents, isRu]);
+  }, [agents, locale]);
 
   const labelOf = (key: string, fallbackTerminal: boolean, given?: string) => {
     const known = sessionInfo.get(key);
     if (known) return known.label;
     if (given) return given;
-    if (!key) return isRu ? 'Без сессии' : 'No session';
-    return `${fallbackTerminal ? (isRu ? 'Терминал' : 'Terminal') : isRu ? 'Сессия' : 'Session'} ${shortId(key)}`;
+    if (!key) return tx('localTasksPanel.no_session');
+    return `${fallbackTerminal ? (tx('localTasksPanel.terminal')) : tx('localTasksPanel.session')} ${shortId(key)}`;
   };
 
   const rows: Row[] = useMemo(() => {
@@ -145,7 +147,7 @@ export const LocalTasksPanel: React.FC<{
         title: h.title,
         command: h.command,
         phase: 'running',
-        stateText: isRu ? 'агент ждёт эту команду' : 'the agent waits for it',
+        stateText: tx('localTasksPanel.the_agent_waits_for_it'),
         started: h.started,
         sessionKey: h.session_id,
         reqId: h.req_id,
@@ -159,7 +161,7 @@ export const LocalTasksPanel: React.FC<{
         kind: 'tool',
         title: t.what ? `${t.tool}: ${t.what}` : t.tool,
         phase: 'running',
-        stateText: isRu ? 'инструмент агента' : 'agent tool',
+        stateText: tx('localTasksPanel.agent_tool'),
         started: t.started,
         sessionKey: t.session_id,
       });
@@ -168,12 +170,12 @@ export const LocalTasksPanel: React.FC<{
       const phase = jobPhase(j.state);
       const st =
         phase === 'running'
-          ? isRu ? 'в фоне' : 'in the background'
+          ? tx('localTasksPanel.in_the_background')
           : phase === 'done'
-            ? isRu ? 'готово' : 'done'
+            ? tx('localTasksPanel.done')
             : phase === 'failed'
-              ? (isRu ? 'ошибка' : 'failed') + (j.exit_code != null ? (isRu ? ` (код ${j.exit_code})` : ` (exit ${j.exit_code})`) : '')
-              : isRu ? 'остановлено' : 'stopped';
+              ? (tx('localTasksPanel.failed')) + (j.exit_code != null ? (tx('localTasksPanel.exit', { exit_code: j.exit_code })) : '')
+              : tx('localTasksPanel.stopped');
       out.push({
         key: `job:${j.name}`,
         where: 'here',
@@ -196,7 +198,7 @@ export const LocalTasksPanel: React.FC<{
         kind: 'cloud',
         title: a.task || a.title || a.name || a.id,
         phase: 'running',
-        stateText: isRu ? 'агент работает' : 'agent at work',
+        stateText: tx('localTasksPanel.agent_at_work'),
         started: a.moved_at ?? a.updatedAt,
         sessionKey: a.id,
       });
@@ -208,19 +210,19 @@ export const LocalTasksPanel: React.FC<{
         kind: 'cloud',
         title: c.title,
         phase: cloudPhase(c.status),
-        stateText: [originText(c.kind, isRu), c.detail].filter(Boolean).join(' · ') || c.status,
+        stateText: [originText(c.kind), c.detail].filter(Boolean).join(' · ') || c.status,
         started: epochSecs(c.started_at),
         sessionKey: c.session_id || `cloud:${c.kind || 'task'}`,
         cloudId: c.id,
         // whose: the session's name when the gateway gives it, else what kind of cloud work it is
         ownerLabel:
           [c.session_title, c.project].filter(Boolean).join(' · ') ||
-          (isRu ? `Облако · ${originText(c.kind, isRu) || 'задача'}` : `Cloud · ${originText(c.kind, isRu) || 'task'}`),
+          tx('localTasksPanel.cloud_origin', { origin: originText(c.kind) || tx('localTasksPanel.task') }),
       });
     }
     // running first, then the newest
     return out.sort((a, b) => (a.phase === 'running' ? 0 : 1) - (b.phase === 'running' ? 0 : 1) || (b.started ?? 0) - (a.started ?? 0));
-  }, [work, cloud, agents, isRu]);
+  }, [work, cloud, agents, locale]);
 
   const sessions = useMemo(() => {
     const m = new Map<string, { label: string; n: number }>();
@@ -254,65 +256,65 @@ export const LocalTasksPanel: React.FC<{
       return;
     }
     setOpenLog(name);
-    setLogText(isRu ? 'Загружаю…' : 'Loading…');
+    setLogText(tx('localTasksPanel.loading'));
     try {
       const text = await jobLog(name);
-      setLogText(text.trim() ? text : isRu ? '(пока пусто)' : '(nothing yet)');
+      setLogText(text.trim() ? text : tx('localTasksPanel.nothing_yet'));
     } catch {
-      setLogText(isRu ? 'Не удалось прочитать вывод.' : 'Could not read the output.');
+      setLogText(tx('localTasksPanel.could_not_read_the_output'));
     }
   };
 
   const stopCloud = async (id: string) => {
     try {
       await api.gateway(`/v1/tasks/${encodeURIComponent(id)}/cancel`, { method: 'POST', silent: true });
-      setNotes([isRu ? 'Остановка отправлена.' : 'Stop sent.']);
+      setNotes([tx('localTasksPanel.stop_sent')]);
     } catch (err) {
       const status = (err as { status?: number })?.status;
       if (status === 404 || status === 405) setCloudCancelMissing(true);
-      setNotes([isRu ? 'Облако не приняло остановку этой задачи.' : 'The cloud did not take the stop for this task.']);
+      setNotes([tx('localTasksPanel.the_cloud_did_not_take')]);
     }
   };
 
   const seg = (active: boolean) =>
     `px-2 py-0.5 rounded-md text-2xs font-medium transition-colors ${
-      active ? 'bg-[var(--imp-color-surface-card)] text-[var(--imp-color-text)] shadow-xs' : 'text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
+      active ? 'bg-surface-card text-body shadow-xs' : 'text-muted hover:text-body'
     }`;
 
   return (
     <div className="flex flex-col gap-2 min-w-0" data-testid="tasks-panel">
       {/* filters: what state, where, whose */}
       <div className="flex flex-wrap items-center gap-1.5">
-        <div className="inline-flex rounded-lg bg-[var(--imp-color-surface-0)] border border-[var(--imp-color-border-subtle)] p-0.5">
+        <div className="inline-flex surface border p-0.5">
           <button type="button" className={seg(phaseFilter === 'all')} onClick={() => setPhaseFilter('all')}>
-            {isRu ? 'Все' : 'All'} {shown.length}
+            {tx('localTasksPanel.all')} {shown.length}
           </button>
           <button type="button" className={seg(phaseFilter === 'running')} onClick={() => setPhaseFilter('running')}>
-            {isRu ? 'Идут' : 'Running'} {runningN}
+            {tx('localTasksPanel.running')} {runningN}
           </button>
           <button type="button" className={seg(phaseFilter === 'ended')} onClick={() => setPhaseFilter('ended')}>
-            {isRu ? 'Завершены' : 'Ended'} {shown.length - runningN}
+            {tx('localTasksPanel.ended')} {shown.length - runningN}
           </button>
         </div>
-        <div className="inline-flex rounded-lg bg-[var(--imp-color-surface-0)] border border-[var(--imp-color-border-subtle)] p-0.5">
-          <button type="button" className={seg(whereFilter === 'all')} onClick={() => setWhereFilter('all')} title={isRu ? 'Везде' : 'Everywhere'}>
-            {isRu ? 'Везде' : 'All places'}
+        <div className="inline-flex surface border p-0.5">
+          <button type="button" className={seg(whereFilter === 'all')} onClick={() => setWhereFilter('all')} title={tx('localTasksPanel.everywhere')}>
+            {tx('localTasksPanel.all_places')}
           </button>
-          <button type="button" className={seg(whereFilter === 'here')} onClick={() => setWhereFilter('here')} title={isRu ? 'Только на этом компьютере' : 'Only on this computer'}>
-            <Laptop className="h-3 w-3 inline -mt-0.5" /> {isRu ? 'Здесь' : 'Here'}
+          <button type="button" className={seg(whereFilter === 'here')} onClick={() => setWhereFilter('here')} title={tx('localTasksPanel.only_on_this_computer')}>
+            <Laptop className="h-3 w-3 inline -mt-0.5" /> {tx('localTasksPanel.here')}
           </button>
-          <button type="button" className={seg(whereFilter === 'cloud')} onClick={() => setWhereFilter('cloud')} title={isRu ? 'Только в облаке Imperal' : 'Only in the Imperal cloud'}>
-            <Cloud className="h-3 w-3 inline -mt-0.5" /> {isRu ? 'Облако' : 'Cloud'}
+          <button type="button" className={seg(whereFilter === 'cloud')} onClick={() => setWhereFilter('cloud')} title={tx('localTasksPanel.only_in_the_imperal_cloud')}>
+            <Cloud className="h-3 w-3 inline -mt-0.5" /> {tx('localTasksPanel.cloud')}
           </button>
         </div>
         {sessions.length > 1 && (
           <select
             value={sessionFilter}
             onChange={(e) => setSessionFilter(e.target.value)}
-            title={isRu ? 'Показать задачи одной сессии' : 'Show the tasks of one session'}
-            className="max-w-[180px] truncate rounded-lg border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-1.5 py-0.5 text-2xs text-[var(--imp-color-text)]"
+            title={tx('localTasksPanel.show_the_tasks_of_one')}
+            data-size="sm" className="control-base w-auto max-w-[180px] truncate"
           >
-            <option value="all">{isRu ? 'Все сессии' : 'All sessions'}</option>
+            <option value="all">{tx('localTasksPanel.all_sessions')}</option>
             {sessions.map(([key, s]) => (
               <option key={key || 'none'} value={key}>
                 {s.label} ({s.n})
@@ -323,14 +325,10 @@ export const LocalTasksPanel: React.FC<{
       </div>
 
       {visible.length === 0 ? (
-        <div className="rounded-[var(--imp-radius-md)] border border-dashed border-[var(--imp-color-border-subtle)] px-3 py-5 text-center text-xs text-[var(--imp-color-text-muted)]">
+        <div className="rounded-[var(--imp-radius-md)] border border-dashed border-hair px-3 py-5 text-center text-xs text-muted">
           {rows.length === 0
-            ? isRu
-              ? 'Сейчас ничего не выполняется. Здесь появятся команды агентов, фоновые задачи и облачная работа.'
-              : 'Nothing runs now. Agent commands, background jobs and cloud work show up here.'
-            : isRu
-              ? 'По этому фильтру ничего нет.'
-              : 'Nothing matches this filter.'}
+            ? tx('localTasksPanel.nothing_runs_now_agent_commands')
+            : tx('localTasksPanel.nothing_matches_this_filter')}
         </div>
       ) : (
         <div className="flex flex-col gap-1.5 max-h-[360px] overflow-y-auto overflow-x-hidden pr-0.5 min-w-0">
@@ -341,43 +339,43 @@ export const LocalTasksPanel: React.FC<{
               <div
                 key={r.key}
                 className={`w-full min-w-0 shrink-0 overflow-hidden rounded-[var(--imp-radius-md)] border px-3 py-2 flex flex-col gap-1 ${
-                  r.kind === 'command' ? 'border-amber-500/30 bg-amber-500/5' : 'border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)]'
-                }`}
+ r.kind === 'command' ? 'border-warning/30 bg-warning/5' : 'border-hair bg-app'
+ }`}
               >
                 {/* 1: what it is and how long */}
                 <div className="flex items-center gap-2 min-w-0">
                   <span className={`h-2 w-2 rounded-full shrink-0 ${DOT[r.phase]}`} />
                   {r.kind === 'tool' ? (
-                    <Wrench className="h-3 w-3 text-[var(--imp-color-text-muted)] shrink-0" />
+                    <Wrench className="h-3 w-3 text-muted shrink-0" />
                   ) : r.kind === 'cloud' ? (
-                    <Cloud className="h-3 w-3 text-[var(--imp-color-text-muted)] shrink-0" />
+                    <Cloud className="h-3 w-3 text-muted shrink-0" />
                   ) : (
-                    <Terminal className="h-3 w-3 text-[var(--imp-color-text-muted)] shrink-0" />
+                    <Terminal className="h-3 w-3 text-muted shrink-0" />
                   )}
                   <span
-                    className={`min-w-0 flex-1 truncate text-xs text-[var(--imp-color-text)] ${r.kind === 'cloud' ? 'font-medium' : 'font-mono'}`}
+                    className={`min-w-0 flex-1 truncate text-xs text-body ${r.kind === 'cloud' ? 'font-medium' : 'font-mono'}`}
                     title={r.command || r.title}
                   >
                     {r.title}
                   </span>
                   {r.started && r.phase === 'running' && (
-                    <span className="text-2xs text-[var(--imp-color-text-subtle)] shrink-0">{sinceText(r.started, isRu)}</span>
+                    <span className="text-2xs text-subtle shrink-0">{sinceText(r.started)}</span>
                   )}
                 </div>
                 {/* 2: whose, where, state */}
-                <div className="flex items-center gap-1.5 text-2xs text-[var(--imp-color-text-muted)] min-w-0">
+                <div className="flex items-center gap-1.5 text-2xs text-muted min-w-0">
                   <button
                     type="button"
                     disabled={!agent || !onOpenAgent}
                     onClick={() => agent && onOpenAgent?.(agent)}
-                    title={agent ? (isRu ? `Открыть сессию: ${owner}` : `Open the session: ${owner}`) : owner}
-                    className="inline-flex items-center gap-1 min-w-0 max-w-[55%] rounded px-1 -mx-1 font-medium text-[var(--imp-color-text)] enabled:hover:bg-[var(--imp-color-surface-2)]"
+                    title={agent ? (tx('localTasksPanel.open_the_session', { owner })) : owner}
+                    className="inline-flex items-center gap-1 min-w-0 max-w-[55%] rounded px-1 -mx-1 font-medium text-body enabled:hover:bg-card"
                   >
                     <Bot className="h-2.5 w-2.5 shrink-0" />
                     <span className="truncate">{owner}</span>
                   </button>
                   <span className="shrink-0">·</span>
-                  <span className="inline-flex items-center gap-0.5 shrink-0" title={r.where === 'here' ? (isRu ? 'Идёт на этом компьютере' : 'Runs on this computer') : isRu ? 'Идёт в облаке Imperal' : 'Runs in the Imperal cloud'}>
+                  <span className="inline-flex items-center gap-0.5 shrink-0" title={r.where === 'here' ? (tx('localTasksPanel.runs_on_this_computer')) : tx('localTasksPanel.runs_in_the_imperal_cloud')}>
                     {r.where === 'here' ? <Laptop className="h-2.5 w-2.5" /> : <Cloud className="h-2.5 w-2.5" />}
                   </span>
                   <span className="truncate min-w-0" title={r.stateText}>
@@ -390,12 +388,12 @@ export const LocalTasksPanel: React.FC<{
                     {r.kind === 'command' && r.sessionId && (
                       <button
                         type="button"
-                        onClick={async () => setNotes(await sendToBackground(r.sessionId!, isRu))}
-                        title={isRu ? 'Команда продолжит работать в фоне, агент пойдёт дальше' : 'The command runs on in the background, the agent goes on'}
-                        className="inline-flex items-center gap-1 rounded-md border border-[var(--imp-color-border-subtle)] px-1.5 py-0.5 text-2xs text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)]"
+                        onClick={async () => setNotes(await sendToBackground(r.sessionId!))}
+                        title={tx('localTasksPanel.the_command_runs_on_in')}
+                        data-size="xs" className="button-base button-secondary"
                       >
                         <MoveDownRight className="h-3 w-3" />
-                        {isRu ? 'В фон' : 'Background'}
+                        {tx('localTasksPanel.background')}
                         <KeyCaps shortcut={isMac ? '⌘⇧B' : 'Ctrl+Shift+B'} />
                       </button>
                     )}
@@ -403,53 +401,53 @@ export const LocalTasksPanel: React.FC<{
                       <button
                         type="button"
                         onClick={() => void toggleLog(r.jobName!)}
-                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-2xs hover:bg-[var(--imp-color-surface-2)] text-[var(--imp-color-text)]"
-                        title={isRu ? 'Показать вывод этой задачи' : 'Show this job’s output'}
+                        className="inline-flex items-center gap-0.5 item-interactive px-1.5 py-0.5 text-2xs text-body"
+                        title={tx('localTasksPanel.show_this_job_s_output')}
                       >
                         {openLog === r.jobName ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                        {isRu ? 'Вывод' : 'Output'}
+                        {tx('localTasksPanel.output')}
                       </button>
                     )}
                     {r.phase === 'running' && r.kind === 'command' && r.reqId && (
                       <DangerButton
                         onConfirm={() => void stopHeld(r.reqId!)}
-                        title={isRu ? 'Остановить эту команду (агент узнает, что её остановил ты)' : 'Stop this command (the agent learns you stopped it)'}
-                        question={isRu ? 'Остановить?' : 'Stop it?'}
-                        confirmLabel={isRu ? 'Остановить' : 'Stop'}
+                        title={tx('localTasksPanel.stop_this_command_the_agent')}
+                        question={tx('localTasksPanel.stop_it')}
+                        confirmLabel={tx('localTasksPanel.stop')}
                         icon={<Square className="h-3 w-3" />}
                       />
                     )}
                     {r.phase === 'running' && r.kind === 'job' && r.jobName && (
                       <DangerButton
                         onConfirm={() => void cancelJob(r.jobName!)}
-                        title={isRu ? 'Остановить эту фоновую задачу' : 'Stop this background job'}
-                        question={isRu ? 'Остановить?' : 'Stop it?'}
-                        confirmLabel={isRu ? 'Остановить' : 'Stop'}
+                        title={tx('localTasksPanel.stop_this_background_job')}
+                        question={tx('localTasksPanel.stop_it')}
+                        confirmLabel={tx('localTasksPanel.stop')}
                         icon={<Square className="h-3 w-3" />}
                       />
                     )}
                     {r.phase !== 'running' && r.kind === 'job' && r.jobName && (
                       <DangerButton
                         onConfirm={() => void forgetJob(r.jobName!)}
-                        title={isRu ? 'Убрать из списка (вывод удалится с компьютера)' : 'Take off the list (its output is deleted)'}
-                        question={isRu ? 'Убрать с выводом?' : 'Remove with its output?'}
-                        confirmLabel={isRu ? 'Убрать' : 'Remove'}
+                        title={tx('localTasksPanel.take_off_the_list_its')}
+                        question={tx('localTasksPanel.remove_with_its_output')}
+                        confirmLabel={tx('localTasksPanel.remove')}
                         icon={<Trash2 className="h-3 w-3" />}
                       />
                     )}
                     {r.phase === 'running' && r.kind === 'cloud' && r.cloudId && !cloudCancelMissing && (
                       <DangerButton
                         onConfirm={() => void stopCloud(r.cloudId!)}
-                        title={isRu ? 'Остановить эту облачную задачу' : 'Stop this cloud task'}
-                        question={isRu ? 'Остановить в облаке?' : 'Stop it in the cloud?'}
-                        confirmLabel={isRu ? 'Остановить' : 'Stop'}
+                        title={tx('localTasksPanel.stop_this_cloud_task')}
+                        question={tx('localTasksPanel.stop_it_in_the_cloud')}
+                        confirmLabel={tx('localTasksPanel.stop')}
                         icon={<Square className="h-3 w-3" />}
                       />
                     )}
                   </div>
                 )}
                 {r.jobName && openLog === r.jobName && (
-                  <pre className="mt-1 max-h-[180px] overflow-auto rounded bg-[var(--imp-color-surface-2)] p-2 text-2xs leading-snug font-mono text-[var(--imp-color-text)] whitespace-pre-wrap break-all">
+                  <pre className="mt-1 max-h-[180px] overflow-auto rounded bg-card p-2 text-2xs leading-snug font-mono text-body whitespace-pre-wrap break-all">
                     {logText}
                   </pre>
                 )}
@@ -460,7 +458,7 @@ export const LocalTasksPanel: React.FC<{
       )}
 
       {(notes.length > 0 || endedLocal.length > 1 || oldN > 0) && (
-        <div className="flex flex-wrap items-center gap-2 text-2xs text-[var(--imp-color-text-muted)] px-0.5 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 text-2xs text-muted px-0.5 min-w-0">
           <div className="flex-1 min-w-0">
             {notes.map((n) => (
               <div key={n} className="truncate">
@@ -472,22 +470,22 @@ export const LocalTasksPanel: React.FC<{
             <button
               type="button"
               onClick={() => setShowOld((v) => !v)}
-              className="rounded-md px-1.5 py-0.5 hover:bg-[var(--imp-color-surface-2)] text-[var(--imp-color-text)]"
-              title={isRu ? 'Задачи, завершённые больше суток назад (хранятся 14 дней)' : 'Jobs that ended over a day ago (kept 14 days)'}
+              className="item-interactive px-1.5 py-0.5 text-body"
+              title={tx('localTasksPanel.jobs_that_ended_over_a')}
             >
-              {showOld ? (isRu ? 'Скрыть старые' : 'Hide old ones') : isRu ? `Показать старые (${oldN})` : `Show old ones (${oldN})`}
+              {showOld ? (tx('localTasksPanel.hide_old_ones')) : tx('localTasksPanel.show_old_ones', { oldN })}
             </button>
           )}
           {endedLocal.length > 1 && (
             <DangerButton
               onConfirm={() => void Promise.all(endedLocal.map((r) => forgetJob(r.jobName!)))}
-              title={isRu ? 'Убрать все показанные завершённые задачи этого компьютера' : 'Remove all shown ended jobs of this computer'}
-              question={isRu ? `Убрать ${endedLocal.length}?` : `Remove ${endedLocal.length}?`}
-              confirmLabel={isRu ? 'Убрать' : 'Remove'}
+              title={tx('localTasksPanel.remove_all_shown_ended_jobs')}
+              question={tx('localTasksPanel.remove_2', { endedLocalCount: endedLocal.length })}
+              confirmLabel={tx('localTasksPanel.remove')}
               icon={
                 <span className="inline-flex items-center gap-1 text-2xs px-0.5">
                   <Trash2 className="h-3 w-3" />
-                  {isRu ? `Убрать завершённые (${endedLocal.length})` : `Remove ended (${endedLocal.length})`}
+                  {tx('localTasksPanel.remove_ended', { endedLocalCount: endedLocal.length })}
                 </span>
               }
             />

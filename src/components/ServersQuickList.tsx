@@ -8,18 +8,19 @@ import {
   type ServerConnection,
 } from '../lib/serverConnections';
 import { AddServerForm, SERVER_CONNECTIONS_CHANGED } from './ServerConnections';
+import { tx } from '../lib/i18n';
 
 /**
  * Every SSH server at a glance in the app's own Sessions & Agents window (owner 12-13: "not only in the computer's
  * tray, in ours too"): status in fixed colours, address, check one / check all; managing them opens Settings.
  */
 const DOT: Record<'ok' | 'wait' | 'bad', string> = {
-  ok: 'bg-emerald-500',
-  wait: 'bg-amber-500',
-  bad: 'bg-red-500',
+  ok: 'bg-success',
+  wait: 'bg-warning',
+  bad: 'bg-danger-fill',
 };
 
-export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }> = ({ isRu, onManage }) => {
+export const ServersQuickList: React.FC<{ onManage?: () => void }> = ({ onManage }) => {
   const [items, setItems] = useState<ServerConnection[]>([]);
   const [state, setState] = useState<'loading' | 'ok' | 'not_on_plan' | 'error'>('loading');
   const [testing, setTesting] = useState<Record<string, boolean>>({});
@@ -51,9 +52,9 @@ export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }
     setTesting((t) => ({ ...t, [id]: true }));
     try {
       const r = await testServerConnection(id);
-      setResults((x) => ({ ...x, [id]: r.ok ? (isRu ? 'отвечает' : 'answers') : connectionErrorText(r.code, r.detail, isRu) }));
+      setResults((x) => ({ ...x, [id]: r.ok ? (tx('serversQuickList.answers')) : connectionErrorText(r.code, r.detail) }));
     } catch {
-      setResults((x) => ({ ...x, [id]: isRu ? 'не отвечает' : 'does not answer' }));
+      setResults((x) => ({ ...x, [id]: tx('serversQuickList.does_not_answer') }));
     } finally {
       setTesting((t) => ({ ...t, [id]: false }));
       void load();
@@ -67,9 +68,9 @@ export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }
 
   if (state === 'loading') {
     return (
-      <div className="flex items-center gap-2 text-xs text-[var(--imp-color-text-muted)] px-1 py-3">
+      <div className="flex items-center gap-2 text-xs text-muted px-1 py-3">
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        {isRu ? 'Загружаю серверы…' : 'Loading servers…'}
+        {tx('serversQuickList.loading_servers')}
       </div>
     );
   }
@@ -77,18 +78,18 @@ export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }
   return (
     <div className="flex flex-col gap-1.5 min-w-0" data-testid="servers-quick-list">
       {state === 'not_on_plan' && (
-        <div className="rounded-[var(--imp-radius-md)] border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-500">
-          {isRu ? 'Свои серверы недоступны на твоём тарифе.' : 'Your own servers are not part of your plan.'}
+        <div className="rounded-[var(--imp-radius-md)] border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
+          {tx('serversQuickList.your_own_servers_are_not')}
         </div>
       )}
       {state === 'error' && (
-        <div className="rounded-[var(--imp-radius-md)] border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-500">
-          {isRu ? 'Не удалось загрузить список серверов.' : 'Could not load your servers.'}
+        <div className="rounded-[var(--imp-radius-md)] border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
+          {tx('serversQuickList.could_not_load_your_servers')}
         </div>
       )}
       {state === 'ok' && items.length === 0 && (
-        <div className="rounded-[var(--imp-radius-md)] border border-dashed border-[var(--imp-color-border-subtle)] px-3 py-4 text-center text-xs text-[var(--imp-color-text-muted)]">
-          {isRu ? 'Пока нет ни одного сервера. Добавь сервер по SSH - и Webbee сможет работать на нём, спрашивая тебя перед каждой командой.' : 'No servers yet. Add one over SSH and Webbee can work on it, asking you before every command.'}
+        <div className="rounded-[var(--imp-radius-md)] border border-dashed border-hair px-3 py-4 text-center text-xs text-muted">
+          {tx('serversQuickList.no_servers_yet_add_one')}
         </div>
       )}
       <div className="flex flex-col gap-1.5 max-h-[300px] overflow-y-auto overflow-x-hidden pr-0.5 min-w-0">
@@ -97,26 +98,26 @@ export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }
           return (
             <div
               key={c.id}
-              className="w-full min-w-0 shrink-0 rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-3 py-2 flex items-center gap-2"
+              className="w-full min-w-0 shrink-0 surface border px-3 py-2 flex items-center gap-2"
             >
               <span className={`h-2 w-2 rounded-full shrink-0 ${DOT[tone]}`} />
               <div className="min-w-0 flex-1">
-                <div className="text-xs font-medium text-[var(--imp-color-text)] truncate">{c.label || c.endpoint}</div>
-                <div className="text-2xs font-mono text-[var(--imp-color-text-muted)] truncate">
+                <div className="text-xs font-medium text-body truncate">{c.label || c.endpoint}</div>
+                <div className="text-2xs font-mono text-muted truncate">
                   {c.username ? `${c.username}@` : ''}
                   {c.endpoint}
-                  {results[c.id] ? ` · ${results[c.id]}` : c.status === 'error' ? ` · ${connectionErrorText(c.last_error_code, c.last_error, isRu)}` : ''}
+                  {results[c.id] ? ` · ${results[c.id]}` : c.status === 'error' ? ` · ${connectionErrorText(c.last_error_code, c.last_error)}` : ''}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => void check(c.id)}
                 disabled={testing[c.id]}
-                title={isRu ? 'Проверить связь с этим сервером' : 'Check the connection to this server'}
-                className="shrink-0 inline-flex items-center gap-1 rounded-md border border-[var(--imp-color-border-subtle)] px-1.5 py-0.5 text-2xs text-[var(--imp-color-text)] hover:border-[var(--imp-color-primary)] disabled:opacity-50"
+                title={tx('serversQuickList.check_the_connection_to_this')}
+                data-size="xs" className="button-base button-secondary shrink-0"
               >
                 {testing[c.id] ? <Loader2 className="h-3 w-3 animate-spin" /> : <Zap className="h-3 w-3" />}
-                {isRu ? 'Проверить' : 'Check'}
+                {tx('serversQuickList.check')}
               </button>
             </div>
           );
@@ -125,7 +126,6 @@ export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }
       {/* add right here - a short form, the key or password goes once to Imperal Vault */}
       {adding && (
         <AddServerForm
-          isRu={isRu}
           onClose={() => setAdding(false)}
           onAdded={() => {
             setAdding(false);
@@ -143,18 +143,18 @@ export const ServersQuickList: React.FC<{ isRu: boolean; onManage?: () => void }
           <button
             type="button"
             onClick={() => setAdding((v) => !v)}
-            className="min-h-[30px] rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] text-xs font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5"
+            className="min-h-[30px] rounded-[var(--imp-radius-md)] border border-hair bg-app hover:bg-card text-xs font-medium text-body inline-flex items-center justify-center gap-1.5"
           >
-            <Plus className="h-3.5 w-3.5 text-[var(--imp-color-primary)]" />
-            {isRu ? 'Добавить сервер' : 'Add a server'}
+            <Plus className="h-3.5 w-3.5 text-primary" />
+            {tx('serversQuickList.add_a_server')}
           </button>
           <button
             type="button"
             onClick={() => onManage?.()}
-            className="min-h-[30px] rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] hover:bg-[var(--imp-color-surface-2)] text-xs font-medium text-[var(--imp-color-text)] inline-flex items-center justify-center gap-1.5"
+            className="min-h-[30px] rounded-[var(--imp-radius-md)] border border-hair bg-app hover:bg-card text-xs font-medium text-body inline-flex items-center justify-center gap-1.5"
           >
-            <Settings2 className="h-3.5 w-3.5 text-[var(--imp-color-primary)]" />
-            {isRu ? 'Управлять серверами' : 'Manage servers'}
+            <Settings2 className="h-3.5 w-3.5 text-primary" />
+            {tx('serversQuickList.manage_servers')}
           </button>
         </div>
       )}

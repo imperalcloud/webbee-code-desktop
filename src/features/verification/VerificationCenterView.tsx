@@ -203,15 +203,15 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
     <div
       data-testid="verification-center"
       className={`mx-auto w-full min-w-0 max-w-5xl overflow-x-hidden ${
-        compact ? 'px-0.5 py-0.5' : 'px-3.5 py-4 sm:px-6 sm:py-6'
-      } ${className}`}
+ compact ? 'px-0.5 py-0.5' : 'px-3.5 py-4 sm:px-6 sm:py-6'
+ } ${className}`}
     >
       {/* Top Hero Header */}
       {!hideHeader && (
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-lg font-semibold tracking-tight text-[var(--imp-color-text)] sm:text-xl">
+              <h1 className="text-lg font-semibold tracking-tight text-body sm:text-xl">
                 {copy.title}
               </h1>
               {previewMode && (
@@ -232,7 +232,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
               )}
             </div>
             {!compact && (
-              <p className="mt-1 text-xs leading-relaxed text-[var(--imp-color-text-muted)] sm:text-sm">
+              <p className="mt-1 text-xs leading-relaxed text-muted sm:text-sm">
                 {copy.subtitle}
               </p>
             )}
@@ -240,8 +240,8 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
 
           <div className="flex items-center gap-2">
             {!compact && Math.floor(vc.snapshot.fetchedAt / 1000) > 0 && (
-              <span className="hidden text-xs text-[var(--imp-color-text-subtle)] sm:inline">
-                {copy.lastUpdated}: {formatUnixRelative(Math.floor(vc.snapshot.fetchedAt / 1000), locale)}
+              <span className="hidden text-xs text-subtle sm:inline">
+                {copy.lastUpdated}: {formatUnixRelative(Math.floor(vc.snapshot.fetchedAt / 1000))}
               </span>
             )}
             <button
@@ -249,7 +249,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
               data-testid="verification-refresh-btn"
               onClick={() => void vc.refresh()}
               disabled={!isAuthenticated || vc.refreshing}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] px-3.5 py-2 text-xs font-medium text-[var(--imp-color-text)] transition-colors hover:bg-[var(--imp-color-surface-2)] disabled:cursor-not-allowed disabled:opacity-50"
+              className="button-base button-secondary text-sm"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${vc.refreshing ? 'animate-spin' : ''}`}
@@ -282,13 +282,13 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveSection('approvals')}
-                  className="flex min-h-[68px] flex-col justify-between rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] p-3 text-left transition-colors hover:border-[var(--imp-color-border-strong)]"
+                  className="flex min-h-[68px] flex-col justify-between surface border p-3 text-left transition-colors hover:border-border-strong"
                 >
-                  <div className="flex items-center justify-between text-xs font-medium text-[var(--imp-color-text-muted)]">
+                  <div className="flex items-center justify-between text-xs font-medium text-muted">
                     <span>{copy.kpi.pendingApprovals}</span>
-                    <ShieldCheck className="h-3.5 w-3.5 text-[var(--imp-color-warning)]" />
+                    <ShieldCheck className="h-3.5 w-3.5 text-warning" />
                   </div>
-                  <div className="mt-1 text-xl font-semibold tabular-nums text-[var(--imp-color-text)]">
+                  <div className="mt-1 text-xl font-semibold tabular-nums text-body">
                     {vc.pendingConfirmations.length}
                   </div>
                 </button>
@@ -298,13 +298,13 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveSection('sessions')}
-                  className="flex min-h-[68px] flex-col justify-between rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] p-3 text-left transition-colors hover:border-[var(--imp-color-border-strong)]"
+                  className="flex min-h-[68px] flex-col justify-between surface border p-3 text-left transition-colors hover:border-border-strong"
                 >
-                  <div className="flex items-center justify-between text-xs font-medium text-[var(--imp-color-text-muted)]">
+                  <div className="flex items-center justify-between text-xs font-medium text-muted">
                     <span>{copy.kpi.activeDevices}</span>
-                    <Smartphone className="h-3.5 w-3.5 text-[var(--imp-color-primary)]" />
+                    <Smartphone className="h-3.5 w-3.5 text-primary" />
                   </div>
-                  <div className="mt-1 text-xl font-semibold tabular-nums text-[var(--imp-color-text)]">
+                  <div className="mt-1 text-xl font-semibold tabular-nums text-body">
                     {vc.sessions.length}
                   </div>
                 </button>
@@ -314,13 +314,13 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveSection('agents')}
-                  className="flex min-h-[68px] flex-col justify-between rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] p-3 text-left transition-colors hover:border-[var(--imp-color-border-strong)]"
+                  className="flex min-h-[68px] flex-col justify-between surface border p-3 text-left transition-colors hover:border-border-strong"
                 >
-                  <div className="flex items-center justify-between text-xs font-medium text-[var(--imp-color-text-muted)]">
+                  <div className="flex items-center justify-between text-xs font-medium text-muted">
                     <span>{copy.kpi.liveAgents}</span>
                     <Bot className="h-3.5 w-3.5 text-[var(--imp-status-work-ink)]" />
                   </div>
-                  <div className="mt-1 text-xl font-semibold tabular-nums text-[var(--imp-color-text)]">
+                  <div className="mt-1 text-xl font-semibold tabular-nums text-body">
                     {vc.agents.length}
                   </div>
                 </button>
@@ -330,13 +330,13 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveSection('device')}
-                  className="flex min-h-[68px] flex-col justify-between rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] p-3 text-left transition-colors hover:border-[var(--imp-color-border-strong)]"
+                  className="flex min-h-[68px] flex-col justify-between surface border p-3 text-left transition-colors hover:border-border-strong"
                 >
-                  <div className="flex items-center justify-between text-xs font-medium text-[var(--imp-color-text-muted)]">
+                  <div className="flex items-center justify-between text-xs font-medium text-muted">
                     <span>{copy.tabs.device}</span>
-                    <KeyRound className="h-3.5 w-3.5 text-[var(--imp-color-accent)]" />
+                    <KeyRound className="h-3.5 w-3.5 text-accent" />
                   </div>
-                  <div className="mt-1 text-xs font-medium text-[var(--imp-color-primary)]">
+                  <div className="mt-1 text-xs font-medium text-primary">
                     {copy.device.approveBtn} →
                   </div>
                 </button>
@@ -349,8 +349,8 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
             <nav
               aria-label={copy.title}
               className={`imp-no-scrollbar mt-3 flex items-center gap-1.5 pb-0.5 ${
-                compact ? 'flex-wrap' : 'overflow-x-auto'
-              }`}
+ compact ? 'flex-wrap' : 'overflow-x-auto'
+ }`}
             >
               {sectionTabs.map((tab) => {
                 const isActive = activeSection === tab.id;
@@ -362,21 +362,21 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                     aria-pressed={isActive}
                     onClick={() => setActiveSection(tab.id)}
                     className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-medium transition-colors ${
-                      compact ? 'min-h-[32px] px-3 py-1' : 'min-h-[44px] min-w-[44px] px-4 py-2'
-                    } ${
-                      isActive
-                        ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
-                        : 'border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] text-[var(--imp-color-text-muted)] hover:text-[var(--imp-color-text)]'
-                    }`}
+ compact ? 'min-h-[32px] px-3 py-1' : 'min-h-[44px] min-w-[44px] px-4 py-2'
+ } ${
+ isActive
+ ? 'bg-primary text-on-primary'
+ : 'border border-hair bg-surface-card text-muted hover:text-body'
+ }`}
                   >
                     <span>{tab.label}</span>
                     {tab.badge !== undefined && tab.badge > 0 && (
                       <span
                         className={`inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 text-2xs font-semibold ${
-                          isActive
-                            ? 'bg-white/20 text-[var(--imp-color-text-on-primary)]'
-                            : 'bg-[var(--imp-color-surface-2)] text-[var(--imp-color-text)]'
-                        }`}
+ isActive
+ ? 'bg-white/20 text-on-primary'
+ : 'bg-card text-body'
+ }`}
                       >
                         {tab.badge}
                       </span>
@@ -432,7 +432,6 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
             {showSessions && (
               <SessionsPanel
                 sessions={vc.sessions}
-                locale={locale}
                 copy={copy.sessions}
                 pendingSessionId={vc.pendingSessionId}
                 revokingOthers={vc.revokingOthers}

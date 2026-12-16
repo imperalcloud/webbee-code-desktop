@@ -2,6 +2,7 @@ import { gatewayFetch, invokeCommand, isTauriEnvironment } from './bridge';
 import { beginGlobalLoading } from './globalLoading';
 import { getClientSurface } from '../features/mobile/platform';
 import { pairingClientInfo } from './deviceInfo';
+import { parsePinned } from './pinnedApps';
 // Imperal Cloud Gateway API Client
 import {
   UserAccount,
@@ -117,6 +118,13 @@ export interface AuthSessionItem {
   expires_at?: number | string;
   is_current?: boolean;
   scopes?: string[];
+}
+
+/** the person's own name from /v1/auth/me attributes: the first word of full_name, else display_name; '' when neither */
+export function greetNameOf(attrs: Record<string, unknown> | undefined): string {
+  const full = typeof attrs?.full_name === 'string' ? attrs.full_name.trim() : '';
+  if (full) return full.split(/\s+/)[0];
+  return typeof attrs?.display_name === 'string' ? attrs.display_name.trim() : '';
 }
 
 class ApiClient {
@@ -344,6 +352,16 @@ class ApiClient {
     return this.request<T>(path, options);
   }
 
+  /** the account's own attributes (the gateway's self door, the same keys the Panel writes): e.g. the rail's pins,
+   * {pinned_apps: "a,b,c"}; merged on the server, the next /v1/auth/me returns them */
+  async updateMyAttributes(patch: { pinned_apps?: string }): Promise<unknown> {
+    return this.request('/v1/me/attributes', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+  }
+
   async getMe(opts?: { silent?: boolean }): Promise<UserAccount> {
     const me = await this.request<{
       id?: string;
@@ -356,6 +374,7 @@ class ApiClient {
       plan_renews?: string;
       dev_tier?: string;
       member_since?: string;
+      attributes?: Record<string, unknown>;
     }>('/v1/auth/me', { silent: opts?.silent });
 
     const uid = me.user_id || me.imperal_id || me.id || '';
@@ -372,6 +391,10 @@ class ApiClient {
       plan_renews: me.plan_renews,
       dev_tier: me.dev_tier || 'standard',
       member_since: me.member_since,
+      // the rail's pins, the account attribute the Panel reads too (lib/pinnedApps)
+      pinned_apps: parsePinned(me.attributes?.pinned_apps),
+      // the gateway keeps the signup's full_name and display_name in attributes (gateway session 12-16)
+      greet_name: greetNameOf(me.attributes),
     };
   }
 

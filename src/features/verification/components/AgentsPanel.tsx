@@ -56,9 +56,9 @@ export const AgentsPanel: React.FC<AgentsPanelProps> = ({
     <section
       aria-labelledby="verification-agents-title"
       data-testid="agents-panel"
-      className={`min-w-0 max-w-full overflow-hidden rounded-[var(--imp-radius-lg)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-card)] ${
-        compact ? 'p-3' : 'p-4 sm:p-5'
-      }`}
+      className={`min-w-0 max-w-full overflow-hidden rounded-[var(--imp-radius-lg)] border border-hair bg-surface-card ${
+ compact ? 'p-3' : 'p-4 sm:p-5'
+ }`}
     >
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3">
@@ -71,11 +71,11 @@ export const AgentsPanel: React.FC<AgentsPanelProps> = ({
           <div>
             <h2
               id="verification-agents-title"
-              className="text-sm font-semibold text-[var(--imp-color-text)]"
+              className="text-sm font-semibold text-body"
             >
               {copy.title}
             </h2>
-            <p className="mt-0.5 text-xs text-[var(--imp-color-text-muted)]">
+            <p className="mt-0.5 text-xs text-muted">
               {copy.subtitle}
             </p>
           </div>
@@ -126,12 +126,12 @@ export const AgentsPanel: React.FC<AgentsPanelProps> = ({
                   <article
                     key={agent.id}
                     data-testid={`agent-row-${agent.id}`}
-                    className="rounded-[var(--imp-radius-md)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-2)]/60 p-3.5"
+                    className="rounded-[var(--imp-radius-md)] border border-hair bg-card/60 p-3.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="truncate text-sm font-semibold text-[var(--imp-color-text)]">
+                          <h3 className="truncate text-sm font-semibold text-body">
                             {agent.title}
                           </h3>
                           <UiBadge
@@ -141,11 +141,11 @@ export const AgentsPanel: React.FC<AgentsPanelProps> = ({
                             dot
                           />
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--imp-color-text-muted)]">
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
                           {agent.source === 'live-session' && !agent.roomName && (
                             <span
                               data-testid="agent-live-session-badge"
-                              className="inline-flex items-center gap-1 rounded bg-[var(--imp-color-surface-2)] px-1.5 py-0.5 text-2xs font-medium text-[var(--imp-color-text-muted)]"
+                              className="inline-flex items-center gap-1 rounded bg-card px-1.5 py-0.5 text-2xs font-medium text-muted"
                             >
                               Live
                             </span>
@@ -158,12 +158,12 @@ export const AgentsPanel: React.FC<AgentsPanelProps> = ({
                           )}
                           {agent.surface && <span>{agent.surface}</span>}
                           {agent.project && (
-                            <span className="font-mono text-[var(--imp-color-text-subtle)]">
+                            <span className="font-mono text-subtle">
                               {agent.project}
                             </span>
                           )}
                           {agent.updatedAt && (
-                            <span>{formatUnixRelative(agent.updatedAt, locale)}</span>
+                            <span>{formatUnixRelative(agent.updatedAt)}</span>
                           )}
                         </div>
                       </div>

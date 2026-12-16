@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { setCurrentLocale } from '../i18n';
 import { DeviceKeyPendingError, isPendingApproval } from '../deviceRelease';
 
 describe('device key waiting for approval (gateway 202 needs_approval)', () => {
@@ -11,7 +12,7 @@ describe('device key waiting for approval (gateway 202 needs_approval)', () => {
   });
 
   it('tells the person where to approve this Mac', () => {
-    expect(new DeviceKeyPendingError(true).message).toContain('Настройки → Безопасность');
-    expect(new DeviceKeyPendingError(false).message).toContain('Settings → Security');
+    setCurrentLocale('ru'); expect(new DeviceKeyPendingError().message).toContain('Настройки → Безопасность');
+    setCurrentLocale('en'); expect(new DeviceKeyPendingError().message).toContain('Settings → Security');
   });
 });

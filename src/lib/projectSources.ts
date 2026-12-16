@@ -48,31 +48,32 @@ export interface SourceListing {
   entries: SourceEntry[];
 }
 
-/** The fields each storage kind asks for, in the order shown; `secret` fields go to the vault only. */
+/** The fields each storage kind asks for, in the order shown; `secret` fields go to the vault only. A field's name on
+ * screen is projectFiles.field.<kind>.<key> in the language files. */
 export const SOURCE_FIELDS: Record<
   ConnectableKind,
-  Array<{ key: string; secret?: boolean; required?: boolean; multiline?: boolean; placeholder?: string; labelEn: string; labelRu: string }>
+  Array<{ key: string; secret?: boolean; required?: boolean; multiline?: boolean; placeholder?: string }>
 > = {
   s3: [
-    { key: 'endpoint', placeholder: 'https://s3.eu-central-1.amazonaws.com', labelEn: 'Endpoint (leave empty for AWS)', labelRu: 'Адрес (пусто для AWS)' },
-    { key: 'region', placeholder: 'eu-central-1', labelEn: 'Region', labelRu: 'Регион' },
-    { key: 'bucket', required: true, placeholder: 'my-bucket', labelEn: 'Bucket', labelRu: 'Бакет' },
-    { key: 'prefix', placeholder: 'projects/acme/', labelEn: 'Folder inside the bucket (optional)', labelRu: 'Папка внутри бакета (необязательно)' },
-    { key: 'access_key_id', secret: true, required: true, labelEn: 'Access key ID', labelRu: 'Access key ID' },
-    { key: 'secret_access_key', secret: true, required: true, labelEn: 'Secret access key', labelRu: 'Secret access key' },
+    { key: 'endpoint', placeholder: 'https://s3.eu-central-1.amazonaws.com' },
+    { key: 'region', placeholder: 'eu-central-1' },
+    { key: 'bucket', required: true, placeholder: 'my-bucket' },
+    { key: 'prefix', placeholder: 'projects/acme/' },
+    { key: 'access_key_id', secret: true, required: true },
+    { key: 'secret_access_key', secret: true, required: true },
   ],
   webdav: [
-    { key: 'url', required: true, placeholder: 'https://cloud.example.com/remote.php/dav/files/me/', labelEn: 'WebDAV address', labelRu: 'Адрес WebDAV' },
-    { key: 'root', placeholder: '/Projects/Acme', labelEn: 'Folder (optional)', labelRu: 'Папка (необязательно)' },
-    { key: 'username', secret: true, required: true, labelEn: 'User name', labelRu: 'Имя пользователя' },
-    { key: 'password', secret: true, required: true, labelEn: 'App password', labelRu: 'Пароль приложения' },
+    { key: 'url', required: true, placeholder: 'https://cloud.example.com/remote.php/dav/files/me/' },
+    { key: 'root', placeholder: '/Projects/Acme' },
+    { key: 'username', secret: true, required: true },
+    { key: 'password', secret: true, required: true },
   ],
   sftp: [
-    { key: 'host', required: true, placeholder: 'files.example.com', labelEn: 'Server', labelRu: 'Сервер' },
-    { key: 'port', placeholder: '22', labelEn: 'Port', labelRu: 'Порт' },
-    { key: 'root', placeholder: '/srv/projects/acme', labelEn: 'Folder', labelRu: 'Папка' },
-    { key: 'username', secret: true, required: true, labelEn: 'User name', labelRu: 'Имя пользователя' },
-    { key: 'private_key', secret: true, required: true, multiline: true, labelEn: 'Private key (OpenSSH)', labelRu: 'Закрытый ключ (OpenSSH)' },
+    { key: 'host', required: true, placeholder: 'files.example.com' },
+    { key: 'port', placeholder: '22' },
+    { key: 'root', placeholder: '/srv/projects/acme' },
+    { key: 'username', secret: true, required: true },
+    { key: 'private_key', secret: true, required: true, multiline: true },
   ],
 };
 

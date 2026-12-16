@@ -1,12 +1,12 @@
 import React from 'react';
 import { MessageMetaRow } from './MessageMetaRow';
 import { formatIsoExact, formatMessageTime } from '../lib/ui-helpers';
+import { tx } from '../lib/i18n';
 
 /** Under a message in an agent's feed, the same line as in chats: the exact time always, the id on hover. */
 export const AgentMsgFooter: React.FC<{
   timestamp: string | number;
   serverId?: string;
-  isRu: boolean;
   alignEnd?: boolean;
   hovered?: boolean;
   /** the kernel's check of this answer: one word, its notes on hover */
@@ -14,7 +14,7 @@ export const AgentMsgFooter: React.FC<{
   details?: string;
   /** the turn's cost, on hover */
   usageLine?: string;
-}> = ({ timestamp, serverId, isRu, alignEnd, hovered, checked, details, usageLine }) => {
+}> = ({ timestamp, serverId, alignEnd, hovered, checked, details, usageLine }) => {
   const ms = typeof timestamp === 'number' ? (timestamp > 1e12 ? timestamp : timestamp * 1000) : Date.parse(timestamp);
   const iso = Number.isFinite(ms) ? new Date(ms).toISOString() : '';
   const when = iso ? formatMessageTime(iso) : '';
@@ -25,9 +25,9 @@ export const AgentMsgFooter: React.FC<{
       {checked !== undefined && (
         <span
           title={details || undefined}
-          className={`inline-flex items-center gap-1 ${checked ? 'text-emerald-500' : 'text-amber-500'} ${details ? 'cursor-help' : ''}`}
+          className={`inline-flex items-center gap-1 ${checked ? 'text-success' : 'text-warning'} ${details ? 'cursor-help' : ''}`}
         >
-          · {checked ? (isRu ? 'проверено' : 'checked') : isRu ? 'не всё подтверждено' : 'not all backed'}
+          · {checked ? (tx('agentMsgFooter.checked')) : tx('agentMsgFooter.not_all_backed')}
         </span>
       )}
       {usageLine && (
@@ -35,7 +35,7 @@ export const AgentMsgFooter: React.FC<{
       )}
       {serverId && (
         <span className={`${hovered ? 'opacity-100' : 'opacity-0'} focus-within:opacity-100 transition-opacity duration-200 inline-flex items-center`}>
-          <MessageMetaRow meta={{ messageId: serverId }} isRu={isRu} inline />
+          <MessageMetaRow meta={{ messageId: serverId }} inline />
         </span>
       )}
     </div>

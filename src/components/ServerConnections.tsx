@@ -13,6 +13,7 @@ import {
   testServerConnection,
   type ServerConnection,
 } from '../lib/serverConnections';
+import { tx } from '../lib/i18n';
 
 /**
  * "Cloud SSH" - the same list as the panel's Connections and the terminal's ssh:<id> targets (owner 12-12:
@@ -21,23 +22,23 @@ import {
  */
 
 const TONE_CLASS: Record<'ok' | 'wait' | 'bad', string> = {
-  ok: 'border-emerald-500/40 bg-emerald-500/12 text-emerald-500',
-  wait: 'border-amber-500/40 bg-amber-500/12 text-amber-500',
-  bad: 'border-red-500/40 bg-red-500/12 text-red-500',
+  ok: 'border-success/40 bg-success/12 text-success',
+  wait: 'border-warning/40 bg-warning/12 text-warning',
+  bad: 'border-danger/40 bg-danger/12 text-danger',
 };
 
-function statusText(status: string, isRu: boolean): string {
-  if (status === 'connected') return isRu ? 'подключён' : 'connected';
-  if (status === 'error') return isRu ? 'ошибка связи' : 'cannot reach';
-  return isRu ? 'ещё не проверен' : 'not checked yet';
+function statusText(status: string): string {
+  if (status === 'connected') return tx('serverConnections.connected');
+  if (status === 'error') return tx('serverConnections.cannot_reach');
+  return tx('serverConnections.not_checked_yet');
 }
 
 const FIELD =
-  'w-full bg-app border border-hair rounded-lg px-3 py-1.5 text-sm text-body focus:outline-none focus:border-[var(--imp-color-primary)] transition-colors';
+  'control-base w-full';
 
 export const SERVER_CONNECTIONS_CHANGED = 'imperal:server-connections-changed';
 
-export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
+export const ServerConnections: React.FC = () => {
   const [items, setItems] = useState<ServerConnection[]>([]);
   const [loading, setLoading] = useState(true);
   const [notOnPlan, setNotOnPlan] = useState(false);
@@ -58,11 +59,11 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
         setItems(res.items);
       }
     } catch {
-      setError(isRu ? 'Не удалось загрузить список серверов.' : 'Could not load your servers.');
+      setError(tx('serverConnections.could_not_load_your_servers'));
     } finally {
       setLoading(false);
     }
-  }, [isRu]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -104,10 +105,10 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
       setKeyChanged((k) => ({ ...k, [id]: !res.ok && (res.code === 'host_key_changed' || String(res.detail || '').includes(HOST_KEY_CHANGED)) }));
       setResults((r) => ({
         ...r,
-        [id]: res.ok ? (isRu ? 'Сервер отвечает' : 'The server answers') : connectionErrorText(res.code, res.detail, isRu),
+        [id]: res.ok ? (tx('serverConnections.the_server_answers')) : connectionErrorText(res.code, res.detail),
       }));
     } catch {
-      setResults((r) => ({ ...r, [id]: isRu ? 'Сервер не отвечает' : 'The server does not answer' }));
+      setResults((r) => ({ ...r, [id]: tx('serverConnections.the_server_does_not_answer') }));
     } finally {
       setTesting(null);
       changed();
@@ -123,7 +124,7 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
   };
 
   return (
-    <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4" data-testid="server-connections">
+    <div className="surface border p-5 flex flex-col gap-4" data-testid="server-connections">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -131,9 +132,7 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
             <h3 className="text-sm font-semibold text-body">Cloud SSH</h3>
           </div>
           <p className="text-xs text-muted mt-1">
-            {isRu
-              ? 'Серверы, на которых Webbee может выполнять команды - из чата, Telegram, терминала и этого приложения. Перед каждой командой Webbee спросит тебя. Это тот же список, что в панели.'
-              : 'Servers Webbee can run commands on - from chat, Telegram, the terminal and this app. Webbee asks you before every command. The same list as in the panel.'}
+            {tx('serverConnections.servers_webbee_can_run_commands')}
           </p>
         </div>
         <button
@@ -141,32 +140,32 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
           onClick={() => setAdding(true)}
           disabled={notOnPlan}
           data-testid="server-add-btn"
-          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 disabled:opacity-40 transition-opacity"
+          data-size="xs" className="button-base button-primary border shrink-0 transition-opacity"
         >
           <Plus className="h-3.5 w-3.5" />
-          {isRu ? 'Добавить сервер' : 'Add a server'}
+          {tx('serverConnections.add_a_server')}
         </button>
       </div>
 
       {notOnPlan && (
-        <div className="px-3 py-2 rounded-lg text-xs border border-amber-500/40 bg-amber-500/12 text-amber-500">
-          {isRu ? 'Свои серверы недоступны на твоём тарифе.' : 'Your own servers are not part of your plan.'}
+        <div className="px-3 py-2 rounded-lg text-xs border border-warning/40 bg-warning/12 text-warning">
+          {tx('serverConnections.your_own_servers_are_not')}
         </div>
       )}
       {error && (
-        <div className="px-3 py-2 rounded-lg text-xs border border-red-500/40 bg-red-500/12 text-red-500">{error}</div>
+        <div className="px-3 py-2 rounded-lg text-xs border border-danger/40 bg-danger/12 text-danger">{error}</div>
       )}
 
       {loading ? (
         <div className="flex items-center gap-2 text-xs text-muted">
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          {isRu ? 'Загружаю…' : 'Loading…'}
+          {tx('serverConnections.loading')}
         </div>
       ) : !notOnPlan && !error && items.length === 0 ? (
         <div className="rounded-xl border border-dashed border-hair p-5 text-center">
-          <p className="text-sm text-body">{isRu ? 'Пока нет ни одного сервера.' : 'No servers yet.'}</p>
+          <p className="text-sm text-body">{tx('serverConnections.no_servers_yet')}</p>
           <p className="text-xs text-muted mt-1">
-            {isRu ? 'Добавь сервер по SSH - и Webbee сможет работать на нём, спрашивая тебя перед каждой командой.' : 'Add a server over SSH and Webbee can work on it, asking you before every command.'}
+            {tx('serverConnections.add_a_server_over_ssh')}
           </p>
         </div>
       ) : (
@@ -174,12 +173,12 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
           {items.map((c) => {
             const tone = connectionStatusTone(c.status);
             return (
-              <li key={c.id} className="rounded-xl border border-hair bg-app px-3.5 py-3 flex items-center justify-between gap-3">
+              <li key={c.id} className="surface border px-3.5 py-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="text-sm font-medium text-body truncate">{c.label || c.endpoint}</span>
                     <span className={`shrink-0 text-2xs font-medium px-1.5 py-0.5 rounded-full border ${TONE_CLASS[tone]}`}>
-                      {statusText(c.status, isRu)}
+                      {statusText(c.status)}
                     </span>
                   </div>
                   <p className="text-xs text-muted mt-0.5 truncate font-mono">
@@ -188,25 +187,23 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
                   </p>
                   {results[c.id] && !keyChanged[c.id] && <p className="text-xs text-muted mt-1">{results[c.id]}</p>}
                   {!results[c.id] && c.status === 'error' && (
-                    <p className="text-xs text-red-500 mt-1">{connectionErrorText(c.last_error_code, c.last_error, isRu)}</p>
+                    <p className="text-xs text-danger mt-1">{connectionErrorText(c.last_error_code, c.last_error)}</p>
                   )}
                   {keyChanged[c.id] && (
-                    <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 flex flex-col gap-1.5">
-                      <p className="text-xs text-amber-500 font-medium">
-                        {isRu ? 'Сервер сменил свой ключ - Webbee сейчас туда не заходит.' : 'The server changed its key - Webbee does not sign in there now.'}
+                    <div className="mt-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 flex flex-col gap-1.5">
+                      <p className="text-xs text-warning font-medium">
+                        {tx('serverConnections.the_server_changed_its_key')}
                       </p>
                       <p className="text-xs text-muted">
-                        {isRu
-                          ? 'Если ты сам переустановил или пересобрал этот сервер - доверься новому ключу. Если нет - это может быть подмена: не подтверждай и проверь сервер.'
-                          : 'If you reinstalled or rebuilt this server yourself, trust its new key. If not, it may be someone else answering: do not confirm, check the server.'}
+                        {tx('serverConnections.if_you_reinstalled_or_rebuilt')}
                       </p>
                       <div>
                         <DangerButton
                           onConfirm={() => void test(c.id, true)}
-                          title={isRu ? 'Доверять новому ключу этого сервера' : 'Trust this server’s new key'}
-                          question={isRu ? 'Точно доверять новому ключу?' : 'Really trust the new key?'}
-                          confirmLabel={isRu ? 'Доверять' : 'Trust'}
-                          icon={<span className="text-xs px-0.5">{isRu ? 'Доверять новому ключу' : 'Trust the new key'}</span>}
+                          title={tx('serverConnections.trust_this_server_s_new')}
+                          question={tx('serverConnections.really_trust_the_new_key')}
+                          confirmLabel={tx('serverConnections.trust')}
+                          icon={<span className="text-xs px-0.5">{tx('serverConnections.trust_the_new_key')}</span>}
                         />
                       </div>
                     </div>
@@ -217,17 +214,17 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
                     type="button"
                     onClick={() => void test(c.id)}
                     disabled={testing === c.id}
-                    title={isRu ? 'Проверить связь с этим сервером' : 'Check the connection to this server'}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-hair text-xs text-muted hover:text-body hover:border-default transition-colors disabled:opacity-50"
+                    title={tx('serverConnections.check_the_connection_to_this')}
+                    data-size="xs" className="button-base button-secondary"
                   >
                     {testing === c.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
-                    {isRu ? 'Проверить связь' : 'Check connection'}
+                    {tx('serverConnections.check_connection')}
                   </button>
                   <DangerButton
                     onConfirm={() => void remove(c.id)}
-                    title={isRu ? 'Отключить этот сервер от Webbee' : 'Disconnect this server from Webbee'}
-                    question={isRu ? `Отключить ${c.label || c.endpoint}? Webbee больше не сможет туда зайти.` : `Disconnect ${c.label || c.endpoint}? Webbee will no longer reach it.`}
-                    confirmLabel={isRu ? 'Отключить' : 'Disconnect'}
+                    title={tx('serverConnections.disconnect_this_server_from_webbee')}
+                    question={tx('serverConnections.disconnect_webbee_will_no_longer', { p: c.label || c.endpoint })}
+                    confirmLabel={tx('serverConnections.disconnect')}
                     icon={<Unplug className="h-3.5 w-3.5" />}
                   />
                 </div>
@@ -239,7 +236,6 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
 
       {adding && (
         <AddServerForm
-          isRu={isRu}
           onClose={() => setAdding(false)}
           onAdded={() => {
             setAdding(false);
@@ -251,7 +247,7 @@ export const ServerConnections: React.FC<{ isRu: boolean }> = ({ isRu }) => {
   );
 };
 
-export const AddServerForm: React.FC<{ isRu: boolean; onClose: () => void; onAdded: () => void }> = ({ isRu, onClose, onAdded }) => {
+export const AddServerForm: React.FC<{ onClose: () => void; onAdded: () => void }> = ({ onClose, onAdded }) => {
   const [label, setLabel] = useState('');
   const [endpoint, setEndpoint] = useState('');
   const [username, setUsername] = useState('');
@@ -272,7 +268,7 @@ export const AddServerForm: React.FC<{ isRu: boolean; onClose: () => void; onAdd
       onAdded();
     } catch (err) {
       const detail = (err as { detail?: string })?.detail;
-      setError(detail || (isRu ? 'Не удалось добавить сервер.' : 'Could not add this server.'));
+      setError(detail || (tx('serverConnections.could_not_add_this_server')));
     } finally {
       setBusy(false);
     }
@@ -280,47 +276,47 @@ export const AddServerForm: React.FC<{ isRu: boolean; onClose: () => void; onAdd
 
   const tab = (active: boolean) =>
     `px-3 py-1.5 text-xs rounded-lg border transition-colors ${
-      active ? 'border-[var(--imp-color-primary)]/50 bg-[var(--imp-color-primary)]/15 text-primary' : 'border-hair text-muted hover:text-body'
+      active ? 'border-primary/50 bg-primary/15 text-primary' : 'divide-hairline text-muted hover:text-body'
     }`;
 
   return (
-    <form onSubmit={submit} className="rounded-xl border border-hair bg-app p-4 flex flex-col gap-3" data-testid="server-add-form">
+    <form onSubmit={submit} className="surface border p-4 flex flex-col gap-3" data-testid="server-add-form">
       <div className="flex items-center justify-between">
-        <h4 className="text-xs font-semibold text-body">{isRu ? 'Новый сервер' : 'New server'}</h4>
-        <button type="button" onClick={onClose} title={isRu ? 'Закрыть' : 'Close'} className="p-1 rounded-md text-muted hover:text-body">
+        <h4 className="text-xs font-semibold text-body">{tx('serverConnections.new_server')}</h4>
+        <button type="button" onClick={onClose} title={tx('serverConnections.close')} data-size="xs" className="button-ghost icon-btn">
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <label className="flex flex-col gap-1">
-          <span className="text-xs text-muted">{isRu ? 'Название (необязательно)' : 'Name (optional)'}</span>
-          <input className={FIELD} value={label} onChange={(e) => setLabel(e.target.value)} placeholder={isRu ? 'боевой сервер' : 'prod box'} maxLength={100} />
+          <span className="text-xs text-muted">{tx('serverConnections.name_optional')}</span>
+          <input className={FIELD} value={label} onChange={(e) => setLabel(e.target.value)} placeholder={tx('serverConnections.prod_box')} maxLength={100} />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-xs text-muted">{isRu ? 'Адрес (хост или хост:порт)' : 'Address (host or host:port)'}</span>
+          <span className="text-xs text-muted">{tx('serverConnections.address_host_or_host_port')}</span>
           <input className={FIELD} value={endpoint} onChange={(e) => setEndpoint(e.target.value)} placeholder="1.2.3.4:22" required />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-xs text-muted">{isRu ? 'Пользователь' : 'User'}</span>
+          <span className="text-xs text-muted">{tx('serverConnections.user')}</span>
           <input className={FIELD} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="root" required />
         </label>
         <div className="flex flex-col gap-1">
-          <span className="text-xs text-muted">{isRu ? 'Как входить' : 'How to sign in'}</span>
+          <span className="text-xs text-muted">{tx('serverConnections.how_to_sign_in')}</span>
           <div className="flex gap-1.5">
             <button type="button" className={tab(mode === 'key')} onClick={() => setMode('key')}>
-              {isRu ? 'SSH-ключ' : 'SSH key'}
+              {tx('serverConnections.ssh_key')}
             </button>
             <button type="button" className={tab(mode === 'password')} onClick={() => setMode('password')}>
-              {isRu ? 'Пароль' : 'Password'}
+              {tx('serverConnections.password')}
             </button>
           </div>
         </div>
       </div>
       <label className="flex flex-col gap-1">
-        <span className="text-xs text-muted">{mode === 'key' ? (isRu ? 'Закрытый SSH-ключ' : 'Private SSH key') : isRu ? 'Пароль' : 'Password'}</span>
+        <span className="text-xs text-muted">{mode === 'key' ? (tx('serverConnections.private_ssh_key')) : tx('serverConnections.password')}</span>
         {mode === 'key' ? (
           <textarea
-            className={`${FIELD} text-xs font-mono resize-none`}
+            className={`${FIELD} font-mono resize-none`}
             rows={4}
             spellCheck={false}
             autoComplete="off"
@@ -333,21 +329,21 @@ export const AddServerForm: React.FC<{ isRu: boolean; onClose: () => void; onAdd
           <input className={FIELD} type="password" autoComplete="new-password" value={signInSecret} onChange={(e) => setSignInSecret(e.target.value)} required />
         )}
         <span className="text-xs text-muted">
-          {isRu ? 'Хранится зашифрованным в Imperal Vault. Записывается один раз и больше нигде не показывается.' : 'Kept encrypted in Imperal Vault. Written once and never shown again.'}
+          {tx('serverConnections.kept_encrypted_in_imperal_vault')}
         </span>
       </label>
-      {error && <p className="text-xs text-red-500">{error}</p>}
+      {error && <p className="text-xs text-danger">{error}</p>}
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={onClose} disabled={busy} className="px-3 py-1.5 rounded-lg border border-hair text-xs text-muted hover:text-body">
-          {isRu ? 'Отмена' : 'Cancel'}
+        <button type="button" onClick={onClose} disabled={busy} data-size="xs" className="button-base button-secondary">
+          {tx('serverConnections.cancel')}
         </button>
         <button
           type="submit"
           disabled={busy}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 disabled:opacity-40"
+          data-size="xs" className="button-base button-primary border"
         >
           {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-          {isRu ? 'Добавить сервер' : 'Add the server'}
+          {tx('serverConnections.add_the_server')}
         </button>
       </div>
     </form>

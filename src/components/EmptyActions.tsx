@@ -28,12 +28,9 @@ export const EmptyActions: React.FC<{
           type="button"
           data-testid={a.testId}
           onClick={a.onClick}
-          className={`min-h-[32px] inline-flex items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors ${
-            actions.length > 1 ? 'flex-1' : 'w-full'
-          } ${
-            a.primary
-              ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] hover:opacity-90'
-              : 'border border-hair bg-app/60 text-body hover:border-[var(--imp-color-primary)]/60'
+          data-size="sm"
+          className={`button-base ${actions.length > 1 ? 'flex-1' : 'w-full'} ${
+            a.primary ? 'button-primary' : 'empty-slot'
           }`}
         >
           {a.icon && <span className="inline-flex h-3.5 w-3.5 items-center justify-center [&>svg]:h-3.5 [&>svg]:w-3.5">{a.icon}</span>}

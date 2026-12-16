@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { EN_MESSAGES } from '../i18n/en';
-import { RU_VIEWS_MESSAGES } from '../i18n/ruViews';
+import { hasText, keysWithPrefix, translate } from '../i18n';
 import { compactCount, nextUsage, spendNote, turnFooterLine, usageChip, usageReport } from '../usageSplit';
 import type { AgentUsage } from '../../types';
 
 const zero: AgentUsage = { tokens: 0, credits: 0 };
-const en = (key: string) => EN_MESSAGES[key] ?? key;
-const ru = (key: string) => RU_VIEWS_MESSAGES[key] ?? key;
+const en = (key: string) => translate('en', key);
+const ru = (key: string) => translate('ru', key);
 
 const charged = {
   type: 'usage', tokens: 15200, credits: 214, session_tokens: 48210, session_credits: 612, charged: true,
@@ -61,9 +60,9 @@ describe('agent usage (billing spec K.3; session total, owner 12-12)', () => {
   });
 
   it('every usage word exists in both languages', () => {
-    const keys = Object.keys(EN_MESSAGES).filter((k) => k.startsWith('machine.usage_'));
+    const keys = keysWithPrefix('machine.usage_');
     expect(keys.length).toBe(12);
-    for (const k of keys) expect(RU_VIEWS_MESSAGES[k], k).toBeTruthy();
+    for (const k of keys) expect(hasText('ru', k), k).toBe(true);
   });
 });
 

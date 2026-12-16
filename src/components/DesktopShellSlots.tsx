@@ -4,6 +4,7 @@ import {
   Bot,
   Clock,
   CreditCard,
+  LayoutDashboard,
   MessageSquare,
   Settings,
   ShoppingBag,
@@ -17,7 +18,6 @@ import {
   type UIComponent,
 } from '@imperal/ui-kit';
 import { ConversationsView } from '../features/conversations/ConversationsView';
-import { CoworkingHubView } from '../features/coworking/CoworkingHubView';
 import { AgentsRoomView } from '../features/agents/AgentsRoomView';
 import { AppsView } from '../features/apps/AppsView';
 import { ExtAppView } from '../features/apps/ExtAppView';
@@ -35,7 +35,33 @@ import { DESKTOP_NAV_ITEMS, useDesktopShell } from './DesktopShellContext';
 import { RailTooltip } from './RailTooltip';
 import { IMPERAL_AI_LABEL, getProviderMeta, isOwnKeyActive } from '../features/byollm/byollmMeta';
 import { SectionHintBar } from './SectionHintBar';
-import { StartLauncher } from './StartLauncher';
+import { StartLauncher, fetchInstalledExtensions } from './StartLauncher';
+import { AppIcon } from './AppIcon';
+import { resolvePinned } from '../lib/pinnedApps';
+import type { InstalledExtensionItem } from '../types';
+import { tx } from '../lib/i18n';
+
+/**
+ * The rail's pinned apps, as the Panel shows them (owner 12-16): the account's pins (attributes.pinned_apps, read
+ * with the user in /v1/auth/me) in their order, only those installed (/v1/me/extensions) - an uninstalled app drops
+ * off. The installed list is read again whenever the Start launcher closes, where apps are installed and removed.
+ */
+function usePinnedRailApps(pinned: string[] | undefined, startLauncherOpen: boolean | undefined) {
+  const [installed, setInstalled] = React.useState<InstalledExtensionItem[] | null>(null);
+  React.useEffect(() => {
+    if (startLauncherOpen) return;
+    let alive = true;
+    void fetchInstalledExtensions().then((list) => {
+      if (alive) setInstalled(list);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [startLauncherOpen]);
+  if (!installed) return [];
+  const byId = new Map(installed.map((a) => [a.app_id, a]));
+  return resolvePinned(pinned ?? [], byId.keys()).map((id) => ({ id, name: byId.get(id)?.name || id }));
+}
 
 const NAV_ICON: Partial<Record<NavSection, React.ReactNode>> = {
   conversation: <MessageSquare className="h-4 w-4 shrink-0" />,
@@ -52,105 +78,86 @@ export const DesktopHeaderSlot: UIComponent = () => {
 };
 
 export const DesktopNavRailSlot: UIComponent = () => {
-  const { t, locale } = useI18n();
-  const isRu = locale === 'ru';
+  const { t } = useI18n();
   const {
     activeNav,
     setActiveNav,
-    settings,
     startLauncherOpen,
     toggleStartLauncher,
+    user,
+    openExtApp,
+    activeExtAppId,
+    triggerNewChat,
   } = useDesktopShell();
-  const enabledModules = settings.enabled_modules;
+  const pinnedApps = usePinnedRailApps(user?.pinned_apps, startLauncherOpen);
 
-  const isItemEnabled = (item: (typeof DESKTOP_NAV_ITEMS)[number]) =>
-    !item.moduleKey || item.moduleKey === 'conversations' || enabledModules?.[item.moduleKey] !== false;
-
-  const spaceItems = DESKTOP_NAV_ITEMS.filter((i) => i.group === 'space' && isItemEnabled(i));
-  // Settings are accessible from the top App Menu and Account Tray — keep the left rail clean.
-  const ecosystemItems = DESKTOP_NAV_ITEMS.filter(
-    (i) => i.group === 'ecosystem' && i.id !== 'settings' && isItemEnabled(i)
-  );
-
-  const getTooltipDesc = (id: NavSection): string | undefined => {
-    switch (id) {
-      case 'conversation':
-        return isRu
-          ? 'Чаты, каналы, папки и локальные сессии Webbee Code'
-          : 'Chats, channels, folders & local Webbee Code sessions';
-      case 'coworking':
-        return isRu
-          ? 'Команда, параллельные агенты и глобальный Share-доступ'
-          : 'Team collaboration, parallel agents & global Share access';
-      case 'agents':
-        return isRu ? 'Живой флот агентов и доски' : 'Live agent fleet & boards';
-      case 'apps':
-        return isRu ? 'Установленные расширения и Маркетплейс' : 'Installed apps & Marketplace';
-      case 'automations':
-        return isRu ? 'Фоновые сценарии и триггеры' : 'Background workflows & triggers';
-      case 'settings':
-        return isRu ? 'Аккаунт, BYOLLM, устройства и тема' : 'Account, BYOLLM, devices & theme';
-      default:
-        return undefined;
-    }
-  };
-
-  const renderNavBtn = (item: (typeof DESKTOP_NAV_ITEMS)[number]) => {
-    const active = activeNav === item.id;
-    const label = t(item.labelKey);
-    return (
-      <RailTooltip
-        key={item.id}
-        label={label}
-        shortcut={item.shortcut}
-        description={getTooltipDesc(item.id)}
-        side="right"
-      >
-        <button
-          type="button"
-          onClick={() => setActiveNav(item.id)}
-          aria-label={label}
-          aria-current={active ? 'page' : undefined}
-          data-testid={`rail-nav-${item.id}`}
-          className={`flex items-center h-10 w-10 justify-center mx-auto rounded-xl text-xs transition-colors ${
-            active
-              ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold border border-[var(--imp-color-primary)]/35 shadow-xs'
-              : 'text-muted hover:text-body hover:bg-card/80 border border-transparent'
-          }`}
-        >
-          <span className={active ? 'text-primary' : 'text-muted'}>{NAV_ICON[item.id]}</span>
-        </button>
-      </RailTooltip>
-    );
-  };
-
+  // the rail as in the Panel (owner 12-16): Home on top, then only the apps pinned by hand, Start at the bottom.
+  // The sections (Chats, Agents, Apps, Automations, Settings) live in the header's menu, not here.
   return (
     <nav
       aria-label={t('nav.section_space')}
       data-compact-sidebar="true"
       className="flex flex-col justify-between items-center h-full min-h-0 w-full gap-2 py-0.5"
     >
-      <div className="flex flex-col items-center gap-2 w-full">
-        <div className="flex flex-col items-center gap-1.5 w-full">
-          {spaceItems.map(renderNavBtn)}
-        </div>
+      <div className="flex flex-col items-center gap-2 w-full min-h-0">
+        {/* Home: nothing open, the day's digest - what waits for you (Chats with no chat, project or agent open) */}
+        <RailTooltip
+          label={tx('desktopShellSlots.home')}
+          description={tx('desktopShellSlots.your_digest_what_waits_for')}
+          side="right"
+        >
+          <button
+            type="button"
+            data-testid="rail-home"
+            onClick={() => {
+              setActiveNav('conversation');
+              triggerNewChat();
+            }}
+            aria-label={tx('desktopShellSlots.home')}
+            className="flex items-center h-10 w-10 justify-center mx-auto rounded-xl text-muted hover:text-body hover:bg-card/80 border border-transparent transition-colors"
+          >
+            <LayoutDashboard className="h-5 w-5 text-primary" />
+          </button>
+        </RailTooltip>
 
-        <div className="w-7 border-t border-hair my-0.5" />
-
-        <div className="flex flex-col items-center gap-1.5 w-full">
-          {ecosystemItems.map(renderNavBtn)}
-        </div>
+        {/* the apps pinned by hand, as in the Panel's rail (lib/pinnedApps) */}
+        {pinnedApps.length > 0 && (
+          <>
+            <div className="w-7 border-t divide-hairline my-0.5" />
+            <div data-testid="rail-pinned-apps" className="flex flex-col items-center gap-1.5 w-full overflow-y-auto min-h-0">
+              {pinnedApps.map((app) => {
+                const active = (activeNav === 'ext_app' || activeNav === 'billing') && activeExtAppId === app.id;
+                return (
+                  <RailTooltip key={app.id} label={app.name} side="right">
+                    <button
+                      type="button"
+                      onClick={() => (openExtApp ? openExtApp(app.id) : setActiveNav('apps'))}
+                      aria-label={app.name}
+                      aria-current={active ? 'page' : undefined}
+                      data-testid={`rail-pinned-${app.id}`}
+                      className={`flex items-center h-10 w-10 justify-center mx-auto rounded-xl transition-colors ${
+ active
+ ? 'bg-primary/14 border border-primary/35 shadow-xs'
+ : 'hover:bg-card/80 border border-transparent'
+ }`}
+                    >
+                      <AppIcon appId={app.id} name={app.name} />
+                    </button>
+                  </RailTooltip>
+                );
+              })}
+            </div>
+          </>
+        )}
       </div>
 
-      <div className="flex flex-col items-center gap-2 pt-2 border-t border-hair w-full">
+      <div className="flex flex-col items-center gap-2 pt-2 border-t divide-hairline w-full">
         {/* Bottom-left START button (matches Imperal Panel with official Imperal logo; opens launcher on click or ⌘K / Ctrl+K) */}
         <RailTooltip
           label="Start"
           shortcut={detectMacosPlatform() ? '⌘K' : 'Ctrl+K'}
           description={
-            isRu
-              ? 'Установленные приложения и Маркетплейс'
-              : 'Installed apps & Marketplace launcher'
+            tx('desktopShellSlots.installed_apps_marketplace_launcher')
           }
           side="right"
         >
@@ -162,13 +169,13 @@ export const DesktopNavRailSlot: UIComponent = () => {
             onClick={() => toggleStartLauncher?.()}
             aria-expanded={Boolean(startLauncherOpen)}
             aria-haspopup="dialog"
-            aria-label={isRu ? 'Start — все приложения' : 'Start — open all apps'}
+            aria-label={tx('desktopShellSlots.start_open_all_apps')}
             className={`group relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[14px]
-              transition-all duration-200 ease-out text-[var(--imp-color-text-on-primary)]
-              focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2
-              focus-visible:ring-[var(--imp-color-primary)] focus-visible:ring-offset-[var(--imp-color-surface-0)]
-              hover:-translate-y-[1.5px] hover:shadow-lg active:translate-y-0 active:scale-[0.96]
-              ${startLauncherOpen ? 'brightness-110 shadow-lg ring-2 ring-[var(--imp-color-primary)]/50' : ''}`}
+ transition-all duration-200 ease-out text-on-primary
+ focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2
+ focus-visible:ring-primary focus-visible:ring-offset-app
+ hover:-translate-y-[1.5px] hover:shadow-lg active:translate-y-0 active:scale-[0.96]
+ ${startLauncherOpen ? 'brightness-110 shadow-lg ring-2 ring-primary/50' : ''}`}
             style={{
               backgroundImage:
                 'linear-gradient(135deg, color-mix(in srgb, var(--imp-color-primary) 88%, white) 0%, var(--imp-color-primary) 50%, color-mix(in srgb, var(--imp-color-primary) 80%, black) 100%)',
@@ -244,12 +251,12 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
         <div className="md:hidden fixed inset-0 z-40 flex">
           <div className="w-64 bg-panel border-r border-hair p-3 flex flex-col justify-between shadow-2xl">
             <div className="flex flex-col gap-1">
-              <div className="flex items-center justify-between pb-2 mb-2 border-b border-hair">
+              <div className="flex items-center justify-between pb-2 mb-2 border-b divide-hairline">
                 <span className="text-xs font-bold text-body">{t('app.name')}</span>
                 <button
                   type="button"
                   onClick={() => setMobileNavOpen(false)}
-                  className="p-1.5 rounded-lg text-muted hover:text-body"
+                  data-size="xs" className="button-ghost icon-btn"
                   aria-label="Close"
                 >
                   <X className="h-4 w-4" />
@@ -266,10 +273,10 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
                       setMobileNavOpen(false);
                     }}
                     className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs ${
-                      active
-                        ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold border border-[var(--imp-color-primary)]/30'
-                        : 'text-muted hover:text-body'
-                    }`}
+ active
+ ? 'bg-primary/14 text-body font-semibold border border-primary/30'
+ : 'text-muted hover:text-body'
+ }`}
                   >
                     <span className="flex items-center gap-2.5">
                       <span className={active ? 'text-primary' : 'text-muted'}>
@@ -282,7 +289,7 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
               })}
             </div>
             {orchestraFooter && (
-              <div className="pt-2 mt-2 border-t border-hair">{orchestraFooter}</div>
+              <div className="pt-2 mt-2 border-t divide-hairline">{orchestraFooter}</div>
             )}
           </div>
           <div
@@ -318,16 +325,6 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
             enableLocalCoding={true}
           />
         </div>
-
-        {activeNav === 'coworking' && enabledModules?.coworking !== false && (
-          <CoworkingHubView
-            ownerEmail={user.email}
-            ownerNickname={user.nickname}
-            ownerId={user.imperal_id || user.user_id || user.id}
-            onSessionSelect={(sid) => setActiveSessionId?.(sid)}
-            onNavigate={setActiveNav}
-          />
-        )}
 
         {activeNav === 'agents' && enabledModules?.agents !== false && (
           <AgentsRoomView
@@ -400,13 +397,12 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
 };
 
 export const DesktopRightDockSlot: UIComponent = () => {
-  const { t, locale } = useI18n();
-  const isRu = locale === 'ru';
+  const { t } = useI18n();
   const { activeNav, activeProject, agentStatus, user, cloudByollm, setActiveNav } = useDesktopShell();
 
   return (
     <div className="flex flex-col gap-3 text-xs">
-      <div className="rounded-xl border border-hair bg-app p-3 flex flex-col gap-1.5">
+      <div className="surface border p-3 flex flex-col gap-1.5">
         <div className="text-xs font-semibold text-body">{t(`nav.${activeNav}`)}</div>
         <div className="text-xs text-muted">
           {agentStatus.waiting
@@ -417,7 +413,7 @@ export const DesktopRightDockSlot: UIComponent = () => {
         </div>
       </div>
 
-      <div className="rounded-xl border border-hair bg-app p-3 flex flex-col gap-1.5">
+      <div className="surface border p-3 flex flex-col gap-1.5">
         <div className="text-xs font-semibold text-body">{t('chat.context_folder')}</div>
         <div className="text-xs text-muted truncate">
           {activeProject ? activeProject.path : t('chat.no_folder')}
@@ -431,12 +427,12 @@ export const DesktopRightDockSlot: UIComponent = () => {
         </button>
       </div>
 
-      <div className="rounded-xl border border-hair bg-app p-3 flex flex-col gap-1">
+      <div className="surface border p-3 flex flex-col gap-1">
         {/* the account's engine (gateway /v1/me/llm), not the old local-only config */}
-        <div className="text-xs font-semibold text-body">{isRu ? 'Кто отвечает' : 'Who answers'}</div>
+        <div className="text-xs font-semibold text-body">{tx('desktopShellSlots.who_answers')}</div>
         <div className="text-xs text-muted truncate">
           {isOwnKeyActive(cloudByollm)
-            ? `${isRu ? 'Свой ключ' : 'Own key'}: ${getProviderMeta(cloudByollm?.models?.main_model?.provider || '')?.label || cloudByollm?.models?.main_model?.provider} · ${(cloudByollm?.models?.main_model?.model || '').split('/').pop()}`
+            ? `${tx('desktopShellSlots.own_key')}: ${getProviderMeta(cloudByollm?.models?.main_model?.provider || '')?.label || cloudByollm?.models?.main_model?.provider} · ${(cloudByollm?.models?.main_model?.model || '').split('/').pop()}`
             : IMPERAL_AI_LABEL}
         </div>
         <div className="text-2xs text-subtle truncate">{user.email}</div>

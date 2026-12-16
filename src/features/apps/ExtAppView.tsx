@@ -28,6 +28,7 @@ import { UiAlert, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import { useOptionalDesktopShell } from '../../components/DesktopShellContext';
 import { useGlobalLoadingWhile } from '../../lib/globalLoading';
 import type { ExtensionApp } from '../../types';
+import { tx } from '../../lib/i18n';
 
 export interface ExtAppViewProps {
   appId: string;
@@ -76,7 +77,6 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
   onOpenCloudPanel,
 }) => {
   const { locale } = useI18n();
-  const isRu = locale === 'ru';
   const shell = useOptionalDesktopShell();
 
   const appMeta = apps.find((a) => a.app_id.toLowerCase() === appId.toLowerCase());
@@ -90,7 +90,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
     appMeta?.display_name ||
     appMeta?.title ||
     appMeta?.name ||
-    (appId === 'billing' ? (isRu ? 'Биллинг и баланс' : 'Billing') : appId);
+    (appId === 'billing' ? (tx('extAppView.billing')) : appId);
 
   const description =
     runtimeMeta?.description || appMeta?.short_description || appMeta?.description || '';
@@ -129,11 +129,11 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
   const handleDeclarativeConfirm = useCallback((message: string): Promise<boolean> => {
     return new Promise<boolean>((resolve) => {
       setPendingConfirm({
-        message: message || (isRu ? 'Подтвердить действие?' : 'Confirm this action?'),
+        message: message || (tx('extAppView.confirm_this_action')),
         resolve,
       });
     });
-  }, [isRu]);
+  }, [locale]);
 
   const settleConfirm = useCallback((accepted: boolean) => {
     setPendingConfirm((current) => {
@@ -233,9 +233,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
             id: 'preview-text',
             type: 'Text',
             props: {
-              text: isRu
-                ? `Нативный десктопный экран расширения «${title}» (Declarative UI).`
-                : `Native desktop screen for "${title}" rendered via Declarative UI.`,
+              text: tx('extAppView.native_desktop_screen_for_rendered', { title }),
             },
           },
         },
@@ -341,7 +339,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [appId, appMeta, callExtensionRaw, isRu, refreshBillingWallet, title]);
+  }, [appId, appMeta, callExtensionRaw, locale, refreshBillingWallet, title]);
 
   useEffect(() => {
     void loadInitialView();
@@ -387,17 +385,13 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
               panelCheckoutUrl;
             await openExternalUrl(targetUrl);
             setNotice(
-              isRu
-                ? 'Страница безопасной оплаты Stripe открыта в браузере. После завершения нажмите «Обновить».'
-                : 'Secure Stripe checkout opened in your browser. Click Refresh once completed.'
+              tx('extAppView.secure_stripe_checkout_opened_in')
             );
           } catch {
             // If direct checkout endpoint requires browser Stripe Elements, route seamlessly to web panel billing checkout
             await openExternalUrl(panelCheckoutUrl);
             setNotice(
-              isRu
-                ? 'Открыта страница оформления подписки в веб-панели Imperal (ввод карты в защищённом окне браузера).'
-                : 'Opened Imperal Web Panel subscription checkout in your browser for secure card entry.'
+              tx('extAppView.opened_imperal_web_panel_subscription')
             );
           }
           return;
@@ -421,9 +415,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         if (redirectUrl) {
           void openExternalUrl(redirectUrl);
           setNotice(
-            isRu
-              ? 'Открыта защищённая страница оплаты/авторизации в браузере.'
-              : 'Opened secure checkout / authorization page in your browser.'
+            tx('extAppView.opened_secure_checkout_authorization_page')
           );
         }
 
@@ -450,12 +442,8 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         if (gateId) {
           setNotice(
             requiresPanelRelease
-              ? isRu
-                ? 'Операция с оплатой требует 2-step подтверждения в веб-панели Imperal (откройте значок «2-step» вверху).'
-                : 'This payment operation requires 2-step confirmation in Imperal Web Panel (open the 2-step tray above).'
-              : isRu
-                ? 'Создан запрос 2-step подтверждения — подтвердите его в верхнем трее «2-step».'
-                : 'A 2-step confirmation request was created — approve it in the top 2-step tray.'
+              ? tx('extAppView.this_payment_operation_requires_2')
+              : tx('extAppView.a_2_step_confirmation_request')
           );
         }
 
@@ -483,7 +471,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         if (msg) {
           setNotice(msg);
         } else if (!redirectUrl && !gateId) {
-          setNotice(isRu ? 'Действие выполнено' : 'Action completed');
+          setNotice(tx('extAppView.action_completed'));
         }
 
         if (ui) {
@@ -529,7 +517,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
     [
       appId,
       callExtensionRaw,
-      isRu,
+      locale,
       loadRightPanel,
       refreshBillingWallet,
       rightOpen,
@@ -601,10 +589,10 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-hair bg-app text-xs font-medium text-muted hover:text-body hover:border-[var(--imp-color-primary)] transition-colors shrink-0"
+            data-size="xs" className="button-base button-secondary shrink-0"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>{isRu ? 'Приложения' : 'Apps'}</span>
+            <span>{tx('extAppView.apps')}</span>
           </button>
 
           {hasSplitSidebar && (
@@ -612,12 +600,12 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
               type="button"
               onClick={() => setLeftOpen((v) => !v)}
               className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border transition-colors shrink-0 ${
-                leftOpen
-                  ? 'border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/12 text-primary'
-                  : 'border-hair bg-app text-muted hover:text-body'
-              }`}
-              title={panels.left?.title || (isRu ? 'Боковая панель' : 'Sidebar')}
-              aria-label={isRu ? 'Переключить боковую панель' : 'Toggle sidebar'}
+ leftOpen
+ ? 'border-primary/40 bg-primary/12 text-primary'
+ : 'border-hair bg-app text-muted hover:text-body'
+ }`}
+              title={panels.left?.title || (tx('extAppView.sidebar'))}
+              aria-label={tx('extAppView.toggle_sidebar')}
             >
               <PanelLeft className="h-3.5 w-3.5" />
             </button>
@@ -641,7 +629,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                 {title}
               </h1>
               {appId === 'billing' && typeof walletBalance === 'number' && (
-                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 text-xs font-mono text-body">
+                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/12 border border-primary/30 text-xs font-mono text-body">
                   <Coins className="h-3 w-3 text-primary" />
                   <span>{walletBalance.toLocaleString()}</span>
                   {walletPlan && <span className="text-muted uppercase">· {walletPlan}</span>}
@@ -656,12 +644,12 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
 
         <div className="flex items-center gap-2 shrink-0">
           {appId === 'billing' && (
-            <div className="hidden md:flex items-center gap-1 rounded-lg bg-app p-1 border border-hair">
+            <div className="hidden md:flex items-center gap-1 surface p-1 border">
               {(
                 [
-                  ['account', isRu ? 'Обзор и тариф' : 'Overview & Plan'],
-                  ['invoices', isRu ? 'Счета' : 'Invoices'],
-                  ['analytics', isRu ? 'Аналитика' : 'Analytics'],
+                  ['account', tx('extAppView.overview_plan')],
+                  ['invoices', tx('extAppView.invoices')],
+                  ['analytics', tx('extAppView.analytics')],
                 ] as const
               ).map(([sec, label]) => (
                 <button
@@ -672,10 +660,10 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                     void invokeAction('__panel__dashboard', { section: sec });
                   }}
                   className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
-                    billingSection === sec
-                      ? 'bg-card text-body font-semibold'
-                      : 'text-muted hover:text-body'
-                  }`}
+ billingSection === sec
+ ? 'bg-card text-body font-semibold'
+ : 'text-muted hover:text-body'
+ }`}
                 >
                   {label}
                 </button>
@@ -694,14 +682,14 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                 }
               }}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition-colors ${
-                rightOpen
-                  ? 'border-[var(--imp-color-primary)]/45 bg-[var(--imp-color-primary)]/12 text-primary font-medium'
-                  : 'border-hair bg-app text-muted hover:text-body'
-              }`}
+ rightOpen
+ ? 'border-primary/45 bg-primary/12 text-primary font-medium'
+ : 'border-hair bg-app text-muted hover:text-body'
+ }`}
             >
               <KeyRound className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">
-                {panels.right?.title || (isRu ? 'Секреты' : 'Secrets')}
+                {panels.right?.title || (tx('extAppView.secrets'))}
               </span>
             </button>
           )}
@@ -710,20 +698,20 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
             type="button"
             onClick={() => void loadInitialView()}
             disabled={loading || actionBusy}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-hair bg-app text-xs text-muted hover:text-body transition-colors disabled:opacity-50"
+            data-size="xs" className="button-base button-secondary"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading || actionBusy ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">{isRu ? 'Обновить' : 'Refresh'}</span>
+            <span className="hidden sm:inline">{tx('extAppView.refresh')}</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenCloudPanel}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-hair bg-app text-xs text-muted hover:text-body transition-colors"
-            title={isRu ? 'Открыть в веб-панели' : 'Open in Web Panel'}
+            data-size="xs" className="button-base button-secondary"
+            title={tx('extAppView.open_in_web_panel')}
           >
             <ExternalLink className="h-3.5 w-3.5 text-primary" />
-            <span className="hidden sm:inline">{isRu ? 'Веб-панель' : 'Web Panel'}</span>
+            <span className="hidden sm:inline">{tx('extAppView.web_panel')}</span>
           </button>
         </div>
       </header>
@@ -732,7 +720,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         {hasSplitSidebar && leftOpen && leftUi && (
           <aside className="w-[260px] lg:w-[290px] shrink-0 border-r border-hair bg-panel/70 overflow-y-auto p-3">
             {panels.left?.title && (
-              <div className="text-2xs font-semibold uppercase tracking-wider text-subtle px-1 pb-2 mb-2 border-b border-hair">
+              <div className="text-2xs font-semibold uppercase tracking-wider text-subtle px-1 pb-2 mb-2 border-b divide-hairline">
                 {panels.left.title}
               </div>
             )}
@@ -747,27 +735,27 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         <div className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6">
           <div className="max-w-5xl mx-auto flex flex-col gap-4">
             {notice && (
-              <UiAlert variant="info" title={isRu ? 'Готово' : 'Done'} message={notice} />
+              <UiAlert variant="info" title={tx('extAppView.done')} message={notice} />
             )}
 
             {error && (
               <UiAlert
                 variant="warning"
-                title={isRu ? 'Ответ расширения' : 'Extension notice'}
+                title={tx('extAppView.extension_notice')}
                 message={error}
               />
             )}
 
             {loading ? (
-              <div className="rounded-2xl border border-hair bg-panel p-10 flex flex-col items-center justify-center gap-3 text-xs text-muted">
+              <div className="surface border p-10 flex flex-col items-center justify-center gap-3 text-xs text-muted">
                 <Sparkles className="h-6 w-6 text-primary animate-pulse" />
-                <span>{isRu ? `Загрузка «${title}»...` : `Loading ${title}...`}</span>
+                <span>{tx('extAppView.loading', { title })}</span>
               </div>
             ) : centerUi ? (
               <div
                 className={`rounded-2xl border border-hair bg-panel p-4 sm:p-5 transition-opacity ${
-                  actionBusy ? 'opacity-75' : 'opacity-100'
-                }`}
+ actionBusy ? 'opacity-75' : 'opacity-100'
+ }`}
               >
                 <DeclarativeRenderer
                   node={centerUi}
@@ -776,32 +764,30 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                 />
               </div>
             ) : (
-              <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
+              <div className="surface border p-5 flex flex-col gap-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-semibold text-body">{title}</h2>
                     <p className="text-xs text-muted mt-1 leading-relaxed">
                       {description ||
-                        (isRu
-                          ? 'Это расширение работает через инструменты Webbee в чате и фоновых задачах.'
-                          : 'This extension operates via Webbee tools in chat and background tasks.')}
+                        (tx('extAppView.this_extension_operates_via_webbee'))}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => shell?.setActiveNav('conversation')}
-                    className="px-3 py-1.5 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 shrink-0"
+                    data-size="xs" className="button-base button-primary border shrink-0"
                   >
-                    {isRu ? 'Открыть чат с Webbee' : 'Use in Chat'}
+                    {tx('extAppView.use_in_chat')}
                   </button>
                 </div>
 
                 {tools.length > 0 && (
-                  <div className="flex flex-col gap-2 pt-3 border-t border-hair">
+                  <div className="flex flex-col gap-2 pt-3 border-t divide-hairline">
                     <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-subtle">
                       <Wrench className="h-3.5 w-3.5 text-primary" />
                       <span>
-                        {isRu ? `Доступные инструменты (${tools.length})` : `Available tools (${tools.length})`}
+                        {tx('extAppView.available_tools', { toolsCount: tools.length })}
                       </span>
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -837,15 +823,15 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
 
         {hasRightDrawer && rightOpen && (
           <aside className="w-[300px] lg:w-[340px] shrink-0 border-l border-hair bg-panel flex flex-col overflow-hidden">
-            <div className="px-3.5 py-2.5 border-b border-hair flex items-center justify-between gap-2">
+            <div className="px-3.5 py-2.5 border-b divide-hairline flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-body truncate">
-                {panels.right?.title || (isRu ? 'Настройки и секреты' : 'Settings & Secrets')}
+                {panels.right?.title || (tx('extAppView.settings_secrets'))}
               </span>
               <button
                 type="button"
                 onClick={() => setRightOpen(false)}
-                className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-muted hover:text-body hover:bg-card"
-                aria-label={isRu ? 'Закрыть' : 'Close'}
+                data-size="xs" className="button-ghost icon-btn h-7 w-7"
+                aria-label={tx('extAppView.close')}
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -854,7 +840,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
               {rightLoading ? (
                 <div className="py-8 flex items-center justify-center gap-2 text-xs text-muted">
                   <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
-                  <span>{isRu ? 'Загрузка...' : 'Loading...'}</span>
+                  <span>{tx('extAppView.loading_2')}</span>
                 </div>
               ) : rightUi ? (
                 <DeclarativeRenderer
@@ -864,7 +850,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                 />
               ) : (
                 <div className="text-xs text-muted">
-                  {isRu ? 'Нет данных для отображения.' : 'Nothing to display.'}
+                  {tx('extAppView.nothing_to_display')}
                 </div>
               )}
             </div>
@@ -882,14 +868,14 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
             if (e.target === e.currentTarget) settleConfirm(false);
           }}
         >
-          <div className="w-full max-w-md rounded-2xl border border-hair bg-panel p-5 shadow-2xl flex flex-col gap-4">
+          <div className="w-full max-w-md surface-overlay border p-5 flex flex-col gap-4">
             <div className="flex items-start gap-3">
-              <span className="h-9 w-9 rounded-xl bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/35 inline-flex items-center justify-center text-primary shrink-0">
+              <span className="h-9 w-9 rounded-xl bg-primary/14 border border-primary/35 inline-flex items-center justify-center text-primary shrink-0">
                 <ShieldCheck className="h-4.5 w-4.5" />
               </span>
               <div className="min-w-0 flex-1">
                 <h3 className="text-sm font-semibold text-body">
-                  {isRu ? 'Подтверждение действия' : 'Confirm action'}
+                  {tx('extAppView.confirm_action')}
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-muted whitespace-pre-wrap">
                   {pendingConfirm.message}
@@ -901,17 +887,17 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                 type="button"
                 data-testid="ext-confirm-cancel"
                 onClick={() => settleConfirm(false)}
-                className="px-3.5 py-2 rounded-xl border border-hair bg-app text-xs font-medium text-muted hover:text-body hover:bg-card transition-colors"
+                className="button-base button-secondary text-sm"
               >
-                {isRu ? 'Отмена' : 'Cancel'}
+                {tx('extAppView.cancel')}
               </button>
               <button
                 type="button"
                 data-testid="ext-confirm-accept"
                 onClick={() => settleConfirm(true)}
-                className="px-4 py-2 rounded-xl bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 transition-opacity"
+                className="button-base button-primary border text-sm transition-opacity"
               >
-                {isRu ? 'Подтвердить' : 'Confirm'}
+                {tx('extAppView.confirm')}
               </button>
             </div>
           </div>

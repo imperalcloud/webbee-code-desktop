@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Fingerprint } from 'lucide-react';
 import { canReleaseOnThisDevice, needsDeviceRelease } from '../lib/deviceRelease';
 import type { ConfirmationGate, DecisionRequestOptions, GateDecision } from '../features/verification/types';
+import { tx } from '../lib/i18n';
 
 export function gateOptions(gate: ConfirmationGate): string[] {
   const p = (gate.params ?? {}) as Record<string, unknown>;
@@ -26,12 +27,11 @@ type Decide = (
  */
 export const DecisionCard: React.FC<{
   gate: ConfirmationGate;
-  isRu: boolean;
   busy?: boolean;
   onDecide?: Decide;
   onOpenPendingControl?: () => void;
   size?: 'compact' | 'large';
-}> = ({ gate, isRu, busy = false, onDecide, onOpenPendingControl, size = 'compact' }) => {
+}> = ({ gate, busy = false, onDecide, onOpenPendingControl, size = 'compact' }) => {
   const [draft, setDraft] = useState('');
   const [feedback, setFeedback] = useState('');
   const decide = async (decision: 'approve' | 'reject' | 'answer', answerOverride?: string) => {
@@ -41,18 +41,13 @@ export const DecisionCard: React.FC<{
     const res = await onDecide(gate.confirmation_id, decision, {
       actionId: gate.action_id,
       answer: decision === 'answer' ? answerText : undefined,
-      isRu,
     });
-    if (res.alreadyResolved) setFeedback(isRu ? 'Уже решено на другом устройстве' : 'Already decided on another device');
+    if (res.alreadyResolved) setFeedback(tx('decisionCard.already_decided_on_another_device'));
     else if (res.panelOnly)
       setFeedback(
         canReleaseOnThisDevice()
-          ? isRu
-            ? 'Облако пока не принимает подтверждение с этого компьютера - разреши в веб-панели'
-            : 'The cloud does not take a release from this computer yet - allow it in the web panel'
-          : isRu
-            ? 'Это разрешается только в веб-панели'
-            : 'This is allowed only in the web panel'
+          ? tx('decisionCard.the_cloud_does_not_take')
+          : tx('decisionCard.this_is_allowed_only_in')
       );
     else if (!res.ok && res.error) setFeedback(res.error || 'Error');
     else setDraft('');
@@ -62,44 +57,44 @@ export const DecisionCard: React.FC<{
     <div
         data-testid={`sessions-hub-decision-card-${gate.confirmation_id}`}
         data-size={size}
-        className="rounded-[var(--imp-radius-md)] border border-[var(--imp-color-warning)]/40 bg-[var(--imp-color-warning)]/8 px-3 py-2 flex flex-col gap-1.5"
+        className="rounded-[var(--imp-radius-md)] border border-warning/40 bg-warning/8 px-3 py-2 flex flex-col gap-1.5"
       >
         <div className="flex items-start justify-between gap-2 min-w-0">
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-semibold text-[var(--imp-color-text)] truncate">
+            <div className="text-xs font-semibold text-body truncate">
               {gate.action}
             </div>
             {gate.summary && (
-              <div className="text-2xs text-[var(--imp-color-text-muted)] line-clamp-2 mt-0.5">
+              <div className="text-2xs text-muted line-clamp-2 mt-0.5">
                 {gate.summary}
               </div>
             )}
           </div>
           {gate.app_id && (
-            <span className="shrink-0 rounded bg-[var(--imp-color-surface-card)] border border-[var(--imp-color-border-subtle)] px-1.5 py-0.5 text-2xs font-mono text-[var(--imp-color-text-muted)]">
+            <span className="shrink-0 surface border px-1.5 py-0.5 text-2xs font-mono text-muted">
               {gate.app_id}
             </span>
           )}
         </div>
 
         {feedback && (
-          <div className="text-2xs text-[var(--imp-color-warning)]">
+          <div className="text-2xs text-warning">
             {feedback}
           </div>
         )}
 
         {gate.human_only && gate.requires_panel_release && !canReleaseOnThisDevice() ? (
           <div className="flex items-center justify-between gap-2">
-            <span className="text-2xs text-[var(--imp-color-text-muted)]">
-              {isRu ? 'Подтверждается в веб-панели' : 'Web Panel release required'}
+            <span className="text-2xs text-muted">
+              {tx('decisionCard.web_panel_release_required')}
             </span>
             {onOpenPendingControl && (
               <button
                 type="button"
                 onClick={onOpenPendingControl}
-                className="px-2 py-1 rounded-[var(--imp-radius-sm)] border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/12 text-[var(--imp-color-primary)] text-2xs font-semibold"
+                className="px-2 py-1 rounded-[var(--imp-radius-sm)] border border-primary/40 bg-primary/12 text-primary text-2xs font-semibold"
               >
-                {isRu ? 'Открыть' : 'Open'}
+                {tx('decisionCard.open')}
               </button>
             )}
           </div>
@@ -114,8 +109,8 @@ export const DecisionCard: React.FC<{
                     type="button"
                     disabled={busy}
                     onClick={() => void decide('answer', opt)}
-                    className="px-2 py-0.5 rounded-md border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/10 text-2xs font-medium text-[var(--imp-color-text)] hover:bg-[var(--imp-color-primary)]/20 disabled:opacity-50"
-                    title={isRu ? `Ответить: «${opt}»` : `Answer: "${opt}"`}
+                    className="px-2 py-0.5 rounded-md border border-primary/40 bg-primary/10 text-2xs font-medium text-body hover:bg-primary/20 disabled:opacity-50"
+                    title={tx('decisionCard.answer', { opt })}
                   >
                     {opt}
                   </button>
@@ -128,16 +123,16 @@ export const DecisionCard: React.FC<{
                   type="text"
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
-                  placeholder={isRu ? 'Введите ответ…' : 'Type answer…'}
-                  className="flex-1 min-w-0 rounded-[var(--imp-radius-sm)] border border-[var(--imp-color-border-subtle)] bg-[var(--imp-color-surface-0)] px-2 py-1 text-xs text-[var(--imp-color-text)]"
+                  placeholder={tx('decisionCard.type_answer')}
+                  data-size="sm" className="control-base flex-1 min-w-0"
                 />
                 <button
                   type="button"
                   disabled={busy || !(draft).trim()}
                   onClick={() => void decide('answer')}
-                  className="px-2 py-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)] text-2xs font-semibold disabled:opacity-50"
+                  data-size="xs" className="button-base button-primary border"
                 >
-                  {isRu ? 'Ответить' : 'Answer'}
+                  {tx('decisionCard.answer_2')}
                 </button>
               </div>
             )}
@@ -147,17 +142,15 @@ export const DecisionCard: React.FC<{
                 data-testid={`decision-approve-${gate.confirmation_id}`}
                 disabled={busy}
                 onClick={() => void decide('approve')}
-                className="flex-1 px-2 py-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-success)]/18 border border-[var(--imp-color-success)]/40 text-[var(--imp-color-success)] text-2xs font-semibold hover:bg-[var(--imp-color-success)]/25 disabled:opacity-50"
+                className="flex-1 px-2 py-1 rounded-[var(--imp-radius-sm)] bg-success/18 border border-success/40 text-success text-2xs font-semibold hover:bg-success/25 disabled:opacity-50"
               >
                 {needsDeviceRelease(gate) && canReleaseOnThisDevice() ? (
-                  <span className="inline-flex items-center gap-1" title={isRu ? 'Подтвердишь пальцем (Touch ID) или паролем Mac' : 'Confirm with Touch ID or the Mac password'}>
+                  <span className="inline-flex items-center gap-1" title={tx('decisionCard.confirm_with_touch_id_or')}>
                     <Fingerprint className="h-3 w-3" />
-                    {isRu ? 'Одобрить с Touch ID' : 'Allow with Touch ID'}
+                    {tx('decisionCard.allow_with_touch_id')}
                   </span>
-                ) : isRu ? (
-                  'Одобрить'
                 ) : (
-                  'Approve'
+                  tx('decisionCard.approve')
                 )}
               </button>
               <button
@@ -165,9 +158,9 @@ export const DecisionCard: React.FC<{
                 data-testid={`decision-reject-${gate.confirmation_id}`}
                 disabled={busy}
                 onClick={() => void decide('reject')}
-                className="flex-1 px-2 py-1 rounded-[var(--imp-radius-sm)] bg-[var(--imp-color-danger)]/14 border border-[var(--imp-color-danger)]/35 text-[var(--imp-color-danger)] text-2xs font-semibold hover:bg-[var(--imp-color-danger)]/22 disabled:opacity-50"
+                data-size="xs" className="button-base button-danger flex-1"
               >
-                {isRu ? 'Отклонить' : 'Reject'}
+                {tx('decisionCard.reject')}
               </button>
             </div>
           </div>

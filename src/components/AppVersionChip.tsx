@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAppUpdater } from '../lib/updater';
 import { invokeCommand, isTauriEnvironment } from '../lib/bridge';
-import { useI18n } from '../lib/ui-helpers';
+import { tx } from '../lib/i18n';
 
 /**
  * The app's version (owner 12-13: "the version must be seen, neat and handy"): a small mark next to the app name at
@@ -10,8 +10,6 @@ import { useI18n } from '../lib/ui-helpers';
  * Click: install a ready update, otherwise look for one now.
  */
 export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ variant = 'header' }) => {
-  const { locale } = useI18n();
-  const isRu = locale === 'ru';
   const { updateStatus, isReady, restarting, restartToUpdate } = useAppUpdater();
   const [note, setNote] = useState<string | null>(null);
   const [mark, setMark] = useState<string | null>(null);
@@ -29,7 +27,7 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
       return;
     }
     if (!isTauriEnvironment()) return;
-    setNote(isRu ? 'Проверяю…' : 'Checking…');
+    setNote(tx('appVersionChip.checking'));
     setMark('…');
     try {
       // every answer is said as it is: a download in progress was shown as "latest" before (owner 12-13)
@@ -38,20 +36,20 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
       );
       const v = st?.available_version ?? '';
       if (st?.status === 'ready') {
-        setNote(isRu ? `Готово обновление ${v} - нажми, чтобы установить` : `Update ${v} is ready - click to install`);
+        setNote(tx('appVersionChip.update_is_ready_click_to', { v }));
         setMark(`↑${v}`);
       } else if (st?.status === 'downloading' || st?.status === 'verifying' || st?.status === 'checking') {
-        setNote(isRu ? `Нашлась версия ${v} - скачиваю` : `Found ${v} - downloading`);
+        setNote(tx('appVersionChip.found_downloading', { v }));
         setMark(`↓${v}`);
       } else if (st?.status === 'error') {
-        setNote((isRu ? 'Не удалось проверить: ' : 'Could not check: ') + (st.error ?? ''));
+        setNote((tx('appVersionChip.could_not_check')) + (st.error ?? ''));
         setMark('!');
       } else {
-        setNote(isRu ? `Это последняя версия (${version})` : `This is the latest version (${version})`);
+        setNote(tx('appVersionChip.this_is_the_latest_version', { version }));
         setMark('✓');
       }
     } catch (err) {
-      setNote((isRu ? 'Не удалось проверить: ' : 'Could not check: ') + (err instanceof Error ? err.message : String(err)));
+      setNote((tx('appVersionChip.could_not_check')) + (err instanceof Error ? err.message : String(err)));
       setMark('!');
     }
     window.setTimeout(() => {
@@ -61,22 +59,16 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
   };
 
   const title = isReady
-    ? isRu
-      ? `Webbee Desktop ${version}. Готово обновление ${updateStatus.available_version ?? ''} - нажми, чтобы перезапустить и установить`
-      : `Webbee Desktop ${version}. Update ${updateStatus.available_version ?? ''} is ready - click to restart and install`
-    : isRu
-      ? `Webbee Desktop ${version} - нажми, чтобы проверить обновления`
-      : `Webbee Desktop ${version} - click to check for updates`;
+    ? tx('appVersionChip.webbee_desktop_update_is_ready', { version, p: updateStatus.available_version ?? '' })
+    : tx('appVersionChip.webbee_desktop_click_to_check', { version });
 
   const actionLabel = isReady
-    ? isRu ? `Перезапустить и установить ${updateStatus.available_version ?? ''}` : `Restart to install ${updateStatus.available_version ?? ''}`
+    ? tx('appVersionChip.restart_to_install', { p: updateStatus.available_version ?? '' })
     : downloading
-      ? isRu
-        ? `Скачиваю ${nextVersion}${pct != null ? ` · ${pct}%` : ''}`
-        : `Downloading ${nextVersion}${pct != null ? ` · ${pct}%` : ''}`
+      ? tx('appVersionChip.downloading', { nextVersion, p: pct != null ? ` · ${pct}%` : '' })
       : busy
-        ? isRu ? 'Проверяю…' : 'Checking…'
-        : isRu ? 'Проверить обновления' : 'Check for updates';
+        ? tx('appVersionChip.checking')
+        : tx('appVersionChip.check_for_updates');
 
   if (variant === 'about') {
     return (
@@ -91,15 +83,15 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
           onClick={() => void onClick()}
           disabled={busy}
           className={`w-full h-8 inline-flex items-center justify-center rounded-lg border text-xs font-medium transition-colors disabled:opacity-60 ${
-            isReady
-              ? 'border-transparent bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary,#fff)] hover:opacity-90'
-              : 'border-hair bg-app text-body hover:border-[var(--imp-color-primary)]'
-          }`}
+ isReady
+ ? 'border-transparent bg-primary text-on-primary hover:opacity-90'
+ : 'border-hair bg-app text-body hover:border-primary'
+ }`}
         >
           {note || actionLabel}
         </button>
       </div>
-      <AgentToolsVersion isRu={isRu} />
+      <AgentToolsVersion />
       </div>
     );
   }
@@ -113,14 +105,14 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
       title={note || (downloading ? actionLabel : title)}
       aria-label={title}
       className={`relative hidden sm:inline-flex items-center h-5 px-1.5 rounded-md border text-2xs tabular-nums transition-colors whitespace-nowrap ${
-        isReady
-          ? 'border-[var(--imp-color-primary)]/45 text-primary font-semibold'
-          : 'border-hair text-subtle hover:text-body hover:border-[var(--imp-color-border-strong)]'
-      }`}
+ isReady
+ ? 'border-primary/45 text-primary font-semibold'
+ : 'divide-hairline text-subtle hover:text-body hover:border-border-strong'
+ }`}
     >
       {downloading ? `v${version} ↓${pct != null ? `${pct}%` : ''}` : mark ? `v${version} ${mark}` : `v${version}`}
       {isReady && (
-        <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--imp-color-primary)]" aria-hidden />
+        <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
       )}
     </button>
   );
@@ -130,7 +122,7 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
  * The agent's tools (owner 12-14): the terminal's own executor (webbee) the desktop installs and updates by itself
  * - on launch and while it runs, taken in between the agent's steps; here its version and a button that forces it.
  */
-const AgentToolsVersion: React.FC<{ isRu: boolean }> = ({ isRu }) => {
+const AgentToolsVersion: React.FC = () => {
   const [st, setSt] = useState<{ version: string; updating: boolean; last_error: string; installed: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   React.useEffect(() => {
@@ -162,27 +154,25 @@ const AgentToolsVersion: React.FC<{ isRu: boolean }> = ({ isRu }) => {
         <span
           className="text-xs font-semibold text-body"
           title={
-            isRu
-              ? 'Все инструменты агента - те же, что у Webbee Code в терминале. Обновляются сами, и посреди работы агента тоже.'
-              : "Every agent tool - the same as Webbee Code's in the terminal. They update by themselves, during the agent's work too."
+            tx('appVersionChip.every_agent_tool_the_same')
           }
         >
-          {isRu ? 'Инструменты агента' : 'Agent tools'}
+          {tx('appVersionChip.agent_tools')}
         </span>
         <span className="text-xs text-muted tabular-nums">
           {updating
-            ? isRu ? 'обновляю…' : 'updating…'
-            : st?.version || (st?.installed === false ? (isRu ? 'ставятся сами при запуске' : 'they install themselves at launch') : '—')}
+            ? tx('appVersionChip.updating')
+            : st?.version || (st?.installed === false ? (tx('appVersionChip.they_install_themselves_at_launch')) : '—')}
         </span>
       </div>
-      {st?.last_error && !updating && <div className="text-2xs text-[var(--imp-color-danger)] break-words">{st.last_error}</div>}
+      {st?.last_error && !updating && <div className="text-2xs text-danger break-words">{st.last_error}</div>}
       <button
         type="button"
         onClick={() => void update()}
         disabled={updating || !isTauriEnvironment()}
-        className="w-full h-8 inline-flex items-center justify-center rounded-lg border border-hair bg-app text-xs font-medium text-body hover:border-[var(--imp-color-primary)] disabled:opacity-60"
+        className="w-full h-8 inline-flex items-center justify-center rounded-lg border border-hair bg-app text-xs font-medium text-body hover:border-primary disabled:opacity-60"
       >
-        {updating ? (isRu ? 'Обновляю инструменты…' : 'Updating the tools…') : isRu ? 'Обновить инструменты агента' : 'Update the agent tools'}
+        {updating ? (tx('appVersionChip.updating_the_tools')) : tx('appVersionChip.update_the_agent_tools')}
       </button>
     </div>
   );

@@ -3,6 +3,8 @@ import { useExclusivePopover } from '../lib/popover';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  Pin,
+  PinOff,
   Bot,
   Check,
   Clock,
@@ -42,7 +44,25 @@ import {
 import { isPreviewRuntime, useI18n } from '../lib/ui-helpers';
 import type { ExtensionApp, InstalledExtensionItem } from '../types';
 import { ImperalLogo } from './BrandIcons';
+import { AppIcon } from './AppIcon';
 import { useDesktopShell } from './DesktopShellContext';
+import { translate, tx } from '../lib/i18n';
+
+/** an action's search words: English always, plus the words of the language on screen (from its language file) */
+function searchWords(id: string): string[] {
+  const words = (text: string) => text.split(',').map((w) => w.trim()).filter(Boolean);
+  return Array.from(new Set([...words(translate('en', `startLauncher.search_words.${id}`)), ...words(tx(`startLauncher.search_words.${id}`))]));
+}
+
+/** The user's installed apps - the one load the Start launcher and the rail's pins share (GET /v1/me/extensions,
+ * through the desktop's own command when it runs in Tauri). */
+export async function fetchInstalledExtensions(): Promise<InstalledExtensionItem[]> {
+  const raw = await (isTauriRuntime()
+    ? invokeCommand<unknown>('list_installed_extensions').catch(() => api.getInstalledExtensions())
+    : api.getInstalledExtensions()
+  ).catch(() => []);
+  return parseInstalled(raw);
+}
 
 function parseInstalled(raw: unknown): InstalledExtensionItem[] {
   const arr = Array.isArray(raw)
@@ -92,34 +112,8 @@ function parseInstalled(raw: unknown): InstalledExtensionItem[] {
     .filter((x) => x.app_id.length > 0);
 }
 
-function LauncherAppIcon({ appId, name }: { appId: string; name: string }) {
-  const [failed, setFailed] = useState(false);
-  const src = appId ? api.getMarketplaceAppIconUrl(appId) : '';
-  if (!src || failed) {
-    const initials =
-      (name || appId || '?')
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((p) => p[0]?.toUpperCase() ?? '')
-        .join('') || '?';
-    return (
-      <span className="h-8 w-8 rounded-lg bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/28 inline-flex items-center justify-center text-xs font-semibold text-primary shrink-0">
-        {initials}
-      </span>
-    );
-  }
-  return (
-    <img
-      src={src}
-      alt={name}
-      onError={() => setFailed(true)}
-      className="h-8 w-8 rounded-lg object-contain bg-app border border-hair p-1 shrink-0"
-      loading="lazy"
-    />
-  );
-}
+/** an app's icon in the launcher: the app's one icon (components/AppIcon) */
+const LauncherAppIcon = AppIcon;
 
 function DesktopActionIcon({
   icon,
@@ -161,7 +155,6 @@ let storeCache: { apps: ExtensionApp[]; total: number; page: number; at: number 
 
 export const StartLauncher: React.FC = () => {
   const { locale } = useI18n();
-  const isRu = locale === 'ru';
   const {
     apps,
     setApps,
@@ -169,6 +162,8 @@ export const StartLauncher: React.FC = () => {
     startLauncherOpen,
     setStartLauncherOpen,
     openExtApp,
+    togglePinnedApp,
+    user,
     setActiveNav,
     openBilling,
     triggerNewChat,
@@ -215,24 +210,24 @@ export const StartLauncher: React.FC = () => {
       setInstalled([
         {
           app_id: 'notes',
-          name: isRu ? 'Заметки' : 'Notes',
-          description: isRu ? 'Личные заметки и база знаний' : 'Personal notes & knowledge base',
+          name: tx('startLauncher.notes'),
+          description: tx('startLauncher.personal_notes_knowledge_base'),
           category: 'productivity',
           enabled: true,
           installed: true,
         },
         {
           app_id: 'tasks',
-          name: isRu ? 'Задачи' : 'Tasks',
-          description: isRu ? 'Трекер задач и чек-листы' : 'Task tracker & checklists',
+          name: tx('startLauncher.tasks'),
+          description: tx('startLauncher.task_tracker_checklists'),
           category: 'productivity',
           enabled: true,
           installed: true,
         },
         {
           app_id: 'mail',
-          name: isRu ? 'Почта' : 'Mail',
-          description: isRu ? 'Почтовый клиент Imperal' : 'Imperal Mail workspace',
+          name: tx('startLauncher.mail'),
+          description: tx('startLauncher.imperal_mail_workspace'),
           category: 'communication',
           enabled: true,
           installed: true,
@@ -240,7 +235,7 @@ export const StartLauncher: React.FC = () => {
         {
           app_id: 'github-connector-extension',
           name: 'GitHub',
-          description: isRu ? 'Репозитории, PR и коммиты' : 'Repositories, PRs & commits',
+          description: tx('startLauncher.repositories_prs_commits'),
           category: 'development',
           enabled: true,
           installed: true,
@@ -336,13 +331,8 @@ export const StartLauncher: React.FC = () => {
     setLoading(true);
     try {
       const fallbackApps = appsRef.current;
-      const [rawExt, page] = await Promise.all([
-        (isTauriRuntime()
-          ? invokeCommand<unknown>('list_installed_extensions').catch(() =>
-              api.getInstalledExtensions()
-            )
-          : api.getInstalledExtensions()
-        ).catch(() => []),
+      const [parsedInstalled, page] = await Promise.all([
+        fetchInstalledExtensions(),
         api.getMarketplaceAppsPage({ page: 1, per_page: STORE_PAGE_SIZE, sort: 'installs' }).catch(() => ({
           apps: fallbackApps,
           total: fallbackApps.length,
@@ -361,14 +351,13 @@ export const StartLauncher: React.FC = () => {
       setStorePage(storeCache && storeCache.page > 1 ? storeCache.page : 1);
       storeCache = { apps: merged, total: storeCount, page: storeCache && storeCache.page > 1 ? storeCache.page : 1, at: Date.now() };
 
-      const parsedInstalled = parseInstalled(rawExt);
       const reconciled = reconcileInstalledExtensions(parsedInstalled, cleanCatalog);
       setInstalled(reconciled);
       setInstalledLoaded(true);
     } finally {
       setLoading(false);
     }
-  }, [isRu, setApps]);
+  }, [locale, setApps]);
 
   const loadMoreStore = useCallback(async () => {
     if (loadingMore || storeTotal == null || catalog.length >= storeTotal || storePage < 1) return;
@@ -425,11 +414,11 @@ export const StartLauncher: React.FC = () => {
     () => [
       {
         id: 'new-chat',
-        label: isRu ? 'Новый чат' : 'New Chat',
-        description: isRu ? 'Начать новый диалог с Webbee' : 'Start a fresh conversation with Webbee',
+        label: tx('startLauncher.new_chat'),
+        description: tx('startLauncher.start_a_fresh_conversation_with'),
         shortcut: isMac ? '⌘N' : 'Ctrl+N',
         icon: 'new_chat',
-        keywords: ['chat', 'new', 'conversation', 'чат', 'новый'],
+        keywords: searchWords('new-chat'),
         onRun: () => {
           closeLauncher();
           setActiveNav('conversation');
@@ -438,37 +427,24 @@ export const StartLauncher: React.FC = () => {
       },
       {
         id: 'nav-conversations',
-        label: isRu ? 'Беседы и Webbee Code' : 'Conversations & Webbee Code',
-        description: isRu ? 'Чаты, проекты и локальные агенты' : 'Chats, projects & local coding agents',
+        label: tx('startLauncher.conversations_webbee_code'),
+        description: tx('startLauncher.chats_projects_local_coding_agents'),
         shortcut: isMac ? '⌘1' : 'Ctrl+1',
         icon: 'chat',
-        keywords: ['conversations', 'code', 'chats', 'projects', 'беседы', 'проекты'],
+        // projects are the co-working space now (the Coworking page is gone, owner 12-16): its words find them here
+        keywords: searchWords('nav-conversations'),
         onRun: () => {
           closeLauncher();
           setActiveNav('conversation');
         },
       },
       {
-        id: 'nav-coworking',
-        label: isRu ? 'Коворкинг и шаринг' : 'Coworking & Sharing',
-        description: isRu
-          ? 'Команда, общие проекты, права доступа и роли'
-          : 'Team workspaces, shared projects, permissions & roles',
-        shortcut: isMac ? '⌘2' : 'Ctrl+2',
-        icon: 'coworking',
-        keywords: ['coworking', 'share', 'shares', 'team', 'roles', 'коворкинг', 'команда', 'шаринг', 'доступ'],
-        onRun: () => {
-          closeLauncher();
-          setActiveNav('coworking');
-        },
-      },
-      {
         id: 'nav-agents',
-        label: isRu ? 'Агенты и комнаты' : 'Agents & Tandem Rooms',
-        description: isRu ? 'Флот агентов, роли и доски' : 'Live agent fleet, tandem roles & boards',
+        label: tx('startLauncher.agents_tandem_rooms'),
+        description: tx('startLauncher.live_agent_fleet_tandem_roles'),
         shortcut: isMac ? '⌘3' : 'Ctrl+3',
         icon: 'agents',
-        keywords: ['agents', 'tandem', 'rooms', 'агенты', 'тандем'],
+        keywords: searchWords('nav-agents'),
         onRun: () => {
           closeLauncher();
           setActiveNav('agents');
@@ -476,11 +452,11 @@ export const StartLauncher: React.FC = () => {
       },
       {
         id: 'nav-apps',
-        label: isRu ? 'Приложения и Маркетплейс' : 'Apps & Marketplace',
-        description: isRu ? 'Полный каталог расширений и MCP' : 'Full extension catalog & MCP servers',
+        label: tx('startLauncher.apps_marketplace'),
+        description: tx('startLauncher.full_extension_catalog_mcp_servers'),
         shortcut: isMac ? '⌘4' : 'Ctrl+4',
         icon: 'apps',
-        keywords: ['apps', 'marketplace', 'store', 'mcp', 'приложения', 'маркетплейс'],
+        keywords: searchWords('nav-apps'),
         onRun: () => {
           closeLauncher();
           setActiveNav('apps');
@@ -488,11 +464,11 @@ export const StartLauncher: React.FC = () => {
       },
       {
         id: 'nav-automations',
-        label: isRu ? 'Автоматизации' : 'Automations',
-        description: isRu ? 'Фоновые сценарии и расписания' : 'Background workflows & schedules',
+        label: tx('startLauncher.automations'),
+        description: tx('startLauncher.background_workflows_schedules'),
         shortcut: isMac ? '⌘5' : 'Ctrl+5',
         icon: 'automations',
-        keywords: ['automations', 'workflows', 'cron', 'автоматизации'],
+        keywords: searchWords('nav-automations'),
         onRun: () => {
           closeLauncher();
           setActiveNav('automations');
@@ -500,10 +476,10 @@ export const StartLauncher: React.FC = () => {
       },
       {
         id: 'nav-billing',
-        label: isRu ? 'Биллинг и кредиты' : 'Billing & Credits',
-        description: isRu ? 'Баланс, тарифы и пополнение' : 'Balance, subscriptions & top-ups',
+        label: tx('startLauncher.billing_credits'),
+        description: tx('startLauncher.balance_subscriptions_top_ups'),
         icon: 'billing',
-        keywords: ['billing', 'credits', 'plan', 'pay', 'биллинг', 'оплата'],
+        keywords: searchWords('nav-billing'),
         onRun: () => {
           closeLauncher();
           if (openBilling) openBilling();
@@ -512,11 +488,11 @@ export const StartLauncher: React.FC = () => {
       },
       {
         id: 'nav-settings',
-        label: isRu ? 'Настройки' : 'Settings',
-        description: isRu ? 'BYOLLM, звук уведомлений, голос и тема' : 'BYOLLM, notification sound, voice & theme',
+        label: tx('startLauncher.settings'),
+        description: tx('startLauncher.byollm_notification_sound_voice_theme'),
         shortcut: isMac ? '⌘,' : 'Ctrl+,',
         icon: 'settings',
-        keywords: ['settings', 'byollm', 'sound', 'notifications', 'настройки', 'звук'],
+        keywords: searchWords('nav-settings'),
         onRun: () => {
           closeLauncher();
           setActiveNav('settings');
@@ -525,9 +501,9 @@ export const StartLauncher: React.FC = () => {
       {
         id: 'nav-servers',
         label: 'Cloud SSH',
-        description: isRu ? 'Серверы, где Webbee может выполнять команды: добавить, проверить, отключить' : 'Servers Webbee can run commands on: add, check, disconnect',
+        description: tx('startLauncher.servers_webbee_can_run_commands'),
         icon: 'settings',
-        keywords: ['ssh', 'server', 'servers', 'connections', 'cloud ssh', 'сервер', 'серверы', 'подключения', 'ключ'],
+        keywords: searchWords('nav-servers'),
         onRun: () => {
           closeLauncher();
           if (openSettingsSection) openSettingsSection('servers');
@@ -536,16 +512,10 @@ export const StartLauncher: React.FC = () => {
       },
       {
         id: 'toggle-theme',
-        label: isRu
-          ? resolvedTheme === 'dark'
-            ? 'Переключить на светлую тему'
-            : 'Переключить на тёмную тему'
-          : resolvedTheme === 'dark'
-            ? 'Switch to Light Theme'
-            : 'Switch to Dark Theme',
-        description: isRu ? 'Сменить оформление интерфейса' : 'Toggle interface appearance',
+        label: resolvedTheme === 'dark' ? tx('app.theme_toggle_light') : tx('app.theme_toggle_dark'),
+        description: tx('startLauncher.toggle_interface_appearance'),
         icon: 'theme',
-        keywords: ['theme', 'dark', 'light', 'тема', 'светлая', 'тёмная'],
+        keywords: searchWords('toggle-theme'),
         onRun: () => {
           closeLauncher();
           onToggleTheme();
@@ -553,10 +523,10 @@ export const StartLauncher: React.FC = () => {
       },
       {
         id: 'open-panel',
-        label: isRu ? 'Открыть веб-панель Imperal' : 'Open Imperal Web Panel',
+        label: tx('startLauncher.open_imperal_web_panel'),
         description: 'panel.imperal.io',
         icon: 'panel',
-        keywords: ['panel', 'web', 'browser', 'панель'],
+        keywords: searchWords('open-panel'),
         onRun: () => {
           closeLauncher();
           onOpenCloudPanel();
@@ -564,7 +534,7 @@ export const StartLauncher: React.FC = () => {
       },
     ],
     [
-      isRu,
+      locale,
       isMac,
       resolvedTheme,
       closeLauncher,
@@ -586,9 +556,8 @@ export const StartLauncher: React.FC = () => {
       buildLaunchpadSections(installed, desktopActions, {
         query,
         categoryFilter,
-        isRu,
       }),
-    [installed, desktopActions, query, categoryFilter, isRu]
+    [installed, desktopActions, query, categoryFilter]
   );
 
   const flatMyAppsItems = useMemo(
@@ -597,15 +566,15 @@ export const StartLauncher: React.FC = () => {
   );
 
   const myAppsCategoryPills = useMemo(
-    () => buildMyAppsCategoryPills(installed, desktopActions.length, isRu),
-    [installed, desktopActions.length, isRu]
+    () => buildMyAppsCategoryPills(installed, desktopActions.length),
+    [installed, desktopActions.length, locale]
   );
 
   const cleanCatalog = useMemo(() => filterMarketplaceCatalogApps(catalog), [catalog]);
 
   const storeCategoryPills = useMemo(
-    () => buildStoreCategoryPills(cleanCatalog, isRu),
-    [cleanCatalog, isRu]
+    () => buildStoreCategoryPills(cleanCatalog),
+    [cleanCatalog, locale]
   );
 
   const filteredStoreCatalog = useMemo(() => {
@@ -799,19 +768,19 @@ export const StartLauncher: React.FC = () => {
         ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-label={isRu ? 'App Launchpad — Мои приложения и Маркетплейс' : 'App Launchpad — My apps & Marketplace'}
+        aria-label={tx('startLauncher.app_launchpad_my_apps_marketplace')}
         data-testid="start-launcher-popover"
         className="w-full max-w-[640px] max-h-[min(680px,calc(100dvh-64px))] rounded-2xl border border-hair bg-panel/98 backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Top Header + Tabs + Unified Search (matches Panel AppLaunchpad) */}
-        <div className="p-3.5 border-b border-hair flex flex-col gap-2.5 shrink-0">
+        <div className="p-3.5 border-b divide-hairline flex flex-col gap-2.5 shrink-0">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="h-6 w-6 rounded-lg bg-[var(--imp-color-primary)]/16 border border-[var(--imp-color-primary)]/35 inline-flex items-center justify-center text-primary shrink-0">
+              <span className="h-6 w-6 rounded-lg bg-primary/16 border border-primary/35 inline-flex items-center justify-center text-primary shrink-0">
                 <ImperalLogo className="h-4 w-4 shrink-0" title="Imperal" />
               </span>
               <span className="text-xs font-semibold text-body truncate">
-                {isRu ? 'Палитра и приложения' : 'App Launchpad'}
+                {tx('startLauncher.app_launchpad')}
               </span>
               <KeyCaps shortcut={shortcutHint} />
             </div>
@@ -820,16 +789,16 @@ export const StartLauncher: React.FC = () => {
                 type="button"
                 onClick={() => void loadLauncherData()}
                 disabled={loading}
-                className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-muted hover:text-body hover:bg-card transition-colors"
-                aria-label={isRu ? 'Обновить' : 'Refresh'}
+                data-size="xs" className="button-ghost icon-btn h-7 w-7"
+                aria-label={tx('startLauncher.refresh')}
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin text-primary' : ''}`} />
               </button>
               <button
                 type="button"
                 onClick={closeLauncher}
-                className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-muted hover:text-body hover:bg-card transition-colors"
-                aria-label={isRu ? 'Закрыть' : 'Close'}
+                data-size="xs" className="button-ghost icon-btn h-7 w-7"
+                aria-label={tx('startLauncher.close')}
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -850,14 +819,10 @@ export const StartLauncher: React.FC = () => {
               data-testid="start-launcher-search"
               placeholder={
                 tab === 'my_apps'
-                  ? isRu
-                    ? 'Поиск приложений, команд и разделов...'
-                    : 'Search my apps, commands & workspace...'
-                  : isRu
-                    ? 'Поиск в Маркетплейсе...'
-                    : 'Search the Marketplace...'
+                  ? tx('startLauncher.search_my_apps_commands_workspace')
+                  : tx('startLauncher.search_the_marketplace')
               }
-              className="w-full rounded-xl border border-hair bg-app pl-9 pr-8 py-2 text-xs text-body placeholder:text-subtle focus:outline-none focus:border-[var(--imp-color-primary)] transition-colors"
+              data-size="sm" className="control-base w-full pl-9 pr-8"
             />
             {query && (
               <button
@@ -867,8 +832,8 @@ export const StartLauncher: React.FC = () => {
                   setActiveIndex(0);
                   inputRef.current?.focus();
                 }}
-                aria-label={isRu ? 'Очистить поиск' : 'Clear search'}
-                className="absolute right-2 top-1/2 -translate-y-1/2 h-5 w-5 inline-flex items-center justify-center rounded-md text-muted hover:text-body hover:bg-card"
+                aria-label={tx('startLauncher.clear_search')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 h-5 w-5 inline-flex items-center justify-center item-interactive text-muted hover:text-body"
               >
                 <X className="h-3 w-3" />
               </button>
@@ -876,19 +841,19 @@ export const StartLauncher: React.FC = () => {
           </div>
 
           {/* 2-tab Switcher: My apps & Store (exact Panel AppLaunchpad tabs) */}
-          <div className="grid grid-cols-2 gap-1 rounded-xl bg-app p-1 border border-hair">
+          <div className="grid grid-cols-2 gap-1 surface p-1 border">
             <button
               type="button"
               onClick={() => setTab('my_apps')}
               data-testid="start-tab-installed"
               className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs transition-colors ${
-                tab === 'my_apps'
-                  ? 'bg-panel text-body font-semibold shadow-xs border border-hair'
-                  : 'text-muted hover:text-body'
-              }`}
+ tab === 'my_apps'
+ ? 'bg-panel text-body font-semibold shadow-xs border border-hair'
+ : 'text-muted hover:text-body'
+ }`}
             >
               <Package className="h-3.5 w-3.5 text-primary" />
-              <span>{isRu ? 'Мои приложения' : 'My apps'}</span>
+              <span>{tx('startLauncher.my_apps')}</span>
               <span className="text-2xs font-mono text-muted">
                 {installedLoaded ? installed.length : '…'}
               </span>
@@ -898,17 +863,17 @@ export const StartLauncher: React.FC = () => {
               onClick={() => setTab('store')}
               data-testid="start-tab-marketplace"
               className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs transition-colors ${
-                tab === 'store'
-                  ? 'bg-panel text-body font-semibold shadow-xs border border-hair'
-                  : 'text-muted hover:text-body'
-              }`}
+ tab === 'store'
+ ? 'bg-panel text-body font-semibold shadow-xs border border-hair'
+ : 'text-muted hover:text-body'
+ }`}
             >
               <ShoppingBag className="h-3.5 w-3.5 text-primary" />
-              <span>{isRu ? 'Маркетплейс' : 'Marketplace'}</span>
-              <span className="text-2xs font-mono text-muted" title={isRu ? `Загружено ${catalog.length} из ${storeTotal ?? '…'}` : `${catalog.length} of ${storeTotal ?? '…'} loaded`}>
+              <span>{tx('startLauncher.marketplace')}</span>
+              <span className="text-2xs font-mono text-muted" title={tx('startLauncher.of_loaded', { catalogCount: catalog.length, p: storeTotal ?? '…' })}>
                 {storeTotal ?? '…'}
               </span>
-              {loadingMore && <RefreshCw className="h-3 w-3 animate-spin text-primary" aria-label={isRu ? 'Загружаю ещё' : 'Loading more'} />}
+              {loadingMore && <RefreshCw className="h-3 w-3 animate-spin text-primary" aria-label={tx('startLauncher.loading_more')} />}
             </button>
           </div>
 
@@ -929,10 +894,10 @@ export const StartLauncher: React.FC = () => {
                       setActiveIndex(0);
                     }}
                     className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-colors ${
-                      selected
-                        ? 'bg-[var(--imp-color-primary)]/16 border-[var(--imp-color-primary)]/45 text-body font-semibold'
-                        : 'bg-app border-hair text-muted hover:text-body hover:border-[var(--imp-color-border-strong)]'
-                    }`}
+ selected
+ ? 'bg-primary/16 border-primary/45 text-body font-semibold'
+ : 'bg-app border-hair text-muted hover:text-body hover:border-border-strong'
+ }`}
                   >
                     <span>{pill.label}</span>
                     <span className="text-2xs font-mono opacity-75">{pill.count}</span>
@@ -955,7 +920,7 @@ export const StartLauncher: React.FC = () => {
           {loading && installed.length === 0 && cleanCatalog.length === 0 ? (
             <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-muted">
               <RefreshCw className="h-4 w-4 animate-spin text-primary" />
-              <span>{isRu ? 'Загрузка приложений...' : 'Loading apps...'}</span>
+              <span>{tx('startLauncher.loading_apps')}</span>
             </div>
           ) : tab === 'my_apps' ? (
             myAppsSections.length === 0 ? (
@@ -963,19 +928,15 @@ export const StartLauncher: React.FC = () => {
                 <Sparkles className="h-5 w-5 text-primary opacity-75" />
                 <div>
                   {query
-                    ? isRu
-                      ? 'Ничего не найдено среди ваших приложений и команд.'
-                      : 'No matching apps or commands.'
-                    : isRu
-                      ? 'Нет установленных приложений — откройте Маркетплейс.'
-                      : 'No installed apps yet — open the Marketplace.'}
+                    ? tx('startLauncher.no_matching_apps_or_commands')
+                    : tx('startLauncher.no_installed_apps_yet_open')}
                 </div>
                 <button
                   type="button"
                   onClick={() => setTab('store')}
-                  className="mt-1 px-3 py-1.5 rounded-lg bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/35 text-primary text-xs font-medium hover:bg-[var(--imp-color-primary)]/20 transition-colors"
+                  className="mt-1 px-3 py-1.5 rounded-lg bg-primary/14 border border-primary/35 text-primary text-xs font-medium hover:bg-primary/20 transition-colors"
                 >
-                  {isRu ? 'Открыть Маркетплейс' : 'Open the Marketplace'}
+                  {tx('startLauncher.open_the_marketplace')}
                 </button>
               </div>
             ) : (
@@ -996,9 +957,32 @@ export const StartLauncher: React.FC = () => {
                         const isSelected = flatIdx === activeIndex;
 
                         if (item.kind === 'app') {
+                          const pinned = (user?.pinned_apps ?? []).includes(item.app.app_id);
+                          const pinLabel = pinned
+                            ? tx('startLauncher.unpin_from_the_left_rail')
+                            : tx('startLauncher.pin_to_the_left_rail');
                           return (
+                            <div key={item.key} className="relative group/app">
+                            {/* pin / unpin, as in the Panel's Start (the account's pinned_apps, lib/pinnedApps) */}
+                            {togglePinnedApp && (
+                              <button
+                                type="button"
+                                data-testid={`launcher-pin-${item.app.app_id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void togglePinnedApp(item.app.app_id);
+                                }}
+                                title={pinLabel}
+                                aria-label={pinLabel}
+                                aria-pressed={pinned}
+                                className={`absolute right-1.5 bottom-1.5 z-10 p-1 rounded-md transition-opacity hover:bg-card ${
+ pinned ? 'text-primary opacity-100' : 'text-muted opacity-0 group-hover/app:opacity-100 focus:opacity-100'
+ }`}
+                              >
+                                {pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+                              </button>
+                            )}
                             <button
-                              key={item.key}
                               ref={(el) => {
                                 if (el && flatIdx >= 0) itemRefs.current.set(flatIdx, el);
                               }}
@@ -1008,11 +992,11 @@ export const StartLauncher: React.FC = () => {
                               }}
                               onClick={() => runItem(item)}
                               aria-selected={isSelected}
-                              className={`group flex items-start gap-2.5 p-2.5 rounded-xl border text-left transition-all ${
-                                isSelected
-                                  ? 'border-[var(--imp-color-primary)]/60 bg-[var(--imp-color-primary)]/10 shadow-xs'
-                                  : 'border-hair bg-app/75 hover:bg-card hover:border-[var(--imp-color-primary)]/35'
-                              }`}
+                              className={`group w-full h-full flex items-start gap-2.5 p-2.5 pr-8 rounded-xl border text-left transition-all ${
+ isSelected
+ ? 'border-primary/60 bg-primary/10 shadow-xs'
+ : 'border-hair bg-app/75 hover:bg-card hover:border-primary/35'
+ }`}
                             >
                               <LauncherAppIcon appId={item.app.app_id} name={item.app.name} />
                               <div className="min-w-0 flex-1">
@@ -1022,10 +1006,10 @@ export const StartLauncher: React.FC = () => {
                                   </span>
                                   <ArrowUpRight
                                     className={`h-3 w-3 shrink-0 transition-opacity ${
-                                      isSelected
-                                        ? 'text-primary opacity-100'
-                                        : 'text-muted opacity-0 group-hover:opacity-100'
-                                    }`}
+ isSelected
+ ? 'text-primary opacity-100'
+ : 'text-muted opacity-0 group-hover:opacity-100'
+ }`}
                                   />
                                 </div>
                                 {item.app.description && (
@@ -1035,6 +1019,7 @@ export const StartLauncher: React.FC = () => {
                                 )}
                               </div>
                             </button>
+                            </div>
                           );
                         }
 
@@ -1052,12 +1037,12 @@ export const StartLauncher: React.FC = () => {
                             onClick={() => runItem(item)}
                             aria-selected={isSelected}
                             className={`group flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all ${
-                              isSelected
-                                ? 'border-[var(--imp-color-primary)]/60 bg-[var(--imp-color-primary)]/10 shadow-xs'
-                                : 'border-hair bg-app/75 hover:bg-card hover:border-[var(--imp-color-primary)]/35'
-                            }`}
+ isSelected
+ ? 'border-primary/60 bg-primary/10 shadow-xs'
+ : 'border-hair bg-app/75 hover:bg-card hover:border-primary/35'
+ }`}
                           >
-                            <span className="h-8 w-8 rounded-lg bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/25 inline-flex items-center justify-center shrink-0">
+                            <span className="h-8 w-8 rounded-lg bg-primary/12 border border-primary/25 inline-flex items-center justify-center shrink-0">
                               <DesktopActionIcon icon={act.icon} resolvedTheme={resolvedTheme} />
                             </span>
                             <div className="min-w-0 flex-1">
@@ -1066,7 +1051,7 @@ export const StartLauncher: React.FC = () => {
                                   {act.label}
                                 </span>
                                 {act.shortcut && (
-                                  <kbd className="rounded border border-hair bg-panel px-1.5 py-0.5 font-mono text-2xs text-subtle shrink-0">
+                                  <kbd className="surface border px-1.5 py-0.5 font-mono text-2xs text-subtle shrink-0">
                                     {act.shortcut}
                                   </kbd>
                                 )}
@@ -1085,7 +1070,7 @@ export const StartLauncher: React.FC = () => {
             )
           ) : filteredStoreCatalog.length === 0 ? (
             <div className="py-10 text-center text-xs text-muted">
-              {isRu ? 'В Маркетплейсе ничего не найдено.' : 'Nothing found in the Marketplace.'}
+              {tx('startLauncher.nothing_found_in_the_marketplace')}
             </div>
           ) : (
             <div className="flex flex-col gap-1.5">
@@ -1094,8 +1079,7 @@ export const StartLauncher: React.FC = () => {
                 const busy = installingId === app.app_id;
                 const isSelected = idx === activeIndex;
                 const catLabel = formatLaunchpadCategoryLabel(
-                  app.category || app.category_name || 'other',
-                  isRu
+                  app.category || app.category_name || 'other'
                 );
                 return (
                   <div
@@ -1105,10 +1089,10 @@ export const StartLauncher: React.FC = () => {
                     }}
                     onMouseEnter={() => setActiveIndex(idx)}
                     className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border transition-colors ${
-                      isSelected
-                        ? 'border-[var(--imp-color-primary)]/60 bg-[var(--imp-color-primary)]/10'
-                        : 'border-hair bg-app/75 hover:border-[var(--imp-color-border-strong)]'
-                    }`}
+ isSelected
+ ? 'border-primary/60 bg-primary/10'
+ : 'border-hair bg-app/75 hover:border-border-strong'
+ }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <LauncherAppIcon appId={app.app_id} name={app.display_name || app.name || app.app_id} />
@@ -1117,7 +1101,7 @@ export const StartLauncher: React.FC = () => {
                           <span className="text-xs font-semibold text-body truncate">
                             {app.display_name || app.name || app.app_id}
                           </span>
-                          <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-panel border border-hair text-2xs text-subtle shrink-0">
+                          <span className="hidden sm:inline-flex px-1.5 py-0.5 surface border text-2xs text-subtle shrink-0">
                             {catLabel}
                           </span>
                         </div>
@@ -1132,24 +1116,24 @@ export const StartLauncher: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleOpenApp(app.app_id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--imp-color-primary)]/35 bg-[var(--imp-color-primary)]/12 text-xs font-medium text-primary hover:bg-[var(--imp-color-primary)]/20 transition-colors shrink-0"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-primary/35 bg-primary/12 text-xs font-medium text-primary hover:bg-primary/20 transition-colors shrink-0"
                       >
                         <Check className="h-3 w-3" />
-                        <span>{isRu ? 'Открыть' : 'Open'}</span>
+                        <span>{tx('startLauncher.open')}</span>
                       </button>
                     ) : (
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => void handleInstallApp(app)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-hair bg-panel text-xs font-medium text-body hover:border-[var(--imp-color-primary)] hover:text-primary disabled:opacity-50 transition-colors shrink-0"
+                        data-size="xs" className="button-base button-secondary shrink-0"
                       >
                         {busy ? (
                           <RefreshCw className="h-3 w-3 animate-spin" />
                         ) : (
                           <Download className="h-3 w-3" />
                         )}
-                        <span>{isRu ? 'Установить' : 'Install'}</span>
+                        <span>{tx('startLauncher.install')}</span>
                       </button>
                     )}
                   </div>
@@ -1163,20 +1147,20 @@ export const StartLauncher: React.FC = () => {
         <div className="px-3.5 py-2 border-t border-hair bg-app/70 flex flex-wrap items-center justify-between gap-2 text-2xs text-muted shrink-0">
           <div className="hidden sm:flex items-center gap-2.5">
             <span className="inline-flex items-center gap-1">
-              <kbd className="rounded border border-hair bg-panel px-1 py-0.5 font-mono text-2xs">↑↓</kbd>
-              <span>{isRu ? 'выбор' : 'navigate'}</span>
+              <kbd className="surface border px-1 py-0.5 font-mono text-2xs">↑↓</kbd>
+              <span>{tx('startLauncher.navigate')}</span>
             </span>
             <span className="inline-flex items-center gap-1">
-              <kbd className="rounded border border-hair bg-panel px-1 py-0.5 font-mono text-2xs">↵</kbd>
-              <span>{isRu ? 'открыть' : 'open'}</span>
+              <kbd className="surface border px-1 py-0.5 font-mono text-2xs">↵</kbd>
+              <span>{tx('startLauncher.open_2')}</span>
             </span>
             <span className="inline-flex items-center gap-1">
-              <kbd className="rounded border border-hair bg-panel px-1 py-0.5 font-mono text-2xs">Tab</kbd>
-              <span>{isRu ? 'вкладка' : 'switch tab'}</span>
+              <kbd className="surface border px-1 py-0.5 font-mono text-2xs">Tab</kbd>
+              <span>{tx('startLauncher.switch_tab')}</span>
             </span>
             <span className="inline-flex items-center gap-1">
-              <kbd className="rounded border border-hair bg-panel px-1 py-0.5 font-mono text-2xs">Esc</kbd>
-              <span>{isRu ? 'закрыть' : 'close'}</span>
+              <kbd className="surface border px-1 py-0.5 font-mono text-2xs">Esc</kbd>
+              <span>{tx('startLauncher.close_2')}</span>
             </span>
           </div>
           <div className="flex items-center gap-3 ml-auto text-xs">
@@ -1189,7 +1173,7 @@ export const StartLauncher: React.FC = () => {
               className="inline-flex items-center gap-1 text-primary hover:underline font-medium"
             >
               <ShoppingBag className="h-3 w-3" />
-              <span>{isRu ? 'Весь Маркетплейс' : 'The whole Marketplace'}</span>
+              <span>{tx('startLauncher.the_whole_marketplace')}</span>
             </button>
             <button
               type="button"

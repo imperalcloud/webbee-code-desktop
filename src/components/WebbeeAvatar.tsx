@@ -11,9 +11,9 @@ export const WebbeeAvatar: React.FC<{ size?: 'sm' | 'lg'; pulsing?: boolean }> =
   const iconDim = size === 'lg' ? 'h-7 w-7' : 'h-3.5 w-3.5';
   return (
     <div
-      className={`${dim} rounded-full overflow-hidden bg-[var(--imp-color-primary)]/14 border border-[var(--imp-color-primary)]/35 flex items-center justify-center text-primary shrink-0 shadow-xs ${
-        pulsing ? 'ring-2 ring-[var(--imp-color-primary)]/40 animate-pulse' : ''
-      }`}
+      className={`${dim} rounded-full overflow-hidden bg-primary/14 border border-primary/35 flex items-center justify-center text-primary shrink-0 shadow-xs ${
+ pulsing ? 'ring-2 ring-primary/40 animate-pulse' : ''
+ }`}
     >
       {imgFailed ? (
         <Sparkles className={iconDim} />

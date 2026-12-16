@@ -36,6 +36,8 @@ import {
 } from './centralShareStore';
 import { useI18n } from '../../lib/ui-helpers';
 import { api } from '../../lib/api';
+import { tx } from '../../lib/i18n';
+import { Checkbox } from '@imperal/ui-kit/controls';
 
 export interface ShareAgentOption {
   id: string;
@@ -99,8 +101,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   onShareUpdated,
   onShareDeleted,
 }) => {
-  const { t, locale } = useI18n();
-  const isRu = locale === 'ru';
+  const { t } = useI18n();
 
   const [granteeKind, setGranteeKind] = useState<ShareGranteeKind>('user');
   const [granteeInput, setGranteeInput] = useState('');
@@ -182,13 +183,13 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const resourceTypeLabel = () => {
     switch (target.resource_type) {
       case 'conversation':
-        return isRu ? 'История чата' : 'Chat history';
+        return tx('shareModal.chat_history');
       case 'project':
-        return isRu ? 'Проект' : 'Project';
+        return tx('shareModal.project');
       case 'agent':
-        return isRu ? 'Агент' : 'Agent';
+        return tx('shareModal.agent');
       case 'account':
-        return isRu ? 'Аккаунт' : 'Account';
+        return tx('shareModal.account');
     }
   };
 
@@ -226,11 +227,11 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     if (existing) {
       const who = existing.grantee_label || existing.grantee_id;
       if (existing.right === right) {
-        setError(isRu ? `У ${who} уже есть этот доступ.` : `${who} already has this access.`);
+        setError(tx('shareModal.already_has_this_access', { who }));
         return;
       }
       await handleChangeRight(existing, right);
-      setError(isRu ? `У ${who} уже был доступ - право изменено.` : `${who} already had access - the right was changed.`);
+      setError(tx('shareModal.already_had_access_the_right', { who }));
       setGranteeInput('');
       setSelectedAgentId('');
       return;
@@ -258,7 +259,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     if (res.mode === 'error') {
       setError(
         res.error ||
-          (isRu ? 'Не удалось сохранить доступ на сервере' : 'Failed to save access on server')
+          (tx('shareModal.failed_to_save_access_on'))
       );
       return;
     }
@@ -276,7 +277,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     if (res.mode === 'error') {
       setError(
         res.error ||
-          (isRu ? 'Не удалось обновить права на сервере' : 'Failed to update rights on server')
+          (tx('shareModal.failed_to_update_rights_on'))
       );
       return;
     }
@@ -296,7 +297,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     if (res.mode === 'error') {
       setError(
         res.error ||
-          (isRu ? 'Не удалось отозвать доступ на сервере' : 'Failed to revoke access on server')
+          (tx('shareModal.failed_to_revoke_access_on'))
       );
       return;
     }
@@ -345,17 +346,17 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-2xl rounded-2xl border border-hair bg-panel p-4 sm:p-5 shadow-2xl flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+      <div className="w-full max-w-2xl surface-overlay border p-4 sm:p-5 flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-hair pb-3">
+        <div className="flex items-start justify-between gap-3 border-b divide-hairline pb-3">
           <div className="min-w-0 flex items-start gap-2.5">
-            <div className="h-9 w-9 rounded-xl bg-[var(--imp-color-primary)]/12 border border-[var(--imp-color-primary)]/30 flex items-center justify-center shrink-0 mt-0.5">
+            <div className="h-9 w-9 rounded-xl bg-primary/12 border border-primary/30 flex items-center justify-center shrink-0 mt-0.5">
               {resourceTypeIcon()}
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-body truncate">
-                  {isRu ? 'Поделиться' : 'Share'}: {target.resource_label}
+                  {tx('shareModal.share')}: {target.resource_label}
                 </h2>
                 <DBadge
                   node={{
@@ -371,9 +372,8 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 <CloudSyncBadge
                   mode={syncMode}
                   error={syncError}
-                  isRu={isRu}
                   compact
-                  what={{ ru: 'Доступы', en: 'Access rights' }}
+                  what={tx('cloudSyncBadge.what.access')}
                   testId={syncMode === 'cloud' ? 'share-modal-sync-cloud' : syncMode ? 'share-modal-sync-local' : undefined}
                 />
               </div>
@@ -386,7 +386,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-muted hover:text-body hover:bg-app shrink-0"
+            data-size="xs" className="button-ghost icon-btn shrink-0"
             aria-label={t('coworking.close')}
           >
             <X className="h-4 w-4" />
@@ -394,7 +394,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         </div>
 
         {error && (
-          <div className="rounded-xl border border-[var(--imp-color-danger)]/40 bg-[var(--imp-color-danger)]/10 px-3 py-2 text-xs text-body">
+          <div className="rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-body">
             {error}
           </div>
         )}
@@ -404,21 +404,15 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-subtle">
               {lockedKind === 'agent'
-                ? isRu
-                  ? 'Какого агента позвать'
-                  : 'Which agent to add'
+                ? tx('shareModal.which_agent_to_add')
                 : lockedKind === 'user'
-                  ? isRu
-                    ? 'Кого пригласить (email)'
-                    : 'Who to invite (email)'
-                  : isRu
-                    ? 'Кому выдать доступ'
-                    : 'Grant access to'}
+                  ? tx('shareModal.who_to_invite_email')
+                  : tx('shareModal.grant_access_to')}
             </span>
             <div
               className={`${lockedKind ? 'hidden' : 'inline-flex'} rounded-lg border border-hair bg-app p-0.5`}
               role="tablist"
-              aria-label={isRu ? 'Тип получателя' : 'Recipient type'}
+              aria-label={tx('shareModal.recipient_type')}
             >
               <button
                 type="button"
@@ -427,13 +421,13 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 data-testid="share-grantee-kind-user"
                 onClick={() => setGranteeKind('user')}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
-                  granteeKind === 'user'
-                    ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
-                    : 'text-muted hover:text-body'
-                }`}
+ granteeKind === 'user'
+ ? 'bg-primary text-on-primary'
+ : 'text-muted hover:text-body'
+ }`}
               >
                 <User className="h-3.5 w-3.5" />
-                <span>{isRu ? 'Человек' : 'Person'}</span>
+                <span>{tx('shareModal.person')}</span>
               </button>
               <button
                 type="button"
@@ -442,13 +436,13 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 data-testid="share-grantee-kind-agent"
                 onClick={() => setGranteeKind('agent')}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
-                  granteeKind === 'agent'
-                    ? 'bg-[var(--imp-color-primary)] text-[var(--imp-color-text-on-primary)]'
-                    : 'text-muted hover:text-body'
-                }`}
+ granteeKind === 'agent'
+ ? 'bg-primary text-on-primary'
+ : 'text-muted hover:text-body'
+ }`}
               >
                 <Bot className="h-3.5 w-3.5" />
-                <span>{isRu ? 'Агент' : 'Agent'}</span>
+                <span>{tx('shareModal.agent')}</span>
               </button>
             </div>
           </div>
@@ -467,18 +461,16 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                   }
                 }}
                 placeholder={
-                  isRu
-                    ? 'Email коллеги или Imperal ID (например, dev@company.com)…'
-                    : 'Teammate email or Imperal ID (e.g. dev@company.com)…'
+                  tx('shareModal.teammate_email_or_imperal_id')
                 }
-                className="flex-1 min-w-0 rounded-xl border border-hair bg-app px-3 py-2 text-xs text-body placeholder:text-subtle focus:outline-none focus:border-[var(--imp-color-primary)]"
+                data-size="sm" className="control-base flex-1 min-w-0"
               />
               <DButton
                 node={{
                   id: 'share-modal-grant-user-btn',
                   type: 'Button',
                   props: {
-                    label: isRu ? 'Выдать доступ' : 'Grant access',
+                    label: tx('shareModal.grant_access'),
                     variant: 'primary',
                     size: 'sm',
                     icon: 'UserPlus',
@@ -513,10 +505,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                           setGranteeInput(selected ? '' : ag.id);
                         }}
                         className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition-colors ${
-                          selected
-                            ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/14 text-body font-medium'
-                            : 'border-hair bg-app text-muted hover:text-body hover:border-[var(--imp-color-primary)]/40'
-                        }`}
+ selected
+ ? 'state-selected text-body font-medium'
+ : 'border-hair bg-app text-muted hover:text-body hover:border-primary/40'
+ }`}
                       >
                         <Bot className="h-3 w-3 text-primary shrink-0" />
                         <span className="truncate max-w-[150px]">{ag.label}</span>
@@ -541,18 +533,16 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                     }
                   }}
                   placeholder={
-                    isRu
-                      ? 'ID агента или сессии (например, agent_qa_runner)…'
-                      : 'Agent or session ID (e.g. agent_qa_runner)…'
+                    tx('shareModal.agent_or_session_id_e')
                   }
-                  className="flex-1 min-w-0 rounded-xl border border-hair bg-app px-3 py-2 text-xs text-body placeholder:text-subtle focus:outline-none focus:border-[var(--imp-color-primary)]"
+                  data-size="sm" className="control-base flex-1 min-w-0"
                 />
                 <DButton
                   node={{
                     id: 'share-modal-grant-agent-btn',
                     type: 'Button',
                     props: {
-                      label: isRu ? 'Подключить агента' : 'Add agent',
+                      label: tx('shareModal.add_agent'),
                       variant: 'primary',
                       size: 'sm',
                       icon: 'Bot',
@@ -571,7 +561,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         {/* Granular 4-Rights Grid */}
         <div className="flex flex-col gap-2">
           <span className="text-xs font-semibold uppercase tracking-wider text-subtle">
-            {isRu ? 'Что можно делать' : 'What they can do'}
+            {tx('shareModal.what_they_can_do')}
           </span>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {rightsMeta.map((r) => (
@@ -581,10 +571,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 data-testid={`share-right-option-${r.id}`}
                 onClick={() => setRight(r.id)}
                 className={`text-left rounded-xl border p-2.5 flex flex-col gap-1 transition-colors ${
-                  right === r.id
-                    ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12'
-                    : 'border-hair bg-app hover:border-[var(--imp-color-primary)]/40'
-                }`}
+ right === r.id
+ ? 'state-selected'
+ : 'border-hair bg-app hover:border-primary/40'
+ }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-body">
@@ -600,19 +590,19 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         </div>
 
         {/* Granular Constraints (Expiry, Agency/Role for Account, Delegation) */}
-        <div className="rounded-xl border border-hair bg-app/70 p-3 flex flex-col gap-2.5">
+        <div className="surface border p-3 flex flex-col gap-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-body">
               <Clock className="h-3.5 w-3.5 text-primary" />
-              <span>{isRu ? 'Срок действия доступа' : 'Access expiry'}</span>
+              <span>{tx('shareModal.access_expiry')}</span>
             </span>
             <div className="flex flex-wrap gap-1">
               {(
                 [
-                  { id: 'never', label: isRu ? 'Бессрочно' : 'No expiry' },
+                  { id: 'never', label: tx('shareModal.no_expiry') },
                   { id: '24h', label: '24h' },
-                  { id: '7d', label: isRu ? '7 дней' : '7d' },
-                  { id: '30d', label: isRu ? '30 дней' : '30d' },
+                  { id: '7d', label: tx('shareModal.7d') },
+                  { id: '30d', label: tx('shareModal.30d') },
                 ] as const
               ).map((p) => (
                 <button
@@ -620,10 +610,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                   type="button"
                   onClick={() => setExpiryPreset(p.id)}
                   className={`px-2 py-1 rounded-md text-xs border transition-colors ${
-                    expiryPreset === p.id
-                      ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/14 text-body font-medium'
-                      : 'border-hair bg-panel text-muted hover:text-body'
-                  }`}
+ expiryPreset === p.id
+ ? 'state-selected text-body font-medium'
+ : 'border-hair bg-panel text-muted hover:text-body'
+ }`}
                 >
                   {p.label}
                 </button>
@@ -635,13 +625,13 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-hair/70">
               {agencies.length > 0 && (
                 <label className="flex flex-col gap-1 text-xs text-muted">
-                  <span>{isRu ? 'Организация / Agency' : 'Organization / Agency'}</span>
+                  <span>{tx('shareModal.organization_agency')}</span>
                   <select
                     value={selectedAgencyId}
                     onChange={(e) => setSelectedAgencyId(e.target.value)}
-                    className="rounded-lg border border-hair bg-panel px-2.5 py-1.5 text-xs text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                    data-size="sm" className="control-base"
                   >
-                    <option value="">{isRu ? 'Личный аккаунт' : 'Personal account'}</option>
+                    <option value="">{tx('shareModal.personal_account')}</option>
                     {agencies.map((ag) => (
                       <option key={ag.agency_id} value={ag.agency_id}>
                         {ag.display_name}
@@ -652,13 +642,13 @@ export const ShareModal: React.FC<ShareModalProps> = ({
               )}
               {roles.length > 0 && (
                 <label className="flex flex-col gap-1 text-xs text-muted">
-                  <span>{isRu ? 'Роль политики (RBAC)' : 'Policy role (RBAC)'}</span>
+                  <span>{tx('shareModal.policy_role_rbac')}</span>
                   <select
                     value={selectedRoleName}
                     onChange={(e) => setSelectedRoleName(e.target.value)}
-                    className="rounded-lg border border-hair bg-panel px-2.5 py-1.5 text-xs text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                    data-size="sm" className="control-base"
                   >
-                    <option value="">{isRu ? 'По выбранному праву' : 'Match selected right'}</option>
+                    <option value="">{tx('shareModal.match_selected_right')}</option>
                     {roles.map((r) => (
                       <option key={r.id} value={r.name}>
                         {r.display_name || r.name}
@@ -671,16 +661,13 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           )}
 
           <label className="flex items-center gap-2 text-xs text-muted cursor-pointer select-none">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={canDelegate}
               onChange={(e) => setCanDelegate(e.target.checked)}
-              className="rounded border-hair accent-[var(--imp-color-primary)]"
+              className="rounded border-hair accent-primary"
             />
             <span>
-              {isRu
-                ? 'Можно подключать своих агентов с этими же правами'
-                : 'They may bring their own agents with the same rights'}
+              {tx('shareModal.they_may_bring_their_own')}
             </span>
           </label>
         </div>
@@ -691,16 +678,14 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-subtle">
               <Users className="h-3.5 w-3.5 text-primary" />
               <span>
-                {isRu ? 'У кого есть доступ' : 'Who has access'} ({resourceShares.length})
+                {tx('shareModal.who_has_access')} ({resourceShares.length})
               </span>
             </span>
           </div>
 
           {resourceShares.length === 0 ? (
             <div className="rounded-xl border border-dashed border-hair bg-app/50 px-3 py-4 text-center text-xs text-muted">
-              {isRu
-                ? 'Пока никто не приглашён. Добавьте коллегу по email или подключите агента выше.'
-                : 'Not shared yet. Invite a teammate by email or attach an agent above.'}
+              {tx('shareModal.not_shared_yet_invite_a')}
             </div>
           ) : (
             <div className="flex flex-col gap-1.5 max-h-52 overflow-y-auto pr-0.5">
@@ -708,10 +693,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 <div
                   key={s.id}
                   data-testid={`share-recipient-row-${s.id}`}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-hair bg-app px-3 py-2"
+                  className="flex flex-wrap items-center justify-between gap-2 surface border px-3 py-2"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="h-7 w-7 rounded-lg bg-panel border border-hair flex items-center justify-center shrink-0 text-primary">
+                    <span className="h-7 w-7 surface border flex items-center justify-center shrink-0 text-primary">
                       {s.grantee_kind === 'agent' ? (
                         <Bot className="h-3.5 w-3.5" />
                       ) : (
@@ -721,25 +706,21 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                     <div className="min-w-0">
                       <div className="text-xs font-medium text-body truncate flex items-center gap-1.5">
                         <span className="truncate">{s.grantee_label || s.grantee_id}</span>
-                        <ShareStatusBadge status={s.status} isRu={isRu} />
-                        <span className="text-2xs px-1.5 py-0.5 rounded bg-panel border border-hair text-muted shrink-0">
+                        <ShareStatusBadge status={s.status} />
+                        <span className="text-2xs px-1.5 py-0.5 surface border text-muted shrink-0">
                           {s.grantee_kind === 'agent'
-                            ? isRu
-                              ? 'Агент'
-                              : 'Agent'
-                            : isRu
-                              ? 'Человек'
-                              : 'Human'}
+                            ? tx('shareModal.agent')
+                            : tx('shareModal.human')}
                         </span>
                         {s.direction === 'incoming' && (
-                          <span className="text-2xs px-1.5 py-0.5 rounded bg-[var(--imp-color-primary)]/12 text-primary shrink-0">
-                            {isRu ? 'С вами поделились' : 'Shared with you'}
+                          <span className="text-2xs px-1.5 py-0.5 rounded bg-primary/12 text-primary shrink-0">
+                            {tx('shareModal.shared_with_you')}
                           </span>
                         )}
                       </div>
                       <div className="text-2xs text-muted truncate">
                         {s.grantee_id}
-                        {s.expires_at ? ` · ${isRu ? 'до' : 'until'} ${s.expires_at.slice(0, 10)}` : ''}
+                        {s.expires_at ? ` · ${tx('shareModal.until')} ${s.expires_at.slice(0, 10)}` : ''}
                       </div>
                     </div>
                   </div>
@@ -750,26 +731,24 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                         type="button"
                         onClick={() => void copyPersonLink(s)}
                         title={
-                          isRu
-                            ? `Скопировать ссылку для ${s.grantee_label || s.grantee_id}: открыть её сможет только этот человек, войдя своим аккаунтом`
-                            : `Copy the link for ${s.grantee_label || s.grantee_id}: only this person can open it, signed in to their own account`
+                          tx('shareModal.copy_the_link_for_only', { p: s.grantee_label || s.grantee_id })
                         }
-                        className="inline-flex items-center gap-1 rounded-lg border border-hair bg-panel px-2 py-1 text-xs font-medium text-body hover:border-[var(--imp-color-primary)]"
+                        data-size="xs" className="button-base button-secondary"
                       >
-                        {linkState[s.id] === 'copied' ? <Check className="h-3 w-3 text-[var(--imp-color-success)]" /> : <Copy className="h-3 w-3 text-primary" />}
+                        {linkState[s.id] === 'copied' ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3 text-primary" />}
                         {linkState[s.id] === 'copied'
-                          ? isRu ? 'Скопировано' : 'Copied'
+                          ? tx('shareModal.copied')
                           : linkState[s.id] === 'missing'
-                            ? isRu ? 'Ссылки пока нет' : 'No link yet'
-                            : isRu ? 'Ссылка' : 'Link'}
+                            ? tx('shareModal.no_link_yet')
+                            : tx('shareModal.link')}
                       </button>
                     )}
                     <select
-                      aria-label={isRu ? 'Изменить право' : 'Change right'}
+                      aria-label={tx('shareModal.change_right')}
                       disabled={updatingId === s.id || s.direction === 'incoming'}
                       value={s.right}
                       onChange={(e) => void handleChangeRight(s, e.target.value as ShareRight)}
-                      className="rounded-lg border border-hair bg-panel px-2 py-1 text-xs font-medium text-body focus:outline-none focus:border-[var(--imp-color-primary)] disabled:opacity-60"
+                      data-size="sm" className="control-base font-medium"
                     >
                       <option value="view">{t('coworking.right_view')}</option>
                       <option value="work">{t('coworking.right_work')}</option>
@@ -780,9 +759,9 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                       testId={`share-revoke-btn-${s.id}`}
                       disabled={updatingId === s.id}
                       onConfirm={() => void handleRevoke(s.id)}
-                      title={isRu ? 'Отозвать доступ' : 'Revoke access'}
-                      question={isRu ? `Отозвать доступ у ${s.grantee_label || s.grantee_id}?` : `Revoke access for ${s.grantee_label || s.grantee_id}?`}
-                      confirmLabel={isRu ? 'Да, отозвать' : 'Yes, revoke'}
+                      title={tx('shareModal.revoke_access')}
+                      question={tx('shareModal.revoke_access_for', { p: s.grantee_label || s.grantee_id })}
+                      confirmLabel={tx('shareModal.yes_revoke')}
                     />
                   </div>
                 </div>
@@ -792,13 +771,13 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="pt-3 border-t border-hair flex flex-wrap items-center justify-between gap-2">
+        <div className="pt-3 border-t divide-hairline flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
 
             <span className="text-xs text-muted hidden sm:inline-flex items-center gap-1">
               <Shield className="h-3 w-3 text-primary" />
               <span>
-                {isRu ? 'Облако проверяет права при каждом действии' : 'The cloud checks rights on every action'}
+                {tx('shareModal.the_cloud_checks_rights_on')}
               </span>
             </span>
           </div>
@@ -807,7 +786,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
               id: 'share-modal-done-btn',
               type: 'Button',
               props: {
-                label: isRu ? 'Готово' : 'Done',
+                label: tx('shareModal.done'),
                 variant: 'secondary',
                 size: 'sm',
                 on_click: { action: 'call', function: 'close_share' },

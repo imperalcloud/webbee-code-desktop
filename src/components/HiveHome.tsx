@@ -5,31 +5,31 @@ import { AgentReplyBox } from './AgentReplyBox';
 import { IdChip } from './IdChip';
 import { HiveCell, stateWord, type Resident } from './HiveResidents';
 import type { ConfirmationGate, DecisionRequestOptions, GateDecision } from '../features/verification/types';
+import { tx, txCount } from '../lib/i18n';
 
-function greeting(isRu: boolean, name: string, now = new Date()): string {
+function greeting(name: string, now = new Date()): string {
   const h = now.getHours();
-  const part = isRu
-    ? h < 5 ? 'Доброй ночи' : h < 12 ? 'Доброе утро' : h < 18 ? 'Добрый день' : 'Добрый вечер'
-    : h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  const part = tx(
+    h < 5 ? 'hiveHome.good_night' : h < 12 ? 'hiveHome.good_morning' : h < 18 ? 'hiveHome.good_afternoon' : 'hiveHome.good_evening'
+  );
   return name ? `${part}, ${name}` : part;
 }
 
 /** One line of what is going on now, said plainly (who waits first, then who works) */
-export function hiveStatusLine(residents: Resident[], gates: number, isRu: boolean): string {
+export function hiveStatusLine(residents: Resident[], gates: number): string {
   const waiting = residents.filter((r) => r.state === 'wait').length + gates;
   const working = residents.filter((r) => r.state === 'work');
   if (waiting > 0) {
-    return isRu
-      ? `${waiting === 1 ? 'Одно дело ждёт' : `${waiting} ${waiting % 10 >= 2 && waiting % 10 <= 4 && (waiting % 100 < 10 || waiting % 100 >= 20) ? 'дела ждут' : 'дел ждут'}`} твоего ответа.`
-      : `${waiting === 1 ? 'One thing waits' : `${waiting} things wait`} for your answer.`;
+    return waiting === 1 ? tx('hiveHome.one_thing_waits_for_your_answer') : txCount('hiveHome.things_wait_for_your_answer', waiting);
   }
   if (working.length > 0) {
     const w = working[0];
-    return isRu
-      ? `${w.name} ${w.line ? `работает: ${w.line}` : 'работает'}${working.length > 1 ? ` и ещё ${working.length - 1}` : ''}.`
-      : `${w.name} ${w.line ? `is working: ${w.line}` : 'is working'}${working.length > 1 ? ` and ${working.length - 1} more` : ''}.`;
+    const more = working.length > 1 ? tx('hiveHome.and_n_more', { n: working.length - 1 }) : '';
+    return w.line
+      ? tx('hiveHome.name_is_working_on', { name: w.name, line: w.line, more })
+      : tx('hiveHome.name_is_working', { name: w.name, more });
   }
-  return isRu ? 'Все отдыхают. Скажи, что сделать.' : 'Everyone is resting. Tell me what to do.';
+  return tx('hiveHome.everyone_is_resting_tell_me');
 }
 
 /**
@@ -37,7 +37,6 @@ export function hiveStatusLine(residents: Resident[], gates: number, isRu: boole
  * it what waits for the person's yes. The person's field to talk to her stays where it always is, at the bottom.
  */
 export const HiveHome: React.FC<{
-  isRu: boolean;
   userName: string;
   residents: Resident[];
   gates: ConfirmationGate[];
@@ -49,7 +48,7 @@ export const HiveHome: React.FC<{
   ) => Promise<{ ok: boolean; panelOnly?: boolean; alreadyResolved?: boolean; error?: string }>;
   /** inside a project: the project's own start - its name, who works in it, only its agents' questions */
   project?: { name: string; agents: number; people: number } | null;
-}> = ({ isRu, userName, residents, gates, busyGateId, onDecide, project }) => {
+}> = ({ userName, residents, gates, busyGateId, onDecide, project }) => {
   const waiting = residents.filter((r) => r.state === 'wait');
   const webbeeWorks = residents.some((r) => r.kind === 'webbee' && r.state === 'work');
   const count = gates.length + waiting.length;
@@ -63,24 +62,22 @@ export const HiveHome: React.FC<{
           <WebbeeAvatar size="lg" pulsing={webbeeWorks} />
         </div>
         <div className="text-[21px] font-semibold text-body">
-          {project ? (isRu ? `С чего начнём в «${project.name}»?` : `Where do we start in “${project.name}”?`) : greeting(isRu, userName)}
+          {project ? (tx('hiveHome.where_do_we_start_in', { name: project.name })) : greeting(userName)}
         </div>
         <div className="text-[13px] text-muted">
           {project
-            ? isRu
-              ? `Этот чат видят все в проекте: ${project.people} чел. и ${project.agents} агент.`
-              : `Everyone in the project sees this chat: ${project.people} people and ${project.agents} agents.`
-            : hiveStatusLine(residents, gates.length, isRu)}
+            ? tx('hiveHome.everyone_in_the_project_sees', { people: project.people, agents: project.agents })
+            : hiveStatusLine(residents, gates.length)}
         </div>
       </div>
 
       {count > 0 && (
         <div data-testid="hive-waiting" className="flex flex-col gap-2">
           <div className="text-2xs text-subtle px-0.5">
-            {isRu ? 'Ждут тебя' : 'Waiting for you'} · {count}
+            {tx('hiveHome.waiting_for_you')} · {count}
           </div>
           {gates.map((g) => (
-            <DecisionCard key={g.confirmation_id} gate={g} isRu={isRu} busy={busyGateId === g.confirmation_id} onDecide={onDecide} size="large" />
+            <DecisionCard key={g.confirmation_id} gate={g} busy={busyGateId === g.confirmation_id} onDecide={onDecide} size="large" />
           ))}
           {waiting.map((r) => (
             <div
@@ -95,20 +92,20 @@ export const HiveHome: React.FC<{
                       type="button"
                       onClick={r.onOpen}
                       className="text-[13px] font-semibold text-body truncate hover:text-primary hover:underline text-left"
-                      title={`${r.fullName || r.name} - ${isRu ? 'открыть этого агента' : 'open this agent'}`}
+                      title={`${r.fullName || r.name} - ${tx('hiveHome.open_this_agent')}`}
                     >
                       {r.name}
                     </button>
                   ) : (
                     <span className="text-[13px] font-semibold text-body truncate" title={r.fullName || r.name}>{r.name}</span>
                   )}
-                  {r.sessionId && <IdChip id={r.sessionId} isRu={isRu} className="shrink-0" />}
+                  {r.sessionId && <IdChip id={r.sessionId} className="shrink-0" />}
                 </div>
-                <div className="text-xs text-muted line-clamp-3">{r.line || stateWord(r.state, isRu)}</div>
+                <div className="text-xs text-muted line-clamp-3">{r.line || stateWord(r.state)}</div>
                 {/* answered right here, the same box as the top bar's (owner 12-14: no trip to another room) */}
                 {r.sessionId && (
                   <div className="mt-2">
-                    <AgentReplyBox sessionId={r.sessionId} isRu={isRu} />
+                    <AgentReplyBox sessionId={r.sessionId} />
                   </div>
                 )}
               </div>
@@ -116,9 +113,9 @@ export const HiveHome: React.FC<{
                 <button
                   type="button"
                   onClick={r.onOpen}
-                  className="shrink-0 rounded-lg bg-primary px-3 py-1 text-xs font-semibold text-[var(--imp-color-text-on-primary)] hover:opacity-90"
+                  data-size="xs" className="button-base button-primary border shrink-0"
                 >
-                  {isRu ? 'Ответить' : 'Answer'}
+                  {tx('hiveHome.answer')}
                 </button>
               )}
             </div>

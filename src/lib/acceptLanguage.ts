@@ -15,7 +15,7 @@ function isImperalUrl(raw: string): boolean {
 }
 
 export function setUiLanguage(lang: string): void {
-  uiLanguage = lang === 'ru' ? 'ru' : 'en';
+  uiLanguage = lang || 'en';
   try {
     document.documentElement.lang = uiLanguage;
   } catch {
@@ -25,7 +25,7 @@ export function setUiLanguage(lang: string): void {
 }
 
 export function acceptLanguageValue(): string {
-  return uiLanguage === 'ru' ? 'ru, en;q=0.5' : 'en';
+  return uiLanguage === 'en' ? 'en' : `${uiLanguage}, en;q=0.5`;
 }
 
 export function installAcceptLanguage(): void {

@@ -7,6 +7,7 @@ import type {
   FallbackMode,
   ReasoningEffort,
 } from '../../types';
+import { tx } from '../../lib/i18n';
 
 export type ProviderAvatarId = CloudByollmProviderId;
 
@@ -23,10 +24,16 @@ export interface ProviderMeta {
   requiresBaseUrl?: boolean;
   keyPlaceholder?: string;
   consoleUrl?: string;
-  consoleLabelEn?: string;
-  consoleLabelRu?: string;
-  descriptionEn: string;
-  descriptionRu: string;
+}
+
+/** a provider's one-line description, in the language on screen */
+export function providerDescription(id: ProviderAvatarId): string {
+  return tx(`byollmMeta.provider_description.${id}`);
+}
+
+/** the label of the link to a provider's key console, in the language on screen */
+export function providerConsoleLabel(id: ProviderAvatarId): string {
+  return tx(`byollmMeta.provider_console.${id}`);
 }
 
 export const PRIMARY_PROVIDERS: ProviderMeta[] = [
@@ -42,10 +49,6 @@ export const PRIMARY_PROVIDERS: ProviderMeta[] = [
     supportsOAuth: true,
     keyPlaceholder: 'sk-or-v1-...',
     consoleUrl: 'https://openrouter.ai/keys',
-    consoleLabelEn: 'Open OpenRouter Keys',
-    consoleLabelRu: 'Открыть ключи OpenRouter',
-    descriptionEn: 'One account for 200+ compatible models with 1-click OAuth sign-in.',
-    descriptionRu: 'Один аккаунт для 200+ совместимых моделей и подключение в 1 клик через OAuth.',
   },
   {
     id: 'anthropic',
@@ -57,10 +60,6 @@ export const PRIMARY_PROVIDERS: ProviderMeta[] = [
     primary: true,
     keyPlaceholder: 'sk-ant-api03-...',
     consoleUrl: 'https://console.anthropic.com/settings/keys',
-    consoleLabelEn: 'Open Anthropic Console',
-    consoleLabelRu: 'Открыть Anthropic Console',
-    descriptionEn: 'Direct Anthropic API key for Claude models.',
-    descriptionRu: 'Прямой API-ключ Anthropic для моделей Claude.',
   },
   {
     id: 'openai',
@@ -72,10 +71,6 @@ export const PRIMARY_PROVIDERS: ProviderMeta[] = [
     primary: true,
     keyPlaceholder: 'sk-proj-...',
     consoleUrl: 'https://platform.openai.com/api-keys',
-    consoleLabelEn: 'Open OpenAI API Keys',
-    consoleLabelRu: 'Открыть OpenAI API Keys',
-    descriptionEn: 'Direct OpenAI API key for GPT and reasoning models.',
-    descriptionRu: 'Прямой API-ключ OpenAI для моделей GPT и reasoning.',
   },
   {
     id: 'google',
@@ -87,10 +82,6 @@ export const PRIMARY_PROVIDERS: ProviderMeta[] = [
     primary: true,
     keyPlaceholder: 'Google AI Studio API key',
     consoleUrl: 'https://aistudio.google.com/apikey',
-    consoleLabelEn: 'Open Google AI Studio',
-    consoleLabelRu: 'Открыть Google AI Studio',
-    descriptionEn: 'Direct Google AI Studio key for Gemini models.',
-    descriptionRu: 'Прямой ключ Google AI Studio для моделей Gemini.',
   },
   {
     id: 'groq',
@@ -102,10 +93,6 @@ export const PRIMARY_PROVIDERS: ProviderMeta[] = [
     primary: true,
     keyPlaceholder: 'gsk_...',
     consoleUrl: 'https://console.groq.com/keys',
-    consoleLabelEn: 'Open Groq Console',
-    consoleLabelRu: 'Открыть Groq Console',
-    descriptionEn: 'Ultra-low-latency inference via Groq Cloud.',
-    descriptionRu: 'Сверхбыстрый инференс через Groq Cloud.',
   },
 ];
 
@@ -120,10 +107,6 @@ export const SECONDARY_PROVIDERS: ProviderMeta[] = [
     primary: false,
     keyPlaceholder: 'sk-...',
     consoleUrl: 'https://dashscope.console.aliyun.com/apiKey',
-    consoleLabelEn: 'Open Qwen DashScope Keys',
-    consoleLabelRu: 'Открыть ключи Qwen DashScope',
-    descriptionEn: 'Alibaba Cloud DashScope API key for Qwen models.',
-    descriptionRu: 'Ключ Alibaba Cloud DashScope для моделей Qwen.',
   },
   {
     id: 'kimi',
@@ -135,10 +118,6 @@ export const SECONDARY_PROVIDERS: ProviderMeta[] = [
     primary: false,
     keyPlaceholder: 'sk-...',
     consoleUrl: 'https://platform.moonshot.ai/console/api-keys',
-    consoleLabelEn: 'Open Moonshot Console',
-    consoleLabelRu: 'Открыть Moonshot Console',
-    descriptionEn: 'Moonshot AI API key for Kimi models.',
-    descriptionRu: 'API-ключ Moonshot AI для моделей Kimi.',
   },
   {
     id: 'zhipu',
@@ -150,10 +129,6 @@ export const SECONDARY_PROVIDERS: ProviderMeta[] = [
     primary: false,
     keyPlaceholder: 'Paste Zhipu API key...',
     consoleUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
-    consoleLabelEn: 'Open Zhipu Console',
-    consoleLabelRu: 'Открыть Zhipu Console',
-    descriptionEn: 'Zhipu AI API key for GLM models.',
-    descriptionRu: 'API-ключ Zhipu AI для моделей GLM.',
   },
   {
     id: 'openai_compatible',
@@ -165,8 +140,6 @@ export const SECONDARY_PROVIDERS: ProviderMeta[] = [
     primary: false,
     requiresBaseUrl: true,
     keyPlaceholder: 'Optional API key (sk-...)',
-    descriptionEn: 'Any public HTTPS OpenAI-compatible API endpoint.',
-    descriptionRu: 'Любой публичный HTTPS-эндпоинт, совместимый с OpenAI API.',
   },
 ];
 
@@ -341,10 +314,6 @@ export interface KeyFormatValidationResult {
   hint?: string;
 }
 
-function resolveIsRu(localeOrIsRu: 'en' | 'ru' | boolean): boolean {
-  return typeof localeOrIsRu === 'boolean' ? localeOrIsRu : localeOrIsRu === 'ru';
-}
-
 export function sanitizeCandidateKey(raw: string): string {
   let clean = raw.trim();
   if (/^bearer\s+/i.test(clean)) {
@@ -355,29 +324,23 @@ export function sanitizeCandidateKey(raw: string): string {
 
 export function validateKeyFormat(
   provider: CloudByollmProviderId,
-  rawKey: string,
-  localeOrIsRu: 'en' | 'ru' | boolean = false
+  rawKey: string
 ): KeyFormatValidationResult {
-  const isRu = resolveIsRu(localeOrIsRu);
   const key = sanitizeCandidateKey(rawKey);
   if (!key) {
     if (provider === 'openai_compatible') return { ok: true, cleaned: '' };
     return {
       ok: false,
       cleaned: '',
-      message: isRu ? 'Введите API-ключ провайдера.' : 'Enter an API key for this provider.',
+      message: tx('byollmMeta.enter_an_api_key_for'),
     };
   }
   if (/\s/.test(key)) {
     return {
       ok: false,
       cleaned: key,
-      message: isRu
-        ? 'Ключ содержит пробелы или переносы строк.'
-        : 'API key contains whitespace or line breaks.',
-      hint: isRu
-        ? 'Скопируйте ключ целиком без лишних пробелов.'
-        : 'Check that you copied the full key without spaces or newlines.',
+      message: tx('byollmMeta.api_key_contains_whitespace_or'),
+      hint: tx('byollmMeta.check_that_you_copied_the'),
     };
   }
 
@@ -388,8 +351,8 @@ export function validateKeyFormat(
     return {
       ok: false,
       cleaned: key,
-      message: isRu ? 'Ключ выглядит слишком коротким.' : 'This API key looks too short.',
-      hint: isRu ? 'Проверьте, что скопировали ключ целиком.' : 'Check that you copied the full key.',
+      message: tx('byollmMeta.this_api_key_looks_too'),
+      hint: tx('byollmMeta.check_that_you_copied_the_2'),
     };
   }
   return { ok: true, cleaned: key };
@@ -397,33 +360,28 @@ export function validateKeyFormat(
 
 export function validateClientKeyFormat(
   provider: CloudByollmProviderId,
-  rawKey: string,
-  locale: 'en' | 'ru'
+  rawKey: string
 ): ClientKeyValidation {
-  const res = validateKeyFormat(provider, rawKey, locale);
+  const res = validateKeyFormat(provider, rawKey);
   if (res.ok) return { valid: true };
   return { valid: false, error: res.message, warning: res.hint };
 }
 
 export function validateCustomEndpointUrl(
-  url: string,
-  localeOrIsRu: 'en' | 'ru' | boolean = false
+  url: string
 ): string | null {
-  return validateCustomHttpsUrl(url, resolveIsRu(localeOrIsRu) ? 'ru' : 'en');
+  return validateCustomHttpsUrl(url);
 }
 
-export function validateCustomHttpsUrl(url: string, locale: 'en' | 'ru'): string | null {
-  const isRu = locale === 'ru';
+export function validateCustomHttpsUrl(url: string): string | null {
   const trimmed = url.trim();
   if (!trimmed) {
-    return isRu ? 'Укажите публичный https:// URL эндпоинта.' : 'Enter a public https:// endpoint URL.';
+    return tx('byollmMeta.enter_a_public_https_endpoint');
   }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:') {
-      return isRu
-        ? 'Кастомный облачный эндпоинт должен использовать https://. Для Ollama/LM Studio выберите локальный режим.'
-        : 'Custom cloud endpoints must use https://. For Ollama or LM Studio, switch to Local mode.';
+      return tx('byollmMeta.custom_cloud_endpoints_must_use');
     }
     const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
     if (
@@ -434,13 +392,11 @@ export function validateCustomHttpsUrl(url: string, locale: 'en' | 'ru'): string
       host.startsWith('192.168.') ||
       host.startsWith('169.254.')
     ) {
-      return isRu
-        ? 'Локальные и приватные адреса заблокированы в облачном режиме. Используйте Local mode на этой машине.'
-        : 'Local and private addresses are blocked in Cloud mode. Use Local mode for this machine.';
+      return tx('byollmMeta.local_and_private_addresses_are');
     }
     return null;
   } catch {
-    return isRu ? 'Некорректный формат URL.' : 'Invalid URL format.';
+    return tx('byollmMeta.invalid_url_format');
   }
 }
 
@@ -461,17 +417,18 @@ export function formatModelPrice(model: CloudByollmModel): string {
   return `$${fmt(prompt)}/$${fmt(completion)} /1M`;
 }
 
-export const REASONING_EFFORT_OPTIONS: Array<{
-  value: ReasoningEffort;
-  labelEn: string;
-  labelRu: string;
-}> = [
-  { value: 'auto', labelEn: 'Auto', labelRu: 'Авто' },
-  { value: 'off', labelEn: 'Off', labelRu: 'Выкл' },
-  { value: 'low', labelEn: 'Low', labelRu: 'Низкий' },
-  { value: 'medium', labelEn: 'Medium', labelRu: 'Средний' },
-  { value: 'high', labelEn: 'High', labelRu: 'Высокий' },
+export const REASONING_EFFORT_OPTIONS: Array<{ value: ReasoningEffort }> = [
+  { value: 'auto' },
+  { value: 'off' },
+  { value: 'low' },
+  { value: 'medium' },
+  { value: 'high' },
 ];
+
+/** a reasoning effort's name, in the language on screen */
+export function reasoningEffortLabel(value: ReasoningEffort): string {
+  return tx(`byollmMeta.reasoning_effort.${value}`);
+}
 
 /** The platform's one name on every surface (spec step 4: it had seven - "Imperal Cloud", "Platform AI", ...). */
 export const IMPERAL_AI_LABEL = 'Imperal AI';

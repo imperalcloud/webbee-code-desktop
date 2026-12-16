@@ -19,7 +19,6 @@ export interface DecisionRequestOptions {
   deviceTs?: number;
   deviceKeyKind?: string;
   /** the person's language, for the system dialog */
-  isRu?: boolean;
 }
 
 export type VerificationSection = 'all' | 'approvals' | 'device' | 'sessions' | 'agents';

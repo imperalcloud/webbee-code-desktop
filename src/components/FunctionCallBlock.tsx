@@ -18,6 +18,7 @@ import {
   Wrench,
   XCircle,
 } from 'lucide-react';
+import { tx, txCount } from '../lib/i18n';
 
 export interface UnifiedFunctionCall {
   id: string;
@@ -102,16 +103,23 @@ function sanitizeArgsForDisplay(args?: Record<string, unknown>): Record<string, 
   return Object.fromEntries(entries);
 }
 
+/** A call with one text argument shows that text as it is (the command itself, owner 12-16: not
+ * `{"command": "..."}`); a call with several arguments keeps the structured view. */
+function argsForDisplay(args: Record<string, unknown>): string {
+  const values = Object.values(args);
+  if (values.length === 1 && typeof values[0] === 'string') return values[0];
+  return JSON.stringify(args, null, 2);
+}
+
 /**
  * Panel-identical Function Call expandable card shared across Chats & Agents (Webbee Code).
  */
 export const FunctionCallRow: React.FC<{
   call: UnifiedFunctionCall;
-  isRu?: boolean;
   defaultOpen?: boolean;
   terminal?: boolean;
   stepIndex?: number;
-}> = ({ call, isRu = false, defaultOpen = false, terminal = false, stepIndex }) => {
+}> = ({ call, defaultOpen = false, terminal = false, stepIndex }) => {
   const [open, setOpen] = useState(defaultOpen);
   const preview = extractToolPreview(call.tool, call.args, call.summary);
   const cleanArgs = sanitizeArgsForDisplay(call.args);
@@ -133,8 +141,8 @@ export const FunctionCallRow: React.FC<{
           onClick={() => hasDetails && setOpen((v) => !v)}
           disabled={!hasDetails}
           className={`w-full px-2 py-1 flex items-center justify-between gap-2 text-left text-xs font-mono leading-snug rounded-lg transition-colors ${
-            hasDetails ? 'hover:bg-card/55 cursor-pointer' : 'cursor-default'
-          }`}
+ hasDetails ? 'hover:bg-card/55 cursor-pointer' : 'cursor-default'
+ }`}
         >
           <span className="inline-flex items-center gap-1.5 min-w-0 flex-1">
             {typeof stepIndex === 'number' && (
@@ -145,9 +153,9 @@ export const FunctionCallRow: React.FC<{
             {running ? (
               <Loader2 className="h-3 w-3 text-primary animate-spin shrink-0" />
             ) : call.ok ? (
-              <CheckCircle2 className="h-3 w-3 text-[var(--imp-color-success)] shrink-0" />
+              <CheckCircle2 className="h-3 w-3 text-success shrink-0" />
             ) : (
-              <XCircle className="h-3 w-3 text-[var(--imp-color-danger)] shrink-0" />
+              <XCircle className="h-3 w-3 text-danger shrink-0" />
             )}
             <span className="font-semibold text-body shrink-0">{call.tool}</span>
             {preview && (
@@ -173,7 +181,7 @@ export const FunctionCallRow: React.FC<{
               <div className="rounded-md border border-hair/70 bg-panel/70 px-2 py-1 text-muted leading-relaxed whitespace-pre-wrap break-words font-sans">
                 <span className="inline-flex items-center gap-1 text-2xs font-semibold uppercase tracking-wider text-primary mr-1.5">
                   <Brain className="h-2.5 w-2.5" />
-                  {isRu ? 'Мысль' : 'Thought'}
+                  {tx('functionCallBlock.thought')}
                 </span>
                 {reasoning}
               </div>
@@ -181,7 +189,7 @@ export const FunctionCallRow: React.FC<{
 
             {cleanArgs && (
               <pre className="p-2 rounded-md bg-panel/90 border border-hair font-mono text-[10.5px] text-body/90 overflow-x-auto whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
-                {JSON.stringify(cleanArgs, null, 2)}
+                {argsForDisplay(cleanArgs)}
               </pre>
             )}
 
@@ -189,11 +197,11 @@ export const FunctionCallRow: React.FC<{
               <div className="rounded-md bg-panel/90 border border-hair py-1 font-mono text-[10.5px] max-h-52 overflow-y-auto overflow-x-auto">
                 {call.diff.split('\n').map((line, i) => {
                   const cls = line.startsWith('+') && !line.startsWith('+++')
-                    ? 'px-2 bg-emerald-500/12 text-emerald-400 whitespace-pre-wrap break-all'
+                    ? 'px-2 bg-success/12 text-success whitespace-pre-wrap break-all'
                     : line.startsWith('-') && !line.startsWith('---')
-                      ? 'px-2 bg-rose-500/12 text-rose-400 whitespace-pre-wrap break-all'
+                      ? 'px-2 bg-danger/12 text-danger whitespace-pre-wrap break-all'
                       : line.startsWith('@@')
-                        ? 'px-2 text-primary bg-[var(--imp-color-primary)]/10 whitespace-pre-wrap break-all'
+                        ? 'px-2 text-primary bg-primary/10 whitespace-pre-wrap break-all'
                         : 'px-2 text-body/85 whitespace-pre-wrap break-all';
                   return (
                     <div key={i} className={cls}>
@@ -225,8 +233,8 @@ export const FunctionCallRow: React.FC<{
         onClick={() => hasDetails && setOpen((v) => !v)}
         disabled={!hasDetails}
         className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs transition-colors ${
-          hasDetails ? 'hover:bg-card/50 cursor-pointer' : 'cursor-default'
-        }`}
+ hasDetails ? 'hover:bg-card/50 cursor-pointer' : 'cursor-default'
+ }`}
       >
         <span className="inline-flex items-center gap-2 min-w-0 flex-1">
           {hasDetails ? (
@@ -240,7 +248,7 @@ export const FunctionCallRow: React.FC<{
           )}
           {getToolIcon(call.tool)}
           <span className="text-2xs uppercase tracking-wider font-semibold text-subtle shrink-0 hidden sm:inline">
-            {isRu ? 'Вызов' : 'Call'}
+            {tx('functionCallBlock.call')}
           </span>
           <span className="font-mono font-semibold text-body shrink-0">{call.tool}</span>
           {preview && (
@@ -255,12 +263,12 @@ export const FunctionCallRow: React.FC<{
           {running ? (
             <span className="inline-flex items-center gap-1 text-2xs text-primary font-medium">
               <Loader2 className="h-3 w-3 animate-spin" />
-              <span className="hidden sm:inline">{isRu ? 'Выполняется' : 'Running'}</span>
+              <span className="hidden sm:inline">{tx('functionCallBlock.running')}</span>
             </span>
           ) : call.ok ? (
-            <CheckCircle2 className="h-3.5 w-3.5 text-[var(--imp-color-success)] shrink-0" />
+            <CheckCircle2 className="h-3.5 w-3.5 text-success shrink-0" />
           ) : (
-            <XCircle className="h-3.5 w-3.5 text-[var(--imp-color-danger)] shrink-0" />
+            <XCircle className="h-3.5 w-3.5 text-danger shrink-0" />
           )}
         </span>
       </button>
@@ -271,7 +279,7 @@ export const FunctionCallRow: React.FC<{
             <div className="rounded-lg border border-hair bg-panel/70 px-2.5 py-1.5 text-muted leading-relaxed whitespace-pre-wrap break-words">
               <span className="inline-flex items-center gap-1 text-2xs font-semibold uppercase tracking-wider text-primary mr-1.5">
                 <Brain className="h-3 w-3" />
-                {isRu ? 'Мысль' : 'Thought'}
+                {tx('functionCallBlock.thought')}
               </span>
               {reasoning}
             </div>
@@ -280,10 +288,10 @@ export const FunctionCallRow: React.FC<{
           {cleanArgs && (
             <div className="flex flex-col gap-1">
               <div className="text-2xs font-semibold uppercase tracking-wider text-subtle">
-                {isRu ? 'Аргументы' : 'Arguments'}
+                {tx('functionCallBlock.arguments')}
               </div>
-              <pre className="p-2 rounded-lg bg-panel border border-hair font-mono text-xs text-body/90 overflow-x-auto whitespace-pre-wrap break-words max-h-44 overflow-y-auto">
-                {JSON.stringify(cleanArgs, null, 2)}
+              <pre className="p-2 surface border font-mono text-xs text-body/90 overflow-x-auto whitespace-pre-wrap break-words max-h-44 overflow-y-auto">
+                {argsForDisplay(cleanArgs)}
               </pre>
             </div>
           )}
@@ -293,14 +301,14 @@ export const FunctionCallRow: React.FC<{
               <div className="text-2xs font-semibold uppercase tracking-wider text-subtle">
                 Diff
               </div>
-              <div className="rounded-lg bg-panel border border-hair py-1 font-mono text-xs max-h-56 overflow-y-auto overflow-x-auto">
+              <div className="surface border py-1 font-mono text-xs max-h-56 overflow-y-auto overflow-x-auto">
                 {call.diff.split('\n').map((line, i) => {
                   const cls = line.startsWith('+') && !line.startsWith('+++')
-                    ? 'px-2.5 bg-emerald-500/12 text-emerald-400 whitespace-pre-wrap break-all'
+                    ? 'px-2.5 bg-success/12 text-success whitespace-pre-wrap break-all'
                     : line.startsWith('-') && !line.startsWith('---')
-                      ? 'px-2.5 bg-rose-500/12 text-rose-400 whitespace-pre-wrap break-all'
+                      ? 'px-2.5 bg-danger/12 text-danger whitespace-pre-wrap break-all'
                       : line.startsWith('@@')
-                        ? 'px-2.5 text-primary bg-[var(--imp-color-primary)]/10 whitespace-pre-wrap break-all'
+                        ? 'px-2.5 text-primary bg-primary/10 whitespace-pre-wrap break-all'
                         : 'px-2.5 text-body/85 whitespace-pre-wrap break-all';
                   return (
                     <div key={i} className={cls}>
@@ -315,9 +323,9 @@ export const FunctionCallRow: React.FC<{
           {call.output && (
             <div className="flex flex-col gap-1">
               <div className="text-2xs font-semibold uppercase tracking-wider text-subtle">
-                {isRu ? 'Результат' : 'Output'}
+                {tx('functionCallBlock.output')}
               </div>
-              <pre className="p-2 rounded-lg bg-panel border border-hair font-mono text-xs text-muted overflow-x-auto whitespace-pre-wrap break-words max-h-56 overflow-y-auto">
+              <pre className="p-2 surface border font-mono text-xs text-muted overflow-x-auto whitespace-pre-wrap break-words max-h-56 overflow-y-auto">
                 {call.output}
               </pre>
             </div>
@@ -336,10 +344,9 @@ export const FunctionCallRow: React.FC<{
 export const GuideDialogueMessage: React.FC<{
   text: string;
   phase?: string;
-  isRu?: boolean;
   live?: boolean;
   compact?: boolean;
-}> = ({ text, phase, isRu = false, live = false, compact = false }) => {
+}> = ({ text, phase, live = false, compact = false }) => {
   const clean = text.trim();
   if (!clean) return null;
 
@@ -349,10 +356,10 @@ export const GuideDialogueMessage: React.FC<{
     <div
       data-testid="guide-dialogue-message"
       data-guide-phase={phase || undefined}
-      title={isRu ? 'Гид' : 'Guide'}
+      title={tx('functionCallBlock.guide')}
       className={`flex items-start gap-2 pl-1 text-muted select-text ${compact ? 'text-[13px]' : 'text-[13.5px]'} leading-relaxed`}
     >
-      <Compass className={`h-3.5 w-3.5 mt-[3px] shrink-0 text-[var(--imp-color-accent)] ${live ? 'animate-pulse' : ''}`} aria-label={isRu ? 'Гид' : 'Guide'} />
+      <Compass className={`h-3.5 w-3.5 mt-[3px] shrink-0 text-accent ${live ? 'animate-pulse' : ''}`} aria-label={tx('functionCallBlock.guide')} />
       <div className="whitespace-pre-wrap break-words">{clean}</div>
     </div>
   );
@@ -368,14 +375,12 @@ export const GuideDialogueMessage: React.FC<{
 export const AgentActivityGroup: React.FC<{
   entries: ActivityGroupEntry[];
   running?: boolean;
-  isRu?: boolean;
   defaultOpen?: boolean;
   compact?: boolean;
   variant?: 'cards' | 'terminal';
 }> = ({
   entries,
   running = false,
-  isRu = false,
   defaultOpen = false,
   compact = false,
   variant = 'terminal',
@@ -402,34 +407,30 @@ export const AgentActivityGroup: React.FC<{
 
   // what the steps were spent on (owner 12-13: "a heap of steps on who knows what"), not "37 actions"
   const changes = fileChangesOf(visibleEntries);
-  const ru = (n: number, one: string, few: string, many: string) =>
-    `${n} ${n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many}`;
   const parts: string[] = [];
   const changedOk = changes.filter((c) => !c.failed).length;
   const reads = toolEntries.filter((e) => stepKind(e.tool) === 'read').length;
   const commands = toolEntries.filter((e) => stepKind(e.tool) === 'command').length;
   const others = toolEntries.filter((e) => stepKind(e.tool) === 'other').length;
-  if (changedOk > 0) parts.push(isRu ? `${ru(changedOk, 'файл изменён', 'файла изменено', 'файлов изменено')}` : `${changedOk} ${changedOk === 1 ? 'file' : 'files'} changed`);
-  if (reads > 0) parts.push(isRu ? `${reads} прочитано` : `${reads} read`);
-  if (commands > 0) parts.push(isRu ? ru(commands, 'команда', 'команды', 'команд') : `${commands} ${commands === 1 ? 'command' : 'commands'}`);
-  if (others > 0) parts.push(isRu ? ru(others, 'другой шаг', 'других шага', 'других шагов') : `${others} other`);
+  if (changedOk > 0) parts.push(txCount('functionCallBlock.files_changed', changedOk));
+  if (reads > 0) parts.push(tx('functionCallBlock.read', { reads }));
+  if (commands > 0) parts.push(txCount('functionCallBlock.commands', commands));
+  // "1 other" alone said nothing (owner 12-16): alone it is "1 action", after other parts "+1 more"
+  if (others > 0) {
+    const alone = parts.length === 0;
+    parts.push(alone ? txCount('functionCallBlock.actions', others) : txCount('functionCallBlock.plus_more', others));
+  }
   if (thoughtEntries.length > 0) {
-    parts.push(
-      isRu
-        ? `${thoughtEntries.length} ${thoughtEntries.length === 1 ? 'мысль' : thoughtEntries.length < 5 ? 'мысли' : 'мыслей'}`
-        : `${thoughtEntries.length} ${thoughtEntries.length === 1 ? 'thought' : 'thoughts'}`
-    );
+    parts.push(txCount('functionCallBlock.thoughts', thoughtEntries.length));
   }
   if (parts.length === 0 && statusEntries.length > 0) {
-    parts.push(
-      isRu
-        ? `${statusEntries.length} ${statusEntries.length === 1 ? 'шаг' : statusEntries.length < 5 ? 'шага' : 'шагов'}`
-        : `${statusEntries.length} ${statusEntries.length === 1 ? 'step' : 'steps'}`
-    );
+    parts.push(txCount('functionCallBlock.steps', statusEntries.length));
   }
 
+  const stepCountLabel = txCount('functionCallBlock.steps', visibleEntries.length);
+
   const headline = activeTool
-    ? `${isRu ? 'Выполняется' : 'Running'} ${activeTool.tool || 'tool'}${
+    ? `${tx('functionCallBlock.running')} ${activeTool.tool || 'tool'}${
         extractToolPreview(activeTool.tool || '', activeTool.args, activeTool.summary)
           ? ` · ${extractToolPreview(activeTool.tool || '', activeTool.args, activeTool.summary)}`
           : ''
@@ -440,15 +441,15 @@ export const AgentActivityGroup: React.FC<{
         ? lastThought.text.split('\n')[0].slice(0, 88)
         : running && lastStatus?.text
           ? lastStatus.text
-          : parts.join(' · ') || (isRu ? 'Ход выполнения' : 'Execution trace');
+          : parts.join(' · ') || (tx('functionCallBlock.execution_trace'));
 
   return (
     <div
       data-testid="codex-activity-group"
       data-variant={variant}
       className={`rounded-xl border border-hair/85 bg-panel/70 overflow-hidden select-text ${
-        compact ? 'text-xs' : 'text-xs'
-      }`}
+ compact ? 'text-xs' : 'text-xs'
+ }`}
     >
       <button
         type="button"
@@ -466,43 +467,36 @@ export const AgentActivityGroup: React.FC<{
           {running || activeTool ? (
             <Loader2 className="h-3 w-3 text-primary animate-spin shrink-0" />
           ) : failedCount > 0 ? (
-            <XCircle className="h-3 w-3 text-[var(--imp-color-warning)] shrink-0" />
+            <XCircle className="h-3 w-3 text-warning shrink-0" />
           ) : (
-            <CheckCircle2 className="h-3 w-3 text-[var(--imp-color-success)] shrink-0" />
+            <CheckCircle2 className="h-3 w-3 text-success shrink-0" />
           )}
-          <span className="font-mono text-xs font-medium text-body truncate">{headline}</span>
+          {/* the summary is words in the interface font; only a running command is code (owner 12-16) */}
+          <span className={`${activeTool ? 'font-mono' : ''} text-xs font-medium text-body truncate`}>{headline}</span>
         </span>
 
         <span className="inline-flex items-center gap-1.5 text-2xs text-muted shrink-0">
-          <span className="hidden sm:inline font-mono text-subtle">
-            {visibleEntries.length}{' '}
-            {isRu
-              ? visibleEntries.length === 1
-                ? 'шаг'
-                : visibleEntries.length < 5
-                  ? 'шага'
-                  : 'шагов'
-              : visibleEntries.length === 1
-                ? 'step'
-                : 'steps'}
-          </span>
-          <span className="px-1.5 py-0.5 rounded-md bg-app border border-hair font-mono text-2xs text-subtle">
-            {open ? (isRu ? 'Свернуть' : 'Hide') : (isRu ? 'Шаги' : 'Steps')}
+          {/* the total only when it adds something: "1 step · 1 step" said the same twice */}
+          {stepCountLabel !== headline && (
+            <span className="hidden sm:inline text-subtle tabular-nums">{stepCountLabel}</span>
+          )}
+          <span className="px-1.5 py-0.5 surface border text-2xs text-subtle">
+            {open ? (tx('functionCallBlock.hide')) : (tx('functionCallBlock.steps'))}
           </span>
         </span>
       </button>
 
-      <ChangedFiles changes={changes} isRu={isRu} />
+      <ChangedFiles changes={changes} />
 
       {open && (
         <div
           ref={bodyScrollRef}
           data-testid="codex-activity-body"
           className={`border-t border-hair/70 bg-app/60 flex flex-col ${
-            isTerminal
-              ? 'px-1.5 py-1.5 gap-0.5 max-h-72 overflow-y-auto'
-              : 'px-3 py-2.5 gap-2'
-          }`}
+ isTerminal
+ ? 'px-1.5 py-1.5 gap-0.5 max-h-72 overflow-y-auto'
+ : 'px-3 py-2.5 gap-2'
+ }`}
         >
           {visibleEntries.map((entry, idx) => {
             const stepNum = idx + 1;
@@ -515,7 +509,7 @@ export const AgentActivityGroup: React.FC<{
                 <div
                   key={entry.id}
                   data-testid={entry.kind === 'plan' ? 'activity-plan-item' : 'activity-status-item'}
-                  className="px-2 py-1 rounded-lg flex items-start justify-between gap-2 font-mono text-xs leading-snug select-text"
+                  className="px-2 py-1 rounded-lg flex items-start justify-between gap-2 text-xs leading-snug select-text"
                 >
                   <span className="inline-flex items-start gap-1.5 min-w-0 flex-1">
                     <span className="text-2xs text-subtle/80 tabular-nums w-4 shrink-0 pt-0.5 select-none">
@@ -524,7 +518,7 @@ export const AgentActivityGroup: React.FC<{
                     {isEntryRunning ? (
                       <Loader2 className="h-3 w-3 text-primary animate-spin shrink-0 mt-0.5" />
                     ) : entry.ok === false ? (
-                      <XCircle className="h-3 w-3 text-[var(--imp-color-danger)] shrink-0 mt-0.5" />
+                      <XCircle className="h-3 w-3 text-danger shrink-0 mt-0.5" />
                     ) : (
                       <TerminalIcon className="h-3 w-3 text-primary/80 shrink-0 mt-0.5" />
                     )}
@@ -558,7 +552,7 @@ export const AgentActivityGroup: React.FC<{
                     <Brain className="h-3 w-3 text-primary/85 shrink-0 mt-0.5" />
                     <div className="min-w-0 flex-1 text-muted whitespace-pre-wrap break-words">
                       <span className="font-mono text-2xs uppercase tracking-wider text-primary/90 font-semibold mr-1.5">
-                        {isRu ? 'мысль' : 'think'}
+                        {tx('functionCallBlock.think')}
                       </span>
                       {entry.text}
                     </div>
@@ -573,7 +567,7 @@ export const AgentActivityGroup: React.FC<{
                 >
                   <div className="inline-flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-primary mb-1">
                     <Brain className="h-3 w-3" />
-                    <span>{isRu ? 'Мысли' : 'Thinking'}</span>
+                    <span>{tx('functionCallBlock.thinking')}</span>
                   </div>
                   <div className="text-muted whitespace-pre-wrap break-words">{entry.text}</div>
                 </div>
@@ -586,15 +580,15 @@ export const AgentActivityGroup: React.FC<{
                   <div
                     key={entry.id}
                     data-testid="activity-guide-item"
-                    className="px-2 py-1 rounded-lg bg-[var(--imp-color-accent)]/8 flex items-start gap-1.5 text-xs leading-snug select-text"
+                    className="px-2 py-1 rounded-lg bg-accent/8 flex items-start gap-1.5 text-xs leading-snug select-text"
                   >
                     <span className="font-mono text-2xs text-subtle/80 tabular-nums w-4 shrink-0 pt-0.5 select-none">
                       {numPrefix}
                     </span>
-                    <Compass className="h-3 w-3 text-[var(--imp-color-accent)] shrink-0 mt-0.5" />
+                    <Compass className="h-3 w-3 text-accent shrink-0 mt-0.5" />
                     <div className="min-w-0 flex-1 text-body whitespace-pre-wrap break-words">
-                      <span className="font-mono text-2xs font-semibold text-[var(--imp-color-accent)] mr-1.5">
-                        ✧ {isRu ? 'гид' : 'guide'}
+                      <span className="font-mono text-2xs font-semibold text-accent mr-1.5">
+                        ✧ {tx('functionCallBlock.guide_2')}
                       </span>
                       {entry.text}
                     </div>
@@ -605,11 +599,11 @@ export const AgentActivityGroup: React.FC<{
                 <div
                   key={entry.id}
                   data-testid="activity-guide-item"
-                  className="rounded-lg border border-[var(--imp-color-accent)]/30 bg-[var(--imp-color-accent)]/8 px-3 py-1.5 text-xs leading-relaxed select-text"
+                  className="rounded-lg border border-accent/30 bg-accent/8 px-3 py-1.5 text-xs leading-relaxed select-text"
                 >
-                  <div className="inline-flex items-center gap-1.5 text-2xs font-semibold text-[var(--imp-color-accent)]">
+                  <div className="inline-flex items-center gap-1.5 text-2xs font-semibold text-accent">
                     <Compass className="h-3 w-3" />
-                    <span>✧ {isRu ? 'Гид' : 'Guide'}</span>
+                    <span>✧ {tx('functionCallBlock.guide')}</span>
                   </div>
                   <div className="text-body mt-0.5 whitespace-pre-wrap break-words">{entry.text}</div>
                 </div>
@@ -630,7 +624,6 @@ export const AgentActivityGroup: React.FC<{
                   reasoning: entry.reasoning,
                   durationMs: entry.durationMs,
                 }}
-                isRu={isRu}
                 terminal={isTerminal}
                 stepIndex={stepNum}
               />

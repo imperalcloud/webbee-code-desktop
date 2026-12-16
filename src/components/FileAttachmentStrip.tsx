@@ -15,6 +15,7 @@ import {
   RotateCw,
   X,
 } from 'lucide-react';
+import { tx, txCount } from '../lib/i18n';
 
 export type FileAttachmentStatus = 'queued' | 'uploading' | 'ready' | 'error';
 
@@ -47,7 +48,6 @@ export interface FileAttachmentStripProps {
   onRetry?: (id: string) => void;
   onAddMore?: () => void;
   addMoreDisabled?: boolean;
-  isRu?: boolean;
   removeTitle?: string;
   retryTitle?: string;
   testIdPrefix?: string;
@@ -219,7 +219,6 @@ export const FileAttachmentStrip: React.FC<FileAttachmentStripProps> = ({
   onRetry,
   onAddMore,
   addMoreDisabled = false,
-  isRu = false,
   removeTitle,
   retryTitle,
   testIdPrefix = 'composer',
@@ -240,37 +239,31 @@ export const FileAttachmentStrip: React.FC<FileAttachmentStripProps> = ({
     <div
       data-testid={`${testIdPrefix}-attachments`}
       className="mb-2 flex flex-col gap-1.5"
-      aria-label={isRu ? 'Прикреплённые файлы' : 'Attached files'}
+      aria-label={tx('fileAttachmentStrip.attached_files')}
     >
       {/* Summary Header when multiple files or active upload/error */}
       {(items.length > 1 || uploadingCount > 0 || errorCount > 0) && (
         <div className="flex items-center justify-between gap-2 px-1 text-xs text-muted">
           <div className="flex items-center gap-2 min-w-0">
             {uploadingCount > 0 ? (
-              <span className="inline-flex items-center gap-1.5 text-[var(--imp-color-primary)] font-medium">
+              <span className="inline-flex items-center gap-1.5 text-primary font-medium">
                 <Loader2 className="h-3 w-3 animate-spin shrink-0" />
                 <span>
-                  {isRu
-                    ? `Загрузка ${uploadingCount} из ${items.length}…`
-                    : `Uploading ${uploadingCount} of ${items.length}…`}
+                  {tx('fileAttachmentStrip.uploading_of', { uploadingCount, itemsCount: items.length })}
                 </span>
               </span>
             ) : errorCount > 0 ? (
-              <span className="inline-flex items-center gap-1 text-[var(--imp-color-danger)] font-medium">
+              <span className="inline-flex items-center gap-1 text-danger font-medium">
                 <AlertCircle className="h-3 w-3 shrink-0" />
                 <span>
-                  {isRu
-                    ? `Ошибок загрузки: ${errorCount}`
-                    : `${errorCount} upload error${errorCount > 1 ? 's' : ''}`}
+                  {txCount('fileAttachmentStrip.upload_errors', errorCount)}
                 </span>
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 font-medium text-body">
-                <CheckCircle2 className="h-3 w-3 text-[var(--imp-color-success)] shrink-0" />
+                <CheckCircle2 className="h-3 w-3 text-success shrink-0" />
                 <span>
-                  {isRu
-                    ? `Файлов: ${items.length}`
-                    : `${items.length} file${items.length > 1 ? 's' : ''} ready`}
+                  {txCount('fileAttachmentStrip.files_ready', items.length)}
                 </span>
               </span>
             )}
@@ -286,10 +279,10 @@ export const FileAttachmentStrip: React.FC<FileAttachmentStripProps> = ({
               type="button"
               disabled={addMoreDisabled}
               onClick={onAddMore}
-              className="inline-flex items-center gap-1 rounded-lg border border-hair bg-panel px-2 py-0.5 text-2xs font-medium text-body hover:border-[var(--imp-color-primary)]/60 transition-colors disabled:opacity-45"
+              data-size="xs" className="button-base button-secondary"
             >
-              <Plus className="h-2.5 w-2.5 text-[var(--imp-color-primary)]" />
-              <span>{isRu ? 'Ещё' : 'Add'}</span>
+              <Plus className="h-2.5 w-2.5 text-primary" />
+              <span>{tx('fileAttachmentStrip.add')}</span>
             </button>
           )}
         </div>
@@ -298,10 +291,10 @@ export const FileAttachmentStrip: React.FC<FileAttachmentStripProps> = ({
       {/* Adaptive Attachment Cards Grid/Strip */}
       <div
         className={`grid gap-1.5 ${
-          compact
-            ? 'grid-cols-1 sm:grid-cols-2'
-            : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3'
-        }`}
+ compact
+ ? 'grid-cols-1 sm:grid-cols-2'
+ : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3'
+ }`}
       >
         {items.map((att) => {
           const status: FileAttachmentStatus = att.status ?? 'ready';
@@ -323,12 +316,12 @@ export const FileAttachmentStrip: React.FC<FileAttachmentStripProps> = ({
               data-file-category={category}
               data-upload-status={status}
               className={`group relative flex items-center gap-2.5 rounded-2xl border p-2 min-w-0 transition-all overflow-hidden ${
-                isError
-                  ? 'border-[var(--imp-color-danger)]/55 bg-[var(--imp-color-danger)]/8'
-                  : isUploading
-                    ? 'border-[var(--imp-color-primary)]/45 bg-panel shadow-xs'
-                    : 'border-hair bg-panel hover:border-[var(--imp-color-primary)]/45'
-              }`}
+ isError
+ ? 'border-danger/55 bg-danger/8'
+ : isUploading
+ ? 'border-primary/45 bg-panel shadow-xs'
+ : 'border-hair bg-panel hover:border-primary/45'
+ }`}
             >
               {/* Typed Visual Thumbnail / Icon Box */}
               <div
@@ -389,30 +382,26 @@ export const FileAttachmentStrip: React.FC<FileAttachmentStripProps> = ({
                     <span className="text-muted tabular-nums shrink-0">{sizeLabel}</span>
                   )}
                   {isUploading && (
-                    <span className="text-[var(--imp-color-primary)] font-medium truncate tabular-nums">
+                    <span className="text-primary font-medium truncate tabular-nums">
                       {pct !== undefined
                         ? `${pct}%`
                         : status === 'queued'
-                          ? isRu
-                            ? 'В очереди…'
-                            : 'Queued…'
-                          : isRu
-                            ? 'Загрузка…'
-                            : 'Uploading…'}
+                          ? tx('fileAttachmentStrip.queued')
+                          : tx('fileAttachmentStrip.uploading')}
                     </span>
                   )}
                   {status === 'ready' && (
-                    <span className="inline-flex items-center gap-0.5 text-[var(--imp-color-success)] font-medium shrink-0">
+                    <span className="inline-flex items-center gap-0.5 text-success font-medium shrink-0">
                       <CheckCircle2 className="h-2.5 w-2.5" />
-                      <span>{isRu ? 'Готово' : 'Ready'}</span>
+                      <span>{tx('fileAttachmentStrip.ready')}</span>
                     </span>
                   )}
                   {isError && (
                     <span
-                      className="text-[var(--imp-color-danger)] font-medium truncate"
-                      title={att.error || (isRu ? 'Ошибка загрузки' : 'Upload failed')}
+                      className="text-danger font-medium truncate"
+                      title={att.error || (tx('fileAttachmentStrip.upload_failed'))}
                     >
-                      {att.error || (isRu ? 'Ошибка' : 'Failed')}
+                      {att.error || (tx('fileAttachmentStrip.failed'))}
                     </span>
                   )}
                 </div>
@@ -428,11 +417,11 @@ export const FileAttachmentStrip: React.FC<FileAttachmentStripProps> = ({
                   >
                     {pct !== undefined ? (
                       <div
-                        className="h-full rounded-full bg-[var(--imp-color-primary)] transition-[width] duration-200 ease-out"
+                        className="h-full rounded-full bg-primary transition-[width] duration-200 ease-out"
                         style={{ width: `${Math.max(8, pct)}%` }}
                       />
                     ) : (
-                      <div className="h-full w-1/2 rounded-full bg-[var(--imp-color-primary)] imp-top-progress-shimmer" />
+                      <div className="h-full w-1/2 rounded-full bg-primary imp-top-progress-shimmer" />
                     )}
                   </div>
                 )}
@@ -445,9 +434,9 @@ export const FileAttachmentStrip: React.FC<FileAttachmentStripProps> = ({
                     type="button"
                     data-testid={`${testIdPrefix}-attachment-retry-${att.id}`}
                     onClick={() => onRetry(att.id)}
-                    className="min-h-[36px] min-w-[36px] sm:min-h-[28px] sm:min-w-[28px] inline-flex items-center justify-center rounded-lg text-[var(--imp-color-primary)] hover:bg-card transition-colors"
-                    title={retryTitle || (isRu ? 'Повторить загрузку' : 'Retry upload')}
-                    aria-label={`${retryTitle || (isRu ? 'Повторить' : 'Retry')} ${att.name}`}
+                    className="min-h-[36px] min-w-[36px] sm:min-h-[28px] sm:min-w-[28px] inline-flex items-center justify-center item-interactive text-primary transition-colors"
+                    title={retryTitle || (tx('fileAttachmentStrip.retry_upload'))}
+                    aria-label={`${retryTitle || (tx('fileAttachmentStrip.retry'))} ${att.name}`}
                   >
                     <RotateCw className="h-3.5 w-3.5" />
                   </button>
@@ -457,9 +446,9 @@ export const FileAttachmentStrip: React.FC<FileAttachmentStripProps> = ({
                     type="button"
                     data-testid={`${testIdPrefix}-attachment-remove-${att.id}`}
                     onClick={() => onRemove(att.id)}
-                    className="min-h-[36px] min-w-[36px] sm:min-h-[28px] sm:min-w-[28px] inline-flex items-center justify-center rounded-lg text-muted hover:text-[var(--imp-color-danger)] hover:bg-card transition-colors"
-                    title={removeTitle || (isRu ? 'Убрать файл' : 'Remove file')}
-                    aria-label={`${removeTitle || (isRu ? 'Убрать' : 'Remove')} ${att.name}`}
+                    className="min-h-[36px] min-w-[36px] sm:min-h-[28px] sm:min-w-[28px] inline-flex items-center justify-center item-interactive text-muted hover:text-danger transition-colors"
+                    title={removeTitle || (tx('fileAttachmentStrip.remove_file'))}
+                    aria-label={`${removeTitle || (tx('fileAttachmentStrip.remove'))} ${att.name}`}
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>

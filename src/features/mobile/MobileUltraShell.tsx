@@ -22,6 +22,7 @@ import { MobileSheet } from './MobileSheet';
 import { MobileVoiceOverlay } from './MobileVoiceOverlay';
 import type { LiveVoiceTurnHooks } from './liveVoicePipeline';
 import './mobile.css';
+import { textGroup } from '../../lib/i18n';
 
 export type MobileSheetKind =
   | null
@@ -67,54 +68,6 @@ export interface MobileUltraShellProps {
   renderSettings?: () => React.ReactNode;
 }
 
-const COPY = {
-  en: {
-    threads: 'Chat threads',
-    newChat: 'New chat',
-    defaultTitle: 'Webbee',
-    security: 'Security Center',
-    securitySub: 'Approvals, device codes & active sessions',
-    activity: 'Activity Center',
-    activitySub: 'Live agents & orchestra rooms',
-    voice: 'Live Voice',
-    menu: 'Menu',
-    menuSub: 'Security, models, apps & settings',
-    byollm: 'Models & BYOLLM',
-    byollmSub: 'Imperal AI or your own provider',
-    apps: 'Apps & Extensions',
-    appsSub: 'Connected tools and workspace extensions',
-    settings: 'Settings',
-    settingsSub: 'Language, voice & account',
-    themeLight: 'Light appearance',
-    themeDark: 'Dark appearance',
-    signOut: 'Sign out',
-    refresh: 'Refresh',
-    back: 'Menu',
-  },
-  ru: {
-    threads: 'Чаты',
-    newChat: 'Новый чат',
-    defaultTitle: 'Webbee',
-    security: 'Центр безопасности',
-    securitySub: 'Подтверждения, коды устройств и сессии',
-    activity: 'Активность',
-    activitySub: 'Живые агенты и комнаты оркестра',
-    voice: 'Голосовой режим',
-    menu: 'Меню',
-    menuSub: 'Безопасность, модели, приложения и настройки',
-    byollm: 'Модели и BYOLLM',
-    byollmSub: 'Imperal AI или свой провайдер',
-    apps: 'Приложения',
-    appsSub: 'Установленные расширения и инструменты',
-    settings: 'Настройки',
-    settingsSub: 'Язык, голос и профиль',
-    themeLight: 'Светлая тема',
-    themeDark: 'Тёмная тема',
-    signOut: 'Выйти',
-    refresh: 'Обновить',
-    back: 'Меню',
-  },
-} as const;
 
 /**
  * Ultra-minimalist single-row mobile shell for Webbee iOS & Android.
@@ -149,7 +102,7 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
   renderApps,
   renderSettings,
 }) => {
-  const c = COPY[locale] ?? COPY.en;
+  const c = textGroup<Record<string, string>>(locale, 'mobile.shell.');
   const [activeSheet, setActiveSheet] = useState<MobileSheetKind>(null);
   const [internalVoiceOpen, setInternalVoiceOpen] = useState(false);
   const voiceOpen = controlledVoiceOpen ?? internalVoiceOpen;
@@ -190,7 +143,7 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
 
             <span
               data-testid="mobile-header-title"
-              className="truncate text-[15px] font-semibold tracking-tight text-[var(--imp-color-text)]"
+              className="truncate text-[15px] font-semibold tracking-tight text-body"
             >
               {(activeThreadTitle || '').trim() || c.defaultTitle}
             </span>
@@ -230,7 +183,7 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
               {menuBadge === 0 && activityBadge > 0 && (
                 <span
                   data-testid="mobile-menu-activity-dot"
-                  className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--imp-color-primary)]"
+                  className="absolute right-2 top-2 h-2 w-2 rounded-full bg-primary"
                 />
               )}
             </button>
@@ -308,7 +261,6 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
           <UnifiedSessionsHub
             agents={vc.agents}
             rooms={vc.rooms}
-            locale={locale}
             variant="sheet"
             refreshing={vc.refreshing}
             onRefresh={() => vc.refresh()}
@@ -338,25 +290,25 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
             className="imp-mobile-menu-row"
           >
             <span className="imp-mobile-menu-icon relative">
-              <ShieldCheck className="h-4 w-4 text-[var(--imp-color-primary)]" />
+              <ShieldCheck className="h-4 w-4 text-primary" />
             </span>
             <span className="min-w-0 flex-1 text-left">
-              <span className="block text-[13px] font-medium text-[var(--imp-color-text)]">
+              <span className="block text-[13px] font-medium text-body">
                 {c.security}
               </span>
-              <span className="block truncate text-xs text-[var(--imp-color-text-muted)]">
+              <span className="block truncate text-xs text-muted">
                 {c.securitySub}
               </span>
             </span>
             {securityBadge > 0 && (
               <span
                 data-testid="mobile-security-badge"
-                className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--imp-color-danger)] px-1.5 py-0.5 text-2xs font-bold text-white"
+                className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-danger-fill px-1.5 py-0.5 text-2xs font-bold text-on-danger-fill"
               >
                 {securityBadge > 99 ? '99+' : securityBadge}
               </span>
             )}
-            <ChevronRight className="h-4 w-4 shrink-0 text-[var(--imp-color-text-muted)]" />
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
           </button>
 
           <button
@@ -366,25 +318,25 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
             className="imp-mobile-menu-row"
           >
             <span className="imp-mobile-menu-icon">
-              <Activity className="h-4 w-4 text-[var(--imp-color-primary)]" />
+              <Activity className="h-4 w-4 text-primary" />
             </span>
             <span className="min-w-0 flex-1 text-left">
-              <span className="block text-[13px] font-medium text-[var(--imp-color-text)]">
+              <span className="block text-[13px] font-medium text-body">
                 {c.activity}
               </span>
-              <span className="block truncate text-xs text-[var(--imp-color-text-muted)]">
+              <span className="block truncate text-xs text-muted">
                 {c.activitySub}
               </span>
             </span>
             {activityBadge > 0 && (
               <span
                 data-testid="mobile-activity-badge"
-                className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--imp-color-primary)] px-1.5 py-0.5 text-2xs font-bold text-[var(--imp-color-text-on-primary)]"
+                className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-2xs font-bold text-on-primary"
               >
                 {activityBadge > 99 ? '99+' : activityBadge}
               </span>
             )}
-            <ChevronRight className="h-4 w-4 shrink-0 text-[var(--imp-color-text-muted)]" />
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
           </button>
 
           {renderByollm && (
@@ -395,17 +347,17 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
               className="imp-mobile-menu-row"
             >
               <span className="imp-mobile-menu-icon">
-                <Cpu className="h-4 w-4 text-[var(--imp-color-primary)]" />
+                <Cpu className="h-4 w-4 text-primary" />
               </span>
               <span className="min-w-0 flex-1 text-left">
-                <span className="block text-[13px] font-medium text-[var(--imp-color-text)]">
+                <span className="block text-[13px] font-medium text-body">
                   {c.byollm}
                 </span>
-                <span className="block truncate text-xs text-[var(--imp-color-text-muted)]">
+                <span className="block truncate text-xs text-muted">
                   {activeModelLabel ? `${activeModelLabel} · ${c.byollmSub}` : c.byollmSub}
                 </span>
               </span>
-              <ChevronRight className="h-4 w-4 shrink-0 text-[var(--imp-color-text-muted)]" />
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
             </button>
           )}
 
@@ -417,17 +369,17 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
               className="imp-mobile-menu-row"
             >
               <span className="imp-mobile-menu-icon">
-                <Grid2x2 className="h-4 w-4 text-[var(--imp-color-primary)]" />
+                <Grid2x2 className="h-4 w-4 text-primary" />
               </span>
               <span className="min-w-0 flex-1 text-left">
-                <span className="block text-[13px] font-medium text-[var(--imp-color-text)]">
+                <span className="block text-[13px] font-medium text-body">
                   {c.apps}
                 </span>
-                <span className="block truncate text-xs text-[var(--imp-color-text-muted)]">
+                <span className="block truncate text-xs text-muted">
                   {c.appsSub}
                 </span>
               </span>
-              <ChevronRight className="h-4 w-4 shrink-0 text-[var(--imp-color-text-muted)]" />
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
             </button>
           )}
 
@@ -439,21 +391,21 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
               className="imp-mobile-menu-row"
             >
               <span className="imp-mobile-menu-icon">
-                <Settings className="h-4 w-4 text-[var(--imp-color-text)]" />
+                <Settings className="h-4 w-4 text-body" />
               </span>
               <span className="min-w-0 flex-1 text-left">
-                <span className="block text-[13px] font-medium text-[var(--imp-color-text)]">
+                <span className="block text-[13px] font-medium text-body">
                   {c.settings}
                 </span>
-                <span className="block truncate text-xs text-[var(--imp-color-text-muted)]">
+                <span className="block truncate text-xs text-muted">
                   {c.settingsSub}
                 </span>
               </span>
-              <ChevronRight className="h-4 w-4 shrink-0 text-[var(--imp-color-text-muted)]" />
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
             </button>
           )}
 
-          <div className="my-2 border-t border-[var(--imp-color-border-subtle)]" />
+          <div className="my-2 border-t divide-hairline" />
 
           <button
             type="button"
@@ -463,12 +415,12 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
           >
             <span className="imp-mobile-menu-icon">
               {resolvedTheme === 'dark' ? (
-                <Sun className="h-4 w-4 text-[var(--imp-color-primary)]" />
+                <Sun className="h-4 w-4 text-primary" />
               ) : (
-                <Moon className="h-4 w-4 text-[var(--imp-color-primary)]" />
+                <Moon className="h-4 w-4 text-primary" />
               )}
             </span>
-            <span className="min-w-0 flex-1 text-left text-[13px] font-medium text-[var(--imp-color-text)]">
+            <span className="min-w-0 flex-1 text-left text-[13px] font-medium text-body">
               {resolvedTheme === 'dark' ? c.themeLight : c.themeDark}
             </span>
           </button>
@@ -481,10 +433,10 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
                 onLogout();
               }}
               data-testid="mobile-menu-logout"
-              className="imp-mobile-menu-row text-[var(--imp-color-danger)]"
+              className="imp-mobile-menu-row text-danger"
             >
               <span className="imp-mobile-menu-icon">
-                <LogOut className="h-4 w-4 text-[var(--imp-color-danger)]" />
+                <LogOut className="h-4 w-4 text-danger" />
               </span>
               <span className="min-w-0 flex-1 text-left text-[13px] font-medium">
                 {c.signOut}

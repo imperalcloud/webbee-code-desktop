@@ -13,13 +13,13 @@ import { DEPLOY_AGENT_EVENT, takeDeployAgentRequest } from '../../lib/deployAgen
 import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '../../components/SidebarSection';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
-  DButton,
   DFileUpload,
   type UIAction,
 } from '@imperal/ui-kit';
 import {
   RefreshCw,
   Search,
+  ListFilter,
   MessageSquare,
   Terminal,
   Globe,
@@ -47,7 +47,6 @@ import {
   Share2,
   Users,
   ShieldCheck,
-  ChevronDown,
   Network,
 } from 'lucide-react';
 import type {
@@ -83,6 +82,9 @@ import {
 } from '../../lib/notifications';
 import { useI18n, formatIsoShort, formatIsoExact, formatMessageTime, isPreviewRuntime, UiMarkdown } from '../../lib/ui-helpers';
 import { ChatErrorLine } from '../../components/ChatErrorLine';
+import { StartNewDialog } from '../../components/StartNewDialog';
+import { ProjectHome } from './ProjectHome';
+import { KitButton } from '../../components/KitButton';
 import { EmptyActions } from '../../components/EmptyActions';
 import { AddAgentToProjectDialog } from '../../components/AddAgentToProjectDialog';
 import { HiveCell, type Resident } from '../../components/HiveResidents';
@@ -103,7 +105,7 @@ import { ProjectRow } from '../../components/ProjectRow';
 import { WebbeeAvatar } from '../../components/WebbeeAvatar';
 import { ChatLoadingPlaceholder } from '../../components/ChatLoadingPlaceholder';
 import { MessageMetaRow, readMessageMeta } from '../../components/MessageMetaRow';
-import { MessageKindChip, messageKind } from '../../components/MessageKindChip';
+import { MessageKindChip, isFailedKind, messageKind } from '../../components/MessageKindChip';
 import { checkNow as checkConnectivityNow, getConnectivity } from '../../lib/connectivity';
 import { OUTBOX_SENT_EVENT, enqueueOutbox, isNetworkFailure, listOutbox } from '../../lib/outbox';
 import { isAgentMessage, splitLocalFolderNote } from '../../lib/agentMessage';
@@ -128,12 +130,8 @@ import {
   originPhrase,
 } from '../../lib/channelGroups';
 
-function getChannelLabel(
-  conv: Partial<ConversationSummary> & Record<string, unknown>,
-  isRu: boolean
-): string {
-  const ch = classifyConversationChannel(conv);
-  return isRu ? ch.nameRu : ch.nameEn;
+function getChannelLabel(conv: Partial<ConversationSummary> & Record<string, unknown>): string {
+  return classifyConversationChannel(conv).name;
 }
 import { useOptionalDesktopShell } from '../../components/DesktopShellContext';
 import {
@@ -196,6 +194,7 @@ import type {
   VoiceReplyPref,
   WorkspaceProject,
 } from '../../types';
+import { tx } from '../../lib/i18n';
 
 export interface ConversationsViewProps {
   userBalance?: number;
@@ -384,18 +383,18 @@ const FALLBACK_SETTINGS: DesktopSettings = {
   compact_sidebar: true,
 };
 
-function buildPreviewConversations(isRu: boolean): ConversationSummary[] {
+function buildPreviewConversations(): ConversationSummary[] {
   const now = Date.now();
   return [
     {
       id: 'preview_desktop_1',
-      title: isRu ? 'Архитектура Webbee Desktop' : 'Webbee Desktop Architecture',
+      title: tx('conversationsView.webbee_desktop_architecture'),
       room_id: '',
       room_name: '',
       surface: 'desktop',
       updated_at: new Date(now - 2 * 60_000).toISOString(),
       message_count: 14,
-      last_message_preview: isRu ? 'Обновили Conversations и START-меню' : 'Unified Conversations & START launcher',
+      last_message_preview: tx('conversationsView.unified_conversations_start_launcher'),
     },
     {
       id: 'preview_terminal_1',
@@ -408,7 +407,7 @@ function buildPreviewConversations(isRu: boolean): ConversationSummary[] {
     },
     {
       id: 'preview_panel_1',
-      title: isRu ? 'Аналитика биллинга' : 'Billing Analytics',
+      title: tx('conversationsView.billing_analytics'),
       room_id: '',
       room_name: '',
       surface: 'web-panel',
@@ -417,7 +416,7 @@ function buildPreviewConversations(isRu: boolean): ConversationSummary[] {
     },
     {
       id: 'preview_tg_1',
-      title: isRu ? 'Быстрый статус из Telegram' : 'Quick Telegram Status',
+      title: tx('conversationsView.quick_telegram_status'),
       room_id: '',
       room_name: '',
       surface: 'telegram',
@@ -426,7 +425,7 @@ function buildPreviewConversations(isRu: boolean): ConversationSummary[] {
     },
     {
       id: 'preview_ios_1',
-      title: isRu ? 'Голосовая заметка с iPhone' : 'iPhone Voice Note',
+      title: tx('conversationsView.iphone_voice_note'),
       room_id: '',
       room_name: '',
       surface: 'ios',
@@ -435,7 +434,7 @@ function buildPreviewConversations(isRu: boolean): ConversationSummary[] {
     },
     {
       id: 'preview_auto_1',
-      title: isRu ? 'Ночной аудит серверов' : 'Nightly Server Audit',
+      title: tx('conversationsView.nightly_server_audit'),
       room_id: '',
       room_name: '',
       surface: 'background',
@@ -567,15 +566,15 @@ function blobToBase64(blob: Blob): Promise<string> {
 }
 
 /** "Today", "Yesterday" or the date - the line between days in a chat */
-function dayLabel(iso: string | undefined | null, isRu: boolean): string {
+function dayLabel(iso: string | undefined | null): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   const now = new Date();
   const y = new Date(now);
   y.setDate(now.getDate() - 1);
-  if (d.toDateString() === now.toDateString()) return isRu ? 'Сегодня' : 'Today';
-  if (d.toDateString() === y.toDateString()) return isRu ? 'Вчера' : 'Yesterday';
+  if (d.toDateString() === now.toDateString()) return tx('conversationsView.today');
+  if (d.toDateString() === y.toDateString()) return tx('conversationsView.yesterday');
   return new Intl.DateTimeFormat(undefined, {
     day: 'numeric',
     month: 'long',
@@ -601,7 +600,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   lockedChatProjectId = null,
 }) => {
   const { t, locale } = useI18n();
-  const isRu = locale === 'ru';
   const shell = useOptionalDesktopShell();
   // the one live feed (who works, who waits, what needs a yes) - the same the top bar reads
   const live = useLiveCenterOptional();
@@ -664,13 +662,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     notifications_desktop: effectiveSettings.notifications_desktop,
     notifications_sound: effectiveSettings.notifications_sound,
     language: effectiveSettings.language,
-    isRu,
   });
   notificationSettingsRef.current = {
     notifications_desktop: effectiveSettings.notifications_desktop,
     notifications_sound: effectiveSettings.notifications_sound,
     language: effectiveSettings.language,
-    isRu,
   };
   const remoteAgentAbortRef = useRef<Record<string, AbortController>>({});
 
@@ -743,6 +739,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const threadDragCandidateRef = useRef<{
     convId: string;
     title: string;
+    /** an agent row carries the agent's id: dropped on a project it opens "add this agent" (one flow with chats) */
+    agentId?: string;
     startX: number;
     startY: number;
     active: boolean;
@@ -759,6 +757,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
     return loadChatProjects();
   });
+  // the window-level drag handlers read the projects without re-subscribing on every change
+  const chatProjectsRef = useRef<ChatProject[]>(chatProjects);
+  chatProjectsRef.current = chatProjects;
   const [convProjectMap, setConvProjectMap] = useState<Record<string, string>>(() => {
     if (isPreviewRuntime()) {
       return { preview_desktop_1: 'proj_preview_product', preview_terminal_1: 'proj_preview_infra' };
@@ -804,7 +805,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   // Centralized Cloud Granular Share state (conversations, projects, agents)
   const [cloudShares, setCloudShares] = useState<CloudShareRecord[]>(() =>
-    isPreviewRuntime() ? buildPreviewShares(isRu) : loadLocalShares()
+    isPreviewRuntime() ? buildPreviewShares() : loadLocalShares()
   );
   const [sharesSyncMode, setSharesSyncMode] = useState<CloudSharesSyncMode | null>(() =>
     isPreviewRuntime() ? 'cloud' : null
@@ -817,6 +818,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   );
   const [shareModalTarget, setShareModalTarget] = useState<ShareTarget | null>(null);
   const [addAgentProject, setAddAgentProject] = useState<{ id: string; name: string } | null>(null);
+  // the "Start new" choice window (chat or agent)
+  const [startNewOpen, setStartNewOpen] = useState(false);
+  // the agent dragged onto a project: the add window opens with it already picked
+  const [addAgentPreselect, setAddAgentPreselect] = useState<string | null>(null);
 
   // Voice playback & reply preference state
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
@@ -914,7 +919,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           preview: evt.summary || evt.text || evt.tool,
           agentId: notifAgentId,
           settings: notifCfg,
-          isRu: notifCfg.isRu,
         });
       } else if (evt.kind === 'final' && finalEndsRun(evt as Record<string, unknown>)) {
         const notifCfg = notificationSettingsRef.current;
@@ -923,7 +927,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           preview: evt.text,
           agentId: notifAgentId,
           settings: notifCfg,
-          isRu: notifCfg.isRu,
         });
       } else if (evt.kind === 'late_answer' && evt.text) {
         const notifCfg = notificationSettingsRef.current;
@@ -932,7 +935,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           preview: evt.text,
           agentId: notifAgentId,
           settings: notifCfg,
-          isRu: notifCfg.isRu,
         });
       }
 
@@ -1024,7 +1026,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   id: makeId('status'),
                   kind: 'status',
                   phase: 'context',
-                  text: formatChatPhaseLabel('context', notificationSettingsRef.current.isRu),
+                  text: formatChatPhaseLabel('context'),
                   timestamp: now,
                 },
               ],
@@ -1036,7 +1038,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             const phase = String(evt.phase || evt.status || 'working');
             const label =
               String(evt.text || evt.message || evt.summary || '').trim() ||
-              formatChatPhaseLabel(phase, notificationSettingsRef.current.isRu);
+              formatChatPhaseLabel(phase);
             next = {
               ...target,
               timeline: [
@@ -1383,13 +1385,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               const code = String((evt as Record<string, unknown>).code || '');
               const human =
                 code === 'result_undelivered'
-                  ? isRu
-                    ? 'Облако больше не ждёт этот шаг агента - похоже, ход уже закончился. Напиши агенту ещё раз, чтобы продолжить.'
-                    : 'The cloud no longer waits for this step of the agent - the turn seems to have ended. Write to the agent again to go on.'
+                  ? tx('conversationsView.the_cloud_no_longer_waits')
                   : code === 'cancel_unconfirmed'
-                    ? isRu
-                      ? 'Остановлено здесь. Облако пока не подтвердило остановку - ход может доработать там.'
-                      : 'Stopped here. The cloud has not confirmed the stop yet - the turn may still finish there.'
+                    ? tx('conversationsView.stopped_here_the_cloud_has')
                     : '';
               next = {
                 ...target,
@@ -1693,7 +1691,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 preview: replyPreview,
                 agentId: sessionId,
                 settings: notifCfg,
-                isRu: notifCfg.isRu,
               });
             },
             onError: (err) => {
@@ -1721,9 +1718,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             {
               id: `note_no_folder_${Date.now()}`,
               kind: 'error',
-              text: isRu
-                ? 'Сначала выберите папку проекта для этой сессии агента, чтобы он работал строго изолированно в своём каталоге.'
-                : 'Select a project folder for this agent session first so it runs strictly isolated in its own directory.',
+              text: tx('conversationsView.select_a_project_folder_for'),
               timestamp: Date.now(),
             },
           ],
@@ -1767,7 +1762,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         }));
       }
     },
-    [updateAgentSession, isRu, effectiveSettings.show_kernel_notes, onActiveSessionChange, t]
+    [updateAgentSession, locale, effectiveSettings.show_kernel_notes, onActiveSessionChange, t]
   );
 
   const handleAgentStop = useCallback(
@@ -1897,7 +1892,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [listFailed, setListFailed] = useState(false);
   const loadConversations = useCallback(async (selectId?: string) => {
     if (isPreviewRuntime()) {
-      const previewList = buildPreviewConversations(isRu);
+      const previewList = buildPreviewConversations();
       setRooms([]);
       setConversations(previewList);
       setSelectedConv((prev) => prev || previewList[0] || null);
@@ -1973,7 +1968,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     } finally {
       setLoadingList(false);
     }
-  }, [isRu]);
+  }, [locale]);
 
   const loadMessages = useCallback(
     async (convId: string): Promise<ConversationMessage[]> => {
@@ -1983,18 +1978,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           {
             id: `${convId}_u1`,
             role: 'user',
-            content: isRu
-              ? 'Проверь состояние панели, баланса и активных задач в облаке.'
-              : 'Check panel status, credits balance, and active cloud tasks.',
+            content: tx('conversationsView.check_panel_status_credits_balance'),
             created_at: new Date(now - 90_000).toISOString(),
             surface: 'desktop',
           },
           {
             id: `${convId}_a1`,
             role: 'assistant',
-            content: isRu
-              ? 'Проверила шлюз, кошелёк и очередь подтверждений — всё работает штатно, кредиты синхронизируются в реальном времени.'
-              : 'Checked the gateway, wallet, and action queue — everything is healthy and credits stay synced live.',
+            content: tx('conversationsView.checked_the_gateway_wallet_and'),
             created_at: new Date(now - 60_000).toISOString(),
             surface: 'desktop',
           },
@@ -2006,16 +1997,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             {
               id: 'prev_c_0',
               kind: 'guide',
-              text: isRu
-                ? 'Проверяю состояние облачного шлюза, баланс кредитов и очередь подтверждений — сейчас покажу актуальную картину.'
-                : 'Checking the cloud gateway, live credits wallet, and pending approvals now — I will share the exact status in a moment.',
+              text: tx('conversationsView.checking_the_cloud_gateway_live'),
               ok: true,
             },
             {
               id: 'prev_c_1',
               kind: 'status',
               phase: 'context',
-              text: isRu ? 'Загрузка контекста беседы' : 'Loading conversation context',
+              text: tx('conversationsView.loading_conversation_context'),
               ok: true,
               durationMs: 120,
             },
@@ -2032,14 +2021,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               kind: 'tool',
               tool: 'verification.list_pending',
               ok: true,
-              summary: isRu ? '2 действия ждут решения' : '2 actions awaiting decision',
+              summary: tx('conversationsView.2_actions_awaiting_decision'),
               durationMs: 160,
             },
             {
               id: 'prev_c_4',
               kind: 'status',
               phase: 'verifying',
-              text: isRu ? 'Проверка результата' : 'Verifying result',
+              text: tx('conversationsView.verifying_result'),
               ok: true,
               durationMs: 95,
             },
@@ -2090,7 +2079,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         if (latestConvIdRef.current === convId) setLoadingMessages(false);
       }
     },
-    [isRu]
+    [locale]
   );
 
   useEffect(() => {
@@ -2208,6 +2197,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   // empty list's button all come here - an empty draft that becomes a chat on the first message
   const startNewChat = useCallback(() => {
     setActiveAgentId(null);
+    // a fresh chat is not inside the chosen project (that one has its own "New chat"), and with a project chosen
+    // and no chat the centre would show the project's space instead of the new draft
+    if (!lockedChatProjectId) setSelectedProjectId(null);
     setSelectedConv(null);
     setMessages([]);
     setStreamingText('');
@@ -2216,7 +2208,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     setLastTurnChips([]);
     setError(null);
     setDrawerOpen(false);
-  }, []);
+  }, [lockedChatProjectId]);
   useEffect(() => {
     if (newChatSignal > 0) startNewChat();
   }, [newChatSignal, startNewChat]);
@@ -2732,7 +2724,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         id: `init_${Date.now()}`,
         kind: 'status',
         phase: 'context',
-        text: formatChatPhaseLabel('context', isRu),
+        text: formatChatPhaseLabel('context'),
         timestamp: Date.now(),
       };
       setLiveActivities([initialStep]);
@@ -2896,7 +2888,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 notifications_sound: willAutoSpeak ? false : notifCfg.notifications_sound,
                 language: notifCfg.language,
               },
-              isRu: notifCfg.isRu,
             });
           }
 
@@ -2922,7 +2913,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             const delta = String(data.delta || data.text || '');
             if (delta) {
               if (!accumulated) {
-                const res = appendChatStreamStep(turnSteps, 'status', { phase: 'streaming' }, isRu);
+                const res = appendChatStreamStep(turnSteps, 'status', { phase: 'streaming' });
                 if (res.changed) setLiveActivities([...turnSteps]);
               }
               accumulated += delta;
@@ -2960,7 +2951,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             void finalizeTurn(accumulated);
             return;
           }
-          const stepResult = appendChatStreamStep(turnSteps, eventName, data, isRu);
+          const stepResult = appendChatStreamStep(turnSteps, eventName, data);
           if (stepResult.phase) {
             setTypingPhase(stepResult.phase);
           }
@@ -3115,7 +3106,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         : await api.linkTelegram();
       const link = res?.deep_link || res?.url || '';
       if (!link) {
-        throw new Error(isRu ? 'Шлюз не вернул ссылку Telegram' : 'Gateway did not return Telegram link');
+        throw new Error(tx('conversationsView.gateway_did_not_return_telegram'));
       }
       setTelegramDeepLink(link);
       await openExternalUrl(link);
@@ -3124,7 +3115,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     } finally {
       setTelegramBusy(false);
     }
-  }, [isRu]);
+  }, [locale]);
 
   const handleUnlinkTelegram = useCallback(async () => {
     setTelegramBusy(true);
@@ -3150,8 +3141,22 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   };
 
   const effectiveRooms = useMemo<RoomGroup[]>(() => {
-    return buildChannelGroups(conversations, rooms, isRu);
-  }, [rooms, conversations, isRu]);
+    return buildChannelGroups(conversations, rooms);
+  }, [rooms, conversations, locale]);
+  // the source filter's entries: one "Agents" entry for the agents of this computer and the cloud's agents room
+  // (owner 12-16: "inside the filter I see Agents twice")
+  const localAgentCount = enableLocalCoding ? agentSessions.length : 0;
+  const filterRooms = useMemo<RoomGroup[]>(() => {
+    const list = effectiveRooms.map((r) =>
+      r.kind === 'agents' ? { ...r, conversation_count: r.conversation_count + localAgentCount } : r
+    );
+    if (localAgentCount > 0 && !list.some((r) => r.kind === 'agents')) {
+      list.unshift({ id: 'agents', name: tx('conversationsView.agents'), kind: 'agents', conversation_count: localAgentCount, conversations: [] });
+    }
+    return list;
+  }, [effectiveRooms, localAgentCount, locale]);
+  const agentsFilterOn =
+    selectedRoomId === 'agents' || effectiveRooms.some((r) => r.id === selectedRoomId && r.kind === 'agents');
 
   // the hive's residents (owner 12-14): Webbee, the agents on this computer, the agents the cloud sees - one list,
   // each with its state; a click opens it (a local agent here, a cloud one in the Agents room)
@@ -3169,7 +3174,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         name: a.title,
         kind: 'agent',
         state: a.pendingConfirm ? 'wait' : a.running ? 'work' : 'idle',
-        line: a.pendingConfirm ? (isRu ? `ждёт разрешения: ${a.pendingConfirm.tool}` : `waits for a yes: ${a.pendingConfirm.tool}`) : a.running ? lastStatus : undefined,
+        line: a.pendingConfirm ? (tx('conversationsView.waits_for_a_yes', { tool: a.pendingConfirm.tool })) : a.running ? lastStatus : undefined,
         onOpen: () => setActiveAgentId(a.id),
       });
     }
@@ -3187,7 +3192,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       out.push({
         id: `cloud_${g.id}`,
         // a generic name ("Agent (imperal-mcp)" five times) says nothing: such an agent is called by what it does
-        name: agentDisplayName(g, isRu),
+        name: agentDisplayName(g),
         where: agentWhere(g),
         movedAt: g.moved_at || g.updatedAt,
         fullName: [g.name, g.task].filter(Boolean).join(' - '),
@@ -3228,40 +3233,36 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     // who waits for you first, then who works, then the rest
     const order: Record<string, number> = { wait: 0, fail: 1, work: 2, idle: 3 };
     return [out[0], ...out.slice(1).sort((x, y) => order[x.state] - order[y.state])];
-  }, [sending, enableLocalCoding, agentSessions, live?.agents, isRu, shell, onNavigate, conversations, activeAgentId, selectedConv]);
+  }, [sending, enableLocalCoding, agentSessions, live?.agents, locale, shell, onNavigate, conversations, activeAgentId, selectedConv]);
   const hiveUserName = useMemo(() => {
+    const own = (shell?.user?.greet_name || '').trim();
     const nick = (shell?.user?.nickname || '').trim();
     const fromMail = (shell?.user?.email || '').split('@')[0];
     // a service account name is not a person's name: "Good morning, Admin" is said as "Good morning"
-    const raw = [nick, fromMail].find((n) => n && !/^(admin|root|user|test|info|support|owner)$/i.test(n)) || '';
+    const raw = [own, nick, fromMail].find((n) => n && !/^(admin|root|user|test|info|support|owner)$/i.test(n)) || '';
     return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : '';
-  }, [shell?.user?.nickname, shell?.user?.email]);
+  }, [shell?.user?.greet_name, shell?.user?.nickname, shell?.user?.email]);
 
   // inside a project only its agents: the ones given access to it (owner 12-14: "agents not from this project")
-  const projectAgentShares = useMemo(
-    () =>
-      selectedProjectId
-        ? cloudShares.filter(
-            (sh) =>
-              sh.resource_type === 'project' &&
-              sh.resource_id === selectedProjectId &&
-              sh.grantee_kind === 'agent' &&
-              !['revoked', 'declined', 'expired'].includes(String(sh.status || ''))
-          )
-        : [],
-    [cloudShares, selectedProjectId]
+  // the agents given access to a project: they live inside its folder in the sidebar (owner 12-16)
+  const agentSharesOfProject = useCallback(
+    (projectId: string) =>
+      cloudShares.filter(
+        (sh) =>
+          sh.resource_type === 'project' &&
+          sh.resource_id === projectId &&
+          sh.grantee_kind === 'agent' &&
+          !['revoked', 'declined', 'expired'].includes(String(sh.status || ''))
+      ),
+    [cloudShares]
   );
   const filteredAgentSessions = useMemo(() => {
     if (!enableLocalCoding) return [];
     const q = search.trim().toLowerCase();
-    const inProject = selectedProjectId
-      ? agentSessions.filter((a) => {
-          const ids = [a.remoteSessionId, a.id, a.activeRunId, agentCloudId(a)].filter(Boolean) as string[];
-          return projectAgentShares.some((sh) => ids.includes(sh.grantee_id));
-        })
-      : agentSessions;
-    if (!q) return inProject;
-    return inProject.filter(
+    // the Agents section always lists every agent: a project's agents live inside its folder (owner 12-16:
+    // a "Project agents" section under the projects confused - the agents belong in the project itself)
+    if (!q) return agentSessions;
+    return agentSessions.filter(
       (s) =>
         s.title.toLowerCase().includes(q) ||
         (s.project?.name || '').toLowerCase().includes(q) ||
@@ -3269,7 +3270,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         s.mode.toLowerCase().includes(q) ||
         s.slotId.toLowerCase().includes(q)
     );
-  }, [enableLocalCoding, agentSessions, search, selectedProjectId, projectAgentShares]);
+  }, [enableLocalCoding, agentSessions, search]);
 
   const visibleChannelConversations = useMemo(() => {
     if (selectedRoomId === 'agents') return [];
@@ -3289,7 +3290,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           (c) =>
             (c.title || '').toLowerCase().includes(q) ||
             (c.last_message_preview || '').toLowerCase().includes(q) ||
-            getChannelLabel(c as Partial<ConversationSummary> & Record<string, unknown>, isRu)
+            getChannelLabel(c as Partial<ConversationSummary> & Record<string, unknown>)
               .toLowerCase()
               .includes(q) ||
             (c.room_name || '').toLowerCase().includes(q)
@@ -3299,7 +3300,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       if (pinDiff !== 0) return pinDiff;
       return (b.updated_at || '').localeCompare(a.updated_at || '');
     });
-  }, [conversations, effectiveRooms, selectedRoomId, search, isRu, isConvPinned]);
+  }, [conversations, effectiveRooms, selectedRoomId, search, locale, isConvPinned]);
 
   const validProjectIds = useMemo(() => new Set(chatProjects.map((p) => p.id)), [chatProjects]);
 
@@ -3324,13 +3325,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     });
   }, [visibleChannelConversations, getConvProjectId, validProjectIds]);
 
+  // the chats list holds only the chats outside every project: a project's chats live in its card alone
+  // (owner 12-16: a selected project showed its chats twice - in the card and again in this list)
   const filteredConversations = useMemo(() => {
     if (selectedRoomId === 'agents') return [];
-    if (selectedProjectId) {
-      return visibleChannelConversations.filter((c) => getConvProjectId(c) === selectedProjectId);
-    }
     return unassignedConversations;
-  }, [selectedRoomId, selectedProjectId, visibleChannelConversations, unassignedConversations, getConvProjectId]);
+  }, [selectedRoomId, unassignedConversations]);
 
   const upsertAttachmentEntry = useCallback(
     (clientId: string, patch: Partial<UploadedAttachmentEntry> & { name?: string }) => {
@@ -3484,13 +3484,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     async (clientId: string, file: File) => {
       const MAX_BROWSER_UPLOAD_BYTES = MAX_FILE_BUS_UPLOAD_BYTES;
       if (file.size > MAX_BROWSER_UPLOAD_BYTES) {
-        const msg = isRu
-          ? `Файл превышает лимит ${MAX_FILE_MB} МБ: ${file.name || 'file'}`
-          : `File exceeds ${MAX_FILE_MB} MB limit: ${file.name || 'file'}`;
+        const msg = tx('conversationsView.file_exceeds_mb_limit', { MAX_FILE_MB, p: file.name || 'file' });
         upsertAttachmentEntry(clientId, {
           status: 'error',
           progress: undefined,
-          error: isRu ? `Превышен лимит ${MAX_FILE_MB} МБ` : `Exceeds ${MAX_FILE_MB} MB limit`,
+          error: tx('conversationsView.exceeds_mb_limit', { MAX_FILE_MB }),
         });
         setError(msg);
         return;
@@ -3516,7 +3514,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         setError(msg);
       }
     },
-    [isRu, uploadSingleBase64Attachment, upsertAttachmentEntry]
+    [locale, uploadSingleBase64Attachment, upsertAttachmentEntry]
   );
 
   const handleUploadBrowserFiles = useCallback(
@@ -3784,7 +3782,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   }, []);
 
   const chatVoice = useVoiceDictation({
-    isRu,
     onAutoSend: (spoken) => handleSendText(spoken, undefined, true),
     onInsertText: (spoken) => {
       setDraftText((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
@@ -3929,6 +3926,17 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       if (cand.active) {
         const target = resolveThreadDropTargetAt(e.clientX, e.clientY);
         suppressConvClickUntilRef.current = Date.now() + 250;
+        if (cand.agentId) {
+          // an agent dropped on a project: the same "add an agent" window, the agent already picked
+          // (a grant of access is the person's choice of rights, so it is confirmed there, never silent)
+          const proj = target && target !== '__unassigned__' ? chatProjectsRef.current.find((p) => p.id === target) : null;
+          if (proj) {
+            setAddAgentPreselect(cand.agentId);
+            setAddAgentProject({ id: proj.id, name: proj.name });
+          }
+          cancelThreadDrag();
+          return;
+        }
         if (target) {
           dropConvIntoProject(cand.convId, target === '__unassigned__' ? null : target);
           return;
@@ -3970,6 +3978,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     },
     []
   );
+
+  // an agent row drags the same way a chat row does (owner 12-16: agents like chats, dragged into projects)
+  const startAgentPointerDrag = useCallback((e: React.PointerEvent, agentId: string, title: string) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-no-thread-drag="true"], input, textarea')) return;
+    threadDragCandidateRef.current = {
+      convId: `agent:${agentId}`,
+      title,
+      agentId,
+      startX: e.clientX,
+      startY: e.clientY,
+      active: false,
+    };
+  }, []);
 
   const renderConversationRow = (
     conv: ConversationSummary,
@@ -4016,14 +4039,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           startThreadPointerDrag(e, conv);
         }}
         className={`group rounded-xl border transition-all select-none ${
-          nested ? 'px-2 py-1.5' : 'px-2.5 py-2'
-        } ${
-          isDragging
-            ? 'opacity-50 border-[var(--imp-color-primary)]/50 bg-[var(--imp-color-primary)]/8'
-            : active
-              ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/35'
-              : 'border-transparent hover:bg-card/70'
-        }`}
+ nested ? 'px-2 py-1.5' : 'px-2.5 py-2'
+ } ${
+ isDragging
+ ? 'opacity-50 border-primary/50 bg-primary/8'
+ : active
+ ? 'bg-primary/12 border-primary/35'
+ : 'border-transparent hover:bg-card/70'
+ }`}
       >
         {isEditing ? (
           <div className="flex items-center gap-1">
@@ -4036,24 +4059,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 if (e.key === 'Escape') setEditingId(null);
               }}
               autoFocus
-              className="flex-1 min-w-0 bg-app border border-hair rounded px-1.5 py-1 text-xs text-body"
+              data-size="sm" className="control-base flex-1 min-w-0"
             />
             <button
               type="button"
               onClick={() => void handleRenameConversation(conv.id)}
-              className="p-1 text-primary hover:bg-card rounded"
-              aria-label={isRu ? 'Сохранить' : 'Save'}
+              className="p-1 text-primary item-interactive"
+              aria-label={tx('conversationsView.save')}
             >
               <Check className="h-3.5 w-3.5" />
             </button>
           </div>
         ) : (
           <>
-            <div className="flex items-start justify-between gap-1">
-              <div className="flex items-start gap-1 flex-1 min-w-0">
+            <div className="flex items-center justify-between gap-1 min-h-6">
+              <div className="flex items-center gap-1 flex-1 min-w-0">
                 <span
-                  className="mt-0.5 opacity-0 group-hover:opacity-70 transition-opacity cursor-grab active:cursor-grabbing text-subtle shrink-0"
-                  title={isRu ? 'Перетащите чат в проект' : 'Drag chat to a project'}
+                  className="opacity-0 group-hover:opacity-70 transition-opacity cursor-grab active:cursor-grabbing text-subtle shrink-0"
+                  title={tx('conversationsView.drag_chat_to_a_project')}
                   aria-hidden="true"
                 >
                   <GripVertical className="h-3 w-3" />
@@ -4072,23 +4095,23 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   <div
                     className="flex items-center gap-1.5 min-w-0"
                     title={[
-                      originPhrase(chInfo.kind, isRu, chInfo.nameEn),
+                      originPhrase(chInfo.kind, chInfo.name),
                       conv.updated_at ? formatIsoShort(conv.updated_at) : '',
-                      convProject && !nested && !selectedProjectId ? `${isRu ? 'проект' : 'project'} ${convProject.name}` : '',
+                      convProject && !nested && !selectedProjectId ? `${tx('conversationsView.project')} ${convProject.name}` : '',
                       shareSummary?.shared
-                        ? `${isRu ? 'общий' : 'shared'}${shareRecipientsText ? `: ${shareRecipientsText}${shareExtraCount > 0 ? ` +${shareExtraCount}` : ''}` : ''}`
+                        ? `${tx('conversationsView.shared')}${shareRecipientsText ? `: ${shareRecipientsText}${shareExtraCount > 0 ? ` +${shareExtraCount}` : ''}` : ''}`
                         : '',
                     ]
                       .filter(Boolean)
                       .join(' · ')}
                   >
                     {isPinned && (
-                      <Pin className="h-3 w-3 text-primary shrink-0 fill-current" aria-label={isRu ? 'Закреплён' : 'Pinned'} />
+                      <Pin className="h-3 w-3 text-primary shrink-0 fill-current" aria-label={tx('conversationsView.pinned')} />
                     )}
                     {SURFACE_ICON[chInfo.kind] || <MessageSquare className="h-3.5 w-3.5 text-muted shrink-0" />}
                     <span className="flex-1 min-w-0 text-xs font-medium text-body truncate">{conv.title}</span>
                     {shareSummary?.shared && (
-                      <Users data-testid={`conv-shared-badge-${conv.id}`} className="h-3 w-3 text-primary shrink-0" aria-label={isRu ? 'Общий' : 'Shared'} />
+                      <Users data-testid={`conv-shared-badge-${conv.id}`} className="h-3 w-3 text-primary shrink-0" aria-label={tx('conversationsView.shared_2')} />
                     )}
                     {conv.updated_at && (
                       <span className="shrink-0 text-2xs text-subtle tabular-nums group-hover:hidden">{formatIsoShort(conv.updated_at)}</span>
@@ -4099,10 +4122,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               <div
                 data-no-thread-drag="true"
                 className={`${
-                  isAssigningProject || isConfirmingDelete
-                    ? 'flex'
-                    : 'hidden group-hover:flex group-focus-within:flex'
-                } items-center gap-0.5 shrink-0`}
+ isAssigningProject || isConfirmingDelete
+ ? 'flex'
+ : 'hidden group-hover:flex group-focus-within:flex'
+ } items-center gap-0.5 shrink-0`}
               >
                 <button
                   type="button"
@@ -4111,19 +4134,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     e.stopPropagation();
                     void handleTogglePinConversation(conv);
                   }}
-                  className={`p-1 rounded transition-colors ${
-                    isPinned
-                      ? 'text-primary bg-[var(--imp-color-primary)]/12'
-                      : 'text-muted hover:text-body hover:bg-card'
-                  }`}
+                  data-size="xs" className={`icon-btn button-ghost ${isPinned ? 'text-primary' : ''}`}
                   title={
                     isPinned
-                      ? isRu
-                        ? 'Открепить тред'
-                        : 'Unpin thread'
-                      : isRu
-                        ? 'Закрепить тред'
-                        : 'Pin thread'
+                      ? tx('conversationsView.unpin_thread')
+                      : tx('conversationsView.pin_thread')
                   }
                   aria-label={isPinned ? 'Unpin' : 'Pin'}
                 >
@@ -4139,13 +4154,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       prev === conv.id ? null : conv.id
                     );
                   }}
-                  className={`p-1 rounded transition-colors ${
-                    isAssigningProject || convProject
-                      ? 'text-primary hover:bg-card'
-                      : 'text-muted hover:text-body hover:bg-card'
-                  }`}
-                  title={isRu ? 'Переместить в проект' : 'Move to project'}
-                  aria-label={isRu ? 'Переместить в проект' : 'Move to project'}
+                  data-size="xs" className={`icon-btn button-ghost ${isAssigningProject || convProject ? 'text-primary' : ''}`}
+                  title={tx('conversationsView.move_to_project')}
+                  aria-label={tx('conversationsView.move_to_project')}
                 >
                   <Folder className="h-3 w-3" />
                 </button>
@@ -4160,16 +4171,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       resource_type: 'conversation',
                       resource_id: conv.id,
                       resource_label: conv.title,
-                      subtitle: isRu ? 'История чата' : 'Chat history',
+                      subtitle: tx('conversationsView.chat_history'),
                     });
                   }}
-                  className={`p-1 rounded transition-colors ${
-                    shareSummary?.shared
-                      ? 'text-primary bg-[var(--imp-color-primary)]/12'
-                      : 'text-muted hover:text-primary hover:bg-card'
-                  }`}
-                  title={isRu ? 'Поделиться историей чата' : 'Share chat history'}
-                  aria-label={isRu ? 'Поделиться чатом' : 'Share chat'}
+                  data-size="xs" className={`icon-btn button-ghost ${shareSummary?.shared ? 'text-primary' : ''}`}
+                  title={tx('conversationsView.share_chat_history')}
+                  aria-label={tx('conversationsView.share_chat')}
                 >
                   <Share2 className="h-3 w-3" />
                 </button>
@@ -4182,7 +4189,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     setEditingId(conv.id);
                     setEditTitle(conv.title);
                   }}
-                  className="p-1 rounded text-muted hover:text-body hover:bg-card"
+                  data-size="xs" className="button-ghost icon-btn"
                   title={t('chat.rename')}
                   aria-label={t('chat.rename')}
                 >
@@ -4198,7 +4205,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       prev === conv.id ? null : conv.id
                     );
                   }}
-                  className="p-1 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card"
+                  data-size="xs" className="button-ghost-danger icon-btn"
                   title={t('chat.delete')}
                   aria-label={t('chat.delete')}
                 >
@@ -4211,18 +4218,18 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             {isAssigningProject && (
               <div
                 data-testid={`conv-project-picker-${conv.id}`}
-                className="mt-1.5 pt-1.5 border-t border-hair flex flex-wrap items-center gap-1"
+                className="mt-1.5 pt-1.5 border-t divide-hairline flex flex-wrap items-center gap-1"
               >
                 <button
                   type="button"
                   onClick={() => void handleAssignConversationProject(conv.id, null)}
                   className={`px-1.5 py-0.5 rounded text-2xs border transition-colors ${
-                    !convProjectId
-                      ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-medium'
-                      : 'border-hair bg-app text-muted hover:text-body'
-                  }`}
+ !convProjectId
+ ? 'state-selected text-body font-medium'
+ : 'border-hair bg-app text-muted hover:text-body'
+ }`}
                 >
-                  {isRu ? 'Без проекта' : 'No project'}
+                  {tx('conversationsView.no_project')}
                 </button>
                 {chatProjects.map((proj) => (
                   <button
@@ -4232,10 +4239,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       void handleAssignConversationProject(conv.id, proj.id)
                     }
                     className={`px-1.5 py-0.5 rounded text-2xs border transition-colors truncate max-w-[120px] ${
-                      convProjectId === proj.id
-                        ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-medium'
-                        : 'border-hair bg-app text-muted hover:text-body'
-                    }`}
+ convProjectId === proj.id
+ ? 'state-selected text-body font-medium'
+ : 'border-hair bg-app text-muted hover:text-body'
+ }`}
                   >
                     {proj.name}
                   </button>
@@ -4246,10 +4253,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     setAssigningProjectConvId(null);
                     setCreatingProject(true);
                   }}
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-2xs text-primary hover:bg-card"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 item-interactive text-2xs text-primary"
                 >
                   <Plus className="h-2.5 w-2.5" />
-                  <span>{isRu ? 'Проект' : 'New'}</span>
+                  <span>{tx('conversationsView.new')}</span>
                 </button>
               </div>
             )}
@@ -4258,26 +4265,26 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             {isConfirmingDelete && (
               <div
                 data-testid={`conv-delete-confirm-${conv.id}`}
-                className="mt-1.5 pt-1.5 border-t border-[var(--imp-color-danger)]/30 flex items-center justify-between gap-1.5 text-xs"
+                className="mt-1.5 pt-1.5 border-t border-danger/30 flex items-center justify-between gap-1.5 text-xs"
               >
-                <span className="text-[var(--imp-color-danger)] font-medium truncate">
-                  {isRu ? 'Удалить чат?' : 'Delete chat?'}
+                <span className="text-danger font-medium truncate">
+                  {tx('conversationsView.delete_chat')}
                 </span>
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => setDeletingConvId(null)}
-                    className="px-2 py-0.5 rounded border border-hair bg-app text-muted hover:text-body"
+                    data-size="xs" className="button-base button-secondary"
                   >
-                    {isRu ? 'Отмена' : 'Cancel'}
+                    {tx('conversationsView.cancel')}
                   </button>
                   <button
                     type="button"
                     data-testid={`conv-delete-confirm-yes-${conv.id}`}
                     onClick={() => void handleDeleteConversation(conv.id)}
-                    className="px-2 py-0.5 rounded bg-[var(--imp-color-danger)] text-white font-semibold hover:opacity-90"
+                    data-size="xs" className="button-base button-danger"
                   >
-                    {isRu ? 'Удалить' : 'Delete'}
+                    {tx('conversationsView.delete')}
                   </button>
                 </div>
               </div>
@@ -4288,13 +4295,233 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     );
   };
 
+  // one agent card, the same in the Agents section and inside a project's folder (owner 12-16: the agents in a
+  // project keep their card - its look and what it can do - and stand apart from the chats around them)
+  type OtherAgent = { id: string; name: string; resident?: Resident };
+  const agentCardClass = (active: boolean, _inProject?: boolean) =>
+    // a flat row like every other row of the list; the open one wears the selected state (owner 12-16: calm, flat lists)
+    `group item-interactive border px-2.5 py-1.5 select-none ${active ? 'state-selected' : 'border-transparent'}`;
+  const agentStateInk = (state?: string) =>
+    state === 'work' ? 'text-[var(--imp-status-work-ink)]' : state === 'wait' ? 'text-[var(--imp-status-wait-ink)]' : 'text-subtle';
+
+  const renderAgentCard = (sess: AgentSessionRuntimeState, opts: { inProject?: boolean } = {}) => {
+    const inProject = Boolean(opts.inProject);
+    const isActive = activeAgentId === sess.id;
+    const isConfirmingAgentClose = deletingAgentId === sess.id;
+    const agentResourceId = agentCloudId(sess) || sess.id;
+    const agentShareSummary = computeShareSummaryForResource('agent', agentResourceId, cloudShares);
+    // what this agent may touch: shares given TO it, by any of its ids (owner 12-13)
+    const agentIds = new Set([sess.remoteSessionId, sess.id, sess.activeRunId].filter(Boolean) as string[]);
+    const agentAccess = cloudShares.filter(
+      (sh) =>
+        sh.grantee_kind === 'agent' &&
+        agentIds.has(sh.grantee_id) &&
+        !['revoked', 'declined', 'expired'].includes(String(sh.status || ''))
+    );
+    const state = sess.pendingConfirm ? 'wait' : sess.running ? 'work' : 'idle';
+    return (
+      <div
+        key={sess.id}
+        data-testid={inProject ? `project-agent-item-${sess.id}` : `agent-session-item-${sess.id}`}
+        onPointerDown={(e) => startAgentPointerDrag(e, agentResourceId, sess.title)}
+        className={agentCardClass(isActive, inProject)}
+      >
+        <div className="flex items-center justify-between gap-1.5 min-h-6">
+          <button
+            type="button"
+            onClick={() => {
+              if (Date.now() < suppressConvClickUntilRef.current) return; // the end of a drag, not a click
+              setActiveAgentId(sess.id);
+              if (sess.project) onSelectProject?.(sess.project);
+              setDrawerOpen(false);
+            }}
+            title={[
+              sess.project ? `${tx('conversationsView.folder')} ${sess.project.name}` : tx('conversationsView.no_folder'),
+              sess.mode === 'autopilot' ? (tx('conversationsView.autopilot')) : sess.mode === 'plan' ? (tx('conversationsView.plan')) : tx('conversationsView.default_mode'),
+              agentShareSummary?.shared ? `${tx('conversationsView.shared')}: ${agentShareSummary.recipients.map((r) => r.label).join(', ')}` : '',
+              agentAccess.length ? `${tx('conversationsView.access')}: ${agentAccess.map((sh) => sh.resource_label || sh.resource_id).join(', ')}` : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+            className="flex-1 min-w-0 text-left flex items-center gap-1.5"
+          >
+            {/* one line, the same grid as a chat row (owner 12-14: "everything aligned"); its state is its cell */}
+            <HiveCell resident={{ id: sess.id, name: sess.title, kind: 'agent', state }} size={16} />
+            <span className="flex-1 min-w-0 truncate text-xs font-medium text-body">{sess.title}</span>
+            {/* what it IS (quiet, not buttons); on hover the place goes to what you can DO (owner 12-14) */}
+            {!isConfirmingAgentClose && (inProject || agentShareSummary?.shared || agentAccess.length > 0) && (
+              <span className="shrink-0 inline-flex items-center gap-1.5 text-2xs text-subtle tabular-nums group-hover:hidden group-focus-within:hidden">
+                {inProject && <span className={agentStateInk(state)}>{agentStateWord(state, undefined)}</span>}
+                {!inProject && agentShareSummary?.shared && (
+                  <span className="inline-flex items-center gap-0.5" aria-label={tx('conversationsView.shared')}>
+                    <Users className="h-3 w-3" />
+                    {agentShareSummary.recipients.length}
+                  </span>
+                )}
+                {!inProject && agentAccess.length > 0 && (
+                  <span className="inline-flex items-center gap-0.5" aria-label={tx('conversationsView.access')}>
+                    <ShieldCheck className="h-3 w-3" />
+                    {agentAccess.length}
+                  </span>
+                )}
+              </span>
+            )}
+          </button>
+          <div className={`${isConfirmingAgentClose ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'} items-center gap-0.5 shrink-0`}>
+            <button
+              type="button"
+              data-testid={`agent-share-btn-${sess.id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setDeletingAgentId(null);
+                setShareModalTarget({
+                  resource_type: 'agent',
+                  resource_id: agentResourceId,
+                  resource_label: sess.title,
+                  subtitle: sess.project?.name || (tx('conversationsView.webbee_code_agent')),
+                });
+              }}
+              data-size="xs" className="button-ghost icon-btn hover:text-primary shrink-0"
+              title={tx('conversationsView.share_agent_with_team')}
+              aria-label={tx('conversationsView.share_agent')}
+            >
+              <Share2 className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              data-testid={`agent-delete-btn-${sess.id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setDeletingAgentId((prev) => (prev === sess.id ? null : sess.id));
+              }}
+              data-size="xs" className="button-ghost-danger icon-btn shrink-0"
+              title={t('machine.close_tab')}
+              aria-label={t('machine.close_tab')}
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+        {isConfirmingAgentClose && (
+          <div
+            data-testid={`agent-delete-confirm-${sess.id}`}
+            className="mt-1.5 pt-1.5 border-t border-danger/30 flex items-center justify-between gap-1.5 text-xs"
+          >
+            <span className="text-danger font-medium truncate">{tx('conversationsView.close_agent')}</span>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setDeletingAgentId(null)}
+                data-size="xs" className="button-base button-secondary"
+              >
+                {tx('conversationsView.cancel')}
+              </button>
+              <button
+                type="button"
+                data-testid={`agent-delete-confirm-yes-${sess.id}`}
+                onClick={() => {
+                  handleCloseAgentSession(sess.id);
+                  setDeletingAgentId(null);
+                }}
+                data-size="xs" className="button-base button-danger"
+              >
+                {tx('conversationsView.remove')}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderOtherAgentCard = (o: OtherAgent, opts: { inProject?: boolean } = {}) => (
+    <button
+      key={`other_${o.id}`}
+      type="button"
+      data-testid={opts.inProject ? `project-agent-other-${o.id}` : `agent-other-${o.id}`}
+      onPointerDown={(e) => startAgentPointerDrag(e, o.id, o.name)}
+      onClick={() =>
+        Date.now() < suppressConvClickUntilRef.current
+          ? undefined
+          : o.resident?.onOpen
+            ? o.resident.onOpen()
+            : (requestOpenAgent(o.id), onNavigate ? onNavigate('agents') : shell?.setActiveNav?.('agents'))
+      }
+      title={o.resident?.fullName || o.name}
+      className={`w-full flex items-center gap-1.5 text-left ${agentCardClass(Boolean(o.resident?.active), Boolean(opts.inProject))}`}
+    >
+      <HiveCell resident={o.resident || { id: o.id, name: o.name, kind: 'agent', state: 'idle' }} size={opts.inProject ? 20 : 16} />
+      <span className="flex-1 min-w-0 truncate text-xs font-medium text-body">{o.name}</span>
+      <span className={`shrink-0 text-2xs tabular-nums ${agentStateInk(o.resident?.state)}`}>
+        {agentStateWord(o.resident?.state, o.resident?.movedAt)}
+      </span>
+    </button>
+  );
+
+  // a project's agents for its folder: the ones on this computer as their full cards, the rest (cloud, MCP) by
+  // their share
+  const agentsOfProject = (projectId: string): { local: AgentSessionRuntimeState[]; others: OtherAgent[] } => {
+    const shares = agentSharesOfProject(projectId);
+    if (!shares.length) return { local: [], others: [] };
+    const granted = new Set(shares.map((sh) => sh.grantee_id));
+    const idsOf = (a: AgentSessionRuntimeState) => [a.remoteSessionId, a.id, a.activeRunId, agentCloudId(a)].filter(Boolean) as string[];
+    const local = enableLocalCoding ? agentSessions.filter((a) => idsOf(a).some((id) => granted.has(id))) : [];
+    const localIds = new Set(local.flatMap(idsOf));
+    const others = shares
+      .filter((sh) => !localIds.has(sh.grantee_id))
+      .map((sh) => {
+        const name = (sh.grantee_label || sh.grantee_id).replace(/@.*/, '');
+        const found = residents.find((r) => r.sessionId === sh.grantee_id || r.id === `cloud_${sh.grantee_id}`);
+        return {
+          id: sh.grantee_id,
+          name,
+          resident: found || {
+            id: `cloud_${sh.grantee_id}`,
+            name,
+            kind: 'agent' as const,
+            state: 'idle' as const,
+            where: sh.grantee_id.startsWith('mcp-') ? ('mcp' as const) : ('cloud' as const),
+          },
+        };
+      });
+    return { local, others };
+  };
+
+  // the agents in no project - the sidebar's "Unassigned agents" and the project space's "can be added" (one rule)
+  const unassignedAgents = (): { local: AgentSessionRuntimeState[]; others: OtherAgent[]; any: boolean } => {
+    const inSomeProject = new Set(chatProjects.flatMap((p) => agentSharesOfProject(p.id).map((sh) => sh.grantee_id)));
+    const allOthers: OtherAgent[] = residents
+      .filter((r) => r.id.startsWith('cloud_'))
+      .map((r) => ({ id: r.id.replace(/^cloud_/, ''), name: r.name, resident: r }));
+    const local = filteredAgentSessions.filter(
+      (a) => ![a.remoteSessionId, a.id, a.activeRunId, agentCloudId(a)].some((id) => id && inSomeProject.has(id))
+    );
+    const others = allOthers.filter((o) => !inSomeProject.has(o.id) && !(o.resident?.sessionId && inSomeProject.has(o.resident.sessionId)));
+    return { local, others, any: filteredAgentSessions.length + allOthers.length > 0 };
+  };
+
+  // a project chosen in the sidebar: the sidebar shows only that project and the centre its space, with what can be
+  // added to it (owner 12-16: "inside a project nothing else distracts; a cross brings back all chats and agents")
+  const projectMode = !lockedChatProjectId && Boolean(selectedProjectId) && chatProjects.some((p) => p.id === selectedProjectId);
+  const closeProject = () => {
+    setSelectedProjectId(null);
+    setActiveAgentId(null);
+    setSelectedConv(null);
+  };
+
+  // a project chosen in the sidebar with no chat and no agent open: its co-working space fills the centre
+  const projectHome =
+    !lockedChatProjectId && !activeAgent && !selectedConv && selectedProjectId
+      ? chatProjects.find((p) => p.id === selectedProjectId) || null
+      : null;
+
   return (
     <div className="flex h-full min-h-0 w-full bg-app overflow-hidden relative">
       {/* Floating ghost pill when dragging a conversation thread across sidebar projects */}
       {threadDragGhost && (
         <div
           data-testid="thread-drag-ghost"
-          className="pointer-events-none fixed z-[90] flex items-center gap-2 max-w-[230px] rounded-xl border border-[var(--imp-color-primary)]/70 bg-panel/95 px-2.5 py-1.5 shadow-xl backdrop-blur-xs text-xs text-body"
+          className="pointer-events-none fixed z-[90] flex items-center gap-2 max-w-[230px] rounded-xl border border-primary/70 bg-panel/95 px-2.5 py-1.5 shadow-xl backdrop-blur-xs text-xs text-body"
           style={{
             left: `${threadDragGhost.x + 14}px`,
             top: `${threadDragGhost.y - 16}px`,
@@ -4303,11 +4530,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           <GripVertical className="h-3.5 w-3.5 text-primary shrink-0" />
           <span className="truncate font-medium">{threadDragGhost.title}</span>
           {dragTargetProjectId && (
-            <span className="shrink-0 rounded-md bg-[var(--imp-color-primary)]/15 px-1.5 py-0.5 text-2xs font-medium text-primary max-w-[96px] truncate">
+            <span className="shrink-0 rounded-md bg-primary/15 px-1.5 py-0.5 text-2xs font-medium text-primary max-w-[96px] truncate">
               {dragTargetProjectId === '__unassigned__'
-                ? isRu
-                  ? 'Без проекта'
-                  : 'Unassigned'
+                ? tx('conversationsView.unassigned')
                 : chatProjects.find((p) => p.id === dragTargetProjectId)?.name || ''}
             </span>
           )}
@@ -4325,51 +4550,35 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       <aside
         data-testid="conversations-sidebar-drawer"
         className={`${
-          lockedChatProjectId
-            ? 'hidden'
-            : drawerOpen
-              ? 'fixed inset-y-0 left-0 z-40 flex w-[min(84vw,18.5rem)] max-w-full shadow-2xl imp-mobile-drawer'
-              : 'hidden lg:flex relative'
-        } shrink-0 flex-col border-r border-hair bg-panel min-h-0 overflow-x-hidden`}
+ lockedChatProjectId
+ ? 'hidden'
+ : drawerOpen
+ ? 'fixed inset-y-0 left-0 z-40 flex w-[min(84vw,18.5rem)] max-w-full shadow-2xl imp-mobile-drawer'
+ : 'hidden lg:flex relative'
+ } shrink-0 flex-col border-r border-hair bg-panel min-h-0 overflow-x-hidden`}
         style={drawerOpen ? undefined : { width: historyWidth }}
         aria-label={t('nav.conversation')}
       >
-        <div className="h-14 px-3 border-b border-hair flex items-center justify-between gap-1.5 shrink-0">
+        <div className="h-14 px-3 border-b divide-hairline flex items-center justify-between gap-1.5 shrink-0">
           <div className="flex-1 min-w-0">
-            <DButton
-              node={{
-                id: 'conversations-new-chat-btn',
-                type: 'Button',
-                props: {
-                  label: t('chat.new'),
-                  variant: 'primary',
-                  size: 'sm',
-                  icon: 'Plus',
-                  full_width: true,
-                  on_click: { action: 'call', function: 'new_chat' },
-                },
-              }}
-              onAction={startNewChat}
-            />
+            {/* one door to start anything (owner 12-16: "New chat" + "Agent" side by side confused people):
+                it opens a plain choice - a chat or an agent; with no agents on this computer it is the chat at once */}
+            <span data-testid="conversations-start-new-btn" className="block">
+              <KitButton
+                id="conversations-start-new-btn"
+                label={t('start.new')}
+                icon="Plus"
+                variant="primary"
+                fullWidth
+                onPress={() => (enableLocalCoding ? setStartNewOpen(true) : startNewChat())}
+              />
+            </span>
           </div>
-          {enableLocalCoding && (
-            <button
-              type="button"
-              data-testid="deploy-local-agent-btn"
-              onClick={() => void handleDeployAgentInPickedFolder()}
-              className="min-h-[36px] px-2.5 inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--imp-color-primary)]/40 bg-[var(--imp-color-primary)]/10 text-primary hover:bg-[var(--imp-color-primary)]/18 text-xs font-semibold transition-colors shrink-0"
-              title={isRu ? 'Новый агент в папке на этом компьютере' : 'New agent in a folder on this computer'}
-              aria-label={isRu ? 'Новый агент' : 'New agent'}
-            >
-              <Bot className="h-3.5 w-3.5" />
-              <span>{isRu ? 'Агент' : 'Agent'}</span>
-            </button>
-          )}
           {listFailed && <button
             type="button"
             onClick={() => loadConversations()}
             disabled={loadingList}
-            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-hair bg-app text-muted hover:text-body transition-colors shrink-0"
+            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center surface border text-muted hover:text-body transition-colors shrink-0"
             title={t('chat.refresh')}
             aria-label={t('chat.refresh')}
           >
@@ -4379,7 +4588,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             <button
               type="button"
               onClick={() => setDrawerOpen(false)}
-              className="lg:hidden min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-hair bg-app text-muted hover:text-body shrink-0"
+              className="lg:hidden min-h-[36px] min-w-[36px] inline-flex items-center justify-center surface border text-muted hover:text-body shrink-0"
               aria-label="Close"
             >
               <X className="h-3.5 w-3.5" />
@@ -4387,73 +4596,59 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           )}
         </div>
 
-        <div className="px-3 py-2 border-b border-hair flex flex-col gap-2">
-          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-app border border-hair focus-within:border-[var(--imp-color-primary)]">
-            <Search className="h-3.5 w-3.5 text-muted shrink-0" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t('chat.search')}
-              className="w-full bg-transparent text-xs text-body placeholder:text-subtle focus:outline-none"
-            />
-          </div>
-
-          <div className={`${lockedChatProjectId ? 'hidden' : 'flex'} flex-col gap-1`} aria-label={t('chat.rooms')} data-testid="channels-filter-bar">
-            <div ref={surfaceMenuRef} className="relative">
-            <button
-              type="button"
-              data-testid="surface-filter-btn"
-              onClick={() => setSurfaceMenuOpen((v) => !v)}
-              title={isRu ? 'Показать чаты только из одного места: агенты, десктоп, панель, Telegram…' : 'Show chats from one place only: agents, desktop, panel, Telegram…'}
-              className="w-full flex items-center gap-2 h-8 px-2.5 rounded-lg border border-hair bg-app text-xs text-muted hover:text-body transition-colors"
-            >
-              <span className="font-medium text-body truncate">
-                {selectedRoomId === 'all'
-                  ? t('chat.all_rooms')
-                  : selectedRoomId === 'agents'
-                    ? isRu ? 'Агенты' : 'Agents'
-                    : effectiveRooms.find((r) => r.id === selectedRoomId)?.name || t('chat.all_rooms')}
-              </span>
-              <ChevronDown className={`h-3.5 w-3.5 ml-auto shrink-0 transition-transform ${surfaceMenuOpen ? 'rotate-180' : ''}`} />
-            </button>
-            {surfaceMenuOpen && (
+        <div className="px-3 py-2 border-b divide-hairline flex flex-col gap-2">
+          {/* one field: the search, and the source filter inside it on the right (owner 12-16) */}
+          <div ref={surfaceMenuRef} className="relative" data-testid="channels-filter-bar">
+            <div data-size="sm" className="control-base flex items-center gap-2 focus-within:border-primary">
+              <Search className="h-3.5 w-3.5 text-muted shrink-0" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t('chat.search')}
+                className="flex-1 min-w-0 bg-transparent text-body placeholder:text-subtle focus:outline-none"
+              />
+              {!lockedChatProjectId && (
+                <button
+                  type="button"
+                  data-testid="surface-filter-btn"
+                  onClick={() => setSurfaceMenuOpen((v) => !v)}
+                  title={tx('conversationsView.show_chats_from_one_place')}
+                  aria-label={t('chat.rooms')}
+                  aria-expanded={surfaceMenuOpen}
+                  data-size="xs" className={`button-base button-ghost shrink-0 max-w-[50%] ${selectedRoomId !== 'all' ? 'text-primary' : ''}`}
+                >
+                  {selectedRoomId !== 'all' && (
+                    <span className="truncate text-2xs font-medium px-0.5">
+                      {filterRooms.find((r) => r.id === selectedRoomId)?.name || t('chat.all_rooms')}
+                    </span>
+                  )}
+                  <ListFilter className="h-3.5 w-3.5 shrink-0" />
+                </button>
+              )}
+            </div>
+            {surfaceMenuOpen && !lockedChatProjectId && (
             <div
               className="absolute left-0 right-0 top-full mt-1 z-30 rounded-xl border border-hair bg-panel shadow-xl p-1 flex flex-col gap-0.5 [&>button]:w-full [&>button]:justify-start [&>button]:border-transparent [&>button]:py-1.5 [&>button>span:last-child]:ml-auto"
               onClick={() => setSurfaceMenuOpen(false)}
+              aria-label={t('chat.rooms')}
             >
               <button
                 type="button"
                 onClick={() => setSelectedRoomId('all')}
                 className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs border transition-colors ${
-                  selectedRoomId === 'all'
-                    ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold border-[var(--imp-color-primary)]/35'
-                    : 'bg-app text-muted border-hair hover:text-body'
-                }`}
+ selectedRoomId === 'all'
+ ? 'bg-primary/14 text-body font-semibold border-primary/35'
+ : 'bg-app text-muted border-hair hover:text-body'
+ }`}
               >
                 <Hash className="h-3 w-3 text-primary shrink-0" />
                 <span>{t('chat.all_rooms')}</span>
                 <span className="text-2xs font-mono opacity-80">
-                  {conversations.length + (enableLocalCoding ? agentSessions.length : 0)}
+                  {conversations.length + localAgentCount}
                 </span>
               </button>
-              {enableLocalCoding && agentSessions.length > 0 && (
-                <button
-                  type="button"
-                  data-testid="channel-chip-agents"
-                  onClick={() => setSelectedRoomId('agents')}
-                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs border transition-colors ${
-                    selectedRoomId === 'agents'
-                      ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold border-[var(--imp-color-primary)]/35'
-                      : 'bg-app text-muted border-hair hover:text-body'
-                  }`}
-                >
-                  {SURFACE_ICON.agents}
-                  <span>{isRu ? 'Агенты' : 'Agents'}</span>
-                  <span className="text-2xs font-mono opacity-80">{agentSessions.length}</span>
-                </button>
-              )}
-              {effectiveRooms.map((room) => {
+              {filterRooms.map((room) => {
                 const activeRoom = selectedRoomId === room.id;
                 return (
                   <button
@@ -4462,10 +4657,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     data-testid={`channel-chip-${room.kind}`}
                     onClick={() => setSelectedRoomId(room.id)}
                     className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs border transition-colors max-w-full ${
-                      activeRoom
-                        ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold border-[var(--imp-color-primary)]/35'
-                        : 'bg-app text-muted border-hair hover:text-body'
-                    }`}
+ activeRoom
+ ? 'bg-primary/14 text-body font-semibold border-primary/35'
+ : 'bg-app text-muted border-hair hover:text-body'
+ }`}
                   >
                     {SURFACE_ICON[room.kind] || <MessageSquare className="h-3 w-3 text-muted shrink-0" />}
                     <span className="truncate">{room.name}</span>
@@ -4475,17 +4670,28 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               })}
             </div>
             )}
-            </div>
           </div>
         </div>
 
         <div className="flex-1 overflow-y-auto px-2 pb-2 flex flex-col">
           {/* Chat Projects (create, work in, group conversations) */}
           <div className={`${lockedChatProjectId ? 'hidden' : ''} ${sidebarSectionClass}`} data-testid="chat-projects-section">
+            {projectMode && (
+              <div className="pb-1.5" data-testid="project-mode-back">
+                <KitButton
+                  id="project-mode-back-btn"
+                  label={tx('conversationsView.all_chats_and_agents')}
+                  icon="ArrowLeft"
+                  variant="ghost"
+                  fullWidth
+                  onPress={closeProject}
+                />
+              </div>
+            )}
+            {!projectMode && (
             <SidebarSectionHeader
-              isRu={isRu}
               icon={<Folder />}
-              title={isRu ? 'Проекты' : 'Projects'}
+              title={tx('conversationsView.projects')}
               count={chatProjects.length}
               open={projectsOpen}
               onToggle={toggleProjects}
@@ -4495,18 +4701,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   <CloudSyncBadge
                     mode={projectsSyncMode}
                     error={projectsSyncError}
-                    isRu={isRu}
                     compact
-                    what={{ ru: 'Проекты', en: 'Projects' }}
+                    what={tx('cloudSyncBadge.what.projects')}
                     onRetry={() => void syncProjectsFromCloud()}
                     testId="chat-projects-local-badge"
                   />
                 ) : undefined
               }
               action={{
-                label: isRu ? 'Новый' : 'New',
-                icon: <FolderPlus />,
-                title: isRu ? 'Создать проект, чтобы собрать в нём чаты' : 'Create a project to group chats',
+                label: tx('conversationsView.new_2'),
+                title: tx('conversationsView.create_a_project_to_group'),
                 testId: 'chat-new-project-btn',
                 onClick: () => {
                   setCreatingProject((v) => !v);
@@ -4514,12 +4718,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 },
               }}
             />
-            {projectsOpen && (<>
+            )}
+            {(projectsOpen || projectMode) && (<>
             {creatingProject && (
               <form
                 onSubmit={(e) => handleCreateChatProject(e)}
                 data-testid="chat-create-project-form"
-                className="px-1 py-1 rounded-lg border border-[var(--imp-color-primary)]/40 bg-app flex items-center gap-1"
+                className="px-1 py-1 rounded-lg border border-primary/40 bg-app flex items-center gap-1"
               >
                 <input
                   type="text"
@@ -4532,16 +4737,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       setNewProjectName('');
                     }
                   }}
-                  placeholder={isRu ? 'Название проекта...' : 'Project name...'}
+                  placeholder={tx('conversationsView.project_name')}
                   autoFocus
                   className="flex-1 min-w-0 bg-transparent px-1.5 py-0.5 text-xs text-body placeholder:text-subtle focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={!newProjectName.trim()}
-                  className="p-1 rounded text-primary hover:bg-card disabled:opacity-40"
-                  title={isRu ? 'Создать' : 'Create'}
-                  aria-label={isRu ? 'Создать проект' : 'Create project'}
+                  data-size="xs" className="icon-btn button-ghost text-primary"
+                  title={tx('conversationsView.create')}
+                  aria-label={tx('conversationsView.create_project')}
                 >
                   <Check className="h-3.5 w-3.5" />
                 </button>
@@ -4551,9 +4756,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     setCreatingProject(false);
                     setNewProjectName('');
                   }}
-                  className="p-1 rounded text-muted hover:text-body hover:bg-card"
-                  title={isRu ? 'Отмена' : 'Cancel'}
-                  aria-label={isRu ? 'Отмена' : 'Cancel'}
+                  data-size="xs" className="button-ghost icon-btn"
+                  title={tx('conversationsView.cancel')}
+                  aria-label={tx('conversationsView.cancel')}
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -4564,10 +4769,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               <EmptyActions
                 compact
                 testId="chat-projects-empty"
-                hint={isRu ? 'Проект собирает чаты, агентов, людей и файлы' : 'A project brings chats, agents, people and files together'}
+                hint={tx('conversationsView.a_project_brings_chats_agents')}
                 actions={[
                   {
-                    label: isRu ? 'Создать проект' : 'Create project',
+                    label: tx('conversationsView.create_project'),
                     icon: <FolderPlus />,
                     onClick: () => {
                       setCreatingProject(true);
@@ -4579,13 +4784,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             )}
             {chatProjects.length > 0 && (
               <div className="flex flex-col gap-1" data-testid="chat-projects-tree">
-                {chatProjects.map((proj) => {
+                {(projectMode ? chatProjects.filter((p) => p.id === selectedProjectId) : chatProjects).map((proj) => {
                   const projectConvs = conversationsByProject[proj.id] || [];
+                  const projAgents = agentsOfProject(proj.id);
                   const isProjActive = selectedProjectId === proj.id;
-                  const isExpanded =
-                    search.trim().length > 0
+                  const isExpanded = projectMode ||
+                    (search.trim().length > 0
                       ? projectConvs.length > 0 || Boolean(expandedProjects[proj.id])
-                      : expandedProjects[proj.id] ?? true;
+                      : expandedProjects[proj.id] ?? true);
                   const isDropTarget = dragTargetProjectId === proj.id;
                   const projShareSummary = computeShareSummaryForResource(
                     'project',
@@ -4603,34 +4809,38 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       data-testid={`chat-project-item-${proj.id}`}
                       data-thread-drop-target={proj.id}
                       className={`rounded-xl border transition-colors ${
-                        isDropTarget
-                          ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 shadow-sm ring-1 ring-[var(--imp-color-primary)]/40'
-                          : isProjActive
-                            ? 'border-[var(--imp-color-primary)]/35 bg-[var(--imp-color-primary)]/8'
-                            : 'border-hair/60 bg-app/40'
-                      }`}
+ isDropTarget
+ ? 'border-primary bg-primary/12 shadow-sm ring-1 ring-primary/40'
+ : isProjActive
+ ? 'border-primary/35 bg-primary/8'
+ : 'border-hair/60 bg-app/40'
+ }`}
                     >
                       {/* the one project row of the app (components/ProjectRow, the same in Coworking) */}
                       <ProjectRow
                         id={proj.id}
                         name={proj.name}
-                        isRu={isRu}
                         active={isProjActive}
                         expanded={isExpanded}
                         dropTarget={isDropTarget}
-                        count={projectConvs.length}
                         shared={isProjShared}
                         sharedCount={projShareCount}
                         sharedTitle={
                           projShareSummary?.recipients?.length
-                            ? `${isRu ? 'Общий проект' : 'Shared project'}: ${projShareSummary.recipients.map((r) => r.label).join(', ')}`
+                            ? `${tx('conversationsView.shared_project')}: ${projShareSummary.recipients.map((r) => r.label).join(', ')}`
                             : undefined
                         }
                         pendingCloud={proj.pending_cloud}
                         onToggle={() => setExpandedProjects((prev) => ({ ...prev, [proj.id]: !isExpanded }))}
                         onSelect={() => {
                           setExpandedProjects((prev) => ({ ...prev, [proj.id]: true }));
-                          setSelectedProjectId((prev) => (prev === proj.id ? null : proj.id));
+                          // choosing a project opens its space in the centre: the open chat or agent steps aside
+                          // (a second click on the chosen project with a chat open goes back to its space; with its
+                          // space already shown it closes the project)
+                          const showingHome = selectedProjectId === proj.id && !selectedConv && !activeAgent;
+                          setActiveAgentId(null);
+                          setSelectedConv(null);
+                          setSelectedProjectId(showingHome ? null : proj.id);
                           if (selectedRoomId === 'agents') setSelectedRoomId('all');
                         }}
                         onNewChat={() => {
@@ -4638,9 +4848,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           setSelectedProjectId(proj.id);
                           setActiveAgentId(null);
                           // handleCreateNewChat already puts the chat into the project (no second assign)
-                          void handleCreateNewChat(isRu ? `Чат · ${proj.name}` : `${proj.name} chat`, proj.id);
+                          void handleCreateNewChat(tx('conversationsView.chat', { name: proj.name }), proj.id);
                         }}
-                        onShare={() => setShareModalTarget(projectShareTarget(proj, isRu))}
+                        onNewAgent={() => setAddAgentProject(proj)}
+                        onShare={() => setShareModalTarget(projectShareTarget(proj))}
                         onRename={(name) => void handleRenameChatProject(proj.id, name)}
                         onDelete={() => handleDeleteChatProject(proj.id)}
                       />
@@ -4649,12 +4860,37 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       {isExpanded && (
                         <div
                           data-testid={`chat-project-branch-${proj.id}`}
-                          className="ml-3.5 mr-1.5 mb-1.5 pl-2 border-l-2 border-hair/80 flex flex-col gap-0.5"
+                          className="ml-5 mr-1.5 mb-1.5 flex flex-col gap-0.5"
                         >
+                          {/* a project always shows its two parts, Agents and Chats, even empty - so it is plain an
+                              agent can be added here (owner 12-16); its agents are their own cards above its chats */}
+                          <div data-testid={`chat-project-agents-${proj.id}`} className="flex flex-col gap-1 pt-0.5 pb-1">
+                            <div className="px-1 text-2xs text-subtle">
+                              {tx('conversationsView.agents')}
+                            </div>
+                            {projAgents.local.map((sess) => renderAgentCard(sess, { inProject: true }))}
+                            {projAgents.others.map((o) => renderOtherAgentCard(o, { inProject: true }))}
+                            {projAgents.local.length === 0 && projAgents.others.length === 0 && (
+                              <EmptyActions
+                                compact
+                                testId={`chat-project-agents-empty-${proj.id}`}
+                                actions={[
+                                  {
+                                    label: tx('conversationsView.add_an_agent'),
+                                    icon: <Bot />,
+                                    onClick: () => setAddAgentProject(proj),
+                                  },
+                                ]}
+                              />
+                            )}
+                            <div className="px-1 pt-1 text-2xs text-subtle">
+                              {tx('conversationsView.chats')}
+                            </div>
+                          </div>
                           {projectConvs.length === 0 ? (
                             isDropTarget ? (
                               <div className="px-2 py-1.5 text-2xs text-primary">
-                                {isRu ? 'Отпусти чат, чтобы добавить его сюда' : 'Drop the chat to add it here'}
+                                {tx('conversationsView.drop_the_chat_to_add')}
                               </div>
                             ) : (
                               <EmptyActions
@@ -4662,12 +4898,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                                 testId={`chat-project-empty-${proj.id}`}
                                 actions={[
                                   {
-                                    label: isRu ? 'Новый чат в этом проекте' : 'New chat in this project',
-                                    icon: <Plus />,
+                                    label: tx('conversationsView.new_chat_in_this_project'),
+                                    icon: <MessageSquare />,
                                     onClick: () => {
                                       setSelectedProjectId(proj.id);
                                       setActiveAgentId(null);
-                                      void handleCreateNewChat(isRu ? `Чат · ${proj.name}` : `${proj.name} chat`, proj.id);
+                                      void handleCreateNewChat(tx('conversationsView.chat', { name: proj.name }), proj.id);
                                     },
                                   },
                                 ]}
@@ -4690,233 +4926,57 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           {/* the agents' own section only when there are agents: making one is the "Agent" button and "+ agent" in
               "Who is with you now" (owner 12-14: three ways to start an agent were on screen at once) */}
           {(() => {
-            // every agent outside a project; inside one, only the agents given access to it (owner 12-14)
-            const selectedProject = selectedProjectId ? chatProjects.find((p) => p.id === selectedProjectId) || null : null;
-            const localIds = new Set(
-              filteredAgentSessions.flatMap((a) => [a.remoteSessionId, a.id, a.activeRunId, agentCloudId(a)].filter(Boolean) as string[])
-            );
-            const others: Array<{ id: string; name: string; resident?: Resident }> = selectedProject
-              ? projectAgentShares
-                  .filter((sh) => !localIds.has(sh.grantee_id))
-                  .map((sh) => {
-                    const found = residents.find((r) => r.sessionId === sh.grantee_id || r.id === `cloud_${sh.grantee_id}`);
-                    return {
-                      id: sh.grantee_id,
-                      name: (sh.grantee_label || sh.grantee_id).replace(/@.*/, ''),
-                      resident: found || {
-                        id: `cloud_${sh.grantee_id}`,
-                        name: (sh.grantee_label || sh.grantee_id).replace(/@.*/, ''),
-                        kind: 'agent' as const,
-                        state: 'idle' as const,
-                        where: sh.grantee_id.startsWith('mcp-') ? ('mcp' as const) : ('cloud' as const),
-                      },
-                    };
-                  })
-              : residents.filter((r) => r.id.startsWith('cloud_')).map((r) => ({ id: r.id.replace(/^cloud_/, ''), name: r.name, resident: r }));
-            const total = filteredAgentSessions.length + others.length;
-            if (!(selectedProject || total > 0) || !(selectedRoomId === 'all' || selectedRoomId === 'agents')) return null;
+            // the agents in no project (owner 12-16: "Unassigned agents", like the unassigned chats - an agent given
+            // to a project is shown only inside its folder, never twice); they can be dragged into a project
+            const { local: unassignedLocal, others, any: anyAgents } = unassignedAgents();
+            const total = unassignedLocal.length + others.length;
+            const titled = chatProjects.length > 0;
+            // inside a project the sidebar shows only the project (its agents are in its folder, never twice)
+            if (projectMode || !anyAgents || !(selectedRoomId === 'all' || agentsFilterOn)) return null;
             return (
             <div className={sidebarSectionClass} data-testid="agent-sessions-rail-section">
               <SidebarSectionHeader
-                isRu={isRu}
                 icon={<Bot />}
-                title={selectedProject ? (isRu ? `Агенты проекта` : 'Project agents') : isRu ? 'Агенты' : 'Agents'}
+                title={titled ? (tx('conversationsView.unassigned_agents')) : tx('conversationsView.agents')}
                 hint={
-                  selectedProject
-                    ? isRu ? `Агенты, которым дан доступ к проекту «${selectedProject.name}»` : `Agents given access to the project “${selectedProject.name}”`
-                    : isRu ? 'Все твои агенты: на этом компьютере и в облаке' : 'All your agents: on this computer and in the cloud'
+                  titled
+                    ? tx('conversationsView.agents_in_no_project_drag')
+                    : tx('conversationsView.all_your_agents_on_this')
                 }
                 count={total}
                 open={agentsOpen}
                 onToggle={toggleAgents}
-                action={
-                  selectedProject
-                    ? {
-                        label: isRu ? 'Добавить' : 'Add',
-                        icon: <Plus />,
-                        title: isRu ? 'Дать агенту доступ к этому проекту' : 'Give an agent access to this project',
-                        onClick: () => setAddAgentProject(selectedProject),
-                      }
-                    : {
-                        label: isRu ? 'Новый' : 'New',
-                        icon: <Plus />,
-                        title: isRu ? 'Новый агент в папке на этом компьютере' : 'New agent in a folder on this computer',
-                        onClick: () => void handleDeployAgentInPickedFolder(),
-                      }
-                }
+                action={{
+                  label: tx('conversationsView.new_2'),
+                  title: tx('conversationsView.new_agent_in_a_folder'),
+                  onClick: () => void handleDeployAgentInPickedFolder(),
+                }}
               />
               {agentsOpen && (<>
-              {selectedProject && total === 0 && (
-                <EmptyActions
-                  compact
-                  testId="project-agents-empty"
-                  hint={isRu ? 'В этом проекте пока нет агентов' : 'No agents in this project yet'}
-                  actions={[{ label: isRu ? 'Добавить агента в проект' : 'Add an agent to the project', icon: <Plus />, onClick: () => setAddAgentProject(selectedProject) }]}
-                />
+              {total === 0 && (
+                <div data-testid="unassigned-agents-empty" className="px-2.5 py-1.5 text-2xs text-subtle">
+                  {tx('conversationsView.every_agent_is_in_a')}
+                </div>
               )}
-              {filteredAgentSessions.length > 0 && others.length > 0 && (
-                <div className="mb-0.5 px-2.5 text-2xs text-subtle">{isRu ? 'На этом компьютере' : 'On this computer'}</div>
+              {unassignedLocal.length > 0 && others.length > 0 && (
+                <div className="mb-0.5 px-2.5 text-2xs text-subtle">{tx('conversationsView.on_this_computer')}</div>
               )}
-              {filteredAgentSessions.length === 0 ? (selectedProject || others.length > 0 ? null :
+              {unassignedLocal.length === 0 ? (others.length > 0 || filteredAgentSessions.length > 0 ? null :
                 <button
                   type="button"
                   onClick={() => void handleDeployAgentInPickedFolder()}
-                  className="mx-0.5 rounded-xl border border-dashed border-hair bg-app/50 hover:border-[var(--imp-color-primary)]/50 px-2.5 py-2 text-left transition-colors"
+                  className="button-base button-secondary text-sm mx-0.5 text-left"
                 >
                   <div className="text-xs font-medium text-body flex items-center gap-1.5">
                     <FolderOpen className="h-3.5 w-3.5 text-primary shrink-0" />
-                    <span>{isRu ? 'Новый агент в папке' : 'New agent in a folder'}</span>
+                    <span>{tx('conversationsView.new_agent_in_a_folder_2')}</span>
                   </div>
                   <div className="text-2xs text-muted mt-0.5 leading-snug">
-                    {isRu
-                      ? 'Выбери папку - Webbee будет работать в ней на этом компьютере'
-                      : 'Choose a folder - Webbee works in it on this computer'}
+                    {tx('conversationsView.choose_a_folder_webbee_works')}
                   </div>
                 </button>
               ) : (
-                filteredAgentSessions.map((sess) => {
-                  const isActive = activeAgentId === sess.id;
-                  const isConfirmingAgentClose = deletingAgentId === sess.id;
-                  const agentResourceId = agentCloudId(sess) || sess.id;
-                  const agentShareSummary = computeShareSummaryForResource(
-                    'agent',
-                    agentResourceId,
-                    cloudShares
-                  );
-                  // what this agent may touch: shares given TO it, by any of its ids (owner 12-13)
-                  const agentIds = new Set([sess.remoteSessionId, sess.id, sess.activeRunId].filter(Boolean) as string[]);
-                  const agentAccess = cloudShares.filter(
-                    (sh) =>
-                      sh.grantee_kind === 'agent' &&
-                      agentIds.has(sh.grantee_id) &&
-                      !['revoked', 'declined', 'expired'].includes(String(sh.status || ''))
-                  );
-                  return (
-                    <div
-                      key={sess.id}
-                      data-testid={`agent-session-item-${sess.id}`}
-                      className={`group rounded-xl border px-2.5 py-2 transition-colors ${
-                        isActive
-                          ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/35'
-                          : 'border-transparent hover:bg-card/70'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveAgentId(sess.id);
-                            if (sess.project) onSelectProject?.(sess.project);
-                            setDrawerOpen(false);
-                          }}
-                          title={[
-                            sess.project ? `${isRu ? 'папка' : 'folder'} ${sess.project.name}` : isRu ? 'без папки' : 'no folder',
-                            sess.mode === 'autopilot' ? (isRu ? 'автопилот' : 'autopilot') : sess.mode === 'plan' ? (isRu ? 'план' : 'plan') : isRu ? 'обычный режим' : 'default mode',
-                            agentShareSummary?.shared ? `${isRu ? 'общий' : 'shared'}: ${agentShareSummary.recipients.map((r) => r.label).join(', ')}` : '',
-                            agentAccess.length ? `${isRu ? 'доступы' : 'access'}: ${agentAccess.map((sh) => sh.resource_label || sh.resource_id).join(', ')}` : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                          className="flex-1 min-w-0 text-left flex items-center gap-1.5"
-                        >
-                          {/* one line, the same grid as a chat row (owner 12-14: "everything aligned"); its state is its cell */}
-                          <HiveCell
-                            resident={{
-                              id: sess.id,
-                              name: sess.title,
-                              kind: 'agent',
-                              state: sess.pendingConfirm ? 'wait' : sess.running ? 'work' : 'idle',
-                            }}
-                            size={16}
-                          />
-                          <span className="flex-1 min-w-0 truncate text-xs font-medium text-body">{sess.title}</span>
-                          {/* what it IS (quiet, not buttons): shared with N people, has N accesses; on hover the place
-                              goes to what you can DO (owner 12-14: status and actions were mixed in one row of icons) */}
-                          {(agentShareSummary?.shared || agentAccess.length > 0) && !isConfirmingAgentClose && (
-                            <span className="shrink-0 inline-flex items-center gap-1.5 text-2xs text-subtle tabular-nums group-hover:hidden group-focus-within:hidden">
-                              {agentShareSummary?.shared && (
-                                <span className="inline-flex items-center gap-0.5" aria-label={isRu ? 'общий' : 'shared'}>
-                                  <Users className="h-3 w-3" />
-                                  {agentShareSummary.recipients.length}
-                                </span>
-                              )}
-                              {agentAccess.length > 0 && (
-                                <span className="inline-flex items-center gap-0.5" aria-label={isRu ? 'доступы' : 'access'}>
-                                  <ShieldCheck className="h-3 w-3" />
-                                  {agentAccess.length}
-                                </span>
-                              )}
-                            </span>
-                          )}
-                        </button>
-                        <div className={`${isConfirmingAgentClose ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'} items-center gap-0.5 shrink-0`}>
-                          <button
-                            type="button"
-                            data-testid={`agent-share-btn-${sess.id}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDeletingAgentId(null);
-                              setShareModalTarget({
-                                resource_type: 'agent',
-                                resource_id: agentResourceId,
-                                resource_label: sess.title,
-                                subtitle: sess.project?.name || (isRu ? 'Агент Webbee Code' : 'Webbee Code Agent'),
-                              });
-                            }}
-                            className="inline-flex p-1 rounded text-muted hover:text-primary hover:bg-card shrink-0"
-                            title={isRu ? 'Поделиться агентом с командой' : 'Share agent with team'}
-                            aria-label={isRu ? 'Поделиться агентом' : 'Share agent'}
-                          >
-                            <Share2 className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`agent-delete-btn-${sess.id}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDeletingAgentId((prev) => (prev === sess.id ? null : sess.id));
-                            }}
-                            className="inline-flex p-1 rounded text-muted hover:text-[var(--imp-color-danger)] hover:bg-card shrink-0"
-                            title={t('machine.close_tab')}
-                            aria-label={t('machine.close_tab')}
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        </div>
-                      </div>
-                      {isConfirmingAgentClose && (
-                        <div
-                          data-testid={`agent-delete-confirm-${sess.id}`}
-                          className="mt-1.5 pt-1.5 border-t border-[var(--imp-color-danger)]/30 flex items-center justify-between gap-1.5 text-xs"
-                        >
-                          <span className="text-[var(--imp-color-danger)] font-medium truncate">
-                            {isRu ? 'Удалить агента?' : 'Close agent?'}
-                          </span>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setDeletingAgentId(null)}
-                              className="px-1.5 py-0.5 rounded border border-hair bg-app text-muted hover:text-body"
-                            >
-                              {isRu ? 'Отмена' : 'Cancel'}
-                            </button>
-                            <button
-                              type="button"
-                              data-testid={`agent-delete-confirm-yes-${sess.id}`}
-                              onClick={() => {
-                                handleCloseAgentSession(sess.id);
-                                setDeletingAgentId(null);
-                              }}
-                              className="px-1.5 py-0.5 rounded bg-[var(--imp-color-danger)] text-white font-semibold hover:opacity-90"
-                            >
-                              {isRu ? 'Удалить' : 'Remove'}
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
+                unassignedLocal.map((sess) => renderAgentCard(sess))
               )}
               {/* where each agent lives, said once per group (owner 12-14: local, cloud and MCP agents told apart) */}
               {(['cloud', 'mcp'] as const).map((where) => {
@@ -4925,30 +4985,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 return (
                   <React.Fragment key={where}>
                     <div className="mt-2 mb-0.5 px-2.5 text-2xs text-subtle">
-                      {where === 'mcp' ? (isRu ? 'Внешние (MCP)' : 'Outside agents (MCP)') : isRu ? 'В облаке' : 'In the cloud'}
+                      {where === 'mcp' ? (tx('conversationsView.outside_agents_mcp')) : tx('conversationsView.in_the_cloud')}
                     </div>
-                    {rows.map((o) => (
-                      <button
-                        key={`other_${o.id}`}
-                        type="button"
-                        data-testid={`agent-other-${o.id}`}
-                        onClick={() => (o.resident?.onOpen ? o.resident.onOpen() : (requestOpenAgent(o.id), onNavigate ? onNavigate('agents') : shell?.setActiveNav?.('agents')))}
-                        title={o.resident?.fullName || o.name}
-                        className={`w-full flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-left transition-colors ${
-                          o.resident?.active ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/35' : 'border-transparent hover:bg-card/70'
-                        }`}
-                      >
-                        <HiveCell resident={o.resident || { id: o.id, name: o.name, kind: 'agent', state: 'idle' }} size={16} />
-                        <span className="flex-1 min-w-0 truncate text-xs font-medium text-body">{o.name}</span>
-                        <span
-                          className={`shrink-0 text-2xs tabular-nums ${
-                            o.resident?.state === 'work' ? 'text-[var(--imp-status-work-ink)]' : o.resident?.state === 'wait' ? 'text-[var(--imp-status-wait-ink)]' : 'text-subtle'
-                          }`}
-                        >
-                          {agentStateWord(o.resident?.state, o.resident?.movedAt, isRu)}
-                        </span>
-                      </button>
-                    ))}
+                    {rows.map((o) => renderOtherAgentCard(o))}
                   </React.Fragment>
                 );
               })}
@@ -4958,88 +4997,49 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           })()}
 
           {/* Cloud & Channel Conversations (drop target to remove a thread from a project) */}
-          {selectedRoomId !== 'agents' && (
+          {selectedRoomId !== 'agents' && !projectMode && (
             <div
               data-testid="unassigned-conversations-dropzone"
               data-thread-drop-target="__unassigned__"
               className={`${sidebarSectionClass} transition-colors ${
-                dragTargetProjectId === '__unassigned__'
-                  ? 'rounded-xl ring-1 ring-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/8 px-1'
-                  : ''
-              }`}
+ dragTargetProjectId === '__unassigned__'
+ ? 'rounded-xl ring-1 ring-primary bg-primary/8 px-1'
+ : ''
+ }`}
             >
               <SidebarSectionHeader
-                isRu={isRu}
                 icon={<MessageSquare />}
-                title={
-                  selectedProjectId
-                    ? chatProjects.find((p) => p.id === selectedProjectId)?.name || t('chat.history')
-                    : t('chat.history')
-                }
+                // with projects this list is "the chats not in any project" and says so (owner 12-16)
+                title={chatProjects.length > 0 ? t('chat.unassigned') : t('chat.history')}
+                hint={chatProjects.length > 0 ? t('chat.unassigned_hint') : undefined}
                 count={filteredConversations.length}
                 open={chatsOpen}
                 onToggle={toggleChats}
-                extra={
-                  selectedProjectId && !lockedChatProjectId ? (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedProjectId(null)}
-                      className="shrink-0 inline-flex items-center gap-1 h-6 px-2 rounded-md bg-app border border-hair text-2xs font-medium text-muted hover:text-body"
-                      title={isRu ? 'Показать все чаты' : 'Show all chats'}
-                    >
-                      <span>{isRu ? 'Все чаты' : 'All chats'}</span>
-                      <X className="h-3 w-3" />
-                    </button>
-                  ) : undefined
-                }
               />
               {chatsOpen && (<>
               {dragTargetProjectId === '__unassigned__' && (
-                <div className="px-2 py-1 rounded-lg border border-dashed border-[var(--imp-color-primary)]/60 text-2xs text-primary text-center">
-                  {isRu ? 'Отпустите, чтобы убрать чат из проекта' : 'Drop to move chat out of project'}
+                <div className="px-2 py-1 rounded-lg border border-dashed border-primary/60 text-2xs text-primary text-center">
+                  {tx('conversationsView.drop_to_move_chat_out')}
                 </div>
               )}
               {filteredConversations.length === 0 ? (
                 loadingList ? (
                   <div className="px-3 py-4 text-center text-xs text-subtle">…</div>
-                ) : chatProjects.length > 0 && conversations.length > 0 && !selectedProjectId ? (
+                ) : chatProjects.length > 0 && conversations.length > 0 ? (
                   <div className="px-3 py-3 text-center text-2xs text-subtle">
-                    {isRu ? 'Все чаты разложены по проектам' : 'All chats are in projects'}
+                    {tx('conversationsView.all_chats_are_in_projects')}
                   </div>
                 ) : (
                   <EmptyActions
                     testId="chats-empty"
-                    hint={
-                      selectedProjectId
-                        ? isRu ? 'В этом проекте пока нет чатов' : 'No chats in this project yet'
-                        : isRu ? 'Здесь будут твои чаты со всех устройств' : 'Your chats from every device show here'
-                    }
-                    actions={[{ label: isRu ? 'Новый чат' : 'New chat', icon: <Plus />, primary: true, onClick: startNewChat }]}
+                    hint={tx('conversationsView.your_chats_from_every_device')}
+                    actions={[{ label: tx('conversationsView.new_chat'), icon: <Plus />, primary: true, onClick: startNewChat }]}
                   />
                 )
               ) : (
-                (() => {
-                  // the person's chats first, the agents' own chats in a group of their own (owner 12-14)
-                  const isAgentChat = (c: ConversationSummary) =>
-                    classifyConversationChannel(c as Partial<ConversationSummary> & Record<string, unknown>).kind === 'agents';
-                  const mine = filteredConversations.filter((c) => !isAgentChat(c));
-                  const agentChats = filteredConversations.filter(isAgentChat);
-                  return (
-                    <>
-                      {mine.map((conv) => renderConversationRow(conv, { nested: false }))}
-                      {agentChats.length > 0 && (
-                        <>
-                          <div data-testid="agent-chats-group" className="mt-3 mb-1 px-2 flex items-center gap-1.5 text-2xs text-subtle">
-                            <Bot className="h-3 w-3 text-primary" />
-                            <span>{isRu ? 'Чаты агентов' : "Agents' chats"}</span>
-                            <span className="tabular-nums">{agentChats.length}</span>
-                          </div>
-                          {agentChats.map((conv) => renderConversationRow(conv, { nested: false }))}
-                        </>
-                      )}
-                    </>
-                  );
-                })()
+                // one list, one flow: an agent's chat is a chat row like any other (its icon says it is an agent's),
+                // dragged into a project the same way (owner 12-16: no separate "Agents' chats" group)
+                filteredConversations.map((conv) => renderConversationRow(conv, { nested: false }))
               )}
               </>)}
             </div>
@@ -5067,7 +5067,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               resource_type: 'agent',
               resource_id: agentCloudId(activeAgent) || activeAgent.id,
               resource_label: activeAgent.title,
-              subtitle: activeAgent.project?.name || (isRu ? 'Агент Webbee Code' : 'Webbee Code Agent'),
+              subtitle: activeAgent.project?.name || (tx('conversationsView.webbee_code_agent')),
             })
           }
           sharedCount={computeShareSummaryForResource('agent', agentCloudId(activeAgent) || activeAgent.id, cloudShares)?.count ?? 0}
@@ -5093,6 +5093,41 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           onChangeVoiceReplyMode={(nextMode) => void handleSetVoiceReplyMode(nextMode)}
           onOpenLiveVoice={onOpenLiveVoice}
         />
+      ) : projectHome ? (
+        // a project chosen and no chat open: the whole centre is the project's co-working space (owner 12-16)
+        <div data-testid="project-home-canvas" className="flex-1 min-w-0 min-h-0 overflow-y-auto bg-app">
+          <ProjectHome
+            key={projectHome.id}
+            project={projectHome}
+            chats={conversationsByProject[projectHome.id] || []}
+            sharesVersion={cloudShares.length}
+            onOpenChat={(id) => {
+              const c = (conversationsByProject[projectHome.id] || []).find((x) => x.id === id);
+              if (c) {
+                setActiveAgentId(null);
+                setSelectedConv(c);
+              }
+            }}
+            onNewChat={() => void handleCreateNewChat(tx('conversationsView.chat', { name: projectHome.name }), projectHome.id)}
+            onInvite={() => setShareModalTarget(projectShareTarget(projectHome))}
+            onAddAgent={() => setAddAgentProject(projectHome)}
+            onClose={closeProject}
+            addableChats={unassignedConversations}
+            addableAgents={(() => {
+              const u = unassignedAgents();
+              return [
+                ...u.local.map((s) => ({ id: agentCloudId(s) || s.id, name: s.title })),
+                ...u.others.map((o) => ({ id: o.id, name: o.name })),
+              ];
+            })()}
+            onAddChat={(id) => dropConvIntoProject(id, projectHome.id)}
+            onAddAgentById={(id) => {
+              // the same simple window as a drag of the agent onto the folder, the agent already chosen
+              setAddAgentPreselect(id);
+              setAddAgentProject(projectHome);
+            }}
+          />
+        </div>
       ) : (
       <div
         ref={chatCanvasRef}
@@ -5122,7 +5157,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         {/* inside a project: its chats as one slim strip, not a second chat app with its own list and search
             (owner 12-14: "the project is where people and agents work together") */}
         {lockedChatProjectId && (
-          <div data-testid="project-chat-strip" className="shrink-0 h-11 px-4 border-b border-hair flex items-center gap-1.5 overflow-x-auto">
+          <div data-testid="project-chat-strip" className="shrink-0 h-11 px-4 border-b divide-hairline flex items-center gap-1.5 overflow-x-auto">
             {(conversationsByProject[lockedChatProjectId] || []).map((c) => (
               <button
                 key={c.id}
@@ -5133,29 +5168,29 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 }}
                 title={c.title || ''}
                 className={`shrink-0 max-w-[220px] truncate rounded-lg px-2.5 py-1 text-xs transition-colors ${
-                  selectedConv?.id === c.id ? 'bg-[var(--imp-color-primary)]/14 text-body font-semibold' : 'text-muted hover:text-body hover:bg-card/60'
-                }`}
+ selectedConv?.id === c.id ? 'bg-primary/14 text-body font-semibold' : 'text-muted hover:text-body hover:bg-card/60'
+ }`}
               >
-                {c.title || (isRu ? 'Чат' : 'Chat')}
+                {c.title || (tx('conversationsView.chat_2'))}
               </button>
             ))}
             <button
               type="button"
               data-testid="project-new-chat"
               onClick={startNewChat}
-              className="shrink-0 inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs text-primary hover:bg-[var(--imp-color-primary)]/10"
+              className="shrink-0 inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs text-primary hover:bg-primary/10"
             >
               <Plus className="h-3 w-3" />
-              {isRu ? 'Новый чат' : 'New chat'}
+              {tx('conversationsView.new_chat')}
             </button>
           </div>
         )}
         {dragOver && (
           <div
             data-testid="chat-drop-overlay"
-            className="pointer-events-none absolute inset-3 z-50 rounded-2xl border-2 border-dashed border-[var(--imp-color-primary)] bg-app/88 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-center shadow-2xl"
+            className="pointer-events-none absolute inset-3 z-50 rounded-2xl border-2 border-dashed border-primary bg-app/88 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-center shadow-2xl"
           >
-            <div className="h-12 w-12 rounded-2xl bg-[var(--imp-color-primary)]/15 border border-[var(--imp-color-primary)]/40 flex items-center justify-center text-primary">
+            <div className="h-12 w-12 rounded-2xl bg-primary/15 border border-primary/40 flex items-center justify-center text-primary">
               <Paperclip className="h-6 w-6" />
             </div>
             <div className="text-sm font-semibold text-body">{t('chat.attach_drop_title')}</div>
@@ -5169,7 +5204,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
-              className="lg:hidden p-1.5 rounded-lg border border-hair bg-app text-muted hover:text-body"
+              data-size="xs" className="button-base button-secondary lg:hidden"
               aria-label={t('nav.conversation')}
             >
               <PanelLeftOpen className="h-4 w-4" />
@@ -5180,7 +5215,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             {/* when this chat was started, exactly, and from where (owner 12-12) */}
             {selectedConv && (() => {
               const ch = classifyConversationChannel(selectedConv as Partial<ConversationSummary> & Record<string, unknown>);
-              const where = originPhrase(ch.kind, isRu, ch.nameEn);
+              const where = originPhrase(ch.kind, ch.name);
               const raw = selectedConv as unknown as Record<string, unknown>;
               const created =
                 (typeof raw.created_at === 'string' && raw.created_at) ||
@@ -5189,8 +5224,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               const when = created ? formatIsoExact(created) : '';
               if (!when && !where) return null;
               return (
-                <span data-testid="chat-surface-badge" className="shrink-0 text-xs text-muted" title={originHint(ch.kind, isRu)}>
-                  {when ? (isRu ? `создан ${when}` : `created ${when}`) : ''}
+                <span data-testid="chat-surface-badge" className="shrink-0 text-xs text-muted" title={originHint(ch.kind)}>
+                  {when ? (tx('conversationsView.created', { when })) : ''}
                   {when && where ? ' · ' : ''}
                   {where}
                 </span>
@@ -5210,11 +5245,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     if (onNavigate) onNavigate('agents');
                     else shell?.setActiveNav?.('agents');
                   }}
-                  title={isRu ? 'Показать этого агента в комнате агентов - кто с кем работает' : 'Show this agent in the Agents room - who works with whom'}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-app border border-hair hover:border-[var(--imp-color-primary)] text-xs text-body transition-colors"
+                  title={tx('conversationsView.show_this_agent_in_the')}
+                  data-size="xs" className="button-base button-secondary"
                 >
                   <Network className="h-3 w-3 text-primary" />
-                  <span>{isRu ? 'В комнате агентов' : 'In the Agents room'}</span>
+                  <span>{tx('conversationsView.in_the_agents_room')}</span>
                 </button>
               )}
             {selectedConv && (() => {
@@ -5235,22 +5270,20 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       resource_type: 'conversation',
                       resource_id: selectedConv.id,
                       resource_label: selectedConv.title,
-                      subtitle: isRu ? 'История чата' : 'Chat history',
+                      subtitle: tx('conversationsView.chat_history'),
                     })
                   }
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors max-w-[220px] ${
-                    headerShare?.shared
-                      ? 'bg-[var(--imp-color-primary)]/12 border-[var(--imp-color-primary)]/40 text-primary hover:bg-[var(--imp-color-primary)]/18'
-                      : 'bg-app border-hair text-muted hover:text-body hover:border-[var(--imp-color-primary)]'
-                  }`}
+ headerShare?.shared
+ ? 'bg-primary/12 border-primary/40 text-primary hover:bg-primary/18'
+ : 'bg-app border-hair text-muted hover:text-body hover:border-primary'
+ }`}
                   title={
                     headerShare?.recipients?.length
-                      ? `${isRu ? 'Этот чат открыт для' : 'This chat is shared with'}: ${headerShare.recipients
+                      ? `${tx('conversationsView.this_chat_is_shared_with')}: ${headerShare.recipients
                           .map((r) => `${r.label}${r.right ? ` (${r.right})` : ''}`)
                           .join(', ')}`
-                      : isRu
-                        ? 'Дать людям или агентам доступ только к этому чату - не к проекту и не к другим чатам'
-                        : 'Give people or agents access to this chat only - not to the project or other chats'
+                      : tx('conversationsView.give_people_or_agents_access')
                   }
                 >
                   {headerShare?.shared ? (
@@ -5261,10 +5294,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   <span className="truncate">
                     {/* short words (owner 12-14), the full sentence is in the tooltip */}
                     {headerShare?.shared
-                      ? `${isRu ? 'Открыт' : 'Shared'}: ${names || headerShare.count}`
-                      : isRu
-                        ? 'Поделиться'
-                        : 'Share'}
+                      ? `${tx('conversationsView.shared_3')}: ${names || headerShare.count}`
+                      : tx('conversationsView.share')}
                   </span>
                 </button>
               );
@@ -5273,7 +5304,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               <button
                 type="button"
                 onClick={handlePickFolder}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-app border border-hair hover:border-[var(--imp-color-primary)] text-xs text-body transition-colors"
+                data-size="xs" className="button-base button-secondary"
                 title={activeProject?.path || t('chat.no_folder')}
               >
                 <FolderOpen className="h-3 w-3 text-primary" />
@@ -5287,7 +5318,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               type="button"
               onClick={handleCycleVoicePref}
               // the mode in words stays (owner 12-14: it has several modes - off, always, when spoken)
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-app border border-hair hover:border-[var(--imp-color-primary)] text-xs text-muted hover:text-body transition-colors"
+              data-size="xs" className="button-base button-secondary"
               title={voiceModeLabel}
             >
               {voicePref.reply_mode === 'off' ? (
@@ -5305,10 +5336,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           <div className="mx-4 mt-2 shrink-0">
             <ChatErrorLine
               text={error}
-              isRu={isRu}
               inFeed={false}
               onDismiss={() => setError(null)}
-              action={listFailed ? { label: isRu ? 'Повторить' : 'Retry', onClick: () => void loadConversations() } : undefined}
+              action={listFailed ? { label: tx('conversationsView.retry'), onClick: () => void loadConversations() } : undefined}
             />
           </div>
         )}
@@ -5318,7 +5348,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           {/* the messages use the whole width of the chat window (owner 12-12), not the prompt's narrow column */}
           <div className="w-full min-h-full flex flex-col gap-1.5">
             {loadingMessages && messages.length === 0 ? (
-              <ChatLoadingPlaceholder isRu={isRu} />
+              <ChatLoadingPlaceholder />
             ) : messages.length === 0 && !sending && !loadingMessages ? (
               (() => {
                 // inside a project its own start (owner 12-14: the project's empty chat showed every waiting thing of the
@@ -5328,7 +5358,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 if (!proj) {
                   return (
                     <HiveHome
-                      isRu={isRu}
                       userName={hiveUserName}
                       residents={residents}
                       gates={live?.pendingConfirmations ?? []}
@@ -5344,7 +5373,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 const projResidents = residents.filter((r) => r.sessionId ? agentIds.has(r.sessionId) : agentIds.has(r.id.replace(/^cloud_/, '')));
                 return (
                   <HiveHome
-                    isRu={isRu}
                     userName={hiveUserName}
                     residents={projResidents}
                     gates={[]}
@@ -5356,8 +5384,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               <div data-testid="hub-message-feed" className="flex flex-col gap-3 select-text">
                 {messages.map((m, idx) => {
                   // a day line where the day changes: the date once, the time under each message (owner 12-14)
-                  const day = dayLabel(m.created_at, isRu);
-                  const prevDay = idx > 0 ? dayLabel(messages[idx - 1].created_at, isRu) : '';
+                  const day = dayLabel(m.created_at);
+                  const prevDay = idx > 0 ? dayLabel(messages[idx - 1].created_at) : '';
                   const node = ((): React.ReactNode => {
                   const isUser = m.role === 'user';
                   const isAssistant = !isUser;
@@ -5373,7 +5401,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   if (isAgentMessage(m.content, m.surface)) {
                     return (
                       <div key={m.id || `msg_${idx}`} className="flex justify-start mt-2">
-                        <AgentMessageCard content={m.content || ''} time={time} isRu={isRu} />
+                        <AgentMessageCard content={m.content || ''} time={time} />
                       </div>
                     );
                   }
@@ -5386,7 +5414,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       radiusClass={radius}
                       showAvatar={showAvatar}
                       gapClass={gap}
-                      isRu={isRu}
                       speaking={speakingMsgId === m.id}
                       onSpeak={() => void handleSpeakMessage(m.id, m.content || '')}
                       speakLabel={t('chat.voice_speak')}
@@ -5396,7 +5423,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         <>
                         {/* the kind of message above its bubble, as in the panel: function call, cloud agent... */}
                         {isAssistant && (
-                          <MessageKindChip kind={messageKind(m.raw ?? (m as unknown as Record<string, unknown>))} isRu={isRu} />
+                          <MessageKindChip kind={messageKind(m.raw ?? (m as unknown as Record<string, unknown>))} />
                         )}
                         {(() => {
                           if (!isAssistant) return null;
@@ -5417,7 +5444,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                                   <GuideDialogueMessage
                                     key={seg.id}
                                     text={seg.text}
-                                    isRu={isRu}
                                     compact
                                   />
                                 ) : (
@@ -5425,7 +5451,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                                     key={seg.id}
                                     entries={seg.entries}
                                     running={false}
-                                    isRu={isRu}
                                     defaultOpen={false}
                                     variant="terminal"
                                     compact
@@ -5458,10 +5483,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                                 <span
                                   key={`${att.file_id || att.name}_${aIdx}`}
                                   className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs ${
-                                    isUser
-                                      ? 'bg-white/15 text-white'
-                                      : 'bg-app border border-hair text-muted'
-                                  }`}
+ isUser
+ ? 'bg-white/15 text-white'
+ : 'bg-app border border-hair text-muted'
+ }`}
                                 >
                                   <Paperclip className="h-3 w-3 shrink-0" />
                                   <span className="truncate max-w-[160px]">{att.name}</span>
@@ -5474,18 +5499,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       footer={
                         <>
                         {(time || m.surface) && (() => {
-                          // the source only where it changes (started in Telegram, went on here), in words
-                          // every message says from which device and when (as the panel does, owner 12-12)
-                          const where = m.surface ? messageOriginPhrase(m.surface, null, isRu) : '';
+                          // the source only where it changes (started in Telegram, went on here), in words:
+                          // the chat header already says where the chat is from, so a message repeating it is noise
+                          // (owner 12-16: "from the desktop" / "an agent's chat" under every single message)
+                          const msgWhere = m.surface ? messageOriginPhrase(m.surface, null) : '';
+                          const convCh = selectedConv
+                            ? classifyConversationChannel(selectedConv as Partial<ConversationSummary> & Record<string, unknown>)
+                            : null;
+                          const convWhere = convCh ? originPhrase(convCh.kind, convCh.name) : '';
+                          const where = msgWhere && msgWhere !== convWhere ? msgWhere : '';
                           return (
                           <div
                             className={`mt-1 flex items-center gap-1.5 text-2xs text-subtle ${
-                              isUser ? 'justify-end pr-1' : 'justify-start pl-1'
-                            }`}
+ isUser ? 'justify-end pr-1' : 'justify-start pl-1'
+ }`}
                           >
                             {Boolean((m.metadata as Record<string, unknown> | null | undefined)?.outbox_key) && (
-                              <span className="text-amber-500" title={isRu ? 'Нет связи - сообщение отправится само, когда она вернётся' : 'No connection - the message goes out by itself when it is back'}>
-                                {isRu ? 'ждёт отправки ·' : 'waiting to send ·'}
+                              <span className="text-warning" title={tx('conversationsView.no_connection_the_message_goes')}>
+                                {tx('conversationsView.waiting_to_send')}
                               </span>
                             )}
                             {where && <span>{where}</span>}
@@ -5495,9 +5526,25 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             <span
                               className={`${hoveredMsgId === m.id ? 'opacity-100' : 'opacity-0'} focus-within:opacity-100 transition-opacity duration-200 inline-flex items-center gap-1.5`}
                             >
-                              <MessageMetaRow meta={readMessageMeta(m.raw ?? (m as unknown as Record<string, unknown>), m.id)} isRu={isRu} inline />
+                              <MessageMetaRow meta={readMessageMeta(m.raw ?? (m as unknown as Record<string, unknown>), m.id)} inline />
                             </span>
                           </div>
+                          );
+                        })()}
+
+                        {/* a failed turn says so and offers to send the question again (owner 12-16) */}
+                        {isAssistant && isLastMessage && !sending && isFailedKind(messageKind(m.raw ?? (m as unknown as Record<string, unknown>))) && (() => {
+                          const lastAsk = [...messages.slice(0, idx)].reverse().find((x) => x.role === 'user' && x.content?.trim());
+                          if (!lastAsk) return null;
+                          return (
+                            <div className="mt-2 pl-1" data-testid="message-retry">
+                              <KitButton
+                                id={`retry_${m.id}`}
+                                label={tx('conversationsView.retry')}
+                                icon="RotateCcw"
+                                onPress={() => void handleSendText(lastAsk.content || '')}
+                              />
+                            </div>
                           );
                         })()}
 
@@ -5506,20 +5553,20 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             data-testid="hub-suggested-chips"
                             className="mt-2 flex flex-wrap gap-1.5"
                             role="group"
-                            aria-label={isRu ? 'Быстрые ответы' : 'Suggested replies'}
+                            aria-label={tx('conversationsView.suggested_replies')}
                           >
                             {latestChips.map((chip, cIdx) => (
                               <button
                                 key={`${chip.label}-${cIdx}`}
                                 type="button"
                                 onClick={() => void handleSendText(chip.send)}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-hair bg-panel px-3 py-1 text-xs text-body transition-all hover:border-blue-500/70 hover:bg-card active:scale-95"
+                                data-size="xs" className="button-base button-secondary"
                               >
                                 {chip.n !== null && (
                                   <span
                                     data-step-badge
                                     aria-hidden="true"
-                                    className="inline-flex items-center justify-center w-[18px] h-[18px] rounded-full text-xs font-semibold bg-blue-500/15 text-blue-400 border border-blue-500/30"
+                                    className="inline-flex items-center justify-center w-[18px] h-[18px] rounded-full text-xs font-semibold bg-info/15 text-info border border-info/30"
                                   >
                                     {chip.n}
                                   </span>
@@ -5566,7 +5613,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                               <GuideDialogueMessage
                                 key={seg.id}
                                 text={seg.text}
-                                isRu={isRu}
                                 live={isLatestSeg && !streamingText.trim()}
                                 compact
                               />
@@ -5577,7 +5623,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                               key={seg.id}
                               entries={seg.entries}
                               running={isLatestSeg && !streamingText.trim()}
-                              isRu={isRu}
                               defaultOpen={true}
                               variant="terminal"
                               compact
@@ -5597,7 +5642,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                                   <span className="typing-dot" />
                                   <span className="typing-dot" />
                                 </span>
-                                <span>{typingPhase ? formatChatPhaseLabel(typingPhase, isRu) : t('chat.typing')}</span>
+                                <span>{typingPhase ? formatChatPhaseLabel(typingPhase) : t('chat.typing')}</span>
                               </div>
                             </div>
                           )
@@ -5629,13 +5674,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           textareaRef={composerTextareaRef}
           running={sending}
           onStop={() => void handleStopTurn()}
-          isRu={isRu}
           testIdPrefix="composer"
           fieldTestId="hub-composer-field"
           queueTestId="chat-message-queue"
           sendLabel={t('chat.send')}
           stopLabel={t('chat.stop')}
-          placeholder={isRu ? 'Спроси о чём угодно...' : 'Ask anything...'}
+          placeholder={tx('conversationsView.ask_anything')}
           hideSendWhenEmpty={Boolean(onOpenLiveVoice)}
           attachments={uploadedAttachments.map((att) => ({
             id: att.file_id || att.client_id,
@@ -5690,7 +5734,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           }
           aboveSlot={
             attachOpen ? (
-              <div className="mb-2.5 rounded-2xl border border-hair bg-panel p-2.5">
+              <div className="mb-2.5 surface border p-2.5">
                 <DFileUpload
                   node={{
                     id: 'desktop-chat-file-upload',
@@ -5725,44 +5769,44 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 type="button"
                 data-testid="composer-menu-telegram"
                 onClick={() => void handleOpenTelegramModal()}
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs text-body hover:bg-card transition-colors min-h-[36px]"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 item-interactive text-left text-xs text-body transition-colors min-h-[36px]"
               >
                 <span className="flex items-center gap-2 min-w-0">
                   <SendIcon className="h-3.5 w-3.5 text-primary shrink-0" />
                   <span className="truncate">
                     {telegramLinked
-                      ? (isRu ? 'Telegram подключён' : 'Telegram connected')
-                      : (isRu ? 'Подключить Telegram' : 'Connect Telegram')}
+                      ? (tx('conversationsView.telegram_connected'))
+                      : (tx('conversationsView.connect_telegram'))}
                   </span>
                 </span>
                 {telegramLinked && (
-                  <span className="h-2 w-2 rounded-full bg-[var(--imp-color-success)] shrink-0" />
+                  <span className="h-2 w-2 rounded-full bg-success shrink-0" />
                 )}
               </button>
               {enableLocalCoding && (
                 <button
                   type="button"
                   onClick={() => void handlePickFolder()}
-                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-xs text-body hover:bg-card transition-colors min-h-[36px]"
+                  className="w-full flex items-center gap-2 px-2.5 py-2 item-interactive text-left text-xs text-body transition-colors min-h-[36px]"
                 >
                   <FolderOpen className="h-3.5 w-3.5 text-primary shrink-0" />
                   <span className="truncate">
                     {activeProject
-                      ? `${isRu ? 'Папка' : 'Folder'}: ${activeProject.name}`
-                      : (isRu ? 'Выбрать папку контекста' : 'Attach workspace folder')}
+                      ? `${tx('conversationsView.folder_2')}: ${activeProject.name}`
+                      : (tx('conversationsView.attach_workspace_folder'))}
                   </span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setAttachOpen((v) => !v)}
-                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-xs text-body hover:bg-card transition-colors min-h-[36px]"
+                className="w-full flex items-center gap-2 px-2.5 py-2 item-interactive text-left text-xs text-body transition-colors min-h-[36px]"
               >
                 <Paperclip className="h-3.5 w-3.5 text-primary shrink-0" />
                 <span className="truncate">
                   {attachOpen
-                    ? (isRu ? 'Скрыть панель загрузки' : 'Hide file dropzone')
-                    : (isRu ? 'Панель загрузки файлов' : 'Open file dropzone')}
+                    ? (tx('conversationsView.hide_file_dropzone'))
+                    : (tx('conversationsView.open_file_dropzone'))}
                 </span>
               </button>
             </div>
@@ -5783,25 +5827,25 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             if (e.target === e.currentTarget) setTelegramModalOpen(false);
           }}
         >
-          <div className="w-full max-w-sm rounded-2xl border border-hair bg-panel p-4 shadow-2xl space-y-3.5 overflow-x-hidden">
+          <div className="w-full max-w-sm surface-overlay border p-4 space-y-3.5 overflow-x-hidden">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--imp-color-primary)]/14 text-primary">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/14 text-primary">
                   <SendIcon className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
                   <h3 className="text-sm font-semibold text-body truncate">Telegram</h3>
                   <p className="text-xs text-muted truncate">
                     {telegramLinked
-                      ? (isRu ? 'Бот Webbee привязан к аккаунту' : 'Webbee bot linked to your account')
-                      : (isRu ? 'Быстрый доступ к чату из Telegram' : 'Chat with Webbee from Telegram')}
+                      ? (tx('conversationsView.webbee_bot_linked_to_your'))
+                      : (tx('conversationsView.chat_with_webbee_from_telegram'))}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setTelegramModalOpen(false)}
-                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-muted hover:text-body hover:bg-card"
+                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center item-interactive text-muted hover:text-body"
                 aria-label="Close"
               >
                 <X className="h-4 w-4" />
@@ -5809,7 +5853,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             </div>
 
             {telegramError && (
-              <div className="rounded-xl border border-[var(--imp-color-danger)]/30 bg-[var(--imp-color-danger)]/10 px-3 py-2 text-xs text-[var(--imp-color-danger)] break-words">
+              <div className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger break-words">
                 {telegramError}
               </div>
             )}
@@ -5817,25 +5861,25 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             <div className="flex flex-col gap-2">
               {telegramLinked ? (
                 <>
-                  <div className="flex items-center gap-2 rounded-xl border border-hair bg-app px-3 py-2.5 text-xs text-body">
-                    <span className="h-2 w-2 rounded-full bg-[var(--imp-color-success)] shrink-0" />
-                    <span>{isRu ? 'Telegram активно подключён' : 'Telegram is connected'}</span>
+                  <div className="flex items-center gap-2 surface border px-3 py-2.5 text-xs text-body">
+                    <span className="h-2 w-2 rounded-full bg-success shrink-0" />
+                    <span>{tx('conversationsView.telegram_is_connected')}</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => void openExternalUrl('https://t.me/webbee_tg_bot')}
-                    className="w-full min-h-[42px] rounded-xl bg-[var(--imp-color-primary)] text-white text-xs font-semibold flex items-center justify-center gap-2 hover:opacity-95 transition-opacity"
+                    className="button-base button-primary border text-sm w-full transition-opacity"
                   >
                     <SendIcon className="h-3.5 w-3.5" />
-                    <span>{isRu ? 'Открыть @webbee_tg_bot' : 'Open @webbee_tg_bot'}</span>
+                    <span>{tx('conversationsView.open_webbee_tg_bot')}</span>
                   </button>
                   <button
                     type="button"
                     disabled={telegramBusy}
                     onClick={() => void handleUnlinkTelegram()}
-                    className="w-full min-h-[40px] rounded-xl border border-[var(--imp-color-danger)]/35 bg-[var(--imp-color-danger)]/8 text-[var(--imp-color-danger)] text-xs font-medium hover:bg-[var(--imp-color-danger)]/15 transition-colors disabled:opacity-50"
+                    className="button-base button-danger text-sm w-full"
                   >
-                    {isRu ? 'Отвязать Telegram' : 'Disconnect Telegram'}
+                    {tx('conversationsView.disconnect_telegram')}
                   </button>
                 </>
               ) : (
@@ -5844,13 +5888,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     type="button"
                     disabled={telegramBusy}
                     onClick={() => void handleConnectTelegram()}
-                    className="w-full min-h-[42px] rounded-xl bg-[var(--imp-color-primary)] text-white text-xs font-semibold flex items-center justify-center gap-2 hover:opacity-95 transition-opacity disabled:opacity-50"
+                    className="button-base button-primary border text-sm w-full transition-opacity"
                   >
                     <SendIcon className="h-3.5 w-3.5" />
                     <span>
                       {telegramBusy
-                        ? (isRu ? 'Создаём ссылку…' : 'Creating link…')
-                        : (isRu ? 'Открыть в Telegram' : 'Open in Telegram')}
+                        ? (tx('conversationsView.creating_link'))
+                        : (tx('conversationsView.open_in_telegram'))}
                     </span>
                   </button>
                   {telegramDeepLink && (
@@ -5863,7 +5907,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       className="w-full min-h-[38px] rounded-xl border border-hair bg-app text-xs text-body flex items-center justify-center gap-1.5 hover:bg-card transition-colors"
                     >
                       {telegramCopied ? <Check className="h-3.5 w-3.5 text-primary" /> : <Copy className="h-3.5 w-3.5 text-muted" />}
-                      <span>{telegramCopied ? (isRu ? 'Ссылка скопирована' : 'Link copied') : (isRu ? 'Скопировать ссылку привязки' : 'Copy link URL')}</span>
+                      <span>{telegramCopied ? (tx('conversationsView.link_copied')) : (tx('conversationsView.copy_link_url'))}</span>
                     </button>
                   )}
                 </>
@@ -5884,25 +5928,25 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             if (e.target === e.currentTarget) setShowDeployAgentModal(false);
           }}
         >
-          <div className="w-full max-w-md rounded-2xl border border-hair bg-panel p-5 shadow-2xl space-y-4 overflow-hidden">
-            <div className="flex items-center justify-between gap-3 pb-1 border-b border-hair">
+          <div className="w-full max-w-md surface-overlay border p-5 space-y-4 overflow-hidden">
+            <div className="flex items-center justify-between gap-3 pb-1 border-b divide-hairline">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--imp-color-primary)]/15 text-primary">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
                   <Bot className="h-5 w-5" />
                 </span>
                 <div className="min-w-0">
                   <h3 id="deploy-agent-modal-title" className="text-sm font-semibold text-body truncate">
-                    {isRu ? 'Новый агент Webbee Code' : 'New Webbee Code Agent'}
+                    {tx('conversationsView.new_webbee_code_agent')}
                   </h3>
                   <p className="text-xs text-muted truncate">
-                    {isRu ? 'Локальный автономный агент на твоём компьютере' : 'Local autonomous agent on your machine'}
+                    {tx('conversationsView.local_autonomous_agent_on_your')}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowDeployAgentModal(false)}
-                className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded-lg text-muted hover:text-body hover:bg-card transition-colors"
+                className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center item-interactive text-muted hover:text-body transition-colors"
                 aria-label="Close"
               >
                 <X className="h-4 w-4" />
@@ -5912,21 +5956,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             <div className="rounded-xl border border-hair bg-app/80 p-3 text-xs text-body leading-relaxed space-y-1.5">
               <div className="font-medium text-body flex items-center gap-1.5">
                 <Bot className="h-3.5 w-3.5 text-primary shrink-0" />
-                <span>{isRu ? 'Что такое агент и как он работает?' : 'What is an agent and how does it work?'}</span>
+                <span>{tx('conversationsView.what_is_an_agent_and')}</span>
               </div>
               <p className="text-muted text-2xs sm:text-xs">
-                {isRu
-                  ? 'Агент запускается в изолированной сессии и работает прямо в выбранной локальной папке проекта. Он может анализировать кодовую базу, писать код, запускать тесты и сборку, отчитываясь о каждом шаге в реальном времени.'
-                  : 'An agent runs in an isolated session directly within your chosen local project folder. It inspects the codebase, writes code, runs builds and tests, reporting progress step by step.'}
+                {tx('conversationsView.an_agent_runs_in_an')}
               </p>
             </div>
 
             <div className="space-y-1.5">
               <label className="text-2xs font-semibold uppercase tracking-wider text-muted block">
-                {isRu ? 'Рабочая папка проекта' : 'Project Folder'}
+                {tx('conversationsView.project_folder')}
               </label>
               {deployModalFolder ? (
-                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-[var(--imp-color-primary)]/35 bg-[var(--imp-color-primary)]/8">
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-primary/35 bg-primary/8">
                   <div className="flex items-center gap-2 min-w-0">
                     <Folder className="h-4 w-4 text-primary shrink-0" />
                     <div className="min-w-0">
@@ -5942,9 +5984,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       const p = await pickProjectFromOs();
                       if (p) setDeployModalFolder(p);
                     }}
-                    className="px-2.5 py-1 text-2xs rounded-lg border border-hair bg-panel text-body hover:border-primary transition-colors shrink-0"
+                    data-size="xs" className="button-base button-secondary shrink-0"
                   >
-                    {isRu ? 'Сменить папку' : 'Change folder'}
+                    {tx('conversationsView.change_folder')}
                   </button>
                 </div>
               ) : (
@@ -5954,17 +5996,17 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     const p = await pickProjectFromOs();
                     if (p) setDeployModalFolder(p);
                   }}
-                  className="w-full flex items-center justify-center gap-2 p-3 rounded-xl border border-dashed border-[var(--imp-color-primary)]/40 hover:border-primary bg-[var(--imp-color-primary)]/5 text-primary text-xs font-medium transition-colors"
+                  className="w-full flex items-center justify-center gap-2 p-3 rounded-xl border border-dashed border-primary/40 hover:border-primary bg-primary/5 text-primary text-xs font-medium transition-colors"
                 >
                   <FolderOpen className="h-4 w-4" />
-                  <span>{isRu ? 'Выбрать папку на компьютере…' : 'Choose folder on computer…'}</span>
+                  <span>{tx('conversationsView.choose_folder_on_computer')}</span>
                 </button>
               )}
             </div>
 
             <div className="space-y-1.5">
               <label className="text-2xs font-semibold uppercase tracking-wider text-muted block">
-                {isRu ? 'Название агента (опционально)' : 'Agent Name (optional)'}
+                {tx('conversationsView.agent_name_optional')}
               </label>
               <input
                 type="text"
@@ -5973,46 +6015,57 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 placeholder={
                   deployModalFolder
                     ? deployModalFolder.name
-                    : (isRu ? 'Например: Рефакторинг API' : 'e.g. API Refactor')
+                    : (tx('conversationsView.e_g_api_refactor'))
                 }
-                className="w-full px-3 py-2 rounded-xl border border-hair bg-app text-xs text-body focus:outline-none focus:border-primary"
+                data-size="sm" className="control-base w-full"
               />
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-hair">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t divide-hairline">
               <button
                 type="button"
                 onClick={() => setShowDeployAgentModal(false)}
-                className="px-3.5 py-2 text-xs font-medium rounded-xl border border-hair bg-app text-muted hover:text-body transition-colors"
+                className="button-base button-secondary text-sm"
               >
-                {isRu ? 'Отмена' : 'Cancel'}
+                {tx('conversationsView.cancel')}
               </button>
               <button
                 type="button"
                 disabled={!deployModalFolder}
                 onClick={handleConfirmDeployAgent}
-                className="px-4 py-2 text-xs font-semibold rounded-xl bg-primary text-[var(--imp-color-text-on-primary)] hover:opacity-95 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-sm"
+                className="button-base button-primary border text-sm transition-opacity"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>{isRu ? 'Создать агента' : 'Create Agent'}</span>
+                <span>{tx('conversationsView.create_agent')}</span>
               </button>
             </div>
           </div>
         </div>
       )}
 
+      <StartNewDialog
+        open={startNewOpen}
+        canStartAgent={enableLocalCoding}
+        onClose={() => setStartNewOpen(false)}
+        onStartChat={() => startNewChat()}
+        onStartAgent={() => void handleDeployAgentInPickedFolder()}
+      />
+
       {/* "Add an agent to this project": the simple window; exact rights open the Share window (one door) */}
       <AddAgentToProjectDialog
         open={Boolean(addAgentProject)}
         project={addAgentProject}
-        alreadyIn={new Set(projectAgentShares.map((sh) => sh.grantee_id))}
-        isRu={isRu}
-        onClose={() => setAddAgentProject(null)}
+        alreadyIn={new Set(addAgentProject ? agentSharesOfProject(addAgentProject.id).map((sh) => sh.grantee_id) : [])}
+        preselect={addAgentPreselect}
+        onClose={() => {
+          setAddAgentProject(null);
+          setAddAgentPreselect(null);
+        }}
         onAdded={handleCloudShareCreated}
         onAdvanced={() => {
           const proj = addAgentProject;
           setAddAgentProject(null);
-          if (proj) setShareModalTarget(projectShareTarget(proj, isRu, 'agent'));
+          if (proj) setShareModalTarget(projectShareTarget(proj, 'agent'));
         }}
       />
       <ShareModal

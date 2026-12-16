@@ -5,6 +5,7 @@ import '@xterm/xterm/css/xterm.css';
 import { Terminal as TerminalIcon, RefreshCw, Trash2, FolderOpen, X } from 'lucide-react';
 import { invokeCommand, listenEvent } from '../../lib/bridge';
 import { useI18n } from '../../lib/ui-helpers';
+import { tx } from '../../lib/i18n';
 
 interface TerminalTabProps {
   activeSessionId?: string;
@@ -25,8 +26,7 @@ export function TerminalTab({
   compact = false,
   onClose,
 }: TerminalTabProps) {
-  const { t, locale } = useI18n();
-  const isRu = locale === 'ru';
+  const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XTerm | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -220,14 +220,14 @@ export function TerminalTab({
   return (
     <div
       className={`flex flex-col h-full w-full overflow-hidden bg-panel ${
-        compact ? '' : 'rounded-xl border border-hair'
-      }`}
+ compact ? '' : 'rounded-xl border border-hair'
+ }`}
     >
       <div className="flex items-center justify-between gap-2 border-b border-hair px-3 py-1.5 bg-app/90 shrink-0 min-w-0">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <TerminalIcon className="h-3.5 w-3.5 text-primary shrink-0" />
           <span className="text-xs font-semibold text-body shrink-0">
-            {isRu ? 'Терминал' : 'Shell'}
+            {tx('terminalTab.shell')}
           </span>
           <span
             className={`status-dot shrink-0 ${connected ? 'status-dot-work' : 'status-dot-idle'}`}
@@ -248,18 +248,18 @@ export function TerminalTab({
           <button
             type="button"
             onClick={handleClear}
-            className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted hover:text-body hover:bg-card transition-colors"
-            title={t('terminal.clear', isRu ? 'Очистить терминал' : 'Clear terminal')}
-            aria-label={t('terminal.clear', isRu ? 'Очистить терминал' : 'Clear terminal')}
+            data-size="xs" className="button-ghost icon-btn h-6 w-6"
+            title={t('terminal.clear', tx('terminalTab.clear_terminal'))}
+            aria-label={t('terminal.clear', tx('terminalTab.clear_terminal'))}
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={handleReset}
-            className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted hover:text-body hover:bg-card transition-colors"
-            title={t('terminal.restart', isRu ? 'Перезапустить оболочку' : 'Restart shell')}
-            aria-label={t('terminal.restart', isRu ? 'Перезапустить оболочку' : 'Restart shell')}
+            data-size="xs" className="button-ghost icon-btn h-6 w-6"
+            title={t('terminal.restart', tx('terminalTab.restart_shell'))}
+            aria-label={t('terminal.restart', tx('terminalTab.restart_shell'))}
           >
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
@@ -267,9 +267,9 @@ export function TerminalTab({
             <button
               type="button"
               onClick={onClose}
-              className="h-6 w-6 inline-flex items-center justify-center rounded-md text-muted hover:text-body hover:bg-card transition-colors"
-              title={isRu ? 'Скрыть терминал (⌘J)' : 'Hide terminal (⌘J)'}
-              aria-label={isRu ? 'Скрыть терминал' : 'Hide terminal'}
+              data-size="xs" className="button-ghost icon-btn h-6 w-6"
+              title={tx('terminalTab.hide_terminal_j')}
+              aria-label={tx('terminalTab.hide_terminal')}
             >
               <X className="h-3.5 w-3.5" />
             </button>

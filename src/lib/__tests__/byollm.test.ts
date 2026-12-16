@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setCurrentLocale } from '../i18n';
 import { api, ApiRequestError } from '../api';
 import { invokeCommand } from '../bridge';
 import {
@@ -46,29 +47,29 @@ describe('Desktop BYOLLM v3 — API client, validation & dual-run contracts', ()
   });
 
   it('validates Stage 1 API key formats and strips accidental Bearer prefix', () => {
-    expect(validateKeyFormat('openrouter', 'sk-or-v1-' + 'a'.repeat(40), false).ok).toBe(true);
-    expect(validateKeyFormat('openrouter', 'Bearer sk-or-v1-' + 'a'.repeat(40), false).ok).toBe(true);
-    expect(validateKeyFormat('openrouter', 'short1', false).ok).toBe(false);
-    expect(validateKeyFormat('openrouter', 'sk-or-v1-abc def', false).ok).toBe(false);
+    setCurrentLocale('en'); expect(validateKeyFormat('openrouter', 'sk-or-v1-' + 'a'.repeat(40)).ok).toBe(true);
+    setCurrentLocale('en'); expect(validateKeyFormat('openrouter', 'Bearer sk-or-v1-' + 'a'.repeat(40)).ok).toBe(true);
+    setCurrentLocale('en'); expect(validateKeyFormat('openrouter', 'short1').ok).toBe(false);
+    setCurrentLocale('en'); expect(validateKeyFormat('openrouter', 'sk-or-v1-abc def').ok).toBe(false);
 
-    expect(validateKeyFormat('anthropic', 'sk-ant-api03-' + 'x'.repeat(40), false).ok).toBe(true);
-    expect(validateKeyFormat('groq', 'gsk_' + 'z'.repeat(40), false).ok).toBe(true);
+    setCurrentLocale('en'); expect(validateKeyFormat('anthropic', 'sk-ant-api03-' + 'x'.repeat(40)).ok).toBe(true);
+    setCurrentLocale('en'); expect(validateKeyFormat('groq', 'gsk_' + 'z'.repeat(40)).ok).toBe(true);
 
-    expect(validateKeyFormat('google', 'AIzaSy' + 'A'.repeat(30), false).ok).toBe(true);
+    setCurrentLocale('en'); expect(validateKeyFormat('google', 'AIzaSy' + 'A'.repeat(30)).ok).toBe(true);
     // Google's newer key format: the live check decides, never a prefix rule
-    expect(validateKeyFormat('google', 'AQ.' + 'Ab8xYz'.repeat(8), false).ok).toBe(true);
-    expect(validateKeyFormat('openai', 'proj-' + 'k'.repeat(40), false).ok).toBe(true);
-    expect(validateKeyFormat('google', 'short', false).ok).toBe(false);
+    setCurrentLocale('en'); expect(validateKeyFormat('google', 'AQ.' + 'Ab8xYz'.repeat(8)).ok).toBe(true);
+    setCurrentLocale('en'); expect(validateKeyFormat('openai', 'proj-' + 'k'.repeat(40)).ok).toBe(true);
+    setCurrentLocale('en'); expect(validateKeyFormat('google', 'short').ok).toBe(false);
   });
 
   it('blocks non-HTTPS and local/private URLs for cloud custom endpoints', () => {
-    expect(validateCustomEndpointUrl('https://llm.example.com/v1', false)).toBeNull();
-    expect(validateCustomEndpointUrl('http://llm.example.com/v1', false)).not.toBeNull();
-    expect(validateCustomEndpointUrl('https://127.0.0.1/v1', false)).not.toBeNull();
-    expect(validateCustomEndpointUrl('https://localhost/v1', false)).not.toBeNull();
-    expect(validateCustomEndpointUrl('https://10.0.0.1/v1', false)).not.toBeNull();
-    expect(validateCustomEndpointUrl('https://169.254.169.254/latest', false)).not.toBeNull();
-    expect(validateCustomEndpointUrl('https://192.168.1.5/v1', false)).not.toBeNull();
+    setCurrentLocale('en'); expect(validateCustomEndpointUrl('https://llm.example.com/v1')).toBeNull();
+    setCurrentLocale('en'); expect(validateCustomEndpointUrl('http://llm.example.com/v1')).not.toBeNull();
+    setCurrentLocale('en'); expect(validateCustomEndpointUrl('https://127.0.0.1/v1')).not.toBeNull();
+    setCurrentLocale('en'); expect(validateCustomEndpointUrl('https://localhost/v1')).not.toBeNull();
+    setCurrentLocale('en'); expect(validateCustomEndpointUrl('https://10.0.0.1/v1')).not.toBeNull();
+    setCurrentLocale('en'); expect(validateCustomEndpointUrl('https://169.254.169.254/latest')).not.toBeNull();
+    setCurrentLocale('en'); expect(validateCustomEndpointUrl('https://192.168.1.5/v1')).not.toBeNull();
   });
 
   it('formats context tokens and model pricing cleanly', () => {

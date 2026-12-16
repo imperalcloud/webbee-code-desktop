@@ -4,6 +4,7 @@ import { AppVersionChip } from '../../components/AppVersionChip';
 import React, { useState, useEffect, useCallback } from 'react';
 import { ServerConnections } from '../../components/ServerConnections';
 import { CacheSettingsBlock } from './CacheSettingsBlock';
+import { LOCALES, tx } from '../../lib/i18n';
 import {
   User,
   Palette,
@@ -63,6 +64,7 @@ import type {
   VoiceOption,
   VoiceReplyPref,
 } from '../../types';
+import { Checkbox, Slider } from '@imperal/ui-kit/controls';
 
 export type SettingsSection =
   | 'account'
@@ -124,7 +126,6 @@ export function SettingsTab({
   mobileCompact = false,
 }: SettingsTabProps) {
   const { t, locale } = useI18n();
-  const isRu = locale === 'ru';
 
   const [section, setSection] = useState<SettingsSection>(() => {
     if (initialSection) return initialSection;
@@ -250,7 +251,7 @@ export function SettingsTab({
         setConfirmingSessionId(null);
         setSessionsFeedback({
           kind: 'success',
-          message: isRu ? 'Сессия отозвана.' : 'Session revoked.',
+          message: tx('settingsTab.session_revoked'),
         });
       } catch (err) {
         setConfirmingSessionId(null);
@@ -262,7 +263,7 @@ export function SettingsTab({
         setPendingSessionId(null);
       }
     },
-    [isRu]
+    [locale]
   );
 
   const handleRevokeOtherSessions = useCallback(async () => {
@@ -274,7 +275,7 @@ export function SettingsTab({
       setConfirmingRevokeOthers(false);
       setSessionsFeedback({
         kind: 'success',
-        message: isRu ? 'Все остальные сессии завершены.' : 'All other sessions signed out.',
+        message: tx('settingsTab.all_other_sessions_signed_out'),
       });
     } catch (err) {
       setConfirmingRevokeOthers(false);
@@ -285,7 +286,7 @@ export function SettingsTab({
     } finally {
       setRevokingOthers(false);
     }
-  }, [isRu]);
+  }, [locale]);
 
   const handleSaveCloudPanelSettings = useCallback(async () => {
     setSavingCloud(true);
@@ -329,7 +330,7 @@ export function SettingsTab({
         }
       }
       setSavedToast(
-        isRu ? 'Настройки панели сохранены в Imperal Cloud' : 'Cloud Panel settings synced'
+        tx('settingsTab.cloud_panel_settings_synced')
       );
       setTimeout(() => setSavedToast(null), 2600);
     } catch (err) {
@@ -337,7 +338,7 @@ export function SettingsTab({
     } finally {
       setSavingCloud(false);
     }
-  }, [cloudDraft, isRu]);
+  }, [cloudDraft, locale]);
 
   const loadVoiceData = useCallback(async () => {
     setLoadingVoice(true);
@@ -405,9 +406,7 @@ export function SettingsTab({
     setError(null);
     if (!isValidGateway(nextDraft.gateway_url)) {
       setError(
-        isRu
-          ? 'Сервер URL должен использовать https:// или локальный loopback (127.0.0.1 / localhost)'
-          : 'Server URL must use https:// or local loopback (127.0.0.1 / localhost)'
+        tx('settingsTab.server_url_must_use_https')
       );
       return;
     }
@@ -459,7 +458,7 @@ export function SettingsTab({
     try {
       // the account holds the mode for every device (off | always | when_spoken), the old door too
       await saveAccountVoice({ reply_mode: nextPref.reply_mode as VoiceReplyMode, voice: nextPref.voice || undefined });
-      setSavedToast(isRu ? 'Настройки голоса обновлены' : 'Voice preferences updated');
+      setSavedToast(tx('settingsTab.voice_preferences_updated'));
       setTimeout(() => setSavedToast(null), 2200);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -518,7 +517,7 @@ export function SettingsTab({
     {
       id: 'servers',
       label: 'Cloud SSH',
-      desc: isRu ? 'Серверы, где Webbee выполняет команды' : 'Servers where Webbee runs commands',
+      desc: tx('settingsTab.servers_where_webbee_runs_commands'),
       icon: <Server className="h-4 w-4" />,
     },
     {
@@ -548,8 +547,8 @@ export function SettingsTab({
                 type="button"
                 onClick={() => setSection(item.id)}
                 className={`${sidebarRowClass(active)} flex items-center md:items-start gap-2 text-left shrink-0 md:shrink ${
-                  active ? 'text-body' : 'text-muted hover:text-body'
-                }`}
+ active ? 'text-body' : 'text-muted hover:text-body'
+ }`}
               >
                 <span className={`md:mt-0.5 ${active ? 'text-primary' : 'text-muted'}`}>
                   {item.icon}
@@ -563,13 +562,13 @@ export function SettingsTab({
           })}
         </nav>
 
-        <div className="hidden md:flex p-3 border-t border-hair flex-col gap-2">
+        <div className="hidden md:flex p-3 border-t divide-hairline flex-col gap-2">
           {/* About: the version and updates (owner 12-13) */}
           <AppVersionChip variant="about" />
           <button
             type="button"
             onClick={onOpenCloudPanel}
-            className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-app border border-hair hover:border-[var(--imp-color-primary)] text-xs font-medium text-body transition-colors"
+            className="button-base button-secondary text-sm w-full"
           >
             <ExternalLink className="h-3.5 w-3.5 text-primary" />
             <span>{t('app.open_panel_title')}</span>
@@ -589,7 +588,7 @@ export function SettingsTab({
               </span>
             )}
             {error && (
-              <span className="inline-flex items-center gap-1.5 text-xs text-[var(--imp-color-danger)]">
+              <span className="inline-flex items-center gap-1.5 text-xs text-danger">
                 <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{error}</span>
               </span>
@@ -606,7 +605,7 @@ export function SettingsTab({
               type="button"
               onClick={handleReset}
               disabled={saving}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-app border border-hair hover:border-default text-xs text-muted hover:text-body transition-colors disabled:opacity-50"
+              data-size="xs" className="button-base button-secondary"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>{t('settings.reset')}</span>
@@ -615,7 +614,7 @@ export function SettingsTab({
               type="button"
               onClick={() => handleSave()}
               disabled={saving || !isDirty}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 disabled:opacity-40 transition-opacity"
+              className="button-base button-primary border text-sm transition-opacity"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               <span>{saving ? t('settings.saving') : t('settings.save')}</span>
@@ -628,16 +627,16 @@ export function SettingsTab({
             {/* ACCOUNT SECTION */}
             {section === 'account' && (
               <>
-                <div className="rounded-2xl border border-hair bg-panel p-5">
+                <div className="surface border p-5">
                   <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
                     <div className="flex items-center gap-3.5">
-                      <div className="h-12 w-12 rounded-2xl bg-[var(--imp-color-primary)]/15 border border-[var(--imp-color-primary)]/35 flex items-center justify-center text-lg font-bold text-primary">
+                      <div className="h-12 w-12 rounded-2xl bg-primary/15 border border-primary/35 flex items-center justify-center text-lg font-bold text-primary">
                         {(user?.nickname || user?.email || 'W')[0].toUpperCase()}
                       </div>
                       <div>
                         <div className="text-sm font-semibold text-body flex items-center gap-2">
                           <span>{user?.nickname || 'Imperal User'}</span>
-                          <span className="text-2xs px-2 py-0.5 rounded-full bg-[var(--imp-color-primary)]/15 border border-[var(--imp-color-primary)]/30 text-primary font-mono font-semibold uppercase">
+                          <span className="text-2xs px-2 py-0.5 rounded-full bg-primary/15 border border-primary/30 text-primary font-mono font-semibold uppercase">
                             {cloudInfo?.wallet?.plan || user?.plan || 'pro'}
                           </span>
                         </div>
@@ -651,30 +650,30 @@ export function SettingsTab({
                       type="button"
                       onClick={loadCloudSettings}
                       disabled={loadingCloud}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-app border border-hair hover:border-[var(--imp-color-primary)] text-xs text-muted hover:text-body transition-colors"
+                      data-size="xs" className="button-base button-secondary"
                     >
                       <RefreshCw className={`h-3.5 w-3.5 ${loadingCloud ? 'animate-spin' : ''}`} />
                       <span>{t('chat.refresh')}</span>
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t border-hair pt-4 text-xs">
-                    <div className="p-3 rounded-xl bg-app border border-hair">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t divide-hairline pt-4 text-xs">
+                    <div className="p-3 surface border">
                       <span className="text-xs text-muted block mb-1">Imperal ID</span>
                       <code className="text-body font-mono text-xs break-all">
                         {user?.imperal_id || user?.user_id || '-'}
                       </code>
                     </div>
-                    <div className="p-3 rounded-xl bg-app border border-hair">
+                    <div className="p-3 surface border">
                       <span className="text-xs text-muted block mb-1">
-                        {isRu ? 'Статус подписки' : 'Plan status'}
+                        {tx('settingsTab.plan_status')}
                       </span>
                       <span className="inline-flex items-center gap-1.5 font-medium text-body capitalize">
                         <span className="status-dot status-dot-work" />
                         <span>{cloudInfo?.wallet?.status || user?.plan_status || 'active'}</span>
                       </span>
                     </div>
-                    <div className="p-3 rounded-xl bg-app border border-hair">
+                    <div className="p-3 surface border">
                       <span className="text-xs text-muted block mb-1">{t('app.tokens_balance')}</span>
                       <span className="text-body font-mono font-semibold text-sm">
                         {typeof balanceValue === 'number'
@@ -685,18 +684,16 @@ export function SettingsTab({
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-hair bg-panel p-5">
+                <div className="surface border p-5">
                   <h3 className="text-sm font-semibold text-body">
-                    {isRu ? 'Единая память и авторизация экосистемы' : 'Unified Ecosystem Auth & Memory'}
+                    {tx('settingsTab.unified_ecosystem_auth_memory')}
                   </h3>
                   <p className="text-xs text-muted mt-1 leading-relaxed">
-                    {isRu
-                      ? 'Webbee Desktop использует тот же защищённый токен в OS Keychain и ~/.imperal/credentials.json, что и терминальный CLI webbee и imperal-mcp. Вся память и разговоры едины между Desktop, веб-панелью и Telegram.'
-                      : 'Webbee Desktop shares the same OS Keychain token and ~/.imperal/credentials.json as webbee CLI and imperal-mcp. Memory and conversations stay unified across Desktop, Web Panel, and Telegram.'}
+                    {tx('settingsTab.webbee_desktop_shares_the_same')}
                   </p>
                 </div>
 
-                <div className="rounded-2xl border border-[var(--imp-color-danger)]/35 bg-[var(--imp-color-danger)]/5 p-5">
+                <div className="rounded-2xl border border-danger/35 bg-danger/5 p-5">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-semibold text-body">{t('settings.logout')}</div>
@@ -705,7 +702,7 @@ export function SettingsTab({
                     <button
                       type="button"
                       onClick={onLogout}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--imp-color-danger)] text-xs font-semibold text-[var(--imp-color-text-on-primary)] hover:opacity-90 transition-opacity shrink-0"
+                      className="button-base button-danger text-sm transition-opacity shrink-0"
                     >
                       <LogOut className="h-3.5 w-3.5" />
                       <span>{t('settings.logout')}</span>
@@ -718,7 +715,7 @@ export function SettingsTab({
             {/* CONNECTED DEVICES SECTION */}
             {section === 'devices' && (
               <div className="flex flex-col gap-4">
-                <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-wrap items-center justify-between gap-3">
+                <div className="surface border p-5 flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <Laptop className="h-4 w-4 text-primary" />
@@ -727,16 +724,14 @@ export function SettingsTab({
                       </h3>
                     </div>
                     <p className="text-xs text-muted mt-1 leading-relaxed">
-                      {isRu
-                        ? 'Все активные сессии вашего аккаунта Imperal на Mac, в терминале CLI, веб-панели и мобильных устройствах. Можно мгновенно отозвать любую лишнюю сессию.'
-                        : 'All active Imperal sessions across Desktop, CLI terminal, Web Panel, and mobile devices. Revoke any device immediately.'}
+                      {tx('settingsTab.all_active_imperal_sessions_across')}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => void loadSessions()}
                     disabled={loadingSessions}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-app border border-hair hover:border-[var(--imp-color-primary)] text-xs text-muted hover:text-body transition-colors shrink-0"
+                    data-size="xs" className="button-base button-secondary shrink-0"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${loadingSessions ? 'animate-spin' : ''}`} />
                     <span>{t('chat.refresh')}</span>
@@ -744,7 +739,7 @@ export function SettingsTab({
                 </div>
 
                 {sessionsError && (
-                  <div className="rounded-xl border border-[var(--imp-color-danger)]/35 bg-[var(--imp-color-danger)]/10 px-4 py-3 text-xs text-[var(--imp-color-danger)] flex items-center gap-2">
+                  <div className="rounded-xl border border-danger/35 bg-danger/10 px-4 py-3 text-xs text-danger flex items-center gap-2">
                     <AlertCircle className="h-4 w-4 shrink-0" />
                     <span>{sessionsError}</span>
                   </div>
@@ -753,20 +748,18 @@ export function SettingsTab({
                 <section
                   data-testid="sessions-panel"
                   aria-label={t('settings.nav_devices')}
-                  className="rounded-2xl border border-hair bg-panel p-4 sm:p-5"
+                  className="surface border p-4 sm:p-5"
                 >
                   <header className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <h4 className="text-sm font-semibold text-body">
-                          {isRu ? 'Активные сессии' : 'Active sessions'}
+                          {tx('settingsTab.active_sessions')}
                         </h4>
                         <UiBadge label={String(sessions.length)} variant="default" size="sm" />
                       </div>
                       <p className="mt-0.5 text-xs text-muted">
-                        {isRu
-                          ? 'Отозвите устройства, которыми больше не пользуетесь.'
-                          : 'Revoke devices you no longer use.'}
+                        {tx('settingsTab.revoke_devices_you_no_longer')}
                       </p>
                     </div>
 
@@ -778,19 +771,19 @@ export function SettingsTab({
                               type="button"
                               onClick={() => setConfirmingRevokeOthers(false)}
                               disabled={revokingOthers}
-                              className="inline-flex min-h-[36px] items-center rounded-lg border border-hair bg-app px-3 py-1.5 text-xs font-medium text-body"
+                              data-size="xs" className="button-base button-secondary"
                             >
-                              {isRu ? 'Отмена' : 'Cancel'}
+                              {tx('settingsTab.cancel')}
                             </button>
                             <button
                               type="button"
                               data-testid="confirm-revoke-others-btn"
                               onClick={() => void handleRevokeOtherSessions()}
                               disabled={revokingOthers}
-                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--imp-color-danger)] px-3 py-1.5 text-xs font-medium text-[var(--imp-color-text-on-primary)] disabled:opacity-50"
+                              data-size="xs" className="button-base button-danger"
                             >
                               {revokingOthers && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                              <span>{isRu ? 'Точно выйти везде' : 'Confirm sign out others'}</span>
+                              <span>{tx('settingsTab.confirm_sign_out_others')}</span>
                             </button>
                           </>
                         ) : (
@@ -798,10 +791,10 @@ export function SettingsTab({
                             type="button"
                             data-testid="revoke-others-btn"
                             onClick={() => setConfirmingRevokeOthers(true)}
-                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-hair bg-app px-3 py-1.5 text-xs font-medium text-body hover:border-[var(--imp-color-danger)]/50 transition-colors"
+                            data-size="xs" className="button-base button-secondary"
                           >
-                            <LogOut className="h-3.5 w-3.5 text-[var(--imp-color-danger)]" />
-                            <span>{isRu ? 'Выйти везде, кроме этого' : 'Sign out other devices'}</span>
+                            <LogOut className="h-3.5 w-3.5 text-danger" />
+                            <span>{tx('settingsTab.sign_out_other_devices')}</span>
                           </button>
                         )}
                       </div>
@@ -811,12 +804,12 @@ export function SettingsTab({
                   {sessionsFeedback && (
                     <div className="mt-3" data-testid="sessions-feedback" role="status" aria-live="polite">
                       {sessionsFeedback.kind === 'success' ? (
-                        <div className="flex items-start gap-2 rounded-xl border border-[var(--imp-color-success)]/30 bg-[var(--imp-color-success)]/10 px-3 py-2 text-xs text-body">
-                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--imp-color-success)]" />
+                        <div className="flex items-start gap-2 rounded-xl border border-success/30 bg-success/10 px-3 py-2 text-xs text-body">
+                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
                           <span>{sessionsFeedback.message}</span>
                         </div>
                       ) : (
-                        <div className="flex items-start gap-2 rounded-xl border border-[var(--imp-color-danger)]/35 bg-[var(--imp-color-danger)]/10 px-3 py-2 text-xs text-[var(--imp-color-danger)]">
+                        <div className="flex items-start gap-2 rounded-xl border border-danger/35 bg-danger/10 px-3 py-2 text-xs text-danger">
                           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                           <span>{sessionsFeedback.message}</span>
                         </div>
@@ -828,11 +821,9 @@ export function SettingsTab({
                     {sessions.length === 0 ? (
                       <div className="rounded-xl border border-dashed border-hair bg-app/50 py-2">
                         <UiEmpty
-                          title={isRu ? 'Нет активных сессий' : 'No active sessions'}
+                          title={tx('settingsTab.no_active_sessions')}
                           description={
-                            isRu
-                              ? 'Активные устройства и CLI-сессии появятся здесь после входа.'
-                              : 'Active devices and CLI sessions will appear here after sign-in.'
+                            tx('settingsTab.active_devices_and_cli_sessions')
                           }
                         />
                       </div>
@@ -862,8 +853,7 @@ export function SettingsTab({
                         const lastSeenLabel =
                           typeof lastSeenVal === 'number' && Number.isFinite(lastSeenVal)
                             ? formatUnixRelative(
-                                lastSeenVal > 1e12 ? Math.floor(lastSeenVal / 1000) : lastSeenVal,
-                                locale
+                                lastSeenVal > 1e12 ? Math.floor(lastSeenVal / 1000) : lastSeenVal
                               )
                             : typeof lastSeenVal === 'string' && lastSeenVal.trim()
                               ? formatIsoShort(lastSeenVal)
@@ -871,17 +861,17 @@ export function SettingsTab({
                         const metaParts = [
                           session.platform || session.surface,
                           session.ip_address,
-                          `${isRu ? 'Активность' : 'Last active'}: ${lastSeenLabel}`,
+                          `${tx('settingsTab.last_active')}: ${lastSeenLabel}`,
                         ].filter(Boolean);
 
                         return (
                           <div
                             key={session.session_id}
                             data-testid={`session-row-${session.session_id}`}
-                            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hair bg-app p-3"
+                            className="flex flex-wrap items-center justify-between gap-3 surface border p-3"
                           >
                             <div className="flex min-w-0 items-start gap-3">
-                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-hair bg-panel text-primary">
+                              <div className="flex h-9 w-9 shrink-0 items-center justify-center surface border text-primary">
                                 {deviceIcon}
                               </div>
                               <div className="min-w-0">
@@ -889,11 +879,11 @@ export function SettingsTab({
                                   <span className="truncate text-xs font-semibold text-body">
                                     {session.device_name ||
                                       session.surface ||
-                                      (isRu ? 'Устройство Imperal' : 'Imperal device')}
+                                      (tx('settingsTab.imperal_device'))}
                                   </span>
                                   {session.is_current && (
                                     <UiBadge
-                                      label={isRu ? 'Текущая' : 'Current'}
+                                      label={tx('settingsTab.current')}
                                       variant="success"
                                       size="sm"
                                     />
@@ -913,18 +903,18 @@ export function SettingsTab({
                                       type="button"
                                       onClick={() => setConfirmingSessionId(null)}
                                       disabled={isBusy}
-                                      className="inline-flex min-h-[34px] items-center rounded-lg border border-hair bg-panel px-2.5 py-1 text-xs text-body"
+                                      data-size="xs" className="button-base button-secondary"
                                     >
-                                      {isRu ? 'Отмена' : 'Cancel'}
+                                      {tx('settingsTab.cancel')}
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => void handleRevokeSession(session.session_id)}
                                       disabled={isBusy}
-                                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[var(--imp-color-danger)] px-2.5 py-1 text-xs font-medium text-[var(--imp-color-text-on-primary)] disabled:opacity-50"
+                                      data-size="xs" className="button-base button-danger"
                                     >
                                       {isBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                                      <span>{isRu ? 'Отозвать' : 'Revoke'}</span>
+                                      <span>{tx('settingsTab.revoke')}</span>
                                     </button>
                                   </>
                                 ) : (
@@ -932,10 +922,10 @@ export function SettingsTab({
                                     type="button"
                                     onClick={() => setConfirmingSessionId(session.session_id)}
                                     disabled={isBusy}
-                                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-hair bg-panel px-2.5 py-1 text-xs text-muted hover:text-[var(--imp-color-danger)] hover:border-[var(--imp-color-danger)]/40 transition-colors"
+                                    data-size="xs" className="button-base button-secondary"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
-                                    <span>{isRu ? 'Отозвать' : 'Revoke'}</span>
+                                    <span>{tx('settingsTab.revoke')}</span>
                                   </button>
                                 )}
                               </div>
@@ -955,10 +945,10 @@ export function SettingsTab({
                 <ByollmTab />
 
                 {/* Default Agent Mode & Tier */}
-                <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
+                <div className="surface border p-5 flex flex-col gap-4">
                   <div>
                     <h3 className="text-sm font-semibold text-body">
-                      {isRu ? 'Режим агента и модель по умолчанию' : 'Default Agent Mode & Model Tier'}
+                      {tx('settingsTab.default_agent_mode_model_tier')}
                     </h3>
                   </div>
 
@@ -990,10 +980,10 @@ export function SettingsTab({
                         type="button"
                         onClick={() => patchDraft('default_agent_mode', m.id)}
                         className={`p-3.5 rounded-xl border text-left transition-colors ${
-                          draft.default_agent_mode === m.id
-                            ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/10'
-                            : 'border-hair bg-app hover:border-default'
-                        }`}
+ draft.default_agent_mode === m.id
+ ? 'state-selected'
+ : 'border-hair bg-app hover:border-default'
+ }`}
                       >
                         <div className="flex items-center gap-2 text-xs font-semibold text-body">
                           {m.icon}
@@ -1007,53 +997,46 @@ export function SettingsTab({
                   <select
                     value={draft.default_model_tier}
                     onChange={(e) => patchDraft('default_model_tier', e.target.value as ModelTier)}
-                    className="w-full sm:w-80 bg-app border border-hair rounded-lg px-3 py-2 text-xs text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                    data-size="sm" className="control-base w-full sm:w-80"
                   >
-                    <option value="">{isRu ? 'По умолчанию (Auto)' : 'Server Default (Auto)'}</option>
+                    <option value="">{tx('settingsTab.server_default_auto')}</option>
                     <option value="webbeesmart">WebbeeSmart</option>
                     <option value="supersmart">SuperSmart</option>
                     <option value="ultrasmart">UltraSmart</option>
                   </select>
 
-                  <div className="flex flex-col gap-2.5 pt-2 border-t border-hair">
+                  <div className="flex flex-col gap-2.5 pt-2 border-t divide-hairline">
                     {(
                       [
                         {
                           key: 'marathon_mode',
-                          title: isRu ? 'Marathon Mode по умолчанию' : 'Marathon Mode by default',
-                          desc: isRu
-                            ? 'Автономное доведение многошаговых задач до проверки'
-                            : 'Autonomously drive multi-step goals to verification',
+                          title: tx('settingsTab.marathon_mode_by_default'),
+                          desc: tx('settingsTab.autonomously_drive_multi_step_goals'),
                         },
                         {
                           key: 'show_thinking',
-                          title: isRu ? 'Показывать размышления (Thinking)' : 'Show thinking steps',
-                          desc: isRu
-                            ? 'Отображать сворачиваемые блоки хода мыслей агента'
-                            : 'Display collapsible agent reasoning blocks',
+                          title: tx('settingsTab.show_thinking_steps'),
+                          desc: tx('settingsTab.display_collapsible_agent_reasoning_blocks'),
                         },
                         {
                           key: 'auto_approve_reads',
-                          title: isRu ? 'Авто-одобрение безопасного чтения' : 'Auto-approve safe file reads',
-                          desc: isRu
-                            ? 'Разрешать чтение файлов и поиск без лишних запросов'
-                            : 'Allow reading project files without prompts',
+                          title: tx('settingsTab.auto_approve_safe_file_reads'),
+                          desc: tx('settingsTab.allow_reading_project_files_without'),
                         },
                       ] as const
                     ).map((row) => (
                       <label
                         key={row.key}
-                        className="flex items-center justify-between gap-4 p-3 rounded-xl bg-app border border-hair cursor-pointer"
+                        className="flex items-center justify-between gap-4 p-3 surface border cursor-pointer"
                       >
                         <div>
                           <div className="text-xs font-semibold text-body">{row.title}</div>
                           <div className="text-xs text-muted mt-0.5">{row.desc}</div>
                         </div>
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={draft[row.key]}
                           onChange={(e) => patchDraft(row.key, e.target.checked)}
-                          className="h-4 w-4 accent-[var(--imp-color-primary)] shrink-0"
+                          className="h-4 w-4 shrink-0"
                         />
                       </label>
                     ))}
@@ -1061,18 +1044,16 @@ export function SettingsTab({
                 </div>
 
                 {/* Cloud Panel Agent Settings (/v1/me/settings) */}
-                <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
+                <div className="surface border p-5 flex flex-col gap-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Sliders className="h-4 w-4 text-primary" />
                       <div>
                         <h3 className="text-sm font-semibold text-body">
-                          {isRu ? 'Облачные настройки панели Imperal' : 'Imperal Cloud Panel Settings'}
+                          {tx('settingsTab.imperal_cloud_panel_settings')}
                         </h3>
                         <p className="text-xs text-muted">
-                          {isRu
-                            ? 'Синхронизируются с /v1/me/settings и действуют в Desktop, панели и Telegram'
-                            : 'Synced with /v1/me/settings across Desktop, Web Panel, and Telegram'}
+                          {tx('settingsTab.synced_with_v1_me_settings')}
                         </p>
                       </div>
                     </div>
@@ -1081,7 +1062,7 @@ export function SettingsTab({
                         type="button"
                         onClick={() => void loadCloudSettings()}
                         disabled={loadingCloud}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-app border border-hair text-xs text-muted hover:text-body"
+                        data-size="xs" className="button-base button-secondary"
                       >
                         <RefreshCw className={`h-3 w-3 ${loadingCloud ? 'animate-spin' : ''}`} />
                         <span>{t('chat.refresh')}</span>
@@ -1090,34 +1071,29 @@ export function SettingsTab({
                         type="button"
                         onClick={() => void handleSaveCloudPanelSettings()}
                         disabled={savingCloud}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-[var(--imp-color-text-on-primary)] text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                        data-size="xs" className="button-base button-primary border"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         <span>
                           {savingCloud
                             ? t('settings.saving')
-                            : isRu
-                              ? 'Синхронизировать в облако'
-                              : 'Sync to Cloud'}
+                            : tx('settingsTab.sync_to_cloud')}
                         </span>
                       </button>
                     </div>
                   </div>
 
                   <div className="flex flex-col gap-2.5">
-                    <label className="flex items-center justify-between gap-4 p-3 rounded-xl bg-app border border-hair cursor-pointer">
+                    <label className="flex items-center justify-between gap-4 p-3 surface border cursor-pointer">
                       <div>
                         <div className="text-xs font-semibold text-body">
-                          {isRu ? 'Подтверждение опасных действий (Confirmation Gate)' : 'Require confirmation gate'}
+                          {tx('settingsTab.require_confirmation_gate')}
                         </div>
                         <div className="text-xs text-muted mt-0.5">
-                          {isRu
-                            ? 'Запрашивать подтверждение перед destructive и write-операциями'
-                            : 'Ask for approval before destructive or write operations'}
+                          {tx('settingsTab.ask_for_approval_before_destructive')}
                         </div>
                       </div>
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={Boolean(cloudDraft.confirmation_enabled)}
                         onChange={(e) =>
                           setCloudDraft((prev) => ({
@@ -1125,17 +1101,16 @@ export function SettingsTab({
                             confirmation_enabled: e.target.checked,
                           }))
                         }
-                        className="h-4 w-4 accent-[var(--imp-color-primary)] shrink-0"
+                        className="h-4 w-4 shrink-0"
                       />
                     </label>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-app border border-hair cursor-pointer">
+                      <label className="flex items-center justify-between gap-3 p-3 surface border cursor-pointer">
                         <span className="text-xs font-medium text-body">
-                          {isRu ? 'Подтверждать destructive-действия' : 'Confirm destructive actions'}
+                          {tx('settingsTab.confirm_destructive_actions')}
                         </span>
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={cloudDraft.confirmation_actions?.destructive ?? true}
                           onChange={(e) =>
                             setCloudDraft((prev) => ({
@@ -1146,16 +1121,15 @@ export function SettingsTab({
                               },
                             }))
                           }
-                          className="h-4 w-4 accent-[var(--imp-color-primary)] shrink-0"
+                          className="h-4 w-4 shrink-0"
                         />
                       </label>
 
-                      <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-app border border-hair cursor-pointer">
+                      <label className="flex items-center justify-between gap-3 p-3 surface border cursor-pointer">
                         <span className="text-xs font-medium text-body">
-                          {isRu ? 'Подтверждать write-действия' : 'Confirm write actions'}
+                          {tx('settingsTab.confirm_write_actions')}
                         </span>
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={cloudDraft.confirmation_actions?.write ?? false}
                           onChange={(e) =>
                             setCloudDraft((prev) => ({
@@ -1166,15 +1140,15 @@ export function SettingsTab({
                               },
                             }))
                           }
-                          className="h-4 w-4 accent-[var(--imp-color-primary)] shrink-0"
+                          className="h-4 w-4 shrink-0"
                         />
                       </label>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                      <div className="p-3 rounded-xl bg-app border border-hair">
+                      <div className="p-3 surface border">
                         <label className="text-xs font-semibold text-body block mb-1">
-                          {isRu ? 'Макс. раундов инструментов' : 'Max tool rounds'}
+                          {tx('settingsTab.max_tool_rounds')}
                         </label>
                         <input
                           type="number"
@@ -1187,13 +1161,13 @@ export function SettingsTab({
                               max_tool_rounds: Number(e.target.value) || 15,
                             }))
                           }
-                          className="w-full bg-panel border border-hair rounded-lg px-2.5 py-1.5 text-xs font-mono text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                          data-size="sm" className="control-base w-full font-mono"
                         />
                       </div>
 
-                      <div className="p-3 rounded-xl bg-app border border-hair">
+                      <div className="p-3 surface border">
                         <label className="text-xs font-semibold text-body block mb-1">
-                          {isRu ? 'Макс. токенов ответа' : 'Max response tokens'}
+                          {tx('settingsTab.max_response_tokens')}
                         </label>
                         <input
                           type="number"
@@ -1207,13 +1181,13 @@ export function SettingsTab({
                               max_response_tokens: Number(e.target.value) || 16000,
                             }))
                           }
-                          className="w-full bg-panel border border-hair rounded-lg px-2.5 py-1.5 text-xs font-mono text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                          data-size="sm" className="control-base w-full font-mono"
                         />
                       </div>
 
-                      <div className="p-3 rounded-xl bg-app border border-hair">
+                      <div className="p-3 surface border">
                         <label className="text-xs font-semibold text-body block mb-1">
-                          {isRu ? 'Хранение истории (дней)' : 'History TTL (days)'}
+                          {tx('settingsTab.history_ttl_days')}
                         </label>
                         <input
                           type="number"
@@ -1226,7 +1200,7 @@ export function SettingsTab({
                               history_ttl_days: Number(e.target.value) || 3,
                             }))
                           }
-                          className="w-full bg-panel border border-hair rounded-lg px-2.5 py-1.5 text-xs font-mono text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                          data-size="sm" className="control-base w-full font-mono"
                         />
                       </div>
                     </div>
@@ -1238,7 +1212,7 @@ export function SettingsTab({
             {/* APPEARANCE & LANGUAGE SECTION */}
             {section === 'appearance' && (
               <>
-                <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
+                <div className="surface border p-5 flex flex-col gap-4">
                   <div>
                     <h3 className="text-sm font-semibold text-body">{t('settings.theme_label')}</h3>
                     <p className="text-xs text-muted mt-0.5">
@@ -1252,9 +1226,9 @@ export function SettingsTab({
                   <div className="grid grid-cols-3 gap-3">
                     {(
                       [
-                        ['system', t('app.theme_system'), isRu ? 'Следовать ОС' : 'Follow OS theme'],
-                        ['dark', t('app.theme_dark'), isRu ? 'Тёмная тема' : 'Dark UI Kit theme'],
-                        ['light', t('app.theme_light'), isRu ? 'Светлая тема' : 'Light UI Kit theme'],
+                        ['system', t('app.theme_system'), tx('settingsTab.follow_os_theme')],
+                        ['dark', t('app.theme_dark'), tx('settingsTab.dark_ui_kit_theme')],
+                        ['light', t('app.theme_light'), tx('settingsTab.light_ui_kit_theme')],
                       ] as Array<[ThemeMode, string, string]>
                     ).map(([id, label, desc]) => (
                       <button
@@ -1262,10 +1236,10 @@ export function SettingsTab({
                         type="button"
                         onClick={() => patchDraft('theme', id)}
                         className={`p-3.5 rounded-xl border text-left transition-colors ${
-                          draft.theme === id
-                            ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/10'
-                            : 'border-hair bg-app hover:border-default'
-                        }`}
+ draft.theme === id
+ ? 'state-selected'
+ : 'border-hair bg-app hover:border-default'
+ }`}
                       >
                         <div className="text-xs font-semibold text-body">{label}</div>
                         <div className="text-xs text-muted mt-1">{desc}</div>
@@ -1274,7 +1248,7 @@ export function SettingsTab({
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
+                <div className="surface border p-5 flex flex-col gap-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="text-xs font-semibold text-body block mb-1.5">
@@ -1285,31 +1259,34 @@ export function SettingsTab({
                         onChange={(e) =>
                           patchDraft('language', e.target.value as DesktopSettings['language'])
                         }
-                        className="w-full bg-app border border-hair rounded-lg px-3 py-2 text-xs text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                        data-size="sm" className="control-base w-full"
                       >
-                        <option value="en">English</option>
-                        <option value="ru">Русский</option>
-                        <option value="auto">{isRu ? 'Автоматически (ОС)' : 'Auto (System)'}</option>
+                        {/* every language there is a file for in src/locales (lib/i18n) */}
+                        {LOCALES.map((l) => (
+                          <option key={l.code} value={l.code}>
+                            {l.name}
+                          </option>
+                        ))}
+                        <option value="auto">{tx('settingsTab.auto_system')}</option>
                       </select>
                     </div>
 
-                    <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-app border border-hair cursor-pointer self-end">
+                    <label className="flex items-center justify-between gap-3 p-3 surface border cursor-pointer self-end">
                       <div>
                         <div className="text-xs font-semibold text-body">{t('settings.compact_sidebar')}</div>
                         <div className="text-2xs text-muted">{t('settings.compact_sidebar_desc')}</div>
                       </div>
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={draft.compact_sidebar}
                         onChange={(e) => patchDraft('compact_sidebar', e.target.checked)}
-                        className="h-4 w-4 accent-[var(--imp-color-primary)]"
+                        className="h-4 w-4"
                       />
                     </label>
                   </div>
                 </div>
 
                 {/* UI Scaling & Resizable History Sidebar */}
-                <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
+                <div className="surface border p-5 flex flex-col gap-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-semibold text-body">{t('settings.ui_scale')}</h3>
@@ -1318,7 +1295,7 @@ export function SettingsTab({
                     <div className="flex items-center gap-2 shrink-0">
                       <span
                         data-testid="settings-ui-scale-value"
-                        className="px-2 py-0.5 rounded-md bg-[var(--imp-color-primary)]/12 text-primary font-mono text-xs font-semibold"
+                        className="px-2 py-0.5 rounded-md bg-primary/12 text-primary font-mono text-xs font-semibold"
                       >
                         {Math.round((draft.ui_scale ?? UI_SCALE.default) * 100)}%
                       </span>
@@ -1327,7 +1304,7 @@ export function SettingsTab({
                         data-testid="settings-ui-scale-reset"
                         onClick={() => patchDraft('ui_scale', 1)}
                         disabled={Math.abs((draft.ui_scale ?? UI_SCALE.default) - UI_SCALE.default) < 0.001}
-                        className="px-2.5 py-1 rounded-lg border border-hair bg-app text-xs font-medium text-muted hover:text-body disabled:opacity-45 transition-colors"
+                        data-size="xs" className="button-base button-secondary"
                       >
                         {t('settings.ui_scale_reset')}
                       </button>
@@ -1346,10 +1323,10 @@ export function SettingsTab({
                           aria-pressed={active}
                           onClick={() => patchDraft('ui_scale', scaleVal)}
                           className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-colors ${
-                            active
-                              ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-semibold'
-                              : 'border-hair bg-app text-muted hover:text-body'
-                          }`}
+ active
+ ? 'state-selected text-body font-semibold'
+ : 'border-hair bg-app text-muted hover:text-body'
+ }`}
                         >
                           {pct}%
                         </button>
@@ -1357,18 +1334,17 @@ export function SettingsTab({
                     })}
                   </div>
 
-                  <input
-                    type="range"
+                  <Slider
                     data-testid="settings-ui-scale-range"
                     min={UI_SCALE.min}
                     max={UI_SCALE.max}
                     step={UI_SCALE.step}
                     value={draft.ui_scale ?? UI_SCALE.default}
                     onChange={(e) => patchDraft('ui_scale', Number(e.target.value))}
-                    className="w-full accent-[var(--imp-color-primary)]"
+                    className="w-full"
                   />
 
-                  <div className="pt-3 border-t border-hair flex flex-col gap-3">
+                  <div className="pt-3 border-t divide-hairline flex flex-col gap-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="text-xs font-semibold text-body">
@@ -1381,7 +1357,7 @@ export function SettingsTab({
                       <div className="flex items-center gap-2 shrink-0">
                         <span
                           data-testid="settings-history-width-value"
-                          className="px-2 py-0.5 rounded-md bg-[var(--imp-color-primary)]/12 text-primary font-mono text-xs font-semibold"
+                          className="px-2 py-0.5 rounded-md bg-primary/12 text-primary font-mono text-xs font-semibold"
                         >
                           {Math.round(draft.history_sidebar_width ?? HISTORY_WIDTH.default)} px
                         </span>
@@ -1390,46 +1366,43 @@ export function SettingsTab({
                           data-testid="settings-history-width-reset"
                           onClick={() => patchDraft('history_sidebar_width', HISTORY_WIDTH.default)}
                           disabled={Math.round(draft.history_sidebar_width ?? HISTORY_WIDTH.default) === HISTORY_WIDTH.default}
-                          className="px-2.5 py-1 rounded-lg border border-hair bg-app text-xs font-medium text-muted hover:text-body disabled:opacity-45 transition-colors"
+                          data-size="xs" className="button-base button-secondary"
                         >
                           {HISTORY_WIDTH.default} px
                         </button>
                       </div>
                     </div>
 
-                    <input
-                      type="range"
+                    <Slider
                       data-testid="settings-history-width-range"
                       min={HISTORY_WIDTH.min}
                       max={HISTORY_WIDTH.max}
                       step={HISTORY_WIDTH.step}
                       value={draft.history_sidebar_width ?? HISTORY_WIDTH.default}
                       onChange={(e) => patchDraft('history_sidebar_width', Number(e.target.value))}
-                      className="w-full accent-[var(--imp-color-primary)]"
+                      className="w-full"
                     />
                   </div>
                 </div>
 
                 {onOpenWizard && (
-                  <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-wrap items-center justify-between gap-4">
+                  <div className="surface border p-5 flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-semibold text-body">
-                        {isRu ? 'Модули рабочего пространства' : 'Workspace modules'}
+                        {tx('settingsTab.workspace_modules')}
                       </div>
                       <p className="text-xs text-muted mt-0.5">
-                        {isRu
-                          ? 'Выберите, какие разделы загружаются и отображаются в боковой панели.'
-                          : 'Choose which sections are loaded and shown in your sidebar.'}
+                        {tx('settingsTab.choose_which_sections_are_loaded')}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={onOpenWizard}
                       data-testid="settings-open-wizard-btn"
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-app border border-hair hover:border-[var(--imp-color-primary)] text-xs font-medium text-body transition-colors shrink-0"
+                      className="button-base button-secondary text-sm shrink-0"
                     >
                       <Compass className="h-3.5 w-3.5 text-primary" />
-                      <span>{isRu ? 'Настроить модули' : 'Configure modules'}</span>
+                      <span>{tx('settingsTab.configure_modules')}</span>
                     </button>
                   </div>
                 )}
@@ -1438,7 +1411,7 @@ export function SettingsTab({
 
             {/* VOICE SECTION */}
             {section === 'voice' && (
-              <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
+              <div className="surface border p-5 flex flex-col gap-4">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-semibold text-body">{t('settings.nav_voice')}</h3>
@@ -1448,7 +1421,7 @@ export function SettingsTab({
                     type="button"
                     onClick={loadVoiceData}
                     disabled={loadingVoice}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-app border border-hair text-xs text-muted hover:text-body"
+                    data-size="xs" className="button-base button-secondary"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${loadingVoice ? 'animate-spin' : ''}`} />
                     <span>{t('chat.refresh')}</span>
@@ -1473,10 +1446,10 @@ export function SettingsTab({
                         disabled={savingVoice}
                         onClick={() => handleSaveVoicePref({ ...voicePref, reply_mode: mode })}
                         className={`p-3 rounded-xl border text-left text-xs font-medium transition-colors ${
-                          voicePref.reply_mode === mode
-                            ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/10 text-body'
-                            : 'border-hair bg-app text-muted hover:text-body'
-                        }`}
+ voicePref.reply_mode === mode
+ ? 'state-selected text-body'
+ : 'border-hair bg-app text-muted hover:text-body'
+ }`}
                       >
                         {label}
                       </button>
@@ -1492,9 +1465,9 @@ export function SettingsTab({
                     value={voicePref.voice || ''}
                     disabled={savingVoice}
                     onChange={(e) => handleSaveVoicePref({ ...voicePref, voice: e.target.value })}
-                    className="w-full sm:w-80 bg-app border border-hair rounded-lg px-3 py-2 text-xs text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                    data-size="sm" className="control-base w-full sm:w-80"
                   >
-                    <option value="">{isRu ? 'По умолчанию системы' : 'System default voice'}</option>
+                    <option value="">{tx('settingsTab.system_default_voice')}</option>
                     {voices.map((v) => (
                       <option key={v.id} value={v.id}>
                         {v.label || v.id} {v.language ? `(${v.language})` : ''}
@@ -1503,28 +1476,26 @@ export function SettingsTab({
                   </select>
                 </div>
 
-                <div className="pt-2 border-t border-hair">
+                <div className="pt-2 border-t divide-hairline">
                   <div className="flex items-center justify-between gap-2 mb-2">
                     <div>
                       <label className="text-xs font-semibold text-body block">
-                        {isRu ? 'Скорость воспроизведения голоса (TTS)' : 'Voice playback speed (TTS)'}
+                        {tx('settingsTab.voice_playback_speed_tts')}
                       </label>
                       <p className="text-xs text-muted mt-0.5">
-                        {isRu
-                          ? 'Мгновенно синхронизируется с композером и всеми голосовыми ответами Webbee'
-                          : 'Instantly synced with the composer and all Webbee spoken replies'}
+                        {tx('settingsTab.instantly_synced_with_the_composer')}
                       </p>
                     </div>
                     <span
                       data-testid="settings-voice-speed-value"
-                      className="px-2 py-0.5 rounded-md bg-[var(--imp-color-primary)]/12 text-primary font-mono text-xs font-semibold shrink-0"
+                      className="px-2 py-0.5 rounded-md bg-primary/12 text-primary font-mono text-xs font-semibold shrink-0"
                     >
                       {formatVoiceSpeed(voiceSpeed)}
                     </span>
                   </div>
                   <div
                     role="group"
-                    aria-label={isRu ? 'Скорость голоса' : 'Voice playback speed'}
+                    aria-label={tx('settingsTab.voice_playback_speed')}
                     className="grid grid-cols-5 gap-2"
                   >
                     {VOICE_SPEED_OPTIONS.map((spd) => {
@@ -1539,17 +1510,15 @@ export function SettingsTab({
                             const applied = mobileAudioPlayer.setPlaybackRate(spd);
                             setVoiceSpeed(applied);
                             setSavedToast(
-                              isRu
-                                ? `Скорость голоса: ${formatVoiceSpeed(applied)}`
-                                : `Voice speed: ${formatVoiceSpeed(applied)}`
+                              tx('settingsTab.voice_speed', { p: formatVoiceSpeed(applied) })
                             );
                             setTimeout(() => setSavedToast(null), 1800);
                           }}
                           className={`min-h-[38px] rounded-xl border text-xs font-mono font-semibold transition-colors ${
-                            active
-                              ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-primary'
-                              : 'border-hair bg-app text-muted hover:text-body hover:border-default'
-                          }`}
+ active
+ ? 'state-selected text-primary'
+ : 'border-hair bg-app text-muted hover:text-body hover:border-default'
+ }`}
                         >
                           {formatVoiceSpeed(spd)}
                         </button>
@@ -1564,25 +1533,23 @@ export function SettingsTab({
             {section === 'machine' && (
               <>
                 {/* RAM Limit & Host Resources */}
-                <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
+                <div className="surface border p-5 flex flex-col gap-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <HardDrive className="h-4 w-4 text-primary" />
                       <div>
                         <h3 className="text-sm font-semibold text-body">
-                          {isRu ? 'Память (RAM) и ресурсы машины' : 'Memory (RAM) & Machine Resources'}
+                          {tx('settingsTab.memory_ram_machine_resources')}
                         </h3>
                         <p className="text-xs text-muted">
-                          {isRu
-                            ? 'Ограничение RAM для встроенного PTY-терминала и Node-инструментов (NODE_OPTIONS / WEBBEE_MEMORY_LIMIT_MB)'
-                            : 'RAM ceiling for embedded PTY shell and Node tooling (NODE_OPTIONS / WEBBEE_MEMORY_LIMIT_MB)'}
+                          {tx('settingsTab.ram_ceiling_for_embedded_pty')}
                         </p>
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => void loadSystemResources()}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-app border border-hair text-xs text-muted hover:text-body"
+                      data-size="xs" className="button-base button-secondary"
                     >
                       <RefreshCw className="h-3 w-3" />
                       <span>{t('chat.refresh')}</span>
@@ -1591,9 +1558,9 @@ export function SettingsTab({
 
                   {sysResources && (
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                      <div className="p-3 rounded-xl bg-app border border-hair">
+                      <div className="p-3 surface border">
                         <span className="text-xs text-muted block mb-0.5">
-                          {isRu ? 'Всего RAM' : 'Total RAM'}
+                          {tx('settingsTab.total_ram')}
                         </span>
                         <span className="font-mono font-semibold text-body">
                           {sysResources.total_memory_mb > 0
@@ -1601,9 +1568,9 @@ export function SettingsTab({
                             : '—'}
                         </span>
                       </div>
-                      <div className="p-3 rounded-xl bg-app border border-hair">
+                      <div className="p-3 surface border">
                         <span className="text-xs text-muted block mb-0.5">
-                          {isRu ? 'Доступно RAM' : 'Available RAM'}
+                          {tx('settingsTab.available_ram')}
                         </span>
                         <span className="font-mono font-semibold text-body">
                           {sysResources.available_memory_mb > 0
@@ -1611,9 +1578,9 @@ export function SettingsTab({
                             : '—'}
                         </span>
                       </div>
-                      <div className="p-3 rounded-xl bg-app border border-hair">
+                      <div className="p-3 surface border">
                         <span className="text-xs text-muted block mb-0.5">
-                          {isRu ? 'CPU / Платформа' : 'CPU / Platform'}
+                          {tx('settingsTab.cpu_platform')}
                         </span>
                         <span className="font-mono font-semibold text-body">
                           {sysResources.cpu_cores} cores · {sysResources.os}/{sysResources.arch}
@@ -1622,16 +1589,14 @@ export function SettingsTab({
                     </div>
                   )}
 
-                  <div className="p-3.5 rounded-xl bg-app border border-hair flex flex-col gap-3">
+                  <div className="p-3.5 surface border flex flex-col gap-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-body">
-                        {isRu ? 'Лимит RAM для рабочих процессов' : 'Workspace process RAM limit'}
+                        {tx('settingsTab.workspace_process_ram_limit')}
                       </span>
                       <span className="text-xs font-mono text-primary font-semibold">
                         {(draft.memory_limit_mb ?? 0) === 0
-                          ? isRu
-                            ? 'Авто (без лимита)'
-                            : 'Auto (unlimited)'
+                          ? tx('settingsTab.auto_unlimited')
                           : `${draft.memory_limit_mb} MB (${((draft.memory_limit_mb ?? 0) / 1024).toFixed(1)} GB)`}
                       </span>
                     </div>
@@ -1639,7 +1604,7 @@ export function SettingsTab({
                     <div className="flex flex-wrap gap-1.5">
                       {(
                         [
-                          [0, isRu ? 'Авто' : 'Auto'],
+                          [0, tx('settingsTab.auto')],
                           [2048, '2 GB'],
                           [4096, '4 GB'],
                           [8192, '8 GB'],
@@ -1653,10 +1618,10 @@ export function SettingsTab({
                             type="button"
                             onClick={() => patchDraft('memory_limit_mb', mb)}
                             className={`px-2.5 py-1 rounded-lg border text-xs font-mono transition-colors ${
-                              active
-                                ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body font-semibold'
-                                : 'border-hair bg-panel text-muted hover:text-body'
-                            }`}
+ active
+ ? 'state-selected text-body font-semibold'
+ : 'border-hair bg-panel text-muted hover:text-body'
+ }`}
                           >
                             {label}
                           </button>
@@ -1664,22 +1629,20 @@ export function SettingsTab({
                       })}
                     </div>
 
-                    <input
-                      type="range"
+                    <Slider
                       min={0}
                       max={Math.max(16384, Math.min(65536, sysResources?.total_memory_mb || 32768))}
                       step={512}
                       value={draft.memory_limit_mb ?? 0}
                       onChange={(e) => patchDraft('memory_limit_mb', Number(e.target.value))}
-                      className="w-full accent-[var(--imp-color-primary)]"
+                      className="w-full"
                     />
                   </div>
                 </div>
 
                 {/* Disk space for the cache (owner 12-12) */}
-                <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
+                <div className="surface border p-5 flex flex-col gap-4">
                   <CacheSettingsBlock
-                    isRu={isRu}
                     cacheDir={draft.cache_dir ?? ''}
                     cacheMaxMb={draft.cache_max_mb ?? 2048}
                     onChange={(patch) => {
@@ -1690,126 +1653,118 @@ export function SettingsTab({
                 </div>
 
                 {/* Terminal & Editor Preferences */}
-                <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
+                <div className="surface border p-5 flex flex-col gap-4">
                   <div>
                     <h3 className="text-sm font-semibold text-body">{t('settings.nav_machine')}</h3>
                     <p className="text-xs text-muted mt-0.5">{t('settings.nav_machine_desc')}</p>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div className="p-3.5 rounded-xl bg-app border border-hair">
+                    <div className="p-3.5 surface border">
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-xs font-semibold text-body">
-                          {isRu ? 'Шрифт редактора' : 'Editor font size'}
+                          {tx('settingsTab.editor_font_size')}
                         </span>
                         <span className="text-xs font-mono text-primary">{draft.editor_font_size} px</span>
                       </div>
-                      <input
-                        type="range"
+                      <Slider
                         min={10}
                         max={24}
                         value={draft.editor_font_size}
                         onChange={(e) => patchDraft('editor_font_size', Number(e.target.value))}
-                        className="w-full accent-[var(--imp-color-primary)]"
+                        className="w-full"
                       />
                     </div>
 
-                    <div className="p-3.5 rounded-xl bg-app border border-hair">
+                    <div className="p-3.5 surface border">
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-xs font-semibold text-body">
-                          {isRu ? 'Шрифт терминала' : 'Terminal font size'}
+                          {tx('settingsTab.terminal_font_size')}
                         </span>
                         <span className="text-xs font-mono text-primary">{draft.terminal_font_size} px</span>
                       </div>
-                      <input
-                        type="range"
+                      <Slider
                         min={10}
                         max={24}
                         value={draft.terminal_font_size}
                         onChange={(e) => patchDraft('terminal_font_size', Number(e.target.value))}
-                        className="w-full accent-[var(--imp-color-primary)]"
+                        className="w-full"
                       />
                     </div>
 
-                    <div className="p-3.5 rounded-xl bg-app border border-hair">
+                    <div className="p-3.5 surface border">
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-xs font-semibold text-body">
-                          {isRu ? 'Буфер (Scrollback)' : 'Terminal scrollback'}
+                          {tx('settingsTab.terminal_scrollback')}
                         </span>
                         <span className="text-xs font-mono text-primary">
                           {(draft.terminal_scrollback ?? 5000).toLocaleString()}
                         </span>
                       </div>
-                      <input
-                        type="range"
+                      <Slider
                         min={500}
                         max={50000}
                         step={500}
                         value={draft.terminal_scrollback ?? 5000}
                         onChange={(e) => patchDraft('terminal_scrollback', Number(e.target.value))}
-                        className="w-full accent-[var(--imp-color-primary)]"
+                        className="w-full"
                       />
                     </div>
                   </div>
 
                   <div>
                     <label className="text-xs font-semibold text-body block mb-1.5">
-                      {isRu ? 'Оболочка терминала (пусто = $SHELL)' : 'Terminal shell (empty = system $SHELL)'}
+                      {tx('settingsTab.terminal_shell_empty_system_shell')}
                     </label>
                     <input
                       type="text"
                       value={draft.terminal_shell}
                       onChange={(e) => patchDraft('terminal_shell', e.target.value)}
                       placeholder="/bin/zsh"
-                      className="w-full bg-app border border-hair rounded-lg px-3 py-2 text-xs font-mono text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                      data-size="sm" className="control-base w-full font-mono"
                     />
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-app border border-hair cursor-pointer">
+                    <label className="flex items-center justify-between gap-3 p-3 surface border cursor-pointer">
                       <div>
                         <div className="text-xs font-semibold text-body">
-                          {isRu ? 'Факты ядра под ответами (/facts)' : 'Show kernel facts line (/facts)'}
+                          {tx('settingsTab.show_kernel_facts_line_facts')}
                         </div>
                         <div className="text-2xs text-muted mt-0.5">
-                          {isRu
-                            ? 'Как команда /facts on в терминале Webbee CLI'
-                            : 'Matches /facts on in Webbee CLI terminal'}
+                          {tx('settingsTab.matches_facts_on_in_webbee')}
                         </div>
                       </div>
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={draft.show_kernel_notes}
                         onChange={(e) => patchDraft('show_kernel_notes', e.target.checked)}
-                        className="h-4 w-4 accent-[var(--imp-color-primary)] shrink-0"
+                        className="h-4 w-4 shrink-0"
                       />
                     </label>
 
-                    <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-app border border-hair cursor-pointer">
+                    <label className="flex items-center justify-between gap-3 p-3 surface border cursor-pointer">
                       <div>
                         <div className="text-xs font-semibold text-body">
-                          {isRu ? 'Перенос длинных строк' : 'Editor word wrap'}
+                          {tx('settingsTab.editor_word_wrap')}
                         </div>
                       </div>
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={draft.editor_word_wrap}
                         onChange={(e) => patchDraft('editor_word_wrap', e.target.checked)}
-                        className="h-4 w-4 accent-[var(--imp-color-primary)] shrink-0"
+                        className="h-4 w-4 shrink-0"
                       />
                     </label>
 
-                    <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-app border border-hair cursor-pointer">
+                    <label className="flex items-center justify-between gap-3 p-3 surface border cursor-pointer">
                       <div>
                         <div className="text-xs font-semibold text-body">
-                          {isRu ? 'Показывать скрытые файлы' : 'Show hidden dotfiles'}
+                          {tx('settingsTab.show_hidden_dotfiles')}
                         </div>
                       </div>
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={draft.editor_show_hidden}
                         onChange={(e) => patchDraft('editor_show_hidden', e.target.checked)}
-                        className="h-4 w-4 accent-[var(--imp-color-primary)] shrink-0"
+                        className="h-4 w-4 shrink-0"
                       />
                     </label>
                   </div>
@@ -1818,15 +1773,15 @@ export function SettingsTab({
             )}
 
             {/* CONNECTION & SYNC SECTION */}
-            {section === 'servers' && <ServerConnections isRu={isRu} />}
+            {section === 'servers' && <ServerConnections />}
 
             {section === 'connection' && (
               <>
-                <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-4">
+                <div className="surface border p-5 flex flex-col gap-4">
                   <div className="flex items-center gap-2">
                     <Server className="h-4 w-4 text-primary" />
                     <h3 className="text-sm font-semibold text-body">
-                      {isRu ? 'Точки подключения Imperal Cloud' : 'Imperal Cloud Endpoints'}
+                      {tx('settingsTab.imperal_cloud_endpoints')}
                     </h3>
                   </div>
 
@@ -1839,7 +1794,7 @@ export function SettingsTab({
                       value={draft.gateway_url}
                       onChange={(e) => patchDraft('gateway_url', e.target.value)}
                       placeholder="https://auth.imperal.io"
-                      className="w-full bg-app border border-hair rounded-lg px-3 py-2 text-xs font-mono text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                      data-size="sm" className="control-base w-full font-mono"
                     />
                   </div>
 
@@ -1852,48 +1807,43 @@ export function SettingsTab({
                       value={draft.panel_url}
                       onChange={(e) => patchDraft('panel_url', e.target.value)}
                       placeholder="https://panel.imperal.io"
-                      className="w-full bg-app border border-hair rounded-lg px-3 py-2 text-xs font-mono text-body focus:outline-none focus:border-[var(--imp-color-primary)]"
+                      data-size="sm" className="control-base w-full font-mono"
                     />
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-hair bg-panel p-5 flex flex-col gap-3">
+                <div className="surface border p-5 flex flex-col gap-3">
                   <div className="flex items-center gap-2">
                     <Bell className="h-4 w-4 text-primary" />
                     <h3 className="text-sm font-semibold text-body">
-                      {isRu ? 'Уведомления и синхронизация' : 'Notifications & Sync'}
+                      {tx('settingsTab.notifications_sync')}
                     </h3>
                   </div>
 
-                  <div className="flex items-center justify-between gap-4 p-3 rounded-xl bg-app border border-hair">
+                  <div className="flex items-center justify-between gap-4 p-3 surface border">
                     <label className="flex-1 min-w-0 cursor-pointer">
                       <div className="text-xs font-semibold text-body">
-                        {isRu ? 'Системные уведомления ОС' : 'Desktop OS notifications'}
+                        {tx('settingsTab.desktop_os_notifications')}
                       </div>
                       <div className="text-xs text-muted mt-0.5">
-                        {isRu
-                          ? 'Показывать системное уведомление «Waiting for your reply», когда Webbee ответила или ждёт подтверждения'
-                          : 'Show a native OS notification (e.g. "Waiting for your reply") when Webbee replies or needs approval'}
+                        {tx('settingsTab.show_a_native_os_notification')}
                       </div>
                     </label>
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       data-testid="settings-notifications-desktop-toggle"
                       checked={draft.notifications_desktop}
                       onChange={(e) => patchDraft('notifications_desktop', e.target.checked)}
-                      className="h-4 w-4 accent-[var(--imp-color-primary)] shrink-0 cursor-pointer"
+                      className="h-4 w-4 shrink-0 cursor-pointer"
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-4 p-3 rounded-xl bg-app border border-hair">
+                  <div className="flex items-center justify-between gap-4 p-3 surface border">
                     <label className="flex-1 min-w-0 cursor-pointer">
                       <div className="text-xs font-semibold text-body">
-                        {isRu ? 'Звук оповещений Webbee' : 'Webbee notification sound'}
+                        {tx('settingsTab.webbee_notification_sound')}
                       </div>
                       <div className="text-xs text-muted mt-0.5">
-                        {isRu
-                          ? 'Проигрывать фирменный сигнал webbee-uh-oh-playful-soft.wav, когда пишет Webbee'
-                          : 'Play the signature webbee-uh-oh-playful-soft.wav chime whenever Webbee messages you'}
+                        {tx('settingsTab.play_the_signature_webbee_uh')}
                       </div>
                     </label>
                     <div className="flex items-center gap-2 shrink-0">
@@ -1905,65 +1855,60 @@ export function SettingsTab({
                           if (draft.notifications_desktop) {
                             void notifyWebbeeAttention({
                               kind: 'waiting',
-                              preview: isRu ? 'Ждёт твоего ответа' : 'Waiting for your reply',
+                              preview: tx('settingsTab.waiting_for_your_reply'),
                               settings: {
                                 notifications_desktop: true,
                                 notifications_sound: false,
                                 language: draft.language,
                               },
-                              isRu,
                               force: true,
                             });
                           }
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-hair bg-panel hover:border-[var(--imp-color-primary)] text-xs font-medium text-body transition-colors"
-                        title={isRu ? 'Проверить звук оповещения' : 'Test notification sound'}
+                        data-size="xs" className="button-base button-secondary"
+                        title={tx('settingsTab.test_notification_sound')}
                       >
                         <Volume2 className="h-3 w-3 text-primary" />
-                        <span>{isRu ? 'Тест' : 'Test'}</span>
+                        <span>{tx('settingsTab.test')}</span>
                       </button>
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         data-testid="settings-notifications-sound-toggle"
                         checked={draft.notifications_sound}
                         onChange={(e) => patchDraft('notifications_sound', e.target.checked)}
-                        className="h-4 w-4 accent-[var(--imp-color-primary)] cursor-pointer"
+                        className="h-4 w-4 cursor-pointer"
                       />
                     </div>
                   </div>
 
-                  <label className="flex items-center justify-between gap-4 p-3 rounded-xl bg-app border border-hair cursor-pointer">
+                  <label className="flex items-center justify-between gap-4 p-3 surface border cursor-pointer">
                     <div>
                       <div className="text-xs font-semibold text-body">
-                        {isRu ? 'Синхронизация с Imperal Cloud' : 'Imperal Cloud coding-remote sync'}
+                        {tx('settingsTab.imperal_cloud_coding_remote_sync')}
                       </div>
                     </div>
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       checked={draft.coding_remote_sync}
                       onChange={(e) => patchDraft('coding_remote_sync', e.target.checked)}
-                      className="h-4 w-4 accent-[var(--imp-color-primary)]"
+                      className="h-4 w-4"
                     />
                   </label>
 
-                  <div className="p-3 rounded-xl bg-app border border-hair flex flex-col gap-2">
+                  <div className="p-3 surface border flex flex-col gap-2">
                     <div>
                       <div className="text-xs font-semibold text-body">
-                        {isRu ? 'Зеркалирование сессий (/notify)' : 'Session mirroring (/notify)'}
+                        {tx('settingsTab.session_mirroring_notify')}
                       </div>
                       <div className="text-xs text-muted mt-0.5">
-                        {isRu
-                          ? 'Куда дублировать события локальной сессии для управления на ходу'
-                          : 'Where to mirror active local coding turns for remote steering'}
+                        {tx('settingsTab.where_to_mirror_active_local')}
                       </div>
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {(
                         [
-                          ['off', isRu ? 'Выкл' : 'Off'],
+                          ['off', tx('settingsTab.off')],
                           ['tg', 'Telegram'],
-                          ['panel', isRu ? 'Веб-панель' : 'Web Panel'],
-                          ['both', isRu ? 'Оба' : 'Both'],
+                          ['panel', tx('settingsTab.web_panel')],
+                          ['both', tx('settingsTab.both')],
                         ] as Array<[NonNullable<DesktopSettings['notify_mirror']>, string]>
                       ).map(([mode, label]) => {
                         const active = (draft.notify_mirror ?? 'off') === mode;
@@ -1973,10 +1918,10 @@ export function SettingsTab({
                             type="button"
                             onClick={() => patchDraft('notify_mirror', mode)}
                             className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
-                              active
-                                ? 'border-[var(--imp-color-primary)] bg-[var(--imp-color-primary)]/12 text-body'
-                                : 'border-hair bg-panel text-muted hover:text-body'
-                            }`}
+ active
+ ? 'state-selected text-body'
+ : 'border-hair bg-panel text-muted hover:text-body'
+ }`}
                           >
                             {label}
                           </button>

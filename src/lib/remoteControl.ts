@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 import { invokeCommand, isTauriEnvironment } from './bridge';
+import { tx } from './i18n';
 
 /** Where a session can be seen and steered from: Telegram, the web panel, the phone app, this desktop app. */
 export type RemotePlace = 'tg' | 'panel' | 'ios' | 'desktop';
@@ -196,11 +197,11 @@ function announce() {
   }
 }
 
-export function placeName(p: RemotePlace, isRu: boolean): string {
+export function placeName(p: RemotePlace): string {
   if (p === 'tg') return 'Telegram';
-  if (p === 'ios') return isRu ? 'Телефон' : 'Phone';
-  if (p === 'desktop') return isRu ? 'Десктоп' : 'Desktop';
-  return isRu ? 'Веб-панель' : 'Web panel';
+  if (p === 'ios') return tx('remoteControl.phone');
+  if (p === 'desktop') return tx('remoteControl.desktop');
+  return tx('remoteControl.web_panel');
 }
 
 /** PURE. Can the gateway deliver to this place now? An older gateway that does not say: only tg and panel. */

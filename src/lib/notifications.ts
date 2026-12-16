@@ -2,6 +2,7 @@ import type { DesktopSettings } from '../types';
 import { noteIncomingForBadge } from './appBadge';
 import { invokeCommand, isTauriEnvironment } from './bridge';
 import { isPreviewRuntime } from './ui-helpers';
+import { tx } from './i18n';
 
 /**
  * Canonical Webbee notification chime bundled identically across Desktop, Panel & Mobile.
@@ -202,7 +203,6 @@ export interface WebbeeAttentionParams {
   conversationId?: string | null;
   agentId?: string | null;
   settings: Pick<DesktopSettings, 'notifications_desktop' | 'notifications_sound' | 'language'>;
-  isRu?: boolean;
   force?: boolean;
 }
 
@@ -217,33 +217,24 @@ export async function notifyWebbeeAttention(params: WebbeeAttentionParams): Prom
   if (!params.force && isPreviewRuntime()) {
     return { soundPlayed: false, osNotified: false };
   }
-
-  const isRu =
-    typeof params.isRu === 'boolean' ? params.isRu : params.settings.language === 'ru';
   const snippet = formatNotificationPreview(params.preview, 130);
 
   let title = 'Webbee';
   let body: string;
 
   if (params.kind === 'confirm') {
-    title = isRu ? 'Webbee · Требуется подтверждение' : 'Webbee · Approval needed';
+    title = tx('notifications.webbee_approval_needed');
     body = snippet
-      ? isRu
-        ? `Ждёт подтверждения: ${snippet}`
-        : `Waiting for approval: ${snippet}`
-      : isRu
-        ? 'Агент ждёт твоего подтверждения'
-        : 'Agent is waiting for your approval';
+      ? tx('notifications.waiting_for_approval', { snippet })
+      : tx('notifications.agent_is_waiting_for_your');
   } else if (params.kind === 'waiting') {
     title = 'Webbee';
-    body = snippet || (isRu ? 'Ждёт твоего ответа' : 'Waiting for your reply');
+    body = snippet || (tx('notifications.waiting_for_your_reply'));
   } else {
-    title = isRu ? 'Webbee ответила' : 'Webbee replied';
+    title = tx('notifications.webbee_replied');
     body = snippet
       ? `${snippet}`
-      : isRu
-        ? 'Ждёт твоего ответа'
-        : 'Waiting for your reply';
+      : tx('notifications.waiting_for_your_reply');
   }
 
   // the number on the app's icon counts it while the window is not in front (owner 12-12)

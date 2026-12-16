@@ -93,7 +93,6 @@ describe('Webbee notifications (sound + OS notification)', () => {
         notifications_sound: true,
         language: 'en',
       },
-      isRu: false,
       force: true,
     });
 
@@ -113,7 +112,6 @@ describe('Webbee notifications (sound + OS notification)', () => {
         notifications_sound: false,
         language: 'en',
       },
-      isRu: false,
       force: true,
     });
 
@@ -129,7 +127,6 @@ describe('Webbee notifications (sound + OS notification)', () => {
         notifications_sound: true,
         language: 'ru',
       },
-      isRu: true,
       force: true,
     });
 
@@ -163,7 +160,6 @@ describe('Webbee notifications (sound + OS notification)', () => {
           notifications_sound: false,
           language: 'en',
         },
-        isRu: false,
         force: true,
       });
 

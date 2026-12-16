@@ -15,6 +15,17 @@
   --color-subtle: var(--imp-color-text-subtle);
   --color-hair:   var(--imp-color-border-subtle);
   --color-focus:  var(--imp-color-primary);
+  /* solid status fills and the text that sits on them, as the kit pairs them (white on a fill is wrong in one theme) */
+  --color-danger-fill:     var(--imp-color-danger-fill);
+  --color-on-danger-fill:  var(--imp-color-text-on-danger-fill);
+  --color-success-fill:    var(--imp-color-success-fill);
+  --color-on-success-fill: var(--imp-color-text-on-success-fill);
+  --color-warning-fill:    var(--imp-color-warning-fill);
+  --color-on-warning-fill: var(--imp-color-text-on-warning-fill);
+  --color-on-primary:      var(--imp-color-text-on-primary);
+  --color-surface-card:    var(--imp-color-surface-card);
+  --color-surface-input:   var(--imp-color-surface-input);
+  --color-placeholder:     var(--imp-color-text-placeholder);
   /* the smallest readable text in the app (owner 12-13: roomy, readable): badges, counters, meta lines.
      One step below text-xs; nothing in the UI goes smaller. */
   --text-2xs: 0.6875rem;
@@ -250,6 +261,8 @@
 
 /* Panel Hub Composer Field (.composer-field) — raised pill with focus halo & drop target */
 .composer-field {
+  border: 1px solid;
+  border-radius: var(--imp-radius-xl, 1rem);
   background-color: var(--imp-color-surface-1);
   border-color: var(--imp-color-border);
   box-shadow: 0 8px 28px -8px rgba(0, 0, 0, 0.38), 0 1px 2px rgba(0, 0, 0, 0.2);
@@ -489,3 +502,14 @@
 @keyframes portal-chip-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 .portal-chip { opacity: 0; animation: portal-chip-in 0.5s ease-out forwards; }
 @media (prefers-reduced-motion: reduce) { .portal-chip { opacity: 1; animation: none; } }
+
+/* ═══ Looks: the ONE place where the desktop's elements get their fill, border, radius and shadow ═══════════════════
+   A component names its role and carries only layout, spacing, the type scale and the ink roles (text-body,
+   text-muted, text-primary, ...); src/lib/__tests__/styleGuard.test.ts stops a component from drawing a look of its
+   own (owner 12-16: "fully unified and centralised, without exception"). The kit's roles come first: `surface` (a
+   box), `surface-overlay` (a menu, popover or dialog), `control-base` (a field), `button-*` (a button), `menu-pad`,
+   `pill-shape`, `divide-hairline` (a line). What the kit does not have yet goes below, and moves into the kit when it
+   ships one; the markup stays. */
+
+/* fill-primary, item-interactive, state-selected and empty-slot came from here into the kit (design-tokens 0.7.0) */
+/* checks and sliders are the kit's Checkbox and Slider (@imperal/ui-kit/controls) */

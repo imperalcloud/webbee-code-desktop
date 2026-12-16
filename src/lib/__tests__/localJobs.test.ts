@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { setCurrentLocale } from '../i18n';
 import { jobDir, reportDue, sinceText } from '../localJobs';
 
 describe('local jobs (the terminal’s form, imperal_sdk.session_jobs)', () => {
@@ -15,7 +16,7 @@ describe('local jobs (the terminal’s form, imperal_sdk.session_jobs)', () => {
     expect(reportDue({ state: 'running', at: 0 }, 'done', 1_000)).toBe(true);
   });
   it('says how long it runs', () => {
-    expect(sinceText(100, true, 145_000)).toBe('45 с');
-    expect(sinceText(0, false, 192_000)).toBe('3 min 12 s');
+    setCurrentLocale('ru'); expect(sinceText(100, 145_000)).toBe('45 с');
+    setCurrentLocale('en'); expect(sinceText(0, 192_000)).toBe('3 min 12 s');
   });
 });

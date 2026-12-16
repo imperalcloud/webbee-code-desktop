@@ -26,6 +26,7 @@ import type {
   ShareResourceType,
   ShareRight,
 } from '../../types';
+import { tx } from '../../lib/i18n';
 
 export type CloudSharesSyncMode = 'cloud' | 'fallback' | 'error';
 
@@ -248,14 +249,14 @@ export function markCentralSharesMigratedV1(): void {
   }
 }
 
-export function buildPreviewShares(isRu: boolean): CloudShareRecord[] {
+export function buildPreviewShares(): CloudShareRecord[] {
   const nowIso = new Date().toISOString();
   return [
     {
       id: 'shr_preview_conv_1',
       resource_type: 'conversation',
       resource_id: 'preview_desktop_1',
-      resource_label: isRu ? 'Запуск релиза Desktop v0.2' : 'Desktop v0.2 Release Launch',
+      resource_label: tx('centralShareStore.desktop_v0_2_release_launch'),
       grantee_kind: 'user',
       grantee_id: 'alex@imperal.io',
       grantee_label: 'Alex (Lead)',
@@ -269,10 +270,10 @@ export function buildPreviewShares(isRu: boolean): CloudShareRecord[] {
       id: 'shr_preview_conv_2',
       resource_type: 'conversation',
       resource_id: 'preview_desktop_1',
-      resource_label: isRu ? 'Запуск релиза Desktop v0.2' : 'Desktop v0.2 Release Launch',
+      resource_label: tx('centralShareStore.desktop_v0_2_release_launch'),
       grantee_kind: 'agent',
       grantee_id: 'agent_qa_reviewer',
-      grantee_label: isRu ? 'QA Агент (Review)' : 'QA Review Agent',
+      grantee_label: tx('centralShareStore.qa_review_agent'),
       right: 'view',
       direction: 'outgoing',
       status: 'active',
@@ -283,7 +284,7 @@ export function buildPreviewShares(isRu: boolean): CloudShareRecord[] {
       id: 'shr_preview_proj_1',
       resource_type: 'project',
       resource_id: 'proj_preview_product',
-      resource_label: isRu ? 'Продукт Imperal' : 'Imperal Product',
+      resource_label: tx('centralShareStore.imperal_product'),
       grantee_kind: 'user',
       grantee_id: 'maria@imperal.io',
       grantee_label: 'Maria (Product)',
@@ -297,7 +298,7 @@ export function buildPreviewShares(isRu: boolean): CloudShareRecord[] {
       id: 'shr_preview_proj_2',
       resource_type: 'project',
       resource_id: 'proj_preview_product',
-      resource_label: isRu ? 'Продукт Imperal' : 'Imperal Product',
+      resource_label: tx('centralShareStore.imperal_product'),
       grantee_kind: 'agent',
       grantee_id: 'agent_desktop_builder',
       grantee_label: 'Webbee Code · Desktop',
@@ -325,7 +326,7 @@ export function buildPreviewShares(isRu: boolean): CloudShareRecord[] {
       id: 'shr_preview_account_1',
       resource_type: 'account',
       resource_id: 'account_primary',
-      resource_label: isRu ? 'Основной аккаунт Imperal' : 'Primary Imperal Account',
+      resource_label: tx('centralShareStore.primary_imperal_account'),
       grantee_kind: 'user',
       grantee_id: 'ops@imperal.io',
       grantee_label: 'Ops Lead',

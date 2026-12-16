@@ -1,4 +1,5 @@
 import type { ExtensionApp, InstalledExtensionItem } from '../types';
+import { FALLBACK_LOCALE, hasText, tx } from './i18n';
 
 export type LaunchpadTab = 'my_apps' | 'store';
 
@@ -72,29 +73,6 @@ const CANONICAL_CATEGORY_ORDER: readonly string[] = [
   'utilities',
 ];
 
-const CATEGORY_LABELS: Record<string, { en: string; ru: string }> = {
-  ai: { en: 'AI & Agents', ru: 'AI и агенты' },
-  productivity: { en: 'Productivity', ru: 'Продуктивность' },
-  communication: { en: 'Communication', ru: 'Коммуникации' },
-  development: { en: 'Development', ru: 'Разработка' },
-  developer: { en: 'Developer', ru: 'Разработчикам' },
-  devops: { en: 'DevOps', ru: 'DevOps' },
-  cloud: { en: 'Cloud', ru: 'Облако' },
-  infrastructure: { en: 'Infrastructure', ru: 'Инфраструктура' },
-  analytics: { en: 'Analytics', ru: 'Аналитика' },
-  marketing: { en: 'Marketing', ru: 'Маркетинг' },
-  seo: { en: 'SEO', ru: 'SEO' },
-  finance: { en: 'Finance', ru: 'Финансы' },
-  commerce: { en: 'Commerce', ru: 'Коммерция' },
-  security: { en: 'Security', ru: 'Безопасность' },
-  storage: { en: 'Storage', ru: 'Хранилище' },
-  media: { en: 'Media', ru: 'Медиа' },
-  web: { en: 'Web & CMS', ru: 'Веб и CMS' },
-  utilities: { en: 'Utilities', ru: 'Утилиты' },
-  other: { en: 'Other', ru: 'Другое' },
-  system: { en: 'System & Desktop', ru: 'Система и Desktop' },
-};
-
 export function normalizeLaunchpadCategory(raw?: string | null): string {
   const cleaned = String(raw || '')
     .trim()
@@ -106,10 +84,9 @@ export function normalizeLaunchpadCategory(raw?: string | null): string {
   return cleaned;
 }
 
-export function formatLaunchpadCategoryLabel(categoryKey: string, isRu: boolean): string {
+export function formatLaunchpadCategoryLabel(categoryKey: string): string {
   const key = normalizeLaunchpadCategory(categoryKey);
-  const known = CATEGORY_LABELS[key];
-  if (known) return isRu ? known.ru : known.en;
+  if (hasText(FALLBACK_LOCALE, `launchpad.category.${key}`)) return tx(`launchpad.category.${key}`);
   return key
     .split('-')
     .filter(Boolean)
@@ -138,7 +115,6 @@ export function buildLaunchpadSections(
   opts: {
     query?: string;
     categoryFilter?: string;
-    isRu: boolean;
   }
 ): LaunchpadSection[] {
   const q = (opts.query || '').trim().toLowerCase();
@@ -152,7 +128,7 @@ export function buildLaunchpadSections(
     const rawCat = normalizeLaunchpadCategory(app.category);
     const isSystemApp = app.is_system === true || rawCat === 'system';
     const catKey = isSystemApp ? 'system' : rawCat;
-    const catLabel = formatLaunchpadCategoryLabel(catKey, opts.isRu);
+    const catLabel = formatLaunchpadCategoryLabel(catKey);
 
     if (catFilter && catKey !== catFilter) continue;
     if (q) {
@@ -181,7 +157,7 @@ export function buildLaunchpadSections(
 
   // Add Desktop workspace quick actions into the System section
   if (!catFilter || catFilter === 'system') {
-    const systemLabel = formatLaunchpadCategoryLabel('system', opts.isRu);
+    const systemLabel = formatLaunchpadCategoryLabel('system');
     for (const action of desktopActions) {
       if (q) {
         const hay = `${action.label} ${action.description} ${action.shortcut || ''} ${(action.keywords || []).join(' ')} ${systemLabel}`.toLowerCase();
@@ -210,7 +186,7 @@ export function buildLaunchpadSections(
     });
     sections.push({
       id: `cat:${catKey}`,
-      title: formatLaunchpadCategoryLabel(catKey, opts.isRu),
+      title: formatLaunchpadCategoryLabel(catKey),
       kind: 'category',
       items,
     });
@@ -224,7 +200,7 @@ export function buildLaunchpadSections(
     });
     sections.push({
       id: 'cat:other',
-      title: formatLaunchpadCategoryLabel('other', opts.isRu),
+      title: formatLaunchpadCategoryLabel('other'),
       kind: 'other',
       items: otherItems,
     });
@@ -233,7 +209,7 @@ export function buildLaunchpadSections(
   if (systemItems.length > 0) {
     sections.push({
       id: 'cat:system',
-      title: formatLaunchpadCategoryLabel('system', opts.isRu),
+      title: formatLaunchpadCategoryLabel('system'),
       kind: 'system',
       items: systemItems,
     });
@@ -258,8 +234,7 @@ export function flattenLaunchpadSections(sections: LaunchpadSection[]): Launchpa
 
 export function buildMyAppsCategoryPills(
   installedApps: InstalledExtensionItem[],
-  desktopActionsCount: number,
-  isRu: boolean
+  desktopActionsCount: number
 ): LaunchpadCategoryPill[] {
   const counts = new Map<string, number>();
   for (const app of installedApps) {
@@ -274,7 +249,7 @@ export function buildMyAppsCategoryPills(
   const pills: LaunchpadCategoryPill[] = [
     {
       id: 'all',
-      label: isRu ? 'Все' : 'All',
+      label: tx('launchpadSections.all'),
       count: installedApps.length + desktopActionsCount,
     },
   ];
@@ -286,7 +261,7 @@ export function buildMyAppsCategoryPills(
   for (const key of regularCats) {
     pills.push({
       id: key,
-      label: formatLaunchpadCategoryLabel(key, isRu),
+      label: formatLaunchpadCategoryLabel(key),
       count: counts.get(key) || 0,
     });
   }
@@ -294,7 +269,7 @@ export function buildMyAppsCategoryPills(
   if (counts.has('other')) {
     pills.push({
       id: 'other',
-      label: formatLaunchpadCategoryLabel('other', isRu),
+      label: formatLaunchpadCategoryLabel('other'),
       count: counts.get('other') || 0,
     });
   }
@@ -302,7 +277,7 @@ export function buildMyAppsCategoryPills(
   if (counts.has('system')) {
     pills.push({
       id: 'system',
-      label: formatLaunchpadCategoryLabel('system', isRu),
+      label: formatLaunchpadCategoryLabel('system'),
       count: counts.get('system') || 0,
     });
   }
@@ -311,8 +286,7 @@ export function buildMyAppsCategoryPills(
 }
 
 export function buildStoreCategoryPills(
-  catalog: ExtensionApp[],
-  isRu: boolean
+  catalog: ExtensionApp[]
 ): LaunchpadCategoryPill[] {
   const counts = new Map<string, number>();
   for (const app of catalog) {
@@ -323,7 +297,7 @@ export function buildStoreCategoryPills(
   const pills: LaunchpadCategoryPill[] = [
     {
       id: 'all',
-      label: isRu ? 'Все' : 'All',
+      label: tx('launchpadSections.all'),
       count: catalog.length,
     },
   ];
@@ -335,7 +309,7 @@ export function buildStoreCategoryPills(
   for (const key of regularCats) {
     pills.push({
       id: key,
-      label: formatLaunchpadCategoryLabel(key, isRu),
+      label: formatLaunchpadCategoryLabel(key),
       count: counts.get(key) || 0,
     });
   }
@@ -343,7 +317,7 @@ export function buildStoreCategoryPills(
   if (counts.has('other')) {
     pills.push({
       id: 'other',
-      label: formatLaunchpadCategoryLabel('other', isRu),
+      label: formatLaunchpadCategoryLabel('other'),
       count: counts.get('other') || 0,
     });
   }

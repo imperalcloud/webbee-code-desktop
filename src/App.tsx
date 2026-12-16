@@ -46,6 +46,8 @@ import {
 } from './components/DesktopShellContext';
 import { registerDesktopShellComponents } from './components/DesktopShellSlots';
 import { OrchestraRoomFooter } from './components/OrchestraRoomFooter';
+import { AppIcon } from './components/AppIcon';
+import { togglePinned } from './lib/pinnedApps';
 import { GlobalLoadingBar } from './components/GlobalLoadingBar';
 import { TierChangeNotice } from './components/TierChangeNotice';
 import { listServerConnections, queueServerTrayAction } from './lib/serverConnections';
@@ -71,6 +73,7 @@ import {
 import { resolveDesktopOrchestraSessionId } from './lib/orchestraRooms';
 import { applyUiScale, stepUiScale, zoomKeyDirection } from './lib/uiLayout';
 import { I18nProvider, resolveLocale } from './lib/ui-helpers';
+import { translate } from './lib/i18n';
 import {
   applyDocumentTheme,
   useMacosIntegration,
@@ -136,10 +139,11 @@ function normalizeNavSection(raw?: string | null): NavSection {
     case 'machine':
     case 'workspace':
       return 'conversation';
+    // the Coworking page is gone (owner 12-16): a project opened in Chats is the co-working space now
     case 'coworking':
     case 'team':
     case 'shares':
-      return 'coworking';
+      return 'conversation';
     case 'agents':
       return 'agents';
     case 'verify':
@@ -190,7 +194,8 @@ function isNavSectionEnabled(nav: NavSection, modules: DesktopEnabledModules): b
     case 'ops':
       return false;
     case 'coworking':
-      return modules.coworking;
+      // no Coworking page any more: every old way there (a shortcut, a menu, a link) lands in Chats
+      return false;
     case 'agents':
       return modules.agents;
     case 'verify':
@@ -273,33 +278,14 @@ function getInitialQueryParams(): {
   };
 }
 
+// the kit's app icons are the desktop's one app icon (components/AppIcon)
 function MarketplaceAppIcon({ appId, displayName, className }: AppIconRenderProps) {
-  const [failed, setFailed] = useState(false);
-  const src = appId ? api.getMarketplaceAppIconUrl(appId) : '';
-
-  if (!src || failed) {
-    const initials =
-      (displayName || appId || '?')
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((part) => part[0]?.toUpperCase() ?? '')
-        .join('') || '?';
-    return (
-      <span className="text-xs font-semibold text-primary" aria-hidden="true">
-        {initials}
-      </span>
-    );
-  }
-
   return (
-    <img
-      src={src}
-      alt={displayName || appId}
+    <AppIcon
+      appId={appId || ''}
+      name={displayName}
       className={className || 'w-6 h-6 rounded-lg object-contain'}
-      loading="lazy"
-      onError={() => setFailed(true)}
+      fallbackClassName="text-xs font-semibold text-primary"
     />
   );
 }
@@ -547,6 +533,8 @@ export function App() {
     () => resolveLocale(settings.language),
     [settings.language]
   );
+  // the launch screen draws before the language provider sets the language: it asks for its words by name
+  const L = (key: string, params?: Record<string, string | number>) => translate(resolvedLocale, key, params);
 
   const resolvedTheme: 'dark' | 'light' =
     settings.theme === 'system'
@@ -1099,6 +1087,20 @@ export function App() {
     setActiveNav(appId === 'billing' ? 'billing' : 'ext_app');
   }, []);
 
+  // the rail's pins: shown at once, saved to the account (PATCH /v1/me/attributes, the Panel's attribute); a refused
+  // save puts the rail back as it was
+  const togglePinnedApp = useCallback(async (appId: string) => {
+    const before = user?.pinned_apps ?? [];
+    const next = togglePinned(before, appId);
+    if (next === before) return;
+    setUser((u) => (u ? { ...u, pinned_apps: next } : u));
+    try {
+      await api.updateMyAttributes({ pinned_apps: next.join(',') });
+    } catch {
+      setUser((u) => (u ? { ...u, pinned_apps: before } : u));
+    }
+  }, [user?.pinned_apps]);
+
   const openBilling = useCallback(() => {
     setActiveExtAppId('billing');
     setActiveNav('billing');
@@ -1164,7 +1166,6 @@ export function App() {
       if (!e.altKey) return;
       const map: Record<string, NavSection> = {
         '1': 'conversation',
-        '2': 'coworking',
         '3': 'agents',
         '4': 'apps',
         '5': 'automations',
@@ -1399,24 +1400,21 @@ export function App() {
                 {/* what Imperal is (owner 12-13): ICNLI-compliant, decentralized, post-quantum keys (Sovereign Wire and the
                     Vault CA), open protocol and open-source apps (the kernel is not open) */}
                 <div className="mt-1 text-sm text-white/80">
-                  {resolvedLocale === 'ru' ? 'Экосистема для ИИ, агентов и людей' : 'The ecosystem for AI, agents and people'}
+                  {L('app.portal.tagline')}
                 </div>
                 <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 max-w-[520px]">
-                  {(resolvedLocale === 'ru'
-                    ? [['shield', 'ICNLI-compliant'], ['net', 'Полностью децентрализована'], ['lock', 'Постквантовая защита'], ['code', 'Часть open-source сообщества']]
-                    : [['shield', 'ICNLI-compliant'], ['net', 'Fully decentralized'], ['lock', 'Post-quantum protection'], ['code', 'Part of the open-source community']]
-                  ).map(([icon, label], i) => (
+                  {(['shield', 'net', 'lock', 'code'] as const).map((icon) => [icon, L(`app.portal.chip.${icon}`)] as const).map(([icon, label], i) => (
                     <span
                       key={label}
                       className="portal-chip inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-2xs text-white/75 backdrop-blur"
                       style={{ animationDelay: `${0.25 + i * 0.18}s` }}
                     >
                       {icon === 'shield' ? (
-                        <ShieldCheck className="h-3 w-3 text-emerald-400" />
+                        <ShieldCheck className="h-3 w-3 text-success" />
                       ) : icon === 'net' ? (
-                        <Network className="h-3 w-3 text-sky-400" />
+                        <Network className="h-3 w-3 text-info" />
                       ) : icon === 'lock' ? (
-                        <Lock className="h-3 w-3 text-amber-400" />
+                        <Lock className="h-3 w-3 text-warning" />
                       ) : (
                         <Code2 className="h-3 w-3 text-fuchsia-400" />
                       )}
@@ -1429,21 +1427,15 @@ export function App() {
                 <div data-testid="launch-update" className="text-xs text-white/80 flex items-center gap-2.5">
                   <span>
                     {updateGate.phase === 'downloading'
-                      ? resolvedLocale === 'ru'
-                        ? `Обновляю Webbee Desktop до ${updateGate.version ?? ''} · ${updateGate.pct ?? 0}%`
-                        : `Updating Webbee Desktop to ${updateGate.version ?? ''} · ${updateGate.pct ?? 0}%`
-                      : resolvedLocale === 'ru'
-                        ? `Устанавливаю ${updateGate.version ?? ''} - Webbee Desktop перезапустится сам`
-                        : `Installing ${updateGate.version ?? ''} - Webbee Desktop restarts by itself`}
+                      ? L('app.portal.updating', { version: updateGate.version ?? '', pct: updateGate.pct ?? 0 })
+                      : L('app.portal.installing', { version: updateGate.version ?? '' })}
                   </span>
                   <PortalDots />
                 </div>
               ) : keychainWaiting ? (
                 <div data-testid="keychain-waiting" className="flex max-w-[440px] flex-col items-center gap-2">
                   <span className="text-xs leading-relaxed text-white/80">
-                    {resolvedLocale === 'ru'
-                      ? 'Система спрашивает разрешение открыть твой сохранённый вход (на Mac - окно «Связка ключей»). Нажми «Всегда разрешать» - Webbee Desktop откроется сам.'
-                      : 'Your system is asking to open your saved sign-in (on a Mac: the Keychain window). Choose "Always Allow" - Webbee Desktop opens by itself.'}
+                    {L('app.portal.keychain_waiting')}
                   </span>
                   <button
                     type="button"
@@ -1453,12 +1445,12 @@ export function App() {
                     }}
                     className="text-xs text-white/60 underline underline-offset-2 hover:text-white"
                   >
-                    {resolvedLocale === 'ru' ? 'Войти заново вместо этого' : 'Sign in again instead'}
+                    {L('app.portal.sign_in_again_instead')}
                   </button>
                 </div>
               ) : (
                 <div className="text-xs text-white/70 flex items-center gap-2.5">
-                  <span>{resolvedLocale === 'ru' ? 'Подключаем твой аккаунт' : 'Connecting your account'}</span>
+                  <span>{L('app.portal.connecting_your_account')}</span>
                   <PortalDots />
                 </div>
               )}
@@ -1483,14 +1475,14 @@ export function App() {
                 <Sparkles className="h-4 w-4 text-primary" />
                 <span className="text-xs font-semibold">Webbee Desktop Tools</span>
               </div>
-              <div className="flex items-center gap-1 rounded-lg bg-app p-1 border border-hair">
+              <div className="flex items-center gap-1 surface p-1 border">
                 {(
                   [
-                    ['terminal', resolvedLocale === 'ru' ? 'Терминал' : 'Terminal', TerminalIcon],
+                    ['terminal', L('app.tools.terminal'), TerminalIcon],
                     ['byollm', 'BYOLLM', Cpu],
                     ['mcp', 'MCP', Database],
                     ['marketplace', 'Marketplace', ShoppingBag],
-                    ['settings', resolvedLocale === 'ru' ? 'Настройки' : 'Settings', Settings],
+                    ['settings', L('app.tools.settings'), Settings],
                   ] as const
                 ).map(([id, label, Icon]) => (
                   <button
@@ -1498,10 +1490,10 @@ export function App() {
                     type="button"
                     onClick={() => setToolsTab(id)}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors ${
-                      toolsTab === id
-                        ? 'bg-card text-body font-semibold'
-                        : 'text-muted hover:text-body'
-                    }`}
+ toolsTab === id
+ ? 'bg-card text-body font-semibold'
+ : 'text-muted hover:text-body'
+ }`}
                   >
                     <Icon className="h-3.5 w-3.5 text-primary" />
                     <span>{label}</span>
@@ -1586,9 +1578,9 @@ export function App() {
     <I18nProvider language={settings.language}>
       <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
         <GlobalLoadingBar />
-        <TierChangeNotice tier={tierNotice.tier} stamp={tierNotice.stamp} isRu={resolvedLocale === 'ru'} />
+        <TierChangeNotice tier={tierNotice.tier} stamp={tierNotice.stamp} />
         {/* closing hides, quitting asks what runs first (owner 12-13) */}
-        <QuitGuard isRu={resolvedLocale === 'ru'} />
+        <QuitGuard />
         <DesktopShellProvider
           key={user.user_id || user.imperal_id || user.id || 'anon'}
           value={{
@@ -1601,6 +1593,7 @@ export function App() {
             setActiveNav,
             activeExtAppId,
             openExtApp,
+            togglePinnedApp,
             startLauncherOpen,
             setStartLauncherOpen,
             toggleStartLauncher,

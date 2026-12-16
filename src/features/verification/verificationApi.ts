@@ -979,7 +979,7 @@ export function createPreviewVerificationSnapshot(): VerificationSnapshot {
     agents: [
       {
         id: 'mcp-imp_u_demo-a9daefbf4340',
-        name: 'Мастер · Webbee Desktop',
+        name: 'Master · Webbee Desktop',
         surface: 'mcp',
         state: 'work',
         task: 'Tasks, servers in the tray, Touch ID approvals',
@@ -991,7 +991,7 @@ export function createPreviewVerificationSnapshot(): VerificationSnapshot {
       },
       {
         id: 'mcp-imp_u_demo-dfeb3ba7a280',
-        name: 'Исполнитель · шлюз и панель',
+        name: 'Executor · gateway & panel',
         surface: 'mcp',
         state: 'wait',
         task: 'Waiting for the owner’s code to deploy “connections & tasks”',
