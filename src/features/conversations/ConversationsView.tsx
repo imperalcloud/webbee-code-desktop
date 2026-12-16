@@ -102,7 +102,7 @@ import { ProjectRow } from '@imperal/ui-kit/shell';
 import { WebbeeAvatar } from '@imperal/ui-kit/work';
 import { ChatLoadingPlaceholder } from '../../components/ChatLoadingPlaceholder';
 import { MessageMetaRow, readMessageMeta } from '@imperal/ui-kit/work';
-import { MessageKindChip, isFailedKind, messageKind } from '../../components/MessageKindChip';
+import { MessageKindChip, isFailedKind, messageKind } from '@imperal/ui-kit/work';
 import { checkNow as checkConnectivityNow, getConnectivity } from '../../lib/connectivity';
 import { OUTBOX_SENT_EVENT, enqueueOutbox, isNetworkFailure, listOutbox } from '../../lib/outbox';
 import { isAgentMessage, splitLocalFolderNote } from '@imperal/ui-kit/work';

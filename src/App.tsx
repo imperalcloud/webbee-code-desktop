@@ -1401,7 +1401,7 @@ export function App() {
                       ) : icon === 'lock' ? (
                         <Lock className="h-3 w-3 text-warning" />
                       ) : (
-                        <Code2 className="h-3 w-3 text-fuchsia-400" />
+                        <Code2 className="h-3 w-3 text-accent" />
                       )}
                       <span>{label}</span>
                     </span>

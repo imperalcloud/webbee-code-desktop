@@ -1,6 +1,6 @@
 import React from 'react';
 import { AppIconSourceContext } from '@imperal/ui-kit/shell';
-import { useAppIconSvg } from './lib/appIconSvg';
+import { desktopAppIconSource } from './lib/appIconSvg';
 import './lib/i18n';
 import ReactDOM from 'react-dom/client';
 import { registerAllComponents } from '@imperal/ui-kit';
@@ -59,8 +59,8 @@ class RootErrorBoundary extends React.Component<
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
     <RootErrorBoundary>
-      {/* the kit's app icons load through the desktop's own loader (gateway icon, cached) */}
-      <AppIconSourceContext.Provider value={useAppIconSvg}>
+      {/* the kit's app icons come from the desktop's icon store (gateway icon, cached) */}
+      <AppIconSourceContext.Provider value={desktopAppIconSource}>
         <App />
       </AppIconSourceContext.Provider>
     </RootErrorBoundary>

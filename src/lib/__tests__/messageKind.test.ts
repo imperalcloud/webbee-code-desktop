@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { messageKind } from '../../components/MessageKindChip';
+import { messageKind } from '@imperal/ui-kit/work';
 
 describe('the kind of a message, as in the panel', () => {
   it('reads type or message_type, top level or metadata; a plain answer has none', () => {
