@@ -2296,5 +2296,8 @@
   "view.code": "Code",
   "view.files": "Dev",
   "view.talk": "Talk",
-  "view.timeline": "Timeline"
+  "view.timeline": "Timeline",
+  "loginScreen.use_cli_session": "Use CLI session",
+  "loginScreen.show_password": "Show password",
+  "loginScreen.hide_password": "Hide password"
 }

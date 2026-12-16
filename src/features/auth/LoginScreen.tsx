@@ -16,7 +16,7 @@ import { UserAccount } from '@imperal/ui-kit/work';
 import { DevicePairingCard } from '../../components/DevicePairingCard';
 import { HiveAtmosphere } from '@imperal/ui-kit';
 import { tx } from '../../lib/i18n';
-import { Button, Input } from '@imperal/ui-kit/controls';
+import { Button, IconButton, Input } from '@imperal/ui-kit/controls';
 
 interface LoginScreenProps {
   onSuccess: (account: UserAccount) => void;
@@ -326,18 +326,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="min-h-[44px] w-full pl-3.5 pr-11" />
-                  <button
-                    type="button"
+                  <IconButton
+                    size="lg"
                     onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:text-body transition-colors"
-                  >
-                    {showPassword ? (
-                      <EyeOff className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
-                    )}
-                  </button>
+                    pressed={showPassword}
+                    label={showPassword ? tx('loginScreen.hide_password') : tx('loginScreen.show_password')}
+                    icon={showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 text-muted"
+                  />
                 </div>
               </div>
 
@@ -410,7 +406,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                 className="text-muted"
                 leading={<ShieldCheck className="h-3.5 w-3.5 text-success" />}
               >
-                <span>Use CLI session</span>
+                <span>{tx('loginScreen.use_cli_session')}</span>
               </Button>
             </div>
           )}

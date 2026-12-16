@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AGENT_MODEL_TIER_ORDER, agentModelTierLook } from '../features/code/codeCommands';
 import { lookupDeviceCode } from '../features/verification/deviceLookup';
 import { canReleaseOnThisDevice } from '../lib/deviceRelease';
 import { useExclusivePopover } from '@imperal/ui-kit/work';
@@ -225,6 +226,11 @@ function extractByollmError(err: unknown, fallback: string): {
   }
   return { message: fallback, hint: null };
 }
+
+/** Imperal AI's edge: the Webbee models' own colours in a row - Auto, WebbeeSmart, SuperSmart, UltraSmart (owner 12-16) */
+const WEBBEE_TIER_EDGE: React.CSSProperties = {
+  backgroundImage: `linear-gradient(90deg, ${AGENT_MODEL_TIER_ORDER.map((t) => agentModelTierLook(t).color).join(', ')})`,
+};
 
 export const DesktopHeaderBar: React.FC = () => {
   const { t, locale } = useI18n();
@@ -951,10 +957,9 @@ export const DesktopHeaderBar: React.FC = () => {
                 a pill of its own, with the brand's edge; it says plainly what runs now and opens the one switch */}
             <div
               className={`rounded-[9px] p-px ${
-   isByollmActive
-   ? 'bg-gradient-to-r from-success via-primary to-accent'
-   : 'bg-gradient-to-r from-primary to-accent'
+   isByollmActive ? 'bg-gradient-to-r from-success via-primary to-accent' : ''
    } ${openMenu === 'byollm' ? 'ring-[3px] ring-focus/20' : ''}`}
+              style={isByollmActive ? undefined : WEBBEE_TIER_EDGE}
             >
               <button
                 type="button"
@@ -1406,7 +1411,7 @@ export const DesktopHeaderBar: React.FC = () => {
                       <span className="font-semibold text-body truncate">
                         {user.nickname || user.email}
                       </span>
-                      <span className="px-1.5 py-0.5 rounded bg-primary/15 text-primary text-2xs font-mono uppercase shrink-0">
+                      <span data-selected="" className="chip font-mono uppercase shrink-0">
                         {user.plan || 'pro'}
                       </span>
                     </div>
