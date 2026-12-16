@@ -162,7 +162,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   return (
     <div
       data-testid="onboarding-wizard"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center scrim backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"
       aria-label={tx('onboardingWizard.configure_webbee_desktop')}
@@ -308,7 +308,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           </div>
         </div>
 
-        <div className="px-5 py-3.5 border-t border-hair bg-app/70 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-3.5 border-t divide-hairline bg-app/70 flex items-center justify-between gap-3 shrink-0">
           <span className="text-xs text-muted">
             {tx('onboardingWizard.of_modules_active', { p: VISIBLE_MODULE_KEYS.filter((k) => modules[k]).length, VISIBLE_MODULE_KEYSCount: VISIBLE_MODULE_KEYS.length })}
           </span>

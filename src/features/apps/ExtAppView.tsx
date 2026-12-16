@@ -585,7 +585,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
 
   return (
     <div data-testid="ext-app-view" className="relative flex flex-col h-full w-full bg-app overflow-hidden">
-      <header className="px-4 sm:px-6 py-3 border-b border-hair bg-panel flex items-center justify-between gap-3 shrink-0">
+      <header className="px-4 sm:px-6 py-3 border-b divide-hairline bg-panel flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <Button
             onClick={onBack}
@@ -626,7 +626,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                 {title}
               </h1>
               {appId === 'billing' && typeof walletBalance === 'number' && (
-                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/12 border border-primary/30 text-xs font-mono text-body">
+                <span className="hidden sm:inline-flex items-center gap-1 badge badge-primary py-0.5 text-xs font-mono">
                   <Coins className="h-3 w-3 text-primary" />
                   <span>{walletBalance.toLocaleString()}</span>
                   {walletPlan && <span className="text-muted uppercase">· {walletPlan}</span>}
@@ -698,7 +698,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {hasSplitSidebar && leftOpen && leftUi && (
-          <aside className="w-[260px] lg:w-[290px] shrink-0 border-r border-hair bg-panel/70 overflow-y-auto p-3">
+          <aside className="w-[260px] lg:w-[290px] shrink-0 border-r divide-hairline bg-panel/70 overflow-y-auto p-3">
             {panels.left?.title && (
               <div className="text-2xs font-semibold uppercase tracking-wider text-subtle px-1 pb-2 mb-2 border-b divide-hairline">
                 {panels.left.title}
@@ -733,7 +733,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
               </div>
             ) : centerUi ? (
               <div
-                className={`rounded-2xl border border-hair bg-panel p-4 sm:p-5 transition-opacity ${
+                className={`surface p-4 sm:p-5 transition-opacity ${
  actionBusy ? 'opacity-75' : 'opacity-100'
  }`}
               >
@@ -773,7 +773,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                       {tools.slice(0, 24).map((tool) => (
                         <div
                           key={tool.name}
-                          className="rounded-xl border border-hair bg-app/75 p-2.5 flex flex-col gap-1"
+                          className="surface-raised p-2.5 flex flex-col gap-1"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-mono font-semibold text-body truncate">
@@ -801,7 +801,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         </div>
 
         {hasRightDrawer && rightOpen && (
-          <aside className="w-[300px] lg:w-[340px] shrink-0 border-l border-hair bg-panel flex flex-col overflow-hidden">
+          <aside className="w-[300px] lg:w-[340px] shrink-0 border-l divide-hairline bg-panel flex flex-col overflow-hidden">
             <div className="px-3.5 py-2.5 border-b divide-hairline flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-body truncate">
                 {panels.right?.title || (tx('extAppView.settings_secrets'))}
@@ -837,14 +837,14 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
           role="dialog"
           aria-modal="true"
           data-testid="ext-confirm-dialog"
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4"
+          className="fixed inset-0 z-[90] flex items-center justify-center scrim backdrop-blur-[2px] p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) settleConfirm(false);
           }}
         >
           <div className="w-full max-w-md surface-overlay border p-5 flex flex-col gap-4">
             <div className="flex items-start gap-3">
-              <span className="h-9 w-9 rounded-xl bg-primary/14 border border-primary/35 inline-flex items-center justify-center text-primary shrink-0">
+              <span className="h-9 w-9 card-shape state-selected inline-flex items-center justify-center text-primary shrink-0">
                 <ShieldCheck className="h-4.5 w-4.5" />
               </span>
               <div className="min-w-0 flex-1">

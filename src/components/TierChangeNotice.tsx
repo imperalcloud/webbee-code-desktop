@@ -26,7 +26,7 @@ export const TierChangeNotice: React.FC<{ tier: ModelTier | null; stamp: number;
       role="status"
       aria-live="polite"
       data-testid="tier-change-notice"
-      className="fixed left-1/2 top-14 z-[96] -translate-x-1/2 rounded-full border border-hair bg-panel/95 px-4 py-1.5 text-sm shadow-lg backdrop-blur pointer-events-none"
+      className="fixed left-1/2 top-14 z-[96] -translate-x-1/2 surface-overlay pill-shape px-4 py-1.5 text-sm backdrop-blur pointer-events-none"
     >
       <span className="text-muted">{tx('tierChangeNotice.default_tier')} → </span>
       <TierLabel tier={tier} label={look.label} />

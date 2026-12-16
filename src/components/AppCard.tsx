@@ -76,7 +76,7 @@ export const AppCard: React.FC<AppCardProps> = ({
   return (
     <div
       data-testid={testId}
-      className="group flex h-full flex-col rounded-xl border border-hair bg-panel p-4 transition-colors hover:border-primary/45"
+      className="group flex h-full flex-col surface surface-interactive p-4"
     >
       <div className="flex items-start justify-between gap-2">
         {onHeaderClick ? (

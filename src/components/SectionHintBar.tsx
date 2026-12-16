@@ -109,7 +109,7 @@ export const SectionHintBar: React.FC<{
   return (
     <div
       data-testid={`section-hint-${nav}`}
-      className="px-4 py-2 border-b border-hair bg-panel/85 flex items-center justify-between gap-3 text-xs shrink-0"
+      className="px-4 py-2 border-b divide-hairline bg-panel/85 flex items-center justify-between gap-3 text-xs shrink-0"
     >
       <div className="flex items-center gap-2.5 min-w-0">
         <HelpCircle className="h-3.5 w-3.5 text-primary shrink-0" />

@@ -258,7 +258,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
             <div
               role="status"
               data-testid="login-notice"
-              className="mb-5 flex items-start gap-2.5 rounded-xl border border-primary/35 bg-primary/10 p-3 text-xs text-body"
+              className="mb-5 flex items-start gap-2.5 notice notice-info p-3 text-xs text-body"
             >
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
               <p className="leading-relaxed">{notice}</p>
@@ -268,7 +268,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
           {error && (
             <div
               role="alert"
-              className="mb-5 flex items-start gap-2.5 rounded-xl border border-danger/35 bg-danger/10 p-3 text-xs text-danger"
+              className="mb-5 flex items-start gap-2.5 notice notice-danger p-3 text-xs text-danger"
             >
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <p className="leading-relaxed">{error}</p>

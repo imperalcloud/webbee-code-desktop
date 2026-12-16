@@ -35,7 +35,7 @@ export const MobileShellFrame: React.FC<MobileShellFrameProps> = ({
             <img
               src="/icons/webbee.png"
               alt="Webbee"
-              className="h-7 w-7 rounded-full border border-hair object-cover"
+              className="h-7 w-7 pill-shape border divide-hairline object-cover"
             />
             <span className="truncate text-sm font-semibold text-body">
               {title}

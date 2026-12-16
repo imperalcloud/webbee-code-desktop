@@ -126,7 +126,7 @@ export const AgentsPanel: React.FC<AgentsPanelProps> = ({
                   <article
                     key={agent.id}
                     data-testid={`agent-row-${agent.id}`}
-                    className="rounded-[var(--imp-radius-md)] border border-hair bg-card/60 p-3.5"
+                    className="surface p-3.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0">
@@ -145,7 +145,7 @@ export const AgentsPanel: React.FC<AgentsPanelProps> = ({
                           {agent.source === 'live-session' && !agent.roomName && (
                             <span
                               data-testid="agent-live-session-badge"
-                              className="inline-flex items-center gap-1 rounded bg-card px-1.5 py-0.5 text-2xs font-medium text-muted"
+                              className="badge badge-neutral py-0.5"
                             >
                               Live
                             </span>

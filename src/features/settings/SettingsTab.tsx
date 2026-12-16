@@ -523,8 +523,8 @@ export function SettingsTab({
     <div className="flex flex-col md:flex-row h-full w-full bg-app overflow-hidden">
       {/* Left Settings Navigation */}
       {/* the one layout of every screen (components/SidebarSection): same sidebar width, top, rows and page bar */}
-      <aside className="w-full md:w-72 border-b md:border-b-0 md:border-r border-hair bg-panel flex flex-col shrink-0">
-        <div className={`${PAGE_BAR_H} px-4 border-b border-hair flex flex-col justify-center shrink-0`}>
+      <aside className="w-full md:w-72 border-b md:border-b-0 md:border-r divide-hairline bg-panel flex flex-col shrink-0">
+        <div className={`${PAGE_BAR_H} px-4 border-b divide-hairline flex flex-col justify-center shrink-0`}>
           <h2 className="text-sm font-semibold text-body">{t('settings.title')}</h2>
           <p className="hidden md:block text-xs text-muted truncate">{t('settings.subtitle')}</p>
         </div>
@@ -563,7 +563,7 @@ export function SettingsTab({
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Sticky Action Bar */}
-        <div className={`${PAGE_BAR_H} px-4 sm:px-6 border-b border-hair bg-panel flex items-center justify-between gap-3 shrink-0`}>
+        <div className={`${PAGE_BAR_H} px-4 sm:px-6 border-b divide-hairline bg-panel flex items-center justify-between gap-3 shrink-0`}>
           <div className="flex items-center gap-2 min-w-0">
             {savedToast && (
               <span className="inline-flex items-center gap-1.5 text-xs text-body">
@@ -612,13 +612,13 @@ export function SettingsTab({
                 <div className="surface border p-5">
                   <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
                     <div className="flex items-center gap-3.5">
-                      <div className="h-12 w-12 rounded-2xl bg-primary/15 border border-primary/35 flex items-center justify-center text-lg font-bold text-primary">
+                      <div className="h-12 w-12 pill-shape state-selected border flex items-center justify-center text-lg font-bold text-primary">
                         {(user?.nickname || user?.email || 'W')[0].toUpperCase()}
                       </div>
                       <div>
                         <div className="text-sm font-semibold text-body flex items-center gap-2">
                           <span>{user?.nickname || 'Imperal User'}</span>
-                          <span className="text-2xs px-2 py-0.5 rounded-full bg-primary/15 border border-primary/30 text-primary font-mono font-semibold uppercase">
+                          <span className="badge badge-primary text-2xs py-0.5 font-mono font-semibold uppercase">
                             {cloudInfo?.wallet?.plan || user?.plan || 'pro'}
                           </span>
                         </div>
@@ -674,7 +674,7 @@ export function SettingsTab({
                   </p>
                 </div>
 
-                <div className="rounded-2xl border border-danger/35 bg-danger/5 p-5">
+                <div className="notice notice-danger p-5">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-semibold text-body">{t('settings.logout')}</div>
@@ -718,7 +718,7 @@ export function SettingsTab({
                 </div>
 
                 {sessionsError && (
-                  <div className="rounded-xl border border-danger/35 bg-danger/10 px-4 py-3 text-xs text-danger flex items-center gap-2">
+                  <div className="notice notice-danger px-4 py-3 text-xs text-danger flex items-center gap-2">
                     <AlertCircle className="h-4 w-4 shrink-0" />
                     <span>{sessionsError}</span>
                   </div>
@@ -780,12 +780,12 @@ export function SettingsTab({
                   {sessionsFeedback && (
                     <div className="mt-3" data-testid="sessions-feedback" role="status" aria-live="polite">
                       {sessionsFeedback.kind === 'success' ? (
-                        <div className="flex items-start gap-2 rounded-xl border border-success/30 bg-success/10 px-3 py-2 text-xs text-body">
+                        <div className="flex items-start gap-2 notice notice-success px-3 py-2 text-xs text-body">
                           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
                           <span>{sessionsFeedback.message}</span>
                         </div>
                       ) : (
-                        <div className="flex items-start gap-2 rounded-xl border border-danger/35 bg-danger/10 px-3 py-2 text-xs text-danger">
+                        <div className="flex items-start gap-2 notice notice-danger px-3 py-2 text-xs text-danger">
                           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                           <span>{sessionsFeedback.message}</span>
                         </div>
@@ -795,7 +795,7 @@ export function SettingsTab({
 
                   <div className="mt-4 space-y-2.5">
                     {sessions.length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-hair bg-app/50 py-2">
+                      <div className="card-shape border-dashed divide-hairline bg-app/50 py-2">
                         <UiEmpty
                           title={tx('settingsTab.no_active_sessions')}
                           description={
@@ -1249,7 +1249,7 @@ export function SettingsTab({
                     <div className="flex items-center gap-2 shrink-0">
                       <span
                         data-testid="settings-ui-scale-value"
-                        className="px-2 py-0.5 rounded-md bg-primary/12 text-primary font-mono text-xs font-semibold"
+                        className="badge badge-primary py-0.5 font-mono text-xs font-semibold"
                       >
                         {Math.round((draft.ui_scale ?? UI_SCALE.default) * 100)}%
                       </span>
@@ -1301,7 +1301,7 @@ export function SettingsTab({
                       <div className="flex items-center gap-2 shrink-0">
                         <span
                           data-testid="settings-history-width-value"
-                          className="px-2 py-0.5 rounded-md bg-primary/12 text-primary font-mono text-xs font-semibold"
+                          className="badge badge-primary py-0.5 font-mono text-xs font-semibold"
                         >
                           {Math.round(draft.history_sidebar_width ?? HISTORY_WIDTH.default)} px
                         </span>
@@ -1419,7 +1419,7 @@ export function SettingsTab({
                     </div>
                     <span
                       data-testid="settings-voice-speed-value"
-                      className="px-2 py-0.5 rounded-md bg-primary/12 text-primary font-mono text-xs font-semibold shrink-0"
+                      className="badge badge-primary py-0.5 font-mono text-xs font-semibold shrink-0"
                     >
                       {formatVoiceSpeed(voiceSpeed)}
                     </span>

@@ -416,10 +416,10 @@ export function ByollmTab() {
         key={p.id}
         type="button"
         onClick={() => setSelectedAvatar(p.id)}
-        className={`group flex flex-col items-center gap-1.5 rounded-xl border p-2 sm:p-2.5 min-w-0 transition-all ${
+        className={`group flex flex-col items-center gap-1.5 p-2 sm:p-2.5 min-w-0 transition-all ${
  isSelected
- ? 'state-selected'
- : 'border-hair bg-card hover:border-default'
+ ? 'surface state-selected'
+ : 'surface surface-interactive'
  }`}
         title={providerDescription(p.id)}
       >
@@ -1205,10 +1205,10 @@ export function ByollmTab() {
                         type="button"
                         disabled={saving}
                         onClick={() => void handleSelectFallbackMode(opt.mode)}
-                        className={`rounded-xl border p-4 text-left transition-colors disabled:opacity-60 ${
+                        className={`p-4 text-left transition-colors disabled:opacity-60 ${
  active
- ? 'state-selected'
- : 'border-hair bg-card hover:border-default'
+ ? 'surface state-selected'
+ : 'surface surface-interactive'
  }`}
                       >
                         <div className="flex items-center justify-between gap-2">

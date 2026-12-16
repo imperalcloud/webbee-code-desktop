@@ -54,7 +54,7 @@ export const DevicePairingCard: React.FC<{
       </div>
 
       {!link && (
-        <div role="alert" className="w-full rounded-lg border border-danger/35 bg-danger/10 p-2 text-xs text-danger">
+        <div role="alert" className="w-full notice notice-danger p-2 text-xs text-danger">
           {tx('devicePairingCard.the_sign_in_address_is')}
         </div>
       )}

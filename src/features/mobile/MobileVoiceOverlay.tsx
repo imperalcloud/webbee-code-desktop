@@ -694,7 +694,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
           <img
             src="/icons/webbee.png"
             alt="Webbee"
-            className="h-20 w-20 rounded-full object-cover shadow-md"
+            className="h-20 w-20 pill-shape object-cover shadow-md"
           />
           <span className="imp-voice-orb-badge">
             {phase === 'listening' ? (
@@ -735,7 +735,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
         </p>
 
         {errorMsg && (
-          <div className="mt-4 max-w-xs rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
+          <div className="mt-4 max-w-xs notice notice-danger px-3 py-2 text-xs text-danger">
             {errorMsg}
           </div>
         )}
@@ -744,7 +744,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
         {(lastUserText || lastReplyText) && (
           <div className="mt-6 w-full max-w-sm space-y-2 text-left">
             {lastUserText && (
-              <div className="rounded-2xl border border-hair bg-surface-card/80 px-3.5 py-2.5 text-xs">
+              <div className="surface px-3.5 py-2.5 text-xs">
                 <span className="block text-2xs font-semibold uppercase tracking-wide text-muted">
                   {c.you}
                 </span>
@@ -752,7 +752,7 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
               </div>
             )}
             {lastReplyText && (
-              <div className="rounded-2xl border border-primary/25 bg-primary/10 px-3.5 py-2.5 text-xs">
+              <div className="notice notice-info px-3.5 py-2.5 text-xs">
                 <span className="block text-2xs font-semibold uppercase tracking-wide text-primary">
                   {c.webbee}
                 </span>

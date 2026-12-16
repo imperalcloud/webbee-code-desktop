@@ -1020,7 +1020,7 @@ export const DesktopHeaderBar: React.FC = () => {
           {/* Canonical System Tray Cluster (Panel-style right tray — zero duplicate triggers) */}
           <div
             data-testid="desktop-system-tray"
-            className="inline-flex items-center gap-1 rounded-xl border border-hair bg-app/90 px-1.5 py-px"
+            className="surface inline-flex items-center gap-1 px-1.5 py-px"
           >
             {/* 2. Canonical Sessions & Agents Hub Entry Point */}
             <div className="relative">
@@ -1163,10 +1163,10 @@ export const DesktopHeaderBar: React.FC = () => {
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <div
-                        className={`h-8 w-8 rounded-lg inline-flex items-center justify-center shrink-0 ${
+                        className={`h-8 w-8 inline-flex items-center justify-center shrink-0 ${
    twoStep.enabled
-   ? 'bg-primary/14 text-primary'
-   : 'border border-[var(--imp-status-work-border)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)]'
+   ? 'notice notice-info text-primary'
+   : 'notice notice-success text-success'
    }`}
                       >
                         {twoStep.enabled ? (
@@ -1400,7 +1400,7 @@ export const DesktopHeaderBar: React.FC = () => {
                   title={`${user.nickname || user.email} (${user.plan})`}
                   trailing={<ChevronDown className="h-3 w-3 text-muted shrink-0" />}
                 >
-                  <span className="h-5 w-5 rounded-full bg-primary/18 border border-primary/40 inline-flex items-center justify-center text-2xs font-bold text-primary shrink-0">
+                  <span className="h-5 w-5 pill-shape bg-primary/18 border border-primary/40 inline-flex items-center justify-center text-2xs font-bold text-primary shrink-0">
                     {(user.nickname || user.email || 'U')[0].toUpperCase()}
                   </span>
                 </Button>
@@ -1411,7 +1411,7 @@ export const DesktopHeaderBar: React.FC = () => {
                       <span className="font-semibold text-body truncate">
                         {user.nickname || user.email}
                       </span>
-                      <span data-selected="" className="chip font-mono uppercase shrink-0">
+                      <span className="badge badge-primary font-mono uppercase shrink-0">
                         {user.plan || 'pro'}
                       </span>
                     </div>

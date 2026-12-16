@@ -23,9 +23,9 @@ import { Button, IconButton, Input, SegmentedControl, Textarea } from '@imperal/
  */
 
 const TONE_CLASS: Record<'ok' | 'wait' | 'bad', string> = {
-  ok: 'border-success/40 bg-success/12 text-success',
-  wait: 'border-warning/40 bg-warning/12 text-warning',
-  bad: 'border-danger/40 bg-danger/12 text-danger',
+  ok: 'badge-success',
+  wait: 'badge-warning',
+  bad: 'badge-danger',
 };
 
 function statusText(status: string): string {
@@ -147,12 +147,12 @@ export const ServerConnections: React.FC = () => {
       </div>
 
       {notOnPlan && (
-        <div className="px-3 py-2 rounded-lg text-xs border border-warning/40 bg-warning/12 text-warning">
+        <div className="notice notice-warning px-3 py-2 text-xs text-warning">
           {tx('serverConnections.your_own_servers_are_not')}
         </div>
       )}
       {error && (
-        <div className="px-3 py-2 rounded-lg text-xs border border-danger/40 bg-danger/12 text-danger">{error}</div>
+        <div className="notice notice-danger px-3 py-2 text-xs text-danger">{error}</div>
       )}
 
       {loading ? (
@@ -161,7 +161,7 @@ export const ServerConnections: React.FC = () => {
           {tx('serverConnections.loading')}
         </div>
       ) : !notOnPlan && !error && items.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-hair p-5 text-center">
+        <div className="card-shape border-dashed divide-hairline p-5 text-center">
           <p className="text-sm text-body">{tx('serverConnections.no_servers_yet')}</p>
           <p className="text-xs text-muted mt-1">
             {tx('serverConnections.add_a_server_over_ssh')}
@@ -176,7 +176,7 @@ export const ServerConnections: React.FC = () => {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="text-sm font-medium text-body truncate">{c.label || c.endpoint}</span>
-                    <span className={`shrink-0 text-2xs font-medium px-1.5 py-0.5 rounded-full border ${TONE_CLASS[tone]}`}>
+                    <span className={`shrink-0 badge text-2xs font-medium py-0.5 ${TONE_CLASS[tone]}`}>
                       {statusText(c.status)}
                     </span>
                   </div>
@@ -189,7 +189,7 @@ export const ServerConnections: React.FC = () => {
                     <p className="text-xs text-danger mt-1">{connectionErrorText(c.last_error_code, c.last_error)}</p>
                   )}
                   {keyChanged[c.id] && (
-                    <div className="mt-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 flex flex-col gap-1.5">
+                    <div className="mt-2 notice notice-warning px-3 py-2 flex flex-col gap-1.5">
                       <p className="text-xs text-warning font-medium">
                         {tx('serverConnections.the_server_changed_its_key')}
                       </p>

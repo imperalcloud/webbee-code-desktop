@@ -12,24 +12,24 @@ export function shareStatusLook(status: string | null | undefined): { text: stri
     case 'invited':
       return {
         text: tx('shareStatusBadge.waiting_to_accept'),
-        cls: 'bg-warning/15 text-warning border-warning/30',
+        cls: 'badge-warning',
         hint: tx('shareStatusBadge.the_invitation_is_sent_the'),
       };
     case 'declined':
     case 'rejected':
       return {
         text: tx('shareStatusBadge.declined'),
-        cls: 'bg-danger/15 text-danger border-danger/30',
+        cls: 'badge-danger',
         hint: tx('shareStatusBadge.the_person_declined_the_access'),
       };
     case 'revoked':
-      return { text: tx('shareStatusBadge.revoked'), cls: 'bg-panel text-subtle border-hair', hint: tx('shareStatusBadge.access_was_revoked') };
+      return { text: tx('shareStatusBadge.revoked'), cls: 'badge-neutral', hint: tx('shareStatusBadge.access_was_revoked') };
     case 'expired':
-      return { text: tx('shareStatusBadge.expired'), cls: 'bg-panel text-subtle border-hair', hint: tx('shareStatusBadge.the_access_has_expired') };
+      return { text: tx('shareStatusBadge.expired'), cls: 'badge-neutral', hint: tx('shareStatusBadge.the_access_has_expired') };
     default:
       return {
         text: tx('shareStatusBadge.accepted'),
-        cls: 'bg-success/15 text-success border-success/30',
+        cls: 'badge-success',
         hint: tx('shareStatusBadge.the_person_accepted_and_has'),
       };
   }
@@ -38,7 +38,7 @@ export function shareStatusLook(status: string | null | undefined): { text: stri
 export const ShareStatusBadge: React.FC<{ status?: string | null; className?: string }> = ({ status, className }) => {
   const look = shareStatusLook(status);
   return (
-    <span data-testid="share-status" title={look.hint} className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-2xs font-medium shrink-0 ${look.cls} ${className ?? ''}`}>
+    <span data-testid="share-status" title={look.hint} className={`badge py-0.5 shrink-0 ${look.cls} ${className ?? ''}`}>
       {look.text}
     </span>
   );

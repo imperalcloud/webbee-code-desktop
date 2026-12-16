@@ -136,6 +136,38 @@
   line-height: 1.4;
 }
 
+/* Interim, until @imperal/ui-kit ships them (kit owner 12-16, thread 64263e1a33e0f190: lifted from DAlert, DBadge and
+   DModal's backdrop under these names), so the swap is deleting this block. notice = a tinted box in a tone;
+   badge = a quiet label in a tone; scrim = the shade under a modal. */
+.notice,
+.badge {
+  --tone: var(--imp-color-primary);
+  border: 1px solid color-mix(in srgb, var(--tone) 20%, transparent);
+}
+.notice {
+  background-color: color-mix(in srgb, var(--tone) 10%, transparent);
+  border-radius: var(--imp-card-radius);
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0 0.375rem;
+  background-color: color-mix(in srgb, var(--tone) 15%, transparent);
+  border-radius: var(--imp-pill-radius);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.6;
+  color: var(--tone);
+  white-space: nowrap;
+}
+.notice-danger, .badge-danger { --tone: var(--imp-color-danger); }
+.notice-warning, .badge-warning { --tone: var(--imp-color-warning); }
+.notice-success, .badge-success { --tone: var(--imp-color-success); }
+.notice-info, .badge-primary { --tone: var(--imp-color-primary); }
+.badge-neutral { --tone: var(--imp-color-text-muted); }
+.scrim { background-color: color-mix(in srgb, #000 60%, transparent); }
+
 /* Status dots (status is always dot + regular text, never low-contrast colored text) */
 
 /* Custom thin scrollbars */

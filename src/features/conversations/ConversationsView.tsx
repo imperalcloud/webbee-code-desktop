@@ -4027,14 +4027,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           if (isEditing) return;
           startThreadPointerDrag(e, conv);
         }}
-        className={`group rounded-xl border transition-all select-none ${
+        className={`group item-interactive border transition-all select-none ${
  nested ? 'px-2 py-1.5' : 'px-2.5 py-2'
  } ${
  isDragging
- ? 'opacity-50 border-primary/50 bg-primary/8'
+ ? 'opacity-50 state-selected'
  : active
- ? 'bg-primary/12 border-primary/35'
- : 'border-transparent hover:bg-card/70'
+ ? 'state-selected'
+ : 'border-transparent'
  }`}
       >
         {isEditing ? (
@@ -4474,7 +4474,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       {/* Mobile Drawer Backdrop */}
       {drawerOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/45 backdrop-blur-[2px] lg:hidden"
+          className="fixed inset-0 z-30 scrim backdrop-blur-[2px] lg:hidden"
           aria-hidden="true"
           onClick={() => setDrawerOpen(false)}
         />
@@ -4691,7 +4691,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               <form
                 onSubmit={(e) => handleCreateChatProject(e)}
                 data-testid="chat-create-project-form"
-                className="px-1 py-1 rounded-lg border border-primary/40 bg-app flex items-center gap-1"
+                className="px-1 py-1 card-shape field-chrome flex items-center gap-1"
               >
                 <Input
                   bare
@@ -4767,12 +4767,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       key={proj.id}
                       data-testid={`chat-project-item-${proj.id}`}
                       data-thread-drop-target={proj.id}
-                      className={`rounded-xl border transition-colors ${
+                      className={`card-shape transition-colors ${
  isDropTarget
- ? 'border-primary bg-primary/12 shadow-sm ring-1 ring-primary/40'
+ ? 'state-selected shadow-sm ring-1 ring-primary/40'
  : isProjActive
- ? 'border-primary/35 bg-primary/8'
- : 'border-hair/60 bg-app/40'
+ ? 'state-selected'
+ : 'surface-raised'
  }`}
                     >
                       {/* the one project row of the app (components/ProjectRow, the same in Coworking) */}
@@ -5156,7 +5156,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         )}
         {/* Compact Chat Sub-bar with Connected Sessions (hidden on mobile where MobileUltraShell provides a single ultra-minimal top row) */}
         {!hideMobileSubBar && (
-        <div className="min-h-14 px-4 py-2 border-b border-hair bg-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="min-h-14 px-4 py-2 border-b divide-hairline bg-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Button
               onClick={() => setDrawerOpen(true)}
@@ -5727,7 +5727,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   </span>
                 </span>
                 {telegramLinked && (
-                  <span className="h-2 w-2 rounded-full bg-success shrink-0" />
+                  <span className="status-dot status-dot-work shrink-0" />
                 )}
               </Button>
               {enableLocalCoding && (
@@ -5758,7 +5758,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       {telegramModalOpen && (
         <div
           data-testid="telegram-connect-modal"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center scrim backdrop-blur-xs p-3 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Telegram"
@@ -5766,7 +5766,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             if (e.target === e.currentTarget) setTelegramModalOpen(false);
           }}
         >
-          <div className="w-full max-w-sm surface-overlay border p-4 space-y-3.5 overflow-x-hidden">
+          <div className="w-full max-w-sm surface-overlay p-4 space-y-3.5 overflow-x-hidden">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/14 text-primary">
@@ -5785,7 +5785,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             </div>
 
             {telegramError && (
-              <div className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger break-words">
+              <div className="notice notice-danger px-3 py-2 text-xs text-danger break-words">
                 {telegramError}
               </div>
             )}
@@ -5793,8 +5793,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             <div className="flex flex-col gap-2">
               {telegramLinked ? (
                 <>
-                  <div className="flex items-center gap-2 surface border px-3 py-2.5 text-xs text-body">
-                    <span className="h-2 w-2 rounded-full bg-success shrink-0" />
+                  <div className="flex items-center gap-2 surface px-3 py-2.5 text-xs text-body">
+                    <span className="status-dot status-dot-work shrink-0" />
                     <span>{tx('conversationsView.telegram_is_connected')}</span>
                   </div>
                   <Button variant="primary"
@@ -5848,7 +5848,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       {showDeployAgentModal && (
         <div
           data-testid="deploy-agent-modal"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center scrim backdrop-blur-xs p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="deploy-agent-modal-title"
@@ -5856,7 +5856,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             if (e.target === e.currentTarget) setShowDeployAgentModal(false);
           }}
         >
-          <div className="w-full max-w-md surface-overlay border p-5 space-y-4 overflow-hidden">
+          <div className="w-full max-w-md surface-overlay p-5 space-y-4 overflow-hidden">
             <div className="flex items-center justify-between gap-3 pb-1 border-b divide-hairline">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
@@ -5874,7 +5874,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               <IconButton label={t('apps.close')} icon={<X className="h-4 w-4" />} size="sm" onClick={() => setShowDeployAgentModal(false)} />
             </div>
 
-            <div className="rounded-xl border border-hair bg-app/80 p-3 text-xs text-body leading-relaxed space-y-1.5">
+            <div className="surface-raised p-3 text-xs text-body leading-relaxed space-y-1.5">
               <div className="font-medium text-body flex items-center gap-1.5">
                 <Bot className="h-3.5 w-3.5 text-primary shrink-0" />
                 <span>{tx('conversationsView.what_is_an_agent_and')}</span>
@@ -5889,7 +5889,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 {tx('conversationsView.project_folder')}
               </label>
               {deployModalFolder ? (
-                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-primary/35 bg-primary/8">
+                <div className="flex items-center justify-between gap-2 p-2.5 card-shape state-selected">
                   <div className="flex items-center gap-2 min-w-0">
                     <Folder className="h-4 w-4 text-primary shrink-0" />
                     <div className="min-w-0">

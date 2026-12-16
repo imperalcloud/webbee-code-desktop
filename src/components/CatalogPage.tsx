@@ -184,7 +184,7 @@ export const CatalogGrid: React.FC<{ children: React.ReactNode }> = ({ children 
 export const CatalogSkeleton: React.FC<{ count?: number }> = ({ count = 6 }) => (
   <CatalogGrid>
     {Array.from({ length: count }).map((_, idx) => (
-      <div key={idx} className="h-[200px] rounded-xl border border-hair bg-panel/70 animate-pulse" />
+      <div key={idx} className="h-[200px] surface animate-pulse" />
     ))}
   </CatalogGrid>
 );

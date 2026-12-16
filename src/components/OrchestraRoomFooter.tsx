@@ -308,7 +308,7 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
       ) : (
         <footer
           data-testid="desktop-footer"
-          className="min-h-[52px] border-t border-hair bg-panel px-3 py-1 flex items-center justify-between gap-3 shrink-0 select-none text-xs"
+          className="min-h-[52px] border-t divide-hairline bg-panel px-3 py-1 flex items-center justify-between gap-3 shrink-0 select-none text-xs"
         >
           <div className="flex items-center gap-2 min-w-0 flex-1 md:flex-initial md:shrink-0">
             {/* Model chip — mirrors terminal footer layout (room chip sits right next to model) */}
@@ -364,7 +364,7 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
 
       {dialogOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-[2px] p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center scrim backdrop-blur-[2px] p-4"
           role="dialog"
           aria-modal="true"
           aria-label={strings.modalTitle}
@@ -408,7 +408,7 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
             {actionError && (
               <div
                 data-testid="orchestra-room-error"
-                className="mx-4 mt-3 px-3 py-2 rounded-xl bg-warning/12 border border-warning/35 text-xs text-warning flex items-start gap-2"
+                className="mx-4 mt-3 px-3 py-2 notice notice-warning text-xs text-warning flex items-start gap-2"
               >
                 <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-warning" />
                 <span className="break-words">{actionError}</span>
@@ -476,7 +476,7 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
                           <div className="text-xs font-semibold text-body flex items-center gap-2">
                             <span className="truncate">{roomLabel}</span>
                             {membership && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-success/15 text-success text-2xs font-medium">
+                              <span className="badge badge-success py-0.5 text-2xs font-medium">
                                 <Check className="h-2.5 w-2.5" />
                                 {orchestraRoleLabel(membership.role, language)}
                               </span>

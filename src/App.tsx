@@ -1456,7 +1456,7 @@ export function App() {
           <div className="h-screen w-screen flex flex-col bg-app text-body overflow-hidden">
             <header
               data-macos-titlebar
-              className="h-12 px-4 border-b border-hair bg-panel flex items-center justify-between gap-3 shrink-0"
+              className="h-12 px-4 border-b divide-hairline bg-panel flex items-center justify-between gap-3 shrink-0"
             >
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-primary" />

@@ -106,7 +106,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
 
       {open && (
         <div className="absolute z-40 mt-1.5 w-full surface-overlay border overflow-hidden">
-          <div className="p-2 border-b border-hair flex items-center gap-2 bg-app">
+          <div className="p-2 border-b divide-hairline flex items-center gap-2 bg-app">
             <Search className="h-3.5 w-3.5 text-muted shrink-0" />
             <Input
               bare
@@ -185,8 +185,8 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
  blocked
  ? 'opacity-45 cursor-not-allowed'
  : isSelected
- ? 'bg-primary/12 text-body'
- : 'hover:bg-app text-body'
+ ? 'state-selected text-body'
+ : 'item-interactive text-body'
  }`}
                         >
                           <div className="flex items-center justify-between gap-2">

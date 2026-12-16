@@ -149,7 +149,7 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
     <div className="relative h-full w-full min-h-0 flex flex-col overflow-hidden bg-app">
       {mobileNavOpen && (
         <div className="md:hidden fixed inset-0 z-40 flex">
-          <div className="w-64 bg-panel border-r border-hair p-3 flex flex-col justify-between shadow-2xl">
+          <div className="w-64 bg-panel border-r divide-hairline p-3 flex flex-col justify-between shadow-2xl">
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between pb-2 mb-2 border-b divide-hairline">
                 <span className="text-xs font-bold text-body">{t('app.name')}</span>
@@ -178,7 +178,7 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
             )}
           </div>
           <div
-            className="flex-1 bg-app/75 backdrop-blur-xs"
+            className="flex-1 scrim backdrop-blur-xs"
             onClick={() => setMobileNavOpen(false)}
             aria-hidden="true"
           />

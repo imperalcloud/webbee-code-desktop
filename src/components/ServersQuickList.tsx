@@ -16,9 +16,9 @@ import { Button } from '@imperal/ui-kit/controls';
  * tray, in ours too"): status in fixed colours, address, check one / check all; managing them opens Settings.
  */
 const DOT: Record<'ok' | 'wait' | 'bad', string> = {
-  ok: 'bg-success',
-  wait: 'bg-warning',
-  bad: 'bg-danger-fill',
+  ok: 'status-dot-work',
+  wait: 'status-dot-wait',
+  bad: 'status-dot-fail',
 };
 
 export const ServersQuickList: React.FC<{ onManage?: () => void }> = ({ onManage }) => {
@@ -79,17 +79,17 @@ export const ServersQuickList: React.FC<{ onManage?: () => void }> = ({ onManage
   return (
     <div className="flex flex-col gap-1.5 min-w-0" data-testid="servers-quick-list">
       {state === 'not_on_plan' && (
-        <div className="rounded-[var(--imp-radius-md)] border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
+        <div className="notice notice-warning px-3 py-2 text-xs text-warning">
           {tx('serversQuickList.your_own_servers_are_not')}
         </div>
       )}
       {state === 'error' && (
-        <div className="rounded-[var(--imp-radius-md)] border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
+        <div className="notice notice-danger px-3 py-2 text-xs text-danger">
           {tx('serversQuickList.could_not_load_your_servers')}
         </div>
       )}
       {state === 'ok' && items.length === 0 && (
-        <div className="rounded-[var(--imp-radius-md)] border border-dashed border-hair px-3 py-4 text-center text-xs text-muted">
+        <div className="card-shape border-dashed divide-hairline px-3 py-4 text-center text-xs text-muted">
           {tx('serversQuickList.no_servers_yet_add_one')}
         </div>
       )}
@@ -101,7 +101,7 @@ export const ServersQuickList: React.FC<{ onManage?: () => void }> = ({ onManage
               key={c.id}
               className="w-full min-w-0 shrink-0 surface border px-3 py-2 flex items-center gap-2"
             >
-              <span className={`h-2 w-2 rounded-full shrink-0 ${DOT[tone]}`} />
+              <span className={`status-dot shrink-0 ${DOT[tone]}`} />
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-medium text-body truncate">{c.label || c.endpoint}</div>
                 <div className="text-2xs font-mono text-muted truncate">

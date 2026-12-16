@@ -155,7 +155,7 @@ export const AddAgentToProjectDialog: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-[70] flex items-center justify-center scrim p-4" onMouseDown={onClose}>
       <div
         role="dialog"
         aria-modal="true"
@@ -209,7 +209,7 @@ export const AddAgentToProjectDialog: React.FC<{
                           ) : on ? (
                             <Check className="h-3.5 w-3.5 text-primary" />
                           ) : (
-                            <span className={`text-2xs ${a.state === 'work' ? 'text-[var(--imp-status-work-ink)]' : a.state === 'wait' ? 'text-[var(--imp-status-wait-ink)]' : 'text-subtle'}`}>{a.stateWord}</span>
+                            <span className={`text-2xs ${a.state === 'work' ? 'text-success' : a.state === 'wait' ? 'text-warning' : 'text-subtle'}`}>{a.stateWord}</span>
                           )}
                           {on && <IdChip id={a.id} />}
                         </span>

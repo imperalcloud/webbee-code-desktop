@@ -320,7 +320,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                 >
                   <div className="flex items-center justify-between text-xs font-medium text-muted">
                     <span>{copy.kpi.liveAgents}</span>
-                    <Bot className="h-3.5 w-3.5 text-[var(--imp-status-work-ink)]" />
+                    <Bot className="h-3.5 w-3.5 text-success" />
                   </div>
                   <div className="mt-1 text-xl font-semibold tabular-nums text-body">
                     {vc.agents.length}

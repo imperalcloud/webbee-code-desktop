@@ -330,7 +330,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-3 sm:p-4"
+      className="fixed inset-0 z-[70] flex items-center justify-center scrim backdrop-blur-[2px] p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={t('coworking.share_access')}
@@ -343,7 +343,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b divide-hairline pb-3">
           <div className="min-w-0 flex items-start gap-2.5">
-            <div className="h-9 w-9 rounded-xl bg-primary/12 border border-primary/30 flex items-center justify-center shrink-0 mt-0.5">
+            <div className="h-9 w-9 card-shape state-selected flex items-center justify-center shrink-0 mt-0.5">
               {resourceTypeIcon()}
             </div>
             <div className="min-w-0">
@@ -382,7 +382,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         </div>
 
         {error && (
-          <div className="rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-body">
+          <div className="notice notice-danger px-3 py-2 text-xs text-body">
             {error}
           </div>
         )}
@@ -558,7 +558,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           </div>
 
           {(agencies.length > 0 || roles.length > 0) && target.resource_type === 'account' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-hair/70">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t divide-hairline">
               {agencies.length > 0 && (
                 <label className="flex flex-col gap-1 text-xs text-muted">
                   <span>{tx('shareModal.organization_agency')}</span>
@@ -620,7 +620,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           </div>
 
           {resourceShares.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-hair bg-app/50 px-3 py-4 text-center text-xs text-muted">
+            <div className="card-shape border-dashed divide-hairline bg-app/50 px-3 py-4 text-center text-xs text-muted">
               {tx('shareModal.not_shared_yet_invite_a')}
             </div>
           ) : (
@@ -649,7 +649,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                             : tx('shareModal.human')}
                         </span>
                         {s.direction === 'incoming' && (
-                          <span className="text-2xs px-1.5 py-0.5 rounded bg-primary/12 text-primary shrink-0">
+                          <span className="badge badge-primary text-2xs py-0.5 shrink-0">
                             {tx('shareModal.shared_with_you')}
                           </span>
                         )}

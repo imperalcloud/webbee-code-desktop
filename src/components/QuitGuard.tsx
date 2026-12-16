@@ -93,7 +93,7 @@ export const QuitGuard: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center p-4" data-testid="quit-guard">
-      <div className="absolute inset-0 bg-black/55 backdrop-blur-sm" onClick={() => !busy && setOpen(false)} />
+      <div className="absolute inset-0 scrim backdrop-blur-sm" onClick={() => !busy && setOpen(false)} />
       <div role="dialog" aria-modal="true" className="relative w-full max-w-md surface-overlay border p-5 flex flex-col gap-4">
         <IconButton label={tx('quitGuard.cancel_do_not_quit')} icon={<X className="h-4 w-4" />}
           onClick={() => setOpen(false)}
@@ -114,10 +114,10 @@ export const QuitGuard: React.FC = () => {
         </div>
 
         {!idle && (
-          <ul className="rounded-xl border border-warning/35 bg-warning/8 px-3 py-2 text-xs text-body flex flex-col gap-1">
+          <ul className="notice notice-warning px-3 py-2 text-xs text-body flex flex-col gap-1">
             {lines.map((l) => (
               <li key={l} className="flex items-center gap-2">
-                <span className="h-1.5 w-1.5 rounded-full bg-warning shrink-0" />
+                <span className="status-dot status-dot-wait shrink-0" />
                 <span className="truncate">{l}</span>
               </li>
             ))}

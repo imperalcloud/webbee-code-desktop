@@ -890,7 +890,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       data-session-slot={session.slotId}
     >
       {/* Compact Session Header Bar */}
-      <div ref={headerRowRef} className="relative z-20 min-h-14 px-3 sm:px-4 py-2 border-b border-hair bg-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div ref={headerRowRef} className="relative z-20 min-h-14 px-3 sm:px-4 py-2 border-b divide-hairline bg-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <Button
             onClick={onOpenDrawer}
@@ -1082,7 +1082,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           {confirmingClear && (
             <div
               data-testid="agent-clear-confirm"
-              className="inline-flex items-center gap-1 rounded-lg border border-danger/40 bg-danger/10 px-2 py-0.5 text-xs"
+              className="notice notice-danger inline-flex items-center gap-1 px-2 py-0.5 text-xs"
             >
               <span className="text-danger font-medium hidden sm:inline">
                 {tx('localAgentPane.clear')}
@@ -1172,7 +1172,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             ) : (
               <div className="flex-1 min-h-0 flex overflow-hidden">
                 {/* where: repository and branch, then its files and its commits (owner 12-14: where and on which branch) */}
-                <div className="w-[240px] shrink-0 border-r border-hair bg-app/50 overflow-y-auto p-1.5 flex flex-col gap-0.5">
+                <div className="w-[240px] shrink-0 border-r divide-hairline bg-app/50 overflow-y-auto p-1.5 flex flex-col gap-0.5">
                   {repos.map((r) => (
                     <div key={r.path} className="mb-1.5">
                       <div className="px-2 pt-1 pb-0.5 flex items-center gap-1 text-2xs" title={r.path}>
@@ -1263,13 +1263,13 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         return (
           <div
             data-testid="agent-live-todolist"
-            className="border-b border-hair bg-panel/75 shrink-0"
+            className="border-b divide-hairline bg-panel/75 shrink-0"
           >
             <div className="max-w-3xl mx-auto">
               <button
                 type="button"
                 onClick={() => setTodosOpen((v) => !v)}
-                className="w-full px-4 py-2 flex items-center justify-between gap-2 text-xs hover:bg-card/40 transition-colors"
+                className="w-full px-4 py-2 flex items-center justify-between gap-2 text-xs item-interactive"
               >
                 <span className="inline-flex items-center gap-2 font-medium text-body min-w-0">
                   <ListChecks className="h-3.5 w-3.5 text-primary shrink-0" />
@@ -1302,7 +1302,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                         key={item.n}
                         className={`flex items-start gap-2 text-xs rounded-lg px-2 py-1 ${
  isActive
- ? 'bg-primary/10 border border-primary/25'
+ ? 'state-selected border'
  : ''
  }`}
                       >
@@ -1573,7 +1573,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           )}
 
           {session.pendingConfirm && (
-            <div className="rounded-2xl border-2 border-warning/60 bg-panel p-4 flex flex-col gap-3 shadow-lg">
+            <div className="notice notice-warning p-4 flex flex-col gap-3">
               <div className="flex items-center gap-2">
                 <ShieldAlert className="h-4 w-4 text-warning shrink-0" />
                 <div className="text-xs font-semibold text-body">
@@ -1615,9 +1615,9 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           {heldHere.map((h) => (
             <div
               key={h.req_id}
-              className="flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/8 px-3 py-1.5 text-xs min-w-0"
+              className="notice notice-warning flex items-center gap-2 px-3 py-1.5 text-xs min-w-0"
             >
-              <span className="h-2 w-2 rounded-full bg-warning animate-pulse shrink-0" />
+              <span className="status-dot status-dot-wait animate-pulse" />
               <span className="text-muted shrink-0">{tx('localAgentPane.running')}</span>
               <code className="font-mono text-body truncate" title={h.command}>
                 {h.title}
@@ -1885,7 +1885,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       </div>
 
                       {roomError && (
-                        <div className="rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1.5 text-xs text-danger">
+                        <div className="notice notice-danger px-2.5 py-1.5 text-xs text-danger">
                           {roomError}
                         </div>
                       )}
@@ -1947,10 +1947,10 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                             return (
                               <div
                                 key={room.id}
-                                className={`rounded-lg border p-2 flex flex-col gap-1.5 ${
+                                className={`card-shape p-2 flex flex-col gap-1.5 ${
  membership
- ? 'border-primary/45 bg-primary/8'
- : 'border-hair bg-app/70'
+ ? 'state-selected'
+ : 'surface-raised'
  }`}
                               >
                                 <div className="flex items-center justify-between gap-2">
@@ -2020,14 +2020,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                           {tx('localAgentPane.already_work_with_it', { sharedWithCount: sharedWith.length })}
                         </div>
                         {sharedWith.length === 0 ? (
-                          <div className="rounded-lg border border-dashed border-hair px-2.5 py-2 text-muted">
+                          <div className="card-shape border-dashed divide-hairline px-2.5 py-2 text-muted">
                             {tx('localAgentPane.only_you_so_far')}
                           </div>
                         ) : (
                           sharedWith.map((r) => {
                             const rw = r.right ? txOr(`access.right.${String(r.right)}`, String(r.right)) : undefined;
                             return (
-                              <div key={`${r.kind}:${r.id}`} className="flex items-center gap-2 rounded-lg px-2 py-1 bg-app/60" title={r.id}>
+                              <div key={`${r.kind}:${r.id}`} className="surface-raised flex items-center gap-2 px-2 py-1" title={r.id}>
                                 {r.kind === 'agent' ? <Bot className="h-3.5 w-3.5 text-primary shrink-0" /> : <Users className="h-3.5 w-3.5 text-primary shrink-0" />}
                                 <span className="flex-1 min-w-0 truncate text-body">{r.label}</span>
                                 {rw && <span className="text-2xs text-subtle shrink-0">{rw}</span>}
@@ -2064,7 +2064,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
       {/* Embedded Local PTY Terminal Drawer (⌘J / /terminal) — single unified toolbar */}
       {terminalOpen && (
-        <div className="h-56 sm:h-64 border-t border-hair bg-panel flex flex-col shrink-0">
+        <div className="h-56 sm:h-64 border-t divide-hairline bg-panel flex flex-col shrink-0">
           <div className="flex-1 min-h-0">
             <TerminalTab
               key={`${session.id}:${session.project?.path || 'default-pty'}`}

@@ -97,7 +97,7 @@ export const RemoteControlPanel: React.FC<{
         </div>
       )}
       {error && (
-        <div className="rounded-md border border-danger/40 bg-danger/10 px-2 py-1.5 text-danger">
+        <div className="notice notice-danger px-2 py-1.5 text-danger">
           {tx('remoteControlPanel.could_not_read_the_setting')}
           {error}
         </div>
@@ -130,8 +130,8 @@ export const RemoteControlPanel: React.FC<{
               return (
                 <label
                   key={p}
-                  className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 ${
- on ? 'border-primary/50 bg-primary/10' : 'border-hair bg-app'
+                  className={`flex items-center gap-2 px-2.5 py-2 ${
+ on ? 'surface-raised state-selected' : 'surface-raised'
  } ${locked || tgMissing ? 'opacity-60' : 'cursor-pointer'}`}
                   title={tgMissing ? whyMissing : undefined}
                 >

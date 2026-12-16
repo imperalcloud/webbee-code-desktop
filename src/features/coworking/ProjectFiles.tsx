@@ -100,7 +100,7 @@ const ConnectStorageDialog: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-[90] flex items-center justify-center scrim p-4" role="dialog" aria-modal="true">
       <div className="w-full max-w-lg surface-overlay border p-5 flex flex-col gap-3 max-h-[90vh] overflow-y-auto">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -184,7 +184,7 @@ const ConnectStorageDialog: React.FC<{
           </span>
         </div>
 
-        {error && <div className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-body">{error}</div>}
+        {error && <div className="notice notice-danger px-3 py-2 text-xs text-body">{error}</div>}
 
         <div className="flex justify-end gap-2">
           <Button onClick={onClose} size="xs" >
@@ -414,7 +414,7 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
                 )}
               </div>
             </div>
-            {error && <div className="mx-4 mt-2 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-body">{error}</div>}
+            {error && <div className="mx-4 mt-2 notice notice-danger px-3 py-2 text-xs text-body">{error}</div>}
             <div className="flex-1 min-h-0 overflow-y-auto p-2">
               {listing && listing.entries.length === 0 && (
                 <div className="p-4 text-xs text-muted">

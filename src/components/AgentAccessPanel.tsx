@@ -85,7 +85,7 @@ export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[] }
             {tx('agentAccessPanel.loading')}
           </div>
         ) : shares.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-hair px-2.5 py-2 text-muted">
+          <div className="card-shape border-dashed divide-hairline px-2.5 py-2 text-muted">
             {tx('agentAccessPanel.nothing_is_shared_with_this')}
           </div>
         ) : (
@@ -124,12 +124,12 @@ export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[] }
           </div>
         )}
         {passport.state === 'none' && (
-          <div className="rounded-lg border border-dashed border-hair px-2.5 py-2 text-muted">
+          <div className="card-shape border-dashed divide-hairline px-2.5 py-2 text-muted">
             {tx('agentAccessPanel.the_cloud_does_not_give')}
           </div>
         )}
         {passport.state === 'ok' && p && (
-          <div className={`rounded-lg border px-2.5 py-2 flex flex-col gap-1 ${p.revoked ? 'border-danger/40 bg-danger/8' : 'border-success/35 bg-success/6'}`}>
+          <div className={`notice px-2.5 py-2 flex flex-col gap-1 ${p.revoked ? 'notice-danger' : 'notice-success'}`}>
             <div className="flex items-center gap-1.5 font-medium text-body">
               {p.revoked ? <ShieldAlert className="h-3.5 w-3.5 text-danger" /> : <ShieldCheck className="h-3.5 w-3.5 text-success" />}
               {p.revoked

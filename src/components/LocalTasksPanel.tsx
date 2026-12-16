@@ -50,10 +50,10 @@ interface Row {
 }
 
 const DOT: Record<Phase, string> = {
-  running: 'bg-warning animate-pulse',
-  done: 'bg-success',
-  failed: 'bg-danger-fill',
-  stopped: 'bg-subtle',
+  running: 'status-dot-wait animate-pulse',
+  done: 'status-dot-work',
+  failed: 'status-dot-fail',
+  stopped: 'status-dot-idle',
 };
 
 /** sj.session_part: how a job folder carries a session id */
@@ -319,7 +319,7 @@ export const LocalTasksPanel: React.FC<{
       </div>
 
       {visible.length === 0 ? (
-        <div className="rounded-[var(--imp-radius-md)] border border-dashed border-hair px-3 py-5 text-center text-xs text-muted">
+        <div className="card-shape border-dashed divide-hairline px-3 py-5 text-center text-xs text-muted">
           {rows.length === 0
             ? tx('localTasksPanel.nothing_runs_now_agent_commands')
             : tx('localTasksPanel.nothing_matches_this_filter')}
@@ -332,13 +332,13 @@ export const LocalTasksPanel: React.FC<{
             return (
               <div
                 key={r.key}
-                className={`w-full min-w-0 shrink-0 overflow-hidden rounded-[var(--imp-radius-md)] border px-3 py-2 flex flex-col gap-1 ${
- r.kind === 'command' ? 'border-warning/30 bg-warning/5' : 'border-hair bg-app'
+                className={`w-full min-w-0 shrink-0 overflow-hidden px-3 py-2 flex flex-col gap-1 ${
+ r.kind === 'command' ? 'notice notice-warning' : 'surface-raised'
  }`}
               >
                 {/* 1: what it is and how long */}
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className={`h-2 w-2 rounded-full shrink-0 ${DOT[r.phase]}`} />
+                  <span className={`status-dot shrink-0 ${DOT[r.phase]}`} />
                   {r.kind === 'tool' ? (
                     <Wrench className="h-3 w-3 text-muted shrink-0" />
                   ) : r.kind === 'cloud' ? (
@@ -442,7 +442,7 @@ export const LocalTasksPanel: React.FC<{
                   </div>
                 )}
                 {r.jobName && openLog === r.jobName && (
-                  <pre className="mt-1 max-h-[180px] overflow-auto rounded bg-card p-2 text-2xs leading-snug font-mono text-body whitespace-pre-wrap break-all">
+                  <pre className="mt-1 max-h-[180px] overflow-auto surface-raised p-2 text-2xs leading-snug font-mono text-body whitespace-pre-wrap break-all">
                     {logText}
                   </pre>
                 )}

@@ -758,7 +758,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
   const roomCreateForm = (
     <form
       onSubmit={(e) => void handleCreateOrchestraRoom(e)}
-      className="p-2 rounded-lg border border-hair bg-app/80 flex flex-col gap-1.5"
+      className="surface-raised p-2 flex flex-col gap-1.5"
     >
       <Input
         type="text"
@@ -792,7 +792,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
     <div className="flex h-full w-full bg-app overflow-hidden relative">
       {/* Left sidebar: Boards & Status Filters */}
       {sidebarOpen && (
-        <aside className="w-72 shrink-0 bg-panel border-r border-hair flex flex-col overflow-hidden z-20 max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:shadow-2xl">
+        <aside className="w-72 shrink-0 bg-panel border-r divide-hairline flex flex-col overflow-hidden z-20 max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:shadow-2xl">
           <SidebarTop
             primary={
               onDeployLocal
@@ -821,7 +821,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
           {showCreateBoard && (
             <form
               onSubmit={handleCreateBoard}
-              className="p-3 border-b border-hair bg-app/70 flex flex-col gap-2"
+              className="p-3 border-b divide-hairline bg-app/70 flex flex-col gap-2"
             >
               <Input
                 type="text"
@@ -887,7 +887,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               />
               {boardsOpen && (<>
               {newWhatOpen && (
-                <div data-testid="agents-new-what" className="mb-1 rounded-lg border border-hair bg-app/80 p-1 flex flex-col text-xs">
+                <div data-testid="agents-new-what" className="surface-raised mb-1 p-1 flex flex-col text-xs">
                   <ListRow
                     size="sm"
                     title={tx('agentsRoomView.room')}
@@ -910,7 +910,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               )}
               {showCreateOrchestraRoom && roomCreateForm}
               {orchestraError && (
-                <div className="mx-1 px-2 py-1.5 rounded-lg border border-warning/40 bg-warning/10 text-2xs text-warning flex items-start gap-1.5">
+                <div className="notice notice-warning mx-1 px-2 py-1.5 text-2xs text-warning flex items-start gap-1.5">
                   <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
                   <span className="break-words">{orchestraError}</span>
                 </div>
@@ -1026,7 +1026,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
       {/* Main Room area */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Top bar: the same height as every page bar (components/SidebarSection PAGE_BAR_H) */}
-        <div className="min-h-14 px-4 py-2 border-b border-hair bg-panel flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="min-h-14 px-4 py-2 border-b divide-hairline bg-panel flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <Button
               onClick={() => setSidebarOpen((v) => !v)}
@@ -1281,10 +1281,10 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                     <div
                       key={node.id}
                       onClick={() => setSelectedNodeId(node.id)}
-                      className={`rounded-xl border p-4 bg-panel flex flex-col gap-3 cursor-pointer transition-colors ${
+                      className={`card-shape p-4 flex flex-col gap-3 cursor-pointer transition-colors ${
  isSelected
- ? 'border-primary bg-card/70'
- : 'divide-hairline hover:border-border-strong'
+ ? 'state-selected'
+ : 'surface surface-interactive'
  }`}
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -1374,7 +1374,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                             {nodeRooms.map(({ room: r, role }) => (
                               <span
                                 key={r.id}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success/12 border border-success/35 text-success text-2xs font-medium"
+                                className="badge badge-success"
                               >
                                 <Users className="h-2.5 w-2.5 shrink-0" />
                                 <span className="truncate max-w-[120px]">{r.name || r.id}</span>
@@ -1388,7 +1388,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                       })()}
 
                       {node.error && (
-                        <div className="px-2.5 py-1.5 rounded-lg bg-danger/10 border border-danger/30 text-xs text-body">
+                        <div className="notice notice-danger px-2.5 py-1.5 text-xs text-body">
                           {node.error}
                         </div>
                       )}
@@ -1434,7 +1434,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
 
       {/* Detail Inspector drawer when a node is selected */}
       {selectedNode && (
-        <aside className="w-[300px] shrink-0 bg-panel border-l border-hair flex flex-col overflow-hidden z-20 max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:shadow-2xl">
+        <aside className="w-[300px] shrink-0 bg-panel border-l divide-hairline flex flex-col overflow-hidden z-20 max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:shadow-2xl">
           <div className="px-4 py-3 border-b divide-hairline flex items-center justify-between">
             <span className="text-xs font-semibold text-body truncate">
               {t('agents.inspector')}
@@ -1572,7 +1572,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               </div>
 
               {orchestraError && (
-                <div className="px-2 py-1.5 rounded-lg bg-danger/10 border border-danger/30 text-xs text-danger">
+                <div className="notice notice-danger px-2 py-1.5 text-xs text-danger">
                   {orchestraError}
                 </div>
               )}
@@ -1605,10 +1605,10 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                     return (
                       <div
                         key={r.id}
-                        className={`p-2 rounded-lg border flex flex-col gap-1.5 ${
+                        className={`p-2 flex flex-col gap-1.5 ${
  member
- ? 'border-success/40 bg-success/8'
- : 'border-hair bg-app'
+ ? 'notice notice-success'
+ : 'surface-raised'
  }`}
                       >
                         <div className="flex items-center justify-between gap-1.5 min-w-0">
@@ -1616,7 +1616,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                             {r.name || r.id}
                           </span>
                           {member && (
-                            <span className="px-1.5 py-0.5 rounded-full bg-success/15 border border-success/35 text-2xs font-medium text-success shrink-0">
+                            <span className="badge badge-success shrink-0">
                               {orchestraRoleLabel(member.role, currentLocale())}
                             </span>
                           )}

@@ -384,7 +384,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3">
           <div
-            className="h-10 w-10 rounded-full flex items-center justify-center text-xs font-bold shrink-0"
+            className="h-10 w-10 pill-shape flex items-center justify-center text-xs font-bold shrink-0"
             style={{ background: meta.accentBg, color: meta.accentText }}
           >
             {meta.monogram}
@@ -450,7 +450,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
 
       {/* OpenRouter 1-Click OAuth PKCE */}
       {meta.supportsOAuth && (
-        <div className="rounded-xl border border-primary/30 bg-primary/5 p-4 flex flex-col gap-3">
+        <div className="notice notice-info p-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="text-xs font-semibold text-body">
