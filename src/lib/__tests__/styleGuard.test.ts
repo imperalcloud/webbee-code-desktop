@@ -48,7 +48,7 @@ function measure(): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const f of files(join(ROOT, 'src')).sort()) {
     const n = lookClasses(readFileSync(f, 'utf8')).length;
-    if (n > 0) counts[relative(ROOT, f)] = n;
+    if (n > 0) counts[relative(ROOT, f).split('\\').join('/')] = n; // one key on every system: Windows gives back-slashes
   }
   return counts;
 }
