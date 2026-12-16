@@ -170,7 +170,7 @@ import {
 import { getClientSurface } from '../mobile/platform';
 import type { AgentEventPayload, AgentMode, AgentTimelineItem, ChatAttachmentRef, ChatSendResponse, ConversationMessage, ConversationSummary, DesktopSettings, ModelTier, NavSection, RoomGroup, RoomsSnapshot, VoiceReplyPref, WorkspaceProject } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
-import { Button, IconButton, Input } from '@imperal/ui-kit/controls';
+import { Button, Chip, IconButton, Input, Menu as KitMenu } from '@imperal/ui-kit/controls';
 
 export interface ConversationsViewProps {
   userBalance?: number;
@@ -4036,14 +4036,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               }}
               autoFocus
               size="sm" className="flex-1 min-w-0" />
-            <button
-              type="button"
-              onClick={() => void handleRenameConversation(conv.id)}
-              className="p-1 text-primary item-interactive"
-              aria-label={tx('conversationsView.save')}
-            >
-              <Check className="h-3.5 w-3.5" />
-            </button>
+            <IconButton label={tx('conversationsView.save')} icon={<Check className="h-3.5 w-3.5" />} size="xs" className="text-primary" onClick={() => void handleRenameConversation(conv.id)} />
           </div>
         ) : (
           <>
@@ -4102,26 +4095,25 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
  : 'hidden group-hover:flex group-focus-within:flex'
  } items-center gap-0.5 shrink-0`}
               >
-                <button
-                  type="button"
+                <IconButton
                   data-testid={`conv-pin-btn-${conv.id}`}
+                  label={isPinned ? tx('conversationsView.unpin_thread') : tx('conversationsView.pin_thread')}
+                  icon={<Pin className={`h-3 w-3 ${isPinned ? 'fill-current' : ''}`} />}
+                  pressed={isPinned}
+                  size="xs"
+                  className={isPinned ? 'text-primary' : ''}
                   onClick={(e) => {
                     e.stopPropagation();
                     void handleTogglePinConversation(conv);
                   }}
-                  data-size="xs" className={`icon-btn button-ghost ${isPinned ? 'text-primary' : ''}`}
-                  title={
-                    isPinned
-                      ? tx('conversationsView.unpin_thread')
-                      : tx('conversationsView.pin_thread')
-                  }
-                  aria-label={isPinned ? 'Unpin' : 'Pin'}
-                >
-                  <Pin className={`h-3 w-3 ${isPinned ? 'fill-current' : ''}`} />
-                </button>
-                <button
-                  type="button"
+                />
+                <IconButton
                   data-testid={`conv-project-btn-${conv.id}`}
+                  label={tx('conversationsView.move_to_project')}
+                  icon={<Folder className="h-3 w-3" />}
+                  pressed={isAssigningProject}
+                  size="xs"
+                  className={isAssigningProject || convProject ? 'text-primary' : ''}
                   onClick={(e) => {
                     e.stopPropagation();
                     setDeletingConvId(null);
@@ -4129,15 +4121,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       prev === conv.id ? null : conv.id
                     );
                   }}
-                  data-size="xs" className={`icon-btn button-ghost ${isAssigningProject || convProject ? 'text-primary' : ''}`}
-                  title={tx('conversationsView.move_to_project')}
-                  aria-label={tx('conversationsView.move_to_project')}
-                >
-                  <Folder className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
+                />
+                <IconButton
                   data-testid={`conv-share-btn-${conv.id}`}
+                  label={tx('conversationsView.share_chat')}
+                  title={tx('conversationsView.share_chat_history')}
+                  icon={<Share2 className="h-3 w-3" />}
+                  size="xs"
+                  className={shareSummary?.shared ? 'text-primary' : ''}
                   onClick={(e) => {
                     e.stopPropagation();
                     setAssigningProjectConvId(null);
@@ -4149,12 +4140,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       subtitle: tx('conversationsView.chat_history'),
                     });
                   }}
-                  data-size="xs" className={`icon-btn button-ghost ${shareSummary?.shared ? 'text-primary' : ''}`}
-                  title={tx('conversationsView.share_chat_history')}
-                  aria-label={tx('conversationsView.share_chat')}
-                >
-                  <Share2 className="h-3 w-3" />
-                </button>
+                />
                 <IconButton label={t('chat.rename')} icon={<Pencil className="h-3 w-3" />}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -4183,44 +4169,30 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 data-testid={`conv-project-picker-${conv.id}`}
                 className="mt-1.5 pt-1.5 border-t divide-hairline flex flex-wrap items-center gap-1"
               >
-                <button
-                  type="button"
-                  onClick={() => void handleAssignConversationProject(conv.id, null)}
-                  className={`px-1.5 py-0.5 rounded text-2xs border transition-colors ${
- !convProjectId
- ? 'state-selected text-body font-medium'
- : 'border-hair bg-app text-muted hover:text-body'
- }`}
-                >
+                <Chip selected={!convProjectId} className="text-2xs" onClick={() => void handleAssignConversationProject(conv.id, null)}>
                   {tx('conversationsView.no_project')}
-                </button>
+                </Chip>
                 {chatProjects.map((proj) => (
-                  <button
+                  <Chip
                     key={proj.id}
-                    type="button"
-                    onClick={() =>
-                      void handleAssignConversationProject(conv.id, proj.id)
-                    }
-                    className={`px-1.5 py-0.5 rounded text-2xs border transition-colors truncate max-w-[120px] ${
- convProjectId === proj.id
- ? 'state-selected text-body font-medium'
- : 'border-hair bg-app text-muted hover:text-body'
- }`}
+                    selected={convProjectId === proj.id}
+                    className="text-2xs max-w-[120px]"
+                    onClick={() => void handleAssignConversationProject(conv.id, proj.id)}
                   >
-                    {proj.name}
-                  </button>
+                    <span className="truncate">{proj.name}</span>
+                  </Chip>
                 ))}
-                <button
-                  type="button"
+                <Button
+                  variant="link"
+                  size="xs"
+                  leading={<Plus className="h-2.5 w-2.5" />}
                   onClick={() => {
                     setAssigningProjectConvId(null);
                     setCreatingProject(true);
                   }}
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 item-interactive text-2xs text-primary"
                 >
-                  <Plus className="h-2.5 w-2.5" />
-                  <span>{tx('conversationsView.new')}</span>
-                </button>
+                  {tx('conversationsView.new')}
+                </Button>
               </div>
             )}
 
@@ -4522,25 +4494,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               />
             </span>
           </div>
-          {listFailed && <button
-            type="button"
+          {listFailed && <IconButton
+            variant="secondary"
+            size="sm"
+            label={t('chat.refresh')}
+            icon={<RefreshCw className={`h-3.5 w-3.5 ${loadingList ? 'animate-spin' : ''}`} />}
             onClick={() => loadConversations()}
             disabled={loadingList}
-            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center surface border text-muted hover:text-body transition-colors shrink-0"
-            title={t('chat.refresh')}
-            aria-label={t('chat.refresh')}
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loadingList ? 'animate-spin' : ''}`} />
-          </button>}
+            className="shrink-0"
+          />}
           {drawerOpen && (
-            <button
-              type="button"
+            <IconButton
+              variant="secondary"
+              size="sm"
+              label={t('apps.close')}
+              icon={<X className="h-3.5 w-3.5" />}
               onClick={() => setDrawerOpen(false)}
-              className="lg:hidden min-h-[36px] min-w-[36px] inline-flex items-center justify-center surface border text-muted hover:text-body shrink-0"
-              aria-label="Close"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+              className="lg:hidden shrink-0"
+            />
           )}
         </div>
 
@@ -4559,67 +4530,49 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 className="flex-1 min-w-0"
               />
               {!lockedChatProjectId && (
-                <button
-                  type="button"
-                  data-testid="surface-filter-btn"
-                  onClick={() => setSurfaceMenuOpen((v) => !v)}
-                  title={tx('conversationsView.show_chats_from_one_place')}
-                  aria-label={t('chat.rooms')}
-                  aria-expanded={surfaceMenuOpen}
-                  data-size="xs" className={`button-base button-ghost shrink-0 max-w-[50%] ${selectedRoomId !== 'all' ? 'text-primary' : ''}`}
-                >
-                  {selectedRoomId !== 'all' && (
-                    <span className="truncate text-2xs font-medium px-0.5">
-                      {filterRooms.find((r) => r.id === selectedRoomId)?.name || t('chat.all_rooms')}
-                    </span>
+                <KitMenu
+                  open={surfaceMenuOpen}
+                  onOpenChange={setSurfaceMenuOpen}
+                  label={t('chat.rooms')}
+                  align="end"
+                  className="w-64"
+                  trigger={(props) => (
+                    <Button
+                      {...props}
+                      variant="ghost"
+                      size="xs"
+                      data-testid="surface-filter-btn"
+                      title={tx('conversationsView.show_chats_from_one_place')}
+                      aria-label={t('chat.rooms')}
+                      className={`shrink-0 max-w-[50%] ${selectedRoomId !== 'all' ? 'text-primary' : ''}`}
+                      trailing={<ListFilter className="h-3.5 w-3.5 shrink-0" />}
+                    >
+                      {selectedRoomId !== 'all' && (
+                        <span className="truncate text-2xs font-medium px-0.5">
+                          {filterRooms.find((r) => r.id === selectedRoomId)?.name || t('chat.all_rooms')}
+                        </span>
+                      )}
+                    </Button>
                   )}
-                  <ListFilter className="h-3.5 w-3.5 shrink-0" />
-                </button>
+                  items={[
+                    {
+                      label: t('chat.all_rooms'),
+                      icon: <Hash className="h-3 w-3 text-primary shrink-0" />,
+                      shortcut: String(conversations.length + localAgentCount),
+                      selected: selectedRoomId === 'all',
+                      onSelect: () => setSelectedRoomId('all'),
+                    },
+                    ...filterRooms.map((room) => ({
+                      label: room.name,
+                      icon: SURFACE_ICON[room.kind] || <MessageSquare className="h-3 w-3 text-muted shrink-0" />,
+                      shortcut: String(room.conversation_count),
+                      selected: selectedRoomId === room.id,
+                      onSelect: () => setSelectedRoomId(room.id),
+                    })),
+                  ]}
+                />
               )}
             </div>
-            {surfaceMenuOpen && !lockedChatProjectId && (
-            <div
-              className="absolute left-0 right-0 top-full mt-1 z-30 rounded-xl border border-hair bg-panel shadow-xl p-1 flex flex-col gap-0.5 [&>button]:w-full [&>button]:justify-start [&>button]:border-transparent [&>button]:py-1.5 [&>button>span:last-child]:ml-auto"
-              onClick={() => setSurfaceMenuOpen(false)}
-              aria-label={t('chat.rooms')}
-            >
-              <button
-                type="button"
-                onClick={() => setSelectedRoomId('all')}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs border transition-colors ${
- selectedRoomId === 'all'
- ? 'bg-primary/14 text-body font-semibold border-primary/35'
- : 'bg-app text-muted border-hair hover:text-body'
- }`}
-              >
-                <Hash className="h-3 w-3 text-primary shrink-0" />
-                <span>{t('chat.all_rooms')}</span>
-                <span className="text-2xs font-mono opacity-80">
-                  {conversations.length + localAgentCount}
-                </span>
-              </button>
-              {filterRooms.map((room) => {
-                const activeRoom = selectedRoomId === room.id;
-                return (
-                  <button
-                    key={room.id}
-                    type="button"
-                    data-testid={`channel-chip-${room.kind}`}
-                    onClick={() => setSelectedRoomId(room.id)}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs border transition-colors max-w-full ${
- activeRoom
- ? 'bg-primary/14 text-body font-semibold border-primary/35'
- : 'bg-app text-muted border-hair hover:text-body'
- }`}
-                  >
-                    {SURFACE_ICON[room.kind] || <MessageSquare className="h-3 w-3 text-muted shrink-0" />}
-                    <span className="truncate">{room.name}</span>
-                    <span className="text-2xs font-mono opacity-80">{room.conversation_count}</span>
-                  </button>
-                );
-              })}
-            </div>
-            )}
           </div>
         </div>
 
@@ -5100,30 +5053,29 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         {lockedChatProjectId && (
           <div data-testid="project-chat-strip" className="shrink-0 h-11 px-4 border-b divide-hairline flex items-center gap-1.5 overflow-x-auto">
             {(conversationsByProject[lockedChatProjectId] || []).map((c) => (
-              <button
+              <Chip
                 key={c.id}
-                type="button"
+                selected={selectedConv?.id === c.id}
+                title={c.title || ''}
+                className="shrink-0 max-w-[220px]"
                 onClick={() => {
                   setActiveAgentId(null);
                   setSelectedConv(c);
                 }}
-                title={c.title || ''}
-                className={`shrink-0 max-w-[220px] truncate rounded-lg px-2.5 py-1 text-xs transition-colors ${
- selectedConv?.id === c.id ? 'bg-primary/14 text-body font-semibold' : 'text-muted hover:text-body hover:bg-card/60'
- }`}
               >
-                {c.title || (tx('conversationsView.chat_2'))}
-              </button>
+                <span className="truncate">{c.title || (tx('conversationsView.chat_2'))}</span>
+              </Chip>
             ))}
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="xs"
               data-testid="project-new-chat"
+              leading={<Plus className="h-3 w-3" />}
+              className="shrink-0 text-primary"
               onClick={startNewChat}
-              className="shrink-0 inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs text-primary hover:bg-primary/10"
             >
-              <Plus className="h-3 w-3" />
               {tx('conversationsView.new_chat')}
-            </button>
+            </Button>
           </div>
         )}
         {dragOver && (
@@ -5201,8 +5153,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               // names, never addresses (owner 12-14)
               const names = headerShare?.recipients?.slice(0, 2).map((r) => (r.label.includes('@') ? r.label.split('@')[0] : r.label)).join(', ');
               return (
-                <button
-                  type="button"
+                <Button
+                  size="xs"
                   data-testid="chat-header-share-btn"
                   onClick={() =>
                     setShareModalTarget({
@@ -5212,11 +5164,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       subtitle: tx('conversationsView.chat_history'),
                     })
                   }
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors max-w-[220px] ${
- headerShare?.shared
- ? 'bg-primary/12 border-primary/40 text-primary hover:bg-primary/18'
- : 'bg-app border-hair text-muted hover:text-body hover:border-primary'
- }`}
+                  className={`max-w-[220px] ${headerShare?.shared ? 'text-primary' : ''}`}
                   title={
                     headerShare?.recipients?.length
                       ? `${tx('conversationsView.this_chat_is_shared_with')}: ${headerShare.recipients
@@ -5236,7 +5184,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       ? `${tx('conversationsView.shared_3')}: ${names || headerShare.count}`
                       : tx('conversationsView.share')}
                   </span>
-                </button>
+                </Button>
               );
             })()}
             {enableLocalCoding && (
@@ -5705,12 +5653,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           }
           settingsExtraSlot={
             <div className="flex flex-col gap-0.5">
-              <button
-                type="button"
-                data-testid="composer-menu-telegram"
-                onClick={() => void handleOpenTelegramModal()}
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 item-interactive text-left text-xs text-body transition-colors min-h-[36px]"
-              >
+              <Button variant="ghost" size="sm" fullWidth data-testid="composer-menu-telegram" className="justify-between text-left" onClick={() => void handleOpenTelegramModal()}>
                 <span className="flex items-center gap-2 min-w-0">
                   <SendIcon className="h-3.5 w-3.5 text-primary shrink-0" />
                   <span className="truncate">
@@ -5722,33 +5665,25 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 {telegramLinked && (
                   <span className="h-2 w-2 rounded-full bg-success shrink-0" />
                 )}
-              </button>
+              </Button>
               {enableLocalCoding && (
-                <button
-                  type="button"
-                  onClick={() => void handlePickFolder()}
-                  className="w-full flex items-center gap-2 px-2.5 py-2 item-interactive text-left text-xs text-body transition-colors min-h-[36px]"
-                >
+                <Button variant="ghost" size="sm" fullWidth className="justify-start text-left" onClick={() => void handlePickFolder()}>
                   <FolderOpen className="h-3.5 w-3.5 text-primary shrink-0" />
                   <span className="truncate">
                     {activeProject
                       ? `${tx('conversationsView.folder_2')}: ${activeProject.name}`
                       : (tx('conversationsView.attach_workspace_folder'))}
                   </span>
-                </button>
+                </Button>
               )}
-              <button
-                type="button"
-                onClick={() => setAttachOpen((v) => !v)}
-                className="w-full flex items-center gap-2 px-2.5 py-2 item-interactive text-left text-xs text-body transition-colors min-h-[36px]"
-              >
+              <Button variant="ghost" size="sm" fullWidth className="justify-start text-left" onClick={() => setAttachOpen((v) => !v)}>
                 <Paperclip className="h-3.5 w-3.5 text-primary shrink-0" />
                 <span className="truncate">
                   {attachOpen
                     ? (tx('conversationsView.hide_file_dropzone'))
                     : (tx('conversationsView.open_file_dropzone'))}
                 </span>
-              </button>
+              </Button>
             </div>
           }
         />
@@ -5782,14 +5717,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setTelegramModalOpen(false)}
-                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center item-interactive text-muted hover:text-body"
-                aria-label="Close"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <IconButton label={t('apps.close')} icon={<X className="h-4 w-4" />} onClick={() => setTelegramModalOpen(false)} />
             </div>
 
             {telegramError && (
@@ -5835,17 +5763,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     </span>
                   </Button>
                   {telegramDeepLink && (
-                    <button
-                      type="button"
+                    <Button
+                      fullWidth
+                      leading={telegramCopied ? <Check className="h-3.5 w-3.5 text-primary" /> : <Copy className="h-3.5 w-3.5 text-muted" />}
                       onClick={() => {
                         void navigator.clipboard?.writeText(telegramDeepLink).catch(() => {});
                         setTelegramCopied(true);
                       }}
-                      className="w-full min-h-[38px] rounded-xl border border-hair bg-app text-xs text-body flex items-center justify-center gap-1.5 hover:bg-card transition-colors"
                     >
-                      {telegramCopied ? <Check className="h-3.5 w-3.5 text-primary" /> : <Copy className="h-3.5 w-3.5 text-muted" />}
-                      <span>{telegramCopied ? (tx('conversationsView.link_copied')) : (tx('conversationsView.copy_link_url'))}</span>
-                    </button>
+                      {telegramCopied ? (tx('conversationsView.link_copied')) : (tx('conversationsView.copy_link_url'))}
+                    </Button>
                   )}
                 </>
               )}
@@ -5880,14 +5807,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowDeployAgentModal(false)}
-                className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center item-interactive text-muted hover:text-body transition-colors"
-                aria-label="Close"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <IconButton label={t('apps.close')} icon={<X className="h-4 w-4" />} size="sm" onClick={() => setShowDeployAgentModal(false)} />
             </div>
 
             <div className="rounded-xl border border-hair bg-app/80 p-3 text-xs text-body leading-relaxed space-y-1.5">
@@ -5926,17 +5846,18 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   </Button>
                 </div>
               ) : (
-                <button
-                  type="button"
+                <Button
+                  fullWidth
+                  size="lg"
+                  className="border-dashed text-primary"
+                  leading={<FolderOpen className="h-4 w-4" />}
                   onClick={async () => {
                     const p = await pickProjectFromOs();
                     if (p) setDeployModalFolder(p);
                   }}
-                  className="w-full flex items-center justify-center gap-2 p-3 rounded-xl border border-dashed border-primary/40 hover:border-primary bg-primary/5 text-primary text-xs font-medium transition-colors"
                 >
-                  <FolderOpen className="h-4 w-4" />
-                  <span>{tx('conversationsView.choose_folder_on_computer')}</span>
-                </button>
+                  {tx('conversationsView.choose_folder_on_computer')}
+                </Button>
               )}
             </div>
 

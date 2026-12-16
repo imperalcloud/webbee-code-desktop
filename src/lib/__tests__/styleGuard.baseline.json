@@ -32,7 +32,7 @@
   "src/features/byollm/ByollmTab.tsx": 18,
   "src/features/byollm/ModelPicker.tsx": 11,
   "src/features/byollm/ProviderConnectPanel.tsx": 4,
-  "src/features/conversations/ConversationsView.tsx": 146,
+  "src/features/conversations/ConversationsView.tsx": 106,
   "src/features/conversations/LocalAgentPane.tsx": 72,
   "src/features/conversations/ProjectHome.tsx": 2,
   "src/features/coworking/ProjectFiles.tsx": 18,
