@@ -5,6 +5,7 @@ import { invokeCommand, isTauriRuntime } from '../../lib/bridge';
 import { UiAlert, UiBadge, UiEmpty, formatIsoShort, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import type { AutomationItem } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
+import { Button } from '@imperal/ui-kit/controls';
 
 interface AutomationsViewProps {
   onOpenConversation?: () => void;
@@ -132,24 +133,22 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
 
           <div className="flex items-center gap-2">
             {onOpenConversation && (
-              <button
-                type="button"
+              <Button variant="primary"
                 onClick={onOpenConversation}
-                data-size="xs" className="button-base button-primary border transition-opacity"
+                size="xs" className="border transition-opacity"
               >
                 <MessageSquare className="h-3.5 w-3.5" />
                 <span>{t('auto.create_hint')}</span>
-              </button>
+              </Button>
             )}
-            <button
-              type="button"
+            <Button
               onClick={() => void fetchAutomations()}
               disabled={loading}
-              data-size="xs" className="button-base button-secondary"
+              size="xs"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>{t('chat.refresh')}</span>
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -194,11 +193,10 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
+                      <Button
                         disabled={isBusy}
                         onClick={() => void handleTogglePause(item)}
-                        data-size="xs" className="button-base button-secondary"
+                        size="xs"
                       >
                         {isPaused ? (
                           <>
@@ -211,37 +209,34 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
                             <span>{t('auto.pause')}</span>
                           </>
                         )}
-                      </button>
+                      </Button>
 
                       {confirmDeleteId === item.id ? (
                         <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
+                          <Button variant="danger"
                             disabled={isBusy}
                             onClick={() => void handleDelete(item.id)}
-                            data-size="xs" className="button-base button-danger"
+                            size="xs"
                           >
                             {t('auto.delete')}
-                          </button>
-                          <button
-                            type="button"
+                          </Button>
+                          <Button
                             disabled={isBusy}
                             onClick={() => setConfirmDeleteId(null)}
-                            data-size="xs" className="button-base button-secondary"
+                            size="xs"
                           >
                             {tx('automationsView.cancel')}
-                          </button>
+                          </Button>
                         </div>
                       ) : (
-                        <button
-                          type="button"
+                        <Button
                           disabled={isBusy}
                           onClick={() => setConfirmDeleteId(item.id)}
-                          data-size="xs" className="button-base button-secondary"
+                          size="xs"
                           title={t('auto.delete')}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        </Button>
                       )}
                     </div>
                   </div>

@@ -29,6 +29,7 @@ import { useOptionalDesktopShell } from '@imperal/ui-kit/shell';
 import { useGlobalLoadingWhile } from '../../lib/globalLoading';
 import type { ExtensionApp } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
+import { Button } from '@imperal/ui-kit/controls';
 
 export interface ExtAppViewProps {
   appId: string;
@@ -586,14 +587,13 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
     <div data-testid="ext-app-view" className="relative flex flex-col h-full w-full bg-app overflow-hidden">
       <header className="px-4 sm:px-6 py-3 border-b border-hair bg-panel flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
+          <Button
             onClick={onBack}
-            data-size="xs" className="button-base button-secondary shrink-0"
+            size="xs" className="shrink-0"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>{tx('extAppView.apps')}</span>
-          </button>
+          </Button>
 
           {hasSplitSidebar && (
             <button
@@ -694,25 +694,23 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
+          <Button
             onClick={() => void loadInitialView()}
             disabled={loading || actionBusy}
-            data-size="xs" className="button-base button-secondary"
+            size="xs"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading || actionBusy ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline">{tx('extAppView.refresh')}</span>
-          </button>
+          </Button>
 
-          <button
-            type="button"
+          <Button
             onClick={onOpenCloudPanel}
-            data-size="xs" className="button-base button-secondary"
+            size="xs"
             title={tx('extAppView.open_in_web_panel')}
           >
             <ExternalLink className="h-3.5 w-3.5 text-primary" />
             <span className="hidden sm:inline">{tx('extAppView.web_panel')}</span>
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -773,13 +771,12 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                         (tx('extAppView.this_extension_operates_via_webbee'))}
                     </p>
                   </div>
-                  <button
-                    type="button"
+                  <Button variant="primary"
                     onClick={() => shell?.setActiveNav('conversation')}
-                    data-size="xs" className="button-base button-primary border shrink-0"
+                    size="xs" className="border shrink-0"
                   >
                     {tx('extAppView.use_in_chat')}
-                  </button>
+                  </Button>
                 </div>
 
                 {tools.length > 0 && (
@@ -883,22 +880,20 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
               </div>
             </div>
             <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
+              <Button
                 data-testid="ext-confirm-cancel"
                 onClick={() => settleConfirm(false)}
-                className="button-base button-secondary text-sm"
+                className="text-sm"
               >
                 {tx('extAppView.cancel')}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button variant="primary"
                 data-testid="ext-confirm-accept"
                 onClick={() => settleConfirm(true)}
-                className="button-base button-primary border text-sm transition-opacity"
+                className="border text-sm transition-opacity"
               >
                 {tx('extAppView.confirm')}
-              </button>
+              </Button>
             </div>
           </div>
         </div>

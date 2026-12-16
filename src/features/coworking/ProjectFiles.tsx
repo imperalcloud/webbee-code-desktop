@@ -34,7 +34,7 @@ import {
   type SourceListing,
 } from '../../lib/projectSources';
 import { tx } from '../../lib/i18n';
-import { Input, Textarea } from '@imperal/ui-kit/controls';
+import { Button, Input, Textarea } from '@imperal/ui-kit/controls';
 
 // each kind's words are in the language files ("projectFiles.kind.*")
 const KIND_LOOK: Record<string, { icon: React.ReactNode }> = {
@@ -203,18 +203,17 @@ const ConnectStorageDialog: React.FC<{
         {error && <div className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-body">{error}</div>}
 
         <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} data-size="xs" className="button-base button-secondary">
+          <Button onClick={onClose} size="xs" >
             {tx('projectFiles.cancel')}
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button variant="primary"
             data-testid="connect-storage-submit"
             disabled={missing || busy}
             onClick={() => void submit()}
-            data-size="xs" className="button-base button-primary border"
+            size="xs" className="border"
           >
             {busy ? (tx('projectFiles.checking_access')) : tx('projectFiles.check_and_connect')}
-          </button>
+          </Button>
         </div>
       </div>
     </div>
@@ -350,17 +349,16 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
             </div>
           </button>
         ))}
-        <button
-          type="button"
+        <Button
           data-testid="connect-storage-btn"
           disabled={disabled}
           onClick={() => setConnectOpen(true)}
           title={disabled ? (tx('projectFiles.the_project_must_reach_the')) : undefined}
-          className="button-base button-secondary text-sm mt-1"
+          className="text-sm mt-1"
         >
           <Plug className="h-3.5 w-3.5" />
           {tx('projectFiles.connect_a_storage_to_this')}
-        </button>
+        </Button>
       </aside>
 
       <section
@@ -395,48 +393,44 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
               <div className="flex items-center gap-1.5 shrink-0">
                 {active.can_manage && active.kind !== 'imperal' && (
                   <>
-                    <button
-                      type="button"
+                    <Button
                       onClick={() => void act(async () => { await checkProjectSource(projectId, active.id); await loadSources(); })}
-                      data-size="xs" className="button-base button-secondary"
+                      size="xs"
                       title={tx('projectFiles.check_access_to_this_storage')}
                     >
                       {tx('projectFiles.check_access')}
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
                       onClick={() => {
                         const ok = window.confirm(
                           tx('projectFiles.disconnect_from_the_project_its', { label: active.label })
                         );
                         if (ok) void act(async () => { await disconnectProjectSource(projectId, active.id); setActiveId(null); await loadSources(); });
                       }}
-                      data-size="xs" className="button-base button-secondary"
+                      size="xs"
                     >
                       {tx('projectFiles.disconnect_from_project')}
-                    </button>
+                    </Button>
                   </>
                 )}
-                <button
-                  type="button"
+                <Button
                   onClick={() => void loadListing()}
                   title={tx('projectFiles.refresh_the_file_list')}
                   aria-label={tx('projectFiles.refresh_the_file_list')}
-                  data-size="xs" className="button-base button-secondary"
+                  size="xs"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
-                </button>
+                </Button>
                 {canWrite && (
                   <>
                     <input ref={fileInputRef} type="file" multiple hidden onChange={(e) => e.target.files && void upload(e.target.files)} />
-                    <button
-                      type="button"
+                    <Button variant="primary"
                       onClick={() => fileInputRef.current?.click()}
-                      data-size="xs" className="button-base button-primary border"
+                      size="xs" className="border"
                     >
                       <Upload className="h-3.5 w-3.5" />
                       {tx('projectFiles.upload_files_to_this_folder')}
-                    </button>
+                    </Button>
                   </>
                 )}
               </div>

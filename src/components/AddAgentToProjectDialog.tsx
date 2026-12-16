@@ -10,6 +10,7 @@ import { agentCloudId, loadPersistedAgentSessions } from '../features/conversati
 import { useLiveCenterOptional } from '../features/verification/LiveCenter';
 import { tx } from '../lib/i18n';
 import { useI18n } from '../lib/ui-helpers';
+import { Button } from '@imperal/ui-kit/controls';
 
 /** Every agent of the person, one list for every screen: this computer's agents and the cloud's (MCP ones apart).
  * Who counts as an agent and how it is named comes from the one directory (lib/agentDirectory). */
@@ -279,16 +280,15 @@ export const AddAgentToProjectDialog: React.FC<{
               {tx('addAgentToProjectDialog.other_rights_and_expiry')}
             </button>
             <span className="flex-1" />
-            <button
-              type="button"
+            <Button variant="primary"
               data-testid="add-agent-confirm"
               disabled={!picked || busy}
               onClick={() => void add()}
-              className="button-base button-primary border text-sm"
+              className="border text-sm"
             >
               {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {pickedAgent ? (tx('addAgentToProjectDialog.add_to_the_project')) : tx('addAgentToProjectDialog.pick_an_agent')}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

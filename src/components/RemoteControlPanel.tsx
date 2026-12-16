@@ -12,7 +12,7 @@ import {
   type RemoteRoute,
 } from '../lib/remoteControl';
 import { tx } from '../lib/i18n';
-import { Checkbox } from '@imperal/ui-kit/controls';
+import { Button, Checkbox } from '@imperal/ui-kit/controls';
 
 /**
  * "Control from afar" - one control for a session or the whole account (owner 12-13): pick the places the session is
@@ -171,15 +171,14 @@ export const RemoteControlPanel: React.FC<{
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
+            <Button variant="primary"
               onClick={() => void save()}
               disabled={!dirty || saving}
-              data-size="xs" className="button-base button-primary border"
+              size="xs" className="border"
             >
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {tx('remoteControlPanel.save')}
-            </button>
+            </Button>
             <div className="ml-auto">
               <DangerButton
                 onConfirm={async () => {

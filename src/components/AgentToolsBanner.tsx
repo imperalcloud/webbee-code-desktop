@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Loader2, RotateCcw } from 'lucide-react';
 import { invokeCommand, isTauriEnvironment, listenEvent } from '../lib/bridge';
 import { tx } from '../lib/i18n';
+import { Button } from '@imperal/ui-kit/controls';
 
 interface ToolsState {
   state: 'installing' | 'ready' | 'failed' | 'absent';
@@ -40,14 +41,13 @@ export const AgentToolsBanner: React.FC = () => {
         {tx('agentToolsBanner.the_agent_s_tools_did')}
         <span className="text-muted break-words">{st.last_error}</span>
       </span>
-      <button
-        type="button"
+      <Button
         onClick={() => void invokeCommand<ToolsState>('agent_tools_update').then(setSt).catch(() => undefined)}
-        data-size="xs" className="button-base button-secondary shrink-0"
+        size="xs" className="shrink-0"
       >
         <RotateCcw className="h-3 w-3" />
         {tx('agentToolsBanner.retry')}
-      </button>
+      </Button>
     </div>
   );
 };

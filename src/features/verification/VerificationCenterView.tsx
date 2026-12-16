@@ -26,6 +26,7 @@ import {
 } from './useVerificationCenter';
 
 import type { VerificationSection } from '@imperal/ui-kit/work';
+import { Button } from '@imperal/ui-kit/controls';
 
 type ConcreteVerificationSection = Exclude<VerificationSection, 'all'>;
 
@@ -246,19 +247,18 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                 {copy.lastUpdated}: {formatUnixRelative(Math.floor(vc.snapshot.fetchedAt / 1000))}
               </span>
             )}
-            <button
-              type="button"
+            <Button
               data-testid="verification-refresh-btn"
               onClick={() => void vc.refresh()}
               disabled={!isAuthenticated || vc.refreshing}
-              className="button-base button-secondary text-sm"
+              className="text-sm"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${vc.refreshing ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
               <span>{vc.refreshing ? copy.refreshing : copy.refresh}</span>
-            </button>
+            </Button>
           </div>
         </header>
       )}

@@ -47,7 +47,7 @@ import {
 import type { AgentBoard, AgentLink, AgentNode, AgentsBoardsResponse, AgentsRoomResponse, OrchestraRole, OrchestraRoom, SaveAgentsBoardsResponse } from '@imperal/ui-kit/work';
 import { useI18n, formatUnixRelative, isPreviewRuntime, UiEmpty } from '../../lib/ui-helpers';
 import { currentLocale, tx } from '../../lib/i18n';
-import { Input, Select } from '@imperal/ui-kit/controls';
+import { Button, Input, Select } from '@imperal/ui-kit/controls';
 
 type CanonicalState = 'work' | 'wait' | 'fail' | 'idle';
 
@@ -781,13 +781,13 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
         >
           {tx('agentsRoomView.cancel')}
         </button>
-        <button
+        <Button variant="primary"
           type="submit"
           disabled={orchestraBusy === 'open' || !newOrchestraRoomName.trim()}
-          data-size="xs" className="button-base button-primary border"
+          size="xs" className="border"
         >
           {orchestraBusy === 'open' ? '...' : orchestraStringsObj.createBtn}
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -872,13 +872,13 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                 >
                   {tx('agentsRoomView.cancel')}
                 </button>
-                <button
+                <Button variant="primary"
                   type="submit"
                   disabled={savingBoards || !newBoardName.trim()}
-                  data-size="xs" className="button-base button-primary border"
+                  size="xs" className="border"
                 >
                   {tx('agentsRoomView.create')}
-                </button>
+                </Button>
               </div>
             </form>
           )}
@@ -1060,15 +1060,14 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
         {/* Top bar: the same height as every page bar (components/SidebarSection PAGE_BAR_H) */}
         <div className="min-h-14 px-4 py-2 border-b border-hair bg-panel flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
+            <Button
               onClick={() => setSidebarOpen((v) => !v)}
-              data-size="xs" className="button-base button-secondary shrink-0"
+              size="xs" className="shrink-0"
               title={t('agents.boards')}
               aria-label={t('agents.boards')}
             >
               <PanelLeft className="h-3.5 w-3.5" />
-            </button>
+            </Button>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-sm font-semibold text-body truncate">
@@ -1138,8 +1137,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
             </div>
 
             {(hiddenAgentsCount > 0 || showAllAgents) && (
-              <button
-                type="button"
+              <Button
                 data-testid="agents-show-all-toggle"
                 onClick={toggleShowAllAgents}
                 title={
@@ -1147,12 +1145,12 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                     ? tx('agentsRoomView.keep_only_the_agents_working')
                     : tx('agentsRoomView.also_show_finished_agents_that')
                 }
-                data-size="xs" className="button-base button-secondary"
+                size="xs"
               >
                 {showAllAgents
                   ? tx('agentsRoomView.active_only')
                   : tx('agentsRoomView.show_all', { hiddenAgentsCount })}
-              </button>
+              </Button>
             )}
 
             <div className="flex items-center surface p-0.5 border">
@@ -1227,13 +1225,12 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                     }}
                   />
                 </div>
-                <button
-                  type="button"
+                <Button
                   onClick={loadAll}
-                  className="button-base button-secondary text-sm shrink-0"
+                  className="text-sm shrink-0"
                 >
                   {tx('agentsRoomView.retry')}
-                </button>
+                </Button>
               </div>
             )}
           </div>
@@ -1662,14 +1659,13 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               {orchestraRooms.length === 0 ? (
                 <div className="p-2.5 surface border text-xs text-muted flex items-center justify-between gap-2">
                   <span>{orchestraStringsObj.emptyRooms}</span>
-                  <button
-                    type="button"
+                  <Button variant="link"
                     onClick={() => setShowCreateOrchestraRoom(true)}
-                    className="button-base button-link shrink-0 gap-1"
+                    className="shrink-0 gap-1"
                   >
                     <Plus className="h-3 w-3" />
                     {orchestraStringsObj.newRoomBtn}
-                  </button>
+                  </Button>
                 </div>
               ) : (
                 <div className="flex flex-col gap-1.5">
@@ -1724,32 +1720,30 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                             ))}
                           </Select>
                           {(!member || roleChanged) && (
-                            <button
-                              type="button"
+                            <Button variant="primary"
                               disabled={Boolean(orchestraBusy)}
                               onClick={() =>
                                 void handleJoinNodeToOrchestraRoom(r.id, selectedNode.id, currentRole)
                               }
-                              data-size="xs" className="button-base button-primary border shrink-0"
+                              size="xs" className="border shrink-0"
                             >
                               {busyJoin
                                 ? '...'
                                 : member
                                   ? tx('agentsRoomView.update')
                                   : orchestraStringsObj.joinBtn}
-                            </button>
+                            </Button>
                           )}
                           {member && (
-                            <button
-                              type="button"
+                            <Button
                               disabled={Boolean(orchestraBusy)}
                               onClick={() =>
                                 void handleLeaveNodeFromOrchestraRoom(r.id, selectedNode.id)
                               }
-                              data-size="xs" className="button-base button-secondary shrink-0"
+                              size="xs" className="shrink-0"
                             >
                               {busyLeave ? '...' : orchestraStringsObj.leaveBtn}
-                            </button>
+                            </Button>
                           )}
                         </div>
                       </div>

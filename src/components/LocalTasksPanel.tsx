@@ -7,7 +7,7 @@ import { cancelJob, forgetJob, jobLog, sendToBackground, sinceText, stopHeld, ty
 import type { OrchestraAgentSession } from '@imperal/ui-kit/work';
 import { tx } from '../lib/i18n';
 import { useI18n } from '../lib/ui-helpers';
-import { Select } from '@imperal/ui-kit/controls';
+import { Button, Select } from '@imperal/ui-kit/controls';
 
 /**
  * The Tasks tab (owner 12-12: "a person looking there never gets confused and sees everything"): ONE list of all
@@ -387,16 +387,15 @@ export const LocalTasksPanel: React.FC<{
                 {(r.jobName || r.reqId || (r.kind === 'cloud' && r.phase === 'running' && !cloudCancelMissing)) && (
                   <div className="flex flex-wrap items-center justify-end gap-1 min-w-0">
                     {r.kind === 'command' && r.sessionId && (
-                      <button
-                        type="button"
+                      <Button
                         onClick={async () => setNotes(await sendToBackground(r.sessionId!))}
                         title={tx('localTasksPanel.the_command_runs_on_in')}
-                        data-size="xs" className="button-base button-secondary"
+                        size="xs"
                       >
                         <MoveDownRight className="h-3 w-3" />
                         {tx('localTasksPanel.background')}
                         <KeyCaps shortcut={isMac ? '⌘⇧B' : 'Ctrl+Shift+B'} />
-                      </button>
+                      </Button>
                     )}
                     {r.jobName && (
                       <button

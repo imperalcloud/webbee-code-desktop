@@ -30,7 +30,7 @@ import {
 import { useI18n } from '../../lib/ui-helpers';
 import { api } from '../../lib/api';
 import { tx } from '../../lib/i18n';
-import { Checkbox, Input, SegmentedControl, Select } from '@imperal/ui-kit/controls';
+import { Button, Checkbox, Input, SegmentedControl, Select } from '@imperal/ui-kit/controls';
 
 export interface ShareAgentOption {
   id: string;
@@ -694,13 +694,12 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     {!linkDoorMissing && s.direction !== 'incoming' && s.grantee_kind !== 'agent' && (s.status === 'pending' || s.status === 'active' || !s.status) && (
-                      <button
-                        type="button"
+                      <Button
                         onClick={() => void copyPersonLink(s)}
                         title={
                           tx('shareModal.copy_the_link_for_only', { p: s.grantee_label || s.grantee_id })
                         }
-                        data-size="xs" className="button-base button-secondary"
+                        size="xs"
                       >
                         {linkState[s.id] === 'copied' ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3 text-primary" />}
                         {linkState[s.id] === 'copied'
@@ -708,7 +707,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                           : linkState[s.id] === 'missing'
                             ? tx('shareModal.no_link_yet')
                             : tx('shareModal.link')}
-                      </button>
+                      </Button>
                     )}
                     <Select
                       aria-label={tx('shareModal.change_right')}

@@ -7,7 +7,7 @@ import { listOutbox } from '../lib/outbox';
 import { sendWebbeeOsNotification } from '../lib/notifications';
 import { tx } from '../lib/i18n';
 import { useI18n } from '../lib/ui-helpers';
-import { Checkbox } from '@imperal/ui-kit/controls';
+import { Button, Checkbox } from '@imperal/ui-kit/controls';
 
 /**
  * Closing and quitting, safely (owner 12-13). Closing the window only hides it - Webbee keeps working in the menu
@@ -130,28 +130,26 @@ export const QuitGuard: React.FC = () => {
         )}
 
         <div className="flex flex-col gap-2">
-          <button
-            type="button"
+          <Button variant="primary"
             autoFocus
             disabled={busy}
             onClick={() => void keep()}
-            className="button-base button-primary border text-sm w-full"
+            className="border text-sm w-full"
           >
             <Moon className="h-3.5 w-3.5" />
             {tx('quitGuard.keep_working_in_the_background')}
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             disabled={busy}
             onClick={() => void quitKeepWork()}
-            className="button-base button-secondary text-sm w-full"
+            className="text-sm w-full"
             title={
               tx('quitGuard.agent_commands_go_to_the')
             }
           >
             <LogOut className="h-3.5 w-3.5" />
             {idle ? (tx('quitGuard.quit')) : tx('quitGuard.quit_work_goes_on')}
-          </button>
+          </Button>
           {!idle && (
             <div className="self-center">
               <DangerButton

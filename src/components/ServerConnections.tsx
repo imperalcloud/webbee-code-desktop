@@ -14,7 +14,7 @@ import {
   type ServerConnection,
 } from '../lib/serverConnections';
 import { tx } from '../lib/i18n';
-import { Input, Textarea } from '@imperal/ui-kit/controls';
+import { Button, Input, Textarea } from '@imperal/ui-kit/controls';
 
 /**
  * "Cloud SSH" - the same list as the panel's Connections and the terminal's ssh:<id> targets (owner 12-12:
@@ -135,16 +135,15 @@ export const ServerConnections: React.FC = () => {
             {tx('serverConnections.servers_webbee_can_run_commands')}
           </p>
         </div>
-        <button
-          type="button"
+        <Button variant="primary"
           onClick={() => setAdding(true)}
           disabled={notOnPlan}
           data-testid="server-add-btn"
-          data-size="xs" className="button-base button-primary border shrink-0 transition-opacity"
+          size="xs" className="border shrink-0 transition-opacity"
         >
           <Plus className="h-3.5 w-3.5" />
           {tx('serverConnections.add_a_server')}
-        </button>
+        </Button>
       </div>
 
       {notOnPlan && (
@@ -210,16 +209,15 @@ export const ServerConnections: React.FC = () => {
                   )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
+                  <Button
                     onClick={() => void test(c.id)}
                     disabled={testing === c.id}
                     title={tx('serverConnections.check_the_connection_to_this')}
-                    data-size="xs" className="button-base button-secondary"
+                    size="xs"
                   >
                     {testing === c.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
                     {tx('serverConnections.check_connection')}
-                  </button>
+                  </Button>
                   <DangerButton
                     onConfirm={() => void remove(c.id)}
                     title={tx('serverConnections.disconnect_this_server_from_webbee')}
@@ -333,17 +331,17 @@ export const AddServerForm: React.FC<{ onClose: () => void; onAdded: () => void 
       </label>
       {error && <p className="text-xs text-danger">{error}</p>}
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={onClose} disabled={busy} data-size="xs" className="button-base button-secondary">
+        <Button onClick={onClose} disabled={busy} size="xs" >
           {tx('serverConnections.cancel')}
-        </button>
-        <button
+        </Button>
+        <Button variant="primary"
           type="submit"
           disabled={busy}
-          data-size="xs" className="button-base button-primary border"
+          size="xs" className="border"
         >
           {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           {tx('serverConnections.add_the_server')}
-        </button>
+        </Button>
       </div>
     </form>
   );

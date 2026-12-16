@@ -9,6 +9,7 @@ import {
 } from '../lib/serverConnections';
 import { AddServerForm, SERVER_CONNECTIONS_CHANGED } from './ServerConnections';
 import { tx } from '../lib/i18n';
+import { Button } from '@imperal/ui-kit/controls';
 
 /**
  * Every SSH server at a glance in the app's own Sessions & Agents window (owner 12-13: "not only in the computer's
@@ -109,16 +110,15 @@ export const ServersQuickList: React.FC<{ onManage?: () => void }> = ({ onManage
                   {results[c.id] ? ` · ${results[c.id]}` : c.status === 'error' ? ` · ${connectionErrorText(c.last_error_code, c.last_error)}` : ''}
                 </div>
               </div>
-              <button
-                type="button"
+              <Button
                 onClick={() => void check(c.id)}
                 disabled={testing[c.id]}
                 title={tx('serversQuickList.check_the_connection_to_this')}
-                data-size="xs" className="button-base button-secondary shrink-0"
+                size="xs" className="shrink-0"
               >
                 {testing[c.id] ? <Loader2 className="h-3 w-3 animate-spin" /> : <Zap className="h-3 w-3" />}
                 {tx('serversQuickList.check')}
-              </button>
+              </Button>
             </div>
           );
         })}

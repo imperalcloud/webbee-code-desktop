@@ -27,7 +27,7 @@ import {
   sanitizeOrchestraRoomId,
 } from '../lib/orchestraRooms';
 import { resolveLocaleCode, translate } from '../lib/i18n';
-import { Input } from '@imperal/ui-kit/controls';
+import { Button, Input } from '@imperal/ui-kit/controls';
 
 export interface OrchestraRoomFooterProps {
   sessionId: string;
@@ -308,16 +308,15 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
         >
           <div className="flex items-center gap-2 min-w-0 flex-1 md:flex-initial md:shrink-0">
             {/* Model chip — mirrors terminal footer layout (room chip sits right next to model) */}
-            <button
-              type="button"
+            <Button
               onClick={onOpenModels}
-              className="button-base button-secondary text-sm whitespace-nowrap shrink-0"
+              className="text-sm whitespace-nowrap shrink-0"
               title={translate(resolveLocaleCode(language), 'orchestraRoomFooter.model_mode')}
             >
               <Cpu className="h-3.5 w-3.5 text-primary shrink-0" />
               <span className="font-mono text-xs text-body">model: {modelLabel}</span>
               <span className="hidden sm:inline text-xs text-body/80">· {agentMode}</span>
-            </button>
+            </Button>
 
             {/* Tandem room button (exact terminal wording) */}
             <button
@@ -375,27 +374,25 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
                 <span className="text-2xs font-mono text-subtle">v{state.version}</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
+                <Button
                   onClick={() => void reload()}
                   disabled={loading}
-                  data-size="xs" className="button-base button-secondary"
+                  size="xs"
                   title={strings.refreshBtn}
                 >
                   <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-                </button>
+                </Button>
                 {!createMode && (
-                  <button
-                    type="button"
+                  <Button
                     onClick={() => {
                       setActionError(null);
                       setCreateMode(true);
                     }}
-                    data-size="xs" className="button-base button-secondary text-primary"
+                    size="xs" className="text-primary"
                   >
                     <Plus className="h-3 w-3" />
                     <span>{strings.newRoomBtn}</span>
-                  </button>
+                  </Button>
                 )}
                 <button
                   type="button"
@@ -445,20 +442,19 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
                       size="sm" className="w-full" />
                   </div>
                   <div className="flex items-center justify-end gap-2 pt-1">
-                    <button
-                      type="button"
+                    <Button
                       onClick={() => setCreateMode(false)}
-                      data-size="xs" className="button-base button-secondary"
+                      size="xs"
                     >
                       {strings.backBtn}
-                    </button>
-                    <button
+                    </Button>
+                    <Button variant="primary"
                       type="submit"
                       disabled={actionBusy === 'open'}
-                      data-size="xs" className="button-base button-primary border"
+                      size="xs" className="border"
                     >
                       {strings.createBtn}
-                    </button>
+                    </Button>
                   </div>
                 </form>
               ) : state.rooms.length === 0 ? (
@@ -517,24 +513,22 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
+                          <Button variant="primary"
                             disabled={actionBusy !== null}
                             onClick={() => void handleJoinRoom(room)}
-                            data-size="xs" className="button-base button-primary border"
+                            size="xs" className="border"
                           >
                             {strings.joinBtn}
-                          </button>
+                          </Button>
                           {membership && (
-                            <button
-                              type="button"
+                            <Button variant="danger"
                               disabled={actionBusy !== null}
                               onClick={() => void handleLeaveRoom(room.id)}
-                              data-size="xs" className="button-base button-danger"
+                              size="xs"
                             >
                               <LogOut className="h-3 w-3" />
                               {strings.leaveBtn}
-                            </button>
+                            </Button>
                           )}
                         </div>
                       </div>
@@ -548,13 +542,12 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
               <span className="font-mono truncate">
                 {strings.sessionLabel}: {sessionId || state.sessionId}
               </span>
-              <button
-                type="button"
+              <Button
                 onClick={() => setDialogOpen(false)}
-                data-size="xs" className="button-base button-secondary"
+                size="xs"
               >
                 {strings.closeBtn}
-              </button>
+              </Button>
             </div>
           </div>
         </div>

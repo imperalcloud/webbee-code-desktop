@@ -16,7 +16,7 @@ import { UserAccount } from '@imperal/ui-kit/work';
 import { DevicePairingCard } from '../../components/DevicePairingCard';
 import { HiveAtmosphere } from '@imperal/ui-kit';
 import { tx } from '../../lib/i18n';
-import { Input } from '@imperal/ui-kit/controls';
+import { Button, Input } from '@imperal/ui-kit/controls';
 
 interface LoginScreenProps {
   onSuccess: (account: UserAccount) => void;
@@ -341,27 +341,26 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                 </div>
               </div>
 
-              <button
+              <Button variant="primary"
                 type="submit"
                 disabled={loading}
                 data-testid="login-submit-btn"
-                className="button-base button-primary border text-sm mt-2 w-full transition-opacity"
+                className="border text-sm mt-2 w-full transition-opacity"
               >
                 {loading ? (
                   <RefreshCw className="h-4 w-4 animate-spin" />
                 ) : (
                   <span>Sign In</span>
                 )}
-              </button>
+              </Button>
             </form>
           ) : (
             <div className="space-y-4">
               {!deviceFlow ? (
-                <button
-                  type="button"
+                <Button variant="primary"
                   onClick={handleStartDeviceFlow}
                   disabled={loading}
-                  className="button-base button-primary border text-sm w-full"
+                  className="border text-sm w-full"
                 >
                   {loading ? (
                     <RefreshCw className="h-4 w-4 animate-spin" />
@@ -371,7 +370,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                       <ExternalLink className="h-3.5 w-3.5" />
                     </>
                   )}
-                </button>
+                </Button>
               ) : (
                 <DevicePairingCard
                   userCode={deviceFlow.user_code}
@@ -380,14 +379,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                 />
               )}
 
-              <button
-                type="button"
+              <Button
                 onClick={() => handleModeChange('password')}
-                className="button-base button-secondary text-sm w-full"
+                className="text-sm w-full"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span>{tx('loginScreen.back_to_email_password')}</span>
-              </button>
+              </Button>
             </div>
           )}
 

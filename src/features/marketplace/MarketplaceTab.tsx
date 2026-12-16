@@ -29,6 +29,7 @@ import {
 } from '../../components/CatalogPage';
 import type { ExtensionApp, MarketplaceCategoryCount, MarketplaceReview } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
+import { Button } from '@imperal/ui-kit/controls';
 
 interface MarketplaceTabProps {
   apps: ExtensionApp[];
@@ -919,17 +920,16 @@ export function MarketplaceTab({
                 <div className="text-xs text-muted truncate">{activeApp.app_id}</div>
               </div>
             </div>
-            <button
-              type="button"
+            <Button
               onClick={() => {
                 setActiveApp(null);
                 setActiveUINode(null);
               }}
-              data-size="xs" className="button-base button-secondary"
+              size="xs"
             >
               <X className="h-3.5 w-3.5" />
               <span>{t('apps.close')}</span>
-            </button>
+            </Button>
           </div>
 
           <div className="min-h-[150px] p-4 surface border">
@@ -1048,24 +1048,22 @@ export function MarketplaceTab({
             {t('apps.page_of')} {page} / {pages} · {total} {t('apps.catalog_count')}
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
+            <Button
               disabled={page <= 1 || loadingCatalog}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              data-size="xs" className="button-base button-secondary"
+              size="xs"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
               <span>{t('apps.prev_page')}</span>
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               disabled={page >= pages || loadingCatalog}
               onClick={() => setPage((p) => Math.min(pages, p + 1))}
-              data-size="xs" className="button-base button-secondary"
+              size="xs"
             >
               <span>{t('apps.next_page')}</span>
               <ChevronRight className="h-3.5 w-3.5" />
-            </button>
+            </Button>
           </div>
         </div>
       )}

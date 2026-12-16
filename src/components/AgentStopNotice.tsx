@@ -2,6 +2,7 @@ import React from 'react';
 import { CircleStop, Wallet } from 'lucide-react';
 import { ANSWER_COLUMN, AVATAR_GUTTER } from '@imperal/ui-kit/work';
 import { tx } from '../lib/i18n';
+import { Button } from '@imperal/ui-kit/controls';
 
 /**
  * Why the agent's turn stopped, in words and with what to do (kernel c1a1df6b sends final.stop_reason + code; the
@@ -47,22 +48,20 @@ export const AgentStopNotice: React.FC<{
         {(credits || reason === 'spend_limit') && (
           <div className="mt-2 flex items-center gap-2">
             {credits && (
-              <button
-                type="button"
+              <Button variant="primary"
                 onClick={onTopUp}
-                data-size="xs" className="button-base button-primary border"
+                size="xs" className="border"
               >
                 {tx('agentStopNotice.top_up')}
-              </button>
+              </Button>
             )}
-            <button
-              type="button"
+            <Button
               disabled={!canContinue}
               onClick={onContinue}
-              data-size="xs" className="button-base button-secondary"
+              size="xs"
             >
               {tx('agentStopNotice.continue')}
-            </button>
+            </Button>
           </div>
         )}
       </div>

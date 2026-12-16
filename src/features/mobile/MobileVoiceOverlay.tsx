@@ -27,6 +27,7 @@ import {
   type SynthesizedAudioChunk,
 } from './liveVoicePipeline';
 import { textGroup } from '../../lib/i18n';
+import { Button } from '@imperal/ui-kit/controls';
 
 export type MobileVoicePhase =
   | 'idle'
@@ -660,16 +661,15 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
+          <Button
             onClick={handleCycleSpeed}
             aria-label={`${c.speedAria}: ${formatVoiceSpeed(speed)}`}
             title={c.speedAria}
             data-testid="voice-speed-btn"
-            data-size="xs" className="button-base button-secondary"
+            size="xs"
           >
             {formatVoiceSpeed(speed)}
-          </button>
+          </Button>
 
           <button
             type="button"
@@ -777,18 +777,17 @@ export const MobileVoiceOverlay: React.FC<MobileVoiceOverlayProps> = ({
 
       {/* Bottom End Button */}
       <div className="imp-voice-footer">
-        <button
-          type="button"
+        <Button variant="danger"
           onClick={() => {
             stopAll();
             onClose();
           }}
           data-testid="voice-end-btn"
-          className="button-base button-danger text-sm transition-opacity"
+          className="text-sm transition-opacity"
         >
           <PhoneOff className="h-4 w-4" />
           <span>{c.endCall}</span>
-        </button>
+        </Button>
       </div>
     </div>
   );

@@ -6,6 +6,7 @@ import ReactDOM from 'react-dom/client';
 import { registerAllComponents } from '@imperal/ui-kit';
 import App from './App';
 import './styles/index.css';
+import { Button } from '@imperal/ui-kit/controls';
 
 // Ensure all Imperal UI Kit declarative components are registered
 registerAllComponents();
@@ -41,13 +42,12 @@ class RootErrorBoundary extends React.Component<
             <pre className="max-w-xl w-full overflow-auto surface border p-3 text-left text-xs font-mono text-muted">
               {this.state.error.message}
             </pre>
-            <button
-              type="button"
+            <Button variant="primary"
               onClick={() => window.location.reload()}
-              className="button-base button-primary border text-sm"
+              className="border text-sm"
             >
               Reload
-            </button>
+            </Button>
           </div>
         </div>
       );

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { FolderOpen, HardDrive, RefreshCw, Trash2 } from 'lucide-react';
 import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
 import { tx } from '../../lib/i18n';
-import { Slider } from '@imperal/ui-kit/controls';
+import { Button, Slider } from '@imperal/ui-kit/controls';
 
 interface CacheUsage {
   root: string;
@@ -107,24 +107,23 @@ export const CacheSettingsBlock: React.FC<{
           <span className="flex-1 min-w-0 truncate surface border px-2.5 py-1.5 text-xs font-mono text-body" title={usage?.root || cacheDir}>
             {usage?.root || (cacheDir ? `${cacheDir}/webbee-cache` : '~/.imperal/cache')}
           </span>
-          <button
-            type="button"
+          <Button
             disabled={!native}
             onClick={async () => {
               const picked = await invokeCommand<string | { path?: string } | null>('workspace_pick_folder').catch(() => null);
               const path = typeof picked === 'string' ? picked : picked?.path;
               if (path) onChange({ cache_dir: path });
             }}
-            data-size="xs" className="button-base button-secondary"
+            size="xs"
             title={tx('cacheSettingsBlock.choose_another_folder_for_the')}
           >
             <FolderOpen className="h-3.5 w-3.5" />
             {tx('cacheSettingsBlock.choose_folder')}
-          </button>
+          </Button>
           {cacheDir && (
-            <button type="button" onClick={() => onChange({ cache_dir: '' })} data-size="xs" className="button-base button-secondary">
+            <Button onClick={() => onChange({ cache_dir: '' })} size="xs" >
               {tx('cacheSettingsBlock.default')}
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -146,8 +145,7 @@ export const CacheSettingsBlock: React.FC<{
       </div>
 
       <div className="flex items-center gap-1.5">
-        <button
-          type="button"
+        <Button
           disabled={!native || busy}
           onClick={async () => {
             setBusy(true);
@@ -157,22 +155,21 @@ export const CacheSettingsBlock: React.FC<{
               setBusy(false);
             }
           }}
-          data-size="xs" className="button-base button-secondary"
+          size="xs"
           title={tx('cacheSettingsBlock.delete_the_temporary_files_settings')}
         >
           <Trash2 className="h-3.5 w-3.5" />
           {tx('cacheSettingsBlock.clear_the_cache')}
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
           disabled={!native}
           onClick={() => void refresh()}
-          data-size="xs" className="button-base button-secondary"
+          size="xs"
           title={tx('cacheSettingsBlock.count_the_used_space_again')}
         >
           <RefreshCw className="h-3.5 w-3.5" />
           {tx('cacheSettingsBlock.refresh')}
-        </button>
+        </Button>
       </div>
     </div>
   );

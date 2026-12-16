@@ -46,7 +46,7 @@ import { HeaderBar } from '@imperal/ui-kit/shell';
 import { ByollmQuickControlDesktop } from './ByollmQuickControlDesktop';
 import { type SessionsHubBackgroundTask, type SessionsHubTab, type SessionsHubConnectedSession } from '@imperal/ui-kit/work';
 import { currentLocale, tx } from '../lib/i18n';
-import { Checkbox, Menu as KitMenu, type MenuEntry } from '@imperal/ui-kit/controls';
+import { Button, Checkbox, Menu as KitMenu, type MenuEntry } from '@imperal/ui-kit/controls';
 
 type OpenMenuKind = 'app' | 'byollm' | 'sessions' | 'twostep' | 'security' | 'tray' | 'bell' | null;
 
@@ -912,8 +912,7 @@ export const DesktopHeaderBar: React.FC = () => {
       right={
         <>
           {isUpdateReady && (
-            <button
-              type="button"
+            <Button variant="primary"
               data-testid="desktop-restart-update-btn"
               disabled={isRestartingToUpdate}
               onClick={() => void restartToUpdate()}
@@ -925,7 +924,7 @@ export const DesktopHeaderBar: React.FC = () => {
                       updateStatus.available_version ? `v${updateStatus.available_version}` : ''
                     )
               }
-              data-size="xs" className="button-base button-primary border transition-opacity whitespace-nowrap shrink-0"
+              size="xs" className="border transition-opacity whitespace-nowrap shrink-0"
             >
               <RefreshCw
                 className={`h-3 w-3 shrink-0 ${isRestartingToUpdate ? 'animate-spin' : ''}`}
@@ -935,7 +934,7 @@ export const DesktopHeaderBar: React.FC = () => {
                   ? t('header.restarting_to_update')
                   : t('header.restart_to_update')}
               </span>
-            </button>
+            </Button>
           )}
           {/* a failed update says why, right there (owner 12-13: it only spun; the reason hid in a tooltip) */}
           {isUpdateReady && updateRestartError && !isRestartingToUpdate && (
@@ -1290,13 +1289,12 @@ export const DesktopHeaderBar: React.FC = () => {
                     <span className="truncate">
                       {tx('desktopHeaderBar.synced_across_imperal_cloud')}
                     </span>
-                    <button
-                      type="button"
+                    <Button
                       onClick={() => goToSettingsTab('ai')}
-                      data-size="xs" className="button-base button-secondary shrink-0"
+                      size="xs" className="shrink-0"
                     >
                       {tx('desktopHeaderBar.full_settings')}
-                    </button>
+                    </Button>
                   </div>
                 </div>
               )}

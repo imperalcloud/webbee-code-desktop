@@ -21,6 +21,7 @@ import { IMPERAL_AI_LABEL, isOwnKeyActive, ALL_PROVIDERS, PRIMARY_PROVIDERS, Pro
 import { ModelPicker } from './ModelPicker';
 import { ProviderConnectPanel } from './ProviderConnectPanel';
 import { tx } from '../../lib/i18n';
+import { Button } from '@imperal/ui-kit/controls';
 
 
 type ByollmSubTab = 'providers' | 'models' | 'fallback';
@@ -599,17 +600,16 @@ export function ByollmTab() {
               {tx('byollmTab.who_answers_imperal_ai_or')}
             </p>
           </div>
-          <button
-            type="button"
+          <Button
             onClick={() => void loadCloudConfig()}
             disabled={loadingConfig}
-            className="button-base button-secondary text-sm shrink-0"
+            className="text-sm shrink-0"
             title={tx('byollmTab.refresh')}
             aria-label={tx('byollmTab.refresh')}
           >
             <RefreshCw className={`h-3.5 w-3.5 text-primary ${loadingConfig ? 'animate-spin' : ''}`} />
             <span>{tx('byollmTab.refresh_2')}</span>
-          </button>
+          </Button>
         </div>
 
         {/* the one switch: Imperal AI | own key (components/AiEngineSwitch, the same in the header's quick panel) */}
@@ -738,11 +738,10 @@ export function ByollmTab() {
           </span>
         )}
         {(subTab !== 'providers' || hasUnsaved) && (
-          <button
-            type="button"
+          <Button variant="primary"
             onClick={handleSaveModelsAndPolicy}
             disabled={saving || loadingConfig}
-            className="button-base button-primary border text-sm"
+            className="border text-sm"
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
             <span>
@@ -750,7 +749,7 @@ export function ByollmTab() {
                 ? tx('byollmTab.saving')
                 : tx('byollmTab.save_settings')}
             </span>
-          </button>
+          </Button>
         )}
       </div>
 
@@ -876,15 +875,14 @@ export function ByollmTab() {
                     {tx('byollmTab.showing_live_tool_capable_compatible')}
                   </p>
                 </div>
-                <button
-                  type="button"
+                <Button
                   onClick={() => void loadModels(true)}
                   disabled={loadingModels || connectedCloudProviders.length === 0}
-                  data-size="xs" className="button-base button-secondary"
+                  size="xs"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${loadingModels ? 'animate-spin' : ''}`} />
                   <span>{tx('byollmTab.refresh_models')}</span>
-                </button>
+                </Button>
               </div>
 
               {modelsError && <InlineError>{modelsError}</InlineError>}
@@ -1195,11 +1193,10 @@ export function ByollmTab() {
                           <p className="text-xs text-muted">
                             {tx('byollmTab.on_save_the_server_runs')}
                           </p>
-                          <button
-                            type="button"
+                          <Button
                             onClick={() => void handleTestAnswerChecker()}
                             disabled={testingChecker || !checkerSlot.provider || !checkerSlot.model}
-                            data-size="xs" className="button-base button-secondary"
+                            size="xs"
                           >
                             <CheckCircle2 className="h-3 w-3 text-primary" />
                             <span>
@@ -1207,7 +1204,7 @@ export function ByollmTab() {
                                 ? tx('byollmTab.testing')
                                 : tx('byollmTab.test_structured_output')}
                             </span>
-                          </button>
+                          </Button>
                         </div>
                         {checkerTestResult && (
                           <UiAlert
@@ -1297,34 +1294,31 @@ export function ByollmTab() {
                     <span className="text-xs font-medium text-danger">
                       {tx('byollmTab.delete_all_keys_from_vault')}
                     </span>
-                    <button
-                      type="button"
+                    <Button
                       onClick={() => setConfirmResetCloud(false)}
                       disabled={saving}
-                      data-size="xs" className="button-base button-secondary"
+                      size="xs"
                     >
                       {tx('byollmTab.cancel_2')}
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button variant="danger"
                       onClick={() => void handleResetAllCloud()}
                       disabled={saving}
-                      data-size="xs" className="button-base button-danger"
+                      size="xs"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       <span>{tx('byollmTab.confirm_delete')}</span>
-                    </button>
+                    </Button>
                   </div>
                 ) : (
-                  <button
-                    type="button"
+                  <Button variant="danger"
                     onClick={() => setConfirmResetCloud(true)}
                     disabled={saving}
-                    className="button-base button-danger text-sm"
+                    className="text-sm"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     <span>{tx('byollmTab.remove_all_cloud_keys')}</span>
-                  </button>
+                  </Button>
                 )}
               </div>
             </div>

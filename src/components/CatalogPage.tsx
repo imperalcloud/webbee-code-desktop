@@ -1,6 +1,6 @@
 import React from 'react';
 import { RefreshCw, Search, X } from 'lucide-react';
-import { Input, Select } from '@imperal/ui-kit/controls';
+import { Button, Input, Select } from '@imperal/ui-kit/controls';
 
 /**
  * One catalog page for every tab of the Apps screen (Installed, Marketplace, MCP Servers): the same width, the same
@@ -70,16 +70,15 @@ export const CatalogToolbar: React.FC<{
 
     <div className="flex flex-wrap items-center gap-2 ml-auto">
       {actions}
-      <button
-        type="button"
+      <Button
         onClick={onRefresh}
         disabled={refreshing}
         title={refreshLabel}
-        data-size="xs" className="button-base button-secondary"
+        size="xs"
       >
         <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
         <span>{refreshLabel}</span>
-      </button>
+      </Button>
     </div>
   </div>
 );

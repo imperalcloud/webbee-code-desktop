@@ -55,7 +55,7 @@ import {
   type VoicePlaybackSpeed,
 } from '../mobile/mobileVoice';
 import type { AgentMode, DesktopSettings, ModelTier, SystemResourcesInfo, ThemeMode, UserAccount, VoiceOption, VoiceReplyPref } from '@imperal/ui-kit/work';
-import { Checkbox, Input, Select, Slider } from '@imperal/ui-kit/controls';
+import { Button, Checkbox, Input, Select, Slider } from '@imperal/ui-kit/controls';
 
 export type SettingsSection =
   | 'account'
@@ -556,14 +556,13 @@ export function SettingsTab({
         <div className="hidden md:flex p-3 border-t divide-hairline flex-col gap-2">
           {/* About: the version and updates (owner 12-13) */}
           <AppVersionChip variant="about" />
-          <button
-            type="button"
+          <Button
             onClick={onOpenCloudPanel}
-            className="button-base button-secondary text-sm w-full"
+            className="text-sm w-full"
           >
             <ExternalLink className="h-3.5 w-3.5 text-primary" />
             <span>{t('app.open_panel_title')}</span>
-          </button>
+          </Button>
         </div>
       </aside>
 
@@ -592,24 +591,22 @@ export function SettingsTab({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
+            <Button
               onClick={handleReset}
               disabled={saving}
-              data-size="xs" className="button-base button-secondary"
+              size="xs"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>{t('settings.reset')}</span>
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button variant="primary"
               onClick={() => handleSave()}
               disabled={saving || !isDirty}
-              className="button-base button-primary border text-sm transition-opacity"
+              className="border text-sm transition-opacity"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               <span>{saving ? t('settings.saving') : t('settings.save')}</span>
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -637,15 +634,14 @@ export function SettingsTab({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
+                    <Button
                       onClick={loadCloudSettings}
                       disabled={loadingCloud}
-                      data-size="xs" className="button-base button-secondary"
+                      size="xs"
                     >
                       <RefreshCw className={`h-3.5 w-3.5 ${loadingCloud ? 'animate-spin' : ''}`} />
                       <span>{t('chat.refresh')}</span>
-                    </button>
+                    </Button>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t divide-hairline pt-4 text-xs">
@@ -690,14 +686,13 @@ export function SettingsTab({
                       <div className="text-sm font-semibold text-body">{t('settings.logout')}</div>
                       <p className="text-xs text-muted mt-0.5">{t('settings.logout_desc')}</p>
                     </div>
-                    <button
-                      type="button"
+                    <Button variant="danger"
                       onClick={onLogout}
-                      className="button-base button-danger text-sm transition-opacity shrink-0"
+                      className="text-sm transition-opacity shrink-0"
                     >
                       <LogOut className="h-3.5 w-3.5" />
                       <span>{t('settings.logout')}</span>
-                    </button>
+                    </Button>
                   </div>
                 </div>
               </>
@@ -718,15 +713,14 @@ export function SettingsTab({
                       {tx('settingsTab.all_active_imperal_sessions_across')}
                     </p>
                   </div>
-                  <button
-                    type="button"
+                  <Button
                     onClick={() => void loadSessions()}
                     disabled={loadingSessions}
-                    data-size="xs" className="button-base button-secondary shrink-0"
+                    size="xs" className="shrink-0"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${loadingSessions ? 'animate-spin' : ''}`} />
                     <span>{t('chat.refresh')}</span>
-                  </button>
+                  </Button>
                 </div>
 
                 {sessionsError && (
@@ -758,35 +752,32 @@ export function SettingsTab({
                       <div className="flex items-center gap-2">
                         {confirmingRevokeOthers ? (
                           <>
-                            <button
-                              type="button"
+                            <Button
                               onClick={() => setConfirmingRevokeOthers(false)}
                               disabled={revokingOthers}
-                              data-size="xs" className="button-base button-secondary"
+                              size="xs"
                             >
                               {tx('settingsTab.cancel')}
-                            </button>
-                            <button
-                              type="button"
+                            </Button>
+                            <Button variant="danger"
                               data-testid="confirm-revoke-others-btn"
                               onClick={() => void handleRevokeOtherSessions()}
                               disabled={revokingOthers}
-                              data-size="xs" className="button-base button-danger"
+                              size="xs"
                             >
                               {revokingOthers && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                               <span>{tx('settingsTab.confirm_sign_out_others')}</span>
-                            </button>
+                            </Button>
                           </>
                         ) : (
-                          <button
-                            type="button"
+                          <Button
                             data-testid="revoke-others-btn"
                             onClick={() => setConfirmingRevokeOthers(true)}
-                            data-size="xs" className="button-base button-secondary"
+                            size="xs"
                           >
                             <LogOut className="h-3.5 w-3.5 text-danger" />
                             <span>{tx('settingsTab.sign_out_other_devices')}</span>
-                          </button>
+                          </Button>
                         )}
                       </div>
                     )}
@@ -890,34 +881,31 @@ export function SettingsTab({
                               <div className="flex items-center gap-2 shrink-0">
                                 {isConfirming ? (
                                   <>
-                                    <button
-                                      type="button"
+                                    <Button
                                       onClick={() => setConfirmingSessionId(null)}
                                       disabled={isBusy}
-                                      data-size="xs" className="button-base button-secondary"
+                                      size="xs"
                                     >
                                       {tx('settingsTab.cancel')}
-                                    </button>
-                                    <button
-                                      type="button"
+                                    </Button>
+                                    <Button variant="danger"
                                       onClick={() => void handleRevokeSession(session.session_id)}
                                       disabled={isBusy}
-                                      data-size="xs" className="button-base button-danger"
+                                      size="xs"
                                     >
                                       {isBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                                       <span>{tx('settingsTab.revoke')}</span>
-                                    </button>
+                                    </Button>
                                   </>
                                 ) : (
-                                  <button
-                                    type="button"
+                                  <Button
                                     onClick={() => setConfirmingSessionId(session.session_id)}
                                     disabled={isBusy}
-                                    data-size="xs" className="button-base button-secondary"
+                                    size="xs"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
                                     <span>{tx('settingsTab.revoke')}</span>
-                                  </button>
+                                  </Button>
                                 )}
                               </div>
                             )}
@@ -1049,20 +1037,18 @@ export function SettingsTab({
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
+                      <Button
                         onClick={() => void loadCloudSettings()}
                         disabled={loadingCloud}
-                        data-size="xs" className="button-base button-secondary"
+                        size="xs"
                       >
                         <RefreshCw className={`h-3 w-3 ${loadingCloud ? 'animate-spin' : ''}`} />
                         <span>{t('chat.refresh')}</span>
-                      </button>
-                      <button
-                        type="button"
+                      </Button>
+                      <Button variant="primary"
                         onClick={() => void handleSaveCloudPanelSettings()}
                         disabled={savingCloud}
-                        data-size="xs" className="button-base button-primary border"
+                        size="xs" className="border"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         <span>
@@ -1070,7 +1056,7 @@ export function SettingsTab({
                             ? t('settings.saving')
                             : tx('settingsTab.sync_to_cloud')}
                         </span>
-                      </button>
+                      </Button>
                     </div>
                   </div>
 
@@ -1287,15 +1273,14 @@ export function SettingsTab({
                       >
                         {Math.round((draft.ui_scale ?? UI_SCALE.default) * 100)}%
                       </span>
-                      <button
-                        type="button"
+                      <Button
                         data-testid="settings-ui-scale-reset"
                         onClick={() => patchDraft('ui_scale', 1)}
                         disabled={Math.abs((draft.ui_scale ?? UI_SCALE.default) - UI_SCALE.default) < 0.001}
-                        data-size="xs" className="button-base button-secondary"
+                        size="xs"
                       >
                         {t('settings.ui_scale_reset')}
-                      </button>
+                      </Button>
                     </div>
                   </div>
 
@@ -1349,15 +1334,14 @@ export function SettingsTab({
                         >
                           {Math.round(draft.history_sidebar_width ?? HISTORY_WIDTH.default)} px
                         </span>
-                        <button
-                          type="button"
+                        <Button
                           data-testid="settings-history-width-reset"
                           onClick={() => patchDraft('history_sidebar_width', HISTORY_WIDTH.default)}
                           disabled={Math.round(draft.history_sidebar_width ?? HISTORY_WIDTH.default) === HISTORY_WIDTH.default}
-                          data-size="xs" className="button-base button-secondary"
+                          size="xs"
                         >
                           {HISTORY_WIDTH.default} px
-                        </button>
+                        </Button>
                       </div>
                     </div>
 
@@ -1383,15 +1367,14 @@ export function SettingsTab({
                         {tx('settingsTab.choose_which_sections_are_loaded')}
                       </p>
                     </div>
-                    <button
-                      type="button"
+                    <Button
                       onClick={onOpenWizard}
                       data-testid="settings-open-wizard-btn"
-                      className="button-base button-secondary text-sm shrink-0"
+                      className="text-sm shrink-0"
                     >
                       <Compass className="h-3.5 w-3.5 text-primary" />
                       <span>{tx('settingsTab.configure_modules')}</span>
-                    </button>
+                    </Button>
                   </div>
                 )}
               </>
@@ -1405,15 +1388,14 @@ export function SettingsTab({
                     <h3 className="text-sm font-semibold text-body">{t('settings.nav_voice')}</h3>
                     <p className="text-xs text-muted mt-0.5">{t('settings.nav_voice_desc')}</p>
                   </div>
-                  <button
-                    type="button"
+                  <Button
                     onClick={loadVoiceData}
                     disabled={loadingVoice}
-                    data-size="xs" className="button-base button-secondary"
+                    size="xs"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${loadingVoice ? 'animate-spin' : ''}`} />
                     <span>{t('chat.refresh')}</span>
-                  </button>
+                  </Button>
                 </div>
 
                 <div>
@@ -1534,14 +1516,13 @@ export function SettingsTab({
                         </p>
                       </div>
                     </div>
-                    <button
-                      type="button"
+                    <Button
                       onClick={() => void loadSystemResources()}
-                      data-size="xs" className="button-base button-secondary"
+                      size="xs"
                     >
                       <RefreshCw className="h-3 w-3" />
                       <span>{t('chat.refresh')}</span>
-                    </button>
+                    </Button>
                   </div>
 
                   {sysResources && (
@@ -1832,8 +1813,7 @@ export function SettingsTab({
                       </div>
                     </label>
                     <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
+                      <Button
                         data-testid="settings-notifications-sound-test-btn"
                         onClick={() => {
                           void playWebbeeNotificationSound({ force: true });
@@ -1850,12 +1830,12 @@ export function SettingsTab({
                             });
                           }
                         }}
-                        data-size="xs" className="button-base button-secondary"
+                        size="xs"
                         title={tx('settingsTab.test_notification_sound')}
                       >
                         <Volume2 className="h-3 w-3 text-primary" />
                         <span>{tx('settingsTab.test')}</span>
-                      </button>
+                      </Button>
                       <Checkbox
                         data-testid="settings-notifications-sound-toggle"
                         checked={draft.notifications_sound}

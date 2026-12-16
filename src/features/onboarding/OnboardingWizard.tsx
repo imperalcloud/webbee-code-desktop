@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { DesktopEnabledModules, DesktopSettings } from '@imperal/ui-kit/work';
 import { LOCALES, tx } from '../../lib/i18n';
-import { Select } from '@imperal/ui-kit/controls';
+import { Button, Select } from '@imperal/ui-kit/controls';
 
 export interface OnboardingWizardProps {
   settings: DesktopSettings;
@@ -331,25 +331,23 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           </span>
           <div className="flex items-center gap-2">
             {isFirstRun && (
-              <button
-                type="button"
+              <Button
                 disabled={saving}
                 onClick={() => void onComplete({ ...DEFAULT_ENABLED_MODULES }, { onboarding_completed: true })}
-                className="button-base button-secondary text-sm"
+                className="text-sm"
               >
                 {tx('onboardingWizard.skip')}
-              </button>
+              </Button>
             )}
-            <button
-              type="button"
+            <Button variant="primary"
               disabled={saving}
               onClick={() => void handleFinish()}
               data-testid="onboarding-finish-btn"
-              className="button-base button-primary border text-sm transition-opacity"
+              className="border text-sm transition-opacity"
             >
               <Check className="h-3.5 w-3.5" />
               <span>{saving ? (tx('onboardingWizard.saving')) : tx('onboardingWizard.start_using_webbee')}</span>
-            </button>
+            </Button>
           </div>
         </div>
       </div>

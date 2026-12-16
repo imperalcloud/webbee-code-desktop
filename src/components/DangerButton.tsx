@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
+import { Button } from '@imperal/ui-kit/controls';
 
 /**
  * Every destructive action asks twice (owner 12-12): the first click turns the button into the question ("Revoke
@@ -21,8 +22,7 @@ export const DangerButton: React.FC<{
   }, []);
   if (!asking) {
     return (
-      <button
-        type="button"
+      <Button
         data-testid={testId}
         disabled={disabled}
         onClick={(e) => {
@@ -30,19 +30,18 @@ export const DangerButton: React.FC<{
           setAsking(true);
           timer.current = window.setTimeout(() => setAsking(false), 5000);
         }}
-        data-size="xs" className="button-base button-secondary"
+        size="xs"
         title={title}
         aria-label={title}
       >
         {icon ?? <Trash2 className="h-3.5 w-3.5" />}
-      </button>
+      </Button>
     );
   }
   return (
     <span className="inline-flex items-center gap-1" onKeyDown={(e) => e.key === 'Escape' && setAsking(false)}>
       <span className="text-xs text-danger font-medium">{question}</span>
-      <button
-        type="button"
+      <Button variant="danger"
         autoFocus
         data-testid={testId ? `${testId}-confirm` : undefined}
         onClick={(e) => {
@@ -51,20 +50,19 @@ export const DangerButton: React.FC<{
           setAsking(false);
           onConfirm();
         }}
-        data-size="xs" className="button-base button-danger"
+        size="xs"
       >
         {confirmLabel}
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
         onClick={(e) => {
           e.stopPropagation();
           setAsking(false);
         }}
-        data-size="xs" className="button-base button-secondary"
+        size="xs"
       >
         ✕
-      </button>
+      </Button>
     </span>
   );
 };

@@ -15,7 +15,7 @@ import { invokeCommand, isTauriRuntime } from '../../lib/bridge';
 import { UiAlert, UiBadge, useI18n } from '../../lib/ui-helpers';
 import { ProviderMeta, normalizeCloudByollmConfig, providerConsoleLabel, providerDescription, sanitizeCandidateKey, validateCustomEndpointUrl, validateKeyFormat } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
-import { Input } from '@imperal/ui-kit/controls';
+import { Button, Input } from '@imperal/ui-kit/controls';
 
 export interface ProviderConnectPanelProps {
   meta: ProviderMeta;
@@ -463,20 +463,18 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
             </div>
             <div className="flex items-center gap-2">
               {busyAction === 'oauth' ? (
-                <button
-                  type="button"
+                <Button
                   onClick={handleCancelOAuth}
-                  className="button-base button-secondary text-sm"
+                  className="text-sm"
                 >
                   <X className="h-3.5 w-3.5" />
                   <span>{tx('providerConnectPanel.cancel')}</span>
-                </button>
+                </Button>
               ) : (
-                <button
-                  type="button"
+                <Button variant="primary"
                   onClick={handleOpenRouterOAuth}
                   disabled={busyAction !== 'none'}
-                  className="button-base button-primary border text-sm"
+                  className="border text-sm"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                   <span>
@@ -484,7 +482,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
                       ? tx('providerConnectPanel.reconnect_with_openrouter')
                       : tx('providerConnectPanel.connect_with_openrouter')}
                   </span>
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -551,11 +549,10 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <button
-              type="button"
+            <Button
               onClick={handleTestCloud}
               disabled={busyAction !== 'none'}
-              className="button-base button-secondary text-sm"
+              className="text-sm"
             >
               {busyAction === 'test' ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
@@ -567,13 +564,12 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
                   ? tx('providerConnectPanel.verifying')
                   : tx('providerConnectPanel.verify_key_models')}
               </span>
-            </button>
+            </Button>
 
-            <button
-              type="button"
+            <Button variant="primary"
               onClick={handleSaveCloud}
               disabled={busyAction !== 'none'}
-              className="button-base button-primary border text-sm"
+              className="border text-sm"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               <span>
@@ -581,7 +577,7 @@ export const ProviderConnectPanel: React.FC<ProviderConnectPanelProps> = ({
                   ? tx('providerConnectPanel.save_use')
                   : tx('providerConnectPanel.save_provider')}
               </span>
-            </button>
+            </Button>
           </div>
         </div>
       )}

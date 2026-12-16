@@ -170,7 +170,7 @@ import {
 import { getClientSurface } from '../mobile/platform';
 import type { AgentEventPayload, AgentMode, AgentTimelineItem, ChatAttachmentRef, ChatSendResponse, ConversationMessage, ConversationSummary, DesktopSettings, ModelTier, NavSection, RoomGroup, RoomsSnapshot, VoiceReplyPref, WorkspaceProject } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
-import { Input } from '@imperal/ui-kit/controls';
+import { Button, Input } from '@imperal/ui-kit/controls';
 
 export interface ConversationsViewProps {
   userBalance?: number;
@@ -4246,21 +4246,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   {tx('conversationsView.delete_chat')}
                 </span>
                 <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
+                  <Button
                     onClick={() => setDeletingConvId(null)}
-                    data-size="xs" className="button-base button-secondary"
+                    size="xs"
                   >
                     {tx('conversationsView.cancel')}
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button variant="danger"
                     data-testid={`conv-delete-confirm-yes-${conv.id}`}
                     onClick={() => void handleDeleteConversation(conv.id)}
-                    data-size="xs" className="button-base button-danger"
+                    size="xs"
                   >
                     {tx('conversationsView.delete')}
-                  </button>
+                  </Button>
                 </div>
               </div>
             )}
@@ -4384,24 +4382,22 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           >
             <span className="text-danger font-medium truncate">{tx('conversationsView.close_agent')}</span>
             <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
+              <Button
                 onClick={() => setDeletingAgentId(null)}
-                data-size="xs" className="button-base button-secondary"
+                size="xs"
               >
                 {tx('conversationsView.cancel')}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button variant="danger"
                 data-testid={`agent-delete-confirm-yes-${sess.id}`}
                 onClick={() => {
                   handleCloseAgentSession(sess.id);
                   setDeletingAgentId(null);
                 }}
-                data-size="xs" className="button-base button-danger"
+                size="xs"
               >
                 {tx('conversationsView.remove')}
-              </button>
+              </Button>
             </div>
           </div>
         )}
@@ -4941,10 +4937,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 <div className="mb-0.5 px-2.5 text-2xs text-subtle">{tx('conversationsView.on_this_computer')}</div>
               )}
               {unassignedLocal.length === 0 ? (others.length > 0 || filteredAgentSessions.length > 0 ? null :
-                <button
-                  type="button"
+                <Button
                   onClick={() => void handleDeployAgentInPickedFolder()}
-                  className="button-base button-secondary text-sm mx-0.5 text-left"
+                  className="text-sm mx-0.5 text-left"
                 >
                   <div className="text-xs font-medium text-body flex items-center gap-1.5">
                     <FolderOpen className="h-3.5 w-3.5 text-primary shrink-0" />
@@ -4953,7 +4948,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   <div className="text-2xs text-muted mt-0.5 leading-snug">
                     {tx('conversationsView.choose_a_folder_webbee_works')}
                   </div>
-                </button>
+                </Button>
               ) : (
                 unassignedLocal.map((sess) => renderAgentCard(sess))
               )}
@@ -5180,14 +5175,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         {!hideMobileSubBar && (
         <div className="min-h-14 px-4 py-2 border-b border-hair bg-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
+            <Button
               onClick={() => setDrawerOpen(true)}
-              data-size="xs" className="button-base button-secondary lg:hidden"
+              size="xs" className="lg:hidden"
               aria-label={t('nav.conversation')}
             >
               <PanelLeftOpen className="h-4 w-4" />
-            </button>
+            </Button>
             <span className="text-xs font-semibold text-body truncate max-w-[160px] sm:max-w-[240px]">
               {selectedConv?.title || t('chat.title')}
             </span>
@@ -5216,8 +5210,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             {/* an agent's chat: one way to see it among the others, on the canvas (owner 12-14) */}
             {selectedConv &&
               classifyConversationChannel(selectedConv as Partial<ConversationSummary> & Record<string, unknown>).kind === 'agents' && (
-                <button
-                  type="button"
+                <Button
                   data-testid="chat-open-in-agents-room"
                   onClick={() => {
                     requestOpenAgent(selectedConv.id);
@@ -5225,11 +5218,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     else shell?.setActiveNav?.('agents');
                   }}
                   title={tx('conversationsView.show_this_agent_in_the')}
-                  data-size="xs" className="button-base button-secondary"
+                  size="xs"
                 >
                   <Network className="h-3 w-3 text-primary" />
                   <span>{tx('conversationsView.in_the_agents_room')}</span>
-                </button>
+                </Button>
               )}
             {selectedConv && (() => {
               const headerShare = computeShareSummaryForResource(
@@ -5280,24 +5273,22 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               );
             })()}
             {enableLocalCoding && (
-              <button
-                type="button"
+              <Button
                 onClick={handlePickFolder}
-                data-size="xs" className="button-base button-secondary"
+                size="xs"
                 title={activeProject?.path || t('chat.no_folder')}
               >
                 <FolderOpen className="h-3 w-3 text-primary" />
                 <span className="truncate max-w-[120px]">
                   {activeProject ? activeProject.name : t('chat.pick_folder')}
                 </span>
-              </button>
+              </Button>
             )}
 
-            <button
-              type="button"
+            <Button
               onClick={handleCycleVoicePref}
               // the mode in words stays (owner 12-14: it has several modes - off, always, when spoken)
-              data-size="xs" className="button-base button-secondary"
+              size="xs"
               title={voiceModeLabel}
             >
               {voicePref.reply_mode === 'off' ? (
@@ -5306,7 +5297,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 <Volume2 className="h-3 w-3 text-primary" />
               )}
               <span className="hidden sm:inline">{voiceModeLabel}</span>
-            </button>
+            </Button>
           </div>
         </div>
         )}
@@ -5539,11 +5530,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             aria-label={tx('conversationsView.suggested_replies')}
                           >
                             {latestChips.map((chip, cIdx) => (
-                              <button
+                              <Button
                                 key={`${chip.label}-${cIdx}`}
-                                type="button"
                                 onClick={() => void handleSendText(chip.send)}
-                                data-size="xs" className="button-base button-secondary"
+                                size="xs"
                               >
                                 {chip.n !== null && (
                                   <span
@@ -5555,7 +5545,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                                   </span>
                                 )}
                                 <span>{chip.label}</span>
-                              </button>
+                              </Button>
                             ))}
                           </div>
                         )}
@@ -5848,30 +5838,27 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     <span className="h-2 w-2 rounded-full bg-success shrink-0" />
                     <span>{tx('conversationsView.telegram_is_connected')}</span>
                   </div>
-                  <button
-                    type="button"
+                  <Button variant="primary"
                     onClick={() => void openExternalUrl('https://t.me/webbee_tg_bot')}
-                    className="button-base button-primary border text-sm w-full transition-opacity"
+                    className="border text-sm w-full transition-opacity"
                   >
                     <SendIcon className="h-3.5 w-3.5" />
                     <span>{tx('conversationsView.open_webbee_tg_bot')}</span>
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button variant="danger"
                     disabled={telegramBusy}
                     onClick={() => void handleUnlinkTelegram()}
-                    className="button-base button-danger text-sm w-full"
+                    className="text-sm w-full"
                   >
                     {tx('conversationsView.disconnect_telegram')}
-                  </button>
+                  </Button>
                 </>
               ) : (
                 <>
-                  <button
-                    type="button"
+                  <Button variant="primary"
                     disabled={telegramBusy}
                     onClick={() => void handleConnectTelegram()}
-                    className="button-base button-primary border text-sm w-full transition-opacity"
+                    className="border text-sm w-full transition-opacity"
                   >
                     <SendIcon className="h-3.5 w-3.5" />
                     <span>
@@ -5879,7 +5866,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         ? (tx('conversationsView.creating_link'))
                         : (tx('conversationsView.open_in_telegram'))}
                     </span>
-                  </button>
+                  </Button>
                   {telegramDeepLink && (
                     <button
                       type="button"
@@ -5961,16 +5948,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
+                  <Button
                     onClick={async () => {
                       const p = await pickProjectFromOs();
                       if (p) setDeployModalFolder(p);
                     }}
-                    data-size="xs" className="button-base button-secondary shrink-0"
+                    size="xs" className="shrink-0"
                   >
                     {tx('conversationsView.change_folder')}
-                  </button>
+                  </Button>
                 </div>
               ) : (
                 <button
@@ -6004,22 +5990,20 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t divide-hairline">
-              <button
-                type="button"
+              <Button
                 onClick={() => setShowDeployAgentModal(false)}
-                className="button-base button-secondary text-sm"
+                className="text-sm"
               >
                 {tx('conversationsView.cancel')}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button variant="primary"
                 disabled={!deployModalFolder}
                 onClick={handleConfirmDeployAgent}
-                className="button-base button-primary border text-sm transition-opacity"
+                className="border text-sm transition-opacity"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>{tx('conversationsView.create_agent')}</span>
-              </button>
+              </Button>
             </div>
           </div>
         </div>

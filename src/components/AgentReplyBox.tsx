@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Check, Loader2, Send, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { tx } from '../lib/i18n';
-import { Input } from '@imperal/ui-kit/controls';
+import { Button, Input } from '@imperal/ui-kit/controls';
 
 /**
  * Answer an agent that waits on you, right on its card (owner 12-13: "cards with questions must have answers - in
@@ -82,16 +82,15 @@ export const AgentReplyBox: React.FC<{ sessionId: string; options?: string[] }> 
           }}
           placeholder={tx('agentReplyBox.your_answer_to_the_agent')}
           size="sm" className="flex-1 min-w-0" />
-        <button
-          type="button"
+        <Button variant="primary"
           disabled={busy || !text.trim()}
           onClick={() => void send(text)}
           title={tx('agentReplyBox.send_to_the_agent')}
-          data-size="xs" className="button-base button-primary border shrink-0"
+          size="xs" className="border shrink-0"
         >
           {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
           {tx('agentReplyBox.answer')}
-        </button>
+        </Button>
       </div>
       {note && <div className={`text-2xs ${note.ok ? 'text-success' : 'text-danger'}`}>{note.text}</div>}
     </div>

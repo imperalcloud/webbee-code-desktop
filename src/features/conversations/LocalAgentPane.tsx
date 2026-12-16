@@ -94,7 +94,7 @@ import { AgentActivityGroup, GuideDialogueMessage, type ActivityGroupEntry } fro
 import type { AgentMode, DesktopSettings, ModelTier, RepoChanges, OrchestraRole, OrchestraRoom, OrchestraRoomState, WorkspaceProject } from '@imperal/ui-kit/work';
 import type { AgentSessionRuntimeState } from './agentSessionsStore';
 import { tx, txOr } from '../../lib/i18n';
-import { Input, SegmentedControl, Select } from '@imperal/ui-kit/controls';
+import { Button, Input, SegmentedControl, Select } from '@imperal/ui-kit/controls';
 
 export interface LocalAgentPaneProps {
   session: AgentSessionRuntimeState;
@@ -892,14 +892,13 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       {/* Compact Session Header Bar */}
       <div ref={headerRowRef} className="relative z-20 min-h-14 px-3 sm:px-4 py-2 border-b border-hair bg-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <button
-            type="button"
+          <Button
             onClick={onOpenDrawer}
-            data-size="xs" className="button-base button-secondary lg:hidden"
+            size="xs" className="lg:hidden"
             aria-label={t('nav.conversation')}
           >
             <PanelLeftOpen className="h-4 w-4" />
-          </button>
+          </Button>
 
           <span
             className={`status-dot shrink-0 ${
@@ -1102,8 +1101,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               <span className="text-danger font-medium hidden sm:inline">
                 {tx('localAgentPane.clear')}
               </span>
-              <button
-                type="button"
+              <Button variant="danger"
                 data-testid="agent-clear-confirm-yes"
                 onClick={() => {
                   onUpdateSession((prev) => ({
@@ -1115,18 +1113,17 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   }));
                   setConfirmingClear(false);
                 }}
-                data-size="xs" className="button-base button-danger transition-opacity"
+                size="xs" className="transition-opacity"
               >
                 {tx('localAgentPane.yes')}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
                 data-testid="agent-clear-confirm-no"
                 onClick={() => setConfirmingClear(false)}
-                data-size="xs" className="button-base button-secondary"
+                size="xs"
               >
                 {tx('localAgentPane.cancel')}
-              </button>
+              </Button>
             </div>
           )}
         </div>
@@ -1175,14 +1172,13 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 )}
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
+                <Button
                   onClick={() => void handleLoadGitDiff()}
                   disabled={loadingDiff}
-                  data-size="xs" className="button-base button-secondary"
+                  size="xs"
                 >
                   {tx('localAgentPane.refresh')}
-                </button>
+                </Button>
                 <button type="button" onClick={() => setGitDiffPanel(null)} data-size="xs" className="button-ghost icon-btn" aria-label={tx('localAgentPane.close')}>
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -1399,29 +1395,27 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 </p>
               </div>
               {!session.project && (
-                <button
-                  type="button"
+                <Button variant="primary"
                   onClick={() => void onPickFolder()}
-                  className="button-base button-primary border text-sm transition-opacity"
+                  className="border text-sm transition-opacity"
                 >
                   <FolderOpen className="h-4 w-4" />
                   <span>{t('machine.pick_local_folder')}</span>
-                </button>
+                </Button>
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-xl mt-1">
                 {(['machine.quick_1', 'machine.quick_2', 'machine.quick_3', 'machine.quick_4'] as const).map(
                   (qKey) => {
                     const qText = t(qKey);
                     return (
-                      <button
+                      <Button
                         key={qKey}
-                        type="button"
                         onClick={() => void handleSubmit(qText)}
                         disabled={session.running}
-                        className="button-base button-secondary text-sm text-left"
+                        className="text-sm text-left"
                       >
                         {qText}
-                      </button>
+                      </Button>
                     );
                   }
                 )}
@@ -1619,20 +1613,18 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 </pre>
               )}
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
+                <Button variant="primary"
                   onClick={() => void onRespondConfirm('yes')}
-                  className="button-base button-primary border text-sm flex-1"
+                  className="border text-sm flex-1"
                 >
                   {t('chat.confirm_allow')}
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
                   onClick={() => void onRespondConfirm('no')}
-                  className="button-base button-secondary text-sm flex-1"
+                  className="text-sm flex-1"
                 >
                   {t('chat.confirm_deny')}
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -1655,15 +1647,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 {h.title}
               </code>
               <span className="text-muted shrink-0">· {sinceText(h.started)}</span>
-              <button
-                type="button"
+              <Button
                 onClick={() => void backgroundHeld()}
                 title={tx('localAgentPane.the_command_runs_on_in')}
-                data-size="xs" className="button-base button-secondary ml-auto shrink-0"
+                size="xs" className="ml-auto shrink-0"
               >
                 {tx('localAgentPane.to_background')}
                 <KeyCaps shortcut={isMacPlatform ? '⌘⇧B' : 'Ctrl+Shift+B'} />
-              </button>
+              </Button>
             </div>
           ))}
           {backgroundNotes.map((n) => (
@@ -1938,17 +1929,16 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     <>
                       <div className="text-2xs text-muted flex items-center justify-between gap-2">
                         <span className="truncate">{tx('localAgentPane.the_agent_works_with_others')}</span>
-                        <button
-                          type="button"
+                        <Button
                           onClick={() => {
                             setRoomCreateMode((v) => !v);
                             setRoomError(null);
                           }}
-                          data-size="xs" className="button-base button-secondary shrink-0"
+                          size="xs" className="shrink-0"
                         >
                           <Plus className="h-2.5 w-2.5 text-primary" />
                           <span>{roomStrings.newRoomBtn}</span>
-                        </button>
+                        </Button>
                       </div>
 
                       {roomError && (
@@ -1983,13 +1973,13 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                             >
                               {tx('localAgentPane.cancel')}
                             </button>
-                            <button
+                            <Button variant="primary"
                               type="submit"
                               disabled={roomBusy === 'open'}
-                              data-size="xs" className="button-base button-primary border"
+                              size="xs" className="border"
                             >
                               {roomStrings.createBtn}
-                            </button>
+                            </Button>
                           </div>
                         </form>
                       )}
@@ -2056,25 +2046,23 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                                     }}
                                   />
                                   {membership ? (
-                                    <button
-                                      type="button"
+                                    <Button variant="danger"
                                       disabled={isRoomBusy}
                                       onClick={() => void handleLeaveOrchestraRoom(room.id)}
-                                      data-size="xs" className="button-base button-danger shrink-0"
+                                      size="xs" className="shrink-0"
                                     >
                                       <LogOut className="h-3 w-3" />
                                       <span>{roomStrings.leaveBtn}</span>
-                                    </button>
+                                    </Button>
                                   ) : (
-                                    <button
-                                      type="button"
+                                    <Button variant="primary"
                                       disabled={isRoomBusy}
                                       onClick={() => void handleJoinOrchestraRoom(room)}
-                                      data-size="xs" className="button-base button-primary border shrink-0"
+                                      size="xs" className="border shrink-0"
                                     >
                                       <Check className="h-3 w-3" />
                                       <span>{roomStrings.joinBtn}</span>
-                                    </button>
+                                    </Button>
                                   )}
                                 </div>
                               </div>
@@ -2110,18 +2098,17 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                         )}
                       </div>
                       {onShareAgent && (
-                        <button
-                          type="button"
+                        <Button variant="primary"
                           data-testid="agent-share-open"
                           onClick={() => {
                             setRoomPopoverOpen(false);
                             onShareAgent();
                           }}
-                          data-size="xs" className="button-base button-primary border w-full"
+                          size="xs" className="border w-full"
                         >
                           <Share2 className="h-3 w-3" />
                           <span>{tx('localAgentPane.give_access_to_someone_else')}</span>
-                        </button>
+                        </Button>
                       )}
                       {/* and what the agent itself may touch - moved here from the "more" menu */}
                       <div className="pt-2 border-t divide-hairline">
