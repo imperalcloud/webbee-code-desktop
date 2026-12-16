@@ -463,16 +463,12 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
                   <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100">
                     {e.kind === 'file' && (
                       <IconButton label={tx('projectFiles.download_file')} icon={<Download className="h-3.5 w-3.5" />}
-                       
-                       
                         onClick={() => void act(async () => openExternalUrl(await sourceFileLink(projectId, active.id, e.path)))}
                         size="xs" />
                     )}
                     {canWrite && (
                       <>
                         <IconButton label={tx('projectFiles.rename')} icon={<Pencil className="h-3.5 w-3.5" />}
-                         
-                         
                           onClick={() => {
                             const name = window.prompt(tx('projectFiles.new_name'), e.name);
                             if (name && name !== e.name) {
@@ -482,8 +478,6 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
                           }}
                           size="xs" />
                         <IconButton label={tx('projectFiles.delete')} icon={<Trash2 className="h-3.5 w-3.5" />}
-                         
-                         
                           onClick={() => {
                             const ok = window.confirm(tx('projectFiles.delete_from_the_storage', { name: e.name }));
                             if (ok) void act(() => deleteSourceFile(projectId, active.id, e.path));

@@ -143,7 +143,6 @@ export const RemoteControlPanel: React.FC<{
                     checked={on}
                     disabled={locked || tgMissing}
                     onChange={(e) => setPlaces((cur) => (e.target.checked ? [...new Set([...cur, p])] : cur.filter((x) => x !== p)))}
-                   
                   />
                   <span className="text-primary">{icon(p)}</span>
                   <span className="flex-1 min-w-0">
