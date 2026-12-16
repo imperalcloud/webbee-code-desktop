@@ -46,7 +46,7 @@ import { HeaderBar } from '@imperal/ui-kit/shell';
 import { ByollmQuickControlDesktop } from './ByollmQuickControlDesktop';
 import { type SessionsHubBackgroundTask, type SessionsHubTab, type SessionsHubConnectedSession } from '@imperal/ui-kit/work';
 import { currentLocale, tx } from '../lib/i18n';
-import { Checkbox } from '@imperal/ui-kit/controls';
+import { Checkbox, Menu as KitMenu, type MenuEntry } from '@imperal/ui-kit/controls';
 
 type OpenMenuKind = 'app' | 'byollm' | 'sessions' | 'twostep' | 'security' | 'tray' | 'bell' | null;
 
@@ -847,123 +847,57 @@ export const DesktopHeaderBar: React.FC = () => {
             <Menu className="h-3.5 w-3.5" />
           </button>
 
-          {/* Logical App Menu Dropdown */}
-          <div className="relative">
-            <button
-              type="button"
-              data-testid="desktop-app-menu-btn"
-              onClick={() => setOpenMenu((m) => (m === 'app' ? null : 'app'))}
-              aria-expanded={openMenu === 'app'}
-              aria-label={t('header.app_menu')}
-              className={`h-7 px-1.5 sm:px-2 rounded-lg border inline-flex items-center gap-1 sm:gap-1.5 text-xs font-semibold transition-colors ${
+          {/* Logical App Menu Dropdown: the kit's Menu (heading, current section, actions) */}
+          <KitMenu
+            open={openMenu === 'app'}
+            onOpenChange={(o) => setOpenMenu(o ? 'app' : null)}
+            label={t('header.app_menu')}
+            className="w-60"
+            trigger={(props) => (
+              <button
+                {...props}
+                type="button"
+                data-testid="desktop-app-menu-btn"
+                aria-label={t('header.app_menu')}
+                className={`h-7 px-1.5 sm:px-2 rounded-lg border inline-flex items-center gap-1 sm:gap-1.5 text-xs font-semibold transition-colors ${
    openMenu === 'app'
    ? 'bg-raised border-primary/45 text-body'
    : 'bg-app/80 border-hair text-body hover:bg-card hover:border-border-strong'
    }`}
-            >
-              <WebbeeLogo className="h-4 w-4 rounded-md" alt="Webbee" />
-              <span className="hidden sm:inline tracking-tight whitespace-nowrap">{t('app.name')}</span>
-              <ChevronDown className="h-3 w-3 text-muted shrink-0" />
-            </button>
-
-            {openMenu === 'app' && (
-              <div
-                role="menu"
-                data-testid="desktop-app-menu-popover"
-                className="absolute left-0 top-full mt-1.5 w-60 surface-overlay border p-1.5 z-50 flex flex-col gap-0.5 text-xs"
               >
-                <div className="px-2 py-1 text-2xs font-semibold uppercase tracking-wider text-subtle">
-                  {t('nav.section_space')}
-                </div>
-                {visibleNavItems.map((item) => {
-                  const active = activeNav === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setActiveNav(item.id);
-                        setOpenMenu(null);
-                      }}
-                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-colors ${
-   active
-   ? 'bg-primary/14 text-body font-semibold'
-   : 'text-muted hover:text-body hover:bg-card'
-   }`}
-                    >
-                      <span>{t(item.labelKey)}</span>
-                      <span className="text-2xs font-mono text-subtle">{item.shortcut}</span>
-                    </button>
-                  );
-                })}
-
-                <div className="my-1 border-t divide-hairline" />
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setActiveNav('conversation');
-                    triggerNewChat();
-                    setOpenMenu(null);
-                  }}
-                  className="w-full flex items-center justify-between px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Plus className="h-3.5 w-3.5 text-primary" />
-                    <span>{t('cmd.new_chat')}</span>
-                  </span>
-                  <span className="text-2xs font-mono text-subtle">⌘N</span>
-                </button>
-
-                {openWizard && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      openWizard();
-                      setOpenMenu(null);
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-muted hover:text-body transition-colors"
-                  >
-                    <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />
-                    <span>{t('header.configure_modules')}</span>
-                  </button>
-                )}
-
-                {onToggleHint && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      onToggleHint();
-                      setOpenMenu(null);
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-muted hover:text-body transition-colors"
-                  >
-                    <HelpCircle className="h-3.5 w-3.5 text-primary" />
-                    <span>{t('header.toggle_hint')}</span>
-                  </button>
-                )}
-
-                <div className="my-1 border-t divide-hairline" />
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onOpenCloudPanel();
-                    setOpenMenu(null);
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-muted hover:text-body transition-colors"
-                >
-                  <ExternalLink className="h-3.5 w-3.5 text-primary" />
-                  <span>{t('header.tray_panel')}</span>
-                </button>
-              </div>
+                <WebbeeLogo className="h-4 w-4 rounded-md" alt="Webbee" />
+                <span className="hidden sm:inline tracking-tight whitespace-nowrap">{t('app.name')}</span>
+                <ChevronDown className="h-3 w-3 text-muted shrink-0" />
+              </button>
             )}
-          </div>
+            items={[
+              { kind: 'heading', label: t('nav.section_space') },
+              ...visibleNavItems.map((item) => ({
+                label: t(item.labelKey),
+                shortcut: item.shortcut,
+                selected: activeNav === item.id,
+                onSelect: () => setActiveNav(item.id),
+              })),
+              'separator',
+              {
+                label: t('cmd.new_chat'),
+                icon: <Plus className="h-3.5 w-3.5 text-primary" />,
+                shortcut: '⌘N',
+                onSelect: () => {
+                  setActiveNav('conversation');
+                  triggerNewChat();
+                },
+              },
+              ...(openWizard
+                ? [{ label: t('header.configure_modules'), icon: <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />, onSelect: () => openWizard() }]
+                : []),
+              ...(onToggleHint
+                ? [{ label: t('header.toggle_hint'), icon: <HelpCircle className="h-3.5 w-3.5 text-primary" />, onSelect: () => onToggleHint() }]
+                : []),
+              'separator',
+              { label: t('header.tray_panel'), icon: <ExternalLink className="h-3.5 w-3.5 text-primary" />, onSelect: () => onOpenCloudPanel() },
+            ] satisfies MenuEntry[]}
+          />
 
           {/* the app's version, right by its name (owner 12-13); click checks for updates or installs a ready one */}
           <AppVersionChip variant="header" />
@@ -1483,34 +1417,33 @@ export const DesktopHeaderBar: React.FC = () => {
               )}
             </button>
 
-            {/* Account & System Tray Popover Trigger */}
-            <div className="relative">
-              <button
-                type="button"
-                data-testid="desktop-tray-account-btn"
-                onClick={() => {
-                  const next = openMenu === 'tray' ? null : 'tray';
-                  setOpenMenu(next);
-                  if (next === 'tray') void refreshWallet?.();
-                }}
-                aria-expanded={openMenu === 'tray'}
-                aria-label={t('header.tray_account')}
-                title={`${user.nickname || user.email} (${user.plan})`}
-                className="h-6 pl-0.5 pr-1.5 item-interactive inline-flex items-center gap-1 transition-colors"
-              >
+            {/* Account & System Tray: the kit's Menu with the account card on top */}
+            <KitMenu
+              open={openMenu === 'tray'}
+              onOpenChange={(o) => {
+                setOpenMenu(o ? 'tray' : null);
+                if (o) void refreshWallet?.();
+              }}
+              label={t('header.tray_account')}
+              align="end"
+              className="w-64"
+              trigger={(props) => (
+                <button
+                  {...props}
+                  type="button"
+                  data-testid="desktop-tray-account-btn"
+                  aria-label={t('header.tray_account')}
+                  title={`${user.nickname || user.email} (${user.plan})`}
+                  className="h-6 pl-0.5 pr-1.5 item-interactive inline-flex items-center gap-1 transition-colors"
+                >
                 <span className="h-5 w-5 rounded-full bg-primary/18 border border-primary/40 inline-flex items-center justify-center text-2xs font-bold text-primary shrink-0">
                   {(user.nickname || user.email || 'U')[0].toUpperCase()}
                 </span>
                 <ChevronDown className="h-3 w-3 text-muted shrink-0" />
-              </button>
-
-              {openMenu === 'tray' && (
-                <div
-                  role="menu"
-                  data-testid="desktop-tray-popover"
-                  className="absolute right-0 top-full mt-2 w-64 surface-overlay border p-2 z-50 flex flex-col gap-1 text-xs"
-                >
-                  <div className="px-2.5 py-2 surface border">
+                </button>
+              )}
+              header={
+                  <div className="text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-body truncate">
                         {user.nickname || user.email}
@@ -1529,70 +1462,16 @@ export const DesktopHeaderBar: React.FC = () => {
                       </div>
                     )}
                   </div>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => goToSettingsTab('account')}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
-                  >
-                    <Settings className="h-3.5 w-3.5 text-primary" />
-                    <span>{t('header.tray_settings')}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => goToSettingsTab('devices')}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
-                  >
-                    <Laptop className="h-3.5 w-3.5 text-primary" />
-                    <span>{t('settings.nav_devices')}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      openBilling?.();
-                      setOpenMenu(null);
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
-                  >
-                    <CreditCard className="h-3.5 w-3.5 text-primary" />
-                    <span>{t('header.tray_billing')}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      onOpenCloudPanel();
-                      setOpenMenu(null);
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 item-interactive text-left text-body transition-colors"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5 text-primary" />
-                    <span>{t('header.tray_panel')}</span>
-                  </button>
-
-                  <div className="my-1 border-t divide-hairline" />
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      onLogout();
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-danger hover:bg-danger/10 transition-colors"
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                    <span>{t('header.tray_signout')}</span>
-                  </button>
-                </div>
-              )}
-            </div>
+              }
+              items={[
+                { label: t('header.tray_settings'), icon: <Settings className="h-3.5 w-3.5 text-primary" />, onSelect: () => goToSettingsTab('account') },
+                { label: t('settings.nav_devices'), icon: <Laptop className="h-3.5 w-3.5 text-primary" />, onSelect: () => goToSettingsTab('devices') },
+                { label: t('header.tray_billing'), icon: <CreditCard className="h-3.5 w-3.5 text-primary" />, onSelect: () => openBilling?.() },
+                { label: t('header.tray_panel'), icon: <ExternalLink className="h-3.5 w-3.5 text-primary" />, onSelect: () => onOpenCloudPanel() },
+                'separator',
+                { label: t('header.tray_signout'), icon: <LogOut className="h-3.5 w-3.5" />, danger: true, onSelect: () => onLogout() },
+              ] satisfies MenuEntry[]}
+            />
           </div>
         </>
       }

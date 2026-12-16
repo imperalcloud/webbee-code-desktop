@@ -1,6 +1,6 @@
 import React from 'react';
 import { RefreshCw, Search, X } from 'lucide-react';
-import { Input } from '@imperal/ui-kit/controls';
+import { Input, Select } from '@imperal/ui-kit/controls';
 
 /**
  * One catalog page for every tab of the Apps screen (Installed, Marketplace, MCP Servers): the same width, the same
@@ -99,18 +99,20 @@ export function CatalogSelect<T extends string>({
   return (
     <label className="inline-flex h-8 items-center gap-1.5 surface border px-2.5 text-xs text-muted">
       <span className="shrink-0">{label}:</span>
-      <select
+      <Select
+        bare
+        size="sm"
         value={value}
-        onChange={(e) => onChange(e.target.value as T)}
+        onValueChange={(v) => onChange(v as T)}
         aria-label={label}
-        className="bg-transparent text-xs font-medium text-body focus:outline-none cursor-pointer"
+        className="w-auto text-xs font-medium"
       >
         {options.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
           </option>
         ))}
-      </select>
+      </Select>
     </label>
   );
 }

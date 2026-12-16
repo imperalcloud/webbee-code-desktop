@@ -4576,12 +4576,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           <div ref={surfaceMenuRef} className="relative" data-testid="channels-filter-bar">
             <div data-size="sm" className="control-base flex items-center gap-2 focus-within:border-primary">
               <Search className="h-3.5 w-3.5 text-muted shrink-0" />
-              <input
+              <Input
+                bare
+                size="sm"
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t('chat.search')}
-                className="flex-1 min-w-0 bg-transparent text-body placeholder:text-subtle focus:outline-none"
+                className="flex-1 min-w-0"
               />
               {!lockedChatProjectId && (
                 <button
@@ -4701,7 +4703,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 data-testid="chat-create-project-form"
                 className="px-1 py-1 rounded-lg border border-primary/40 bg-app flex items-center gap-1"
               >
-                <input
+                <Input
+                  bare
+                  size="sm"
                   type="text"
                   data-testid="chat-project-name-input"
                   value={newProjectName}
@@ -4714,7 +4718,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   }}
                   placeholder={tx('conversationsView.project_name')}
                   autoFocus
-                  className="flex-1 min-w-0 bg-transparent px-1.5 py-0.5 text-xs text-body placeholder:text-subtle focus:outline-none"
+                  className="flex-1 min-w-0 text-xs"
                 />
                 <button
                   type="submit"

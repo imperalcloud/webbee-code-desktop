@@ -5,6 +5,7 @@ import type { CloudByollmModel } from '@imperal/ui-kit/work';
 import { UiBadge, useI18n } from '../../lib/ui-helpers';
 import { formatContextTokens, formatModelPrice, getProviderMeta } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
+import { Input } from '@imperal/ui-kit/controls';
 
 export interface ModelPickerProps {
   models: CloudByollmModel[];
@@ -106,7 +107,9 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
         <div className="absolute z-40 mt-1.5 w-full surface-overlay border overflow-hidden">
           <div className="p-2 border-b border-hair flex items-center gap-2 bg-app">
             <Search className="h-3.5 w-3.5 text-muted shrink-0" />
-            <input
+            <Input
+              bare
+              size="sm"
               ref={inputRef}
               type="text"
               value={query}
@@ -114,7 +117,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
               placeholder={
                 tx('modelPicker.search_compatible_models', { modelsCount: models.length })
               }
-              className="w-full bg-transparent text-xs text-body placeholder:text-muted focus:outline-none"
+              className="text-xs"
             />
             {query && (
               <button
