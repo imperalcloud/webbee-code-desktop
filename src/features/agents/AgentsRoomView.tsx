@@ -1,5 +1,5 @@
 import { AgentAccessPanel } from '../../components/AgentAccessPanel';
-import { SidebarSectionHeader, SidebarTop, sidebarIconButtonClass, sidebarSectionClass, useSectionOpen } from '@imperal/ui-kit/shell';
+import { SidebarSectionHeader, SidebarTop, sidebarSectionClass, useSectionOpen } from '@imperal/ui-kit/shell';
 import { EmptyActions } from '@imperal/ui-kit/work';
 import { cleanAgentName } from '@imperal/ui-kit/work';
 import { OPEN_AGENT_EVENT, takeOpenAgentRequest } from '../../lib/openAgentRequest';
@@ -47,7 +47,7 @@ import {
 import type { AgentBoard, AgentLink, AgentNode, AgentsBoardsResponse, AgentsRoomResponse, OrchestraRole, OrchestraRoom, SaveAgentsBoardsResponse } from '@imperal/ui-kit/work';
 import { useI18n, formatUnixRelative, isPreviewRuntime, UiEmpty } from '../../lib/ui-helpers';
 import { currentLocale, tx } from '../../lib/i18n';
-import { Button, IconButton, Input, Select } from '@imperal/ui-kit/controls';
+import { Button, Chip, IconButton, Input, ListRow, SegmentedControl, Select } from '@imperal/ui-kit/controls';
 
 type CanonicalState = 'work' | 'wait' | 'fail' | 'idle';
 
@@ -774,13 +774,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
         placeholder={tx('agentsRoomView.goal_optional')}
         size="sm" />
       <div className="flex justify-end gap-1">
-        <button
-          type="button"
-          onClick={() => setShowCreateOrchestraRoom(false)}
-          className="px-2 py-0.5 rounded text-2xs text-muted hover:text-body"
-        >
+        <Button variant="ghost" size="xs" onClick={() => setShowCreateOrchestraRoom(false)}>
           {tx('agentsRoomView.cancel')}
-        </button>
+        </Button>
         <Button variant="primary"
           type="submit"
           disabled={orchestraBusy === 'open' || !newOrchestraRoomName.trim()}
@@ -809,16 +805,14 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                 : undefined
             }
           >
-            <button
-              type="button"
+            <IconButton
+              size="xs"
+              label={t('chat.refresh')}
+              title={tx('agentsRoomView.refresh_agents')}
+              icon={<RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />}
               onClick={loadAll}
               disabled={loading}
-              className={sidebarIconButtonClass}
-              title={tx('agentsRoomView.refresh_agents')}
-              aria-label={t('chat.refresh')}
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            </button>
+            />
             <IconButton label="Close" icon={<X className="h-3.5 w-3.5" />}
                 onClick={() => setSidebarOpen(false)}
                 size="xs" className="md:hidden" />
@@ -860,13 +854,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                 ))}
               </div>
               <div className="flex justify-end gap-1.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setShowCreateBoard(false)}
-                  className="px-2 py-1 rounded text-xs text-muted hover:text-body"
-                >
+                <Button variant="ghost" size="xs" onClick={() => setShowCreateBoard(false)}>
                   {tx('agentsRoomView.cancel')}
-                </button>
+                </Button>
                 <Button variant="primary"
                   type="submit"
                   disabled={savingBoards || !newBoardName.trim()}
@@ -898,28 +888,24 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               {boardsOpen && (<>
               {newWhatOpen && (
                 <div data-testid="agents-new-what" className="mb-1 rounded-lg border border-hair bg-app/80 p-1 flex flex-col text-xs">
-                  <button
-                    type="button"
+                  <ListRow
+                    size="sm"
+                    title={tx('agentsRoomView.room')}
+                    description={tx('agentsRoomView.agents_work_together_each_with')}
                     onClick={() => {
                       setNewWhatOpen(false);
                       setShowCreateOrchestraRoom(true);
                     }}
-                    className="text-left item-interactive px-2 py-1.5"
-                  >
-                    <div className="text-body font-medium">{tx('agentsRoomView.room')}</div>
-                    <div className="text-2xs text-subtle">{tx('agentsRoomView.agents_work_together_each_with')}</div>
-                  </button>
-                  <button
-                    type="button"
+                  />
+                  <ListRow
+                    size="sm"
+                    title={tx('agentsRoomView.board')}
+                    description={tx('agentsRoomView.just_a_group_of_agents')}
                     onClick={() => {
                       setNewWhatOpen(false);
                       setShowCreateBoard(true);
                     }}
-                    className="text-left item-interactive px-2 py-1.5"
-                  >
-                    <div className="text-body font-medium">{tx('agentsRoomView.board')}</div>
-                    <div className="text-2xs text-subtle">{tx('agentsRoomView.just_a_group_of_agents')}</div>
-                  </button>
+                  />
                 </div>
               )}
               {showCreateOrchestraRoom && roomCreateForm}
@@ -930,26 +916,17 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                 </div>
               )}
 
-              <button
-                type="button"
+              <ListRow
+                size="sm"
+                selected={selectedBoardId === 'all' && !selectedOrchestraRoomId}
+                leading={<Layers className="h-3.5 w-3.5 text-primary shrink-0" />}
+                title={t('agents.all')}
+                meta={<span className="font-mono">{(room?.nodes || []).length}</span>}
                 onClick={() => {
                   setSelectedBoardId('all');
                   setSelectedOrchestraRoomId(null);
                 }}
-                className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors ${
- selectedBoardId === 'all' && !selectedOrchestraRoomId
- ? 'bg-primary/15 text-body font-semibold'
- : 'text-muted hover:bg-card hover:text-body'
- }`}
-              >
-                <span className="inline-flex items-center gap-2 truncate">
-                  <Layers className="h-3.5 w-3.5 text-primary shrink-0" />
-                  <span className="truncate">{t('agents.all')}</span>
-                </span>
-                <span className="text-2xs font-mono text-muted">
-                  {(room?.nodes || []).length}
-                </span>
-              </button>
+              />
 
               {roomRows.map((row) => {
                 const colorObj = BOARD_COLORS.find((cl) => cl.id === row.board?.color) || BOARD_COLORS[0];
@@ -959,32 +936,28 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                   ? selectedBoardId === row.board.id && (!row.room || selectedOrchestraRoomId === row.room.id || !selectedOrchestraRoomId)
                   : selectedOrchestraRoomId === row.room?.id;
                 return (
-                  <button
+                  <ListRow
                     key={row.key}
-                    type="button"
+                    size="sm"
+                    selected={active}
+                    title={row.name}
+                    leading={<span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: row.board ? colorObj.token : 'var(--imp-color-success)' }} />}
+                    meta={
+                      <span className="inline-flex items-center gap-1.5">
+                        {row.room && (
+                          <span className="inline-flex items-center gap-0.5" title={tx('agentsRoomView.room_members')}>
+                            <Users className="h-3 w-3" />
+                            {members}
+                          </span>
+                        )}
+                        {row.board && <span className="font-mono" title={tx('agentsRoomView.agents_on_the_canvas')}>{onCanvas}</span>}
+                      </span>
+                    }
                     onClick={() => {
                       if (row.board) setSelectedBoardId(row.board.id);
                       setSelectedOrchestraRoomId(row.room ? row.room.id : null);
                     }}
-                    title={row.room?.goal || row.board?.goal || undefined}
-                    className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors ${
- active ? 'bg-primary/15 text-body font-semibold' : 'text-muted hover:bg-card hover:text-body'
- }`}
-                  >
-                    <span className="inline-flex items-center gap-2 truncate">
-                      <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: row.board ? colorObj.token : 'var(--imp-color-success)' }} />
-                      <span className="truncate">{row.name}</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-2xs text-muted shrink-0">
-                      {row.room && (
-                        <span className="inline-flex items-center gap-0.5" title={tx('agentsRoomView.room_members')}>
-                          <Users className="h-3 w-3" />
-                          {members}
-                        </span>
-                      )}
-                      {row.board && <span className="font-mono" title={tx('agentsRoomView.agents_on_the_canvas')}>{onCanvas}</span>}
-                    </span>
-                  </button>
+                  />
                 );
               })}
               </>)}
@@ -1038,9 +1011,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                     </div>
                   ))}
                   {visibleLinks.length > 5 && (
-                    <button type="button" onClick={() => setThreadsAll((v) => !v)} className="text-left px-1 text-2xs text-primary hover:underline">
+                    <Button variant="link" size="xs" className="self-start" onClick={() => setThreadsAll((v) => !v)}>
                       {threadsAll ? (tx('agentsRoomView.show_less')) : tx('agentsRoomView.more', { p: visibleLinks.length - 5 })}
-                    </button>
+                    </Button>
                   )}
                 </div>
               )}
@@ -1105,8 +1078,13 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
 
 
             {/* what they do: a small switch over the canvas (owner 12-14), not a section of its own */}
-            <div data-testid="agents-state-filter" className="flex items-center surface p-0.5 border">
-              {(
+            <SegmentedControl
+              data-testid="agents-state-filter"
+              size="xs"
+              aria-label={tx('agentsRoomView.all')}
+              value={stateFilter}
+              onValueChange={(v) => setStateFilter(v)}
+              options={(
                 [
                   ['all', tx('agentsRoomView.all'), boardNodes.length, ''],
                   ['work', tx('agentsRoomView.working_2'), computedCounts.work, 'status-dot-work'],
@@ -1115,21 +1093,17 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                 ] as const
               )
                 .filter(([key, , count]) => key === 'all' || count > 0 || stateFilter === key)
-                .map(([key, label, count, dot]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setStateFilter(key)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors ${
- stateFilter === key ? 'bg-card text-body font-semibold' : 'text-muted hover:text-body'
- }`}
-                  >
-                    {dot && <span className={`status-dot ${dot}`} />}
-                    <span>{label}</span>
-                    {key !== 'all' && <span className="text-2xs text-subtle tabular-nums">{count}</span>}
-                  </button>
-                ))}
-            </div>
+                .map(([key, label, count, dot]) => ({
+                  value: key,
+                  icon: dot ? <span className={`status-dot ${dot}`} /> : undefined,
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      {label}
+                      {key !== 'all' && <span className="text-2xs text-subtle tabular-nums">{count}</span>}
+                    </span>
+                  ),
+                }))}
+            />
 
             {(hiddenAgentsCount > 0 || showAllAgents) && (
               <Button
@@ -1148,32 +1122,16 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               </Button>
             )}
 
-            <div className="flex items-center surface p-0.5 border">
-              <button
-                type="button"
-                onClick={() => setViewMode('canvas')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors ${
- viewMode === 'canvas'
- ? 'bg-card text-body font-semibold'
- : 'text-muted hover:text-body'
- }`}
-              >
-                <Network className="h-3.5 w-3.5" />
-                <span>{t('agents.view_canvas')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('grid')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors ${
- viewMode === 'grid'
- ? 'bg-card text-body font-semibold'
- : 'text-muted hover:text-body'
- }`}
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                <span>{t('agents.view_grid')}</span>
-              </button>
-            </div>
+            <SegmentedControl
+              size="xs"
+              aria-label={t('agents.view_canvas')}
+              value={viewMode}
+              onValueChange={(v) => setViewMode(v)}
+              options={[
+                { value: 'canvas', label: t('agents.view_canvas'), icon: <Network className="h-3.5 w-3.5" /> },
+                { value: 'grid', label: t('agents.view_grid'), icon: <LayoutGrid className="h-3.5 w-3.5" /> },
+              ]}
+            />
           </div>
         </div>
 
@@ -1346,21 +1304,18 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                                 }}
                                 size="sm" className="flex-1 min-w-0"
                                 autoFocus />
-                              <button
-                                type="button"
-                                onClick={() => handleSaveCustomName(node.id)}
-                                className="p-1 text-success"
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                              </button>
+                              <IconButton size="xs" className="text-success" label={tx('conversationsView.save')} icon={<Check className="h-3.5 w-3.5" />} onClick={() => handleSaveCustomName(node.id)} />
                             </div>
                           ) : (
                             <div className="flex items-center gap-1.5 group">
                               <span className="text-xs font-semibold text-body truncate">
                                 {displayName(node)}
                               </span>
-                              <button
-                                type="button"
+                              <IconButton
+                                size="xs"
+                                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                                label={t('agents.rename')}
+                                icon={<Pencil className="h-3 w-3" />}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setEditingNameId(node.id);
@@ -1368,11 +1323,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                                     customNames[node.id] || node.title || node.name || node.id
                                   );
                                 }}
-                                className="opacity-0 group-hover:opacity-100 p-0.5 text-muted hover:text-body transition-opacity"
-                                title={t('agents.rename')}
-                              >
-                                <Pencil className="h-3 w-3" />
-                              </button>
+                              />
                             </div>
                           )}
                           <div className="flex items-center gap-2 mt-1 text-xs text-muted">
@@ -1457,20 +1408,16 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                             {boards.filter((b) => Boolean(b.agents?.[node.id])).slice(0, 3).map((b) => {
                               const onBoard = true;
                               return (
-                                <button
+                                <Chip
                                   key={b.id}
-                                  type="button"
+                                  selected={onBoard}
                                   disabled={savingBoards}
+                                  className="text-2xs"
                                   onClick={() => handleToggleAgentOnBoard(b.id, node.id)}
-                                  className={`px-1.5 py-0.5 rounded border text-2xs transition-colors ${
- onBoard
- ? 'state-selected text-body'
- : 'divide-hairline text-muted hover:text-body'
- }`}
                                 >
                                   {onBoard ? '✓ ' : '+ '}
                                   {b.name}
-                                </button>
+                                </Chip>
                               );
                             })}
                           </div>
@@ -1527,13 +1474,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                     }}
                     size="sm" className="flex-1 min-w-0"
                     autoFocus />
-                  <button
-                    type="button"
-                    onClick={() => handleSaveCustomName(selectedNode.id)}
-                    className="p-1 text-success"
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                  </button>
+                  <IconButton size="xs" className="text-success" label={tx('conversationsView.save')} icon={<Check className="h-3.5 w-3.5" />} onClick={() => handleSaveCustomName(selectedNode.id)} />
                 </div>
               )}
               <div className="font-mono text-2xs text-muted mt-0.5 break-all">
@@ -1625,14 +1566,9 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                   <Layers className="h-3 w-3 text-primary" />
                   <span>{orchestraStringsObj.modalTitle}</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void reloadOrchestraRooms()}
-                  className="text-2xs text-muted hover:text-body transition-colors"
-                  title={orchestraStringsObj.refreshBtn}
-                >
+                <Button variant="ghost" size="xs" title={orchestraStringsObj.refreshBtn} onClick={() => void reloadOrchestraRooms()}>
                   {orchestraStringsObj.refreshBtn}
-                </button>
+                </Button>
               </div>
 
               {orchestraError && (
@@ -1747,20 +1683,15 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                   {boards.map((b) => {
                     const onBoard = Boolean(b.agents?.[selectedNode.id]);
                     return (
-                      <button
+                      <Chip
                         key={b.id}
-                        type="button"
+                        selected={onBoard}
                         disabled={savingBoards}
                         onClick={() => handleToggleAgentOnBoard(b.id, selectedNode.id)}
-                        className={`px-2 py-1 rounded-md border text-xs transition-colors ${
- onBoard
- ? 'state-selected text-body font-medium'
- : 'border-hair bg-app text-muted hover:text-body'
- }`}
                       >
                         {onBoard ? '✓ ' : '+ '}
                         {b.name}
-                      </button>
+                      </Chip>
                     );
                   })}
                 </div>

@@ -24,7 +24,7 @@
   "src/components/ShareStatusBadge.tsx": 10,
   "src/components/SidebarResizeHandle.tsx": 3,
   "src/components/TierChangeNotice.tsx": 5,
-  "src/features/agents/AgentsRoomView.tsx": 54,
+  "src/features/agents/AgentsRoomView.tsx": 43,
   "src/features/apps/AppsView.tsx": 4,
   "src/features/apps/ExtAppView.tsx": 32,
   "src/features/auth/LoginScreen.tsx": 27,
