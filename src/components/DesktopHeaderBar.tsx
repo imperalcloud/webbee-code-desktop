@@ -1023,8 +1023,8 @@ export const DesktopHeaderBar: React.FC = () => {
               className={`rounded-[9px] p-px ${
    isByollmActive
    ? 'bg-gradient-to-r from-success via-primary to-accent'
-   : 'bg-gradient-to-r from-primary via-accent to-fuchsia-500'
-   } ${openMenu === 'byollm' ? 'shadow-[0_0_0_3px_rgba(99,102,241,0.18)]' : ''}`}
+   : 'bg-gradient-to-r from-primary to-accent'
+   } ${openMenu === 'byollm' ? 'ring-[3px] ring-focus/20' : ''}`}
             >
               <button
                 type="button"
