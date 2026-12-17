@@ -1386,12 +1386,13 @@ export const DesktopHeaderBar: React.FC = () => {
                   openBilling?.();
                 }}
                 className="hidden sm:inline-flex font-mono whitespace-nowrap"
-                leading={<Coins className="h-3 w-3 text-primary shrink-0" />}
+                leading={<Coins className={`h-3 w-3 shrink-0 ${balance <= 0 ? 'text-danger' : 'text-primary'}`} />}
                 title={`${tx('desktopHeaderBar.balance')}: ${balance.toLocaleString()} ${tx('desktopHeaderBar.credits')}${
                   wallet?.plan ? ` · ${wallet.plan}` : ''
                 } · ${tx('desktopHeaderBar.press_to_top_up')}`}
               >
-                <span className="tabular-nums">{balance.toLocaleString()}</span>
+                {/* nothing left reads red at a glance, as in the panel (owner 12-18 sync) */}
+                <span className={`tabular-nums ${balance <= 0 ? 'text-danger' : ''}`}>{balance.toLocaleString()}</span>
                 <span className="hidden lg:inline font-sans text-2xs text-muted">{tx('desktopHeaderBar.credits')}</span>
               </Button>
             )}
