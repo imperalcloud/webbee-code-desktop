@@ -69,6 +69,7 @@ import {
   type ShareTarget,
 } from '../coworking/ShareModal';
 import { invokeCommand, listenEvent, isTauriEnvironment, openExternalUrl } from '../../lib/bridge';
+import { applyUsageCharged } from '../../lib/usageCharged';
 import { api } from '../../lib/api';
 import { uploadFileToBus, uploadLocalPathToBus } from '../../lib/files';
 import {
@@ -2070,6 +2071,28 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     },
     [locale]
   );
+
+  // what a turn was charged, live from the account's event stream (owner 12-17: the line is the whole charge, and a
+  // late charge redraws it); after a reconnect the open chat is re-read, so a charge sent meanwhile is not lost
+  useEffect(() => {
+    if (!isTauriEnvironment() || isPreviewRuntime()) return;
+    let disposed = false;
+    const offs: Array<() => void> = [];
+    const keep = (p: Promise<() => void>) => void p.then((off) => (disposed ? off() : offs.push(off))).catch(() => {});
+    keep(listenEvent<Record<string, unknown>>('hub_usage_charged', (data) => setMessages((prev) => applyUsageCharged(prev, data || {}))));
+    keep(
+      listenEvent('hub_events_reconnect', () => {
+        const convId = latestConvIdRef.current;
+        if (convId) void loadMessages(convId);
+      })
+    );
+    void invokeCommand('hub_events_start').catch(() => {});
+    return () => {
+      disposed = true;
+      offs.forEach((off) => off());
+      void invokeCommand('hub_events_stop').catch(() => {});
+    };
+  }, [loadMessages]);
 
   useEffect(() => {
     loadConversations();

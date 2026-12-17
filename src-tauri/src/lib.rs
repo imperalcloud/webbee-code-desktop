@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod chat_files;
 pub mod http_proxy;
+pub mod hub_events;
 pub mod keychain;
 pub mod mobile_bridge;
 pub mod rooms;
@@ -152,6 +153,8 @@ pub fn run() {
             rooms::chat_get_messages,
             rooms::chat_start_turn_stream,
             rooms::chat_stop_turn_stream,
+            hub_events::hub_events_start,
+            hub_events::hub_events_stop,
             rooms::activate_conversation,
             rooms::rename_conversation,
             rooms::update_conversation,
@@ -274,6 +277,8 @@ pub fn run() {
             rooms::chat_get_messages,
             rooms::chat_start_turn_stream,
             rooms::chat_stop_turn_stream,
+            hub_events::hub_events_start,
+            hub_events::hub_events_stop,
             rooms::activate_conversation,
             rooms::rename_conversation,
             rooms::update_conversation,

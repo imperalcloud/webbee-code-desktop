@@ -148,7 +148,7 @@ pub(crate) fn build_http_client() -> Result<Client, String> {
     Ok(SHARED_CLIENT.get_or_init(|| created).clone())
 }
 
-fn build_sse_http_client() -> Result<Client, String> {
+pub(crate) fn build_sse_http_client() -> Result<Client, String> {
     static SHARED_SSE_CLIENT: OnceLock<Client> = OnceLock::new();
     if let Some(c) = SHARED_SSE_CLIENT.get() {
         return Ok(c.clone());

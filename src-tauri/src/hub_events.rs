@@ -1,0 +1,117 @@
+//! The account's hub event stream (GET /v1/events/stream), read for the one thing the desktop needs from it now:
+//! `usage_charged` - what a turn was charged, re-sent when a late charge lands (kernel usage_breakdown, owner 12-17:
+//! the line under an answer must be the whole charge, not the first part). Plain SSE, data-only frames of JSON;
+//! the first frame is `connected`, comment lines are heartbeats. Only usage_charged frames reach the window
+//! (event `hub_usage_charged`); after every reconnect the window hears `hub_events_reconnect` and re-reads the chat.
+
+use crate::rooms::{build_sse_http_client, force_refresh_token, resolve_gateway_and_token};
+use serde_json::Value;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter};
+use tokio::task::JoinHandle;
+
+fn running() -> &'static Mutex<Option<JoinHandle<()>>> {
+    static RUNNING: OnceLock<Mutex<Option<JoinHandle<()>>>> = OnceLock::new();
+    RUNNING.get_or_init(|| Mutex::new(None))
+}
+
+/// The frame the window cares about: action usage_charged with a msg_id.
+pub(crate) fn usage_charged_of(frame: &Value) -> Option<&Value> {
+    if frame.get("action").and_then(Value::as_str) != Some("usage_charged") {
+        return None;
+    }
+    let data = frame.get("data")?;
+    data.get("msg_id").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+    Some(data)
+}
+
+async fn read_once(app: &AppHandle) -> Result<(), String> {
+    let (gw, mut bearer) = resolve_gateway_and_token(None).await?;
+    let client = build_sse_http_client()?;
+    let url = format!("{}/v1/events/stream", gw);
+    let mut resp = client.get(&url).bearer_auth(&bearer).header("Accept", "text/event-stream").send().await.map_err(|e| e.to_string())?;
+    if resp.status().as_u16() == 401 {
+        if let Some(fresh) = force_refresh_token(&gw).await {
+            bearer = fresh;
+            resp = client.get(&url).bearer_auth(&bearer).header("Accept", "text/event-stream").send().await.map_err(|e| e.to_string())?;
+        }
+    }
+    if !resp.status().is_success() {
+        return Err(format!("events stream HTTP {}", resp.status().as_u16()));
+    }
+    let _ = app.emit("hub_events_reconnect", ());
+    let mut buffer = String::new();
+    let mut data_lines: Vec<String> = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        buffer.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(pos) = buffer.find('\n') {
+            let line = buffer[..pos].trim_end_matches('\r').to_string();
+            buffer.drain(..=pos);
+            if line.is_empty() {
+                if !data_lines.is_empty() {
+                    let raw = data_lines.join("\n");
+                    data_lines.clear();
+                    if let Ok(frame) = serde_json::from_str::<Value>(&raw) {
+                        if let Some(data) = usage_charged_of(&frame) {
+                            let _ = app.emit("hub_usage_charged", data.clone());
+                        }
+                    }
+                }
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("data:") {
+                data_lines.push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+            }
+            // comments (heartbeats), id:, event: and retry: lines carry nothing the desktop uses
+        }
+    }
+    Ok(())
+}
+
+/// Start (or restart) reading the account's event stream. Idempotent: a running reader is replaced.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn hub_events_start(app: AppHandle) -> Result<bool, String> {
+    let handle = tokio::spawn(async move {
+        let mut backoff = 2u64;
+        loop {
+            match read_once(&app).await {
+                Ok(()) => backoff = 2,
+                Err(_) => backoff = (backoff * 2).min(60),
+            }
+            tokio::time::sleep(Duration::from_secs(backoff)).await;
+        }
+    });
+    if let Ok(mut slot) = running().lock() {
+        if let Some(old) = slot.replace(handle) {
+            old.abort();
+        }
+    }
+    Ok(true)
+}
+
+/// Stop reading (the chat view closed, or sign-out).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn hub_events_stop() -> Result<bool, String> {
+    if let Ok(mut slot) = running().lock() {
+        if let Some(old) = slot.take() {
+            old.abort();
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::usage_charged_of;
+    use serde_json::json;
+
+    #[test]
+    fn passes_only_usage_charged_with_a_msg_id() {
+        let ok = json!({"scope": "hub", "action": "usage_charged", "data": {"msg_id": "m1", "credits": 219}});
+        assert_eq!(usage_charged_of(&ok).and_then(|d| d.get("credits")).and_then(|v| v.as_i64()), Some(219));
+        assert!(usage_charged_of(&json!({"type": "connected", "tenant_id": "t"})).is_none());
+        assert!(usage_charged_of(&json!({"action": "usage_charged", "data": {"credits": 1}})).is_none());
+        assert!(usage_charged_of(&json!({"action": "bell", "data": {"msg_id": "m1"}})).is_none());
+    }
+}
