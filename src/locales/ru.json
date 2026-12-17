@@ -2310,5 +2310,17 @@
   "view.timeline": "Лента",
   "loginScreen.use_cli_session": "Войти через сессию CLI",
   "loginScreen.show_password": "Показать пароль",
-  "loginScreen.hide_password": "Скрыть пароль"
+  "loginScreen.hide_password": "Скрыть пароль",
+  "unifiedSecurityCenter.approve_device_key": "Одобрить новый ключ устройства",
+  "unifiedSecurityCenter.device_key_address": "Адрес: {ip}",
+  "unifiedSecurityCenter.device_key_another_device": "Другое устройство",
+  "unifiedSecurityCenter.device_key_confirm": "Одобряй, только если этот вход начал ты сам. Проверь адрес и время выше.",
+  "unifiedSecurityCenter.device_key_confirm_cancel": "Отмена",
+  "unifiedSecurityCenter.device_key_confirm_yes": "Да, это я - одобрить",
+  "unifiedSecurityCenter.device_key_expires": "истекает через {minutes} мин",
+  "unifiedSecurityCenter.device_key_kind": "Тип ключа: {kind}",
+  "unifiedSecurityCenter.device_key_request": "Устройство, которое называет себя «{device}», просит новый ключ устройства для подтверждения действий",
+  "unifiedSecurityCenter.device_key_request_unnamed": "Устройство просит новый ключ устройства для подтверждения действий",
+  "unifiedSecurityCenter.device_key_signed_in": "Вход начат: {time}",
+  "unifiedSecurityCenter.device_key_this_device": "Это устройство"
 }

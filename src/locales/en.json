@@ -2295,5 +2295,17 @@
   "view.timeline": "Timeline",
   "loginScreen.use_cli_session": "Use CLI session",
   "loginScreen.show_password": "Show password",
-  "loginScreen.hide_password": "Hide password"
+  "loginScreen.hide_password": "Hide password",
+  "unifiedSecurityCenter.approve_device_key": "Approve the new device key",
+  "unifiedSecurityCenter.device_key_address": "Address: {ip}",
+  "unifiedSecurityCenter.device_key_another_device": "Another device",
+  "unifiedSecurityCenter.device_key_confirm": "Only approve if you started this sign-in yourself. Check the address and time above.",
+  "unifiedSecurityCenter.device_key_confirm_cancel": "Cancel",
+  "unifiedSecurityCenter.device_key_confirm_yes": "Yes, I started it - approve",
+  "unifiedSecurityCenter.device_key_expires": "expires in {minutes} min",
+  "unifiedSecurityCenter.device_key_kind": "Key type: {kind}",
+  "unifiedSecurityCenter.device_key_request": "A device that calls itself \"{device}\" asks to use a new device key to approve actions",
+  "unifiedSecurityCenter.device_key_request_unnamed": "A device asks to use a new device key to approve actions",
+  "unifiedSecurityCenter.device_key_signed_in": "Sign-in started: {time}",
+  "unifiedSecurityCenter.device_key_this_device": "This device"
 }
