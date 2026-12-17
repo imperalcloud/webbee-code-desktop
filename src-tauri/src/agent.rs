@@ -589,6 +589,25 @@ async fn post_gateway_json_with_timeout(
     Ok((status, val))
 }
 
+/// A refused session start as the window reads it: "Gateway HTTP <status> [<code>]: <message>". The gateway's
+/// detail is a string or an object {error, message} (owner 12-18: zero credits answers 402 with
+/// {"error":"insufficient_credits","message":"You have no credits left. Top up at ..."}). The window shows the message
+/// and picks the top-up by the code, never by the wording.
+pub(crate) fn start_refusal_text(status: u16, resp: &Value) -> String {
+    let detail = resp.get("detail").unwrap_or(&Value::Null);
+    let code = detail.get("error").and_then(Value::as_str).unwrap_or("");
+    let message = detail
+        .as_str()
+        .or_else(|| detail.get("message").and_then(Value::as_str))
+        .or_else(|| resp.get("message").and_then(Value::as_str))
+        .unwrap_or("Failed to start agent session");
+    if code.is_empty() {
+        format!("Gateway HTTP {}: {}", status, message)
+    } else {
+        format!("Gateway HTTP {} [{}]: {}", status, code, message)
+    }
+}
+
 async fn post_gateway_json(
     client: &Client,
     url: &str,
@@ -1115,12 +1134,7 @@ pub async fn start_agent_turn(
     }
 
     if !(200..300).contains(&status) {
-        let detail = resp_val
-            .get("detail")
-            .or_else(|| resp_val.get("message"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("Failed to start agent session");
-        return Err(format!("Gateway HTTP {}: {}", status, detail));
+        return Err(start_refusal_text(status, &resp_val));
     }
 
     let session_id = resp_val
@@ -1996,6 +2010,17 @@ pub async fn set_agent_tier(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_start_keeps_the_gateways_code_and_message() {
+        let out_of_credits = json!({"detail": {"error": "insufficient_credits", "message": "You have no credits left."}});
+        assert_eq!(
+            start_refusal_text(402, &out_of_credits),
+            "Gateway HTTP 402 [insufficient_credits]: You have no credits left."
+        );
+        assert_eq!(start_refusal_text(403, &json!({"detail": "forbidden"})), "Gateway HTTP 403: forbidden");
+        assert_eq!(start_refusal_text(500, &json!({})), "Gateway HTTP 500: Failed to start agent session");
+    }
 
     #[test]
     fn test_capabilities_name_proof_labels_and_late_final() {

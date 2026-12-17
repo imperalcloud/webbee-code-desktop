@@ -117,7 +117,7 @@ import {
   strictRaised,
 } from '../../lib/proofs';
 import { nextUsage, spendNote, turnFooterLine } from '@imperal/ui-kit/work';
-import { friendlyChatError, runFrame } from '../../lib/runFrames';
+import { friendlyChatError, readStartRefusal, runFrame } from '../../lib/runFrames';
 import { clampHistoryWidth } from '../../lib/uiLayout';
 import { SidebarResizeHandle } from '../../components/SidebarResizeHandle';
 import {
@@ -1737,6 +1737,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         }));
         if (fullRunId) onActiveSessionChange?.(fullRunId);
       } catch (err) {
+        const raw = err instanceof Error ? err.message : String(err);
+        const refusal = readStartRefusal(raw);
+        // out of credits (gateway 402 insufficient_credits, owner 12-18): the gateway's own words and a top-up,
+        // as a stop notice - not a generic "could not start"
+        const outOfCredits = refusal?.code === 'insufficient_credits';
         updateAgentSession(sessionId, (s) => ({
           ...s,
           running: false,
@@ -1745,7 +1750,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             {
               id: `err_turn_${Date.now()}`,
               kind: 'error',
-              text: `${t('machine.err_start_task')} ${err instanceof Error ? err.message : String(err)}`,
+              text: outOfCredits
+                ? refusal.message
+                : `${t('machine.err_start_task')} ${refusal && refusal.status === 402 ? refusal.message : raw}`,
+              ...(outOfCredits ? { stopReason: 'credits_exhausted', summary: refusal.message } : {}),
               timestamp: Date.now(),
             },
           ],

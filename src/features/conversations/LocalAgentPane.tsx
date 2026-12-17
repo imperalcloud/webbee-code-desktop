@@ -1495,6 +1495,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       key={item.id}
                       reason={item.stopReason}
                       words={item.text || ''}
+                      gatewayWords={item.summary}
                       canContinue={!session.running}
                       onTopUp={() => window.dispatchEvent(new Event('webbee-open-billing'))}
                       onContinue={() =>

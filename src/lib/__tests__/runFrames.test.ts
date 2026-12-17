@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { translate } from '../i18n';
-import { friendlyChatError, isOutOfCredits, runFrame, stopReportLines } from '../runFrames';
+import { friendlyChatError, isOutOfCredits, readStartRefusal, runFrame, stopReportLines } from '../runFrames';
 import { isAgentMessage, parseAgentMessage } from '@imperal/ui-kit/work';
+
+describe('a refused agent start', () => {
+  it('keeps the gateway code and its own message (402 insufficient_credits)', () => {
+    expect(readStartRefusal('Gateway HTTP 402 [insufficient_credits]: You have no credits left. Top up at panel.imperal.io')).toEqual({
+      status: 402,
+      code: 'insufficient_credits',
+      message: 'You have no credits left. Top up at panel.imperal.io',
+    });
+  });
+  it('reads a refusal without a code, and nothing from other errors', () => {
+    expect(readStartRefusal('Gateway HTTP 403: forbidden')).toEqual({ status: 403, code: '', message: 'forbidden' });
+    expect(readStartRefusal('network down')).toBeNull();
+  });
+});
 
 const en = (k: string) => translate('en', k);
 const ru = (k: string) => translate('ru', k);

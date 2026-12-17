@@ -14,7 +14,9 @@ export const AgentStopNotice: React.FC<{
   canContinue: boolean;
   onTopUp: () => void;
   onContinue: () => void;
-}> = ({ reason, words, canContinue, onTopUp, onContinue }) => {
+  /** the gateway's own words when it refused to start (detail.message) */
+  gatewayWords?: string;
+}> = ({ reason, words, canContinue, onTopUp, onContinue, gatewayWords }) => {
   if (reason === 'user_stop') {
     return (
       <div className="px-10 text-2xs text-subtle" data-testid="agent-stop-user">
@@ -43,8 +45,10 @@ export const AgentStopNotice: React.FC<{
           {credits ? <Wallet className="h-3.5 w-3.5 text-warning shrink-0" /> : <CircleStop className="h-3.5 w-3.5 text-warning shrink-0" />}
           {title}
         </div>
+        {/* a refused start carries the gateway's own words (owner 12-18: 402 insufficient_credits): shown as given */}
+        {gatewayWords && <div className="mt-1 text-xs text-muted whitespace-pre-wrap">{gatewayWords}</div>}
         {hint && <div className="mt-1 text-xs text-muted">{hint}</div>}
-        {!hint && words && <div className="mt-1 text-xs text-muted whitespace-pre-wrap">{words}</div>}
+        {!hint && !gatewayWords && words && <div className="mt-1 text-xs text-muted whitespace-pre-wrap">{words}</div>}
         {(credits || reason === 'spend_limit') && (
           <div className="mt-2 flex items-center gap-2">
             {credits && (

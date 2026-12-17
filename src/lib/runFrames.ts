@@ -169,6 +169,17 @@ export function runFrame(evt: Record<string, unknown>, t: T): RunFrameResult | n
   }
 }
 
+/**
+ * A refused agent start as the Rust side words it (agent.rs start_refusal_text): "Gateway HTTP <status> [<code>]:
+ * <message>". The gateway's own message is shown as it is; the code - not the wording - says it is a top-up
+ * (owner 12-18: insufficient_credits).
+ */
+export function readStartRefusal(raw: string): { status: number; code: string; message: string } | null {
+  const m = /^Gateway HTTP (\d{3})(?: \[([a-z0-9_]+)\])?: ([\s\S]*)$/.exec(raw.trim());
+  if (!m) return null;
+  return { status: Number(m[1]), code: m[2] || '', message: m[3].trim() };
+}
+
 /** A chat error as the person should read it: an out-of-credits answer (HTTP 402, "insufficient credits" from the
  * gateway or the provider) becomes the one clear top-up message instead of the raw gateway text; anything else
  * stays as it was. */
