@@ -148,7 +148,40 @@ export function normalizeConfirmationGate(raw: unknown): ConfirmationGate | null
   };
 }
 
-export function normalizeActiveSession(raw: unknown): ActiveSession | null {
+/**
+ * A session's device key as the gateway lists it (states_of in device_keys.py): has_key, key_kind, device_name, and
+ * pending_id when a new key waits to be approved (owner 12-17: a second Mac signing in must show up in the open
+ * desktop's Security). Kept here until the kit's ActiveSession carries it.
+ */
+export interface SessionDeviceKey {
+  has_key?: boolean;
+  key_kind?: string;
+  device_name?: string;
+  pending_id?: string | null;
+}
+
+export type SessionWithDeviceKey = ActiveSession & { device_key?: SessionDeviceKey };
+
+/** GET /v1/auth/sessions/device-key/pending/{id}: when the waiting key asked (it expires 600 s after). */
+export interface PendingDeviceKeyView {
+  pending_id: string;
+  device_name?: string;
+  key_kind?: string;
+  created_at?: number | string;
+}
+
+function normalizeDeviceKey(raw: unknown): SessionDeviceKey | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  return {
+    has_key: typeof obj.has_key === 'boolean' ? obj.has_key : undefined,
+    key_kind: asString(obj.key_kind),
+    device_name: asString(obj.device_name),
+    pending_id: asString(obj.pending_id) ?? null,
+  };
+}
+
+export function normalizeActiveSession(raw: unknown): SessionWithDeviceKey | null {
   const obj = asRecord(raw);
   const sessionId = asString(obj.session_id) ?? asString(obj.id);
   if (!sessionId) return null;
@@ -184,6 +217,7 @@ export function normalizeActiveSession(raw: unknown): ActiveSession | null {
         : undefined,
     is_current: Boolean(obj.is_current ?? obj.current),
     scopes,
+    device_key: normalizeDeviceKey(obj.device_key),
   };
 }
 
@@ -657,7 +691,7 @@ export class VerificationApiClient {
   }
 
   /** GET /v1/auth/sessions */
-  async listSessions(): Promise<ActiveSession[]> {
+  async listSessions(): Promise<SessionWithDeviceKey[]> {
     const raw = await this.request<unknown>('/v1/auth/sessions', { method: 'GET' });
     const root = asRecord(raw);
     const list = Array.isArray(raw)
@@ -669,8 +703,22 @@ export class VerificationApiClient {
           : [];
     return list
       .map(normalizeActiveSession)
-      .filter((item): item is ActiveSession => item !== null)
+      .filter((item): item is SessionWithDeviceKey => item !== null)
       .sort((a, b) => Number(b.is_current) - Number(a.is_current));
+  }
+
+  /** GET /v1/auth/sessions/device-key/pending/{pending_id}: the waiting key's own view (when it asked). */
+  async getPendingDeviceKey(pendingId: string): Promise<PendingDeviceKeyView | null> {
+    const id = pendingId.trim();
+    if (!id) return null;
+    const raw = asRecord(await this.request<unknown>(`/v1/auth/sessions/device-key/pending/${encodeURIComponent(id)}`, { method: 'GET' }));
+    const created = raw.created_at;
+    return {
+      pending_id: asString(raw.pending_id) ?? id,
+      device_name: asString(raw.device_name),
+      key_kind: asString(raw.key_kind),
+      created_at: typeof created === 'number' || typeof created === 'string' ? created : undefined,
+    };
   }
 
   /** POST /v1/auth/sessions/{session_id}/revoke */

@@ -3,6 +3,7 @@ import {
   VerificationApiClient,
   VerificationApiError,
   buildPreviewVerificationSnapshot,
+  normalizeActiveSession,
   normalizeDeviceUserCode,
 } from '../verificationApi';
 
@@ -493,3 +494,18 @@ describe('a working live session wins over its room record', () => {
   });
 });
 
+
+describe('a session\'s device key', () => {
+  it('keeps a pending key, so the open desktop can show the device that waits', () => {
+    const s = normalizeActiveSession({
+      session_id: 's2',
+      device_key: { has_key: false, key_kind: 'secure_enclave', device_name: 'MacBook Air', pending_id: 'pk_1' },
+    });
+    expect(s?.device_key).toEqual({ has_key: false, key_kind: 'secure_enclave', device_name: 'MacBook Air', pending_id: 'pk_1' });
+  });
+
+  it('reads no pending when the gateway sends none', () => {
+    expect(normalizeActiveSession({ session_id: 's1', device_key: { has_key: true } })?.device_key?.pending_id).toBeNull();
+    expect(normalizeActiveSession({ session_id: 's1' })?.device_key).toBeUndefined();
+  });
+});
