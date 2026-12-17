@@ -93,15 +93,15 @@ export const QuitGuard: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center p-4" data-testid="quit-guard">
-      <div className="absolute inset-0 scrim backdrop-blur-sm" onClick={() => !busy && setOpen(false)} />
+      <div className="absolute inset-0 z-0 scrim backdrop-blur-sm" onClick={() => !busy && setOpen(false)} />
       <div role="dialog" aria-modal="true" className="relative w-full max-w-md surface-overlay border p-5 flex flex-col gap-4">
         <IconButton label={tx('quitGuard.cancel_do_not_quit')} icon={<X className="h-4 w-4" />}
           onClick={() => setOpen(false)}
           disabled={busy}
           size="xs" className="absolute top-3 right-3" />
         <div className="flex items-start gap-3">
-          <div className="h-9 w-9 rounded-xl bg-primary/15 flex items-center justify-center shrink-0">
-            <LogOut className="h-4 w-4 text-primary" />
+          <div className="icon-tile icon-tile-primary">
+            <LogOut className="h-4 w-4" />
           </div>
           <div className="min-w-0">
             <h3 className="text-sm font-semibold text-body">{tx('quitGuard.quit_webbee')}</h3>

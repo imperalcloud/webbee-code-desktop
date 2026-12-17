@@ -220,7 +220,7 @@ export function TerminalTab({
 
   return (
     <div
-      className={`flex flex-col h-full w-full overflow-hidden bg-panel ${
+      className={`flex flex-col h-full w-full overflow-hidden pane-panel ${
  compact ? '' : 'card-shape divide-hairline'
  }`}
     >

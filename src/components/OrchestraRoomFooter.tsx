@@ -308,7 +308,7 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
       ) : (
         <footer
           data-testid="desktop-footer"
-          className="min-h-[52px] border-t divide-hairline bg-panel px-3 py-1 flex items-center justify-between gap-3 shrink-0 select-none text-xs"
+          className="min-h-[52px] border-t divide-hairline pane-panel px-3 py-1 flex items-center justify-between gap-3 shrink-0 select-none text-xs"
         >
           <div className="flex items-center gap-2 min-w-0 flex-1 md:flex-initial md:shrink-0">
             {/* Model chip — mirrors terminal footer layout (room chip sits right next to model) */}

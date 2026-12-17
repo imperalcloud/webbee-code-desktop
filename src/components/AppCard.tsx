@@ -149,7 +149,7 @@ export const AppCard: React.FC<AppCardProps> = ({
 
 /** The icon tile for items without an app icon (MCP servers); same size as the UI kit app icon. */
 export const AppCardIconBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-primary/30 bg-primary/15 text-primary">
+  <div className="icon-tile icon-tile-primary">
     {children}
   </div>
 );

@@ -120,7 +120,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
   };
 
   return (
-    <div className="h-full w-full overflow-y-auto bg-app p-4 md:p-6">
+    <div className="h-full w-full overflow-y-auto pane-app p-4 md:p-6">
       <div className="max-w-5xl mx-auto flex flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

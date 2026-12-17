@@ -974,7 +974,7 @@ export const DesktopHeaderBar: React.FC = () => {
                       })
                     : tx('desktopHeaderBar.imperal_ai_answers_the_best')
                 }
-                className="h-[26px] px-2 sm:px-2.5 rounded-[8px] bg-panel hover:bg-card inline-flex items-center gap-1.5 text-xs whitespace-nowrap transition-colors"
+                className="h-[26px] px-2 sm:px-2.5 rounded-[8px] pane-panel hover:bg-card inline-flex items-center gap-1.5 text-xs whitespace-nowrap transition-colors"
               >
                 {isByollmActive ? (
                   <KeyRound className="h-3.5 w-3.5 text-success shrink-0" />
@@ -1217,7 +1217,7 @@ export const DesktopHeaderBar: React.FC = () => {
 
                   <div className="flex flex-col gap-1.5">
                     <label
-                      className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-hair bg-app cursor-pointer ${
+                      className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-hair pane-app cursor-pointer ${
    !twoStep.enabled ? 'opacity-55' : ''
    }`}
                     >
@@ -1241,7 +1241,7 @@ export const DesktopHeaderBar: React.FC = () => {
                     </label>
 
                     <label
-                      className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-hair bg-app cursor-pointer ${
+                      className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-hair pane-app cursor-pointer ${
    !twoStep.enabled ? 'opacity-55' : ''
    }`}
                     >

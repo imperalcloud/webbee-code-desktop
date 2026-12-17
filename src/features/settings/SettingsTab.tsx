@@ -520,10 +520,10 @@ export function SettingsTab({
   ];
 
   return (
-    <div className="flex flex-col md:flex-row h-full w-full bg-app overflow-hidden">
+    <div className="flex flex-col md:flex-row h-full w-full pane-app overflow-hidden">
       {/* Left Settings Navigation */}
       {/* the one layout of every screen (components/SidebarSection): same sidebar width, top, rows and page bar */}
-      <aside className="w-full md:w-72 border-b md:border-b-0 md:border-r divide-hairline bg-panel flex flex-col shrink-0">
+      <aside className="w-full md:w-72 border-b md:border-b-0 md:border-r divide-hairline pane-panel flex flex-col shrink-0">
         <div className={`${PAGE_BAR_H} px-4 border-b divide-hairline flex flex-col justify-center shrink-0`}>
           <h2 className="text-sm font-semibold text-body">{t('settings.title')}</h2>
           <p className="hidden md:block text-xs text-muted truncate">{t('settings.subtitle')}</p>
@@ -563,7 +563,7 @@ export function SettingsTab({
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Sticky Action Bar */}
-        <div className={`${PAGE_BAR_H} px-4 sm:px-6 border-b divide-hairline bg-panel flex items-center justify-between gap-3 shrink-0`}>
+        <div className={`${PAGE_BAR_H} px-4 sm:px-6 border-b divide-hairline pane-panel flex items-center justify-between gap-3 shrink-0`}>
           <div className="flex items-center gap-2 min-w-0">
             {savedToast && (
               <span className="inline-flex items-center gap-1.5 text-xs text-body">

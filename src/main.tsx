@@ -35,8 +35,8 @@ class RootErrorBoundary extends React.Component<
   render() {
     if (this.state.error) {
       return (
-        <div className="h-screen w-screen flex flex-col bg-app text-body select-text">
-          <div data-macos-titlebar data-tauri-drag-region className="h-11 w-full shrink-0 border-b divide-hairline bg-panel" />
+        <div className="h-screen w-screen flex flex-col pane-app text-body select-text">
+          <div data-macos-titlebar data-tauri-drag-region className="h-11 w-full shrink-0 border-b divide-hairline pane-panel" />
           <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
             <div className="text-sm font-semibold text-body">Webbee Desktop encountered a render error</div>
             <pre className="max-w-xl w-full overflow-auto surface border p-3 text-left text-xs font-mono text-muted">

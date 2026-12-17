@@ -584,8 +584,8 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
   useGlobalLoadingWhile(Boolean(loading || actionBusy || rightLoading));
 
   return (
-    <div data-testid="ext-app-view" className="relative flex flex-col h-full w-full bg-app overflow-hidden">
-      <header className="px-4 sm:px-6 py-3 border-b divide-hairline bg-panel flex items-center justify-between gap-3 shrink-0">
+    <div data-testid="ext-app-view" className="relative flex flex-col h-full w-full pane-app overflow-hidden">
+      <header className="px-4 sm:px-6 py-3 border-b divide-hairline pane-panel flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <Button
             onClick={onBack}
@@ -801,7 +801,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         </div>
 
         {hasRightDrawer && rightOpen && (
-          <aside className="w-[300px] lg:w-[340px] shrink-0 border-l divide-hairline bg-panel flex flex-col overflow-hidden">
+          <aside className="w-[300px] lg:w-[340px] shrink-0 border-l divide-hairline pane-panel flex flex-col overflow-hidden">
             <div className="px-3.5 py-2.5 border-b divide-hairline flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-body truncate">
                 {panels.right?.title || (tx('extAppView.settings_secrets'))}

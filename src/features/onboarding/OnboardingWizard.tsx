@@ -170,7 +170,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       <div className="w-full max-w-2xl max-h-[90vh] flex flex-col surface-overlay border overflow-hidden">
         <div className="px-5 py-4 border-b divide-hairline flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-9 w-9 rounded-xl bg-primary/15 border border-primary/35 flex items-center justify-center text-primary shrink-0">
+            <div className="icon-tile icon-tile-primary">
               <Sparkles className="h-4 w-4" />
             </div>
             <div className="min-w-0">

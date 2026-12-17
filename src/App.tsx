@@ -334,7 +334,7 @@ function DesktopWorkspaceFrame({
 
   return (
     <div
-      className="desktop-window-frame bg-app text-body"
+      className="desktop-window-frame pane-app text-body"
       data-shell-compact="true"
     >
       <DWorkspaceShell
@@ -1453,10 +1453,10 @@ export function App() {
     return (
       <I18nProvider language={settings.language}>
         <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
-          <div className="h-screen w-screen flex flex-col bg-app text-body overflow-hidden">
+          <div className="h-screen w-screen flex flex-col pane-app text-body overflow-hidden">
             <header
               data-macos-titlebar
-              className="h-12 px-4 border-b divide-hairline bg-panel flex items-center justify-between gap-3 shrink-0"
+              className="h-12 px-4 border-b divide-hairline pane-panel flex items-center justify-between gap-3 shrink-0"
             >
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-primary" />

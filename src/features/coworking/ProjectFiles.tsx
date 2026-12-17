@@ -341,7 +341,7 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
       </aside>
 
       <section
-        className={`flex-1 min-w-0 flex flex-col ${dragOver ? 'ring-2 ring-inset ring-primary' : ''}`}
+        className={`flex-1 min-w-0 flex flex-col ${dragOver ? 'drop-target' : ''}`}
         onDragOver={(e) => {
           if (!canWrite) return;
           e.preventDefault();

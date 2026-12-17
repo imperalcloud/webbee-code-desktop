@@ -47,7 +47,7 @@ import {
 import type { AgentBoard, AgentLink, AgentNode, AgentsBoardsResponse, AgentsRoomResponse, OrchestraRole, OrchestraRoom, SaveAgentsBoardsResponse } from '@imperal/ui-kit/work';
 import { useI18n, formatUnixRelative, isPreviewRuntime, UiEmpty } from '../../lib/ui-helpers';
 import { currentLocale, tx } from '../../lib/i18n';
-import { Button, Chip, IconButton, Input, ListRow, SegmentedControl, Select } from '@imperal/ui-kit/controls';
+import { Button, Chip, ColorSwatch, IconButton, Input, ListRow, SegmentedControl, Select } from '@imperal/ui-kit/controls';
 
 type CanonicalState = 'work' | 'wait' | 'fail' | 'idle';
 
@@ -789,10 +789,10 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
   );
 
   return (
-    <div className="flex h-full w-full bg-app overflow-hidden relative">
+    <div className="flex h-full w-full pane-app overflow-hidden relative">
       {/* Left sidebar: Boards & Status Filters */}
       {sidebarOpen && (
-        <aside className="w-72 shrink-0 bg-panel border-r divide-hairline flex flex-col overflow-hidden z-20 max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:shadow-2xl">
+        <aside className="w-72 shrink-0 pane-panel border-r divide-hairline flex flex-col overflow-hidden z-20 max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:shadow-2xl">
           <SidebarTop
             primary={
               onDeployLocal
@@ -838,18 +838,12 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                 size="sm" />
               <div className="flex items-center gap-1.5">
                 {BOARD_COLORS.map((c) => (
-                  <button
+                  <ColorSwatch
                     key={c.id}
-                    type="button"
                     onClick={() => setNewBoardColor(c.id)}
-                    className={`h-5 w-5 rounded-full flex items-center justify-center border transition-transform ${
- newBoardColor === c.id
- ? 'border-body scale-110'
- : 'border-transparent opacity-75 hover:opacity-100'
- }`}
-                    style={{ backgroundColor: c.token }}
-                    title={tx(`agentsRoomView.color.${c.id}`)}
-                    aria-label={tx(`agentsRoomView.color.${c.id}`)}
+                    color={c.token}
+                    label={tx(`agentsRoomView.color.${c.id}`)}
+                    selected={newBoardColor === c.id}
                   />
                 ))}
               </div>
@@ -1026,7 +1020,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
       {/* Main Room area */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Top bar: the same height as every page bar (components/SidebarSection PAGE_BAR_H) */}
-        <div className="min-h-14 px-4 py-2 border-b divide-hairline bg-panel flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="min-h-14 px-4 py-2 border-b divide-hairline pane-panel flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <Button
               onClick={() => setSidebarOpen((v) => !v)}
@@ -1434,7 +1428,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
 
       {/* Detail Inspector drawer when a node is selected */}
       {selectedNode && (
-        <aside className="w-[300px] shrink-0 bg-panel border-l divide-hairline flex flex-col overflow-hidden z-20 max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:shadow-2xl">
+        <aside className="w-[300px] shrink-0 pane-panel border-l divide-hairline flex flex-col overflow-hidden z-20 max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:shadow-2xl">
           <div className="px-4 py-3 border-b divide-hairline flex items-center justify-between">
             <span className="text-xs font-semibold text-body truncate">
               {t('agents.inspector')}

@@ -4213,7 +4213,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             {isConfirmingDelete && (
               <div
                 data-testid={`conv-delete-confirm-${conv.id}`}
-                className="mt-1.5 pt-1.5 border-t border-danger/30 flex items-center justify-between gap-1.5 text-xs"
+                className="mt-1.5 pt-1.5 border-t divide-danger flex items-center justify-between gap-1.5 text-xs"
               >
                 <span className="text-danger font-medium truncate">
                   {tx('conversationsView.delete_chat')}
@@ -4340,7 +4340,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         {isConfirmingAgentClose && (
           <div
             data-testid={`agent-delete-confirm-${sess.id}`}
-            className="mt-1.5 pt-1.5 border-t border-danger/30 flex items-center justify-between gap-1.5 text-xs"
+            className="mt-1.5 pt-1.5 border-t divide-danger flex items-center justify-between gap-1.5 text-xs"
           >
             <span className="text-danger font-medium truncate">{tx('conversationsView.close_agent')}</span>
             <div className="flex items-center gap-1 shrink-0">
@@ -4449,12 +4449,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       : null;
 
   return (
-    <div className="flex h-full min-h-0 w-full bg-app overflow-hidden relative">
+    <div className="flex h-full min-h-0 w-full pane-app overflow-hidden relative">
       {/* Floating ghost pill when dragging a conversation thread across sidebar projects */}
       {threadDragGhost && (
         <div
           data-testid="thread-drag-ghost"
-          className="pointer-events-none fixed z-[90] flex items-center gap-2 max-w-[230px] rounded-xl border border-primary/70 bg-panel/95 px-2.5 py-1.5 shadow-xl backdrop-blur-xs text-xs text-body"
+          className="pointer-events-none fixed z-[90] flex items-center gap-2 max-w-[230px] rounded-xl border border-primary/70 pane-glass px-2.5 py-1.5 shadow-xl text-xs text-body"
           style={{
             left: `${threadDragGhost.x + 14}px`,
             top: `${threadDragGhost.y - 16}px`,
@@ -4488,7 +4488,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
  : drawerOpen
  ? 'fixed inset-y-0 left-0 z-40 flex w-[min(84vw,18.5rem)] max-w-full shadow-2xl imp-mobile-drawer'
  : 'hidden lg:flex relative'
- } shrink-0 flex-col border-r border-hair bg-panel min-h-0 overflow-x-hidden`}
+ } shrink-0 flex-col border-r border-hair pane-panel min-h-0 overflow-x-hidden`}
         style={drawerOpen ? undefined : { width: historyWidth }}
         aria-label={t('nav.conversation')}
       >
@@ -4769,7 +4769,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       data-thread-drop-target={proj.id}
                       className={`card-shape transition-colors ${
  isDropTarget
- ? 'state-selected shadow-sm ring-1 ring-primary/40'
+ ? 'drop-target'
  : isProjActive
  ? 'state-selected'
  : 'surface-raised'
@@ -4961,7 +4961,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               data-thread-drop-target="__unassigned__"
               className={`${sidebarSectionClass} transition-colors ${
  dragTargetProjectId === '__unassigned__'
- ? 'rounded-xl ring-1 ring-primary bg-primary/8 px-1'
+ ? 'drop-target rounded-xl px-1'
  : ''
  }`}
             >
@@ -5053,7 +5053,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         />
       ) : projectHome ? (
         // a project chosen and no chat open: the whole centre is the project's co-working space (owner 12-16)
-        <div data-testid="project-home-canvas" className="flex-1 min-w-0 min-h-0 overflow-y-auto bg-app">
+        <div data-testid="project-home-canvas" className="flex-1 min-w-0 min-h-0 overflow-y-auto pane-app">
           <ProjectHome
             key={projectHome.id}
             project={projectHome}
@@ -5090,7 +5090,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       <div
         ref={chatCanvasRef}
         data-testid="chat-canvas-section"
-        className="flex-1 min-w-0 min-h-0 flex flex-col bg-app relative"
+        className="flex-1 min-w-0 min-h-0 flex flex-col pane-app relative"
         onDragOver={(e) => {
           if (draggingConvIdRef.current || threadDragCandidateRef.current?.active) return;
           if (e.dataTransfer?.types?.includes('Files')) {
@@ -5147,7 +5147,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             data-testid="chat-drop-overlay"
             className="pointer-events-none absolute inset-3 z-50 rounded-2xl border-2 border-dashed border-primary bg-app/88 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-center shadow-2xl"
           >
-            <div className="h-12 w-12 rounded-2xl bg-primary/15 border border-primary/40 flex items-center justify-center text-primary">
+            <div className="icon-tile icon-tile-primary icon-tile-lg">
               <Paperclip className="h-6 w-6" />
             </div>
             <div className="text-sm font-semibold text-body">{t('chat.attach_drop_title')}</div>
@@ -5156,7 +5156,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         )}
         {/* Compact Chat Sub-bar with Connected Sessions (hidden on mobile where MobileUltraShell provides a single ultra-minimal top row) */}
         {!hideMobileSubBar && (
-        <div className="min-h-14 px-4 py-2 border-b divide-hairline bg-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="min-h-14 px-4 py-2 border-b divide-hairline pane-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Button
               onClick={() => setDrawerOpen(true)}
@@ -5438,7 +5438,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                                   className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs ${
  isUser
  ? 'bg-white/15 text-white'
- : 'bg-app border border-hair text-muted'
+ : 'pane-app border border-hair text-muted'
  }`}
                                 >
                                   <Paperclip className="h-3 w-3 shrink-0" />
@@ -5582,12 +5582,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           );
                         })}
                         {streamingText.trim() ? (
-                          <div className="rounded-2xl rounded-bl-sm bg-panel border border-hair px-3.5 py-2.5 text-[13.5px] text-body">
+                          <div className="rounded-2xl rounded-bl-sm pane-panel border border-hair px-3.5 py-2.5 text-[13.5px] text-body">
                             <UiMarkdown content={streamingText} />
                           </div>
                         ) : (
                           liveSegments.length === 0 && (
-                            <div className="rounded-2xl rounded-bl-sm bg-panel border border-hair px-3.5 py-2.5 text-sm text-body">
+                            <div className="rounded-2xl rounded-bl-sm pane-panel border border-hair px-3.5 py-2.5 text-sm text-body">
                               <div className="flex items-center gap-2 text-xs text-muted py-0.5">
                                 <span className="flex items-center gap-1" aria-hidden="true">
                                   <span className="typing-dot" />
@@ -5769,7 +5769,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           <div className="w-full max-w-sm surface-overlay p-4 space-y-3.5 overflow-x-hidden">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/14 text-primary">
+                <span className="icon-tile icon-tile-primary">
                   <SendIcon className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
@@ -5859,7 +5859,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           <div className="w-full max-w-md surface-overlay p-5 space-y-4 overflow-hidden">
             <div className="flex items-center justify-between gap-3 pb-1 border-b divide-hairline">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
+                <span className="icon-tile icon-tile-primary">
                   <Bot className="h-5 w-5" />
                 </span>
                 <div className="min-w-0">

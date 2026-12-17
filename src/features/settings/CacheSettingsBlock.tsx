@@ -133,7 +133,7 @@ export const CacheSettingsBlock: React.FC<{
           </span>
           <span className="font-mono text-subtle">{usage ? `${pct}%` : ''}</span>
         </div>
-        <div className="h-1.5 rounded-full bg-panel overflow-hidden border divide-hairline">
+        <div className="h-1.5 rounded-full pane-panel overflow-hidden border divide-hairline">
           <div className={`h-full ${pct >= 90 ? 'bg-warning' : 'bg-success'}`} style={{ width: `${pct}%` }} />
         </div>
       </div>

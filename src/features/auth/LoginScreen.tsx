@@ -235,7 +235,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
 
       <div
         data-suppress-global-glow="true"
-        className="relative z-20 w-full max-w-[392px] overflow-hidden rounded-2xl border border-white/15 bg-panel/95 backdrop-blur-xl shadow-[0_24px_80px_rgba(0,0,0,0.6)]"
+        className="relative z-20 w-full max-w-[392px] overflow-hidden rounded-2xl border border-white/15 pane-glass shadow-[0_24px_80px_rgba(0,0,0,0.6)]"
       >
         {/* Signature Imperal Panel top blue accent bar */}
         <div className="h-[3px] w-full bg-primary" />

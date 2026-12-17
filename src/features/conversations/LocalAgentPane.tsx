@@ -885,12 +885,12 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   return (
     <div
       ref={paneRootRef}
-      className="relative flex-1 min-w-0 min-h-0 flex flex-col bg-app overflow-hidden"
+      className="relative flex-1 min-w-0 min-h-0 flex flex-col pane-app overflow-hidden"
       data-testid="local-agent-pane"
       data-session-slot={session.slotId}
     >
       {/* Compact Session Header Bar */}
-      <div ref={headerRowRef} className="relative z-20 min-h-14 px-3 sm:px-4 py-2 border-b divide-hairline bg-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div ref={headerRowRef} className="relative z-20 min-h-14 px-3 sm:px-4 py-2 border-b divide-hairline pane-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <Button
             onClick={onOpenDrawer}
@@ -1269,7 +1269,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               <button
                 type="button"
                 onClick={() => setTodosOpen((v) => !v)}
-                className="w-full px-4 py-2 flex items-center justify-between gap-2 text-xs item-interactive"
+                aria-expanded={todosOpen}
+                className="disclosure-trigger px-4 py-2 justify-between text-xs"
               >
                 <span className="inline-flex items-center gap-2 font-medium text-body min-w-0">
                   <ListChecks className="h-3.5 w-3.5 text-primary shrink-0" />
@@ -1284,11 +1285,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   <span className="px-1.5 py-0.5 surface border text-2xs">
                     {completedTodos}/{session.todos.length}
                   </span>
-                  {todosOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  )}
+                  <ChevronRight className="disclosure-chevron h-3.5 w-3.5" />
                 </span>
               </button>
               {todosOpen && (
@@ -1358,7 +1355,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         <div className="w-full flex flex-col gap-5">
           {session.timeline.length === 0 ? (
             <div className="py-10 flex flex-col items-center text-center gap-4">
-              <div className="h-12 w-12 rounded-2xl bg-primary/14 border border-primary/30 flex items-center justify-center text-primary">
+              <div className="icon-tile icon-tile-primary icon-tile-lg">
                 <Sparkles className="h-6 w-6" />
               </div>
               <div className="max-w-md">
@@ -2064,7 +2061,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
       {/* Embedded Local PTY Terminal Drawer (⌘J / /terminal) — single unified toolbar */}
       {terminalOpen && (
-        <div className="h-56 sm:h-64 border-t divide-hairline bg-panel flex flex-col shrink-0">
+        <div className="h-56 sm:h-64 border-t divide-hairline pane-panel flex flex-col shrink-0">
           <div className="flex-1 min-h-0">
             <TerminalTab
               key={`${session.id}:${session.project?.path || 'default-pty'}`}

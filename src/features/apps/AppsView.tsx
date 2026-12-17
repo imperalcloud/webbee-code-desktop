@@ -328,9 +328,9 @@ export const AppsView: React.FC<AppsViewProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full w-full bg-app overflow-hidden">
+    <div className="flex flex-col h-full w-full pane-app overflow-hidden">
       {/* One header for the whole Apps screen: title, one description line, the three tabs */}
-      <div className="border-b divide-hairline bg-panel shrink-0">
+      <div className="border-b divide-hairline pane-panel shrink-0">
         <div
           className={`${CATALOG_CONTAINER} py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3`}
         >

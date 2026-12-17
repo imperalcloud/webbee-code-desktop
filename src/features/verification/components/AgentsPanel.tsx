@@ -63,7 +63,7 @@ export const AgentsPanel: React.FC<AgentsPanelProps> = ({
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3">
           <div
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--imp-radius-md)] bg-[var(--imp-status-work-bg)] text-[var(--imp-status-work-ink)]"
+            className="icon-tile icon-tile-success"
             aria-hidden="true"
           >
             <Bot className="h-5 w-5" />
