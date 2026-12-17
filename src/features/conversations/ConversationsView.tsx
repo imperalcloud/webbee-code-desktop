@@ -2086,11 +2086,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         if (convId) void loadMessages(convId);
       })
     );
-    void invokeCommand('hub_events_start').catch(() => {});
+    // the stream itself runs for the signed-in account (App); the chat only listens
     return () => {
       disposed = true;
       offs.forEach((off) => off());
-      void invokeCommand('hub_events_stop').catch(() => {});
     };
   }, [loadMessages]);
 

@@ -1,8 +1,9 @@
 //! The account's hub event stream (GET /v1/events/stream), read for the one thing the desktop needs from it now:
 //! `usage_charged` - what a turn was charged, re-sent when a late charge lands (kernel usage_breakdown, owner 12-17:
 //! the line under an answer must be the whole charge, not the first part). Plain SSE, data-only frames of JSON;
-//! the first frame is `connected`, comment lines are heartbeats. Only usage_charged frames reach the window
-//! (event `hub_usage_charged`); after every reconnect the window hears `hub_events_reconnect` and re-reads the chat.
+//! the first frame is `connected`, comment lines are heartbeats. Only usage_charged frames (event
+//! `hub_usage_charged`) and sign-in requests (event `hub_sign_in_request`) reach the window; after every reconnect
+//! the window hears `hub_events_reconnect` and re-reads what it shows. One reader for the signed-in account.
 
 use crate::rooms::{build_sse_http_client, force_refresh_token, resolve_gateway_and_token};
 use serde_json::Value;
@@ -24,6 +25,19 @@ pub(crate) fn usage_charged_of(frame: &Value) -> Option<&Value> {
     let data = frame.get("data")?;
     data.get("msg_id").and_then(Value::as_str).filter(|s| !s.is_empty())?;
     Some(data)
+}
+
+/// A sign-in on a new computer addressed to this account (gateway contract v1.1, owner 12-17: a new sign-in must
+/// reach every open device): action sign_in_request (asks) or sign_in_request_closed (approved, denied, signed_in),
+/// both with a request_id. Never a user_code: the person types the code they see on the new computer.
+pub(crate) fn sign_in_request_of(frame: &Value) -> Option<(&str, &Value)> {
+    let action = frame.get("action").and_then(Value::as_str)?;
+    if action != "sign_in_request" && action != "sign_in_request_closed" {
+        return None;
+    }
+    let data = frame.get("data")?;
+    data.get("request_id").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+    Some((action, data))
 }
 
 async fn read_once(app: &AppHandle) -> Result<(), String> {
@@ -55,6 +69,8 @@ async fn read_once(app: &AppHandle) -> Result<(), String> {
                     if let Ok(frame) = serde_json::from_str::<Value>(&raw) {
                         if let Some(data) = usage_charged_of(&frame) {
                             let _ = app.emit("hub_usage_charged", data.clone());
+                        } else if let Some((action, data)) = sign_in_request_of(&frame) {
+                            let _ = app.emit("hub_sign_in_request", serde_json::json!({ "action": action, "data": data }));
                         }
                     }
                 }
@@ -103,8 +119,18 @@ pub async fn hub_events_stop() -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::usage_charged_of;
+    use super::{sign_in_request_of, usage_charged_of};
     use serde_json::json;
+
+    #[test]
+    fn passes_sign_in_requests_and_their_close_with_a_request_id() {
+        let ask = json!({"scope": "auth", "action": "sign_in_request", "data": {"request_id": "r1", "ip": "1.2.3.4"}});
+        assert_eq!(sign_in_request_of(&ask).map(|(a, _)| a), Some("sign_in_request"));
+        let closed = json!({"action": "sign_in_request_closed", "data": {"request_id": "r1", "status": "approved"}});
+        assert_eq!(sign_in_request_of(&closed).map(|(a, _)| a), Some("sign_in_request_closed"));
+        assert!(sign_in_request_of(&json!({"action": "sign_in_request", "data": {}})).is_none());
+        assert!(sign_in_request_of(&json!({"action": "usage_charged", "data": {"request_id": "r1"}})).is_none());
+    }
 
     #[test]
     fn passes_only_usage_charged_with_a_msg_id() {

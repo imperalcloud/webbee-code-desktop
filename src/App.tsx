@@ -937,6 +937,17 @@ export function App() {
     setRemoteOwner(user?.user_id || user?.imperal_id || null);
   }, [user?.user_id, user?.imperal_id]);
 
+  // the account's event stream runs while someone is signed in, not only while a chat is open: the Security center
+  // hears a new computer's sign-in request from it at once (owner 12-17), the chat its charges
+  useEffect(() => {
+    const account = user?.user_id || user?.imperal_id;
+    if (!account || !isTauriEnvironment() || isPreviewAuthenticated) return;
+    void invokeCommand('hub_events_start').catch(() => {});
+    return () => {
+      void invokeCommand('hub_events_stop').catch(() => {});
+    };
+  }, [user?.user_id, user?.imperal_id, isPreviewAuthenticated]);
+
   // network spec 10c: one sender of waiting messages for all chats, independent of the open screen
   useEffect(() => {
     startConnectivity();
