@@ -584,13 +584,17 @@ export const DesktopHeaderBar: React.FC = () => {
   const securityLevel = useMemo(() => {
     if (verification.loading && verification.confirmations.length === 0) return null;
     const pending = verification.pendingConfirmations;
-    const urgent = pending.filter(
-      (c) => c.requires_panel_release || c.human_only || (typeof c.level === 'number' && c.level >= 3)
-    ).length;
+    // a device asking for a new key is a sign-in to the account: red, like a gate only a person may release
+    // (owner 12-17: a second Mac signing in must show on the open desktop's shield)
+    const keyRequests = verification.sessions.filter((s) => Boolean(s.device_key?.pending_id)).length;
+    const urgent =
+      keyRequests +
+      pending.filter((c) => c.requires_panel_release || c.human_only || (typeof c.level === 'number' && c.level >= 3))
+        .length;
     if (urgent > 0) return { level: 'urgent', count: urgent };
     if (pending.length > 0) return { level: 'attention', count: pending.length };
     return { level: 'ok', count: 0 };
-  }, [verification.loading, verification.confirmations.length, verification.pendingConfirmations]);
+  }, [verification.loading, verification.confirmations.length, verification.pendingConfirmations, verification.sessions]);
   useEffect(() => {
     if (!securityLevel || !isTauriEnvironment()) return;
     invokeCommand('tray_set_security_state', { level: securityLevel.level, count: securityLevel.count }).catch(() => {});
