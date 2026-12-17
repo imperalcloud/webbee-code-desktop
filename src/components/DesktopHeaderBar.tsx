@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AGENT_MODEL_TIER_ORDER, agentModelTierLook } from '../features/code/codeCommands';
 import { lookupDeviceCode } from '../features/verification/deviceLookup';
 import { canReleaseOnThisDevice } from '../lib/deviceRelease';
@@ -601,6 +601,24 @@ export const DesktopHeaderBar: React.FC = () => {
 
   // the header's menus and tray buttons follow the app's one popover rule (lib/popover)
   useExclusivePopover(`header-${openMenu ?? ''}`, Boolean(openMenu), () => setOpenMenu(null), rootRef);
+
+  // the header's bottom edge, for what hangs under it (owner 12-17: the loading bar sits under the header, not at the
+  // window's top edge)
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const put = () => root.style.setProperty('--desktop-header-bottom', `${Math.round(el.getBoundingClientRect().bottom)}px`);
+    put();
+    const ro = new ResizeObserver(put);
+    ro.observe(el);
+    window.addEventListener('resize', put);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', put);
+      root.style.removeProperty('--desktop-header-bottom');
+    };
+  }, []);
 
   const balance = wallet?.balance ?? user.balance_tokens ?? user.balance;
   const enabledModules = settings.enabled_modules;

@@ -27,8 +27,10 @@ export const GlobalLoadingBar: React.FC<GlobalLoadingBarProps> = ({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(progress)}
+      // under the header when there is one (owner 12-17), else the window's top edge (sign-in, splash)
+      style={inline ? undefined : { top: 'var(--desktop-header-bottom, 0px)' }}
       className={`${
- inline ? 'absolute inset-x-0 top-0 z-30' : 'fixed inset-x-0 top-0 z-[95]'
+ inline ? 'absolute inset-x-0 top-0 z-30' : 'fixed inset-x-0 z-[95]'
  } h-[3px] pointer-events-none overflow-hidden transition-opacity duration-200 ${
  visible ? 'opacity-100' : 'opacity-0'
  }`}
