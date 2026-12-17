@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AGENT_MODEL_TIER_ORDER, agentModelTierLook } from '../features/code/codeCommands';
+import { securitySettingsUrl } from '../lib/panelLinks';
 import { lookupDeviceCode } from '../features/verification/deviceLookup';
 import { canReleaseOnThisDevice } from '../lib/deviceRelease';
 import { useExclusivePopover } from '@imperal/ui-kit/work';
@@ -1363,6 +1364,7 @@ export const DesktopHeaderBar: React.FC = () => {
                     onRevokeSession={verification.revokeSession}
                     onRevokeOtherSessions={verification.revokeOtherSessions}
                     onOpenExternalUrl={(url) => void openExternalUrl(url)}
+                    approveDeviceKeyHref={securitySettingsUrl(settings.panel_url)}
                     onOpenDevicesSettings={() => goToSettingsTab('devices')}
                   />
                 </div>

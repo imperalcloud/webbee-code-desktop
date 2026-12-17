@@ -5,6 +5,7 @@ import {
   buildPreviewVerificationSnapshot,
   normalizeActiveSession,
   normalizeDeviceUserCode,
+  pendingDeviceKeyExpiresIn,
 } from '../verificationApi';
 
 describe('normalizeDeviceUserCode', () => {
@@ -507,5 +508,19 @@ describe('a session\'s device key', () => {
   it('reads no pending when the gateway sends none', () => {
     expect(normalizeActiveSession({ session_id: 's1', device_key: { has_key: true } })?.device_key?.pending_id).toBeNull();
     expect(normalizeActiveSession({ session_id: 's1' })?.device_key).toBeUndefined();
+  });
+});
+
+describe('how long a pending device key has left', () => {
+  const now = Date.parse('2026-12-17T12:00:00Z');
+  it('counts down from 600 s after it asked, in epoch seconds, ms or ISO', () => {
+    expect(pendingDeviceKeyExpiresIn(now / 1000 - 60, now)).toBe(540);
+    expect(pendingDeviceKeyExpiresIn(now - 120_000, now)).toBe(480);
+    expect(pendingDeviceKeyExpiresIn('2026-12-17T11:58:00Z', now)).toBe(480);
+  });
+  it('stops at zero and says nothing when the time is unknown', () => {
+    expect(pendingDeviceKeyExpiresIn(now / 1000 - 3600, now)).toBe(0);
+    expect(pendingDeviceKeyExpiresIn(undefined, now)).toBeUndefined();
+    expect(pendingDeviceKeyExpiresIn('not a date', now)).toBeUndefined();
   });
 });

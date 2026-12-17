@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { lookupDeviceCode } from '../../features/verification/deviceLookup';
+import { securitySettingsUrl } from '../../lib/panelLinks';
 import { canReleaseOnThisDevice } from '../../lib/deviceRelease';
 import {
   Activity,
@@ -234,6 +235,7 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
             onRevokeSession={vc.revokeSession}
             onRevokeOtherSessions={vc.revokeOtherSessions}
             onOpenExternalUrl={onOpenExternalUrl}
+            approveDeviceKeyHref={securitySettingsUrl(panelUrl)}
           />
         </div>
       </MobileSheet>

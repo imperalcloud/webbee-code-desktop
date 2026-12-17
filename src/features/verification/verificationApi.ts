@@ -20,7 +20,7 @@ import { gatewayFetch } from '../../lib/bridge';
  *   - GET  /v1/agents/live-sessions       (merged active Temporal + open tab sessions; graceful 404 fallback pre-deploy)
  */
 
-import type { ActiveSession, CanonicalAgentState, ConfirmationDecideResponse, ConfirmationGate, DecisionRequestOptions, DeviceApproveResponse, DeviceDenyResponse, GateDecision, OrchestraAgentSession, OrchestraRoomSummary, SessionRevokeResponse, VerificationSnapshot } from '@imperal/ui-kit/work';
+import type { ActiveSession, SessionDeviceKey, CanonicalAgentState, ConfirmationDecideResponse, ConfirmationGate, DecisionRequestOptions, DeviceApproveResponse, DeviceDenyResponse, GateDecision, OrchestraAgentSession, OrchestraRoomSummary, SessionRevokeResponse, VerificationSnapshot } from '@imperal/ui-kit/work';
 // these are the kit's (one implementation on every surface)
 import { normalizeDeviceUserCode } from '@imperal/ui-kit/work';
 export { DEFAULT_PANEL_URL, normalizeDeviceUserCode, normalizeDeviceCode, formatDeviceCodeInput } from '@imperal/ui-kit/work';
@@ -148,19 +148,19 @@ export function normalizeConfirmationGate(raw: unknown): ConfirmationGate | null
   };
 }
 
-/**
- * A session's device key as the gateway lists it (states_of in device_keys.py): has_key, key_kind, device_name, and
- * pending_id when a new key waits to be approved (owner 12-17: a second Mac signing in must show up in the open
- * desktop's Security). Kept here until the kit's ActiveSession carries it.
- */
-export interface SessionDeviceKey {
-  has_key?: boolean;
-  key_kind?: string;
-  device_name?: string;
-  pending_id?: string | null;
-}
+/** the kit's ActiveSession carries device_key since 0.10.0 (owner 12-17: a second Mac must show up in Security) */
+export type SessionWithDeviceKey = ActiveSession;
 
-export type SessionWithDeviceKey = ActiveSession & { device_key?: SessionDeviceKey };
+/** a pending device key lives this long on the gateway (PENDING_S in device_keys.py; not returned) */
+const PENDING_DEVICE_KEY_S = 600;
+
+/** seconds left of a pending key that asked at createdAt (epoch s/ms or ISO); undefined when unknown */
+export function pendingDeviceKeyExpiresIn(createdAt: number | string | undefined, nowMs = Date.now()): number | undefined {
+  if (createdAt === undefined) return undefined;
+  const ms = typeof createdAt === 'number' ? (createdAt < 1e12 ? createdAt * 1000 : createdAt) : Date.parse(createdAt);
+  if (!Number.isFinite(ms)) return undefined;
+  return Math.max(0, Math.round(PENDING_DEVICE_KEY_S - (nowMs - ms) / 1000));
+}
 
 /** GET /v1/auth/sessions/device-key/pending/{id}: when the waiting key asked (it expires 600 s after). */
 export interface PendingDeviceKeyView {
@@ -701,10 +701,20 @@ export class VerificationApiClient {
         : Array.isArray(root.items)
           ? root.items
           : [];
-    return list
+    const sessions = list
       .map(normalizeActiveSession)
       .filter((item): item is SessionWithDeviceKey => item !== null)
       .sort((a, b) => Number(b.is_current) - Number(a.is_current));
+    // a waiting key's expiry is only in its own view: read it, so the card can say how long is left
+    return Promise.all(
+      sessions.map(async (s) => {
+        const pendingId = s.device_key?.pending_id;
+        if (!pendingId) return s;
+        const view = await this.getPendingDeviceKey(pendingId).catch(() => null);
+        const expiresIn = pendingDeviceKeyExpiresIn(view?.created_at);
+        return expiresIn === undefined ? s : { ...s, device_key: { ...s.device_key, expires_in: expiresIn } };
+      })
+    );
   }
 
   /** GET /v1/auth/sessions/device-key/pending/{pending_id}: the waiting key's own view (when it asked). */
