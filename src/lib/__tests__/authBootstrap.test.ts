@@ -77,14 +77,28 @@ describe('resolveBootAuthSession - the start opens without the network', () => {
     expect(client.getMe).not.toHaveBeenCalled();
   });
 
-  it('an old record without the account id asks the server; no network -> signed out, never an invented account', async () => {
+  it('an old record without the account id names it from the sign-in itself and opens with no request', async () => {
     const client = makeClient({
       getStoredCredentials: vi.fn().mockResolvedValue({ token: MARKED, email: 'admin@imperal.io' }),
       getMe: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
     });
     const result = await resolveBootAuthSession(client);
-    expect(result).toEqual({ user: null, wallet: null });
-    expect(storedProfile({ token: MARKED, email: 'admin@imperal.io' })).toBeNull();
+    expect(result.user?.user_id).toBe('imp_u_123');
+    expect(result.unverified).toBe(true);
+    expect(client.getMe).not.toHaveBeenCalled();
+  });
+
+  it('a record with no email still asks the server, without waiting for the wallet; no network -> signed out', async () => {
+    const client = makeClient({
+      getStoredCredentials: vi.fn().mockResolvedValue({ token: MARKED, email: '' }),
+      getMe: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
+    });
+    expect(await resolveBootAuthSession(client)).toEqual({ user: null, wallet: null });
+    expect(storedProfile({ token: MARKED, email: '' })).toBeNull();
+    expect(storedProfile({ token: 'not-a-jwt', email: 'admin@imperal.io' })).toBeNull();
+    const ok = makeClient({ getStoredCredentials: vi.fn().mockResolvedValue({ token: MARKED, email: '' }) });
+    await resolveBootAuthSession(ok);
+    expect(ok.getWallet).not.toHaveBeenCalled();
   });
 
   // money-gate fix 2026-12-12: an unmarked token (old sign-in, looked like the browser panel) is replaced once

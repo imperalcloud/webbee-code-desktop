@@ -1,5 +1,5 @@
 import { ApiRequestError } from './api';
-import { tokenKind } from './deviceInfo';
+import { tokenKind, tokenSubject } from './deviceInfo';
 import type { DesktopWalletSummary } from '@imperal/ui-kit/shell';
 import type { UserAccount } from '@imperal/ui-kit/work';
 
@@ -68,7 +68,9 @@ export function isAuthRejectionError(err: unknown): boolean {
 /** The profile saved with the sign-in, when it names a real account (id and email); null otherwise - the app never
  *  makes up an account (it once showed "user@imperal.io" on plan "pro" when the network was down). */
 export function storedProfile(creds: StoredBootCredentials): UserAccount | null {
-  const userId = creds.user_id?.trim();
+  // a record saved without the id (an older version) still names the account: the sign-in's own subject is the
+  // imperal id (gateway claims.py; owner 12-18: a team member's start waited on the network and timed out)
+  const userId = creds.user_id?.trim() || tokenSubject(creds.token) || undefined;
   const email = creds.email?.trim();
   if (!userId || !email) return null;
   return {
@@ -113,21 +115,23 @@ export async function resolveBootAuthSession(client: AuthBootstrapClient): Promi
   if (saved) {
     return { user: saved, wallet: null, unverified: true };
   }
-  // an old record without the account's id: the server names the account (bounded by the request timeout)
-  return verifyStoredSession(client, null);
+  // an old record without the account's email: the server names the account; the wallet is not waited for here
+  // (the app reads it right after the start), so the start does not pass its deadline on a slow gateway
+  return verifyStoredSession(client, null, { wallet: false });
 }
 
 /** Asks the server who is signed in. 401 -> the sign-in is over (token dropped, rejected: true); no network or a
  *  server error -> the saved profile stays, still unverified; never an invented account. */
 export async function verifyStoredSession(
   client: AuthBootstrapClient,
-  saved: UserAccount | null
+  saved: UserAccount | null,
+  opts: { wallet?: boolean } = {}
 ): Promise<BootAuthResult> {
   try {
     const me = await client.getMe();
     let balance: number | undefined;
     let wallet: DesktopWalletSummary | null = null;
-    try {
+    if (opts.wallet !== false) try {
       const w = await client.getWallet();
       balance = w.balance_tokens ?? w.balance;
       wallet = {

@@ -86,13 +86,24 @@ export async function pairingClientInfo(): Promise<PairingClientInfo> {
  * panel; such a token must be replaced by one sign-in that names this app (see App startup).
  */
 export function tokenKind(accessToken: string | null | undefined): string | null {
+  const v = tokenClaims(accessToken)?.token_use;
+  return typeof v === 'string' && v ? v : null;
+}
+
+/** The account the access token names (claim sub = the imperal id, gateway claims.py), or null. */
+export function tokenSubject(accessToken: string | null | undefined): string | null {
+  const v = tokenClaims(accessToken)?.sub;
+  return typeof v === 'string' && v.trim() ? v.trim() : null;
+}
+
+function tokenClaims(accessToken: string | null | undefined): Record<string, unknown> | null {
   if (!accessToken) return null;
   const part = accessToken.split('.')[1];
   if (!part) return null;
   try {
     const json = atob(part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '='));
-    const claims = JSON.parse(json) as { token_use?: unknown };
-    return typeof claims.token_use === 'string' && claims.token_use ? claims.token_use : null;
+    const claims = JSON.parse(json) as unknown;
+    return claims && typeof claims === 'object' ? (claims as Record<string, unknown>) : null;
   } catch {
     return null;
   }
