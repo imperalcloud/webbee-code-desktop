@@ -258,9 +258,6 @@
 }
 
 /* the trust chips of the entrance come in one by one */
-@keyframes portal-chip-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
-.portal-chip { opacity: 0; animation: portal-chip-in 0.5s ease-out forwards; }
-@media (prefers-reduced-motion: reduce) { .portal-chip { opacity: 1; animation: none; } }
 
 /* ═══ Looks: the ONE place where the desktop's elements get their fill, border, radius and shadow ═══════════════════
    A component names its role and carries only layout, spacing, the type scale and the ink roles (text-body,

@@ -8,10 +8,6 @@ import {
   ShoppingBag,
   Sparkles,
   Terminal as TerminalIcon,
-  ShieldCheck,
-  Network,
-  Lock,
-  Code2,
 } from 'lucide-react';
 import {
   DWorkspaceShell,
@@ -1371,7 +1367,10 @@ export function App() {
     return (
       <I18nProvider language={settings.language}>
         <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
-          <GlobalLoadingBar active />
+          {/* under the window's top strip, as under the header inside the app (owner 12-17) */}
+          <div style={{ '--desktop-header-bottom': '2.75rem' } as React.CSSProperties}>
+            <GlobalLoadingBar active />
+          </div>
           {/* the same portal as the sign-in (owner 12-13): the living hive from the UI kit, the mark in its light */}
           <div data-testid="app-loading-splash" className="relative h-screen w-screen flex flex-col text-body overflow-hidden">
             <HiveAtmosphere density="rich" />
@@ -1387,26 +1386,6 @@ export function App() {
                     Vault CA), open protocol and open-source apps (the kernel is not open) */}
                 <div className="mt-1 text-sm text-white/80">
                   {L('app.portal.tagline')}
-                </div>
-                <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 max-w-[520px]">
-                  {(['shield', 'net', 'lock', 'code'] as const).map((icon) => [icon, L(`app.portal.chip.${icon}`)] as const).map(([icon, label], i) => (
-                    <span
-                      key={label}
-                      className="portal-chip inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-2xs text-white/75 backdrop-blur"
-                      style={{ animationDelay: `${0.25 + i * 0.18}s` }}
-                    >
-                      {icon === 'shield' ? (
-                        <ShieldCheck className="h-3 w-3 text-success" />
-                      ) : icon === 'net' ? (
-                        <Network className="h-3 w-3 text-info" />
-                      ) : icon === 'lock' ? (
-                        <Lock className="h-3 w-3 text-warning" />
-                      ) : (
-                        <Code2 className="h-3 w-3 text-accent" />
-                      )}
-                      <span>{label}</span>
-                    </span>
-                  ))}
                 </div>
               </div>
               {updateGate.phase === 'downloading' || updateGate.phase === 'installing' ? (
@@ -1514,7 +1493,9 @@ export function App() {
     return (
       <I18nProvider language={settings.language}>
         <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
-          <GlobalLoadingBar />
+          <div style={{ '--desktop-header-bottom': '2.5rem' } as React.CSSProperties}>
+            <GlobalLoadingBar />
+          </div>
           <LoginScreen
             notice={loginNotice}
             onSuccess={(account) => {
