@@ -895,7 +895,7 @@
   "devicePairingCard.confirmation_code": "Код подтверждения",
   "devicePairingCard.copied": "Скопировано",
   "devicePairingCard.copy_the_code": "Скопировать код",
-  "devicePairingCard.or_on_another_device_of": "Или на другом своём устройстве: Security Center → «Подключить устройство» → введи код.",
+  "devicePairingCard.or_on_another_device_of": "На компьютере, где Webbee Desktop уже открыт: щит в шапке → «Код входа» → введи этот код → «Одобрить устройство».",
   "devicePairingCard.or_open_the_link_in": "Или открой ссылку в браузере, где ты вошёл в панель: ",
   "devicePairingCard.point_your_phone_s_camera": "Наведи камеру телефона на QR - откроется одобрение входа.",
   "devicePairingCard.sign_in_qr_code": "QR-код для входа",

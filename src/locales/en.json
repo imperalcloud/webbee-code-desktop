@@ -895,7 +895,7 @@
   "devicePairingCard.confirmation_code": "Confirmation code",
   "devicePairingCard.copied": "Copied",
   "devicePairingCard.copy_the_code": "Copy the code",
-  "devicePairingCard.or_on_another_device_of": "Or on another device of yours: Security Center → “Connect a device” → enter the code.",
+  "devicePairingCard.or_on_another_device_of": "On a computer where you are already signed in to Webbee Desktop: the shield in the header → “Device Code” → enter this code → “Approve Device”.",
   "devicePairingCard.or_open_the_link_in": "Or open the link in a browser signed in to the panel: ",
   "devicePairingCard.point_your_phone_s_camera": "Point your phone’s camera at the QR - the approval opens.",
   "devicePairingCard.sign_in_qr_code": "Sign-in QR code",
