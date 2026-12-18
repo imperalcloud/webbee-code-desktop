@@ -49,6 +49,7 @@ import {
   Users,
   ShieldCheck,
   Network,
+  ChevronDown,
 } from 'lucide-react';
 import type { CloudAgency, CloudRole, CloudShareRecord, FilePlace } from '@imperal/ui-kit/work';
 import {
@@ -147,7 +148,7 @@ import { toolDurationMs } from './toolDuration';
 import { UnifiedPromptComposer, type UnifiedTtsReplyMode } from '@imperal/ui-kit/work';
 import { createAttachmentPreviewUrl } from '@imperal/ui-kit/work';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
-import { AgentActivityGroup, GuideDialogueMessage, type ActivityGroupEntry } from '@imperal/ui-kit/work';
+import { AgentActivityGroup, type ActivityGroupEntry } from '@imperal/ui-kit/work';
 import {
   appendChatStreamStep,
   completePendingSteps,
@@ -175,7 +176,7 @@ import {
 } from '../mobile/mobileVoice';
 import { getClientSurface } from '../mobile/platform';
 import type { AgentEventPayload, AgentMode, AgentTimelineItem, ChatAttachmentRef, ChatSendResponse, ConversationMessage, ConversationSummary, DesktopSettings, ModelTier, NavSection, RoomGroup, RoomsSnapshot, VoiceReplyPref, WorkspaceProject } from '@imperal/ui-kit/work';
-import { tx } from '../../lib/i18n';
+import { tx, txCount } from '../../lib/i18n';
 import { Button, Chip, IconButton, Input, Menu as KitMenu } from '@imperal/ui-kit/controls';
 
 export interface ConversationsViewProps {
@@ -705,6 +706,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [activeWorkflowId, setActiveWorkflowId] = useState<string | null>(null);
   const [liveActivities, setLiveActivities] = useState<ActivityGroupEntry[]>([]);
   const [lastTurnActivities, setLastTurnActivities] = useState<ActivityGroupEntry[]>([]);
+  // the one answer whose steps are unfolded under it (owner 12-18: no box of steps above an answer)
+  const [openStepsMsgId, setOpenStepsMsgId] = useState<string | null>(null);
   const [turnActivitiesByMsgId, setTurnActivitiesByMsgId] = useState<Record<string, ActivityGroupEntry[]>>({});
   const [lastTurnChips, setLastTurnChips] = useState<NextStepChip[]>([]);
   const [, setTurnCreditsUsed] = useState<number | null>(null);
@@ -2063,9 +2066,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         setLoadingMessages(false);
         return previewMsgs;
       }
+      // re-reading the chat already open keeps what is on screen until the fresh list comes (owner 12-18: an answer
+      // vanished and came back -- the cache from before the turn replaced it for a moment)
+      const sameChat = latestConvIdRef.current === convId;
       latestConvIdRef.current = convId;
       const cached = messageCacheRef.current.get(convId);
-      if (cached) {
+      if (sameChat) {
+        setLoadingMessages(false);
+      } else if (cached) {
         setMessages(cached);
         setLoadingMessages(false);
       } else {
@@ -2093,7 +2101,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           surface: clientSurface,
           metadata: { outbox_key: e.key },
         }));
-        if (latestConvIdRef.current === convId) setMessages(waiting.length ? [...safeList, ...waiting] : safeList);
+        if (latestConvIdRef.current === convId) {
+          setMessages((prev) => {
+            // the answer just written stays while the server has not stored it yet (its list still ends on the question)
+            const serverIds = new Set(safeList.map((m) => m.id));
+            const lastServer = safeList[safeList.length - 1];
+            const pending =
+              sameChat && (!lastServer || lastServer.role === 'user')
+                ? prev.filter((m) => m.role !== 'user' && !serverIds.has(m.id) && !m.id.startsWith('outbox_') &&
+                    (!lastServer?.created_at || (m.created_at || '') >= lastServer.created_at))
+                : [];
+            return [...safeList, ...pending, ...waiting];
+          });
+        }
         return safeList;
       } catch (err) {
         if (latestConvIdRef.current === convId) {
@@ -5411,6 +5431,18 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   // the exact date and time of every message (owner 12-12)
                   const time = m.created_at ? formatMessageTime(m.created_at) : '';
                   const isLastMessage = m.id === lastUserOrAsstId && isAssistant && !sending;
+                  // what Webbee did for this answer: her own words before it (shown as hers, owner 12-18: "for people it is
+                  // all just Webbee"), and the steps -- folded into one quiet "N steps" in the line under the answer
+                  const msgSteps: ActivityGroupEntry[] = !isAssistant
+                    ? []
+                    : turnActivitiesByMsgId[m.id] ||
+                      (() => {
+                        const persisted = extractPersistedMessageSteps(m);
+                        return persisted.length > 0 ? persisted : isLastMessage ? lastTurnActivities : [];
+                      })();
+                  const sayings = msgSteps.filter((e) => e.kind === 'guide' && (e.text || '').trim()).map((e) => (e.text || '').trim());
+                  const workSteps = msgSteps.filter((e) => e.kind !== 'guide');
+                  const stepsOpen = openStepsMsgId === m.id;
 
                   if (isAgentMessage(m.content, m.surface)) {
                     return (
@@ -5442,41 +5474,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         {isAssistant && (
                           <MessageKindChip kind={messageKind(m.raw ?? (m as unknown as Record<string, unknown>))} />
                         )}
-                        {(() => {
-                          if (!isAssistant) return null;
-                          const persistedSteps = extractPersistedMessageSteps(m);
-                          const msgSteps =
-                            turnActivitiesByMsgId[m.id] ||
-                            (persistedSteps.length > 0
-                              ? persistedSteps
-                              : isLastMessage
-                                ? lastTurnActivities
-                                : []);
-                          const segments = splitActivitySegments(msgSteps);
-                          if (segments.length === 0) return null;
-                          return (
-                            <div className="flex flex-col gap-1.5" data-testid={`msg-activity-segments-${m.id}`}>
-                              {segments.map((seg) =>
-                                seg.kind === 'guide' ? (
-                                  <GuideDialogueMessage
-                                    key={seg.id}
-                                    text={seg.text}
-                                    compact
-                                  />
-                                ) : (
-                                  <AgentActivityGroup
-                                    key={seg.id}
-                                    entries={seg.entries}
-                                    running={false}
-                                    defaultOpen={false}
-                                    variant="terminal"
-                                    compact
-                                  />
-                                )
-                              )}
-                            </div>
-                          );
-                        })()}
+                        {sayings.length > 0 && (
+                          <div className="flex flex-col gap-1 text-body" data-testid={`msg-sayings-${m.id}`}>
+                            {sayings.map((line, i) => (
+                              <p key={i} className="whitespace-pre-wrap break-words">{line}</p>
+                            ))}
+                          </div>
+                        )}
                         </>
                       }
                       userContent={isUser ? (() => {
@@ -5494,6 +5498,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             })() : undefined}
                       extra={
                         <>
+                          {stepsOpen && workSteps.length > 0 && (
+                            <div className="mt-3" data-testid={`msg-activity-segments-${m.id}`}>
+                              <AgentActivityGroup entries={workSteps} running={false} defaultOpen variant="terminal" compact />
+                            </div>
+                          )}
                           {Array.isArray(m.attachments) && m.attachments.length > 0 && (
                             <div className="mt-2 flex flex-wrap gap-1.5">
                               {m.attachments.map((att, aIdx) => (
@@ -5539,6 +5548,18 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             {where && <span>{where}</span>}
                             {where && time && <span>·</span>}
                             {time && <span className="tabular-nums">{time}</span>}
+                            {workSteps.length > 0 && (
+                              <button
+                                type="button"
+                                data-testid={`msg-steps-toggle-${m.id}`}
+                                aria-expanded={stepsOpen}
+                                onClick={() => setOpenStepsMsgId((cur) => (cur === m.id ? null : m.id))}
+                                className="inline-flex items-center gap-0.5 px-1 text-subtle hover:text-body transition-colors"
+                              >
+                                · {txCount('functionCallBlock.steps', workSteps.length)}
+                                <ChevronDown className={`h-3 w-3 transition-transform ${stepsOpen ? 'rotate-180' : ''}`} />
+                              </button>
+                            )}
                             {/* the details (model, tokens, credits, message id) join this line on hover, as in the panel */}
                             <span
                               className={`${hoveredMsgId === m.id ? 'opacity-100' : 'opacity-0'} focus-within:opacity-100 transition-opacity duration-200 inline-flex items-center gap-1.5`}
@@ -5626,7 +5647,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             does now -- never an open box of steps (owner 12-18); the steps are there after the answer */}
                         {liveSegments.map((seg) =>
                           seg.kind === 'guide' ? (
-                            <GuideDialogueMessage key={seg.id} text={seg.text} live={false} compact />
+                            <p key={seg.id} className="whitespace-pre-wrap break-words text-body">{seg.text}</p>
                           ) : null
                         )}
                         {streamingText.trim() ? (

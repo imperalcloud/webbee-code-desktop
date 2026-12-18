@@ -29,7 +29,8 @@ export function liveTurnLine(steps: ActivityGroupEntry[], phase?: string | null)
     if (st.kind === 'thinking') return tx('chatStreamSteps.live.thinking');
     const key = (st.phase || '').trim().toLowerCase();
     if (key && LIVE_PHASES.has(key)) return tx(`chatStreamSteps.live.${key}`);
-    if (st.text && st.text.trim()) return st.text.trim();
+    // the gateway's own status words ("Processing...") are English and say nothing: her own calm word instead
+    return tx('chatStreamSteps.live.thinking');
   }
   const key = (phase || '').trim().toLowerCase();
   return key && LIVE_PHASES.has(key) ? tx(`chatStreamSteps.live.${key}`) : '';
