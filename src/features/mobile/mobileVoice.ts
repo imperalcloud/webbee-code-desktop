@@ -555,7 +555,11 @@ class MobileAudioPlayer {
     }
   }
 
+  /** a stop makes every sound still being prepared stale: it is never started after the stop */
+  private generation = 0;
+
   stop(): void {
+    this.generation += 1;
     this.nextStartTime = 0;
     for (const src of this.scheduledSources) {
       try {
@@ -701,6 +705,7 @@ class MobileAudioPlayer {
    */
   async playBase64(audioBase64: string, contentType = 'audio/mpeg'): Promise<void> {
     this.stop();
+    const gen = this.generation;
     const arrayBuf = base64ToArrayBuffer(audioBase64);
 
     if (this.playbackRate !== 1 && typeof Audio !== 'undefined') {
@@ -722,6 +727,8 @@ class MobileAudioPlayer {
           await this.ctx.resume();
         }
         const decoded = await this.ctx.decodeAudioData(arrayBuf.slice(0));
+        // stopped while it was being decoded: not played
+        if (gen !== this.generation) return;
         await this.playDecodedBuffer(decoded);
         return;
       } catch {
@@ -729,6 +736,7 @@ class MobileAudioPlayer {
       }
     }
 
+    if (gen !== this.generation) return;
     await this.playViaHtmlAudio(arrayBuf, contentType);
   }
 

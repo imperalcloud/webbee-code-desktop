@@ -50,7 +50,6 @@ import {
   ShieldCheck,
   Network,
   Download,
-  Square,
 } from 'lucide-react';
 import type { CloudAgency, CloudRole, CloudShareRecord, FilePlace } from '@imperal/ui-kit/work';
 import {
@@ -2684,18 +2683,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
   };
 
+  // every read-aloud has its number; a stop or a new one makes the old number stale, so a voice still being fetched or
+  // decoded never starts after the person stopped it (owner 12-18: "once play is pressed, even stop does not save it")
+  const speakRunRef = useRef(0);
+  // what plays now, read fresh even by a handler kept from an earlier render (the automatic read-aloud's)
+  const speakingIdRef = useRef<string | null>(null);
+  speakingIdRef.current = speakingMsgId;
   const handleSpeakMessage = useCallback(
     async (msgId: string, text: string) => {
+      const run = ++speakRunRef.current;
+      const current = () => run === speakRunRef.current;
       // Unlock iOS WKWebView AudioContext synchronously on user gesture before awaiting TTS
       mobileAudioPlayer.unlock();
-      if (speakingMsgId === msgId) {
-        mobileAudioPlayer.stop();
-        audioElRef.current?.pause();
+      mobileAudioPlayer.stop();
+      audioElRef.current?.pause();
+      if (speakingIdRef.current === msgId) {
         setSpeakingMsgId(null);
         return;
       }
-      mobileAudioPlayer.stop();
-      audioElRef.current?.pause();
       const speakable = sanitizeSpeakText(text);
       if (!speakable) {
         setSpeakingMsgId(null);
@@ -2703,7 +2708,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       }
       try {
         setSpeakingMsgId(msgId);
-
+        let b64 = '';
+        let mime = 'audio/mpeg';
         if (isTauriEnvironment()) {
           const res = await invokeCommand<{ audio_base64?: string; content_type?: string }>(
             'voice_speak',
@@ -2713,29 +2719,27 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               voice: voicePref.voice,
             }
           );
-          if (!res?.audio_base64) {
-            setSpeakingMsgId(null);
-            return;
-          }
-          const mime = res.content_type || 'audio/mpeg';
-          await mobileAudioPlayer.playBase64(res.audio_base64, mime);
-          setSpeakingMsgId(null);
-          return;
+          b64 = res?.audio_base64 || '';
+          mime = res?.content_type || mime;
+        } else {
+          const res = await api.speakText({
+            message_id: msgId.startsWith('local_') ? undefined : msgId,
+            text: speakable,
+            voice: voicePref.voice,
+          });
+          b64 = (await blobToBase64(res.audio_blob)) || '';
+          mime = res.content_type || mime;
         }
-
-        const res = await api.speakText({
-          message_id: msgId.startsWith('local_') ? undefined : msgId,
-          text: speakable,
-          voice: voicePref.voice,
-        });
-        const b64 = await blobToBase64(res.audio_blob);
+        // stopped (or another started) while the voice was being made: it is not played
+        if (!current()) return;
         if (!b64) {
           setSpeakingMsgId(null);
           return;
         }
-        await mobileAudioPlayer.playBase64(b64, res.content_type || 'audio/mpeg');
-        setSpeakingMsgId(null);
+        await mobileAudioPlayer.playBase64(b64, mime);
+        if (current()) setSpeakingMsgId(null);
       } catch (err) {
+        if (!current()) return;
         setSpeakingMsgId(null);
         setError(err instanceof Error ? err.message : String(err));
       }
@@ -5348,24 +5352,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               </Button>
             )}
 
-            {/* while an answer is read aloud: said in sight and stopped with one press, wherever the answer is
-                (owner 12-18: it was not clear when the voice plays, and it could not be stopped) */}
-            {speakingMsgId && (
-              <Button
-                size="xs"
-                variant="primary"
-                data-testid="chat-header-stop-reading"
-                onClick={() => {
-                  mobileAudioPlayer.stop();
-                  audioElRef.current?.pause();
-                  setSpeakingMsgId(null);
-                }}
-                title={tx('conversationsView.stop_reading')}
-              >
-                <Square className="h-3 w-3 fill-current animate-pulse" />
-                <span>{tx('conversationsView.stop_reading')}</span>
-              </Button>
-            )}
             <Button
               onClick={handleCycleVoicePref}
               // the mode in words stays (owner 12-14: it has several modes - off, always, when spoken)
