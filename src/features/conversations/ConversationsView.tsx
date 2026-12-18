@@ -4689,7 +4689,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             <SidebarSectionHeader
               icon={<Folder />}
               title={tx('conversationsView.projects')}
-              count={chatProjects.length}
               open={projectsOpen}
               onToggle={toggleProjects}
               // healthy = quiet: the badge shows only when projects are not in the cloud (owner 12-13: no noise)
@@ -4797,13 +4796,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       key={proj.id}
                       data-testid={`chat-project-item-${proj.id}`}
                       data-thread-drop-target={proj.id}
-                      className={`card-shape transition-colors ${
- isDropTarget
- ? 'drop-target'
- : isProjActive
- ? 'state-selected'
- : 'surface-raised'
- }`}
+                      // no box around a project (Vlad v4, owner 12-18): the row itself shows hover and choice
+                      className={`rounded-lg transition-colors ${isDropTarget ? 'drop-target' : ''}`}
                     >
                       {/* the one project row of the app (components/ProjectRow, the same in Coworking) */}
                       <ProjectRow
@@ -4849,57 +4843,27 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       {isExpanded && (
                         <div
                           data-testid={`chat-project-branch-${proj.id}`}
-                          className="ml-5 mr-1.5 mb-1.5 flex flex-col gap-0.5"
+                          className="pl-6 pb-1 flex flex-col gap-0.5"
                         >
-                          {/* a project always shows its two parts, Agents and Chats, even empty - so it is plain an
-                              agent can be added here (owner 12-16); its agents are their own cards above its chats */}
-                          <div data-testid={`chat-project-agents-${proj.id}`} className="flex flex-col gap-1 pt-0.5 pb-1">
-                            <div className="px-1 text-2xs text-subtle">
-                              {tx('conversationsView.agents')}
+                          {/* Vlad v4 (owner 12-18): the groups inside a project are quiet small-caps labels, a
+                              missing kind is left out, and making something new is the project's own "+" */}
+                          {(projAgents.local.length > 0 || projAgents.others.length > 0) && (
+                            <div data-testid={`chat-project-agents-${proj.id}`} className="flex flex-col gap-0.5">
+                              <div className="px-1.5 pt-2 pb-0.5 text-2xs font-medium uppercase tracking-widest text-subtle">{tx('conversationsView.agents')}</div>
+                              {projAgents.local.map((sess) => renderAgentCard(sess, { inProject: true }))}
+                              {projAgents.others.map((o) => renderOtherAgentCard(o, { inProject: true }))}
                             </div>
-                            {projAgents.local.map((sess) => renderAgentCard(sess, { inProject: true }))}
-                            {projAgents.others.map((o) => renderOtherAgentCard(o, { inProject: true }))}
-                            {projAgents.local.length === 0 && projAgents.others.length === 0 && (
-                              <EmptyActions
-                                compact
-                                testId={`chat-project-agents-empty-${proj.id}`}
-                                actions={[
-                                  {
-                                    label: tx('conversationsView.add_an_agent'),
-                                    icon: <Bot />,
-                                    onClick: () => setAddAgentProject(proj),
-                                  },
-                                ]}
-                              />
-                            )}
-                            <div className="px-1 pt-1 text-2xs text-subtle">
-                              {tx('conversationsView.chats')}
+                          )}
+                          {projectConvs.length > 0 && (
+                            <div data-testid={`chat-project-chats-${proj.id}`} className="flex flex-col gap-0.5">
+                              <div className="px-1.5 pt-2 pb-0.5 text-2xs font-medium uppercase tracking-widest text-subtle">{tx('conversationsView.chats')}</div>
+                              {projectConvs.map((conv) => renderConversationRow(conv, { nested: true }))}
                             </div>
-                          </div>
-                          {projectConvs.length === 0 ? (
-                            isDropTarget ? (
-                              <div className="px-2 py-1.5 text-2xs text-primary">
-                                {tx('conversationsView.drop_the_chat_to_add')}
-                              </div>
-                            ) : (
-                              <EmptyActions
-                                compact
-                                testId={`chat-project-empty-${proj.id}`}
-                                actions={[
-                                  {
-                                    label: tx('conversationsView.new_chat_in_this_project'),
-                                    icon: <MessageSquare />,
-                                    onClick: () => {
-                                      setSelectedProjectId(proj.id);
-                                      setActiveAgentId(null);
-                                      void handleCreateNewChat(tx('conversationsView.chat', { name: proj.name }), proj.id);
-                                    },
-                                  },
-                                ]}
-                              />
-                            )
-                          ) : (
-                            projectConvs.map((conv) => renderConversationRow(conv, { nested: true }))
+                          )}
+                          {isDropTarget && projectConvs.length === 0 && (
+                            <div className="px-2 py-1.5 text-2xs text-primary">
+                              {tx('conversationsView.drop_the_chat_to_add')}
+                            </div>
                           )}
                         </div>
                       )}
@@ -4926,13 +4890,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             <div className={sidebarSectionClass} data-testid="agent-sessions-rail-section">
               <SidebarSectionHeader
                 icon={<Bot />}
-                title={titled ? (tx('conversationsView.unassigned_agents')) : tx('conversationsView.agents')}
+                // one plain word per section, no count and no "Unassigned" (Vlad v4, owner 12-18): what it holds
+                // is in the hint
+                title={tx('conversationsView.agents')}
                 hint={
                   titled
                     ? tx('conversationsView.agents_in_no_project_drag')
                     : tx('conversationsView.all_your_agents_on_this')
                 }
-                count={total}
                 open={agentsOpen}
                 onToggle={toggleAgents}
                 action={{
@@ -4948,7 +4913,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 </div>
               )}
               {unassignedLocal.length > 0 && others.length > 0 && (
-                <div className="mb-0.5 px-2.5 text-2xs text-subtle">{tx('conversationsView.on_this_computer')}</div>
+                <div className="px-1.5 pt-2 pb-0.5 text-2xs font-medium uppercase tracking-widest text-subtle">{tx('conversationsView.on_this_computer')}</div>
               )}
               {unassignedLocal.length === 0 ? (others.length > 0 || filteredAgentSessions.length > 0 ? null :
                 <Button
@@ -4972,7 +4937,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 if (!rows.length) return null;
                 return (
                   <React.Fragment key={where}>
-                    <div className="mt-2 mb-0.5 px-2.5 text-2xs text-subtle">
+                    <div className="px-1.5 pt-2 pb-0.5 text-2xs font-medium uppercase tracking-widest text-subtle">
                       {where === 'mcp' ? (tx('conversationsView.outside_agents_mcp')) : tx('conversationsView.in_the_cloud')}
                     </div>
                     {rows.map((o) => renderOtherAgentCard(o))}
@@ -4997,10 +4962,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             >
               <SidebarSectionHeader
                 icon={<MessageSquare />}
-                // with projects this list is "the chats not in any project" and says so (owner 12-16)
-                title={chatProjects.length > 0 ? t('chat.unassigned') : t('chat.history')}
+                // one plain word, no count (Vlad v4, owner 12-18); with projects the hint says these are the chats
+                // in no project
+                title={tx('conversationsView.chats')}
                 hint={chatProjects.length > 0 ? t('chat.unassigned_hint') : undefined}
-                count={filteredConversations.length}
                 open={chatsOpen}
                 onToggle={toggleChats}
               />
