@@ -236,7 +236,11 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
             onRevokeOtherSessions={vc.revokeOtherSessions}
             onOpenExternalUrl={onOpenExternalUrl}
             onApproveDeviceKey={vc.approvePendingDeviceKey}
+            onDenyDeviceKey={vc.denyPendingDeviceKey}
             approveDeviceKeyHref={securitySettingsUrl(panelUrl)}
+            signInRequests={vc.signInRequests}
+            onApproveSignInRequest={vc.approveSignInRequest}
+            onDenySignInRequest={vc.denySignInRequest}
           />
         </div>
       </MobileSheet>

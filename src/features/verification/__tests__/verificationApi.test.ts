@@ -6,7 +6,6 @@ import {
   normalizeActiveSession,
   normalizeDeviceUserCode,
   pendingDeviceKeyExpiresIn,
-  signInRequestEndsAt,
 } from '../verificationApi';
 
 describe('normalizeDeviceUserCode', () => {
@@ -136,7 +135,7 @@ describe('VerificationApiClient', () => {
     const list = await client.listSignInRequests();
     expect(list).toHaveLength(1);
     expect(list[0].request_id).toBe('r1');
-    expect(signInRequestEndsAt(list[0])).toBe(Date.parse('2026-12-18T01:10:00Z'));
+    expect(list[0].expires_in).toBe(600);
     await client.denySignInRequest('r1');
     expect(seen[1]).toBe('https://auth.imperal.io/v1/auth/cli/device/requests/r1/deny');
   });

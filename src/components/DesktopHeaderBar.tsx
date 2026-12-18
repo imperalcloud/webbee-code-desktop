@@ -587,14 +587,17 @@ export const DesktopHeaderBar: React.FC = () => {
     // a device asking for a new key is a sign-in to the account: red, like a gate only a person may release
     // (owner 12-17: a second Mac signing in must show on the open desktop's shield)
     const keyRequests = verification.sessions.filter((s) => Boolean(s.device_key?.pending_id)).length;
+    // a new computer asking to sign in is the same kind of thing (gateway contract v1.1)
+    const signIns = verification.signInRequests.length;
     const urgent =
       keyRequests +
+      signIns +
       pending.filter((c) => c.requires_panel_release || c.human_only || (typeof c.level === 'number' && c.level >= 3))
         .length;
     if (urgent > 0) return { level: 'urgent', count: urgent };
     if (pending.length > 0) return { level: 'attention', count: pending.length };
     return { level: 'ok', count: 0 };
-  }, [verification.loading, verification.confirmations.length, verification.pendingConfirmations, verification.sessions]);
+  }, [verification.loading, verification.confirmations.length, verification.pendingConfirmations, verification.sessions, verification.signInRequests]);
   useEffect(() => {
     if (!securityLevel || !isTauriEnvironment()) return;
     invokeCommand('tray_set_security_state', { level: securityLevel.level, count: securityLevel.count }).catch(() => {});
@@ -1369,7 +1372,11 @@ export const DesktopHeaderBar: React.FC = () => {
                     onRevokeOtherSessions={verification.revokeOtherSessions}
                     onOpenExternalUrl={(url) => void openExternalUrl(url)}
                     onApproveDeviceKey={verification.approvePendingDeviceKey}
+                    onDenyDeviceKey={verification.denyPendingDeviceKey}
                     approveDeviceKeyHref={securitySettingsUrl(settings.panel_url)}
+                    signInRequests={verification.signInRequests}
+                    onApproveSignInRequest={verification.approveSignInRequest}
+                    onDenySignInRequest={verification.denySignInRequest}
                     onOpenDevicesSettings={() => goToSettingsTab('devices')}
                   />
                 </div>

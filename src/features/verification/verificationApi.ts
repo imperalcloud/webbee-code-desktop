@@ -20,7 +20,7 @@ import { gatewayFetch } from '../../lib/bridge';
  *   - GET  /v1/agents/live-sessions       (merged active Temporal + open tab sessions; graceful 404 fallback pre-deploy)
  */
 
-import type { ActiveSession, SessionDeviceKey, CanonicalAgentState, ConfirmationDecideResponse, ConfirmationGate, DecisionRequestOptions, DeviceApproveResponse, DeviceDenyResponse, GateDecision, OrchestraAgentSession, OrchestraRoomSummary, SessionRevokeResponse, VerificationSnapshot } from '@imperal/ui-kit/work';
+import type { ActiveSession, SessionDeviceKey, SignInRequest, CanonicalAgentState, ConfirmationDecideResponse, ConfirmationGate, DecisionRequestOptions, DeviceApproveResponse, DeviceDenyResponse, GateDecision, OrchestraAgentSession, OrchestraRoomSummary, SessionRevokeResponse, VerificationSnapshot } from '@imperal/ui-kit/work';
 // these are the kit's (one implementation on every surface)
 import { normalizeDeviceUserCode } from '@imperal/ui-kit/work';
 export { DEFAULT_PANEL_URL, normalizeDeviceUserCode, normalizeDeviceCode, formatDeviceCodeInput } from '@imperal/ui-kit/work';
@@ -173,18 +173,8 @@ export interface PendingDeviceKeyView {
   expires_in?: number;
 }
 
-/** A new computer's sign-in addressed to this account (gateway contract v1.1). Never carries the code. */
-export interface SignInRequest {
-  request_id: string;
-  client_kind?: string;
-  device_name?: string;
-  os_name?: string;
-  os_version?: string;
-  app_version?: string;
-  ip?: string;
-  created_at?: string;
-  expires_in?: number;
-}
+/** A new computer's sign-in addressed to this account (gateway contract v1.1, the kit's type). Never the code. */
+export type { SignInRequest } from '@imperal/ui-kit/work';
 
 export function normalizeSignInRequest(raw: unknown): SignInRequest | null {
   const obj = asRecord(raw);
@@ -201,12 +191,6 @@ export function normalizeSignInRequest(raw: unknown): SignInRequest | null {
     created_at: asString(obj.created_at),
     expires_in: asNumber(obj.expires_in),
   };
-}
-
-/** When a request stops being valid: created_at + expires_in (expiry is not pushed; each card drops itself). */
-export function signInRequestEndsAt(r: SignInRequest): number | undefined {
-  const start = r.created_at ? Date.parse(r.created_at) : NaN;
-  return Number.isFinite(start) && typeof r.expires_in === 'number' ? start + r.expires_in * 1000 : undefined;
 }
 
 function normalizeDeviceKey(raw: unknown): SessionDeviceKey | undefined {
@@ -668,8 +652,9 @@ export class VerificationApiClient {
     };
   }
 
-  /** POST /v1/auth/cli/device/approve */
-  async approveDeviceCode(rawUserCode: string): Promise<DeviceApproveResponse> {
+  /** POST /v1/auth/cli/device/approve; with requestId the gateway takes the code only for THAT sign-in request
+   *  (409 code_for_another_request otherwise, gateway 8c6e5e5) */
+  async approveDeviceCode(rawUserCode: string, requestId?: string): Promise<DeviceApproveResponse> {
     const userCode = normalizeDeviceUserCode(rawUserCode);
     if (!isValidDeviceUserCode(userCode)) {
       throw new VerificationApiError(422, 'Invalid device code format', 'invalid_user_code');
@@ -677,7 +662,7 @@ export class VerificationApiClient {
 
     const raw = await this.request<unknown>('/v1/auth/cli/device/approve', {
       method: 'POST',
-      body: JSON.stringify({ user_code: userCode }),
+      body: JSON.stringify(requestId ? { user_code: userCode, request_id: requestId } : { user_code: userCode }),
     });
     const obj = asRecord(raw);
     return {

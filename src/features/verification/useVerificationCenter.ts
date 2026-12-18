@@ -24,6 +24,8 @@ import {
   VerificationApiClient,
   VerificationApiError,
 } from './verificationApi';
+import type { SignInRequest } from '@imperal/ui-kit/work';
+import { normalizeSignInRequest } from './verificationApi';
 import type { ActiveSession, ConfirmationGate, DecisionRequestOptions, DeviceApproveResponse, DeviceDenyResponse, GateDecision, OrchestraAgentSession, OrchestraRoomSummary, VerificationSnapshot } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
 
@@ -74,6 +76,10 @@ export interface UseVerificationCenterResult {
   /** Approve another device's waiting key here (Touch ID, this Mac's signature); undefined where it cannot sign. */
   approvePendingDeviceKey?: (pendingId: string) => Promise<void>;
   denyPendingDeviceKey: (pendingId: string) => Promise<void>;
+  /** new computers' sign-ins addressed to this account, still open (gateway contract v1.1) */
+  signInRequests: SignInRequest[];
+  approveSignInRequest: (requestId: string, userCode: string) => Promise<void>;
+  denySignInRequest: (requestId: string) => Promise<void>;
 }
 
 const EMPTY_SNAPSHOT: VerificationSnapshot = {
@@ -113,6 +119,7 @@ export function useVerificationCenter(
   const [revokingOthers, setRevokingOthers] = useState<boolean>(false);
   const [approvingDevice, setApprovingDevice] = useState<boolean>(false);
   const [denyingDevice, setDenyingDevice] = useState<boolean>(false);
+  const [signInRequests, setSignInRequests] = useState<SignInRequest[]>([]);
 
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
@@ -141,9 +148,14 @@ export function useVerificationCenter(
     inFlightRef.current = true;
     setRefreshing(true);
     try {
-      const next = await client.loadSnapshot();
+      // the open sign-in requests beside the snapshot; a gateway without the list keeps what was shown
+      const [next, requests] = await Promise.all([
+        client.loadSnapshot(),
+        client.listSignInRequests().catch(() => null),
+      ]);
       if (mountedRef.current) {
         setSnapshot(next);
+        if (requests) setSignInRequests(requests);
       }
     } finally {
       inFlightRef.current = false;
@@ -377,6 +389,63 @@ export function useVerificationCenter(
     };
   }, [enabled, previewMode, refresh, token]);
 
+  // a new computer asks to sign in, or its request closed: the card appears or goes at once; a finished sign-in
+  // re-reads the sessions (the new computer is one of them now)
+  useEffect(() => {
+    if (!enabled || previewMode || !token || !isTauriEnvironment()) return;
+    let off: (() => void) | null = null;
+    let gone = false;
+    void listenEvent<{ action?: string; data?: unknown }>('hub_sign_in_request', (ev) => {
+      const req = normalizeSignInRequest(ev?.data);
+      if (!req) return;
+      if (ev?.action === 'sign_in_request') {
+        setSignInRequests((prev) => [req, ...prev.filter((r) => r.request_id !== req.request_id)]);
+        return;
+      }
+      setSignInRequests((prev) => prev.filter((r) => r.request_id !== req.request_id));
+      const status = (ev?.data as { status?: string } | undefined)?.status;
+      if (status === 'signed_in' || status === 'approved') void refresh();
+    }).then((u) => {
+      if (gone) u();
+      else off = u;
+    });
+    return () => {
+      gone = true;
+      off?.();
+    };
+  }, [enabled, previewMode, refresh, token]);
+
+  const approveSignInRequest = useCallback(
+    async (requestId: string, userCode: string) => {
+      try {
+        await client.approveDeviceCode(userCode, requestId);
+      } catch (err) {
+        // the gateway's own words on the card (409 code_for_another_request, not_yours, an expired code)
+        if (err instanceof VerificationApiError) throw new Error(err.detail && !/^HTTP \d+$/.test(err.detail) ? err.detail : decisionErrorText(err));
+        throw err;
+      }
+      if (mountedRef.current) setSignInRequests((prev) => prev.filter((r) => r.request_id !== requestId));
+      void refresh();
+    },
+    [client, refresh]
+  );
+
+  const denySignInRequest = useCallback(
+    async (requestId: string) => {
+      try {
+        await client.denySignInRequest(requestId);
+      } catch (err) {
+        if (!(err instanceof VerificationApiError && err.status === 404)) {
+          if (err instanceof VerificationApiError) throw new Error(decisionErrorText(err));
+          throw err;
+        }
+        // 404 request_not_found: it is already over, so the card goes as well
+      }
+      if (mountedRef.current) setSignInRequests((prev) => prev.filter((r) => r.request_id !== requestId));
+    },
+    [client]
+  );
+
   const dropPending = useCallback((pendingId: string) => {
     setSnapshot((prev) => ({
       ...prev,
@@ -455,5 +524,8 @@ export function useVerificationCenter(
     revokeOtherSessions,
     approvePendingDeviceKey: canReleaseOnThisDevice() && !previewMode ? approvePendingDeviceKey : undefined,
     denyPendingDeviceKey,
+    signInRequests,
+    approveSignInRequest,
+    denySignInRequest,
   };
 }
