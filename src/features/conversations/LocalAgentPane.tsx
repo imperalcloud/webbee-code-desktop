@@ -87,6 +87,7 @@ import {
 } from '../code/codeCommands';
 import { TerminalTab } from '../terminal/TerminalTab';
 import { UnifiedPromptComposer, type UnifiedComposerAttachment, type UnifiedTtsReplyMode } from '@imperal/ui-kit/work';
+import { CHAT_COLUMN } from '@imperal/ui-kit/work';
 import { createAttachmentPreviewUrl } from '@imperal/ui-kit/work';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
 import { mobileAudioPlayer } from '../mobile/mobileVoice';
@@ -1265,7 +1266,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             data-testid="agent-live-todolist"
             className="border-b divide-hairline bg-panel/75 shrink-0"
           >
-            <div className="max-w-3xl mx-auto">
+            <div className={CHAT_COLUMN}>
               <button
                 type="button"
                 onClick={() => setTodosOpen((v) => !v)}
@@ -1351,8 +1352,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         data-testid="local-agent-timeline"
         className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4 select-text"
       >
-        {/* the agent's feed uses the whole window width, like every chat (owner 12-12) */}
-        <div className="w-full flex flex-col gap-5">
+        {/* the agent's chat is the same as every chat (owner 12-18: "it must be one and the same"): one 700 px column */}
+        <div className={`${CHAT_COLUMN} flex flex-col gap-5`}>
           {session.timeline.length === 0 ? (
             <div className="py-10 flex flex-col items-center text-center gap-4">
               <div className="icon-tile icon-tile-primary icon-tile-lg">
