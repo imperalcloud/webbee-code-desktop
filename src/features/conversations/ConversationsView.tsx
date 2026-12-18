@@ -2295,7 +2295,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   // every feed opens on its last message and stays there while it grows (lib/stickToBottom)
   const feedScrollRef = useRef<HTMLDivElement>(null);
-  useStickToBottom(feedScrollRef, selectedConv?.id ?? activeAgentId ?? null);
+  // the home is a page, not a feed: it is read from the top and never pulled down - a hint appearing over the spend
+  // chart threw it to the bottom (owner 12-18)
+  useStickToBottom(
+    feedScrollRef,
+    selectedConv?.id ?? activeAgentId ?? null,
+    Boolean(selectedConv || activeAgentId || messages.length > 0)
+  );
 
   useEffect(() => {
     return () => {
@@ -4667,7 +4673,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 label={searchOpen ? tx('conversationsView.close_search') : t('chat.search')}
                 icon={<Search className="h-3.5 w-3.5" />}
                 pressed={searchOpen}
-                className={!searchOpen && searchActive ? 'text-primary' : undefined}
+                className={`field-soft-btn${!searchOpen && searchActive ? ' text-primary' : ''}`}
                 aria-expanded={searchOpen}
                 aria-controls="chat-search-panel"
                 onClick={() => {

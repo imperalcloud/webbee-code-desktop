@@ -278,3 +278,15 @@
 }
 .control-base.field-soft:hover { border-color: var(--imp-color-border-strong); }
 .control-base.field-soft:focus-within { border-color: var(--imp-color-primary, var(--imp-color-border-strong)); }
+.control-base.field-soft:hover,
+.field-soft-btn:hover { background: color-mix(in srgb, var(--imp-color-surface-card), var(--imp-color-text) 6%); }
+
+/* the search's own button wears the field's look from the start: the frame, the fill and a hover (owner 12-18:
+   "it must have a background and a hover by default") */
+.field-soft-btn {
+  background: var(--imp-color-surface-card);
+  border: 1px solid var(--imp-color-border);
+  transition: background-color var(--imp-duration-fast), border-color var(--imp-duration-fast);
+}
+.field-soft-btn:hover { border-color: var(--imp-color-border-strong); }
+.field-soft-btn[aria-expanded='true'] { border-color: var(--imp-color-primary, var(--imp-color-border-strong)); }
