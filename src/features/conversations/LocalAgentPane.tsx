@@ -1058,7 +1058,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   data-testid="agent-more-btn"
                   label={tx('localAgentPane.more_the_agents_room_terminal')}
                   icon={<MoreHorizontal className="h-3.5 w-3.5" />}
-                  className={moreOpen || accessOpen || remoteOpen ? 'state-selected' : ''}
+                  className={moreOpen || accessOpen ? 'state-selected' : ''}
                 />
               )}
               items={[
