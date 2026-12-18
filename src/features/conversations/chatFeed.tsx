@@ -1,7 +1,15 @@
 import React from 'react';
 import { ChevronDown } from 'lucide-react';
-import { ANSWER_COLUMN, AVATAR_GUTTER, MESSAGE_TEXT, WebbeeAvatar } from '@imperal/ui-kit/work';
+import {
+  ANSWER_COLUMN,
+  AVATAR_GUTTER,
+  AgentActivityGroup,
+  MESSAGE_TEXT,
+  WebbeeAvatar,
+  type ActivityGroupEntry,
+} from '@imperal/ui-kit/work';
 import { UiMarkdown } from '../../lib/ui-helpers';
+import { liveTurnLine } from './chatStreamSteps';
 import { tx, txCount } from '../../lib/i18n';
 
 /*
@@ -91,38 +99,47 @@ export function withDayLine(key: string, day: string, prevDay: string, node: Rea
   );
 }
 
-/** what she says while she works, before the answer: her own words, shown as hers */
-export const ChatSayings: React.FC<{ lines: string[]; testId?: string }> = ({ lines, testId }) =>
-  lines.length > 0 ? (
-    <div className="flex flex-col gap-1 text-body" data-testid={testId}>
-      {lines.map((line, i) => (
-        <p key={i} className="whitespace-pre-wrap break-words">
-          {line}
-        </p>
-      ))}
-    </div>
-  ) : null;
+/**
+ * A turn's steps as they are shown folded under it: her words while she worked are part of the work, never a
+ * paragraph left above the answer (owner 12-18: "it stays on top and breaks the grid") - the steps box shows them as
+ * her thoughts, in their place among the steps.
+ */
+export function turnSteps(entries: ActivityGroupEntry[]): ActivityGroupEntry[] {
+  return entries
+    .filter((e) => e.kind !== 'guide' || (e.text || '').trim())
+    .map((e) => (e.kind === 'guide' ? { ...e, kind: 'thinking' as const } : e));
+}
+
+/** the id under which the live turn's steps are open (the answer takes its own id when it lands) */
+export const LIVE_STEPS_ID = '__live_turn__';
+
+/** the one live line: her latest words while she works, or what she does now */
+export function liveLineOf(entries: ActivityGroupEntry[], phase?: string | null): string {
+  const last = entries[entries.length - 1];
+  if (last?.kind === 'guide' && (last.text || '').trim()) return (last.text || '').trim();
+  return liveTurnLine(entries, phase);
+}
 
 /**
  * The turn while it is worked on, in the answer's own frame (ChatBubble's avatar gutter, column and gap): the avatar
- * beside the first line, the guide's words as they come, then either the answer being written or one calm line with
- * the dots - drawn in the answer's own text block, so the answer lands exactly there and nothing jumps (owner 12-18).
+ * beside the first line, then either the answer being written or one calm line with the dots - drawn in the answer's
+ * own text block, so the answer lands exactly there and nothing jumps (owner 12-18). Its steps are folded under it,
+ * and can be opened to watch the work as it goes.
  */
-export const ChatLiveTurn: React.FC<{ sayings?: string[]; streamingText?: string; line: string }> = ({
-  sayings = [],
-  streamingText = '',
-  line,
-}) => (
+export const ChatLiveTurn: React.FC<{
+  streamingText?: string;
+  line: string;
+  steps?: ActivityGroupEntry[];
+  stepsOpen?: boolean;
+  onToggleSteps?: () => void;
+}> = ({ streamingText = '', line, steps = [], stepsOpen = false, onToggleSteps }) => {
+  const work = turnSteps(steps);
+  return (
   <div className="flex justify-start mt-4" data-testid="live-turn">
     <div className={`${AVATAR_GUTTER} items-start pt-0.5`}>
       <WebbeeAvatar size="sm" />
     </div>
     <div className={`flex flex-col gap-1.5 ${ANSWER_COLUMN}`}>
-      {sayings.map((text, i) => (
-        <p key={i} className="whitespace-pre-wrap break-words text-body">
-          {text}
-        </p>
-      ))}
       {streamingText.trim() ? (
         <div data-bubble="answer" className={`${MESSAGE_TEXT} text-body`}>
           <UiMarkdown content={streamingText} />
@@ -144,9 +161,18 @@ export const ChatLiveTurn: React.FC<{ sayings?: string[]; streamingText?: string
           </div>
         </div>
       )}
+      {work.length > 0 && onToggleSteps && (
+        <div className="flex min-h-6 items-center gap-1.5 text-2xs text-subtle">
+          <StepsToggle count={work.length} open={stepsOpen} onToggle={onToggleSteps} testId="live-turn-steps-toggle" />
+        </div>
+      )}
+      {stepsOpen && work.length > 0 && (
+        <AgentActivityGroup entries={work} running defaultOpen variant="terminal" compact />
+      )}
     </div>
   </div>
-);
+  );
+};
 
 /** "N steps" in the line under an answer: what was done, folded until asked (owner 12-18) */
 export const StepsToggle: React.FC<{ count: number; open: boolean; onToggle: () => void; testId?: string }> = ({

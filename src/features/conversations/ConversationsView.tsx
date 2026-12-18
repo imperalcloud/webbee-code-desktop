@@ -153,9 +153,7 @@ import {
   completePendingSteps,
   extractPersistedMessageSteps,
   formatChatPhaseLabel,
-  liveTurnLine,
   mergeFunctionsCalled,
-  splitActivitySegments,
 } from './chatStreamSteps';
 import {
   loadChatProjects,
@@ -179,8 +177,10 @@ import { tx } from '../../lib/i18n';
 import {
   CHAT_FEED,
   ChatLiveTurn,
-  ChatSayings,
+  LIVE_STEPS_ID,
   StepsToggle,
+  liveLineOf,
+  turnSteps,
   bubbleRadius,
   dayLabel,
   groupPosition,
@@ -5437,8 +5437,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         const persisted = extractPersistedMessageSteps(m);
                         return persisted.length > 0 ? persisted : isLastMessage ? lastTurnActivities : [];
                       })();
-                  const sayings = msgSteps.filter((e) => e.kind === 'guide' && (e.text || '').trim()).map((e) => (e.text || '').trim());
-                  const workSteps = msgSteps.filter((e) => e.kind !== 'guide');
+                  // her words while she worked are among the steps, never a paragraph above the answer (owner 12-18)
+                  const workSteps = turnSteps(msgSteps);
                   const stepsOpen = openStepsMsgId === m.id;
 
                   // never an empty answer on screen (the server's placeholder while she works)
@@ -5479,9 +5479,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         {/* the kind of message above its bubble, as in the panel: function call, cloud agent... */}
                         {isAssistant && (
                           <MessageKindChip kind={messageKind(m.raw ?? (m as unknown as Record<string, unknown>))} />
-                        )}
-                        <ChatSayings lines={sayings} testId={`msg-sayings-${m.id}`} />
-                        </>
+                        )}                        </>
                       }
                       userContent={isUser ? (() => {
                               const { folder, text } = splitLocalFolderNote(m.content);
@@ -5642,15 +5640,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 })}
 
                 {/* Live Streaming Assistant Turn: conversational Guide messages + collapsible live steps + streaming reply */}
-                {/* the turn while Webbee works: the guide's words as they come, one calm line saying what she does now
-                    -- never an open box of steps (owner 12-18); the steps are there after the answer */}
+                {/* the turn while Webbee works: one calm line - her latest words or what she does now - where the
+                    answer lands; the steps folded under it, to be opened and watched while she works (owner 12-18) */}
                 {sending && (
                   <ChatLiveTurn
-                    sayings={splitActivitySegments(liveActivities)
-                      .filter((seg) => seg.kind === 'guide')
-                      .map((seg) => seg.text || '')}
                     streamingText={streamingText}
-                    line={liveTurnLine(liveActivities, typingPhase) || t('chat.typing')}
+                    line={liveLineOf(liveActivities, typingPhase) || t('chat.typing')}
+                    steps={liveActivities}
+                    stepsOpen={openStepsMsgId === LIVE_STEPS_ID}
+                    onToggleSteps={() => setOpenStepsMsgId((cur) => (cur === LIVE_STEPS_ID ? null : LIVE_STEPS_ID))}
                   />
                 )}
               </div>

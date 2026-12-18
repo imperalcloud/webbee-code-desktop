@@ -63,16 +63,17 @@ import {
   AnswerColumnRow,
   CHAT_FEED,
   ChatLiveTurn,
-  ChatSayings,
+  LIVE_STEPS_ID,
   StepsToggle,
   bubbleRadius,
   dayLabel,
   groupPosition,
+  liveLineOf,
   showsAvatar,
   speakerGap,
+  turnSteps,
   withDayLine,
 } from './chatFeed';
-import { liveTurnLine } from './chatStreamSteps';
 import { isAgentMessage } from '@imperal/ui-kit/work';
 import { invokeCommand } from '../../lib/bridge';
 import { uploadFileToBus } from '../../lib/files';
@@ -1495,9 +1496,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     ? 'user'
                     : null;
               const whenOf = (b: FeedBlock) => (b.kind === 'steps' ? b.steps[0]?.timestamp : b.item.timestamp);
-              const sayingsOf = (steps: ActivityGroupEntry[]) =>
-                steps.filter((e) => e.kind === 'guide' && (e.text || '').trim()).map((e) => (e.text || '').trim());
-              const workOf = (steps: ActivityGroupEntry[]) => steps.filter((e) => e.kind !== 'guide');
               const toggleSteps = (id: string) => setOpenStepsId((cur) => (cur === id ? null : id));
 
               const feed = blocks.map((block, blockIdx) => {
@@ -1505,11 +1503,10 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 const node = ((): React.ReactNode => {
                 if (block.kind === 'steps') {
                   // steps with no answer after them (stopped, failed): the same folded "N steps", in the answer's column
-                  const work = workOf(block.steps);
+                  const work = turnSteps(block.steps);
                   const open = openStepsId === block.id;
                   return (
                     <AnswerColumnRow key={block.id} className="mt-1.5">
-                      <ChatSayings lines={sayingsOf(block.steps)} />
                       {work.length > 0 && (
                         <div className="flex items-center gap-1.5 text-2xs text-subtle">
                           <StepsToggle
@@ -1531,7 +1528,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
                 const item = block.item;
                 if (block.kind === 'answer') {
-                  const work = workOf(block.steps);
+                  // her words while she worked are among the steps, never a paragraph above the answer (owner 12-18)
+                  const work = turnSteps(block.steps);
                   const open = openStepsId === item.id;
                   return (
                     <ChatBubble
@@ -1547,7 +1545,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       onSpeak={onSpeakMessage ? () => void onSpeakMessage(item.id, item.text || '') : undefined}
                       speakLabel={t('chat.voice_speak')}
                       onHoverChange={(h) => setHoveredItemId((cur) => (h ? item.id : cur === item.id ? null : cur))}
-                      above={<ChatSayings lines={sayingsOf(block.steps)} testId={`msg-sayings-${item.id}`} />}
                       extra={
                         open && work.length > 0 ? (
                           <div className="mt-3" data-testid={`msg-activity-segments-${item.id}`}>
@@ -1647,7 +1644,12 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 <div className={CHAT_FEED}>
                   {feed}
                   {session.running && !answerBeingWritten && (
-                    <ChatLiveTurn sayings={sayingsOf(liveSteps)} line={liveTurnLine(liveSteps) || t('chat.typing')} />
+                    <ChatLiveTurn
+                      line={liveLineOf(liveSteps) || t('chat.typing')}
+                      steps={liveSteps}
+                      stepsOpen={openStepsId === LIVE_STEPS_ID}
+                      onToggleSteps={() => toggleSteps(LIVE_STEPS_ID)}
+                    />
                   )}
                 </div>
               );
