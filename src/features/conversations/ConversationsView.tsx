@@ -70,7 +70,9 @@ import {
 } from '../coworking/ShareModal';
 import { invokeCommand, listenEvent, isTauriEnvironment, openExternalUrl } from '../../lib/bridge';
 import { applyUsageCharged } from '../../lib/usageCharged';
-import { api } from '../../lib/api';
+import { api, type SpendSummary } from '../../lib/api';
+import { desktopFeedSource } from '../../lib/bellSource';
+import type { BellTarget } from '@imperal/ui-kit/shell';
 import { uploadFileToBus, uploadLocalPathToBus } from '../../lib/files';
 import {
   consumePendingNotificationTarget,
@@ -151,6 +153,7 @@ import {
   completePendingSteps,
   extractPersistedMessageSteps,
   formatChatPhaseLabel,
+  liveTurnLine,
   mergeFunctionsCalled,
   splitActivitySegments,
 } from './chatStreamSteps';
@@ -3317,6 +3320,39 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : '';
   }, [shell?.user?.greet_name, shell?.user?.nickname, shell?.user?.email]);
 
+  // the home feed's spend (kit 0.14.0, gateway /v1/billing/spend): read when the home shows, again after each charge
+  const [homeSpend, setHomeSpend] = useState<SpendSummary | null>(null);
+  const homeShown = !selectedConv && messages.length === 0;
+  useEffect(() => {
+    if (!homeShown || isPreviewRuntime()) return;
+    let alive = true;
+    const load = () =>
+      void api
+        .getSpend({ silent: true })
+        .then((sp) => alive && setHomeSpend(sp))
+        .catch(() => undefined);
+    load();
+    const offs: Array<Promise<() => void>> = [listenEvent('hub_usage_charged', load), listenEvent('hub_events_reconnect', load)];
+    return () => {
+      alive = false;
+      offs.forEach((p) => void p.then((fn) => fn()));
+    };
+  }, [homeShown]);
+
+  // a tap on a feed card opens what it is about: a link, an app, an automation, a payment, a device sign-in
+  const openFeedTarget = useCallback(
+    (target: BellTarget & { kind?: string }) => {
+      const go = (nav: NavSection) => (onNavigate ? onNavigate(nav) : shell?.setActiveNav?.(nav));
+      if (target.url) return void openExternalUrl(target.url);
+      if (target.app_id && shell?.openExtApp) return shell.openExtApp(target.app_id);
+      if (typeof target.rule_id === 'number' || target.kind === 'automation') return go('automations');
+      if (target.kind === 'billing') return go('billing');
+      if (target.kind === 'sign_in_request' || target.kind === 'device_key') return go('verify');
+      if (target.app_id) return go('apps');
+    },
+    [onNavigate, shell]
+  );
+
   // inside a project only its agents: the ones given access to it (owner 12-14: "agents not from this project")
   // the agents given access to a project: they live inside its folder in the sidebar (owner 12-16)
   const agentSharesOfProject = useCallback(
@@ -5313,6 +5349,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       gates={live?.pendingConfirmations ?? []}
                       busyGateId={live?.pendingGateId ?? null}
                       onDecide={live?.decideConfirmation}
+                      // the ecosystem's live feed (owner 12-18): spend, and every record of the one bell as a card
+                      greetingName={hiveUserName}
+                      spend={homeSpend}
+                      feed={desktopFeedSource}
+                      onOpenTarget={openFeedTarget}
                     />
                   );
                 }
@@ -5369,8 +5410,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       speaking={speakingMsgId === m.id}
                       onSpeak={() => void handleSpeakMessage(m.id, m.content || '')}
                       speakLabel={t('chat.voice_speak')}
-                      // the last answer keeps copy / read aloud in sight (kit 0.13.2, owner 12-18)
-                      isLast={isLastMessage}
+                      // copy / read aloud stay in sight under every answer, never only on hover (owner 12-18: the same
+                      // everywhere, in old chats and in agents)
+                      isLast={isAssistant}
                       // the hover line is driven by the app itself (a CSS-only group hover proved unreliable)
                       onHoverChange={(h) => setHoveredMsgId((cur) => (h ? m.id : cur === m.id ? null : cur))}
                       above={
@@ -5559,44 +5601,28 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         </div>
                       </div>
                       <div className={`flex flex-col gap-1.5 ${ANSWER_COLUMN}`}>
-                        {liveSegments.map((seg, segIdx) => {
-                          const isLatestSeg = segIdx === liveSegments.length - 1;
-                          if (seg.kind === 'guide') {
-                            return (
-                              <GuideDialogueMessage
-                                key={seg.id}
-                                text={seg.text}
-                                live={isLatestSeg && !streamingText.trim()}
-                                compact
-                              />
-                            );
-                          }
-                          return (
-                            <AgentActivityGroup
-                              key={seg.id}
-                              entries={seg.entries}
-                              running={isLatestSeg && !streamingText.trim()}
-                              defaultOpen={true}
-                              variant="terminal"
-                              compact
-                            />
-                          );
-                        })}
+                        {/* while Webbee works: the guide's own words as they come, and one calm line saying what she
+                            does now -- never an open box of steps (owner 12-18); the steps are there after the answer */}
+                        {liveSegments.map((seg) =>
+                          seg.kind === 'guide' ? (
+                            <GuideDialogueMessage key={seg.id} text={seg.text} live={false} compact />
+                          ) : null
+                        )}
                         {streamingText.trim() ? (
                           // the answer while it is written looks like the answer when done: no frame (kit 0.13.0)
                           <div data-bubble="answer" className="py-1 text-body">
                             <UiMarkdown content={streamingText} />
                           </div>
                         ) : (
-                          liveSegments.length === 0 && (
-                            <div className="py-1 text-sm text-body">
+                          (
+                            <div className="py-1 text-sm text-body" data-testid="live-turn-line">
                               <div className="flex items-center gap-2 text-xs text-muted py-0.5">
                                 <span className="flex items-center gap-1" aria-hidden="true">
                                   <span className="typing-dot" />
                                   <span className="typing-dot" />
                                   <span className="typing-dot" />
                                 </span>
-                                <span>{typingPhase ? formatChatPhaseLabel(typingPhase) : t('chat.typing')}</span>
+                                <span>{liveTurnLine(liveActivities, typingPhase) || t('chat.typing')}</span>
                               </div>
                             </div>
                           )

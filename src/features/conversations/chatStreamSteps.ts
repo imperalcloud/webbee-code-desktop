@@ -14,6 +14,29 @@ export function formatChatPhaseLabel(phase: string): string {
   return phase.trim() || (tx('chatStreamSteps.working'));
 }
 
+/**
+ * The one calm line under the avatar while Webbee works (owner 12-18: "a beautiful line, whole and clear, not a box").
+ * The newest step in plain words: what she is doing now, a tool by its own short summary, never a step log.
+ */
+export function liveTurnLine(steps: ActivityGroupEntry[], phase?: string | null): string {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const st = steps[i];
+    if (st.kind === 'guide') continue;
+    if (st.kind === 'tool') {
+      const what = (st.summary || '').trim();
+      return what && what.length <= 90 ? what : tx('chatStreamSteps.live.tool');
+    }
+    if (st.kind === 'thinking') return tx('chatStreamSteps.live.thinking');
+    const key = (st.phase || '').trim().toLowerCase();
+    if (key && LIVE_PHASES.has(key)) return tx(`chatStreamSteps.live.${key}`);
+    if (st.text && st.text.trim()) return st.text.trim();
+  }
+  const key = (phase || '').trim().toLowerCase();
+  return key && LIVE_PHASES.has(key) ? tx(`chatStreamSteps.live.${key}`) : '';
+}
+
+const LIVE_PHASES = new Set(['context', 'memory', 'thinking', 'planning', 'routing', 'executing', 'generating', 'streaming', 'render', 'verifying', 'checking']);
+
 export function completePendingSteps(
   steps: ActivityGroupEntry[],
   nowMs: number,

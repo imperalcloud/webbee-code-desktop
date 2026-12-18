@@ -31,7 +31,8 @@ describe('notification bell (panel parity, owner 12-12)', () => {
       kind: 'automation',
       title: 'Morning summary is ready',
       body: '3 things need you',
-      target: { app_id: 'automations', rule_id: 'r1' },
+      seq: 41,
+      target: { app_id: 'automations', rule_id: 7 },
       chips: [{ label: '12 cr', kind: 'credits', value: 12 }],
       status: 'ok',
       created_at: '2026-12-18T06:10:00Z',
@@ -40,6 +41,14 @@ describe('notification bell (panel parity, owner 12-12)', () => {
       message: 'old text',
     });
     expect(n).toEqual({
+      // the home feed's card (kit 0.14.0)
+      seq: 41,
+      id: 'n1',
+      kind: 'automation',
+      title: 'Morning summary is ready',
+      body: '3 things need you',
+      target: { app_id: 'automations', rule_id: 7 },
+      seen: false,
       message: 'Morning summary is ready - 3 things need you',
       timestamp: '2026-12-18T06:10:00Z',
       extension_id: 'automations',

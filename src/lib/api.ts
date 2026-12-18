@@ -57,7 +57,20 @@ export function normalizeBellNotification(raw: unknown): BellNotification | null
   const target = r.target && typeof r.target === 'object' ? (r.target as Record<string, unknown>) : {};
   const meta = r.meta && typeof r.meta === 'object' ? (r.meta as Record<string, unknown>) : {};
   if (title) {
+    const t: Record<string, unknown> = {};
+    if (str(target.app_id)) t.app_id = str(target.app_id);
+    if (str(target.url)) t.url = str(target.url);
+    if (target.share && typeof target.share === 'object') t.share = target.share;
+    if (typeof target.rule_id === 'number') t.rule_id = target.rule_id;
     return {
+      // the home feed's card (kit 0.14.0): its kind, title, body, what a tap opens, seen, and its place for paging
+      ...(typeof r.seq === 'number' ? { seq: r.seq } : {}),
+      ...(str(r.id) || typeof r.id === 'number' ? { id: String(r.id) } : {}),
+      ...(str(r.kind) ? { kind: str(r.kind) } : {}),
+      title,
+      ...(body ? { body } : {}),
+      ...(Object.keys(t).length ? { target: t as BellNotification['target'] } : {}),
+      seen: r.seen_at != null,
       message,
       timestamp: str(r.created_at) || str(r.timestamp),
       extension_id: str(target.app_id) || str(r.extension_id),
@@ -333,10 +346,14 @@ class ApiClient {
    * The person's bell, the same list the panel shows (gateway /v1/me/notifications, records of the last 24 h,
    * newest first) and how many are unseen. `available: false` while the door is not rolled out on this gateway.
    */
-  async listMyNotifications(limit = 30): Promise<{ available: boolean; items: BellNotification[]; unseen: number }> {
+  async listMyNotifications(
+    limit = 30,
+    options?: { before?: number }
+  ): Promise<{ available: boolean; items: BellNotification[]; unseen: number }> {
     try {
+      const before = typeof options?.before === 'number' ? `&before=${options.before}` : '';
       const body = await this.request<{ items?: unknown[]; unseen?: number }>(
-        `/v1/me/notifications?limit=${Math.max(1, Math.min(limit, 200))}`,
+        `/v1/me/notifications?limit=${Math.max(1, Math.min(limit, 200))}${before}`,
         { silent: true }
       );
       const items = (Array.isArray(body?.items) ? body.items : [])
