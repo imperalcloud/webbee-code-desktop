@@ -89,7 +89,10 @@ export const AddAgentToProjectDialog: React.FC<{
   /** an agent of this computer the cloud does not know yet (it has not worked once): it is put in the project here
    *  and its grant is written at its first turn (owner 12-18). True when it was taken that way. */
   joinLater?: (agentId: string, right: ShareRight) => boolean;
-}> = ({ open, project, alreadyIn, preselect = null, onClose, onAdded, onAdvanced, onNewAgent, joinLater }) => {
+  /** the OTHER project an agent is in, or null (owner 12-18: one agent, one project at most - such an agent is
+   *  shown with its project's name and cannot be picked) */
+  projectOf?: (agentId: string) => { id: string; name: string } | null;
+}> = ({ open, project, alreadyIn, preselect = null, onClose, onAdded, onAdvanced, onNewAgent, joinLater, projectOf }) => {
   const agents = useAllAgents();
   const [picked, setPicked] = useState<string | null>(null);
   const [showOld, setShowOld] = useState(false);
@@ -100,7 +103,8 @@ export const AddAgentToProjectDialog: React.FC<{
 
   useEffect(() => {
     if (open) {
-      setPicked(preselect && !alreadyIn.has(preselect) ? preselect : null);
+      const elsewhere = preselect ? projectOf?.(preselect) : null;
+      setPicked(preselect && !alreadyIn.has(preselect) && !(elsewhere && elsewhere.id !== project?.id) ? preselect : null);
       setQuery('');
       setShowOld(false);
       setRight('work');
@@ -237,22 +241,28 @@ export const AddAgentToProjectDialog: React.FC<{
                 <div className="mt-2 mb-0.5 px-2 text-2xs text-subtle">{g.label}</div>
                 {rows.map((a) => {
                   const inAlready = alreadyIn.has(a.id);
+                  const found = projectOf?.(a.id) ?? null;
+                  const elsewhere = found && found.id !== project.id ? found : null;
                   const on = picked === a.id;
                   return (
                     <ListRow
                       key={a.id}
                       size="sm"
-                      disabled={inAlready}
+                      disabled={inAlready || Boolean(elsewhere)}
                       selected={on}
                       onClick={() => setPicked(a.id)}
                       leading={<HiveCell resident={{ id: a.id, name: a.name, kind: 'agent', state: a.state }} size={22} />}
                       /* who it is: its name, what it does and where; its state on the right */
-                      title={<span title={a.id}>{a.name}</span>}
+                      title={<span title={elsewhere ? tx('addAgentToProjectDialog.in_other_project_hint', { name: elsewhere.name }) : a.id}>{a.name}</span>}
                       description={a.line || undefined}
                       meta={
                         <span className="shrink-0 flex flex-col items-end gap-0.5">
                           {inAlready ? (
                             <span className="text-2xs text-subtle">{tx('addAgentToProjectDialog.already_in')}</span>
+                          ) : elsewhere ? (
+                            <span className="text-2xs text-subtle" data-testid={`add-agent-elsewhere-${a.id}`}>
+                              {tx('addAgentToProjectDialog.in_other_project', { name: elsewhere.name })}
+                            </span>
                           ) : on ? (
                             <Check className="h-3.5 w-3.5 text-primary" />
                           ) : (

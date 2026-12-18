@@ -58,6 +58,7 @@ import {
   buildPreviewShares,
   computeShareSummaryForResource,
   createCloudShare,
+  deleteCloudShare,
   getDefaultCentralShareTransport,
   loadLocalShares,
   saveLocalShares,
@@ -124,6 +125,9 @@ import { nextUsage, spendNote, usageOfTurn } from '@imperal/ui-kit/work';
 import { friendlyChatError, readStartRefusal, runFrame } from '../../lib/runFrames';
 import { clampHistoryWidth } from '../../lib/uiLayout';
 import { SidebarResizeHandle } from '../../components/SidebarResizeHandle';
+
+/** A sidebar section while something is dragged over it (chats out of a project, an agent out of its project). */
+const DROP_ZONE_ON = 'drop-target rounded-xl px-1';
 import {
   buildChannelGroups,
   classifyConversationChannel,
@@ -3427,6 +3431,52 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       ),
     [cloudShares]
   );
+
+  /** The one project an agent is in (owner 12-18: one agent, one project at most), by any id it has - put there
+   *  before the cloud knew it (joinProject) or granted by the cloud - or null. */
+  const projectOfAgent = useCallback(
+    (agentId: string): { id: string; name: string } | null => {
+      if (!agentId) return null;
+      const sess = agentSessions.find((s) => [s.id, s.remoteSessionId, s.activeRunId, agentCloudId(s)].includes(agentId));
+      if (sess?.joinProject) {
+        const p = chatProjects.find((x) => x.id === sess.joinProject?.id);
+        if (p) return { id: p.id, name: p.name };
+      }
+      const ids = new Set(
+        sess ? ([sess.id, sess.remoteSessionId, sess.activeRunId, agentCloudId(sess)].filter(Boolean) as string[]) : [agentId]
+      );
+      const p = chatProjects.find((x) => agentSharesOfProject(x.id).some((sh) => ids.has(sh.grantee_id)));
+      return p ? { id: p.id, name: p.name } : null;
+    },
+    [agentSessions, chatProjects, agentSharesOfProject]
+  );
+
+  /** Takes an agent out of its project (dragged to "Agents"): the grant is revoked by the one share door. */
+  const removeAgentFromProject = useCallback(
+    (agentId: string) => {
+      const sess = agentSessions.find((s) => [s.id, s.remoteSessionId, s.activeRunId, agentCloudId(s)].includes(agentId));
+      const ids = new Set(
+        sess ? ([sess.id, sess.remoteSessionId, sess.activeRunId, agentCloudId(sess)].filter(Boolean) as string[]) : [agentId]
+      );
+      if (sess?.joinProject) {
+        setAgentSessions((prev) => prev.map((s) => (s.id === sess.id ? { ...s, joinProject: null } : s)));
+      }
+      for (const p of chatProjects) {
+        for (const sh of agentSharesOfProject(p.id).filter((x) => ids.has(x.grantee_id))) {
+          void deleteCloudShare(sh.id).then((res) => {
+            if (res.mode === 'error') setError(res.error || tx('addAgentToProjectDialog.the_cloud_did_not_take'));
+            else handleCloudShareDeleted(sh.id, res.mode);
+          });
+        }
+      }
+    },
+    [agentSessions, chatProjects, agentSharesOfProject, handleCloudShareDeleted]
+  );
+  const projectOfAgentRef = useRef(projectOfAgent);
+  projectOfAgentRef.current = projectOfAgent;
+  const removeAgentFromProjectRef = useRef(removeAgentFromProject);
+  removeAgentFromProjectRef.current = removeAgentFromProject;
+
   const filteredAgentSessions = useMemo(() => {
     if (!enableLocalCoding) return [];
     const q = search.trim().toLowerCase();
@@ -4114,17 +4164,28 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         const target = resolveThreadDropTargetAt(e.clientX, e.clientY);
         suppressConvClickUntilRef.current = Date.now() + 250;
         if (cand.agentId) {
+          const current = projectOfAgentRef.current(cand.agentId);
+          // dropped on "Agents": out of its project (owner 12-18: one agent, one project - this frees it)
+          if (target === '__unassigned__' || target === '__agents__') {
+            if (current) removeAgentFromProjectRef.current(cand.agentId);
+            cancelThreadDrag();
+            return;
+          }
           // an agent dropped on a project: the same "add an agent" window, the agent already picked
           // (a grant of access is the person's choice of rights, so it is confirmed there, never silent)
-          const proj = target && target !== '__unassigned__' ? chatProjectsRef.current.find((p) => p.id === target) : null;
-          if (proj) {
+          const proj = target ? chatProjectsRef.current.find((p) => p.id === target) : null;
+          if (proj && current && current.id !== proj.id) {
+            // already working in another project: said plainly, nothing is changed
+            setError(tx('addAgentToProjectDialog.in_other_project_hint', { name: current.name }));
+          } else if (proj && !current) {
             setAddAgentPreselect(cand.agentId);
             setAddAgentProject({ id: proj.id, name: proj.name });
           }
           cancelThreadDrag();
           return;
         }
-        if (target) {
+        // a chat dropped on "Agents" is no move (that place is for agents only)
+        if (target && target !== '__agents__') {
           dropConvIntoProject(cand.convId, target === '__unassigned__' ? null : target);
           return;
         }
@@ -5007,7 +5068,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             // inside a project the sidebar shows only the project (its agents are in its folder, never twice)
             if (projectMode || !anyAgents || !(selectedRoomId === 'all' || agentsFilterOn)) return null;
             return (
-            <div className={sidebarSectionClass} data-testid="agent-sessions-rail-section">
+            <div
+              className={`${sidebarSectionClass} transition-colors ${dragTargetProjectId === '__agents__' ? DROP_ZONE_ON : ''}`}
+              data-testid="agent-sessions-rail-section"
+              // an agent dropped here leaves its project (owner 12-18)
+              data-thread-drop-target="__agents__"
+            >
               <SidebarSectionHeader
                 icon={<Bot />}
                 // one plain word per section, no count and no "Unassigned" (Vlad v4, owner 12-18): what it holds
@@ -5076,7 +5142,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               data-thread-drop-target="__unassigned__"
               className={`${sidebarSectionClass} transition-colors ${
  dragTargetProjectId === '__unassigned__'
- ? 'drop-target rounded-xl px-1'
+ ? DROP_ZONE_ON
  : ''
  }`}
             >
@@ -6083,6 +6149,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           )
         }
         joinLater={addAgentProject ? (agentId, right) => joinProjectLater(addAgentProject, agentId, right) : undefined}
+        projectOf={projectOfAgent}
         preselect={addAgentPreselect}
         onClose={() => {
           setAddAgentProject(null);
@@ -6098,7 +6165,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       />
       <ShareModal
         open={Boolean(shareModalTarget)}
-        target={shareModalTarget}
+        // the project a chat or an agent is in, said at the top (owner 12-18)
+        target={
+          shareModalTarget
+            ? {
+                ...shareModalTarget,
+                inProject:
+                  shareModalTarget.resource_type === 'agent'
+                    ? projectOfAgent(shareModalTarget.resource_id)?.name ?? null
+                    : shareModalTarget.resource_type === 'conversation'
+                      ? (() => {
+                          const conv = conversations.find((c) => c.id === shareModalTarget.resource_id);
+                          const pid = conv ? getConvProjectId(conv) : null;
+                          return chatProjects.find((p) => p.id === pid)?.name ?? null;
+                        })()
+                      : null,
+              }
+            : null
+        }
         shares={cloudShares}
         syncMode={sharesSyncMode}
         agencies={shareAgencies}

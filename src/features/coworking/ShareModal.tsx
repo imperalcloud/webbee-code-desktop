@@ -47,6 +47,8 @@ export interface ShareTarget {
   /** Who is being given access, when the button already said it ("Add an agent" / "Invite a person"): the modal
    * then shows only that form and that kind's current access, no Person/Agent switch (owner 12-12). */
   grantee?: ShareGranteeKind;
+  /** the project a chat or an agent is in (owner 12-18: seen at once - one agent, one project at most) */
+  inProject?: string | null;
 }
 
 export interface ShareModalProps {
@@ -387,6 +389,13 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             onClick={onClose}
             size="xs" className="shrink-0" />
         </div>
+
+        {target.inProject && (
+          <div className="notice px-3 py-2 text-xs text-body flex items-center gap-2" data-testid="share-modal-in-project">
+            <Folder className="h-3.5 w-3.5 text-primary shrink-0" />
+            <span>{tx('shareModal.in_project', { name: target.inProject })}</span>
+          </div>
+        )}
 
         {error && (
           <div className="notice notice-danger px-3 py-2 text-xs text-body">
