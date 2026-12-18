@@ -158,7 +158,21 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
     dirs.into_iter().map(|d| d.join(&file)).find(|p| p.is_file())
 }
 
+/// No console window flashing up on Windows for a helper (owner 12-18, Windows 11: a terminal blinked at start -
+/// `webbee --version` runs on launch and every 10 minutes, and the runner itself is a console program).
+fn no_console(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
+
 async fn run_quiet(mut cmd: Command, limit: Duration, what: &str) -> Result<String, String> {
+    no_console(&mut cmd);
     let out = tokio::time::timeout(limit, cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).output())
         .await
         .map_err(|_| format!("{} took too long", what))?
@@ -416,7 +430,9 @@ fn names(v: &Value, key: &str) -> Vec<String> {
 async fn spawn(root: &str, gateway_url: &str, token: &str) -> Result<Arc<Runner>, String> {
     let _ = token; // the access goes inside each request on stdin, never in the environment
     let bin = webbee_bin().ok_or_else(|| "the agent's tools are not installed yet".to_string())?;
-    let mut child = Command::new(&bin)
+    let mut serve = Command::new(&bin);
+    no_console(&mut serve);
+    let mut child = serve
         .args(["tools-serve", "--root", root])
         .env("IMPERAL_API_URL", gateway_url.trim_end_matches('/'))
         .env("WEBBEE_NO_AUTOUPDATE", "1")

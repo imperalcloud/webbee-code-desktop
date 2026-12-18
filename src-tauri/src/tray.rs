@@ -80,14 +80,14 @@ const MENU_QUIT: &str = "tray-quit";
 const MENU_VERSION: &str = "tray-version";
 const MENU_UPDATE: &str = "tray-update";
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TraySlotInfo {
     pub provider: String,
     pub model: String,
     pub reasoning_effort: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TrayCheckerInfo {
     pub mode: String,
     pub provider: String,
@@ -96,7 +96,7 @@ pub struct TrayCheckerInfo {
     pub verified_structured_output: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TrayByollmSnapshot {
     pub signed_in: bool,
     pub enabled: bool,
@@ -947,14 +947,20 @@ fn update_menu_line() -> (String, bool) {
 }
 
 fn apply_snapshot_to_tray(app: &AppHandle, snap: TrayByollmSnapshot) {
+    // the menu is rebuilt only when what it shows changed: a new menu while the old one is open closes it
+    // (owner 12-18, Windows 11: the right-click menu blinked and could hardly be used)
+    let mut changed = true;
     if let Some(state) = app.try_state::<TrayState>() {
         if let Ok(mut guard) = state.snapshot.lock() {
+            changed = *guard != snap;
             *guard = snap.clone();
         }
     }
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        if let Ok(menu) = build_tray_menu(app, &snap) {
-            let _ = tray.set_menu(Some(menu));
+        if changed {
+            if let Ok(menu) = build_tray_menu(app, &snap) {
+                let _ = tray.set_menu(Some(menu));
+            }
         }
         let offline_tag = if snap.offline { " (offline)" } else { "" };
         let tip = if !snap.signed_in {
@@ -1188,6 +1194,11 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                 ..
             } = event
             {
+                // on Windows the right click is what opens the menu: it is never re-read under the open menu
+                // (the 60 s refresh keeps it fresh) - owner 12-18, Windows 11: the menu blinked
+                if cfg!(windows) {
+                    return;
+                }
                 let app_clone = tray.app_handle().clone();
                 tauri::async_runtime::spawn(async move {
                     let started_gen = current_generation(&app_clone);

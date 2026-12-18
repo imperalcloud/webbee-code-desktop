@@ -365,6 +365,9 @@ async fn probe_stdio_mcp_server(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // no console window flashing up on Windows for a server being checked
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
 
     if let Some(path_env) = build_augmented_path_env() {
         cmd.env("PATH", path_env);
