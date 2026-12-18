@@ -5277,7 +5277,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         <div ref={feedScrollRef} className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 md:px-6 py-4">
           {/* one calm reading column, at most 700 px, the same as the prompt under it (owner 12-18: the full width
               tired the eye) */}
-          <div className="mx-auto w-full max-w-[700px] min-h-full flex flex-col gap-1.5">
+          <div className="mx-auto w-full max-w-175 min-h-full flex flex-col gap-1.5">
             {loadingMessages && messages.length === 0 ? (
               <ChatLoadingPlaceholder />
             ) : messages.length === 0 && !sending && !loadingMessages ? (
