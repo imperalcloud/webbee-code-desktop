@@ -1213,6 +1213,31 @@ pub async fn start_agent_turn(
     })
 }
 
+/// Seconds without a byte after which an agent stream is read again (owner 12-18: never stay dropped). The gateway
+/// sends a heartbeat every 25 s, so 45 s of silence is a dead connection.
+const STREAM_IDLE_SECS: u64 = 45;
+
+/// The agent stream stops for good only when the person ended the session: 410 (the contract with the gateway,
+/// 12-18 -- "nothing else stops a client"). Everything else -- 401 (refreshed), any other 4xx, any 5xx, a cut
+/// connection -- is waited out and read again, for as long as the window is open.
+fn stream_status_is_final(status: u16) -> bool {
+    status == 410
+}
+
+/// 1 s, 2 s, 4 s ... up to 15 s.
+fn next_backoff(ms: u64) -> u64 {
+    (ms.saturating_mul(2)).min(15_000)
+}
+
+/// Up to a quarter more, so many clients cut by one gateway restart do not come back in the same millisecond.
+fn with_jitter(ms: u64) -> u64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() as u64)
+        .unwrap_or(0);
+    ms + nanos % (ms / 4 + 1)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_sse_loop(
     app: AppHandle,
@@ -1269,16 +1294,17 @@ async fn run_sse_loop(
                     }),
                     &session_id,
                 );
-                tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
-                backoff_ms = (backoff_ms * 2).min(12_000);
+                tokio::time::sleep(Duration::from_millis(with_jitter(backoff_ms))).await;
+                backoff_ms = next_backoff(backoff_ms);
                 continue;
             }
         };
 
         let status = resp.status().as_u16();
         if status >= 400 {
-            if status == 401 && !refreshed_after_401 {
-                refreshed_after_401 = true;
+            // a 401 refreshes the token every time it happens (owner 12-18: the terminal never stays dropped);
+            // a refresh that fails only waits and tries again
+            if status == 401 {
                 if let Ok(fresh) = crate::keychain::refresh_credentials_if_needed(&gateway_url, true).await {
                     if !fresh.access_token.trim().is_empty() {
                         token = fresh.access_token;
@@ -1287,11 +1313,14 @@ async fn run_sse_loop(
                                 run.token = token.clone();
                             }
                         }
-                        continue 'outer;
+                        if !refreshed_after_401 {
+                            refreshed_after_401 = true;
+                            continue 'outer;
+                        }
                     }
                 }
             }
-            if (400..500).contains(&status) && status != 408 && status != 429 {
+            if stream_status_is_final(status) {
                 emit_agent_frame(
                     &app,
                     json!({
@@ -1304,18 +1333,32 @@ async fn run_sse_loop(
                 );
                 break 'outer;
             }
-            tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
-            backoff_ms = (backoff_ms * 2).min(12_000);
+            emit_agent_frame(
+                &app,
+                json!({
+                    "session_id": session_id,
+                    "type": "reconnecting",
+                    "error": format!("HTTP {}", status),
+                }),
+                &session_id,
+            );
+            tokio::time::sleep(Duration::from_millis(with_jitter(backoff_ms))).await;
+            backoff_ms = next_backoff(backoff_ms);
             continue;
         }
 
         backoff_ms = 1000;
         refreshed_after_401 = false;
+        // back after a cut: the stream replays from Last-Event-ID, so nothing said while away is lost
         let mut buffer = String::new();
         let mut current_id: Option<String> = None;
         let mut data_lines: Vec<String> = Vec::new();
 
-        while let Ok(Some(chunk)) = resp.chunk().await {
+        // a stream that sends nothing for STREAM_IDLE_SECS is taken as dead (half-open after sleep or a Wi-Fi
+        // change) and is read again from the last event id
+        while let Ok(Ok(Some(chunk))) =
+            tokio::time::timeout(Duration::from_secs(STREAM_IDLE_SECS), resp.chunk()).await
+        {
             let chunk_str = String::from_utf8_lossy(&chunk);
             buffer.push_str(&chunk_str);
 
@@ -2110,6 +2153,21 @@ mod tests {
         assert!(should_dismiss_confirm("req-1", "thinking", &json!({})));
         assert!(should_dismiss_confirm("req-1", "tool_request", &json!({})));
         assert!(should_dismiss_confirm("req-1", "final", &json!({})));
+    }
+
+    #[test]
+    fn test_stream_stops_only_on_a_definite_answer() {
+        assert!(stream_status_is_final(410));
+        for s in [400u16, 401, 403, 404, 408, 409, 425, 429, 500, 502, 503, 504] {
+            assert!(!stream_status_is_final(s), "{s}");
+        }
+        assert_eq!(next_backoff(1000), 2000);
+        assert_eq!(next_backoff(12_000), 15_000);
+        assert_eq!(next_backoff(15_000), 15_000);
+        for _ in 0..50 {
+            let j = with_jitter(4000);
+            assert!((4000..=5000).contains(&j), "{j}");
+        }
     }
 
     #[test]
