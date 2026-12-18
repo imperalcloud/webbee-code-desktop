@@ -5,6 +5,7 @@ import {
   MobileVoiceRecorder,
   mobileAudioPlayer,
   isValidRecordedClip,
+  microphoneErrorKind,
   loadSavedVoiceSpeed,
   normalizeVoiceSpeed,
   VOICE_SPEED_STORAGE_KEY,
@@ -338,7 +339,19 @@ export function useVoiceDictation({
       setRecording(false);
       setElapsedSec(0);
       setBands(IDLE_BANDS);
-      onError?.(err instanceof Error ? err.message : String(err));
+      // plain words, not the system's ("Invalid constraint" on Linux meant: no microphone plugged in)
+      const kind = microphoneErrorKind(err);
+      onError?.(
+        kind === 'none'
+          ? tx('useVoiceDictation.no_microphone')
+          : kind === 'denied'
+            ? tx('useVoiceDictation.microphone_denied')
+            : kind === 'busy'
+              ? tx('useVoiceDictation.microphone_busy')
+              : err instanceof Error
+                ? err.message
+                : String(err)
+      );
     }
   }, [onError, recording, stopAndTranscribe, stopTimer]);
 

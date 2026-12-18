@@ -756,6 +756,21 @@ export async function openMicrophone(): Promise<MediaStream> {
   }
 }
 
+/**
+ * What went wrong with the microphone, in the person's words (owner 12-18: a Linux computer with no microphone
+ * plugged in said "Invalid constraint"): no microphone, no access, or busy - else the system's own text.
+ */
+export function microphoneErrorKind(err: unknown): 'none' | 'denied' | 'busy' | null {
+  const name = (err as { name?: string } | null)?.name ?? '';
+  const message = err instanceof Error ? err.message : String((err as { message?: unknown } | null)?.message ?? err ?? '');
+  if (name === 'NotFoundError' || name === 'OverconstrainedError' || /constraint|not found|no device|requested device/i.test(message))
+    return 'none';
+  if (name === 'NotAllowedError' || name === 'SecurityError' || /not allowed|permission|denied/i.test(message))
+    return 'denied';
+  if (name === 'NotReadableError' || name === 'AbortError' || /could not start|in use|busy/i.test(message)) return 'busy';
+  return null;
+}
+
 /** a refusal of the asked-for settings, not of the microphone itself */
 export function isConstraintRefusal(err: unknown): boolean {
   const name = (err as { name?: string } | null)?.name ?? '';

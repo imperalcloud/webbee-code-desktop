@@ -21,7 +21,18 @@ import {
   sanitizeSpeakText,
   stepVadState,
   isConstraintRefusal,
+  microphoneErrorKind,
 } from '../mobileVoice';
+
+describe('microphone errors in plain words', () => {
+  it('names a missing, refused or busy microphone', () => {
+    expect(microphoneErrorKind(new Error('Invalid constraint'))).toBe('none');
+    expect(microphoneErrorKind({ name: 'NotFoundError', message: 'Requested device not found' })).toBe('none');
+    expect(microphoneErrorKind({ name: 'NotAllowedError', message: 'Permission denied' })).toBe('denied');
+    expect(microphoneErrorKind({ name: 'NotReadableError', message: 'Could not start audio source' })).toBe('busy');
+    expect(microphoneErrorKind(new Error('something else'))).toBe(null);
+  });
+});
 
 describe('microphone settings refused (Linux WebKitGTK)', () => {
   it('a refusal of the settings is retried plain, a refusal of the microphone is not', () => {
