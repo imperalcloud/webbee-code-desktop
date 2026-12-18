@@ -244,16 +244,20 @@ class ApiClient {
     return this.loginWithPassword(email, password);
   }
 
-  async startDeviceFlow(): Promise<DeviceAuthResponse> {
+  async startDeviceFlow(account?: string): Promise<DeviceAuthResponse> {
     const { verifier, challenge } = await this.generatePkce();
     // device pairing step 1: the app says what it is, so its session reads "Webbee Desktop" (not "Terminal")
     const client = await pairingClientInfo();
+    // the account it is for, when the person typed it: their signed-in devices show the request at once (gateway
+    // contract v1.1; the answer is the same whatever it names)
+    const named = (account || '').trim().slice(0, 254);
     const res = await this.request<DeviceAuthResponse>('/v1/auth/cli/device/authorize', {
       method: 'POST',
       body: JSON.stringify({
         code_challenge: challenge,
         code_challenge_method: 'S256',
         ...client,
+        ...(named ? { account: named } : {}),
       }),
     });
     res.code_verifier = verifier;

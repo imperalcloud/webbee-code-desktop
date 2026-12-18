@@ -1,5 +1,7 @@
 import { isLiveConfirmation } from '@imperal/ui-kit/work';
-import { canReleaseOnThisDevice, needsDeviceRelease, signDecision } from '../../lib/deviceRelease';
+import { canReleaseOnThisDevice, needsDeviceRelease, signDecision, signWaitingKeyApproval } from '../../lib/deviceRelease';
+import { tokenSubject } from '../../lib/deviceInfo';
+import { isTauriEnvironment, listenEvent } from '../../lib/bridge';
 
 /** Why the cloud did not take a decision, in plain words (spec 5.4) - never a bare "HTTP 403". */
 export function decisionErrorText(err: { status: number; detail: string; code?: string }): string {
@@ -69,6 +71,9 @@ export interface UseVerificationCenterResult {
   ) => Promise<{ ok: boolean; panelOnly?: boolean; alreadyResolved?: boolean; error?: string }>;
   revokeSession: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
   revokeOtherSessions: () => Promise<{ ok: boolean; revokedCount?: number; error?: string }>;
+  /** Approve another device's waiting key here (Touch ID, this Mac's signature); undefined where it cannot sign. */
+  approvePendingDeviceKey?: (pendingId: string) => Promise<void>;
+  denyPendingDeviceKey: (pendingId: string) => Promise<void>;
 }
 
 const EMPTY_SNAPSHOT: VerificationSnapshot = {
@@ -357,6 +362,63 @@ export function useVerificationCenter(
     }
   }, [client, previewMode]);
 
+  // another device's key asks or stopped asking (gateway event): the sessions are read again at once
+  useEffect(() => {
+    if (!enabled || previewMode || !token || !isTauriEnvironment()) return;
+    let off: (() => void) | null = null;
+    let gone = false;
+    void listenEvent('hub_device_key', () => void refresh()).then((u) => {
+      if (gone) u();
+      else off = u;
+    });
+    return () => {
+      gone = true;
+      off?.();
+    };
+  }, [enabled, previewMode, refresh, token]);
+
+  const dropPending = useCallback((pendingId: string) => {
+    setSnapshot((prev) => ({
+      ...prev,
+      sessions: prev.sessions.map((s) =>
+        s.device_key?.pending_id === pendingId ? { ...s, device_key: { ...s.device_key, pending_id: null } } : s
+      ),
+    }));
+  }, []);
+
+  const signingAccount = tokenSubject(token);
+  const approvePendingDeviceKey = useCallback(
+    async (pendingId: string) => {
+      if (!signingAccount) throw new Error(tx('unifiedSecurityCenter.approve_device_key_failed'));
+      try {
+        const view = await client.getPendingDeviceKey(pendingId);
+        if (!view?.public_key) throw new Error(tx('unifiedSecurityCenter.approve_device_key_failed'));
+        const signed = await signWaitingKeyApproval(signingAccount, pendingId, view.public_key);
+        await client.approvePendingDeviceKey(pendingId, signed);
+      } catch (err) {
+        if (err instanceof VerificationApiError) throw new Error(decisionErrorText(err));
+        throw err;
+      }
+      if (mountedRef.current) dropPending(pendingId);
+      void refresh();
+    },
+    [client, dropPending, refresh, signingAccount]
+  );
+
+  const denyPendingDeviceKey = useCallback(
+    async (pendingId: string) => {
+      try {
+        await client.denyPendingDeviceKey(pendingId);
+      } catch (err) {
+        if (err instanceof VerificationApiError) throw new Error(decisionErrorText(err));
+        throw err;
+      }
+      if (mountedRef.current) dropPending(pendingId);
+      void refresh();
+    },
+    [client, dropPending, refresh]
+  );
+
   const pendingConfirmations = useMemo(
     () =>
       snapshot.confirmations.filter((g) => isLiveConfirmation(g)),
@@ -391,5 +453,7 @@ export function useVerificationCenter(
     decideConfirmation,
     revokeSession,
     revokeOtherSessions,
+    approvePendingDeviceKey: canReleaseOnThisDevice() && !previewMode ? approvePendingDeviceKey : undefined,
+    denyPendingDeviceKey,
   };
 }

@@ -6,6 +6,7 @@ import {
   normalizeActiveSession,
   normalizeDeviceUserCode,
   pendingDeviceKeyExpiresIn,
+  signInRequestEndsAt,
 } from '../verificationApi';
 
 describe('normalizeDeviceUserCode', () => {
@@ -105,6 +106,39 @@ describe('VerificationApiClient', () => {
     expect(JSON.parse(seenBody)).toEqual({ user_code: 'AB12-CD34' });
     expect(res.ok).toBe(true);
     expect(res.user_code).toBe('AB12-CD34');
+  });
+
+  it('approves a waiting device key with the signature fields the gateway takes, and denies it', async () => {
+    const seen: { url: string; method?: string; body?: string }[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push({ url: String(input), method: init?.method, body: init?.body as string | undefined });
+      return new Response(JSON.stringify({ status: 'approved' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+    const client = new VerificationApiClient('https://auth.imperal.io', 'jwt-token-123');
+    await client.approvePendingDeviceKey('pk_1', { device_assertion: 'MEUC', nonce: 'n'.repeat(32), ts: 1797000000 });
+    await client.denyPendingDeviceKey('pk_1');
+    expect(seen[0].url).toBe('https://auth.imperal.io/v1/auth/sessions/device-key/pending/pk_1/approve');
+    expect(JSON.parse(seen[0].body!)).toEqual({ device_assertion: 'MEUC', device_nonce: 'n'.repeat(32), device_ts: 1797000000 });
+    expect(seen[1].url).toBe('https://auth.imperal.io/v1/auth/sessions/device-key/pending/pk_1/deny');
+    expect(seen[1].method).toBe('POST');
+  });
+
+  it('lists open sign-in requests and denies one by its id, without a code', async () => {
+    const seen: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      seen.push(String(input));
+      const body = String(input).endsWith('/requests')
+        ? { requests: [{ request_id: 'r1', device_name: 'MacBook', created_at: '2026-12-18T01:00:00Z', expires_in: 600 }, { nope: 1 }] }
+        : { status: 'denied' };
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+    const client = new VerificationApiClient('https://auth.imperal.io', 'jwt-token-123');
+    const list = await client.listSignInRequests();
+    expect(list).toHaveLength(1);
+    expect(list[0].request_id).toBe('r1');
+    expect(signInRequestEndsAt(list[0])).toBe(Date.parse('2026-12-18T01:10:00Z'));
+    await client.denySignInRequest('r1');
+    expect(seen[1]).toBe('https://auth.imperal.io/v1/auth/cli/device/requests/r1/deny');
   });
 
   it('rejects empty device code locally without hitting network', async () => {

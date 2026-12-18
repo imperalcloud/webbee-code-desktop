@@ -74,7 +74,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
     setLoading(true);
     setError(null);
     try {
-      const auth = await api.startDeviceFlow();
+      const auth = await api.startDeviceFlow(email);
       if (cancelledRef.current) return;
       setDeviceFlow(auth);
 
@@ -353,6 +353,25 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
           ) : (
             <div className="space-y-4">
               {!deviceFlow ? (
+                <>
+                <div>
+                  <label
+                    htmlFor="imperal-login-device-account"
+                    className="mb-1.5 block text-xs font-medium text-muted"
+                  >
+                    {tx('loginScreen.device_account_label')}
+                  </label>
+                  <Input
+                    id="imperal-login-device-account"
+                    type="text"
+                    autoComplete="username"
+                    placeholder="your@email.com"
+                    value={email}
+                    maxLength={254}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full" />
+                  <p className="mt-1.5 text-2xs text-subtle">{tx('loginScreen.device_account_hint')}</p>
+                </div>
                 <Button variant="primary"
                   onClick={handleStartDeviceFlow}
                   disabled={loading}
@@ -367,6 +386,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                     </>
                   )}
                 </Button>
+                </>
               ) : (
                 <DevicePairingCard
                   userCode={deviceFlow.user_code}

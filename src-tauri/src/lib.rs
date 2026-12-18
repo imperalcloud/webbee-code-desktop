@@ -94,6 +94,7 @@ pub fn run() {
             lifecycle::app_quit_seen,
             device_key::device_key_public,
             device_key::device_key_sign_decision,
+            device_key::device_key_sign_approve,
             device_key::device_key_register_proof,
             jobs::jobs_scan,
             jobs::jobs_mark_reported,

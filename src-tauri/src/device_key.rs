@@ -270,9 +270,73 @@ pub async fn device_key_sign_decision<R: tauri::Runtime>(
     })
 }
 
+/// The exact text an approval of another device's waiting key covers (gateway device_keys.py builds the same).
+pub fn approve_text(pending_id: &str, public_key: &str, nonce: &str, ts: u64) -> String {
+    format!("imperal-device-key-approve-v1\n{}\n{}\n{}\n{}", pending_id, public_key, nonce, ts)
+}
+
+/// The waiting key as it may be signed: base64 of its SubjectPublicKeyInfo, nothing else.
+fn waiting_key_field(v: &str) -> Result<String, String> {
+    let v = v.trim();
+    if v.len() < 40 || v.len() > 400 || !v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')) {
+        return Err("this is not a device key that can be approved".into());
+    }
+    Ok(v.to_string())
+}
+
+/// Approve another device's waiting key from this Mac (owner 12-18: the security center approves in place): the
+/// person confirms with Touch ID, then this Mac's own key signs the waiting key's id and public key. The dialog
+/// names the end of that public key, the same value that is signed (never a name from the window).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn device_key_sign_approve<R: tauri::Runtime>(
+    webview: tauri::Webview<R>,
+    account: String,
+    pending_id: String,
+    public_key: String,
+    lang: String,
+) -> Result<DecisionAssertion, String> {
+    local_caller(&webview)?;
+    let pid = plain_field(pending_id.trim(), &['_', '-'], 128)?;
+    let waiting = waiting_key_field(&public_key)?;
+    let tail: String = waiting.trim_end_matches('=').chars().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
+    let reason = if lang == "ru" {
+        format!("Webbee: одобрить ключ нового устройства …{}", tail)
+    } else {
+        format!("Webbee: approve the new device's key …{}", tail)
+    };
+    ask_person(&reason).await?;
+    let key = load_or_create(&account)?;
+    let mut raw = [0u8; 16];
+    OsRng.fill_bytes(&mut raw);
+    let nonce = hex::encode(raw);
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let sig: Signature = key.sign(approve_text(&pid, &waiting, &nonce, ts).as_bytes());
+    Ok(DecisionAssertion {
+        device_assertion: b64().encode(sig.to_der().as_bytes()),
+        nonce,
+        ts,
+        key_kind: KEY_KIND.to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_approval_signs_the_waiting_keys_id_and_key_only() {
+        assert_eq!(
+            approve_text("pk_1", "MFkw", "abcd", 1_797_000_000),
+            "imperal-device-key-approve-v1\npk_1\nMFkw\nabcd\n1797000000"
+        );
+        assert!(waiting_key_field("not a key\nwith a line").is_err());
+        assert!(waiting_key_field("short").is_err());
+        let key = SigningKey::random(&mut OsRng);
+        assert!(waiting_key_field(&public_of(&key).unwrap()).is_ok());
+    }
     use p256::ecdsa::{signature::Verifier, VerifyingKey};
     use p256::pkcs8::DecodePublicKey;
 

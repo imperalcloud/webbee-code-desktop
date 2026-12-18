@@ -235,6 +235,7 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
             onRevokeSession={vc.revokeSession}
             onRevokeOtherSessions={vc.revokeOtherSessions}
             onOpenExternalUrl={onOpenExternalUrl}
+            onApproveDeviceKey={vc.approvePendingDeviceKey}
             approveDeviceKeyHref={securitySettingsUrl(panelUrl)}
           />
         </div>

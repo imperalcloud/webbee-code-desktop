@@ -168,6 +168,45 @@ export interface PendingDeviceKeyView {
   device_name?: string;
   key_kind?: string;
   created_at?: number | string;
+  /** the waiting key itself (SPKI, base64): what an approving device signs (gateway 3675742) */
+  public_key?: string;
+  expires_in?: number;
+}
+
+/** A new computer's sign-in addressed to this account (gateway contract v1.1). Never carries the code. */
+export interface SignInRequest {
+  request_id: string;
+  client_kind?: string;
+  device_name?: string;
+  os_name?: string;
+  os_version?: string;
+  app_version?: string;
+  ip?: string;
+  created_at?: string;
+  expires_in?: number;
+}
+
+export function normalizeSignInRequest(raw: unknown): SignInRequest | null {
+  const obj = asRecord(raw);
+  const id = asString(obj.request_id);
+  if (!id) return null;
+  return {
+    request_id: id,
+    client_kind: asString(obj.client_kind),
+    device_name: asString(obj.device_name),
+    os_name: asString(obj.os_name),
+    os_version: asString(obj.os_version),
+    app_version: asString(obj.app_version),
+    ip: asString(obj.ip),
+    created_at: asString(obj.created_at),
+    expires_in: asNumber(obj.expires_in),
+  };
+}
+
+/** When a request stops being valid: created_at + expires_in (expiry is not pushed; each card drops itself). */
+export function signInRequestEndsAt(r: SignInRequest): number | undefined {
+  const start = r.created_at ? Date.parse(r.created_at) : NaN;
+  return Number.isFinite(start) && typeof r.expires_in === 'number' ? start + r.expires_in * 1000 : undefined;
 }
 
 function normalizeDeviceKey(raw: unknown): SessionDeviceKey | undefined {
@@ -728,7 +767,41 @@ export class VerificationApiClient {
       device_name: asString(raw.device_name),
       key_kind: asString(raw.key_kind),
       created_at: typeof created === 'number' || typeof created === 'string' ? created : undefined,
+      public_key: asString(raw.public_key),
+      expires_in: asNumber(raw.expires_in),
     };
+  }
+
+  /** POST /v1/auth/sessions/device-key/pending/{id}/approve: this device's signature over the waiting key. */
+  async approvePendingDeviceKey(
+    pendingId: string,
+    signed: { device_assertion: string; nonce: string; ts: number }
+  ): Promise<void> {
+    await this.request<unknown>(`/v1/auth/sessions/device-key/pending/${encodeURIComponent(pendingId.trim())}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ device_assertion: signed.device_assertion, device_nonce: signed.nonce, device_ts: signed.ts }),
+    });
+  }
+
+  /** POST /v1/auth/sessions/device-key/pending/{id}/deny: any sign-in of the account may refuse a waiting key. */
+  async denyPendingDeviceKey(pendingId: string): Promise<void> {
+    await this.request<unknown>(`/v1/auth/sessions/device-key/pending/${encodeURIComponent(pendingId.trim())}/deny`, {
+      method: 'POST',
+    });
+  }
+
+  /** GET /v1/auth/cli/device/requests: new computers' sign-ins addressed to this account, still open. */
+  async listSignInRequests(): Promise<SignInRequest[]> {
+    const raw = asRecord(await this.request<unknown>('/v1/auth/cli/device/requests', { method: 'GET' }));
+    const list = Array.isArray(raw.requests) ? raw.requests : [];
+    return list.map(normalizeSignInRequest).filter((r): r is SignInRequest => r !== null);
+  }
+
+  /** POST /v1/auth/cli/device/requests/{id}/deny: refuse a sign-in without its code. */
+  async denySignInRequest(requestId: string): Promise<void> {
+    await this.request<unknown>(`/v1/auth/cli/device/requests/${encodeURIComponent(requestId.trim())}/deny`, {
+      method: 'POST',
+    });
   }
 
   /** POST /v1/auth/sessions/{session_id}/revoke */

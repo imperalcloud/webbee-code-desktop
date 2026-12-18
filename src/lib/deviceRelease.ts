@@ -34,6 +34,24 @@ export async function signDecision(gate: ConfirmationGate, decision: string): Pr
   return { deviceAssertion: signed.device_assertion, deviceNonce: signed.nonce, deviceTs: signed.ts, deviceKeyKind: signed.key_kind };
 }
 
+/**
+ * Approving another device's waiting key from this Mac (gateway 3675742): this Mac must have its own live key
+ * first (linked once, with Touch ID), then Touch ID again and its key signs the waiting key's id and public key.
+ */
+export async function signWaitingKeyApproval(
+  account: string,
+  pendingId: string,
+  publicKey: string
+): Promise<{ device_assertion: string; nonce: string; ts: number }> {
+  await registerDeviceKey(account);
+  return invokeCommand<{ device_assertion: string; nonce: string; ts: number }>('device_key_sign_approve', {
+    account,
+    pending_id: pendingId,
+    public_key: publicKey,
+    lang: currentLocale(),
+  });
+}
+
 let registeredFor = '';
 
 /**

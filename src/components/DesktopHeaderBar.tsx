@@ -1368,6 +1368,7 @@ export const DesktopHeaderBar: React.FC = () => {
                     onRevokeSession={verification.revokeSession}
                     onRevokeOtherSessions={verification.revokeOtherSessions}
                     onOpenExternalUrl={(url) => void openExternalUrl(url)}
+                    onApproveDeviceKey={verification.approvePendingDeviceKey}
                     approveDeviceKeyHref={securitySettingsUrl(settings.panel_url)}
                     onOpenDevicesSettings={() => goToSettingsTab('devices')}
                   />

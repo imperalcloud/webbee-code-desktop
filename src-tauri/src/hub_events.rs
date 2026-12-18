@@ -40,6 +40,18 @@ pub(crate) fn sign_in_request_of(frame: &Value) -> Option<(&str, &Value)> {
     Some((action, data))
 }
 
+/// Another device's key waits for approval, or stopped waiting (gateway 3675742): device_key_pending /
+/// device_key_pending_closed, both with a pending_id. The window re-reads the sessions it shows.
+pub(crate) fn device_key_pending_of(frame: &Value) -> Option<(&str, &Value)> {
+    let action = frame.get("action").and_then(Value::as_str)?;
+    if action != "device_key_pending" && action != "device_key_pending_closed" {
+        return None;
+    }
+    let data = frame.get("data")?;
+    data.get("pending_id").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+    Some((action, data))
+}
+
 async fn read_once(app: &AppHandle) -> Result<(), String> {
     let (gw, mut bearer) = resolve_gateway_and_token(None).await?;
     let client = build_sse_http_client()?;
@@ -71,6 +83,8 @@ async fn read_once(app: &AppHandle) -> Result<(), String> {
                             let _ = app.emit("hub_usage_charged", data.clone());
                         } else if let Some((action, data)) = sign_in_request_of(&frame) {
                             let _ = app.emit("hub_sign_in_request", serde_json::json!({ "action": action, "data": data }));
+                        } else if let Some((action, data)) = device_key_pending_of(&frame) {
+                            let _ = app.emit("hub_device_key", serde_json::json!({ "action": action, "data": data }));
                         }
                     }
                 }
@@ -119,7 +133,16 @@ pub async fn hub_events_stop() -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{sign_in_request_of, usage_charged_of};
+    use super::{device_key_pending_of, sign_in_request_of, usage_charged_of};
+
+    #[test]
+    fn a_waiting_device_key_passes_with_its_pending_id() {
+        let ask = json!({"scope": "auth", "action": "device_key_pending", "data": {"pending_id": "pk_1"}});
+        assert_eq!(device_key_pending_of(&ask).map(|(a, _)| a), Some("device_key_pending"));
+        let closed = json!({"action": "device_key_pending_closed", "data": {"pending_id": "pk_1", "status": "denied"}});
+        assert_eq!(device_key_pending_of(&closed).map(|(a, _)| a), Some("device_key_pending_closed"));
+        assert!(device_key_pending_of(&json!({"action": "device_key_pending", "data": {}})).is_none());
+    }
     use serde_json::json;
 
     #[test]
