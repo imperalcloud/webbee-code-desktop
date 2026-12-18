@@ -101,7 +101,7 @@ import { HiveHome } from '@imperal/ui-kit/work';
 import { useLiveCenterOptional } from '../verification/LiveCenter';
 import { requestOpenAgent } from '../../lib/openAgentRequest';
 import { createProject, projectShareTarget, removeProject, renameProject } from './projectActions';
-import { ANSWER_COLUMN, CHAT_COLUMN } from '@imperal/ui-kit/work';
+import { ANSWER_COLUMN, AVATAR_GUTTER, CHAT_COLUMN, MESSAGE_TEXT } from '@imperal/ui-kit/work';
 import { AgentMessageCard } from '@imperal/ui-kit/work';
 import { ChatBubble } from '@imperal/ui-kit/work';
 import { CloudSyncBadge } from '@imperal/ui-kit/shell';
@@ -684,6 +684,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   // a new one shows a loading placeholder; a late answer of a chat left behind never overwrites the current one
   const messageCacheRef = useRef<Map<string, ConversationMessage[]>>(new Map());
   const latestConvIdRef = useRef<string | null>(null);
+  // the messages already on screen when a first message creates its chat: they move into the new chat and stay until
+  // the server returns them (owner 12-18: "my first message disappears")
+  // (kept a few seconds only: a chat that failed to be created never hands its message to another one)
+  const carryIntoNewChatRef = useRef<{ at: number; messages: ConversationMessage[] } | null>(null);
   const [hoveredMsgId, setHoveredMsgId] = useState<string | null>(null);
   useEffect(() => {
     const id = latestConvIdRef.current;
@@ -2074,7 +2078,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       const sameChat = latestConvIdRef.current === convId;
       latestConvIdRef.current = convId;
       const cached = messageCacheRef.current.get(convId);
+      const carry = carryIntoNewChatRef.current;
+      const carried = !sameChat && !cached && carry && Date.now() - carry.at < 15_000 ? carry.messages : null;
+      if (!sameChat) carryIntoNewChatRef.current = null;
       if (sameChat) {
+        setLoadingMessages(false);
+      } else if (carried) {
+        setMessages(carried);
         setLoadingMessages(false);
       } else if (cached) {
         setMessages(cached);
@@ -2114,7 +2124,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 ? prev.filter((m) => m.role !== 'user' && !serverIds.has(m.id) && !m.id.startsWith('outbox_') &&
                     (!lastServer?.created_at || (m.created_at || '') >= lastServer.created_at))
                 : [];
-            return [...safeList, ...pending, ...waiting];
+            // a first message carried into its new chat stays until the server has it too
+            const serverAsked = new Set(
+              safeList.filter((m) => m.role === 'user').map((m) => splitLocalFolderNote(m.content || '').text.trim())
+            );
+            const carriedOn = (carried ?? []).filter(
+              (m) => m.role === 'user' && !serverAsked.has(splitLocalFolderNote(m.content || '').text.trim())
+            );
+            return [...safeList, ...carriedOn, ...pending, ...waiting];
           });
         }
         return safeList;
@@ -2843,7 +2860,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       const optimisticUserMsg: ConversationMessage = {
         id: `local_u_${Date.now()}`,
         role: 'user',
-        content: `${text}${displayAttachments}`.trim() || fallbackAttachNames,
+        // with the folder note the server stores, so the bubble never changes when the stored copy replaces it
+        content: `${folderContext}${`${text}${displayAttachments}`.trim() || fallbackAttachNames}`,
         created_at: new Date().toISOString(),
         surface: clientSurface,
       };
@@ -2854,6 +2872,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       try {
         let conv = selectedConv;
         if (!conv) {
+          carryIntoNewChatRef.current = { at: Date.now(), messages: [optimisticUserMsg] };
           conv = await handleCreateNewChat(text.slice(0, 48) || fallbackAttachNames.slice(0, 48) || (isMobileSurface ? 'Webbee Mobile Chat' : 'Webbee Desktop Chat'));
         }
         if (!conv?.id) {
@@ -5591,12 +5610,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                                 <ChevronDown className={`h-3 w-3 transition-transform ${stepsOpen ? 'rotate-180' : ''}`} />
                               </button>
                             )}
-                            {/* the details (model, tokens, credits, message id) join this line on hover, as in the panel */}
-                            <span
+                            {/* the details (model, tokens, credits, message id) join this line on hover, as in the panel;
+                                a message not stored yet has no id of its own, so no hidden place that would push its
+                                time aside until the stored copy comes (owner 12-18: nothing jumps) */}
+                            {!/^(local_|outbox_)/.test(m.id || '') && <span
                               className={`${hoveredMsgId === m.id ? 'opacity-100' : 'opacity-0'} focus-within:opacity-100 transition-opacity duration-200 inline-flex items-center gap-1.5`}
                             >
                               <MessageMetaRow meta={readMessageMeta(m.raw ?? (m as unknown as Record<string, unknown>), m.id)} inline />
-                            </span>
+                            </span>}
                           </div>
                           );
                         })()}
@@ -5667,11 +5688,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 {sending && (() => {
                   const liveSegments = splitActivitySegments(liveActivities);
                   return (
-                    <div className="flex justify-start mt-2">
-                      <div className="w-8 shrink-0 hidden sm:flex items-end justify-center mr-1">
-                        <div className="mb-0.5">
-                          <WebbeeAvatar size="sm" pulsing />
-                        </div>
+                    // the answer's own frame (ChatBubble's avatar gutter, column and gap): the avatar beside the first
+                    // line, the dots where the text will start -- the answer takes this place, nothing jumps (owner 12-18)
+                    <div className="flex justify-start mt-4" data-testid="live-turn">
+                      <div className={`${AVATAR_GUTTER} items-start pt-0.5`}>
+                        <WebbeeAvatar size="sm" />
                       </div>
                       <div className={`flex flex-col gap-1.5 ${ANSWER_COLUMN}`}>
                         {/* while Webbee works: the guide's own words as they come, and one calm line saying what she
@@ -5683,22 +5704,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         )}
                         {streamingText.trim() ? (
                           // the answer while it is written looks like the answer when done: no frame (kit 0.13.0)
-                          <div data-bubble="answer" className="py-1 text-body">
+                          <div data-bubble="answer" className={`${MESSAGE_TEXT} text-body`}>
                             <UiMarkdown content={streamingText} />
                           </div>
                         ) : (
-                          (
-                            <div className="py-1 text-sm text-body" data-testid="live-turn-line">
-                              <div className="flex items-center gap-2 text-xs text-muted py-0.5">
-                                <span className="flex items-center gap-1" aria-hidden="true">
-                                  <span className="typing-dot" />
-                                  <span className="typing-dot" />
-                                  <span className="typing-dot" />
-                                </span>
-                                <span>{liveTurnLine(liveActivities, typingPhase) || t('chat.typing')}</span>
-                              </div>
-                            </div>
-                          )
+                          // one line of the answer's own height, so the first words of the answer land on it
+                          <div className={`${MESSAGE_TEXT} flex items-center gap-2 text-muted`} data-testid="live-turn-line">
+                            <span className="flex items-center gap-1" aria-hidden="true">
+                              <span className="typing-dot" />
+                              <span className="typing-dot" />
+                              <span className="typing-dot" />
+                            </span>
+                            <span>{liveTurnLine(liveActivities, typingPhase) || t('chat.typing')}</span>
+                          </div>
                         )}
                       </div>
                     </div>
