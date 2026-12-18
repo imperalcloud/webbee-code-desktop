@@ -2,6 +2,10 @@ import { isLiveConfirmation } from '@imperal/ui-kit/work';
 import { canReleaseOnThisDevice, needsDeviceRelease, signDecision, signWaitingKeyApproval } from '../../lib/deviceRelease';
 import { tokenSubject } from '../../lib/deviceInfo';
 import { isTauriEnvironment, listenEvent } from '../../lib/bridge';
+import { playWebbeeNotificationSound, sendWebbeeOsNotification } from '../../lib/notifications';
+
+/** the kind a sign-in request's system notification carries: its click opens Security */
+export const SIGN_IN_NOTIFICATION_KIND = 'sign_in_request';
 
 /** Why the cloud did not take a decision, in plain words (spec 5.4) - never a bare "HTTP 403". */
 export function decisionErrorText(err: { status: number; detail: string; code?: string }): string {
@@ -400,6 +404,15 @@ export function useVerificationCenter(
       if (!req) return;
       if (ev?.action === 'sign_in_request') {
         setSignInRequests((prev) => [req, ...prev.filter((r) => r.request_id !== req.request_id)]);
+        // a notification of the system, not only a card inside Security (owner 12-18): a click opens Security
+        const body = req.device_name
+          ? tx('unifiedSecurityCenter.sign_in_request', { device: req.device_name })
+          : tx('unifiedSecurityCenter.sign_in_request_unnamed');
+        void sendWebbeeOsNotification(tx('useVerificationCenter.sign_in_notification_title'), body, {
+          force: true,
+          kind: SIGN_IN_NOTIFICATION_KIND,
+        });
+        void playWebbeeNotificationSound({ force: true });
         return;
       }
       setSignInRequests((prev) => prev.filter((r) => r.request_id !== req.request_id));

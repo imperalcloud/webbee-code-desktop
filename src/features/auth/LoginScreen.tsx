@@ -16,6 +16,7 @@ import { UserAccount } from '@imperal/ui-kit/work';
 import { DevicePairingCard } from '../../components/DevicePairingCard';
 import { HiveAtmosphere } from '@imperal/ui-kit';
 import { tx } from '../../lib/i18n';
+import { lastAccount } from '../../lib/lastAccount';
 import { Button, IconButton, Input } from '@imperal/ui-kit/controls';
 
 interface LoginScreenProps {
@@ -46,7 +47,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [email, setEmail] = useState('');
+  // the account this computer was last signed in to: a sign-in by code names it by itself (owner 12-18)
+  const [email, setEmail] = useState(() => lastAccount());
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [deviceFlow, setDeviceFlow] = useState<DeviceAuthResponse | null>(null);

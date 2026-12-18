@@ -58,6 +58,7 @@ import { LiveCenterProvider } from './features/verification/LiveCenter';
 import { resolveBootAuthSession, verifyStoredSession } from './lib/authBootstrap';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from './lib/bridge';
 import { linkThisMacAfterSignIn } from './lib/deviceRelease';
+import { rememberLastAccount } from './lib/lastAccount';
 import {
   dispatchWebbeeNotificationClick,
   WEBBEE_NOTIFICATION_CLICK_EVENT,
@@ -928,6 +929,12 @@ export function App() {
     if (!user) return;
     return startJobReporter();
   }, [user]);
+
+  // the account is kept for the next sign-in on this computer: its code request then reaches the person's open
+  // devices by itself (owner 12-18)
+  useEffect(() => {
+    rememberLastAccount(user?.email);
+  }, [user?.email]);
 
   // this Mac's key is linked right after a fresh sign-in (LoginScreen onSuccess, owner 12-18) or at the first
   // decision that needs it (lib/deviceRelease.signDecision), never at a plain start: reading the keychain at every

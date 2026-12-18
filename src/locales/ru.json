@@ -2233,6 +2233,7 @@
   "useVerificationCenter.too_many_tries_try_again": "Слишком часто - попробуй через минуту.",
   "useVerificationCenter.you_may_not_decide_this": "У тебя нет права решать это.",
   "useVerificationCenter.your_sign_in_expired_sign": "Вход истёк - войди заново и повтори.",
+  "useVerificationCenter.sign_in_notification_title": "Запрос входа - открой, чтобы одобрить",
   "useVoiceDictation.microphone_recording_is_unavailable_in": "Запись с микрофона недоступна в этой среде.",
   "useVoiceDictation.no_speech_detected_please_try": "Не удалось распознать речь — попробуйте говорить чуть ближе к микрофону.",
   "useVoiceDictation.recording_too_short_or_empty": "Слишком короткая или пустая запись — говорите чуть дольше.",

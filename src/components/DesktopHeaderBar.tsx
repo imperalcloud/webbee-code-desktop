@@ -34,6 +34,8 @@ import { isPreviewRuntime, useI18n } from '../lib/ui-helpers';
 import { useAppUpdater } from '../lib/updater';
 import { buildCloudByollmModelsPayload, getProviderMeta, isOwnKeyActive, normalizeCloudByollmConfig } from '@imperal/ui-kit/work';
 import { useLiveCenter } from '../features/verification/LiveCenter';
+import { SIGN_IN_NOTIFICATION_KIND } from '../features/verification/useVerificationCenter';
+import { WEBBEE_NOTIFICATION_CLICK_EVENT, type NotificationClickTarget } from '../lib/notifications';
 import type { ByollmSlotKey, CloudByollmConfig, CloudByollmModelItem } from '@imperal/ui-kit/work';
 import { WebbeeLogo } from '@imperal/ui-kit/shell';
 import { type ByollmQuickChanges, type ByollmQuickTestResult } from '@imperal/ui-kit/work';
@@ -515,6 +517,14 @@ export const DesktopHeaderBar: React.FC = () => {
     }).then((fn) => {
       unlistenSecurity = fn;
     });
+    // a click on a sign-in request's system notification opens Security, where its card waits (owner 12-18)
+    const openSecurityFromNotification = (ev: Event) => {
+      const kind = (ev as CustomEvent<NotificationClickTarget>).detail?.kind;
+      if (kind !== SIGN_IN_NOTIFICATION_KIND) return;
+      setOpenMenu('security');
+      void verification.refresh();
+    };
+    window.addEventListener(WEBBEE_NOTIFICATION_CLICK_EVENT, openSecurityFromNotification);
     void listenEvent<void>('tray-open-remote', () => {
       setHubTab('agents');
       setOpenMenu('sessions');
@@ -544,6 +554,7 @@ export const DesktopHeaderBar: React.FC = () => {
       unlistenByollmPopover = fn;
     });
     return () => {
+      window.removeEventListener(WEBBEE_NOTIFICATION_CLICK_EVENT, openSecurityFromNotification);
       unlistenSecurity?.();
       unlistenSessions?.();
       unlistenTasks?.();
