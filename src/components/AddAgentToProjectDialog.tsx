@@ -86,7 +86,10 @@ export const AddAgentToProjectDialog: React.FC<{
   /** "New agent in the project folder" first, above the search (owner 12-18: a person expects to make one, not to
    *  scroll a long list); left out where agents cannot be made (web) */
   onNewAgent?: () => void;
-}> = ({ open, project, alreadyIn, preselect = null, onClose, onAdded, onAdvanced, onNewAgent }) => {
+  /** an agent of this computer the cloud does not know yet (it has not worked once): it is put in the project here
+   *  and its grant is written at its first turn (owner 12-18). True when it was taken that way. */
+  joinLater?: (agentId: string, right: ShareRight) => boolean;
+}> = ({ open, project, alreadyIn, preselect = null, onClose, onAdded, onAdvanced, onNewAgent, joinLater }) => {
   const agents = useAllAgents();
   const [picked, setPicked] = useState<string | null>(null);
   const [showOld, setShowOld] = useState(false);
@@ -142,6 +145,10 @@ export const AddAgentToProjectDialog: React.FC<{
   const add = async () => {
     const agent = agents.find((a) => a.id === picked);
     if (!agent || busy) return;
+    if (joinLater?.(agent.id, right)) {
+      onClose();
+      return;
+    }
     setBusy(true);
     setError(null);
     try {

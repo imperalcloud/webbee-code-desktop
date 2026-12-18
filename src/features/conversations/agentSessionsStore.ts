@@ -1,4 +1,5 @@
 import { accountTotals, EMPTY_TOTALS, feedWorkMs, type SessionTotals } from '../../lib/sessionTotals';
+import type { ShareRight } from '@imperal/ui-kit/work';
 import type { AgentMode, AgentTimelineItem, AgentUsage, DesktopSettings, LiveTodoItem, ModelTier, PendingConfirm, WorkspaceProject } from '@imperal/ui-kit/work';
 
 export const AGENT_SESSIONS_STORAGE_KEY = 'webbee_desktop_agent_sessions_v1';
@@ -25,6 +26,12 @@ export interface PersistedAgentSession {
   totals?: SessionTotals;
   /** Last active gateway session/run id for stream routing and session continuity. */
   activeRunId: string | null;
+  /**
+   * The project it was put in before the cloud knew it (owner 12-18: an agent made from a project's "+", or
+   * dragged in, stayed "unassigned" / "You can share only with your own agents"). An agent gets its cloud id at its
+   * first turn; until then it shows in this project and the grant is written the moment that id exists.
+   */
+  joinProject?: { id: string; name: string; right: ShareRight } | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -177,6 +184,14 @@ function loadTotals(s: PersistedAgentSession): SessionTotals {
   return t;
 }
 
+/** A saved project to join, only when whole */
+function loadJoinProject(raw: unknown): PersistedAgentSession['joinProject'] {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== 'string' || !r.id.trim()) return null;
+  return { id: r.id, name: typeof r.name === 'string' ? r.name : '', right: r.right === 'view' ? 'view' : 'work' };
+}
+
 export function loadPersistedAgentSessions(): AgentSessionRuntimeState[] {
   if (typeof window === 'undefined') return [];
   try {
@@ -219,6 +234,7 @@ export function loadPersistedAgentSessions(): AgentSessionRuntimeState[] {
             : { tokens: 0, credits: 0 },
         totals: loadTotals(s),
         activeRunId: typeof s.activeRunId === 'string' && s.activeRunId.trim() ? s.activeRunId : null,
+        joinProject: loadJoinProject(s.joinProject),
         createdAt: typeof s.createdAt === 'string' ? s.createdAt : new Date().toISOString(),
         updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : new Date().toISOString(),
         running: false,
@@ -252,6 +268,7 @@ export function savePersistedAgentSessions(sessions: AgentSessionRuntimeState[])
         usage: s.usage,
         totals: s.totals,
         activeRunId: s.activeRunId,
+        joinProject: s.joinProject ?? null,
         createdAt: s.createdAt,
         updatedAt: s.updatedAt,
       }));

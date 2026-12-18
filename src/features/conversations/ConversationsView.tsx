@@ -51,7 +51,7 @@ import {
   Network,
   Download,
 } from 'lucide-react';
-import type { CloudAgency, CloudRole, CloudShareRecord, FilePlace } from '@imperal/ui-kit/work';
+import type { CloudAgency, CloudRole, CloudShareRecord, FilePlace, ShareRight } from '@imperal/ui-kit/work';
 import {
   buildPreviewAgencies,
   buildPreviewRoles,
@@ -1457,9 +1457,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [deployModalFolder, setDeployModalFolder] = useState<WorkspaceProject | null>(null);
   const [deployModalTitle, setDeployModalTitle] = useState('');
   const [deployModalMode, setDeployModalMode] = useState<AgentMode>('default');
-  // the project a new agent is being made for (its "+"), and the join still to be written once it exists
+  // the project a new agent is being made for (its "+"); the agent keeps it (joinProject) until the cloud knows it
   const [deployChatProject, setDeployChatProject] = useState<{ id: string; name: string } | null>(null);
-  const [pendingAgentJoin, setPendingAgentJoin] = useState<{ project: { id: string; name: string }; agentId: string; name: string } | null>(null);
 
   const handleOpenDeployModal = useCallback((preselectedProject?: WorkspaceProject | null) => {
     setDeployModalFolder(preselectedProject !== undefined ? preselectedProject : activeProject ?? null);
@@ -1487,15 +1486,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       deployModalFolder,
       deployModalTitle.trim() || undefined
     );
+    // made from a project's "+": it is in that project at once (owner 12-18); the cloud's grant follows at its first
+    // turn, when the cloud knows the agent (a grant before that is refused: "share only with your own agents")
+    if (deployChatProject) {
+      nextSession.joinProject = { id: deployChatProject.id, name: deployChatProject.name, right: 'work' };
+      setDeployChatProject(null);
+    }
     setAgentSessions((prev) => [nextSession, ...prev]);
     setActiveAgentId(nextSession.id);
     setShowDeployAgentModal(false);
     setDrawerOpen(false);
-    // made from a project's "+": it joins that project at once (owner 12-18), through the one share door
-    if (deployChatProject) {
-      setPendingAgentJoin({ project: deployChatProject, agentId: agentCloudId(nextSession) || nextSession.id, name: nextSession.title });
-      setDeployChatProject(null);
-    }
   }, [enableLocalCoding, effectiveSettings, deployModalMode, deployModalFolder, deployModalTitle, deployChatProject]);
 
   const handleDeployNewAgent = useCallback(
@@ -2442,24 +2442,47 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     []
   );
 
-  // an agent made from a project's "+" joins it once it exists (the share door, the same as "Add existing")
+  // an agent put in a project before the cloud knew it (joinProject) gets its grant the moment it has its cloud id -
+  // at its first turn - through the one share door, the same as "Add an agent" (owner 12-18)
+  const joiningRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (!pendingAgentJoin) return;
-    const { project, agentId, name } = pendingAgentJoin;
-    setPendingAgentJoin(null);
-    void createCloudShare({
-      resource_type: 'project',
-      resource_id: project.id,
-      resource_label: project.name,
-      grantee_kind: 'agent',
-      grantee_id: agentId,
-      grantee_label: name,
-      right: 'work',
-    }).then((res) => {
-      if (res.mode === 'error') setError(res.error || tx('addAgentToProjectDialog.the_cloud_did_not_take'));
-      else handleCloudShareCreated(res.share, res.mode);
-    });
-  }, [pendingAgentJoin, handleCloudShareCreated]);
+    for (const sess of agentSessions) {
+      const join = sess.joinProject;
+      const cloudId = agentCloudId(sess);
+      if (!join || !cloudId || joiningRef.current.has(sess.id)) continue;
+      joiningRef.current.add(sess.id);
+      void createCloudShare({
+        resource_type: 'project',
+        resource_id: join.id,
+        resource_label: join.name,
+        grantee_kind: 'agent',
+        grantee_id: cloudId,
+        grantee_label: sess.title,
+        right: join.right,
+      }).then((res) => {
+        joiningRef.current.delete(sess.id);
+        if (res.mode === 'error') setError(res.error || tx('addAgentToProjectDialog.the_cloud_did_not_take'));
+        else handleCloudShareCreated(res.share, res.mode);
+        // written or refused, it is not tried again on every change (a refusal is said once, in words)
+        setAgentSessions((prev) => prev.map((s) => (s.id === sess.id ? { ...s, joinProject: null } : s)));
+      });
+    }
+  }, [agentSessions, handleCloudShareCreated]);
+
+  /** "Add an agent" / a drag for an agent of this computer the cloud does not know yet: it goes in the project now,
+   *  its grant at its first turn. False for any other agent (the window writes that grant itself). */
+  const joinProjectLater = useCallback(
+    (project: { id: string; name: string }, agentId: string, right: ShareRight): boolean => {
+      const sess = agentSessionsRef.current.find((s) => s.id === agentId && !agentCloudId(s));
+      if (!sess) return false;
+      setAgentSessions((prev) =>
+        prev.map((s) => (s.id === sess.id ? { ...s, joinProject: { id: project.id, name: project.name, right } } : s))
+      );
+      setExpandedProjects((prev) => ({ ...prev, [project.id]: true }));
+      return true;
+    },
+    []
+  );
 
   const handleCloudShareUpdated = useCallback(
     (updated: CloudShareRecord, mode: CloudSharesSyncMode) => {
@@ -4557,10 +4580,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   // their share
   const agentsOfProject = (projectId: string): { local: AgentSessionRuntimeState[]; others: OtherAgent[] } => {
     const shares = agentSharesOfProject(projectId);
-    if (!shares.length) return { local: [], others: [] };
+    // an agent of this computer put here before the cloud knew it (joinProject) is in the project already
+    const joining = (a: AgentSessionRuntimeState) => a.joinProject?.id === projectId;
+    if (!shares.length && !(enableLocalCoding && agentSessions.some(joining))) return { local: [], others: [] };
     const granted = new Set(shares.map((sh) => sh.grantee_id));
     const idsOf = (a: AgentSessionRuntimeState) => [a.remoteSessionId, a.id, a.activeRunId, agentCloudId(a)].filter(Boolean) as string[];
-    const local = enableLocalCoding ? agentSessions.filter((a) => idsOf(a).some((id) => granted.has(id))) : [];
+    const local = enableLocalCoding ? agentSessions.filter((a) => joining(a) || idsOf(a).some((id) => granted.has(id))) : [];
     const localIds = new Set(local.flatMap(idsOf));
     const others = shares
       .filter((sh) => !localIds.has(sh.grantee_id))
@@ -4589,7 +4614,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       .filter((r) => r.id.startsWith('cloud_'))
       .map((r) => ({ id: r.id.replace(/^cloud_/, ''), name: r.name, resident: r }));
     const local = filteredAgentSessions.filter(
-      (a) => ![a.remoteSessionId, a.id, a.activeRunId, agentCloudId(a)].some((id) => id && inSomeProject.has(id))
+      (a) =>
+        !(a.joinProject && chatProjects.some((p) => p.id === a.joinProject?.id)) &&
+        ![a.remoteSessionId, a.id, a.activeRunId, agentCloudId(a)].some((id) => id && inSomeProject.has(id))
     );
     const others = allOthers.filter((o) => !inSomeProject.has(o.id) && !(o.resident?.sessionId && inSomeProject.has(o.resident.sessionId)));
     return { local, others, any: filteredAgentSessions.length + allOthers.length > 0 };
@@ -6045,7 +6072,17 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       <AddAgentToProjectDialog
         open={Boolean(addAgentProject)}
         project={addAgentProject}
-        alreadyIn={new Set(addAgentProject ? agentSharesOfProject(addAgentProject.id).map((sh) => sh.grantee_id) : [])}
+        alreadyIn={
+          new Set(
+            addAgentProject
+              ? [
+                  ...agentSharesOfProject(addAgentProject.id).map((sh) => sh.grantee_id),
+                  ...agentSessions.filter((s) => s.joinProject?.id === addAgentProject.id).map((s) => agentCloudId(s) || s.id),
+                ]
+              : []
+          )
+        }
+        joinLater={addAgentProject ? (agentId, right) => joinProjectLater(addAgentProject, agentId, right) : undefined}
         preselect={addAgentPreselect}
         onClose={() => {
           setAddAgentProject(null);
