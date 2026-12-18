@@ -69,6 +69,19 @@ export const INSTALLER_ARTIFACT_MAP = [
     format: 'rpm',
     filename: 'Webbee-Desktop-linux-x86_64.rpm',
   },
+  // Linux ARM64 (Raspberry Pi 4/5, Asahi Linux): a system package there updates from these
+  {
+    key: 'linux-aarch64-deb',
+    platform: 'linux-aarch64',
+    format: 'deb',
+    filename: 'Webbee-Desktop-linux-aarch64.deb',
+  },
+  {
+    key: 'linux-aarch64-rpm',
+    platform: 'linux-aarch64',
+    format: 'rpm',
+    filename: 'Webbee-Desktop-linux-aarch64.rpm',
+  },
 ];
 
 export function sha256File(filePath) {
