@@ -1427,7 +1427,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     };
   }, [enableLocalCoding, t]);
 
+  // why the system's folder window could not open (Linux without a picker program, a portable AppImage): said, never a
+  // button that silently does nothing
+  const [folderPickError, setFolderPickError] = useState<string | null>(null);
   const pickProjectFromOs = useCallback(async (): Promise<WorkspaceProject | null> => {
+    setFolderPickError(null);
     try {
       const picked = await invokeCommand<string | WorkspaceProject | null>('workspace_pick_folder');
       if (!picked) return null;
@@ -1441,7 +1445,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       }
       onSelectProject?.(picked);
       return picked;
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setFolderPickError(msg);
+      setError(msg);
       return null;
     }
   }, [onSelectProject]);
@@ -6013,6 +6020,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         open={creatingProject}
         needsFolder={enableLocalCoding}
         onPickFolder={pickProjectFromOs}
+        folderError={folderPickError}
         onClose={() => setCreatingProject(false)}
         onCreate={(name, folder) => void handleCreateChatProject(name, folder)}
       />

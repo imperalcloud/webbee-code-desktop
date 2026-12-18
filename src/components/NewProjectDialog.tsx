@@ -13,24 +13,31 @@ export const NewProjectDialog: React.FC<{
   open: boolean;
   needsFolder: boolean;
   onPickFolder: () => Promise<WorkspaceProject | null>;
+  /** why the folder window could not open, in the system's words */
+  folderError?: string | null;
   onClose: () => void;
   onCreate: (name: string, folder: WorkspaceProject | null) => void;
-}> = ({ open, needsFolder, onPickFolder, onClose, onCreate }) => {
+}> = ({ open, needsFolder, onPickFolder, folderError, onClose, onCreate }) => {
   const [name, setName] = useState('');
   const [folder, setFolder] = useState<WorkspaceProject | null>(null);
   const [nameTouched, setNameTouched] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
+  // the latest close, without making it a reason to start the window over
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
+  // a clean window only when it opens (owner 12-18: the name erased itself and the folder was lost - the parent
+  // re-renders with live data every few seconds and gave a new onClose each time, which reset the window)
   useEffect(() => {
     if (!open) return;
     setName('');
     setFolder(null);
     setNameTouched(false);
     window.setTimeout(() => nameRef.current?.focus(), 0);
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCloseRef.current();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -83,8 +90,13 @@ export const NewProjectDialog: React.FC<{
             leading={<FolderOpen className="h-4 w-4 shrink-0" />}
             className="justify-start"
           >
-            <span className="truncate">{folder ? folder.path.replace(/^\/Users\/[^/]+/, '~') : tx('newProjectDialog.pick_folder')}</span>
+            <span className="truncate">{folder ? folder.path.replace(/^\/(Users|home)\/[^/]+/, '~') : tx('newProjectDialog.pick_folder')}</span>
           </Button>
+        )}
+        {needsFolder && folderError && !folder && (
+          <div className="text-xs text-danger leading-relaxed break-words" role="alert" data-testid="new-project-folder-error">
+            {folderError}
+          </div>
         )}
 
         <Input
