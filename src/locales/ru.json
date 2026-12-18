@@ -2008,6 +2008,8 @@
   "shareModal.30d": "30 дней",
   "shareModal.7d": "7 дней",
   "shareModal.access_expiry": "Срок действия доступа",
+  "shareModal.more_options": "Ещё: решения, управление, срок",
+  "shareModal.fewer_options": "Скрыть лишнее",
   "shareModal.account": "Аккаунт",
   "shareModal.add_agent": "Подключить агента",
   "shareModal.agent": "Агент",

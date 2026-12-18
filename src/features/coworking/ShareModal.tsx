@@ -17,6 +17,7 @@ import {
   Users,
   Wrench,
   CheckSquare,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { DButton, DBadge } from '@imperal/ui-kit';
@@ -109,6 +110,12 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   // above the early return: hooks must not move (a hook below it crashed this window, 12-13)
   const [linkState, setLinkState] = useState<Record<string, 'copied' | 'missing'>>({});
+  // one plain choice by default - sees or works together (owner 12-18: the window confused); deciding, managing,
+  // expiry and bringing own agents wait behind "More options"
+  const [showMore, setShowMore] = useState(false);
+  useEffect(() => {
+    setShowMore(false);
+  }, [target?.resource_id]);
 
   const lockedKind = target?.grantee;
   useEffect(() => {
@@ -449,7 +456,11 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             <div className="flex flex-col gap-2">
               {availableAgents.length > 0 && (
                 <div className="flex flex-wrap gap-1.5" data-testid="share-agent-quick-picks">
-                  {availableAgents.map((ag) => {
+                  {/* a few at a time (owner 12-18: the long list confused): typing in the field below narrows them */}
+                  {availableAgents
+                    .filter((ag) => !granteeInput.trim() || selectedAgentId === ag.id || `${ag.label} ${ag.id}`.toLowerCase().includes(granteeInput.trim().toLowerCase()))
+                    .slice(0, 8)
+                    .map((ag) => {
                     const selected = selectedAgentId === ag.id;
                     // an agent that already has access is not offered again (owner 12-13)
                     const alreadyIn = shares.some(
@@ -521,7 +532,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             {tx('shareModal.what_they_can_do')}
           </span>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {rightsMeta.map((r) => (
+            {rightsMeta.filter((r) => showMore || r.id === 'view' || r.id === 'work' || r.id === right).map((r) => (
               <ListRow
                 key={r.id}
                 data-testid={`share-right-option-${r.id}`}
@@ -536,7 +547,20 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           </div>
         </div>
 
+        <Button
+          variant="ghost"
+          size="xs"
+          data-testid="share-more-options"
+          aria-expanded={showMore}
+          onClick={() => setShowMore((v) => !v)}
+          className="self-start text-muted"
+          leading={<SlidersHorizontal className="h-3 w-3" />}
+        >
+          {showMore ? tx('shareModal.fewer_options') : tx('shareModal.more_options')}
+        </Button>
+
         {/* Granular Constraints (Expiry, Agency/Role for Account, Delegation) */}
+        {showMore && (
         <div className="surface border p-3 flex flex-col gap-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-body">
@@ -607,6 +631,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             </span>
           </label>
         </div>
+        )}
 
         {/* Active Shares List for this Resource */}
         <div className="flex flex-col gap-2" data-testid="share-modal-recipients-list">

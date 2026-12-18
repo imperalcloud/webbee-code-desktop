@@ -1993,6 +1993,8 @@
   "shareModal.30d": "30d",
   "shareModal.7d": "7d",
   "shareModal.access_expiry": "Access expiry",
+  "shareModal.more_options": "More options: deciding, managing, expiry",
+  "shareModal.fewer_options": "Fewer options",
   "shareModal.account": "Account",
   "shareModal.add_agent": "Add agent",
   "shareModal.agent": "Agent",
