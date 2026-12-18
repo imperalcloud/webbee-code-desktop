@@ -4,7 +4,7 @@ import { securitySettingsUrl } from '../lib/panelLinks';
 import { lookupDeviceCode } from '../features/verification/deviceLookup';
 import { canReleaseOnThisDevice } from '../lib/deviceRelease';
 import { useExclusivePopover } from '@imperal/ui-kit/work';
-import { AppVersionChip } from './AppVersionChip';
+import { useAppVersionCheck } from './AppVersionChip';
 import {
   ChevronDown,
   Coins,
@@ -259,6 +259,9 @@ export const DesktopHeaderBar: React.FC = () => {
     setCloudByollm,
     onPatchSettings,
   } = useDesktopShell();
+
+  // the app's version lives in the account menu (owner 12-18), with the very same click as the old header mark
+  const versionCheck = useAppVersionCheck();
 
   const [openMenu, setOpenMenu] = useState<OpenMenuKind>(() => getInitialPreviewMenu());
   const [twoStep, setTwoStep] = useState<TwoStepGateState>(() =>
@@ -939,14 +942,73 @@ export const DesktopHeaderBar: React.FC = () => {
             ] satisfies MenuEntry[]}
           />
 
-          {/* the app's version, right by its name (owner 12-13); click checks for updates or installs a ready one */}
-          <AppVersionChip variant="header" />
+          {/* no version mark and no "/ Section" crumb here (owner 12-18): the version is in the account menu; who
+              answers (Imperal AI or the person's own key) stands right by the app menu - a selling point, seen first */}
+          {/* 1. Canonical BYOLLM Quick Control Entry Point */}
+          <div className="relative">
+            {/* who answers - Imperal AI or the person's own key (owner 12-14: "one of our most important selling points"):
+                a pill of its own, with the brand's edge; it says plainly what runs now and opens the one switch */}
+            <div
+              className={`rounded-[9px] p-px ${
+   isByollmActive ? 'bg-gradient-to-r from-success via-primary to-accent' : ''
+   } ${openMenu === 'byollm' ? 'ring-[3px] ring-focus/20' : ''}`}
+              style={isByollmActive ? undefined : WEBBEE_TIER_EDGE}
+            >
+              <button
+                type="button"
+                data-testid="header-byollm-btn"
+                onClick={() => setOpenMenu((m) => (m === 'byollm' ? null : 'byollm'))}
+                aria-expanded={openMenu === 'byollm'}
+                title={
+                  isByollmActive
+                    ? tx('desktopHeaderBar.your_own_key_answers', {
+                        provider: activeProviderLabel,
+                        model: activeModelShort ? tx('desktopHeaderBar.comma_model', { model: activeModelShort }) : '',
+                      })
+                    : tx('desktopHeaderBar.imperal_ai_answers_the_best')
+                }
+                className="h-[26px] px-2 sm:px-2.5 rounded-[8px] pane-panel hover:bg-card inline-flex items-center gap-1.5 text-xs whitespace-nowrap transition-colors"
+              >
+                {isByollmActive ? (
+                  <KeyRound className="h-3.5 w-3.5 text-success shrink-0" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5 text-accent shrink-0" />
+                )}
+                <span className="hidden sm:inline-flex items-baseline gap-1 max-w-[220px] min-w-0">
+                  <span className="font-semibold text-body truncate">
+                    {isByollmActive ? activeProviderLabel : 'Imperal AI'}
+                  </span>
+                  <span className="text-2xs text-muted truncate">
+                    {isByollmActive
+                      ? activeModelShort || (tx('desktopHeaderBar.own_key'))
+                      : tx('desktopHeaderBar.auto')}
+                  </span>
+                </span>
+                <ChevronDown className="hidden sm:inline-block h-3 w-3 text-muted shrink-0" />
+              </button>
+            </div>
 
-          {/* Active Section Breadcrumb */}
-          <span className="hidden lg:inline-block text-subtle text-xs select-none">/</span>
-          <span className="hidden lg:inline-block text-xs font-medium text-muted truncate max-w-[140px]">
-            {t(`nav.${activeNav}`)}
-          </span>
+            {openMenu === 'byollm' && (
+              <div
+                role="dialog"
+                data-testid="header-byollm-popover"
+                className="fixed sm:absolute left-2 sm:left-0 top-11 sm:top-full sm:mt-2 w-[min(370px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden surface-overlay border p-3 z-50"
+              >
+                <ByollmQuickControlDesktop
+                  config={effectiveCloudByollm}
+                  variant="popover"
+                  busy={byollmBusy}
+                  error={byollmError}
+                  errorHint={byollmErrorHint}
+                  onSaveChanges={handleSaveQuickChanges}
+                  onLoadSlotModels={handleLoadSlotModels}
+                  onTestSlot={handleTestSlot}
+                  onOpenFullSettings={() => goToSettingsTab('ai')}
+                  onProviderUpdated={applyByollmConfig}
+                />
+              </div>
+            )}
+          </div>
         </>
       }
       right={
@@ -987,72 +1049,6 @@ export const DesktopHeaderBar: React.FC = () => {
               {updateRestartError}
             </span>
           )}
-
-          {/* 1. Canonical BYOLLM Quick Control Entry Point */}
-          <div className={isUpdateReady ? 'relative hidden sm:block' : 'relative'}>
-            {/* who answers - Imperal AI or the person's own key (owner 12-14: "one of our most important selling points"):
-                a pill of its own, with the brand's edge; it says plainly what runs now and opens the one switch */}
-            <div
-              className={`rounded-[9px] p-px ${
-   isByollmActive ? 'bg-gradient-to-r from-success via-primary to-accent' : ''
-   } ${openMenu === 'byollm' ? 'ring-[3px] ring-focus/20' : ''}`}
-              style={isByollmActive ? undefined : WEBBEE_TIER_EDGE}
-            >
-              <button
-                type="button"
-                data-testid="header-byollm-btn"
-                onClick={() => setOpenMenu((m) => (m === 'byollm' ? null : 'byollm'))}
-                aria-expanded={openMenu === 'byollm'}
-                title={
-                  isByollmActive
-                    ? tx('desktopHeaderBar.your_own_key_answers', {
-                        provider: activeProviderLabel,
-                        model: activeModelShort ? tx('desktopHeaderBar.comma_model', { model: activeModelShort }) : '',
-                      })
-                    : tx('desktopHeaderBar.imperal_ai_answers_the_best')
-                }
-                className="h-[26px] px-2 sm:px-2.5 rounded-[8px] pane-panel hover:bg-card inline-flex items-center gap-1.5 text-xs whitespace-nowrap transition-colors"
-              >
-                {isByollmActive ? (
-                  <KeyRound className="h-3.5 w-3.5 text-success shrink-0" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5 text-accent shrink-0" />
-                )}
-                <span className={`${isUpdateReady ? 'hidden lg:inline-flex' : 'hidden sm:inline-flex'} items-baseline gap-1 max-w-[220px] min-w-0`}>
-                  <span className="font-semibold text-body truncate">
-                    {isByollmActive ? activeProviderLabel : 'Imperal AI'}
-                  </span>
-                  <span className="text-2xs text-muted truncate">
-                    {isByollmActive
-                      ? activeModelShort || (tx('desktopHeaderBar.own_key'))
-                      : tx('desktopHeaderBar.auto')}
-                  </span>
-                </span>
-                <ChevronDown className="hidden sm:inline-block h-3 w-3 text-muted shrink-0" />
-              </button>
-            </div>
-
-            {openMenu === 'byollm' && (
-              <div
-                role="dialog"
-                data-testid="header-byollm-popover"
-                className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(370px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden surface-overlay border p-3 z-50"
-              >
-                <ByollmQuickControlDesktop
-                  config={effectiveCloudByollm}
-                  variant="popover"
-                  busy={byollmBusy}
-                  error={byollmError}
-                  errorHint={byollmErrorHint}
-                  onSaveChanges={handleSaveQuickChanges}
-                  onLoadSlotModels={handleLoadSlotModels}
-                  onTestSlot={handleTestSlot}
-                  onOpenFullSettings={() => goToSettingsTab('ai')}
-                  onProviderUpdated={applyByollmConfig}
-                />
-              </div>
-            )}
-          </div>
 
           {/* Canonical System Tray Cluster (Panel-style right tray — zero duplicate triggers) */}
           <div
@@ -1472,6 +1468,23 @@ export const DesktopHeaderBar: React.FC = () => {
                   label: resolvedTheme === 'dark' ? t('app.theme_toggle_light') : t('app.theme_toggle_dark'),
                   icon: resolvedTheme === 'dark' ? <Sun className="h-3.5 w-3.5 text-primary" /> : <Moon className="h-3.5 w-3.5 text-primary" />,
                   onSelect: () => onToggleTheme(),
+                },
+                'separator',
+                // the version with the same click as the old header mark (owner 12-18): installs a ready update,
+                // otherwise checks now; the menu opens again so the answer is seen in this very line
+                {
+                  label: versionCheck.note || versionCheck.actionLabel,
+                  icon: <RefreshCw className={`h-3.5 w-3.5 ${versionCheck.isReady ? 'text-primary' : 'text-muted'} ${versionCheck.busy ? 'animate-spin' : ''}`} />,
+                  shortcut: versionCheck.downloading
+                    ? `v${versionCheck.version} ↓${versionCheck.pct != null ? `${versionCheck.pct}%` : ''}`
+                    : versionCheck.mark
+                      ? `v${versionCheck.version} ${versionCheck.mark}`
+                      : `v${versionCheck.version}`,
+                  disabled: versionCheck.busy,
+                  onSelect: () => {
+                    void versionCheck.onClick();
+                    if (!versionCheck.isReady) window.setTimeout(() => setOpenMenu('tray'), 0);
+                  },
                 },
                 'separator',
                 { label: t('header.tray_signout'), icon: <LogOut className="h-3.5 w-3.5" />, danger: true, onSelect: () => onLogout() },

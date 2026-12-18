@@ -10,7 +10,8 @@ import { Button } from '@imperal/ui-kit/controls';
  * The number comes from the running binary (updater status), never from a copy in the web code.
  * Click: install a ready update, otherwise look for one now.
  */
-export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ variant = 'header' }) => {
+/** One logic for every place the version shows (header mark, Settings "About", the account menu - owner 12-18). */
+export function useAppVersionCheck() {
   const { updateStatus, isReady, restarting, restartToUpdate } = useAppUpdater();
   const [note, setNote] = useState<string | null>(null);
   const [mark, setMark] = useState<string | null>(null);
@@ -70,6 +71,12 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
       : busy
         ? tx('appVersionChip.checking')
         : tx('appVersionChip.check_for_updates');
+
+  return { version, isReady, downloading, busy, pct, note, mark, title, actionLabel, onClick };
+}
+
+export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ variant = 'header' }) => {
+  const { version, isReady, downloading, busy, pct, note, mark, title, actionLabel, onClick } = useAppVersionCheck();
 
   if (variant === 'about') {
     return (

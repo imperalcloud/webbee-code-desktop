@@ -12,7 +12,7 @@ function withFileNames(text: string, files?: AgentFileRef[]): string {
 }
 import { useExclusivePopover } from '@imperal/ui-kit/work';
 import { DEPLOY_AGENT_EVENT, takeDeployAgentRequest } from '../../lib/deployAgentRequest';
-import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '@imperal/ui-kit/shell';
+import { SidebarSectionHeader, sidebarRowClass, sidebarSectionClass, useSectionOpen } from '@imperal/ui-kit/shell';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   DFileUpload,
@@ -45,7 +45,6 @@ import {
   Folder,
   FolderPlus,
   Pin,
-  GripVertical,
   Share2,
   Users,
   ShieldCheck,
@@ -4057,15 +4056,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           if (isEditing) return;
           startThreadPointerDrag(e, conv);
         }}
-        className={`group item-interactive border transition-all select-none ${
- nested ? 'px-2 py-1.5' : 'px-2.5 py-2'
- } ${
- isDragging
- ? 'opacity-50 state-selected'
- : active
- ? 'state-selected'
- : 'border-transparent'
- }`}
+        // the kit's sidebar row (Vlad v4, owner 12-18): no frame, soft hover, a dark blue tint when chosen
+        className={`${sidebarRowClass(active || isDragging)} select-none ${isDragging ? 'opacity-55' : ''}`}
       >
         {isEditing ? (
           <div className="flex items-center gap-1">
@@ -4085,13 +4077,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           <>
             <div className="flex items-center justify-between gap-1 min-h-6">
               <div className="flex items-center gap-1 flex-1 min-w-0">
-                <span
-                  className="opacity-0 group-hover:opacity-70 transition-opacity cursor-grab active:cursor-grabbing text-subtle shrink-0"
-                  title={tx('conversationsView.drag_chat_to_a_project')}
-                  aria-hidden="true"
-                >
-                  <GripVertical className="h-3 w-3" />
-                </span>
+                {/* no six-dot handle (owner 12-18, Vlad v4): the whole row is dragged, as before */}
                 <button
                   type="button"
                   onClick={() => {
@@ -4120,7 +4106,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       <Pin className="h-3 w-3 text-primary shrink-0 fill-current" aria-label={tx('conversationsView.pinned')} />
                     )}
                     {SURFACE_ICON[chInfo.kind] || <MessageSquare className="h-3.5 w-3.5 text-muted shrink-0" />}
-                    <span className="flex-1 min-w-0 text-xs font-medium text-body truncate">{conv.title}</span>
+                    <span className="flex-1 min-w-0 truncate">{conv.title}</span>
                     {shareSummary?.shared && (
                       <Users data-testid={`conv-shared-badge-${conv.id}`} className="h-3 w-3 text-primary shrink-0" aria-label={tx('conversationsView.shared_2')} />
                     )}
@@ -4490,7 +4476,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             top: `${threadDragGhost.y - 16}px`,
           }}
         >
-          <GripVertical className="h-3.5 w-3.5 text-primary shrink-0" />
+          <MessageSquare className="h-3.5 w-3.5 text-primary shrink-0" />
           <span className="truncate font-medium">{threadDragGhost.title}</span>
           {dragTargetProjectId && (
             <span className="shrink-0 rounded-md bg-primary/15 px-1.5 py-0.5 text-2xs font-medium text-primary max-w-[96px] truncate">
