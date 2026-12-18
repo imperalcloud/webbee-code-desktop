@@ -134,6 +134,7 @@ export function useVerificationCenter(
   const [signInRequests, setSignInRequests] = useState<SignInRequest[]>([]);
   const notifiedRequestsRef = useRef<Set<string>>(new Set());
   const lastSignInNotifyRef = useRef(0);
+  const decidedRequestsRef = useRef<Set<string>>(new Set());
 
   // a notification of the system, not only a card inside Security (owner 12-18): a click opens Security. Raised
   // for a request first seen on the live stream OR in the list read every 15 s (owner 12-18: the stream was
@@ -194,8 +195,11 @@ export function useVerificationCenter(
       if (mountedRef.current) {
         setSnapshot(next);
         if (requests) {
-          setSignInRequests(requests);
-          requests.forEach(notifySignInRequest);
+          // a request decided here stays gone: the list can still carry it for a few seconds after the
+          // approve (owner 12-18: the card came back and approve went twice)
+          const open = requests.filter((r) => !decidedRequestsRef.current.has(r.request_id));
+          setSignInRequests(open);
+          open.forEach(notifySignInRequest);
         }
       }
     } finally {
@@ -466,6 +470,7 @@ export function useVerificationCenter(
         if (err instanceof VerificationApiError) throw new Error(err.detail && !/^HTTP \d+$/.test(err.detail) ? err.detail : decisionErrorText(err));
         throw err;
       }
+      decidedRequestsRef.current.add(requestId);
       if (mountedRef.current) setSignInRequests((prev) => prev.filter((r) => r.request_id !== requestId));
       void refresh();
     },
@@ -483,6 +488,7 @@ export function useVerificationCenter(
         }
         // 404 request_not_found: it is already over, so the card goes as well
       }
+      decidedRequestsRef.current.add(requestId);
       if (mountedRef.current) setSignInRequests((prev) => prev.filter((r) => r.request_id !== requestId));
     },
     [client]
