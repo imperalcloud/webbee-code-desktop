@@ -213,6 +213,13 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
     [callExtensionRaw]
   );
 
+  // the app list is re-read every few seconds and hands a new object each time: the view reloads only when the
+  // app itself changes (owner 12-18: "Billing reloads every 10-15 seconds while I touch nothing")
+  const appMetaRef = useRef(appMeta);
+  appMetaRef.current = appMeta;
+  const titleRef = useRef(title);
+  titleRef.current = title;
+  const appUiKey = JSON.stringify(appMeta?.ui ?? null);
   const loadInitialView = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -228,13 +235,13 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         id: `preview-${appId}`,
         type: 'Card',
         props: {
-          title,
+          title: titleRef.current,
           subtitle: appId,
           content: {
             id: 'preview-text',
             type: 'Text',
             props: {
-              text: tx('extAppView.native_desktop_screen_for_rendered', { title }),
+              text: tx('extAppView.native_desktop_screen_for_rendered', { title: titleRef.current }),
             },
           },
         },
@@ -246,7 +253,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
     try {
       const meta = await resolveExtensionRuntimeMeta(appId, apps);
       setRuntimeMeta(meta);
-      const resolved = resolveExtensionPanels(appId, meta?.ui || appMeta?.ui);
+      const resolved = resolveExtensionPanels(appId, meta?.ui || appMetaRef.current?.ui);
       setPanels(resolved);
       panelsRef.current = resolved;
 
@@ -340,7 +347,9 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [appId, appMeta, callExtensionRaw, locale, refreshBillingWallet, title]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- appMeta and title are read through refs; appUiKey says
+    // when the app really changed
+  }, [appId, appUiKey, callExtensionRaw, locale, refreshBillingWallet]);
 
   useEffect(() => {
     void loadInitialView();

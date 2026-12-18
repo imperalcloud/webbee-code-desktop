@@ -32,7 +32,7 @@
   "homeFeed.chart_day": "{day} · {credits} кредитов",
   "homeFeed.chart_label": "Кредиты по дням за последние {days} дн.",
   "homeFeed.chart_total": "За {days} дн. · {credits} кредитов",
-  "homeFeed.feed": "Что произошло",
+  "homeFeed.feed": "Недавние уведомления",
   "homeFeed.feed_empty": "Пока ничего нового. Здесь появится всё, что делают ваши приложения и агенты.",
   "homeFeed.feed_error": "Лента не загрузилась. Попробую снова при следующем событии.",
   "homeFeed.feed_unavailable": "Лента появится, когда вы войдёте.",

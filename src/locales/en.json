@@ -1051,6 +1051,7 @@
   "hint.verify.desc": "Approve or reject high-risk actions, confirm CLI/Desktop device codes, manage active sessions and monitor waiting agents.",
   "hint.verify.tip": "Tip: use the same Verification Center on iPhone, Android and Desktop - actions sync in real time.",
   "hint.verify.title": "Verification Center",
+  "homeFeed.feed": "Recent notifications",
   "hiveHome.and_n_more": " and {n} more",
   "hiveHome.answer": "Answer",
   "hiveHome.everyone_in_the_project_sees": "Everyone in the project sees this chat: {people} people and {agents} agents.",
