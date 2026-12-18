@@ -234,7 +234,8 @@ pub fn is_bundled_app_url(url: &Url) -> bool {
     match (url.scheme(), url.host_str(), url.port()) {
         ("tauri", Some("localhost"), None) => true,
         ("http", Some("tauri.localhost"), None) => true,
-        ("http", Some("127.0.0.1" | "localhost"), Some(1420)) => true,
+        // the dev server only in a dev build: a released app never trusts a local port (security review 12-18)
+        ("http", Some("127.0.0.1" | "localhost"), Some(1420)) => cfg!(debug_assertions),
         _ => false,
     }
 }
@@ -1044,7 +1045,7 @@ mod tests {
         let ok = |s: &str| is_bundled_app_url(&Url::parse(s).unwrap());
         assert!(ok("tauri://localhost/index.html"));
         assert!(ok("http://tauri.localhost/"));
-        assert!(ok("http://localhost:1420/"));
+        assert_eq!(ok("http://localhost:1420/"), cfg!(debug_assertions));
         assert!(!ok("about:blank"));
         assert!(!ok("https://panel.imperal.io/"));
         assert!(!ok("https://evil.example/"));
