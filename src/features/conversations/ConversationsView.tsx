@@ -122,7 +122,7 @@ import {
   proofLines,
   strictRaised,
 } from '../../lib/proofs';
-import { nextUsage, spendNote, turnFooterLine } from '@imperal/ui-kit/work';
+import { nextUsage, spendNote, usageOfTurn } from '@imperal/ui-kit/work';
 import { friendlyChatError, readStartRefusal, runFrame } from '../../lib/runFrames';
 import { clampHistoryWidth } from '../../lib/uiLayout';
 import { SidebarResizeHandle } from '../../components/SidebarResizeHandle';
@@ -1359,12 +1359,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             // billing spec K.3: a charged frame brings the turn's split (in / cache / write / out, service); it also
             // closes the turn with its footer line in the feed, like the terminal (spec 2026-12-12 section 8)
             const usage = nextUsage(evt as Record<string, unknown>, target.usage);
-            const footer = turnFooterLine(evt as Record<string, unknown>, usage, t);
+            // what the turn cost, as one MessageUsage under its answer: the price, its parts in the hint (kit 0.14.1,
+            // owner 12-18: "50K tokens" under a "hi" read as the price)
+            const turnUsage = usageOfTurn(evt as Record<string, unknown>, usage);
             // the turn's cost sits under its answer, seen on hover (not a line of its own)
             const lastAnswer = target.timeline.map((m) => m.kind).lastIndexOf('assistant');
             next =
-              footer && lastAnswer >= 0
-                ? { ...target, usage, timeline: target.timeline.map((m, i) => (i === lastAnswer ? { ...m, usageLine: footer } : m)) }
+              turnUsage && lastAnswer >= 0
+                ? { ...target, usage, timeline: target.timeline.map((m, i) => (i === lastAnswer ? { ...m, turnUsage } : m)) }
                 : { ...target, usage };
             break;
           }
@@ -5393,7 +5395,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       onDecide={live?.decideConfirmation}
                       // the ecosystem's live feed (owner 12-18): spend, and every record of the one bell as a card
                       greetingName={hiveUserName}
-                      spend={homeSpend}
+                      spend={homeSpend ? { ...homeSpend, onOpen: () => openFeedTarget({ app_id: 'billing' }) } : null}
                       feed={desktopFeedSource}
                       onOpenTarget={openFeedTarget}
                     />

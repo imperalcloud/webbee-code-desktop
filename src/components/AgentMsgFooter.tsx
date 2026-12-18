@@ -1,5 +1,5 @@
 import React from 'react';
-import { MessageMetaRow } from '@imperal/ui-kit/work';
+import { MessageMetaRow, MessageUsage, type MessageUsageData } from '@imperal/ui-kit/work';
 import { formatIsoExact, formatMessageTime } from '../lib/ui-helpers';
 import { tx } from '../lib/i18n';
 
@@ -12,13 +12,13 @@ export const AgentMsgFooter: React.FC<{
   /** the kernel's check of this answer: one word, its notes on hover */
   checked?: boolean;
   details?: string;
-  /** the turn's cost, on hover */
-  usageLine?: string;
-}> = ({ timestamp, serverId, alignEnd, hovered, checked, details, usageLine }) => {
+  /** what the turn cost: the price, its parts in the hint (kit 0.14.1) */
+  usage?: MessageUsageData | null;
+}> = ({ timestamp, serverId, alignEnd, hovered, checked, details, usage }) => {
   const ms = typeof timestamp === 'number' ? (timestamp > 1e12 ? timestamp : timestamp * 1000) : Date.parse(timestamp);
   const iso = Number.isFinite(ms) ? new Date(ms).toISOString() : '';
   const when = iso ? formatMessageTime(iso) : '';
-  if (!when && !serverId && checked === undefined && !usageLine) return null;
+  if (!when && !serverId && checked === undefined && !usage) return null;
   return (
     <div className={`flex items-center gap-1.5 text-2xs text-subtle ${alignEnd ? 'justify-end' : 'justify-start'}`}>
       {when && <span className="tabular-nums" title={formatIsoExact(iso)}>{when}</span>}
@@ -30,8 +30,10 @@ export const AgentMsgFooter: React.FC<{
           · {checked ? (tx('agentMsgFooter.checked')) : tx('agentMsgFooter.not_all_backed')}
         </span>
       )}
-      {usageLine && (
-        <span className={`${hovered ? 'opacity-100' : 'opacity-0'} transition-opacity duration-200 tabular-nums`}>· {usageLine}</span>
+      {usage && (
+        <span className="inline-flex items-center gap-1.5">
+          · <MessageUsage usage={usage} />
+        </span>
       )}
       {serverId && (
         <span className={`${hovered ? 'opacity-100' : 'opacity-0'} focus-within:opacity-100 transition-opacity duration-200 inline-flex items-center`}>

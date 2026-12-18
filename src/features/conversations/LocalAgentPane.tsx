@@ -87,7 +87,7 @@ import {
 } from '../code/codeCommands';
 import { TerminalTab } from '../terminal/TerminalTab';
 import { UnifiedPromptComposer, type UnifiedComposerAttachment, type UnifiedTtsReplyMode } from '@imperal/ui-kit/work';
-import { CHAT_COLUMN } from '@imperal/ui-kit/work';
+import { CHAT_COLUMN, type MessageUsageData } from '@imperal/ui-kit/work';
 import { createAttachmentPreviewUrl } from '@imperal/ui-kit/work';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
 import { mobileAudioPlayer } from '../mobile/mobileVoice';
@@ -1564,7 +1564,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                         hovered={hoveredItemId === item.id}
                         checked={item.checked}
                         details={item.details}
-                        usageLine={item.usageLine}
+                        usage={(item as { turnUsage?: MessageUsageData | null }).turnUsage ?? null}
                       />
                     }
                   />
