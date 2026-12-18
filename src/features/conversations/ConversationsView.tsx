@@ -5736,12 +5736,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           </div>
                         ) : (
                           // one line of the answer's own height, so the first words of the answer land on it
-                          // the dots sit on the text's baseline, the bottom of its letters (owner 12-18), not in the middle
-                          <div className={`${MESSAGE_TEXT} flex items-baseline gap-2 text-muted`} data-testid="live-turn-line">
-                            <span className="flex items-center gap-1" aria-hidden="true">
-                              <span className="typing-dot" />
-                              <span className="typing-dot" />
-                              <span className="typing-dot" />
+                          // the dots sit on the text's baseline, the bottom of its letters (owner 12-18), not in the middle:
+                          // they are part of the text line itself - an empty inline-block rests its bottom on the
+                          // baseline in every engine (a flex baseline was not honoured by WebKit here)
+                          <div className={`${MESSAGE_TEXT} text-muted`} data-testid="live-turn-line">
+                            <span className="inline-block mr-2" aria-hidden="true">
+                              <span className="typing-dot inline-block mr-1" />
+                              <span className="typing-dot inline-block mr-1" />
+                              <span className="typing-dot inline-block" />
                             </span>
                             <span>{liveTurnLine(liveActivities, typingPhase) || t('chat.typing')}</span>
                           </div>
