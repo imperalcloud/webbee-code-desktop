@@ -179,6 +179,31 @@
   -webkit-app-region: no-drag;
 }
 
+/* The person's bubble in a run of their messages (chatFeed.bubbleRadius, every chat and agent): round, with the
+   corner toward the next or previous bubble of the run tucked in */
+.bubble-run-start,
+.bubble-run-middle,
+.bubble-run-end {
+  border-radius: var(--radius-2xl, 1rem);
+}
+.bubble-run-start {
+  border-bottom-right-radius: var(--radius-sm, 0.25rem);
+}
+.bubble-run-middle {
+  border-top-right-radius: var(--radius-sm, 0.25rem);
+  border-bottom-right-radius: var(--radius-sm, 0.25rem);
+}
+.bubble-run-end {
+  border-top-right-radius: var(--radius-sm, 0.25rem);
+}
+
+/* The hairline on both sides of the day in a chat (chatFeed.ChatDayLine) */
+.chat-day-rule {
+  height: 1px;
+  flex: 1 1 0%;
+  background-color: var(--imp-color-border-subtle);
+}
+
 /* Typing indicator dots */
 @keyframes webbee-bounce {
   0%, 80%, 100% {

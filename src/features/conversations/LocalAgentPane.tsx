@@ -58,8 +58,21 @@ import { TierLabel } from '../../components/TierLabel';
 import { ChatBubble } from '@imperal/ui-kit/work';
 import { AgentStopNotice } from '../../components/AgentStopNotice';
 import { ChatErrorLine } from '@imperal/ui-kit/work';
-import { ANSWER_COLUMN } from '@imperal/ui-kit/work';
 import { AgentMsgFooter } from '../../components/AgentMsgFooter';
+import {
+  AnswerColumnRow,
+  CHAT_FEED,
+  ChatLiveTurn,
+  ChatSayings,
+  StepsToggle,
+  bubbleRadius,
+  dayLabel,
+  groupPosition,
+  showsAvatar,
+  speakerGap,
+  withDayLine,
+} from './chatFeed';
+import { liveTurnLine } from './chatStreamSteps';
 import { isAgentMessage } from '@imperal/ui-kit/work';
 import { invokeCommand } from '../../lib/bridge';
 import { uploadFileToBus } from '../../lib/files';
@@ -91,7 +104,7 @@ import { CHAT_COLUMN, type MessageUsageData } from '@imperal/ui-kit/work';
 import { createAttachmentPreviewUrl } from '@imperal/ui-kit/work';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
 import { mobileAudioPlayer } from '../mobile/mobileVoice';
-import { AgentActivityGroup, GuideDialogueMessage, type ActivityGroupEntry } from '@imperal/ui-kit/work';
+import { AgentActivityGroup, type ActivityGroupEntry } from '@imperal/ui-kit/work';
 import type { AgentMode, DesktopSettings, ModelTier, RepoChanges, OrchestraRole, OrchestraRoom, OrchestraRoomState, WorkspaceProject } from '@imperal/ui-kit/work';
 import type { AgentSessionRuntimeState } from './agentSessionsStore';
 import { tx, txOr } from '../../lib/i18n';
@@ -226,6 +239,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const [roomBusy, setRoomBusy] = useState<string | null>(null);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
+  // the answer whose "N steps" are open, as in every chat
+  const [openStepsId, setOpenStepsId] = useState<string | null>(null);
   const roomPopoverRef = useRef<HTMLDivElement>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -1353,7 +1368,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4 select-text"
       >
         {/* the agent's chat is the same as every chat (owner 12-18: "it must be one and the same"): one 700 px column */}
-        <div className={`${CHAT_COLUMN} flex flex-col gap-5`}>
+        <div className={`${CHAT_COLUMN} flex flex-col gap-3`}>
           {session.timeline.length === 0 ? (
             <div className="py-10 flex flex-col items-center text-center gap-4">
               <div className="icon-tile icon-tile-primary icon-tile-lg">
@@ -1397,25 +1412,33 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             </div>
           ) : (
             (() => {
-              // Group consecutive thinking / tool / guide items into Codex-style collapsible activity blocks
-              type GroupedBlock =
-                | { kind: 'activity'; id: string; entries: ActivityGroupEntry[]; isLast: boolean }
-                | { kind: 'item'; item: (typeof session.timeline)[number] };
-              const blocks: GroupedBlock[] = [];
+              // the agent's chat is the chat (owner 12-18: "exactly the same, no duplicated logic"): one feed from
+              // chatFeed - her words and steps before an answer fold into that answer (her words above it, "N steps"
+              // under it), and while she works the live turn stands where the answer will land
+              type FeedItem = (typeof session.timeline)[number];
+              type FeedBlock =
+                | { kind: 'answer'; item: FeedItem; steps: ActivityGroupEntry[] }
+                | { kind: 'steps'; id: string; steps: ActivityGroupEntry[] }
+                | { kind: 'item'; item: FeedItem };
+              const blocks: FeedBlock[] = [];
               let currentActivity: ActivityGroupEntry[] = [];
-              const flushActivity = (isLast: boolean) => {
+              const flushActivity = () => {
                 if (currentActivity.length === 0) return;
-                blocks.push({
-                  kind: 'activity',
-                  id: `act_${currentActivity[0].id}`,
-                  entries: currentActivity,
-                  isLast,
-                });
+                blocks.push({ kind: 'steps', id: `act_${currentActivity[0].id}`, steps: currentActivity });
                 currentActivity = [];
               };
 
               for (const item of session.timeline) {
-                if (item.kind === 'thinking') {
+                if (item.kind === 'guide') {
+                  if ((item.text || '').trim()) {
+                    currentActivity.push({
+                      id: item.id,
+                      kind: 'guide',
+                      text: item.text,
+                      timestamp: typeof item.timestamp === 'number' ? item.timestamp : undefined,
+                    });
+                  }
+                } else if (item.kind === 'thinking') {
                   if (!settings.show_thinking) continue;
                   currentActivity.push({
                     id: item.id,
@@ -1449,44 +1472,109 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     durationMs: item.durationMs,
                     timestamp: typeof item.timestamp === 'number' ? item.timestamp : undefined,
                   });
-                } else {
-                  flushActivity(false);
+                } else if (item.stopReason || ['user', 'error', 'note', 'agent_out'].includes(item.kind)) {
+                  flushActivity();
                   blocks.push({ kind: 'item', item });
+                } else {
+                  // an answer: what she did and said before it is its own
+                  blocks.push({ kind: 'answer', item, steps: currentActivity });
+                  currentActivity = [];
                 }
               }
-              flushActivity(true);
+              // while she works, what she does now is the live turn, not a block of its own
+              const liveSteps = session.running ? currentActivity : [];
+              if (!session.running) flushActivity();
+              const lastBlock = blocks[blocks.length - 1];
+              const answerBeingWritten =
+                liveSteps.length === 0 && lastBlock?.kind === 'answer' && Boolean(lastBlock.item.streaming);
 
-              // the agent's steps and guide sit in the answer's column, like in every chat (owner 12-13: agents and
-              // chats looked like two different things): avatar slot on the left, the answer's width, compact steps
-              const inAnswerColumn = (key: string, node: React.ReactNode) => (
-                <div key={key} className="flex justify-start">
-                  <div className="w-8 shrink-0 hidden sm:block mr-1" aria-hidden="true" />
-                  <div className={`flex flex-col ${ANSWER_COLUMN}`}>{node}</div>
-                </div>
-              );
-              return blocks.map((block, blockIdx) => {
-                if (block.kind === 'activity') {
-                  const live = session.running && block.isLast;
-                  return inAnswerColumn(
-                    block.id,
-                    <AgentActivityGroup
-                      entries={block.entries}
-                      running={live}
-                      defaultOpen={live}
-                      variant="terminal"
-                      compact
-                    />
+              const speakerOf = (b: FeedBlock): string | null =>
+                b.kind === 'answer'
+                  ? 'assistant'
+                  : b.kind === 'item' && b.item.kind === 'user' && !isAgentMessage(b.item.text)
+                    ? 'user'
+                    : null;
+              const whenOf = (b: FeedBlock) => (b.kind === 'steps' ? b.steps[0]?.timestamp : b.item.timestamp);
+              const sayingsOf = (steps: ActivityGroupEntry[]) =>
+                steps.filter((e) => e.kind === 'guide' && (e.text || '').trim()).map((e) => (e.text || '').trim());
+              const workOf = (steps: ActivityGroupEntry[]) => steps.filter((e) => e.kind !== 'guide');
+              const toggleSteps = (id: string) => setOpenStepsId((cur) => (cur === id ? null : id));
+
+              const feed = blocks.map((block, blockIdx) => {
+                const pos = groupPosition(blocks, blockIdx, speakerOf);
+                const node = ((): React.ReactNode => {
+                if (block.kind === 'steps') {
+                  // steps with no answer after them (stopped, failed): the same folded "N steps", in the answer's column
+                  const work = workOf(block.steps);
+                  const open = openStepsId === block.id;
+                  return (
+                    <AnswerColumnRow key={block.id} className="mt-1.5">
+                      <ChatSayings lines={sayingsOf(block.steps)} />
+                      {work.length > 0 && (
+                        <div className="flex items-center gap-1.5 text-2xs text-subtle">
+                          <StepsToggle
+                            count={work.length}
+                            open={open}
+                            onToggle={() => toggleSteps(block.id)}
+                            testId={`msg-steps-toggle-${block.id}`}
+                          />
+                        </div>
+                      )}
+                      {open && work.length > 0 && (
+                        <div className="mt-3">
+                          <AgentActivityGroup entries={work} running={false} defaultOpen variant="terminal" compact />
+                        </div>
+                      )}
+                    </AnswerColumnRow>
                   );
                 }
 
                 const item = block.item;
-                if (item.kind === 'guide') {
-                  return inAnswerColumn(
-                    item.id,
-                    <GuideDialogueMessage
-                      text={item.text || ''}
-                      compact
-                      live={session.running && blockIdx === blocks.length - 1}
+                if (block.kind === 'answer') {
+                  const work = workOf(block.steps);
+                  const open = openStepsId === item.id;
+                  return (
+                    <ChatBubble
+                      key={item.id}
+                      role="assistant"
+                      content={item.text ?? ''}
+                      radiusClass={bubbleRadius('assistant', pos)}
+                      showAvatar={showsAvatar(pos)}
+                      gapClass={speakerGap(pos)}
+                      // copy / read aloud stay in sight under every answer, as in every chat (owner 12-18)
+                      isLast
+                      speaking={speakingMsgId === item.id}
+                      onSpeak={onSpeakMessage ? () => void onSpeakMessage(item.id, item.text || '') : undefined}
+                      speakLabel={t('chat.voice_speak')}
+                      onHoverChange={(h) => setHoveredItemId((cur) => (h ? item.id : cur === item.id ? null : cur))}
+                      above={<ChatSayings lines={sayingsOf(block.steps)} testId={`msg-sayings-${item.id}`} />}
+                      extra={
+                        open && work.length > 0 ? (
+                          <div className="mt-3" data-testid={`msg-activity-segments-${item.id}`}>
+                            <AgentActivityGroup entries={work} running={false} defaultOpen variant="terminal" compact />
+                          </div>
+                        ) : undefined
+                      }
+                      footer={
+                        <AgentMsgFooter
+                          timestamp={item.timestamp}
+                          serverId={item.serverId}
+                          hovered={hoveredItemId === item.id}
+                          checked={item.checked}
+                          details={item.details}
+                          usage={(item as { turnUsage?: MessageUsageData | null }).turnUsage ?? null}
+                          steps={
+                            work.length > 0
+                              ? {
+                                  count: work.length,
+                                  open,
+                                  onToggle: () => toggleSteps(item.id),
+                                  testId: `msg-steps-toggle-${item.id}`,
+                                }
+                              : null
+                          }
+                        />
+                      }
                     />
                   );
                 }
@@ -1518,6 +1606,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       key={item.id}
                       role="user"
                       content={item.text || ''}
+                      radiusClass={bubbleRadius('user', pos)}
+                      gapClass={speakerGap(pos)}
                       speaking={speakingMsgId === item.id}
                       onSpeak={onSpeakMessage ? () => void onSpeakMessage(item.id, item.text || '') : undefined}
                       speakLabel={t('chat.voice_speak')}
@@ -1546,30 +1636,21 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     </div>
                   );
                 }
-                return (
-                  <ChatBubble
-                    key={item.id}
-                    role="assistant"
-                    content={item.text ?? ''}
-                    // copy / read aloud stay in sight under every answer, as in every chat (owner 12-18)
-                    isLast
-                    speaking={speakingMsgId === item.id}
-                    onSpeak={onSpeakMessage ? () => void onSpeakMessage(item.id, item.text || '') : undefined}
-                    speakLabel={t('chat.voice_speak')}
-                    onHoverChange={(h) => setHoveredItemId((cur) => (h ? item.id : cur === item.id ? null : cur))}
-                    footer={
-                      <AgentMsgFooter
-                        timestamp={item.timestamp}
-                        serverId={item.serverId}
-                        hovered={hoveredItemId === item.id}
-                        checked={item.checked}
-                        details={item.details}
-                        usage={(item as { turnUsage?: MessageUsageData | null }).turnUsage ?? null}
-                      />
-                    }
-                  />
-                );
+                return null;
+                })();
+                // a day line where the day changes, as in every chat
+                const day = dayLabel(whenOf(block));
+                const prevDay = blockIdx > 0 ? dayLabel(whenOf(blocks[blockIdx - 1])) : '';
+                return withDayLine(block.kind === 'steps' ? block.id : block.item.id, day, prevDay, node);
               });
+              return (
+                <div className={CHAT_FEED}>
+                  {feed}
+                  {session.running && !answerBeingWritten && (
+                    <ChatLiveTurn sayings={sayingsOf(liveSteps)} line={liveTurnLine(liveSteps) || t('chat.typing')} />
+                  )}
+                </div>
+              );
             })()
           )}
 

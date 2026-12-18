@@ -49,7 +49,6 @@ import {
   Users,
   ShieldCheck,
   Network,
-  ChevronDown,
   Download,
 } from 'lucide-react';
 import type { CloudAgency, CloudRole, CloudShareRecord, FilePlace } from '@imperal/ui-kit/work';
@@ -82,7 +81,7 @@ import {
   WEBBEE_NOTIFICATION_CLICK_EVENT,
   type NotificationClickTarget,
 } from '../../lib/notifications';
-import { useI18n, formatIsoShort, formatIsoExact, formatMessageTime, isPreviewRuntime, UiMarkdown } from '../../lib/ui-helpers';
+import { useI18n, formatIsoShort, formatIsoExact, formatMessageTime, isPreviewRuntime } from '../../lib/ui-helpers';
 import { ChatErrorLine } from '@imperal/ui-kit/work';
 import { StartNewDialog } from '../../components/StartNewDialog';
 import { ProjectHome } from './ProjectHome';
@@ -101,12 +100,11 @@ import { HiveHome } from '@imperal/ui-kit/work';
 import { useLiveCenterOptional } from '../verification/LiveCenter';
 import { requestOpenAgent } from '../../lib/openAgentRequest';
 import { createProject, projectShareTarget, removeProject, renameProject } from './projectActions';
-import { ANSWER_COLUMN, AVATAR_GUTTER, CHAT_COLUMN, MESSAGE_TEXT } from '@imperal/ui-kit/work';
+import { CHAT_COLUMN } from '@imperal/ui-kit/work';
 import { AgentMessageCard } from '@imperal/ui-kit/work';
 import { ChatBubble } from '@imperal/ui-kit/work';
 import { CloudSyncBadge } from '@imperal/ui-kit/shell';
 import { ProjectRow } from '@imperal/ui-kit/shell';
-import { WebbeeAvatar } from '@imperal/ui-kit/work';
 import { ChatLoadingPlaceholder } from '../../components/ChatLoadingPlaceholder';
 import { MessageMetaRow, readMessageMeta } from '@imperal/ui-kit/work';
 import { MessageKindChip, isFailedKind, messageKind } from '@imperal/ui-kit/work';
@@ -177,7 +175,19 @@ import {
 } from '../mobile/mobileVoice';
 import { getClientSurface } from '../mobile/platform';
 import type { AgentEventPayload, AgentMode, AgentTimelineItem, ChatAttachmentRef, ChatSendResponse, ConversationMessage, ConversationSummary, DesktopSettings, ModelTier, NavSection, RoomGroup, RoomsSnapshot, VoiceReplyPref, WorkspaceProject } from '@imperal/ui-kit/work';
-import { tx, txCount } from '../../lib/i18n';
+import { tx } from '../../lib/i18n';
+import {
+  CHAT_FEED,
+  ChatLiveTurn,
+  ChatSayings,
+  StepsToggle,
+  bubbleRadius,
+  dayLabel,
+  groupPosition,
+  showsAvatar,
+  speakerGap,
+  withDayLine,
+} from './chatFeed';
 import { Button, Chip, IconButton, Input, Menu as KitMenu } from '@imperal/ui-kit/controls';
 
 export interface ConversationsViewProps {
@@ -233,47 +243,6 @@ interface UploadedAttachmentEntry extends ChatAttachmentRef {
 }
 
 type UploadStatusMap = Record<string, { status: 'uploading' | 'ready' | 'error'; error?: string }>;
-
-function getBubbleRadius(role: string, pos: 'first' | 'middle' | 'last' | 'single'): string {
-  if (pos === 'single') {
-    return role === 'user' ? 'rounded-2xl rounded-br-sm' : 'rounded-2xl rounded-bl-sm';
-  }
-  if (role === 'user') {
-    switch (pos) {
-      case 'first':
-        return 'rounded-2xl rounded-br-sm';
-      case 'middle':
-        return 'rounded-2xl rounded-r-sm';
-      case 'last':
-        return 'rounded-2xl rounded-tr-sm';
-    }
-  } else {
-    switch (pos) {
-      case 'first':
-        return 'rounded-2xl rounded-bl-sm';
-      case 'middle':
-        return 'rounded-2xl rounded-l-sm';
-      case 'last':
-        return 'rounded-2xl rounded-tl-sm';
-    }
-  }
-  return 'rounded-2xl';
-}
-
-function getGroupPosition(
-  list: ConversationMessage[],
-  index: number
-): 'first' | 'middle' | 'last' | 'single' {
-  const cur = list[index];
-  const prev = index > 0 ? list[index - 1] : null;
-  const next = index < list.length - 1 ? list[index + 1] : null;
-  const samePrev = prev && prev.role === cur.role;
-  const sameNext = next && next.role === cur.role;
-  if (!samePrev && !sameNext) return 'single';
-  if (!samePrev && sameNext) return 'first';
-  if (samePrev && sameNext) return 'middle';
-  return 'last';
-}
 
 interface NextStepChip {
   n: number | null;
@@ -547,23 +516,6 @@ function blobToBase64(blob: Blob): Promise<string> {
     reader.onerror = () => reject(new Error('Failed to read audio blob'));
     reader.readAsDataURL(blob);
   });
-}
-
-/** "Today", "Yesterday" or the date - the line between days in a chat */
-function dayLabel(iso: string | undefined | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const now = new Date();
-  const y = new Date(now);
-  y.setDate(now.getDate() - 1);
-  if (d.toDateString() === now.toDateString()) return tx('conversationsView.today');
-  if (d.toDateString() === y.toDateString()) return tx('conversationsView.yesterday');
-  return new Intl.DateTimeFormat(undefined, {
-    day: 'numeric',
-    month: 'long',
-    ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' as const } : {}),
-  }).format(d);
 }
 
 export const ConversationsView: React.FC<ConversationsViewProps> = ({
@@ -5461,7 +5413,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 );
               })()
             ) : (
-              <div data-testid="hub-message-feed" className="flex flex-col gap-3 select-text">
+              <div data-testid="hub-message-feed" className={CHAT_FEED}>
                 {messages.map((m, idx) => {
                   // a day line where the day changes: the date once, the time under each message (owner 12-14)
                   const day = dayLabel(m.created_at);
@@ -5469,11 +5421,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   const node = ((): React.ReactNode => {
                   const isUser = m.role === 'user';
                   const isAssistant = !isUser;
-                  const pos = getGroupPosition(messages, idx);
-                  const showAvatar = isAssistant && (pos === 'last' || pos === 'single');
-                  const radius = getBubbleRadius(isUser ? 'user' : 'assistant', pos);
-                  // more air between bubbles (owner 12-12): a new speaker starts further away, the same speaker too
-                  const gap = pos === 'first' || pos === 'single' ? 'mt-4' : 'mt-1.5';
+                  const pos = groupPosition(messages, idx, (x) => x.role);
+                  const showAvatar = isAssistant && showsAvatar(pos);
+                  const radius = bubbleRadius(isUser ? 'user' : 'assistant', pos);
+                  const gap = speakerGap(pos);
                   // the exact date and time of every message (owner 12-12)
                   const time = m.created_at ? formatMessageTime(m.created_at) : '';
                   const isLastMessage = m.id === lastUserOrAsstId && isAssistant && !sending;
@@ -5529,13 +5480,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         {isAssistant && (
                           <MessageKindChip kind={messageKind(m.raw ?? (m as unknown as Record<string, unknown>))} />
                         )}
-                        {sayings.length > 0 && (
-                          <div className="flex flex-col gap-1 text-body" data-testid={`msg-sayings-${m.id}`}>
-                            {sayings.map((line, i) => (
-                              <p key={i} className="whitespace-pre-wrap break-words">{line}</p>
-                            ))}
-                          </div>
-                        )}
+                        <ChatSayings lines={sayings} testId={`msg-sayings-${m.id}`} />
                         </>
                       }
                       userContent={isUser ? (() => {
@@ -5626,16 +5571,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             {/* every dot its own item of the line: the same gap on both sides (owner 12-18) */}
                             {workSteps.length > 0 && (where || time) && <span aria-hidden="true">·</span>}
                             {workSteps.length > 0 && (
-                              <button
-                                type="button"
-                                data-testid={`msg-steps-toggle-${m.id}`}
-                                aria-expanded={stepsOpen}
-                                onClick={() => setOpenStepsMsgId((cur) => (cur === m.id ? null : m.id))}
-                                className="inline-flex items-center gap-0.5 text-subtle hover:text-body transition-colors"
-                              >
-                                {txCount('functionCallBlock.steps', workSteps.length)}
-                                <ChevronDown className={`h-3 w-3 transition-transform ${stepsOpen ? 'rotate-180' : ''}`} />
-                              </button>
+                              <StepsToggle
+                                count={workSteps.length}
+                                open={stepsOpen}
+                                onToggle={() => setOpenStepsMsgId((cur) => (cur === m.id ? null : m.id))}
+                                testId={`msg-steps-toggle-${m.id}`}
+                              />
                             )}
                             {/* the details (model, tokens, credits, message id) join this line on hover, as in the panel;
                                 a message not stored yet has no id of its own, so no hidden place that would push its
@@ -5697,70 +5638,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     />
                   );
                   })();
-                  return day && day !== prevDay ? (
-                    <React.Fragment key={`day_${m.id || idx}`}>
-                      <div className="my-2 flex items-center gap-3 text-2xs text-subtle select-none" data-testid="chat-day-line">
-                        <span className="h-px flex-1 bg-hair" />
-                        <span>{day}</span>
-                        <span className="h-px flex-1 bg-hair" />
-                      </div>
-                      {node}
-                    </React.Fragment>
-                  ) : (
-                    node
-                  );
+                  return withDayLine(m.id || String(idx), day, prevDay, node);
                 })}
 
                 {/* Live Streaming Assistant Turn: conversational Guide messages + collapsible live steps + streaming reply */}
-                {sending && (() => {
-                  const liveSegments = splitActivitySegments(liveActivities);
-                  return (
-                    // the answer's own frame (ChatBubble's avatar gutter, column and gap): the avatar beside the first
-                    // line, the dots where the text will start -- the answer takes this place, nothing jumps (owner 12-18)
-                    <div className="flex justify-start mt-4" data-testid="live-turn">
-                      <div className={`${AVATAR_GUTTER} items-start pt-0.5`}>
-                        <WebbeeAvatar size="sm" />
-                      </div>
-                      <div className={`flex flex-col gap-1.5 ${ANSWER_COLUMN}`}>
-                        {/* while Webbee works: the guide's own words as they come, and one calm line saying what she
-                            does now -- never an open box of steps (owner 12-18); the steps are there after the answer */}
-                        {liveSegments.map((seg) =>
-                          seg.kind === 'guide' ? (
-                            <p key={seg.id} className="whitespace-pre-wrap break-words text-body">{seg.text}</p>
-                          ) : null
-                        )}
-                        {streamingText.trim() ? (
-                          // the answer while it is written looks like the answer when done: no frame (kit 0.13.0)
-                          <div data-bubble="answer" className={`${MESSAGE_TEXT} text-body`}>
-                            <UiMarkdown content={streamingText} />
-                          </div>
-                        ) : (
-                          // one line of the answer's own height, so the first words of the answer land on it
-                          // the dots sit on the text's baseline, the bottom of its letters (owner 12-18), not in the middle:
-                          // they are part of the text line itself - an empty inline-block rests its bottom on the
-                          // baseline in every engine (a flex baseline was not honoured by WebKit here)
-                          // and the line is drawn in the answer's own text block (the kit's markdown frame: its size,
-                          // line height and paragraph margins), so it stands exactly where the answer's first line will
-                          // (owner 12-18: the dots stood at the avatar's middle, the answer then came lower)
-                          <div data-bubble="answer" className={`${MESSAGE_TEXT} text-body`} data-testid="live-turn-line">
-                            <div className="imp-ui-markdown">
-                              <div className="imp-markdown prose prose-sm max-w-none min-w-0 break-words">
-                                <p className="text-muted">
-                                  <span className="inline-block mr-2" aria-hidden="true">
-                                    <span className="typing-dot inline-block mr-1" />
-                                    <span className="typing-dot inline-block mr-1" />
-                                    <span className="typing-dot inline-block" />
-                                  </span>
-                                  <span>{liveTurnLine(liveActivities, typingPhase) || t('chat.typing')}</span>
-                                </p>
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })()}
+                {/* the turn while Webbee works: the guide's words as they come, one calm line saying what she does now
+                    -- never an open box of steps (owner 12-18); the steps are there after the answer */}
+                {sending && (
+                  <ChatLiveTurn
+                    sayings={splitActivitySegments(liveActivities)
+                      .filter((seg) => seg.kind === 'guide')
+                      .map((seg) => seg.text || '')}
+                    streamingText={streamingText}
+                    line={liveTurnLine(liveActivities, typingPhase) || t('chat.typing')}
+                  />
+                )}
               </div>
             )}
 

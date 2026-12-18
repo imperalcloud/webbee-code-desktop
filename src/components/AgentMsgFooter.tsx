@@ -2,6 +2,7 @@ import React from 'react';
 import { MessageMetaRow, MessageUsage, type MessageUsageData } from '@imperal/ui-kit/work';
 import { formatIsoExact, formatMessageTime } from '../lib/ui-helpers';
 import { tx } from '../lib/i18n';
+import { StepsToggle, toIso } from '../features/conversations/chatFeed';
 
 /** Under a message in an agent's feed, the same line as in chats: the exact time always, the id on hover. */
 export const AgentMsgFooter: React.FC<{
@@ -14,11 +15,13 @@ export const AgentMsgFooter: React.FC<{
   details?: string;
   /** what the turn cost: the price, its parts in the hint (kit 0.14.1) */
   usage?: MessageUsageData | null;
-}> = ({ timestamp, serverId, alignEnd, hovered, checked, details, usage }) => {
-  const ms = typeof timestamp === 'number' ? (timestamp > 1e12 ? timestamp : timestamp * 1000) : Date.parse(timestamp);
-  const iso = Number.isFinite(ms) ? new Date(ms).toISOString() : '';
+  /** what was done for this answer, folded into "N steps" - the same as under every chat answer */
+  steps?: { count: number; open: boolean; onToggle: () => void; testId?: string } | null;
+}> = ({ timestamp, serverId, alignEnd, hovered, checked, details, usage, steps }) => {
+  const iso = toIso(timestamp);
   const when = iso ? formatMessageTime(iso) : '';
-  if (!when && !serverId && checked === undefined && !usage) return null;
+  const hasSteps = Boolean(steps && steps.count > 0);
+  if (!when && !serverId && checked === undefined && !usage && !hasSteps) return null;
   return (
     <div className={`flex items-center gap-1.5 text-2xs text-subtle ${alignEnd ? 'justify-end' : 'justify-start'}`}>
       {when && <span className="tabular-nums" title={formatIsoExact(iso)}>{when}</span>}
@@ -34,6 +37,8 @@ export const AgentMsgFooter: React.FC<{
       )}
       {usage && (when || checked !== undefined) && <span aria-hidden="true">·</span>}
       {usage && <MessageUsage usage={usage} />}
+      {hasSteps && (when || checked !== undefined || usage) && <span aria-hidden="true">·</span>}
+      {hasSteps && steps && <StepsToggle count={steps.count} open={steps.open} onToggle={steps.onToggle} testId={steps.testId} />}
       {serverId && (
         <span className={`${hovered ? 'opacity-100' : 'opacity-0'} focus-within:opacity-100 transition-opacity duration-200 inline-flex items-center`}>
           <MessageMetaRow meta={{ messageId: serverId }} inline />
