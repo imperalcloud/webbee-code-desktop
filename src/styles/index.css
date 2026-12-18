@@ -290,3 +290,24 @@
 }
 .field-soft-btn:hover { border-color: var(--imp-color-border-strong); }
 .field-soft-btn[aria-expanded='true'] { border-color: var(--imp-color-primary, var(--imp-color-border-strong)); }
+
+/* Blue in a chat answer on dark (owner 12-18: "the blue on black cuts the eye and the letters blur; on white it is
+   fine"): the saturated primary on near-black vibrates. On dark only, a link is a soft light blue - the primary mixed
+   toward the text - with a quiet underline, and inline code is the text's own colour on a faint fill, no blue, no
+   frame. The light theme keeps the kit's look. Goes into the kit's MarkdownMessage with the next tag. */
+:root:not([data-theme='light']) .imp-markdown a {
+  color: color-mix(in oklch, var(--imp-color-primary) 55%, var(--imp-color-text));
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklch, var(--imp-color-primary) 35%, transparent);
+  text-underline-offset: 0.18em;
+}
+:root:not([data-theme='light']) .imp-markdown a:hover {
+  color: var(--imp-color-text);
+  text-decoration-color: currentColor;
+}
+:root:not([data-theme='light']) .imp-markdown :not(pre) > code {
+  color: var(--imp-color-text);
+  background-color: color-mix(in oklch, var(--imp-color-text) 8%, transparent);
+  border-color: transparent;
+}
+:root:not([data-theme='light']) .imp-markdown a code { color: inherit; background: none; }
