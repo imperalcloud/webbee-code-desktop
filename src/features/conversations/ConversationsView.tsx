@@ -56,6 +56,7 @@ import {
   buildPreviewRoles,
   buildPreviewShares,
   computeShareSummaryForResource,
+  createCloudShare,
   getDefaultCentralShareTransport,
   loadLocalShares,
   saveLocalShares,
@@ -84,6 +85,8 @@ import { ProjectHome } from './ProjectHome';
 import { KitButton } from '@imperal/ui-kit/shell';
 import { EmptyActions } from '@imperal/ui-kit/work';
 import { AddAgentToProjectDialog } from '../../components/AddAgentToProjectDialog';
+import { NewProjectDialog } from '../../components/NewProjectDialog';
+import { getProjectFolder, setProjectFolder } from '../../lib/projectFolders';
 import { HiveCell, type Resident } from '@imperal/ui-kit/work';
 import { accountTotals } from '../../lib/sessionTotals';
 
@@ -780,7 +783,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     return () => window.removeEventListener(OPEN_CHAT_PROJECT_EVENT, onOpen);
   }, []);
   const [creatingProject, setCreatingProject] = useState(false);
-  const [newProjectName, setNewProjectName] = useState('');
   const [projectsSyncMode, setProjectsSyncMode] = useState<CloudProjectsSyncMode | null>(() =>
     isPreviewRuntime() ? 'cloud' : null
   );
@@ -1482,13 +1484,27 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [deployModalFolder, setDeployModalFolder] = useState<WorkspaceProject | null>(null);
   const [deployModalTitle, setDeployModalTitle] = useState('');
   const [deployModalMode, setDeployModalMode] = useState<AgentMode>('default');
+  // the project a new agent is being made for (its "+"), and the join still to be written once it exists
+  const [deployChatProject, setDeployChatProject] = useState<{ id: string; name: string } | null>(null);
+  const [pendingAgentJoin, setPendingAgentJoin] = useState<{ project: { id: string; name: string }; agentId: string; name: string } | null>(null);
 
   const handleOpenDeployModal = useCallback((preselectedProject?: WorkspaceProject | null) => {
     setDeployModalFolder(preselectedProject !== undefined ? preselectedProject : activeProject ?? null);
     setDeployModalTitle('');
     setDeployModalMode((effectiveSettings?.default_agent_mode as AgentMode) || 'default');
+    setDeployChatProject(null);
     setShowDeployAgentModal(true);
   }, [activeProject, effectiveSettings]);
+
+  // "New agent in the project folder" (owner 12-18): the deploy window opens with the project's folder on this
+  // computer already chosen, and the agent joins the project when made
+  const handleDeployAgentInChatProject = useCallback(
+    (proj: { id: string; name: string }) => {
+      handleOpenDeployModal(getProjectFolder(proj.id));
+      setDeployChatProject({ id: proj.id, name: proj.name });
+    },
+    [handleOpenDeployModal]
+  );
 
   const handleConfirmDeployAgent = useCallback(() => {
     if (!enableLocalCoding) return;
@@ -1502,7 +1518,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     setActiveAgentId(nextSession.id);
     setShowDeployAgentModal(false);
     setDrawerOpen(false);
-  }, [enableLocalCoding, effectiveSettings, deployModalMode, deployModalFolder, deployModalTitle]);
+    // made from a project's "+": it joins that project at once (owner 12-18), through the one share door
+    if (deployChatProject) {
+      setPendingAgentJoin({ project: deployChatProject, agentId: agentCloudId(nextSession) || nextSession.id, name: nextSession.title });
+      setDeployChatProject(null);
+    }
+  }, [enableLocalCoding, effectiveSettings, deployModalMode, deployModalFolder, deployModalTitle, deployChatProject]);
 
   const handleDeployNewAgent = useCallback(
     (projectOverride?: WorkspaceProject | null) => {
@@ -2393,6 +2414,25 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     []
   );
 
+  // an agent made from a project's "+" joins it once it exists (the share door, the same as "Add existing")
+  useEffect(() => {
+    if (!pendingAgentJoin) return;
+    const { project, agentId, name } = pendingAgentJoin;
+    setPendingAgentJoin(null);
+    void createCloudShare({
+      resource_type: 'project',
+      resource_id: project.id,
+      resource_label: project.name,
+      grantee_kind: 'agent',
+      grantee_id: agentId,
+      grantee_label: name,
+      right: 'work',
+    }).then((res) => {
+      if (res.mode === 'error') setError(res.error || tx('addAgentToProjectDialog.the_cloud_did_not_take'));
+      else handleCloudShareCreated(res.share, res.mode);
+    });
+  }, [pendingAgentJoin, handleCloudShareCreated]);
+
   const handleCloudShareUpdated = useCallback(
     (updated: CloudShareRecord, mode: CloudSharesSyncMode) => {
       setSharesSyncMode(mode);
@@ -2436,13 +2476,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   }, [syncProjectsFromCloud, syncSharesFromCloud, loadConversations]);
 
   // create / rename / remove go through the one project module (projectActions), the same as Coworking
-  const handleCreateChatProject = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    const trimmed = newProjectName.trim();
+  const handleCreateChatProject = async (name: string, folder: WorkspaceProject | null) => {
+    const trimmed = name.trim();
     if (!trimmed) return;
-    setNewProjectName('');
     setCreatingProject(false);
     const result = await createProject(trimmed, setChatProjects);
+    // the project's folder on this computer: everything made in the project works there (owner 12-18)
+    if (result.project && folder) {
+      setProjectFolder(result.project.id, folder);
+      onSelectProject?.(folder);
+    }
     setProjectsSyncMode(result.mode);
     if (result.mode === 'error') {
       // kept on this device and pushed up on the next sync; the person sees why the cloud did not take it now
@@ -3154,9 +3197,22 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   }, []);
 
   // the header chip and the attach menu pick a folder through the one picker (no second copy of it)
+  // the chat project the person is in now: the open chat's project, else the chosen project
+  const currentChatProjectId = (selectedConv ? getConvProjectId(selectedConv) : null) || selectedProjectId || null;
   const handlePickFolder = async () => {
-    await pickProjectFromOs();
+    const picked = await pickProjectFromOs();
+    // picked inside a project: that becomes the project's folder on this computer (asked once per device)
+    if (picked && currentChatProjectId) setProjectFolder(currentChatProjectId, picked);
   };
+
+  // inside a project its folder is the working folder (owner 12-18): chats and agents made there start in it
+  useEffect(() => {
+    if (!enableLocalCoding || !currentChatProjectId) return;
+    const folder = getProjectFolder(currentChatProjectId);
+    if (folder && folder.path !== activeProject?.path) onSelectProject?.(folder);
+    // only when the project changes, not on every folder change made by hand
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentChatProjectId, enableLocalCoding]);
 
   const effectiveRooms = useMemo<RoomGroup[]>(() => {
     return buildChannelGroups(conversations, rooms);
@@ -4694,51 +4750,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 label: tx('conversationsView.new_2'),
                 title: tx('conversationsView.create_a_project_to_group'),
                 testId: 'chat-new-project-btn',
-                onClick: () => {
-                  setCreatingProject((v) => !v);
-                  setNewProjectName('');
-                },
+                onClick: () => setCreatingProject(true),
               }}
             />
             )}
             {(projectsOpen || projectMode) && (<>
-            {creatingProject && (
-              <form
-                onSubmit={(e) => handleCreateChatProject(e)}
-                data-testid="chat-create-project-form"
-                className="px-1 py-1 card-shape field-chrome flex items-center gap-1"
-              >
-                <Input
-                  bare
-                  size="sm"
-                  type="text"
-                  data-testid="chat-project-name-input"
-                  value={newProjectName}
-                  onChange={(e) => setNewProjectName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
-                      setCreatingProject(false);
-                      setNewProjectName('');
-                    }
-                  }}
-                  placeholder={tx('conversationsView.project_name')}
-                  autoFocus
-                  className="flex-1 min-w-0 text-xs"
-                />
-                <IconButton label={tx('conversationsView.create_project')} icon={<Check className="h-3.5 w-3.5" />}
-                  type="submit"
-                  disabled={!newProjectName.trim()}
-                  size="xs" className="text-primary"
-                  title={tx('conversationsView.create')} />
-                <IconButton label={tx('conversationsView.cancel')} icon={<X className="h-3.5 w-3.5" />}
-                  onClick={() => {
-                    setCreatingProject(false);
-                    setNewProjectName('');
-                  }}
-                  size="xs" />
-              </form>
-            )}
-
+            {/* a new project is made in its own window with its folder (NewProjectDialog, owner 12-18) */}
             {chatProjects.length === 0 && !creatingProject && (
               <EmptyActions
                 compact
@@ -4748,10 +4765,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   {
                     label: tx('conversationsView.create_project'),
                     icon: <FolderPlus />,
-                    onClick: () => {
-                      setCreatingProject(true);
-                      setNewProjectName('');
-                    },
+                    onClick: () => setCreatingProject(true),
                   },
                 ]}
               />
@@ -4819,7 +4833,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           // handleCreateNewChat already puts the chat into the project (no second assign)
                           void handleCreateNewChat(tx('conversationsView.chat', { name: proj.name }), proj.id);
                         }}
-                        onNewAgent={() => setAddAgentProject(proj)}
+                        // "+" makes a NEW agent in the project's folder (owner 12-18); an existing one is added from
+                        // the project's space ("Add an agent")
+                        onNewAgent={enableLocalCoding ? () => handleDeployAgentInChatProject(proj) : () => setAddAgentProject(proj)}
                         onShare={() => setShareModalTarget(projectShareTarget(proj))}
                         onRename={(name) => void handleRenameChatProject(proj.id, name)}
                         onDelete={() => handleDeleteChatProject(proj.id)}
@@ -5943,6 +5959,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         </div>
       )}
 
+      <NewProjectDialog
+        open={creatingProject}
+        needsFolder={enableLocalCoding}
+        onPickFolder={pickProjectFromOs}
+        onClose={() => setCreatingProject(false)}
+        onCreate={(name, folder) => void handleCreateChatProject(name, folder)}
+      />
+
       <StartNewDialog
         open={startNewOpen}
         canStartAgent={enableLocalCoding}
@@ -5962,6 +5986,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           setAddAgentPreselect(null);
         }}
         onAdded={handleCloudShareCreated}
+        onNewAgent={enableLocalCoding && addAgentProject ? () => handleDeployAgentInChatProject(addAgentProject) : undefined}
         onAdvanced={() => {
           const proj = addAgentProject;
           setAddAgentProject(null);

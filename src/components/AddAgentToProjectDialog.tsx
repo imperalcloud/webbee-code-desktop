@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Eye, Loader2, SlidersHorizontal, Wrench, X } from 'lucide-react';
+import { Check, Eye, Loader2, Plus, Search, SlidersHorizontal, Wrench, X } from 'lucide-react';
 import { HiveCell, type Resident } from '@imperal/ui-kit/work';
 import { agentDisplayName, agentStateWord, agentWhatLine, agentWhere, isPersonChat } from '@imperal/ui-kit/work';
 import { IdChip } from '@imperal/ui-kit/work';
@@ -10,7 +10,7 @@ import { agentCloudId, loadPersistedAgentSessions } from '../features/conversati
 import { useLiveCenterOptional } from '../features/verification/LiveCenter';
 import { tx } from '../lib/i18n';
 import { useI18n } from '../lib/ui-helpers';
-import { Button, IconButton, ListRow, RadioGroup } from '@imperal/ui-kit/controls';
+import { Button, IconButton, Input, ListRow, RadioGroup } from '@imperal/ui-kit/controls';
 
 /** Every agent of the person, one list for every screen: this computer's agents and the cloud's (MCP ones apart).
  * Who counts as an agent and how it is named comes from the one directory (lib/agentDirectory). */
@@ -83,10 +83,14 @@ export const AddAgentToProjectDialog: React.FC<{
   onClose: () => void;
   onAdded: (share: CloudShareRecord, mode: CloudSharesSyncMode) => void;
   onAdvanced: () => void;
-}> = ({ open, project, alreadyIn, preselect = null, onClose, onAdded, onAdvanced }) => {
+  /** "New agent in the project folder" first, above the search (owner 12-18: a person expects to make one, not to
+   *  scroll a long list); left out where agents cannot be made (web) */
+  onNewAgent?: () => void;
+}> = ({ open, project, alreadyIn, preselect = null, onClose, onAdded, onAdvanced, onNewAgent }) => {
   const agents = useAllAgents();
   const [picked, setPicked] = useState<string | null>(null);
   const [showOld, setShowOld] = useState(false);
+  const [query, setQuery] = useState('');
   const [right, setRight] = useState<ShareRight>('work');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -94,6 +98,8 @@ export const AddAgentToProjectDialog: React.FC<{
   useEffect(() => {
     if (open) {
       setPicked(preselect && !alreadyIn.has(preselect) ? preselect : null);
+      setQuery('');
+      setShowOld(false);
       setRight('work');
       setError(null);
     }
@@ -124,8 +130,13 @@ export const AddAgentToProjectDialog: React.FC<{
     const ms = (a.movedAt || 0) > 1e12 ? a.movedAt || 0 : (a.movedAt || 0) * 1000;
     return !ms || Date.now() - ms > DAY_MS;
   };
-  const oldCount = agents.filter(isOld).length;
-  const shown = agents.filter((a) => showOld || !isOld(a));
+  // short by default (owner 12-18: the long list confused): this computer's agents and the cloud's at work; outside
+  // (MCP) sessions and old ones come with a search or "show all"
+  const q = query.trim().toLowerCase();
+  const matches = (a: AgentChoice) => !q || `${a.name} ${a.line || ''}`.toLowerCase().includes(q);
+  const quiet = (a: AgentChoice) => !q && !showOld && (isOld(a) || a.where === 'mcp');
+  const oldCount = q ? 0 : agents.filter((a) => isOld(a) || a.where === 'mcp').length;
+  const shown = agents.filter((a) => matches(a) && (!quiet(a) || a.id === picked));
   const pickedAgent = agents.find((a) => a.id === picked) || null;
 
   const add = async () => {
@@ -175,7 +186,36 @@ export const AddAgentToProjectDialog: React.FC<{
           <IconButton label={tx('addAgentToProjectDialog.close')} icon={<X className="h-4 w-4" />} onClick={onClose} size="xs" />
         </div>
 
-        <div className="px-5 pb-1 text-xs font-semibold text-body">{tx('addAgentToProjectDialog.1_which_agent_to_add')}</div>
+        {onNewAgent && (
+          <div className="px-5 pb-3">
+            <Button
+              variant="primary"
+              fullWidth
+              data-testid="add-agent-new"
+              leading={<Plus className="h-4 w-4" />}
+              onClick={() => {
+                onClose();
+                onNewAgent();
+              }}
+            >
+              {tx('addAgentToProjectDialog.new_agent_in_project_folder')}
+            </Button>
+          </div>
+        )}
+        <div className="px-5 pb-1.5 text-xs font-semibold text-body">
+          {onNewAgent ? tx('addAgentToProjectDialog.or_add_existing') : tx('addAgentToProjectDialog.1_which_agent_to_add')}
+        </div>
+        <div className="px-5 pb-1">
+          <Input
+            size="sm"
+            data-testid="add-agent-search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={tx('addAgentToProjectDialog.search_agents')}
+            aria-label={tx('addAgentToProjectDialog.search_agents')}
+            leading={<Search className="h-3.5 w-3.5 text-muted" />}
+          />
+        </div>
         <div className="px-3 pb-2 overflow-y-auto flex flex-col gap-0.5">
           {agents.length === 0 && (
             <div className="px-2 py-4 text-center text-xs text-muted">
@@ -224,7 +264,7 @@ export const AddAgentToProjectDialog: React.FC<{
             <Button variant="link" size="xs" onClick={() => setShowOld((v) => !v)} className="mt-1 justify-start text-left text-muted">
               {showOld
                 ? tx('addAgentToProjectDialog.hide_older_sessions')
-                : tx('addAgentToProjectDialog.show_older_sessions_not_seen', { oldCount })}
+                : tx('addAgentToProjectDialog.show_all_agents', { oldCount })}
             </Button>
           )}
         </div>
