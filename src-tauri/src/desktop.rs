@@ -63,7 +63,13 @@ pub fn device_identity() -> (Option<String>, Option<String>, Option<String>) {
     {
         let key = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion";
         let reg_value = |name: &str| -> Option<String> {
-            let out = std::process::Command::new("reg").args(["query", key, "/v", name]).output().ok()?;
+            use std::os::windows::process::CommandExt;
+            // no console window flashing up for it (CREATE_NO_WINDOW)
+            let out = std::process::Command::new("reg")
+                .args(["query", key, "/v", name])
+                .creation_flags(0x0800_0000)
+                .output()
+                .ok()?;
             let text = String::from_utf8_lossy(&out.stdout).to_string();
             text.lines()
                 .find(|l| l.trim_start().starts_with(name))
@@ -801,7 +807,9 @@ pub fn open_cloud_panel(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+// off the main thread: on Windows it asks `reg` for the version, and a slow `reg` must never freeze the window or
+// hold up a sign-in (owner 12-18, Windows 11: the QR span forever)
+#[tauri::command(async)]
 pub fn get_desktop_info() -> DesktopInfo {
     let (os_name, os_version, device_name) = device_identity();
     DesktopInfo {

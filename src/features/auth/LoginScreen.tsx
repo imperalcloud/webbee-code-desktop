@@ -100,7 +100,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
     setError(null);
     try {
       // the account rides with the request: without it no open device of the person can be told (owner 12-18)
-      const auth = await api.startDeviceFlow(account);
+      // a request that never answers ends in words and a way to try again, never a QR that spins forever
+      // (owner 12-18, Windows 11)
+      const auth = await Promise.race([
+        api.startDeviceFlow(account),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 20_000)),
+      ]);
       if (cancelledRef.current) return;
       setDeviceFlow(auth);
 

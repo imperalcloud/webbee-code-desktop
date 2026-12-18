@@ -42,10 +42,20 @@ interface NativeIdentity {
   device_name?: string;
 }
 
+/** A nice-to-have answer, or nothing after `ms`: the device's name never holds up a sign-in (owner 12-18, Windows 11:
+ *  the QR span forever) */
+function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([p, new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms))]);
+}
+
 /** The OS's own answer (Rust get_desktop_info), or nothing outside the Tauri shell or on an older core. */
 async function nativeIdentity(): Promise<NativeIdentity> {
   try {
-    const info = await invokeCommand<NativeIdentity & { mode?: string }>('get_desktop_info');
+    const info = await within(
+      invokeCommand<NativeIdentity & { mode?: string }>('get_desktop_info'),
+      2500,
+      null as (NativeIdentity & { mode?: string }) | null
+    );
     if (!info || info.mode !== 'native_desktop') return {};
     const clean = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
     return {
@@ -65,7 +75,7 @@ export async function pairingClientInfo(): Promise<PairingClientInfo> {
   const native = fromUa.kind === 'desktop' ? await nativeIdentity() : {};
   let app_version: string | undefined;
   try {
-    app_version = await getVersion();
+    app_version = await within(getVersion(), 2500, undefined as string | undefined);
   } catch {
     app_version = undefined;                 // outside the Tauri shell (tests, a browser preview)
   }
