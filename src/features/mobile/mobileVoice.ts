@@ -407,8 +407,54 @@ function applyPitchPreservation(audio: HTMLAudioElement, rate: number): void {
   audio.playbackRate = rate;
 }
 
+/**
+ * On Linux (WebKitGTK) a suspended context still holds its stream in the system's sound list, so it is closed and made
+ * again for the next sound. Elsewhere it is suspended: WebKit on macOS / iOS lets a context started by a tap play later
+ * without one, a closed and new one would lose that and the automatic read-aloud with it.
+ */
+const RELEASE_BY_CLOSE =
+  typeof navigator !== 'undefined' && /Linux/.test(navigator.userAgent || '') && !/Android/.test(navigator.userAgent || '');
+/** how long nothing plays before the system's audio stream is let go */
+const IDLE_RELEASE_MS = 1500;
+
 class MobileAudioPlayer {
   private ctx: AudioContext | null = null;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private cancelIdle(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  /** Let the system's audio stream go once nothing plays (owner 12-18: on Linux a sound stream was open all the time). */
+  private releaseWhenIdle(): void {
+    this.cancelIdle();
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (this.activeSource || this.scheduledSources.size > 0 || this.activeHtmlAudio) return;
+      const ctx = this.ctx;
+      if (ctx && ctx.state !== 'closed') {
+        if (RELEASE_BY_CLOSE) {
+          this.ctx = null;
+          this.nextStartTime = 0;
+          void ctx.close().catch(() => {});
+        } else if (ctx.state === 'running') {
+          void ctx.suspend().catch(() => {});
+        }
+      }
+      const el = this.unlockedHtmlAudio;
+      if (el && RELEASE_BY_CLOSE) {
+        try {
+          el.removeAttribute('src');
+          el.load();
+        } catch {
+          // ignore
+        }
+      }
+    }, IDLE_RELEASE_MS);
+  }
   private activeSource: AudioBufferSourceNode | null = null;
   private scheduledSources: Set<AudioBufferSourceNode> = new Set();
   private nextStartTime = 0;
@@ -455,6 +501,9 @@ class MobileAudioPlayer {
    * to unlock both Web Audio API and a reusable pitch-preserving HTMLAudioElement.
    */
   unlock(): void {
+    this.cancelIdle();
+    // an unlock that is not followed by a sound must not keep the stream open either
+    this.releaseWhenIdle();
     const Ctor = getAudioContextCtor();
     if (Ctor) {
       try {
@@ -555,9 +604,11 @@ class MobileAudioPlayer {
       this.activeResolve = null;
       done();
     }
+    this.releaseWhenIdle();
   }
 
   private async playViaHtmlAudio(arrayBuf: ArrayBuffer, contentType: string): Promise<void> {
+    this.cancelIdle();
     await new Promise<void>((resolve, reject) => {
       const blob = new Blob([arrayBuf], { type: contentType });
       const url = URL.createObjectURL(blob);
@@ -584,6 +635,7 @@ class MobileAudioPlayer {
         if (this.activeResolve === finishResolve) {
           this.activeResolve = null;
         }
+        this.releaseWhenIdle();
       };
 
       const finishResolve = () => {
@@ -681,6 +733,7 @@ class MobileAudioPlayer {
   }
 
   private async ensureContext(): Promise<AudioContext | null> {
+    this.cancelIdle();
     const Ctor = getAudioContextCtor();
     if (!Ctor) return null;
     if (!this.ctx || this.ctx.state === 'closed') {
@@ -729,6 +782,7 @@ class MobileAudioPlayer {
         if (this.activeResolve === done) {
           this.activeResolve = null;
         }
+        if (this.scheduledSources.size === 0) this.releaseWhenIdle();
         resolve();
       };
       this.activeResolve = done;

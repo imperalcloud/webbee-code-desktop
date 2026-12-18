@@ -852,6 +852,7 @@
   "conversationsView.save": "Сохранить",
   "conversationsView.select_a_project_folder_for": "Сначала выберите папку проекта для этой сессии агента, чтобы он работал строго изолированно в своём каталоге.",
   "conversationsView.share": "Поделиться",
+  "conversationsView.stop_reading": "Остановить озвучку",
   "conversationsView.share_agent": "Поделиться агентом",
   "conversationsView.share_agent_with_team": "Поделиться агентом с командой",
   "conversationsView.share_chat": "Поделиться чатом",

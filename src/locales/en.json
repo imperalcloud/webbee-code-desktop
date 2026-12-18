@@ -791,6 +791,7 @@
   "conversationsView.save": "Save",
   "conversationsView.select_a_project_folder_for": "Select a project folder for this agent session first so it runs strictly isolated in its own directory.",
   "conversationsView.share": "Share",
+  "conversationsView.stop_reading": "Stop reading",
   "conversationsView.share_agent": "Share agent",
   "conversationsView.share_agent_with_team": "Share agent with team",
   "conversationsView.share_chat": "Share chat",

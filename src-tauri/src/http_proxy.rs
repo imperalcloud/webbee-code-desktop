@@ -167,6 +167,17 @@ async fn send_once(
         .map_err(|e| format!("Gateway request failed: {}", e))
 }
 
+/// One name for every desktop request, so the gateway's log tells the desktop, its version and its system apart
+/// (kernel 12-18: the proxy sent no User-Agent, a Linux AppImage could not be told from macOS)
+pub fn desktop_user_agent() -> String {
+    format!(
+        "ImperalDesktop/{} ({} {}; tauri)",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    )
+}
+
 #[tauri::command]
 pub async fn gateway_http_request(req: GatewayHttpRequest) -> Result<GatewayHttpResponse, String> {
     let url = validate_gateway_url(&req.url)?;
@@ -174,6 +185,7 @@ pub async fn gateway_http_request(req: GatewayHttpRequest) -> Result<GatewayHttp
         .map_err(|e| format!("Invalid HTTP method: {}", e))?;
 
     let client = Client::builder()
+        .user_agent(desktop_user_agent())
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| format!("HTTP client error: {}", e))?;

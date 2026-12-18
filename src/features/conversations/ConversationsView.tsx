@@ -50,6 +50,7 @@ import {
   ShieldCheck,
   Network,
   Download,
+  Square,
 } from 'lucide-react';
 import type { CloudAgency, CloudRole, CloudShareRecord, FilePlace } from '@imperal/ui-kit/work';
 import {
@@ -2986,7 +2987,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           }
 
           if (willAutoSpeak) {
-            handleSpeakMessage(asstId, finalText).catch(() => {});
+            // read aloud under the answer's own id as it stands on screen after the re-read (the server's id, not the
+            // local one), so its bubble shows that it plays and can stop it (owner 12-18: no indicator, no stop)
+            const shownId = [...reloaded].reverse().find((item) => item.role !== 'user')?.id || asstId;
+            handleSpeakMessage(shownId, finalText).catch(() => {});
           }
         };
 
@@ -5344,6 +5348,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               </Button>
             )}
 
+            {/* while an answer is read aloud: said in sight and stopped with one press, wherever the answer is
+                (owner 12-18: it was not clear when the voice plays, and it could not be stopped) */}
+            {speakingMsgId && (
+              <Button
+                size="xs"
+                variant="primary"
+                data-testid="chat-header-stop-reading"
+                onClick={() => {
+                  mobileAudioPlayer.stop();
+                  audioElRef.current?.pause();
+                  setSpeakingMsgId(null);
+                }}
+                title={tx('conversationsView.stop_reading')}
+              >
+                <Square className="h-3 w-3 fill-current animate-pulse" />
+                <span>{tx('conversationsView.stop_reading')}</span>
+              </Button>
+            )}
             <Button
               onClick={handleCycleVoicePref}
               // the mode in words stays (owner 12-14: it has several modes - off, always, when spoken)
