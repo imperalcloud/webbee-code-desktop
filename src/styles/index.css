@@ -305,8 +305,18 @@
   color: var(--imp-color-text);
   text-decoration-color: currentColor;
 }
-:root:not([data-theme='light']) .imp-markdown :not(pre) > code {
+/* the reading text a tone below white, white kept for what carries meaning (owner 12-18: "white with meaning, on the
+   accents; the text itself a tone lower, so it reads well and nothing merges"): body about 0.83 lightness, bold,
+   headings and table heads the full text colour */
+:root:not([data-theme='light']) .imp-ui-markdown,
+:root:not([data-theme='light']) .imp-ui-markdown .imp-markdown {
+  color: color-mix(in oklch, var(--imp-color-text) 45%, var(--imp-color-text-muted));
+}
+:root:not([data-theme='light']) .imp-ui-markdown .imp-markdown :is(strong, b, h1, h2, h3, h4, th) {
   color: var(--imp-color-text);
+}
+:root:not([data-theme='light']) .imp-markdown :not(pre) > code {
+  color: inherit;
   background-color: color-mix(in oklch, var(--imp-color-text) 8%, transparent);
   border-color: transparent;
 }
