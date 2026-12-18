@@ -20,7 +20,18 @@ import {
   normalizeAudioMimeType,
   sanitizeSpeakText,
   stepVadState,
+  isConstraintRefusal,
 } from '../mobileVoice';
+
+describe('microphone settings refused (Linux WebKitGTK)', () => {
+  it('a refusal of the settings is retried plain, a refusal of the microphone is not', () => {
+    expect(isConstraintRefusal(new Error('Invalid constraint'))).toBe(true);
+    expect(isConstraintRefusal({ name: 'OverconstrainedError', message: '' })).toBe(true);
+    expect(isConstraintRefusal(new TypeError('bad'))).toBe(true);
+    expect(isConstraintRefusal({ name: 'NotAllowedError', message: 'Permission denied' })).toBe(false);
+    expect(isConstraintRefusal({ name: 'NotFoundError', message: 'Requested device not found' })).toBe(false);
+  });
+});
 
 describe('mobileVoice iOS audio engine', () => {
   it('prefers audio/mp4 on iOS WebKit and audio/webm on Chromium/Android', () => {

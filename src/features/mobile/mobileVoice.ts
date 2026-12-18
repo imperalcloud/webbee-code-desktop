@@ -740,6 +740,29 @@ class MobileAudioPlayer {
 
 export const mobileAudioPlayer = new MobileAudioPlayer();
 
+/**
+ * The microphone with clean-voice processing, else plain: WebKitGTK (Linux) refuses the processing hints with
+ * "invalid constraint" when its capture device cannot do them (owner 12-18, 0.2.20 on Linux). A refusal by the
+ * person or the system is not retried.
+ */
+export async function openMicrophone(): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+  } catch (err) {
+    if (!isConstraintRefusal(err)) throw err;
+    return navigator.mediaDevices.getUserMedia({ audio: true });
+  }
+}
+
+/** a refusal of the asked-for settings, not of the microphone itself */
+export function isConstraintRefusal(err: unknown): boolean {
+  const name = (err as { name?: string } | null)?.name ?? '';
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  return name === 'OverconstrainedError' || name === 'TypeError' || /constraint/i.test(message);
+}
+
 // ── Unified Mobile Audio Recorder (MediaRecorder + PCM WAV fallback + Live RMS) ─
 
 export const MIN_VALID_AUDIO_BYTES = 1024;
@@ -829,13 +852,7 @@ export class MobileVoiceRecorder {
       throw new Error('Microphone access is unavailable in this WebView');
     }
 
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
+    const stream = await openMicrophone();
     this.stream = stream;
 
     // Setup WebAudio analyser for real-time voice level meter + optional PCM capture
@@ -1167,13 +1184,7 @@ export class FullDuplexLiveMic {
       throw new Error('Microphone API unavailable on this device');
     }
 
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
+    const stream = await openMicrophone();
     this.stream = stream;
 
     const Ctor = getAudioContextCtor();

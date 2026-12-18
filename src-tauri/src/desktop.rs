@@ -707,8 +707,8 @@ fn allow_microphone_on_linux(window: &tauri::WebviewWindow) {
     let _ = window.with_webview(|wv| {
         use webkit2gtk::glib::prelude::*;
         use webkit2gtk::{
-            PermissionRequestExt, SettingsExt, UserMediaPermissionRequest, UserMediaPermissionRequestExt,
-            WebViewExt,
+            DeviceInfoPermissionRequest, PermissionRequestExt, SettingsExt, UserMediaPermissionRequest,
+            UserMediaPermissionRequestExt, WebViewExt,
         };
         let view = wv.inner();
         if let Some(settings) = WebViewExt::settings(&view) {
@@ -722,6 +722,12 @@ fn allow_microphone_on_linux(window: &tauri::WebviewWindow) {
                 .is_some_and(|u| is_bundled_app_url(&u));
             if !own_page {
                 return false;
+            }
+            // the list of the computer's devices: without it WebKitGTK finds no microphone to match and the
+            // recorder fails with "invalid constraint" (owner 12-18, 0.2.20 on Linux)
+            if request.downcast_ref::<DeviceInfoPermissionRequest>().is_some() {
+                request.allow();
+                return true;
             }
             if let Some(media) = request.downcast_ref::<UserMediaPermissionRequest>() {
                 if media.is_for_audio_device() && !media.is_for_video_device() {
