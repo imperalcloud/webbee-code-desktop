@@ -135,6 +135,30 @@ export function useVerificationCenter(
   const notifiedRequestsRef = useRef<Set<string>>(new Set());
   const lastSignInNotifyRef = useRef(0);
 
+  // a notification of the system, not only a card inside Security (owner 12-18): a click opens Security. Raised
+  // for a request first seen on the live stream OR in the list read every 15 s (owner 12-18: the stream was
+  // reconnecting after a gateway restart and nothing sounded). Anyone who knows the address can start a sign-in,
+  // so (security review 12-18): once per request and at most once per 30 s, the name the computer gives itself
+  // cut short, neutral words and the address it comes from - never a push towards approving.
+  const notifySignInRequest = useCallback((req: SignInRequest) => {
+    if (!isTauriEnvironment() || previewMode) return;
+    if (notifiedRequestsRef.current.has(req.request_id)) return;
+    notifiedRequestsRef.current.add(req.request_id);
+    const now = Date.now();
+    if (now - lastSignInNotifyRef.current < SIGN_IN_NOTIFY_GAP_MS) return;
+    lastSignInNotifyRef.current = now;
+    const device = shortDeviceName(req.device_name);
+    const who = device
+      ? tx('unifiedSecurityCenter.sign_in_request', { device })
+      : tx('unifiedSecurityCenter.sign_in_request_unnamed');
+    const body = req.ip ? `${who} · ${tx('unifiedSecurityCenter.sign_in_address', { ip: req.ip })}` : who;
+    void sendWebbeeOsNotification(tx('useVerificationCenter.sign_in_notification_title'), body, {
+      force: true,
+      kind: SIGN_IN_NOTIFICATION_KIND,
+    });
+    void playWebbeeNotificationSound({ force: true });
+  }, [previewMode]);
+
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
 
@@ -169,7 +193,10 @@ export function useVerificationCenter(
       ]);
       if (mountedRef.current) {
         setSnapshot(next);
-        if (requests) setSignInRequests(requests);
+        if (requests) {
+          setSignInRequests(requests);
+          requests.forEach(notifySignInRequest);
+        }
       }
     } finally {
       inFlightRef.current = false;
@@ -178,7 +205,7 @@ export function useVerificationCenter(
         setRefreshing(false);
       }
     }
-  }, [client, previewMode, token]);
+  }, [client, notifySignInRequest, previewMode, token]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -414,24 +441,7 @@ export function useVerificationCenter(
       if (!req) return;
       if (ev?.action === 'sign_in_request') {
         setSignInRequests((prev) => [req, ...prev.filter((r) => r.request_id !== req.request_id)]);
-        // a notification of the system, not only a card inside Security (owner 12-18): a click opens Security.
-        // Anyone who knows the address can start a sign-in, so (security review 12-18): one notification per
-        // request and at most one per 30 s, the name the computer gives itself cut short, neutral words and the
-        // address it comes from - never a push towards approving
-        const now = Date.now();
-        if (notifiedRequestsRef.current.has(req.request_id) || now - lastSignInNotifyRef.current < SIGN_IN_NOTIFY_GAP_MS) return;
-        notifiedRequestsRef.current.add(req.request_id);
-        lastSignInNotifyRef.current = now;
-        const device = shortDeviceName(req.device_name);
-        const who = device
-          ? tx('unifiedSecurityCenter.sign_in_request', { device })
-          : tx('unifiedSecurityCenter.sign_in_request_unnamed');
-        const body = req.ip ? `${who} · ${tx('unifiedSecurityCenter.sign_in_address', { ip: req.ip })}` : who;
-        void sendWebbeeOsNotification(tx('useVerificationCenter.sign_in_notification_title'), body, {
-          force: true,
-          kind: SIGN_IN_NOTIFICATION_KIND,
-        });
-        void playWebbeeNotificationSound({ force: true });
+        notifySignInRequest(req);
         return;
       }
       setSignInRequests((prev) => prev.filter((r) => r.request_id !== req.request_id));
@@ -445,7 +455,7 @@ export function useVerificationCenter(
       gone = true;
       off?.();
     };
-  }, [enabled, previewMode, refresh, token]);
+  }, [enabled, notifySignInRequest, previewMode, refresh, token]);
 
   const approveSignInRequest = useCallback(
     async (requestId: string, userCode: string) => {
