@@ -5739,13 +5739,22 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           // the dots sit on the text's baseline, the bottom of its letters (owner 12-18), not in the middle:
                           // they are part of the text line itself - an empty inline-block rests its bottom on the
                           // baseline in every engine (a flex baseline was not honoured by WebKit here)
-                          <div className={`${MESSAGE_TEXT} text-muted`} data-testid="live-turn-line">
-                            <span className="inline-block mr-2" aria-hidden="true">
-                              <span className="typing-dot inline-block mr-1" />
-                              <span className="typing-dot inline-block mr-1" />
-                              <span className="typing-dot inline-block" />
-                            </span>
-                            <span>{liveTurnLine(liveActivities, typingPhase) || t('chat.typing')}</span>
+                          // and the line is drawn in the answer's own text block (the kit's markdown frame: its size,
+                          // line height and paragraph margins), so it stands exactly where the answer's first line will
+                          // (owner 12-18: the dots stood at the avatar's middle, the answer then came lower)
+                          <div data-bubble="answer" className={`${MESSAGE_TEXT} text-body`} data-testid="live-turn-line">
+                            <div className="imp-ui-markdown">
+                              <div className="imp-markdown prose prose-sm max-w-none min-w-0 break-words">
+                                <p className="text-muted">
+                                  <span className="inline-block mr-2" aria-hidden="true">
+                                    <span className="typing-dot inline-block mr-1" />
+                                    <span className="typing-dot inline-block mr-1" />
+                                    <span className="typing-dot inline-block" />
+                                  </span>
+                                  <span>{liveTurnLine(liveActivities, typingPhase) || t('chat.typing')}</span>
+                                </p>
+                              </div>
+                            </div>
                           </div>
                         )}
                       </div>
