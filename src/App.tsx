@@ -1397,17 +1397,7 @@ export function App() {
             <div data-macos-titlebar data-tauri-drag-region className="relative z-10 h-11 w-full shrink-0" />
             <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-5 pb-11 px-4 text-center">
               <PortalLoader />
-              <div className="flex flex-col items-center gap-1.5">
-                <div className="text-lg font-semibold tracking-tight text-white">
-                  {platformCaps.isMobile ? 'Webbee Mobile' : 'Webbee Desktop'}
-                </div>
-                <div className="text-xs font-medium uppercase tracking-[0.28em] text-white/50">Imperal Cloud OS</div>
-                {/* what Imperal is (owner 12-13): ICNLI-compliant, decentralized, post-quantum keys (Sovereign Wire and the
-                    Vault CA), open protocol and open-source apps (the kernel is not open) */}
-                <div className="mt-1 text-sm text-white/80">
-                  {L('app.portal.tagline')}
-                </div>
-              </div>
+              {/* nothing more to read than the one thing happening (owner 12-18): the maker sits quietly below */}
               {updateGate.phase === 'downloading' || updateGate.phase === 'installing' ? (
                 <div data-testid="launch-update" className="text-xs text-white/80 flex items-center gap-2.5">
                   <span>
@@ -1441,6 +1431,7 @@ export function App() {
                 </div>
               )}
             </div>
+            <p className="absolute inset-x-0 bottom-3 z-10 text-center text-2xs text-white/40">© Imperal, Inc.</p>
           </div>
         </ImperalUIProvider>
       </I18nProvider>

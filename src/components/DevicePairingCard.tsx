@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Copy, ExternalLink, RefreshCw, ShieldCheck, Smartphone, Monitor } from 'lucide-react';
+import { Copy, RefreshCw } from 'lucide-react';
 import { Button } from '@imperal/ui-kit/controls';
-import { openExternalUrl } from '../lib/bridge';
 import { tx } from '../lib/i18n';
 
 /**
@@ -47,12 +46,7 @@ export const DevicePairingCard: React.FC<{
   }, [link]);
 
   return (
-    <div className="surface border p-4 flex flex-col items-center gap-3 text-center" data-testid="device-pairing-card">
-      <div className="flex items-center gap-1.5 text-xs font-semibold text-body">
-        <ShieldCheck className="h-3.5 w-3.5 text-success" />
-        {tx('devicePairingCard.approve_this_sign_in_from')}
-      </div>
-
+    <div className="flex flex-col items-center gap-3 text-center" data-testid="device-pairing-card">
       {!link && (
         <div role="alert" className="w-full notice notice-danger p-2 text-xs text-danger">
           {tx('devicePairingCard.the_sign_in_address_is')}
@@ -61,7 +55,7 @@ export const DevicePairingCard: React.FC<{
 
       {qr && (
         <div className="rounded-xl bg-white p-2 shadow-sm">
-          <img src={qr} alt={tx('devicePairingCard.sign_in_qr_code')} width={176} height={176} />
+          <img src={qr} alt={tx('devicePairingCard.sign_in_qr_code')} width={132} height={132} />
         </div>
       )}
 
@@ -84,34 +78,8 @@ export const DevicePairingCard: React.FC<{
         {copied && <span className="text-2xs text-success">{tx('devicePairingCard.copied')}</span>}
       </div>
 
-      <ol className="w-full text-left text-xs text-muted flex flex-col gap-1.5">
-        <li className="flex items-start gap-2">
-          <Smartphone className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" />
-          <span>{tx('devicePairingCard.point_your_phone_s_camera')}</span>
-        </li>
-        <li className="flex items-start gap-2">
-          <Monitor className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" />
-          <span>
-            {tx('devicePairingCard.or_on_another_device_of')}
-          </span>
-        </li>
-        {link && <li className="flex items-start gap-2">
-          <ExternalLink className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" />
-          <span>
-            {tx('devicePairingCard.or_open_the_link_in')}
-            <a
-              href={link}
-              onClick={(e) => {
-                e.preventDefault();
-                void openExternalUrl(link);
-              }}
-              className="font-medium text-primary hover:underline whitespace-nowrap"
-            >
-              {verificationUri}
-            </a>
-          </span>
-        </li>}
-      </ol>
+      {/* one line, no steps to read (owner 12-18): the request is already on the person's open devices */}
+      <p className="text-xs leading-relaxed text-muted">{tx('devicePairingCard.hint')}</p>
 
       <div className="flex items-center justify-center gap-2 text-xs text-muted">
         <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />

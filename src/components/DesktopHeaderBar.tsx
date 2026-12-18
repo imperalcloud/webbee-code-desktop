@@ -1416,14 +1416,6 @@ export const DesktopHeaderBar: React.FC = () => {
               </Button>
             )}
 
-            {/* Theme Toggle */}
-            <IconButton
-              size="xs"
-              onClick={onToggleTheme}
-              label={resolvedTheme === 'dark' ? t('app.theme_toggle_light') : t('app.theme_toggle_dark')}
-              icon={resolvedTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            />
-
             {/* Account & System Tray: the kit's Menu with the account card on top */}
             <KitMenu
               open={openMenu === 'tray'}
@@ -1475,6 +1467,12 @@ export const DesktopHeaderBar: React.FC = () => {
                 { label: t('settings.nav_devices'), icon: <Laptop className="h-3.5 w-3.5 text-primary" />, onSelect: () => goToSettingsTab('devices') },
                 { label: t('header.tray_billing'), icon: <CreditCard className="h-3.5 w-3.5 text-primary" />, onSelect: () => openBilling?.() },
                 { label: t('header.tray_panel'), icon: <ExternalLink className="h-3.5 w-3.5 text-primary" />, onSelect: () => onOpenCloudPanel() },
+                // light or dark lives with the account menu, not as its own icon in the header (owner 12-18)
+                {
+                  label: resolvedTheme === 'dark' ? t('app.theme_toggle_light') : t('app.theme_toggle_dark'),
+                  icon: resolvedTheme === 'dark' ? <Sun className="h-3.5 w-3.5 text-primary" /> : <Moon className="h-3.5 w-3.5 text-primary" />,
+                  onSelect: () => onToggleTheme(),
+                },
                 'separator',
                 { label: t('header.tray_signout'), icon: <LogOut className="h-3.5 w-3.5" />, danger: true, onSelect: () => onLogout() },
               ] satisfies MenuEntry[]}

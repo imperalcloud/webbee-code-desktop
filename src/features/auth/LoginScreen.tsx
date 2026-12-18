@@ -1,17 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import {
-  AlertCircle,
-  ArrowLeft,
-  Eye,
-  EyeOff,
-  ExternalLink,
-  RefreshCw,
-  ShieldCheck,
-} from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, RefreshCw, ShieldCheck } from 'lucide-react';
 import { api, DEFAULT_PANEL_URL, DeviceAuthResponse } from '../../lib/api';
 import { openExternalUrl } from '../../lib/bridge';
 import { ImperalLogo } from '@imperal/ui-kit/shell';
-import { usePlatformCapabilities } from '../mobile/platform';
 import { UserAccount } from '@imperal/ui-kit/work';
 import { DevicePairingCard } from '../../components/DevicePairingCard';
 import { HiveAtmosphere } from '@imperal/ui-kit';
@@ -41,14 +32,20 @@ export function signInErrorText(err: unknown): string {
   return tx('loginScreen.could_not_sign_in_try');
 }
 
+/**
+ * One way in, nothing to choose first (owner 12-18: "very clear, very simple, works at once"):
+ *  1. the email (filled in when this computer knows it) -> Continue;
+ *  2. the request goes to the person's open devices by itself: confirm there (the code, a QR for a phone);
+ *  "sign in with password" stays one quiet link for when no other device is at hand.
+ * A known account skips step 1: the request is on its way the moment the screen opens.
+ */
+type Step = 'email' | 'device' | 'password';
+
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) => {
-  const platformCaps = usePlatformCapabilities();
-  const [mode, setMode] = useState<'password' | 'device'>('password');
+  const [email, setEmail] = useState(() => lastAccount());
+  const [step, setStep] = useState<Step>(() => (lastAccount() ? 'device' : 'email'));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // the account this computer was last signed in to: a sign-in by code names it by itself (owner 12-18)
-  const [email, setEmail] = useState(() => lastAccount());
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [deviceFlow, setDeviceFlow] = useState<DeviceAuthResponse | null>(null);
@@ -63,6 +60,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
     }
   };
 
+  const stopDeviceFlow = () => {
+    cancelledRef.current = true;
+    clearPollTimer();
+    setDeviceFlow(null);
+    setLoading(false);
+  };
+
   useEffect(() => {
     return () => {
       cancelledRef.current = true;
@@ -71,7 +75,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
   }, []);
 
   // nothing remembered yet (an earlier version kept no account): the saved sign-in on this computer still names
-  // it, so a sign-in by code reaches the person's open devices without anything typed (owner 12-18)
+  // it, so the email is there without anything typed (owner 12-18)
   useEffect(() => {
     if (email) return;
     let gone = false;
@@ -89,13 +93,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleStartDeviceFlow = async () => {
+  const startDeviceFlow = async (account: string) => {
     clearPollTimer();
     cancelledRef.current = false;
     setLoading(true);
     setError(null);
     try {
-      const auth = await api.startDeviceFlow(email);
+      // the account rides with the request: without it no open device of the person can be told (owner 12-18)
+      const auth = await api.startDeviceFlow(account);
       if (cancelledRef.current) return;
       setDeviceFlow(auth);
 
@@ -166,19 +171,30 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
     }
   };
 
-  const handleModeChange = (nextMode: 'password' | 'device') => {
-    clearPollTimer();
-    cancelledRef.current = false;
-    setMode(nextMode);
+  // a known account: the request is on its way as the screen opens - nothing to press
+  useEffect(() => {
+    if (step === 'device' && email.trim() && !deviceFlow) void startDeviceFlow(email.trim());
+    // once, on opening
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const goTo = (next: Step) => {
+    stopDeviceFlow();
     setError(null);
-    if (nextMode === 'device' && !deviceFlow) {
-      void handleStartDeviceFlow();
-    }
+    setStep(next);
+  };
+
+  const handleContinue = (e: React.FormEvent) => {
+    e.preventDefault();
+    const account = email.trim();
+    if (!account) return;
+    setStep('device');
+    void startDeviceFlow(account);
   };
 
   const handlePasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    clearPollTimer();
+    stopDeviceFlow();
     cancelledRef.current = false;
     setLoading(true);
     setError(null);
@@ -210,69 +226,50 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
     }
   };
 
-  const handleConnectLocalCli = async () => {
-    clearPollTimer();
-    cancelledRef.current = false;
-    setLoading(true);
-    setError(null);
-    try {
-      const creds = await api.getStoredCredentials();
-      if (!creds || !creds.token) {
-        throw new Error('No saved credentials found in ~/.imperal/credentials.json or OS Keychain');
-      }
-      api.setToken(creds.token);
-      const me = await api.getMe();
-      onSuccess(me);
-    } catch (err: unknown) {
-      api.setToken('');
-      setError(
-        /No saved credentials/.test(err instanceof Error ? err.message : '')
-          ? tx('loginScreen.no_webbee_terminal_sign_in')
-          : signInErrorText(err)
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const forgotPasswordUrl = `${DEFAULT_PANEL_URL}/forgot-password`;
+
+  const title =
+    step === 'device'
+      ? tx('loginScreen.confirm_title')
+      : step === 'password'
+        ? tx('loginScreen.password_title')
+        : tx('loginScreen.title');
+
+  const quietLink = 'text-xs font-medium text-muted';
 
   return (
     <div
       data-testid="login-screen"
       className="relative flex min-h-[100dvh] w-screen flex-col items-center justify-center overflow-y-auto px-4 py-8"
     >
-      {/* the same living hive as imperal.io, from the one UI kit (owner 12-13: signing in is entering the portal) */}
-      {/* calm, and a veil in front of it: the hive is the room, the card is what to do (owner 12-13: with all the
-          moving text and icons "Sign in" was hard to see and got lost) */}
+      {/* the same living hive as imperal.io, calm, with a veil in front: the card is what to do (owner 12-13) */}
       <HiveAtmosphere density="calm" />
       <div className="pointer-events-none fixed inset-0 z-[15] bg-app/70" aria-hidden="true" />
-      {/* Drag region for macOS frameless window on login screen */}
-      <div
-        data-tauri-drag-region
-        className="fixed inset-x-0 top-0 h-10 z-10"
-        aria-hidden="true"
-      />
+      {/* Drag region for the frameless window */}
+      <div data-tauri-drag-region className="fixed inset-x-0 top-0 h-10 z-10" aria-hidden="true" />
 
       <div
         data-suppress-global-glow="true"
         className="relative z-20 w-full max-w-[392px] overflow-hidden rounded-2xl border border-white/15 pane-glass shadow-[0_24px_80px_rgba(0,0,0,0.6)]"
       >
-        {/* Signature Imperal Panel top blue accent bar */}
         <div className="h-[3px] w-full bg-primary" />
 
         <div className="px-7 py-8 sm:px-8">
-          {/* Official Imperal Logo + Panel Login Heading */}
-          <div className="mb-7 flex flex-col items-center text-center">
+          <div className="mb-6 flex flex-col items-center text-center">
             <div className="mb-5 flex items-center justify-center text-body">
-              <ImperalLogo className="h-[64px] w-[64px]" title="Imperal Cloud" />
+              <ImperalLogo className="h-[56px] w-[56px]" title="Imperal" />
             </div>
-            <h1 className="text-[22px] font-semibold tracking-tight text-body">
-              {mode === 'password' ? 'Sign in' : tx('loginScreen.sign_in_from_another_device')}
+            <h1 className="text-xl font-semibold tracking-tight text-body" data-testid="login-title">
+              {title}
             </h1>
-            <p className="mt-1 text-[13px] text-muted">
-              {tx('loginScreen.to_imperal_cloud_your_ai')}
-            </p>
+            {step !== 'email' && email.trim() && (
+              <p className="mt-1.5 flex items-center justify-center gap-2 text-xs text-muted">
+                <span className="truncate max-w-[220px]" data-testid="login-account">{email.trim()}</span>
+                <Button variant="link" size="xs" onClick={() => goTo('email')} data-testid="login-change-account">
+                  {tx('loginScreen.change_account')}
+                </Button>
+              </p>
+            )}
           </div>
 
           {notice && !error && (
@@ -287,177 +284,142 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
           )}
 
           {error && (
-            <div
-              role="alert"
-              className="mb-5 flex items-start gap-2.5 notice notice-danger p-3 text-xs text-danger"
-            >
+            <div role="alert" className="mb-5 flex items-start gap-2.5 notice notice-danger p-3 text-xs text-danger">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <p className="leading-relaxed">{error}</p>
             </div>
           )}
 
-          {mode === 'password' ? (
-            <form onSubmit={handlePasswordLogin} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="imperal-login-email"
-                  className="mb-1.5 block text-xs font-medium text-muted"
-                >
-                  Email
-                </label>
-                <Input
-                  id="imperal-login-email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  placeholder="your@email.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="min-h-[44px] w-full" />
-              </div>
-
-              <div>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="imperal-login-password"
-                    className="block text-xs font-medium text-muted"
-                  >
-                    Password
-                  </label>
-                  <a
-                    href={forgotPasswordUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      void openExternalUrl(forgotPasswordUrl);
-                    }}
-                    className="inline-flex min-h-[28px] items-center text-xs font-medium text-primary hover:underline"
-                  >
-                    Forgot your password?
-                  </a>
-                </div>
-                <div className="relative">
-                  <Input
-                    id="imperal-login-password"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    required
-                    placeholder="••••••••"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="min-h-[44px] w-full pl-3.5 pr-11" />
-                  <IconButton
-                    size="lg"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    pressed={showPassword}
-                    label={showPassword ? tx('loginScreen.hide_password') : tx('loginScreen.show_password')}
-                    icon={showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    className="absolute right-1 top-1/2 -translate-y-1/2 text-muted"
-                  />
-                </div>
-              </div>
-
-              <Button variant="primary"
+          {step === 'email' && (
+            <form onSubmit={handleContinue} className="space-y-4">
+              <Input
+                id="imperal-login-email"
+                type="email"
+                autoComplete="email"
+                autoFocus
+                required
+                aria-label={tx('loginScreen.email_label')}
+                placeholder={tx('loginScreen.email_label')}
+                value={email}
+                maxLength={254}
+                onChange={(e) => setEmail(e.target.value)}
+                className="min-h-[44px] w-full"
+              />
+              <Button
+                variant="primary"
                 type="submit"
-                disabled={loading}
-                data-testid="login-submit-btn"
-                className="border text-sm mt-2 w-full transition-opacity"
+                disabled={!email.trim()}
+                data-testid="login-continue-btn"
+                className="text-sm w-full"
               >
-                {loading ? (
-                  <RefreshCw className="h-4 w-4 animate-spin" />
-                ) : (
-                  <span>Sign In</span>
-                )}
+                {tx('loginScreen.continue')}
               </Button>
             </form>
-          ) : (
+          )}
+
+          {step === 'device' && (
             <div className="space-y-4">
-              {!deviceFlow ? (
-                <>
-                <div>
-                  <label
-                    htmlFor="imperal-login-device-account"
-                    className="mb-1.5 block text-xs font-medium text-muted"
-                  >
-                    {tx('loginScreen.device_account_label')}
-                  </label>
-                  <Input
-                    id="imperal-login-device-account"
-                    type="text"
-                    autoComplete="username"
-                    placeholder="your@email.com"
-                    value={email}
-                    maxLength={254}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full" />
-                  <p className="mt-1.5 text-2xs text-subtle">{tx('loginScreen.device_account_hint')}</p>
-                </div>
-                <Button variant="primary"
-                  onClick={handleStartDeviceFlow}
-                  disabled={loading}
-                  className="border text-sm w-full"
-                >
-                  {loading ? (
-                    <RefreshCw className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <>
-                      <span>{tx('loginScreen.show_a_sign_in_code')}</span>
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </>
-                  )}
-                </Button>
-                </>
-              ) : (
+              {deviceFlow ? (
                 <DevicePairingCard
                   userCode={deviceFlow.user_code}
                   verificationUri={deviceFlow.verification_uri}
                   verificationUriComplete={deviceFlow.verification_uri_complete}
                 />
+              ) : loading ? (
+                <div className="flex justify-center py-6">
+                  <RefreshCw className="h-5 w-5 animate-spin text-primary" />
+                </div>
+              ) : (
+                <Button
+                  variant="primary"
+                  onClick={() => void startDeviceFlow(email.trim())}
+                  data-testid="login-new-code-btn"
+                  className="text-sm w-full"
+                >
+                  {tx('loginScreen.new_code')}
+                </Button>
               )}
+            </div>
+          )}
 
+          {step === 'password' && (
+            <form onSubmit={handlePasswordLogin} className="space-y-4">
+              {!email.trim() && (
+                <Input
+                  id="imperal-login-email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  aria-label={tx('loginScreen.email_label')}
+                  placeholder={tx('loginScreen.email_label')}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="min-h-[44px] w-full"
+                />
+              )}
+              <div className="relative">
+                <Input
+                  id="imperal-login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  autoFocus
+                  required
+                  aria-label={tx('loginScreen.password_label')}
+                  placeholder={tx('loginScreen.password_label')}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="min-h-[44px] w-full pl-3.5 pr-11"
+                />
+                <IconButton
+                  size="lg"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  pressed={showPassword}
+                  label={showPassword ? tx('loginScreen.hide_password') : tx('loginScreen.show_password')}
+                  icon={showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  className="absolute right-1 top-1/2 -translate-y-1/2 text-muted"
+                />
+              </div>
               <Button
-                onClick={() => handleModeChange('password')}
+                variant="primary"
+                type="submit"
+                disabled={loading}
+                data-testid="login-submit-btn"
                 className="text-sm w-full"
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                <span>{tx('loginScreen.back_to_email_password')}</span>
+                {loading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <span>{tx('loginScreen.sign_in')}</span>}
               </Button>
-            </div>
+              <div className="flex justify-center">
+                <a
+                  href={forgotPasswordUrl}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void openExternalUrl(forgotPasswordUrl);
+                  }}
+                  className={`${quietLink} hover:underline`}
+                >
+                  {tx('loginScreen.forgot_password')}
+                </a>
+              </div>
+            </form>
           )}
 
-          {/* Subtle desktop-native SSO helpers (quiet, preserves 1:1 panel card clarity) */}
-          {!platformCaps.isMobile && mode === 'password' && (
-            <div className="mt-5 flex items-center justify-between gap-2 border-t divide-hairline pt-4 text-xs">
-              <Button
-                variant="ghost"
-                size="xs"
-                onClick={() => handleModeChange('device')}
-                disabled={loading}
-                className="text-muted"
-                leading={<ExternalLink className="h-3 w-3" />}
-              >
-                <span>{tx('loginScreen.sign_in_from_another_device_2')}</span>
+          {/* the other way in: one quiet link, never a choice to make first */}
+          <div className="mt-5 flex justify-center border-t divide-hairline pt-4">
+            {step === 'password' ? (
+              <Button variant="ghost" size="xs" className="text-muted" onClick={() => goTo(email.trim() ? 'device' : 'email')}>
+                {tx('loginScreen.use_other_device')}
               </Button>
-              <Button
-                variant="ghost"
-                size="xs"
-                onClick={handleConnectLocalCli}
-                disabled={loading}
-                className="text-muted"
-                leading={<ShieldCheck className="h-3.5 w-3.5 text-success" />}
-              >
-                <span>{tx('loginScreen.use_cli_session')}</span>
+            ) : (
+              <Button variant="ghost" size="xs" className="text-muted" onClick={() => goTo('password')} data-testid="login-use-password">
+                {tx('loginScreen.use_password')}
               </Button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Exact Imperal Panel footer */}
-      <p className="relative z-20 mt-6 text-center text-[11px] text-subtle">
-        Imperal Cloud · the ICNLI AI Cloud OS · © 2026 Imperal, Inc.
-      </p>
+      {/* the maker, quietly at the very bottom (owner 12-18) */}
+      <p className="fixed inset-x-0 bottom-3 z-20 text-center text-2xs text-subtle opacity-60">© Imperal, Inc.</p>
     </div>
   );
 };

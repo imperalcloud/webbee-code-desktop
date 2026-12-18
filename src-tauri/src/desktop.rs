@@ -228,6 +228,17 @@ pub fn is_panel_origin(url: &Url) -> bool {
 
 /// Strict allowlist for navigations kept inside the desktop WebView.
 /// Everything else (external docs, third-party links) opens in the OS browser.
+/// The app's own bundled page only (tauri://localhost, the Windows http://tauri.localhost, the dev server on
+/// 1420) - not about:blank, not any web site the window may otherwise show. What may use the microphone.
+pub fn is_bundled_app_url(url: &Url) -> bool {
+    match (url.scheme(), url.host_str(), url.port()) {
+        ("tauri", Some("localhost"), None) => true,
+        ("http", Some("tauri.localhost"), None) => true,
+        ("http", Some("127.0.0.1" | "localhost"), Some(1420)) => true,
+        _ => false,
+    }
+}
+
 pub fn is_allowed_in_app_url(url: &Url) -> bool {
     let scheme = url.scheme();
 
@@ -681,7 +692,45 @@ pub fn create_main_panel_window(app: &App) -> tauri::Result<()> {
 
     let window = builder.build()?;
     crate::macos_window::attach_main_window_lifecycle(&window, saved_geometry.as_ref());
+    #[cfg(target_os = "linux")]
+    allow_microphone_on_linux(&window);
     Ok(())
+}
+
+/// WebKitGTK (Linux) answers every microphone request "no" unless the app answers it: nothing asks the person and
+/// the recorder fails with "not allowed" (owner 12-18, a Linux desktop). Our own page in our own main window (its
+/// navigation is held to the app) may use the microphone - audio only; the camera, the screen and every other
+/// request keep WebKitGTK's own answer (no).
+#[cfg(target_os = "linux")]
+fn allow_microphone_on_linux(window: &tauri::WebviewWindow) {
+    let _ = window.with_webview(|wv| {
+        use webkit2gtk::glib::prelude::*;
+        use webkit2gtk::{
+            PermissionRequestExt, SettingsExt, UserMediaPermissionRequest, UserMediaPermissionRequestExt,
+            WebViewExt,
+        };
+        let view = wv.inner();
+        if let Some(settings) = WebViewExt::settings(&view) {
+            settings.set_enable_media_stream(true);
+        }
+        view.connect_permission_request(|view, request| {
+            // only while the window shows the app itself (security review 12-18): never a page it was led to
+            let own_page = view
+                .uri()
+                .and_then(|u| Url::parse(u.as_str()).ok())
+                .is_some_and(|u| is_bundled_app_url(&u));
+            if !own_page {
+                return false;
+            }
+            if let Some(media) = request.downcast_ref::<UserMediaPermissionRequest>() {
+                if media.is_for_audio_device() && !media.is_for_video_device() {
+                    request.allow();
+                    return true;
+                }
+            }
+            false
+        });
+    });
 }
 
 #[tauri::command]
@@ -989,6 +1038,19 @@ $n.Dispose()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_bundled_app_page_may_use_the_microphone() {
+        let ok = |s: &str| is_bundled_app_url(&Url::parse(s).unwrap());
+        assert!(ok("tauri://localhost/index.html"));
+        assert!(ok("http://tauri.localhost/"));
+        assert!(ok("http://localhost:1420/"));
+        assert!(!ok("about:blank"));
+        assert!(!ok("https://panel.imperal.io/"));
+        assert!(!ok("https://evil.example/"));
+        assert!(!ok("tauri://localhost:8080/"));
+        assert!(!ok("http://localhost:8080/"));
+    }
 
     #[test]
     fn linux_entry_names_the_window_and_the_avatar() {
