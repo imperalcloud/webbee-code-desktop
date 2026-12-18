@@ -70,6 +70,25 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
     };
   }, []);
 
+  // nothing remembered yet (an earlier version kept no account): the saved sign-in on this computer still names
+  // it, so a sign-in by code reaches the person's open devices without anything typed (owner 12-18)
+  useEffect(() => {
+    if (email) return;
+    let gone = false;
+    void api
+      .getStoredCredentials()
+      .then((saved) => {
+        const known = saved?.email?.trim();
+        if (!gone && known) setEmail((typed) => typed || known);
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+    // once, on opening
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleStartDeviceFlow = async () => {
     clearPollTimer();
     cancelledRef.current = false;
