@@ -20,7 +20,7 @@ export const AgentMsgFooter: React.FC<{
   const when = iso ? formatMessageTime(iso) : '';
   if (!when && !serverId && checked === undefined && !usageLine) return null;
   return (
-    <div className={`mt-1 flex items-center gap-1.5 text-2xs text-subtle ${alignEnd ? 'justify-end pr-1' : 'justify-start pl-1'}`}>
+    <div className={`flex items-center gap-1.5 text-2xs text-subtle ${alignEnd ? 'justify-end' : 'justify-start'}`}>
       {when && <span className="tabular-nums" title={formatIsoExact(iso)}>{when}</span>}
       {checked !== undefined && (
         <span

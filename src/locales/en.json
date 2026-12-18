@@ -538,6 +538,7 @@
   "channelGroups.panel": "Panel",
   "channelGroups.room": "room “{roomName}”",
   "channelGroups.terminal": "Terminal",
+  "chat.copied": "Copied",
   "chat.actions_performed": "Actions performed",
   "chat.all_channels": "All",
   "chat.all_rooms": "All chats",

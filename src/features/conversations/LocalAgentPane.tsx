@@ -1414,6 +1414,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 currentActivity = [];
               };
 
+              const lastAnswerId = [...session.timeline].reverse().find((it) => it.kind === 'assistant')?.id;
               for (const item of session.timeline) {
                 if (item.kind === 'thinking') {
                   if (!settings.show_thinking) continue;
@@ -1551,6 +1552,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     key={item.id}
                     role="assistant"
                     content={item.text ?? ''}
+                    // the last answer keeps copy / read aloud in sight (kit 0.13.2, owner 12-18)
+                    isLast={item.id === lastAnswerId && !session.running}
                     speaking={speakingMsgId === item.id}
                     onSpeak={onSpeakMessage ? () => void onSpeakMessage(item.id, item.text || '') : undefined}
                     speakLabel={t('chat.voice_speak')}

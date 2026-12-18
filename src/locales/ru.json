@@ -538,6 +538,7 @@
   "channelGroups.panel": "Панель",
   "channelGroups.room": "комната «{roomName}»",
   "channelGroups.terminal": "Терминал",
+  "chat.copied": "Скопировано",
   "chat.actions_performed": "Выполненные действия",
   "chat.all_channels": "Все поверхности",
   "chat.all_rooms": "Все чаты",

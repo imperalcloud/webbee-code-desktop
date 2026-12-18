@@ -5369,6 +5369,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       speaking={speakingMsgId === m.id}
                       onSpeak={() => void handleSpeakMessage(m.id, m.content || '')}
                       speakLabel={t('chat.voice_speak')}
+                      // the last answer keeps copy / read aloud in sight (kit 0.13.2, owner 12-18)
+                      isLast={isLastMessage}
                       // the hover line is driven by the app itself (a CSS-only group hover proved unreliable)
                       onHoverChange={(h) => setHoveredMsgId((cur) => (h ? m.id : cur === m.id ? null : cur))}
                       above={
@@ -5462,8 +5464,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           const where = msgWhere && msgWhere !== convWhere ? msgWhere : '';
                           return (
                           <div
-                            className={`mt-1 flex items-center gap-1.5 text-2xs text-subtle ${
- isUser ? 'justify-end pr-1' : 'justify-start pl-1'
+                            className={`flex items-center gap-1.5 text-2xs text-subtle ${
+ isUser ? 'justify-end' : 'justify-start'
  }`}
                           >
                             {Boolean((m.metadata as Record<string, unknown> | null | undefined)?.outbox_key) && (
