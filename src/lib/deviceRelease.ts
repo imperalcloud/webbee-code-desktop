@@ -52,6 +52,21 @@ export async function signWaitingKeyApproval(
   });
 }
 
+/**
+ * Right after a fresh sign-in on a Mac (owner 12-18): link this Mac's key at once, so it is approved once, early,
+ * and can approve other devices and release money later. Never at a plain start (owner 12-13: that asked for the
+ * keychain before anything happened). A key that waits for approval is no error: the person's other devices and
+ * the panel show the card; a refused Touch ID only leaves the key for later.
+ */
+export async function linkThisMacAfterSignIn(account: string): Promise<void> {
+  if (!canReleaseOnThisDevice() || !account) return;
+  try {
+    await registerDeviceKey(account);
+  } catch {
+    // waiting for approval, or declined now: asked again the first time it is needed
+  }
+}
+
 let registeredFor = '';
 
 /**

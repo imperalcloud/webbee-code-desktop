@@ -57,6 +57,7 @@ import { api } from './lib/api';
 import { LiveCenterProvider } from './features/verification/LiveCenter';
 import { resolveBootAuthSession, verifyStoredSession } from './lib/authBootstrap';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from './lib/bridge';
+import { linkThisMacAfterSignIn } from './lib/deviceRelease';
 import {
   dispatchWebbeeNotificationClick,
   WEBBEE_NOTIFICATION_CLICK_EVENT,
@@ -928,8 +929,9 @@ export function App() {
     return startJobReporter();
   }, [user]);
 
-  // this Mac's key is linked to the session at the first decision that needs it (lib/deviceRelease.signDecision),
-  // never at start: reading the keychain at every launch asked for the macOS password for nothing
+  // this Mac's key is linked right after a fresh sign-in (LoginScreen onSuccess, owner 12-18) or at the first
+  // decision that needs it (lib/deviceRelease.signDecision), never at a plain start: reading the keychain at every
+  // launch asked for the macOS password for nothing
 
   // the outbox and the remembered remote-control state belong to the signed-in account only
   useEffect(() => {
@@ -1512,6 +1514,9 @@ export function App() {
             onSuccess={(account) => {
               setLoginNotice(null);
               setUser(account);
+              // the app first, then Touch ID for linking this Mac (once per fresh sign-in, owner 12-18)
+              const linkFor = account.user_id || account.imperal_id || account.id || '';
+              if (linkFor) window.setTimeout(() => void linkThisMacAfterSignIn(linkFor), 1500);
             }}
           />
         </ImperalUIProvider>
