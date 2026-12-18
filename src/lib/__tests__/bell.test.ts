@@ -25,6 +25,31 @@ describe('notification bell (panel parity, owner 12-12)', () => {
     expect(normalizeBellNotification(null)).toBeNull();
   });
 
+  it('reads the one bell record (gateway c98d61a, owner 12-18): title and body, kind, target app, its own chips', () => {
+    const n = normalizeBellNotification({
+      id: 'n1',
+      kind: 'automation',
+      title: 'Morning summary is ready',
+      body: '3 things need you',
+      target: { app_id: 'automations', rule_id: 'r1' },
+      chips: [{ label: '12 cr', kind: 'credits', value: 12 }],
+      status: 'ok',
+      created_at: '2026-12-18T06:10:00Z',
+      seen_at: null,
+      // the old fields still sent for one release must not win over the new ones
+      message: 'old text',
+    });
+    expect(n).toEqual({
+      message: 'Morning summary is ready - 3 things need you',
+      timestamp: '2026-12-18T06:10:00Z',
+      extension_id: 'automations',
+      channel: 'automation',
+      chips: [{ label: '12 cr', kind: 'credits', value: 12 }],
+      status: 'ok',
+    });
+    expect(normalizeBellNotification({ kind: 'share', title: 'Ignat shared a project' })?.message).toBe('Ignat shared a project');
+  });
+
   it('says the time plainly', () => {
     const now = Date.parse('2026-12-12T20:10:00Z');
     setCurrentLocale('en'); expect(relativeTime('2026-12-12T20:09:40Z', now)).toBe('just now');

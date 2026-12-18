@@ -47,9 +47,32 @@ export type { BellNotification };
 export function normalizeBellNotification(raw: unknown): BellNotification | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
-  const message = typeof r.message === 'string' ? r.message.trim() : '';
+  // the one bell (gateway c98d61a, owner 12-18): {id, kind, title, body, target, chips, status, created_at, seen_at};
+  // the old record (message, timestamp, meta) is read too while the gateway still sends its fields
+  const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const title = str(r.title);
+  const body = str(r.body);
+  const message = title ? (body && body !== title ? `${title} - ${body}` : title) : str(r.message);
   if (!message) return null;
+  const target = r.target && typeof r.target === 'object' ? (r.target as Record<string, unknown>) : {};
   const meta = r.meta && typeof r.meta === 'object' ? (r.meta as Record<string, unknown>) : {};
+  if (title) {
+    return {
+      message,
+      timestamp: str(r.created_at) || str(r.timestamp),
+      extension_id: str(target.app_id) || str(r.extension_id),
+      channel: str(r.kind) || str(r.channel),
+      chips: (Array.isArray(r.chips) ? r.chips : Array.isArray(meta.chips) ? meta.chips : [])
+        .filter((c): c is Record<string, unknown> => Boolean(c) && typeof c === 'object')
+        .filter((c) => typeof c.label === 'string' && c.label)
+        .map((c) => ({
+          label: String(c.label),
+          kind: typeof c.kind === 'string' ? c.kind : '',
+          ...(typeof c.value === 'number' ? { value: c.value } : {}),
+        })),
+      ...(str(r.status) ? { status: str(r.status) } : typeof meta.status === 'string' ? { status: meta.status } : {}),
+    };
+  }
   const chips = (Array.isArray(meta.chips) ? meta.chips : [])
     .filter((c): c is Record<string, unknown> => Boolean(c) && typeof c === 'object')
     .filter((c) => typeof c.label === 'string' && c.label)

@@ -52,6 +52,19 @@ pub(crate) fn device_key_pending_of(frame: &Value) -> Option<(&str, &Value)> {
     Some((action, data))
 }
 
+/// The one bell (gateway c98d61a, owner 12-18: every device sees the same): scope notifications, action added
+/// ({item, unseen}) or seen ({ids | all, unseen}). The window's bell re-reads at once instead of in 30 s.
+pub(crate) fn notifications_of(frame: &Value) -> Option<(&str, &Value)> {
+    if frame.get("scope").and_then(Value::as_str) != Some("notifications") {
+        return None;
+    }
+    let action = frame.get("action").and_then(Value::as_str)?;
+    if action != "added" && action != "seen" {
+        return None;
+    }
+    Some((action, frame.get("data").unwrap_or(&Value::Null)))
+}
+
 async fn read_once(app: &AppHandle) -> Result<(), String> {
     let (gw, mut bearer) = resolve_gateway_and_token(None).await?;
     let client = build_sse_http_client()?;
@@ -85,6 +98,8 @@ async fn read_once(app: &AppHandle) -> Result<(), String> {
                             let _ = app.emit("hub_sign_in_request", serde_json::json!({ "action": action, "data": data }));
                         } else if let Some((action, data)) = device_key_pending_of(&frame) {
                             let _ = app.emit("hub_device_key", serde_json::json!({ "action": action, "data": data }));
+                        } else if let Some((action, data)) = notifications_of(&frame) {
+                            let _ = app.emit("hub_notifications", serde_json::json!({ "action": action, "data": data }));
                         }
                     }
                 }
@@ -133,7 +148,17 @@ pub async fn hub_events_stop() -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{device_key_pending_of, sign_in_request_of, usage_charged_of};
+    use super::{device_key_pending_of, notifications_of, sign_in_request_of, usage_charged_of};
+
+    #[test]
+    fn the_one_bell_passes_added_and_seen_of_its_own_scope() {
+        let added = json!({"scope": "notifications", "action": "added", "data": {"item": {"id": "n1"}, "unseen": 3}});
+        assert_eq!(notifications_of(&added).map(|(a, _)| a), Some("added"));
+        let seen = json!({"scope": "notifications", "action": "seen", "data": {"all": true, "unseen": 0}});
+        assert_eq!(notifications_of(&seen).map(|(a, _)| a), Some("seen"));
+        assert!(notifications_of(&json!({"scope": "hub", "action": "added", "data": {}})).is_none());
+        assert!(notifications_of(&json!({"scope": "notifications", "action": "deleted"})).is_none());
+    }
 
     #[test]
     fn a_waiting_device_key_passes_with_its_pending_id() {
