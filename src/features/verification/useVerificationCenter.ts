@@ -6,6 +6,14 @@ import { playWebbeeNotificationSound, sendWebbeeOsNotification } from '../../lib
 
 /** the kind a sign-in request's system notification carries: its click opens Security */
 export const SIGN_IN_NOTIFICATION_KIND = 'sign_in_request';
+const SIGN_IN_NOTIFY_GAP_MS = 30_000;
+
+/** The name a new computer gives itself, as it may be shown: printable characters only, 40 at most. */
+export function shortDeviceName(raw: string | undefined): string {
+  // eslint-disable-next-line no-control-regex
+  const clean = (raw || '').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, '').trim();
+  return clean.length > 40 ? `${clean.slice(0, 39)}…` : clean;
+}
 
 /** Why the cloud did not take a decision, in plain words (spec 5.4) - never a bare "HTTP 403". */
 export function decisionErrorText(err: { status: number; detail: string; code?: string }): string {
@@ -124,6 +132,8 @@ export function useVerificationCenter(
   const [approvingDevice, setApprovingDevice] = useState<boolean>(false);
   const [denyingDevice, setDenyingDevice] = useState<boolean>(false);
   const [signInRequests, setSignInRequests] = useState<SignInRequest[]>([]);
+  const notifiedRequestsRef = useRef<Set<string>>(new Set());
+  const lastSignInNotifyRef = useRef(0);
 
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
@@ -404,10 +414,19 @@ export function useVerificationCenter(
       if (!req) return;
       if (ev?.action === 'sign_in_request') {
         setSignInRequests((prev) => [req, ...prev.filter((r) => r.request_id !== req.request_id)]);
-        // a notification of the system, not only a card inside Security (owner 12-18): a click opens Security
-        const body = req.device_name
-          ? tx('unifiedSecurityCenter.sign_in_request', { device: req.device_name })
+        // a notification of the system, not only a card inside Security (owner 12-18): a click opens Security.
+        // Anyone who knows the address can start a sign-in, so (security review 12-18): one notification per
+        // request and at most one per 30 s, the name the computer gives itself cut short, neutral words and the
+        // address it comes from - never a push towards approving
+        const now = Date.now();
+        if (notifiedRequestsRef.current.has(req.request_id) || now - lastSignInNotifyRef.current < SIGN_IN_NOTIFY_GAP_MS) return;
+        notifiedRequestsRef.current.add(req.request_id);
+        lastSignInNotifyRef.current = now;
+        const device = shortDeviceName(req.device_name);
+        const who = device
+          ? tx('unifiedSecurityCenter.sign_in_request', { device })
           : tx('unifiedSecurityCenter.sign_in_request_unnamed');
+        const body = req.ip ? `${who} · ${tx('unifiedSecurityCenter.sign_in_address', { ip: req.ip })}` : who;
         void sendWebbeeOsNotification(tx('useVerificationCenter.sign_in_notification_title'), body, {
           force: true,
           kind: SIGN_IN_NOTIFICATION_KIND,
