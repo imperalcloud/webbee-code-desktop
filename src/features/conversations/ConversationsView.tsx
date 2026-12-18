@@ -4720,7 +4720,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         <div className="px-3 py-2 border-b divide-hairline flex flex-col gap-2">
           {/* one field: the search, and the source filter inside it on the right (owner 12-16) */}
           <div ref={surfaceMenuRef} className="relative" data-testid="channels-filter-bar">
-            <div data-size="sm" className="control-base flex items-center gap-2 focus-within:border-primary">
+            <div data-size="sm" className="control-base field-soft flex items-center gap-2">
               <Search className="h-3.5 w-3.5 text-muted shrink-0" />
               <Input
                 bare

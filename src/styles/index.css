@@ -269,3 +269,12 @@
 
 /* fill-primary, item-interactive, state-selected and empty-slot came from here into the kit (design-tokens 0.7.0) */
 /* checks and sliders are the kit's Checkbox and Slider (@imperal/ui-kit/controls) */
+
+/* a search field that reads as one at a glance: a light grey line and a soft fill a step above the pane
+   (owner 12-18: the conversations' search "a light grey frame and a pleasant fill") */
+.control-base.field-soft {
+  background: var(--imp-color-surface-card);
+  border-color: var(--imp-color-border);
+}
+.control-base.field-soft:hover { border-color: var(--imp-color-border-strong); }
+.control-base.field-soft:focus-within { border-color: var(--imp-color-primary, var(--imp-color-border-strong)); }
