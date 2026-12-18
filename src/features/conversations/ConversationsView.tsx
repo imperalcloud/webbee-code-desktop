@@ -2099,7 +2099,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           conversation_id: convId,
           limit: 100,
         });
-        const safeList = Array.isArray(list) ? list : [];
+        // an answer with no words and no files is the placeholder the server makes when a message is sent: it is never
+        // shown - the live turn stands for it, and the answer appears in that one place (owner 12-18: an empty answer
+        // with copy and time above "thinking", then the answer jumped up into it)
+        const safeList = (Array.isArray(list) ? list : []).filter(
+          (m) =>
+            m.role === 'user' ||
+            Boolean((m.content || '').trim()) ||
+            (Array.isArray(m.attachments) && m.attachments.length > 0) ||
+            isFailedKind(messageKind(m.raw ?? (m as unknown as Record<string, unknown>)))
+        );
         messageCacheRef.current.set(convId, safeList);
         if (messageCacheRef.current.size > 40) {
           const oldest = messageCacheRef.current.keys().next().value;
@@ -2124,14 +2133,20 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 ? prev.filter((m) => m.role !== 'user' && !serverIds.has(m.id) && !m.id.startsWith('outbox_') &&
                     (!lastServer?.created_at || (m.created_at || '') >= lastServer.created_at))
                 : [];
-            // a first message carried into its new chat stays until the server has it too
+            // the person's message not stored yet stays where it is until the server has it too: the one carried into
+            // a new chat, or one sent in this chat while it is re-read (owner 12-18: "my first message disappears")
             const serverAsked = new Set(
               safeList.filter((m) => m.role === 'user').map((m) => splitLocalFolderNote(m.content || '').text.trim())
             );
-            const carriedOn = (carried ?? []).filter(
-              (m) => m.role === 'user' && !serverAsked.has(splitLocalFolderNote(m.content || '').text.trim())
+            const unsaved = (carried ?? (sameChat ? prev : [])).filter(
+              (m) =>
+                m.role === 'user' &&
+                (m.id || '').startsWith('local_u_') &&
+                // one waiting for the network is shown once, as the outbox's own entry
+                !(m.metadata as Record<string, unknown> | null | undefined)?.outbox_key &&
+                !serverAsked.has(splitLocalFolderNote(m.content || '').text.trim())
             );
-            return [...safeList, ...carriedOn, ...pending, ...waiting];
+            return [...safeList, ...unsaved, ...pending, ...waiting];
           });
         }
         return safeList;
@@ -2947,16 +2962,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           const finalStepsSnapshot = [...turnSteps];
           const finalText = (finalContent ?? accumulated).trim();
           if (finalText) {
-            setMessages((prev) => [
-              ...prev,
-              {
+            // one answer, once: if a re-read already brought it, it is replaced in place, never added again
+            setMessages((prev) => {
+              const done: ConversationMessage = {
                 id: asstId,
                 role: 'assistant',
                 content: finalText,
                 created_at: new Date().toISOString(),
                 surface: clientSurface,
-              },
-            ]);
+              };
+              return prev.some((m) => m.id === asstId)
+                ? prev.map((m) => (m.id === asstId ? { ...m, content: (m.content || '').trim() ? m.content : finalText } : m))
+                : [...prev, done];
+            });
           }
           if (finalStepsSnapshot.length > 0) {
             setLastTurnActivities(finalStepsSnapshot);
@@ -5472,6 +5490,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   const workSteps = msgSteps.filter((e) => e.kind !== 'guide');
                   const stepsOpen = openStepsMsgId === m.id;
 
+                  // never an empty answer on screen (the server's placeholder while she works)
+                  if (
+                    isAssistant &&
+                    !(m.content || '').trim() &&
+                    !(Array.isArray(m.attachments) && m.attachments.length > 0) &&
+                    !isFailedKind(messageKind(m.raw ?? (m as unknown as Record<string, unknown>)))
+                  ) {
+                    return null;
+                  }
                   if (isAgentMessage(m.content, m.surface)) {
                     return (
                       <div key={m.id || `msg_${idx}`} className="flex justify-start mt-2">
