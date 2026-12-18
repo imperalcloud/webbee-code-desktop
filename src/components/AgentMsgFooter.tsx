@@ -22,19 +22,18 @@ export const AgentMsgFooter: React.FC<{
   return (
     <div className={`flex items-center gap-1.5 text-2xs text-subtle ${alignEnd ? 'justify-end' : 'justify-start'}`}>
       {when && <span className="tabular-nums" title={formatIsoExact(iso)}>{when}</span>}
+      {/* every dot its own item of the line: the same gap on both sides (owner 12-18) */}
+      {checked !== undefined && when && <span aria-hidden="true">·</span>}
       {checked !== undefined && (
         <span
           title={details || undefined}
-          className={`inline-flex items-center gap-1 ${checked ? 'text-success' : 'text-warning'} ${details ? 'cursor-help' : ''}`}
+          className={`${checked ? 'text-success' : 'text-warning'} ${details ? 'cursor-help' : ''}`}
         >
-          · {checked ? (tx('agentMsgFooter.checked')) : tx('agentMsgFooter.not_all_backed')}
+          {checked ? (tx('agentMsgFooter.checked')) : tx('agentMsgFooter.not_all_backed')}
         </span>
       )}
-      {usage && (
-        <span className="inline-flex items-center gap-1.5">
-          · <MessageUsage usage={usage} />
-        </span>
-      )}
+      {usage && (when || checked !== undefined) && <span aria-hidden="true">·</span>}
+      {usage && <MessageUsage usage={usage} />}
       {serverId && (
         <span className={`${hovered ? 'opacity-100' : 'opacity-0'} focus-within:opacity-100 transition-opacity duration-200 inline-flex items-center`}>
           <MessageMetaRow meta={{ messageId: serverId }} inline />

@@ -5569,17 +5569,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                               </span>
                             )}
                             {where && <span>{where}</span>}
-                            {where && time && <span>·</span>}
+                            {where && time && <span aria-hidden="true">·</span>}
                             {time && <span className="tabular-nums">{time}</span>}
+                            {/* every dot its own item of the line: the same gap on both sides (owner 12-18) */}
+                            {workSteps.length > 0 && (where || time) && <span aria-hidden="true">·</span>}
                             {workSteps.length > 0 && (
                               <button
                                 type="button"
                                 data-testid={`msg-steps-toggle-${m.id}`}
                                 aria-expanded={stepsOpen}
                                 onClick={() => setOpenStepsMsgId((cur) => (cur === m.id ? null : m.id))}
-                                className="inline-flex items-center gap-0.5 px-1 text-subtle hover:text-body transition-colors"
+                                className="inline-flex items-center gap-0.5 text-subtle hover:text-body transition-colors"
                               >
-                                · {txCount('functionCallBlock.steps', workSteps.length)}
+                                {txCount('functionCallBlock.steps', workSteps.length)}
                                 <ChevronDown className={`h-3 w-3 transition-transform ${stepsOpen ? 'rotate-180' : ''}`} />
                               </button>
                             )}
