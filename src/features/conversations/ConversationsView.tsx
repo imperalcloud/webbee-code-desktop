@@ -73,7 +73,7 @@ import { applyUsageCharged } from '../../lib/usageCharged';
 import { api, type SpendSummary } from '../../lib/api';
 import { desktopFeedSource } from '../../lib/bellSource';
 import type { BellTarget } from '@imperal/ui-kit/shell';
-import { uploadFileToBus, uploadLocalPathToBus } from '../../lib/files';
+import { deleteFileFromBus, uploadFileToBus, uploadLocalPathToBus } from '../../lib/files';
 import {
   consumePendingNotificationTarget,
   notifyWebbeeAttention,
@@ -833,6 +833,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [dragOver, setDragOver] = useState(false);
   const clientSurface = useMemo(() => getClientSurface(), []);
   const isMobileSurface = clientSurface === 'ios' || clientSurface === 'android-phone';
+  const autoOpenedChatRef = useRef(false);
   const [telegramModalOpen, setTelegramModalOpen] = useState(false);
   const [telegramLinked, setTelegramLinked] = useState<boolean | null>(null);
   const [telegramDeepLink, setTelegramDeepLink] = useState<string | null>(null);
@@ -1980,6 +1981,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         if (prev) {
           return pool.find((c) => c.id === prev.id) || pool[0] || null;
         }
+        // the hub is home on a computer (owner 12-18: "it takes me back to my last chat though I clicked nothing"):
+        // a list that syncs never opens a chat by itself; only a phone opens its own chat, once, at the start
+        if (!isMobileSurface || autoOpenedChatRef.current) return null;
+        autoOpenedChatRef.current = true;
         const preferredKind = clientSurface === 'ios' ? 'ios' : clientSurface === 'android-phone' ? 'mobile' : 'desktop';
         return pool.find((c) => classifyConversationChannel(c as Partial<ConversationSummary> & Record<string, unknown>).kind === preferredKind) || pool[0] || null;
       });
@@ -3442,8 +3447,17 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     return unassignedConversations;
   }, [selectedRoomId, unassignedConversations]);
 
+  // files the person cancelled: an upload that finishes after the cancel never puts them back (owner 12-18: "I
+  // cancelled halfway, it vanished, then came back uploaded"); what reached the bus is taken off it again
+  const cancelledUploadsRef = useRef<Set<string>>(new Set());
+  const droppedAfterCancel = useCallback((clientId: string, res: { ok?: boolean; file?: { file_id?: string } | null }) => {
+    if (!cancelledUploadsRef.current.has(clientId)) return false;
+    if (res.ok && res.file?.file_id) void deleteFileFromBus(res.file.file_id).catch(() => undefined);
+    return true;
+  }, []);
   const upsertAttachmentEntry = useCallback(
     (clientId: string, patch: Partial<UploadedAttachmentEntry> & { name?: string }) => {
+      if (cancelledUploadsRef.current.has(clientId)) return;
       setUploadedAttachments((prev) => {
         const idx = prev.findIndex((item) => item.client_id === clientId);
         if (idx >= 0) {
@@ -3493,6 +3507,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           onProgress: (pct) =>
             upsertAttachmentEntry(file.client_id, { status: 'uploading', progress: pct }),
         });
+        if (droppedAfterCancel(file.client_id, res)) return;
 
         if (res.payment_required || res.status === 402) {
           const msg = res.error || t('chat.attach_402');
@@ -3585,9 +3600,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   );
 
   const handleRemoveUploadedAttachment = useCallback((idOrFileId: string) => {
-    setUploadedAttachments((prev) =>
-      prev.filter((item) => item.file_id !== idOrFileId && item.client_id !== idOrFileId)
-    );
+    setUploadedAttachments((prev) => {
+      for (const item of prev) {
+        if (item.file_id !== idOrFileId && item.client_id !== idOrFileId) continue;
+        // still on its way: remember the cancel, so the finished upload is dropped and taken off the bus
+        if (item.status === 'uploading' || item.status === 'queued') cancelledUploadsRef.current.add(item.client_id);
+      }
+      return prev.filter((item) => item.file_id !== idOrFileId && item.client_id !== idOrFileId);
+    });
   }, []);
 
   const uploadSingleBrowserFile = useCallback(
@@ -3691,6 +3711,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           onProgress: (pct) =>
             upsertAttachmentEntry(clientId, { status: 'uploading', progress: pct }),
         });
+        if (droppedAfterCancel(clientId, res)) return;
         if (res.payment_required || res.status === 402) {
           const msg = res.error || t('chat.attach_402');
           setUploadStatuses((prev) => ({

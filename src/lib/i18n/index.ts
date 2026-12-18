@@ -148,5 +148,10 @@ setTextSource({
     return currentLocale();
   },
   t: tx,
-  tCount: txCount,
+  // a number text the language files do not have comes back as its own key ("x.other"): hand the kit the bare key,
+  // so it falls back to its English instead of showing the key (owner 12-18: "homeFeed.summary_agents_wait.other")
+  tCount: (key, count, params) => {
+    const got = txCount(key, count, params);
+    return got.startsWith(`${key}.`) ? key : got;
+  },
 });
