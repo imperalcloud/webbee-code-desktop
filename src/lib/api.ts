@@ -91,6 +91,12 @@ export function normalizeBellNotification(raw: unknown): BellNotification | null
   };
 }
 
+/** GET /v1/billing/spend, in the shape the kit's home feed takes (all = null hides "all time"). */
+export interface SpendSummary {
+  totals: { today: number; yesterday: number; month: number; all: number | null };
+  series: Array<{ day: string; credits: number }>;
+}
+
 export interface DeviceAuthResponse {
   device_code: string;
   user_code: string;
@@ -417,6 +423,26 @@ class ApiClient {
       cap: (res.cap as number) || 1000000,
       included_tokens: (res.included_tokens as number) || 500000,
       balance_tokens: balance,
+    };
+  }
+
+  /** What the person spent (gateway 4c78c4d, owner 12-18): the home feed's numbers and 30-day chart. Days are the
+   * person's own; `all` counts from the move of money into the database. */
+  async getSpend(opts?: { from?: string; to?: string; silent?: boolean }): Promise<SpendSummary> {
+    const q = new URLSearchParams({ bucket: 'day' });
+    if (opts?.from) q.set('from', opts.from);
+    if (opts?.to) q.set('to', opts.to);
+    const res = await this.request<Record<string, unknown>>(`/v1/billing/spend?${q.toString()}`, { silent: opts?.silent });
+    const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+    const t = (res.totals as Record<string, unknown> | undefined) ?? {};
+    const series = Array.isArray(res.series)
+      ? (res.series as Array<Record<string, unknown>>)
+          .filter((r) => typeof r.day === 'string')
+          .map((r) => ({ day: r.day as string, credits: num(r.credits) }))
+      : [];
+    return {
+      totals: { today: num(t.today), yesterday: num(t.yesterday), month: num(t.month), all: typeof t.all === 'number' ? t.all : null },
+      series,
     };
   }
 
