@@ -97,7 +97,7 @@ import { HiveHome } from '@imperal/ui-kit/work';
 import { useLiveCenterOptional } from '../verification/LiveCenter';
 import { requestOpenAgent } from '../../lib/openAgentRequest';
 import { createProject, projectShareTarget, removeProject, renameProject } from './projectActions';
-import { ANSWER_COLUMN } from '@imperal/ui-kit/work';
+import { ANSWER_COLUMN, CHAT_COLUMN } from '@imperal/ui-kit/work';
 import { AgentMessageCard } from '@imperal/ui-kit/work';
 import { ChatBubble } from '@imperal/ui-kit/work';
 import { CloudSyncBadge } from '@imperal/ui-kit/shell';
@@ -4836,6 +4836,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         // "+" makes a NEW agent in the project's folder (owner 12-18); an existing one is added from
                         // the project's space ("Add an agent")
                         onNewAgent={enableLocalCoding ? () => handleDeployAgentInChatProject(proj) : () => setAddAgentProject(proj)}
+                        onAddExisting={() => setAddAgentProject(proj)}
                         onShare={() => setShareModalTarget(projectShareTarget(proj))}
                         onRename={(name) => void handleRenameChatProject(proj.id, name)}
                         onDelete={() => handleDeleteChatProject(proj.id)}
@@ -5293,7 +5294,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         <div ref={feedScrollRef} className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 md:px-6 py-4">
           {/* one calm reading column, at most 700 px, the same as the prompt under it (owner 12-18: the full width
               tired the eye) */}
-          <div className="mx-auto w-full max-w-175 min-h-full flex flex-col gap-1.5">
+          <div className={`${CHAT_COLUMN} min-h-full flex flex-col gap-1.5`}>
             {loadingMessages && messages.length === 0 ? (
               <ChatLoadingPlaceholder />
             ) : messages.length === 0 && !sending && !loadingMessages ? (
@@ -5580,12 +5581,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           );
                         })}
                         {streamingText.trim() ? (
-                          <div className="rounded-2xl rounded-bl-sm pane-panel border border-hair px-3.5 py-2.5 text-[13.5px] text-body">
+                          // the answer while it is written looks like the answer when done: no frame (kit 0.13.0)
+                          <div data-bubble="answer" className="py-1 text-body">
                             <UiMarkdown content={streamingText} />
                           </div>
                         ) : (
                           liveSegments.length === 0 && (
-                            <div className="rounded-2xl rounded-bl-sm pane-panel border border-hair px-3.5 py-2.5 text-sm text-body">
+                            <div className="py-1 text-sm text-body">
                               <div className="flex items-center gap-2 text-xs text-muted py-0.5">
                                 <span className="flex items-center gap-1" aria-hidden="true">
                                   <span className="typing-dot" />
