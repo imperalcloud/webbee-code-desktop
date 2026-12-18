@@ -700,6 +700,8 @@
   "connectionBadge.the_connection_dropped_retrying": "The connection dropped, retrying.",
   "connectionBadge.title": "{state} Nothing is lost: {queue} Click to check now.",
   "connectionBadge.what_you_send_goes_out_by_itself": "what you send goes out by itself.",
+  "conversationsView.download_failed": "Download failed",
+  "conversationsView.download_file": "Download",
   "conversationsView.2_actions_awaiting_decision": "2 actions awaiting decision",
   "conversationsView.a_project_brings_chats_agents": "A project brings chats, agents, people and files together",
   "conversationsView.access": "access",

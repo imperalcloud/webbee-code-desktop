@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { modeOf, parseRemoteStatus, routeOf } from '../remoteControl';
+import { availableOf, modeOf, parseRemoteStatus, remoteBody, routeOf } from '../remoteControl';
 
 describe('control from afar (Coding Remote)', () => {
   it('reads the gateway state as places', () => {
@@ -18,5 +18,25 @@ describe('control from afar (Coding Remote)', () => {
     expect(s.account).toEqual({ enabled: true, places: ['tg'] });
     expect(s.tabs[0]).toMatchObject({ session_id: 's1', route: null, live: true });
     expect(s.via).toBe('app');
+  });
+});
+
+describe('the gateway body (owner 12-18: "Not saved: 422")', () => {
+  it('sends only enabled, mirror, steer and session_id, with Telegram by its gateway name', () => {
+    expect(remoteBody({ enabled: true, places: ['tg', 'panel'] }, 'marathon-x')).toEqual({
+      enabled: true,
+      mirror: ['telegram', 'panel'],
+      steer: ['telegram', 'panel'],
+      session_id: 'marathon-x',
+    });
+    expect(remoteBody({ enabled: false, places: ['panel'] })).toEqual({ enabled: false, mirror: [], steer: [] });
+  });
+
+  it('offers only the places the gateway says are ok', () => {
+    expect(
+      availableOf({ telegram: { ok: true }, panel: { ok: true }, ios: { ok: false, reason: 'soon' }, desktop: { ok: true } })
+    ).toEqual(['tg', 'panel', 'desktop']);
+    expect(availableOf(['panel'])).toEqual(['panel']);
+    expect(availableOf(undefined)).toBeNull();
   });
 });

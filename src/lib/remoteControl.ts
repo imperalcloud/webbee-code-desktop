@@ -73,6 +73,36 @@ export function modeOf(route: RemoteRoute): 'tg' | 'panel' | 'both' | 'off' {
   return tg && panel ? 'both' : tg ? 'tg' : 'panel';
 }
 
+/** PURE. The places the gateway can deliver to now: a list, or {telegram: {ok, reason}, ...} (gateway 4c78c4d) --
+ * only those with ok. null: it does not say. */
+export function availableOf(raw: unknown): RemotePlace[] | null {
+  if (Array.isArray(raw)) return placesOf({ mirror: raw });
+  if (raw && typeof raw === 'object') {
+    const ok = Object.entries(raw as Record<string, unknown>)
+      .filter(([, v]) => (v && typeof v === 'object' ? (v as { ok?: unknown }).ok === true : v === true))
+      .map(([k]) => k);
+    return placesOf({ mirror: ok });
+  }
+  return null;
+}
+
+/** PURE. A place as the gateway names it (MePatch: telegram, panel, desktop, ios). */
+export function gatewayPlace(p: RemotePlace): string {
+  return p === 'tg' ? 'telegram' : p;
+}
+
+/** PURE. The body of PUT /v1/me/coding-remote: exactly enabled, mirror, steer and session_id -- the gateway refuses
+ * any other field (owner 12-18: "Not saved: 422"). */
+export function remoteBody(route: RemoteRoute, sessionId?: string): Record<string, unknown> {
+  const places = route.enabled ? route.places.map(gatewayPlace) : [];
+  return {
+    enabled: route.enabled && places.length > 0,
+    mirror: places,
+    steer: places,
+    ...(sessionId ? { session_id: sessionId } : {}),
+  };
+}
+
 /** PURE. Read a status from either door: the user door's body or the app's ActionResult. */
 export function parseRemoteStatus(raw: unknown, via: 'door' | 'app'): RemoteStatus {
   let d = rec(raw);
@@ -90,7 +120,7 @@ export function parseRemoteStatus(raw: unknown, via: 'door' | 'app'): RemoteStat
       };
     }).filter((t) => t.session_id),
     telegramLinked: typeof d.telegram_linked === 'boolean' ? d.telegram_linked : null,
-    available: Array.isArray(d.places_available) ? placesOf({ mirror: d.places_available }) : null,
+    available: availableOf(d.places_available),
     via,
   };
 }
@@ -135,17 +165,14 @@ export async function getRemoteStatus(allowApp = true, fresh = false): Promise<R
 
 /** Save where a session (or, without one, the whole account) is seen and steered from. null route: as the account. */
 export async function saveRemoteRoute(route: RemoteRoute | null, sessionId?: string): Promise<void> {
-  const r = route ?? { enabled: false, places: [] };
+  let r = route ?? { enabled: false, places: [] };
   try {
+    // "as the account" for one session: the gateway has no inherit flag, so the session gets the account's own route
+    if (route === null && sessionId) r = (await getRemoteStatus(false, true)).account;
     await api.gateway('/v1/me/coding-remote', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        enabled: r.enabled && r.places.length > 0,
-        mirror: r.places,
-        steer: r.places,
-        ...(sessionId ? { session_id: sessionId, inherit: route === null } : {}),
-      }),
+      body: JSON.stringify(remoteBody(r, sessionId)),
       silent: true,
     });
   } catch (err) {

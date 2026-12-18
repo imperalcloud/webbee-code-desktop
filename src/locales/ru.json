@@ -733,6 +733,8 @@
   "connectionBadge.the_connection_dropped_retrying": "Связь прервалась, пробую снова.",
   "connectionBadge.title": "{state} Ничего не потеряется: {queue} Нажми, чтобы проверить сейчас.",
   "connectionBadge.what_you_send_goes_out_by_itself": "отправленное уйдёт само.",
+  "conversationsView.download_failed": "Не удалось скачать",
+  "conversationsView.download_file": "Скачать",
   "conversationsView.2_actions_awaiting_decision": "2 действия ждут решения",
   "conversationsView.a_project_brings_chats_agents": "Проект собирает чаты, агентов, людей и файлы",
   "conversationsView.access": "доступы",

@@ -23,7 +23,7 @@
   "src/features/apps/ExtAppView.tsx": 7,
   "src/features/auth/LoginScreen.tsx": 15,
   "src/features/byollm/ByollmTab.tsx": 4,
-  "src/features/conversations/ConversationsView.tsx": 46,
+  "src/features/conversations/ConversationsView.tsx": 45,
   "src/features/conversations/LocalAgentPane.tsx": 17,
   "src/features/conversations/ProjectHome.tsx": 2,
   "src/features/coworking/ProjectFiles.tsx": 2,

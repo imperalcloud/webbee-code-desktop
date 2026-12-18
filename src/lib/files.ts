@@ -770,14 +770,6 @@ export async function uploadFileToBus(
   return res;
 }
 
-/** Takes a file off the bus: a file the person cancelled while it was still uploading must not stay behind. */
-export async function deleteFileFromBus(
-  fileId: string,
-  transport: FileBusTransport = getDefaultFileBusTransport()
-): Promise<FileBusDeleteResult> {
-  return transport.deleteFile(fileId);
-}
-
 /**
  * Uploads a native local file path via Rust Tauri command (`POST /v1/files` with SHA-256 + fallback).
  */

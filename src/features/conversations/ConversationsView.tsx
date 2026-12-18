@@ -50,6 +50,7 @@ import {
   ShieldCheck,
   Network,
   ChevronDown,
+  Download,
 } from 'lucide-react';
 import type { CloudAgency, CloudRole, CloudShareRecord, FilePlace } from '@imperal/ui-kit/work';
 import {
@@ -74,7 +75,7 @@ import { applyUsageCharged } from '../../lib/usageCharged';
 import { api, type SpendSummary } from '../../lib/api';
 import { desktopFeedSource } from '../../lib/bellSource';
 import type { BellTarget } from '@imperal/ui-kit/shell';
-import { deleteFileFromBus, uploadFileToBus, uploadLocalPathToBus } from '../../lib/files';
+import { createBusSignedUrl, deleteBusFile, uploadFileToBus, uploadLocalPathToBus } from '../../lib/files';
 import {
   consumePendingNotificationTarget,
   notifyWebbeeAttention,
@@ -3472,7 +3473,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const cancelledUploadsRef = useRef<Set<string>>(new Set());
   const droppedAfterCancel = useCallback((clientId: string, res: { ok?: boolean; file?: { file_id?: string } | null }) => {
     if (!cancelledUploadsRef.current.has(clientId)) return false;
-    if (res.ok && res.file?.file_id) void deleteFileFromBus(res.file.file_id).catch(() => undefined);
+    if (res.ok && res.file?.file_id) void deleteBusFile(res.file.file_id).catch(() => undefined);
     return true;
   }, []);
   const upsertAttachmentEntry = useCallback(
@@ -5505,19 +5506,39 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           )}
                           {Array.isArray(m.attachments) && m.attachments.length > 0 && (
                             <div className="mt-2 flex flex-wrap gap-1.5">
-                              {m.attachments.map((att, aIdx) => (
-                                <span
-                                  key={`${att.file_id || att.name}_${aIdx}`}
-                                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs ${
- isUser
- ? 'bg-white/15 text-white'
- : 'pane-app border border-hair text-muted'
- }`}
-                                >
-                                  <Paperclip className="h-3 w-3 shrink-0" />
-                                  <span className="truncate max-w-[160px]">{att.name}</span>
-                                </span>
-                              ))}
+                              {m.attachments.map((att, aIdx) => {
+                                const fileName = 'truncate max-w-[160px]';
+                                const chip = `inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs ${
+ isUser ? 'bg-white/15 text-white' : 'pane-app border border-hair text-muted'
+ }`;
+                                // a file Webbee made is downloaded by a tap: a one-time link from the file bus, opened
+                                // by the system, which saves it (owner 12-18: "she makes the PDF, nothing can be downloaded")
+                                if (isAssistant && att.file_id) {
+                                  return (
+                                    <button
+                                      type="button"
+                                      key={`${att.file_id}_${aIdx}`}
+                                      data-testid="message-file-download"
+                                      title={tx('conversationsView.download_file')}
+                                      onClick={() =>
+                                        void createBusSignedUrl(att.file_id as string)
+                                          .then((r) => (r.ok && r.url ? openExternalUrl(r.url) : setError(r.error || tx('conversationsView.download_failed'))))
+                                          .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+                                      }
+                                      className={`${chip} hover:text-body transition-colors`}
+                                    >
+                                      <Download className="h-3 w-3 shrink-0" />
+                                      <span className={fileName}>{att.name}</span>
+                                    </button>
+                                  );
+                                }
+                                return (
+                                  <span key={`${att.file_id || att.name}_${aIdx}`} className={chip}>
+                                    <Paperclip className="h-3 w-3 shrink-0" />
+                                    <span className={fileName}>{att.name}</span>
+                                  </span>
+                                );
+                              })}
                             </div>
                           )}
                         </>
