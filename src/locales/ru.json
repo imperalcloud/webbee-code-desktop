@@ -1,6 +1,8 @@
 {
   "_meta": {
     "code": "ru",
+    "name": "Русский"
+  },
   "hiveHome.show_all": "Показать все {count}",
   "hiveHome.show_fewer": "Показать меньше",
   "homeFeed.open_billing": "Открыть оплату",
@@ -62,8 +64,6 @@
   "homeFeed.summary_automations_failed.other": "{count} автоматизации упали",
   "homeFeed.summary_calm": "Всё спокойно, сейчас ничего не ждёт вас.",
   "homeFeed.unseen": "Новое",
-    "name": "Русский"
-  },
   "access.right.decide": "решает",
   "access.right.manage": "управляет",
   "access.right.view": "смотрит",
