@@ -1290,9 +1290,29 @@ class ApiClient {
     }
     if (!response.ok) {
       const txt = await response.text().catch(() => '');
-      throw new ApiRequestError(response.status, txt || `HTTP ${response.status}`);
+      // the gateway's own words (413 audio_too_long / audio_too_large: "a recording is at most 10 min 0 s")
+      let said = '';
+      try {
+        const detail = (JSON.parse(txt) as { detail?: unknown })?.detail;
+        said = typeof detail === 'string' ? detail : String((detail as { message?: unknown })?.message ?? '');
+      } catch {
+        /* not JSON */
+      }
+      throw new ApiRequestError(response.status, said || txt || `HTTP ${response.status}`);
     }
     return (await response.json()) as { text?: string; transcript?: string };
+  }
+
+  /** How long one recording may be: the admin's setting on the gateway (owner 12-18: up to 10 min, on every
+   * surface) - read, never written into the app. */
+  async getVoiceLimits(): Promise<{ max_seconds: number; max_bytes: number }> {
+    const body = await this.request<{ max_seconds?: unknown; max_bytes?: unknown }>('/v1/voice/limits', {
+      silent: true,
+    });
+    const seconds = Number(body?.max_seconds);
+    const bytes = Number(body?.max_bytes);
+    if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('voice limits missing');
+    return { max_seconds: seconds, max_bytes: Number.isFinite(bytes) && bytes > 0 ? bytes : 0 };
   }
 
   async speakText(params: {

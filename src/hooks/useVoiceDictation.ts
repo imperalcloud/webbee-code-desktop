@@ -66,6 +66,8 @@ export interface UseVoiceDictationResult {
   recording: boolean;
   transcribing: boolean;
   elapsedSec: number;
+  /** the longest recording the gateway takes, in seconds (null until read) */
+  limitSec: number | null;
   bands: number[];
   autoSend: boolean;
   sendShortcut: ComposerSendShortcut;
@@ -79,6 +81,19 @@ export interface UseVoiceDictationResult {
 }
 
 const IDLE_BANDS = new Array<number>(14).fill(0.08);
+
+// how long one recording may be: the gateway's admin setting, read once per run of the app (owner 12-18: up to
+// 10 min on every surface); unknown until read - the gateway still refuses a longer one before any charge
+let voiceLimitSec: number | null = null;
+async function loadVoiceLimitSec(): Promise<number | null> {
+  if (voiceLimitSec) return voiceLimitSec;
+  try {
+    voiceLimitSec = (await api.getVoiceLimits()).max_seconds;
+  } catch {
+    return null;
+  }
+  return voiceLimitSec;
+}
 
 /**
  * Shared Telegram-grade voice dictation & composer preference controller.
@@ -103,6 +118,9 @@ export function useVoiceDictation({
 
   const recorderRef = useRef<MobileVoiceRecorder | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [limitSec, setLimitSec] = useState<number | null>(voiceLimitSec);
+  const limitRef = useRef<number | null>(voiceLimitSec);
+  const capStopRef = useRef<(() => void) | null>(null);
   const autoSendRef = useRef(autoSend);
   autoSendRef.current = autoSend;
 
@@ -289,9 +307,20 @@ export function useVoiceDictation({
       setRecording(true);
       setElapsedSec(0);
       const startedAt = Date.now();
+      void loadVoiceLimitSec().then((sec) => {
+        limitRef.current = sec;
+        setLimitSec(sec);
+      });
+      let capped = false;
       stopTimer();
       timerRef.current = setInterval(() => {
-        setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+        const sec = Math.floor((Date.now() - startedAt) / 1000);
+        setElapsedSec(sec);
+        // at the limit the recording ends by itself and is transcribed, as if the person pressed stop
+        if (!capped && limitRef.current && sec >= limitRef.current) {
+          capped = true;
+          capStopRef.current?.();
+        }
       }, 250);
 
       if (isTauriEnvironment()) {
@@ -313,6 +342,10 @@ export function useVoiceDictation({
     }
   }, [onError, recording, stopAndTranscribe, stopTimer]);
 
+  capStopRef.current = () => {
+    if (recorderRef.current) void stopAndTranscribe(false);
+  };
+
   const finishAndSend = useCallback(async () => {
     if (recording && recorderRef.current) {
       await stopAndTranscribe(true);
@@ -323,6 +356,7 @@ export function useVoiceDictation({
     recording,
     transcribing,
     elapsedSec,
+    limitSec,
     bands,
     autoSend,
     sendShortcut,
