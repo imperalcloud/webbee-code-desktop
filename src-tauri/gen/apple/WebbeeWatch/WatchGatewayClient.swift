@@ -27,11 +27,14 @@ enum WatchGatewayError: LocalizedError {
 }
 
 /// Direct Imperal Auth Gateway client for Apple Watch (STT, Chat Turn + Live Poll, TTS).
-/// Uses canonical `ios-watch` surface and automatic 401 JWT refresh retry.
+/// Single request path on Apple Watch: obtains tokens exclusively from `WatchAuthStore`,
+/// attaches Bearer headers in ONE place (`authorizedRequest`), and performs automatic 401 refresh retry.
 final class WatchGatewayClient {
     private let session: URLSession
+    private let authStore: WatchAuthStore
 
-    init() {
+    init(authStore: WatchAuthStore) {
+        self.authStore = authStore
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 45
         config.timeoutIntervalForResource = 90
@@ -39,10 +42,16 @@ final class WatchGatewayClient {
         self.session = URLSession(configuration: config)
     }
 
-    private func normalizedBase(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = trimmed.isEmpty ? "https://auth.imperal.io" : trimmed
-        return base.hasSuffix("/") ? String(base.dropLast()) : base
+    private func gatewayBaseUrl() async -> String {
+        await MainActor.run { authStore.normalizedGatewayUrl }
+    }
+
+    private func currentAccessToken(forceRefresh: Bool) async throws -> String {
+        guard let token = await authStore.ensureFreshAccessToken(force: forceRefresh),
+              !token.isEmpty else {
+            throw WatchGatewayError.missingToken
+        }
+        return token
     }
 
     /// THE ONLY PLACE IN APPLE WATCH CODE THAT ATTACHES A BEARER TOKEN TO AN HTTP REQUEST.
@@ -59,63 +68,52 @@ final class WatchGatewayClient {
         return req
     }
 
+    private func executeWithAuthRetry<Payload>(
+        url: URL,
+        method: String,
+        configure: (inout URLRequest) throws -> Void,
+        execute: (URLRequest) async throws -> (Payload, URLResponse)
+    ) async throws -> (Payload, URLResponse) {
+        let token = try await currentAccessToken(forceRefresh: false)
+        let req = try authorizedRequest(url: url, method: method, token: token, configure: configure)
+        let (payload, resp) = try await execute(req)
+        if let http = resp as? HTTPURLResponse, http.statusCode == 401,
+           let fresh = await authStore.ensureFreshAccessToken(force: true),
+           !fresh.isEmpty,
+           fresh != token {
+            let retryReq = try authorizedRequest(url: url, method: method, token: fresh, configure: configure)
+            return try await execute(retryReq)
+        }
+        return (payload, resp)
+    }
+
     private func sendWithAuthRetry(
         url: URL,
         method: String,
-        token: String,
-        onRefreshToken: (@Sendable () async -> String?)?,
         configure: (inout URLRequest) throws -> Void
-    ) async throws -> (Data, URLResponse, String) {
-        var activeToken = token
-        var req = try authorizedRequest(url: url, method: method, token: activeToken, configure: configure)
-        var (data, resp) = try await session.data(for: req)
-        if let http = resp as? HTTPURLResponse, http.statusCode == 401,
-           let refresher = onRefreshToken,
-           let fresh = await refresher(),
-           !fresh.isEmpty {
-            activeToken = fresh
-            req = try authorizedRequest(url: url, method: method, token: activeToken, configure: configure)
-            (data, resp) = try await session.data(for: req)
+    ) async throws -> (Data, URLResponse) {
+        try await executeWithAuthRetry(url: url, method: method, configure: configure) { req in
+            try await session.data(for: req)
         }
-        return (data, resp, activeToken)
     }
 
     private func streamBytesWithAuthRetry(
         url: URL,
         method: String,
-        token: String,
-        onRefreshToken: (@Sendable () async -> String?)?,
         configure: (inout URLRequest) throws -> Void
-    ) async throws -> (URLSession.AsyncBytes, URLResponse, String) {
-        var activeToken = token
-        var req = try authorizedRequest(url: url, method: method, token: activeToken, configure: configure)
-        var (streamBytes, resp) = try await session.bytes(for: req)
-        if let http = resp as? HTTPURLResponse, http.statusCode == 401,
-           let refresher = onRefreshToken,
-           let fresh = await refresher(),
-           !fresh.isEmpty {
-            activeToken = fresh
-            req = try authorizedRequest(url: url, method: method, token: activeToken, configure: configure)
-            (streamBytes, resp) = try await session.bytes(for: req)
+    ) async throws -> (URLSession.AsyncBytes, URLResponse) {
+        try await executeWithAuthRetry(url: url, method: method, configure: configure) { req in
+            try await session.bytes(for: req)
         }
-        return (streamBytes, resp, activeToken)
     }
 
     /// Uploads recorded M4A voice clip from file URL to `/v1/voice/stt`.
-    func transcribeAudio(
-        fileURL: URL,
-        token: String,
-        gatewayUrl: String,
-        onRefreshToken: (@Sendable () async -> String?)? = nil
-    ) async throws -> String {
+    func transcribeAudio(fileURL: URL) async throws -> String {
         let audioData = try Data(contentsOf: fileURL)
         return try await transcribe(
             audioData: audioData,
             filename: fileURL.lastPathComponent.isEmpty ? "watch.m4a" : fileURL.lastPathComponent,
-            mimeType: "audio/mp4",
-            token: token,
-            gatewayUrl: gatewayUrl,
-            onRefreshToken: onRefreshToken
+            mimeType: "audio/mp4"
         )
     }
 
@@ -123,14 +121,11 @@ final class WatchGatewayClient {
     func transcribe(
         audioData: Data,
         filename: String = "watch.m4a",
-        mimeType: String = "audio/mp4",
-        token: String,
-        gatewayUrl: String,
-        onRefreshToken: (@Sendable () async -> String?)? = nil
+        mimeType: String = "audio/mp4"
     ) async throws -> String {
-        guard !token.isEmpty else { throw WatchGatewayError.missingToken }
         guard !audioData.isEmpty else { throw WatchGatewayError.emptyAudio }
-        guard let url = URL(string: "\(normalizedBase(gatewayUrl))/v1/voice/stt") else {
+        let base = await gatewayBaseUrl()
+        guard let url = URL(string: "\(base)/v1/voice/stt") else {
             throw WatchGatewayError.invalidUrl
         }
 
@@ -142,12 +137,7 @@ final class WatchGatewayClient {
         body.append(audioData)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
 
-        let (data, resp, _) = try await sendWithAuthRetry(
-            url: url,
-            method: "POST",
-            token: token,
-            onRefreshToken: onRefreshToken
-        ) { req in
+        let (data, resp) = try await sendWithAuthRetry(url: url, method: "POST") { req in
             req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
             req.setValue("application/json", forHTTPHeaderField: "Accept")
             req.httpBody = body
@@ -165,13 +155,9 @@ final class WatchGatewayClient {
     func sendAndAwaitReply(
         text: String,
         conversationId: String?,
-        token: String,
-        gatewayUrl: String,
-        onRefreshToken: (@Sendable () async -> String?)? = nil,
         onPartialUpdate: (@Sendable (String) -> Void)? = nil
     ) async throws -> WatchChatReply {
-        guard !token.isEmpty else { throw WatchGatewayError.missingToken }
-        let base = normalizedBase(gatewayUrl)
+        let base = await gatewayBaseUrl()
         guard let sendUrl = URL(string: "\(base)/v1/chat/send") else {
             throw WatchGatewayError.invalidUrl
         }
@@ -185,12 +171,7 @@ final class WatchGatewayClient {
             payload["conversation_id"] = cid
         }
 
-        let (data, resp, activeToken) = try await sendWithAuthRetry(
-            url: sendUrl,
-            method: "POST",
-            token: token,
-            onRefreshToken: onRefreshToken
-        ) { req in
+        let (data, resp) = try await sendWithAuthRetry(url: sendUrl, method: "POST") { req in
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue("application/json", forHTTPHeaderField: "Accept")
             req.httpBody = try JSONSerialization.data(withJSONObject: payload)
@@ -213,29 +194,23 @@ final class WatchGatewayClient {
 
         var cursor = "0-0"
         var accumulated = ""
-        var pollToken = activeToken
 
         // Fast path: consume SSE `/v1/chat/turn/{id}/stream` (byte-preserving parser so empty lines dispatch frames).
         if let sseResult = try await streamReplyViaSSE(
             base: base,
             assistantMsgId: assistantMsgId,
             initialCursor: cursor,
-            token: pollToken,
-            onRefreshToken: onRefreshToken,
             onPartialUpdate: onPartialUpdate
         ) {
             cursor = sseResult.cursor
             accumulated = sseResult.accumulated
-            pollToken = sseResult.activeToken
             if sseResult.done {
                 var finalText = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
                 if finalText.isEmpty {
                     finalText = await fetchPersistedAssistantReply(
                         base: base,
                         conversationId: nextConversationId,
-                        assistantMsgId: assistantMsgId,
-                        token: pollToken,
-                        onRefreshToken: onRefreshToken
+                        assistantMsgId: assistantMsgId
                     ) ?? ""
                 }
                 return WatchChatReply(text: finalText, conversationId: nextConversationId, assistantMessageId: assistantMsgId)
@@ -252,16 +227,10 @@ final class WatchGatewayClient {
                 throw WatchGatewayError.invalidUrl
             }
 
-            let (pollData, pollResp, nextTok) = try await sendWithAuthRetry(
-                url: pollUrl,
-                method: "GET",
-                token: pollToken,
-                onRefreshToken: onRefreshToken
-            ) { pollReq in
+            let (pollData, pollResp) = try await sendWithAuthRetry(url: pollUrl, method: "GET") { pollReq in
                 pollReq.setValue("application/json", forHTTPHeaderField: "Accept")
                 pollReq.setValue("ios-watch", forHTTPHeaderField: "X-Imperal-Surface")
             }
-            pollToken = nextTok
             try ensureSuccess(pollResp, pollData)
 
             let pollJson = (try? JSONSerialization.jsonObject(with: pollData) as? [String: Any]) ?? [:]
@@ -285,9 +254,7 @@ final class WatchGatewayClient {
                     finalText = await fetchPersistedAssistantReply(
                         base: base,
                         conversationId: nextConversationId,
-                        assistantMsgId: assistantMsgId,
-                        token: pollToken,
-                        onRefreshToken: onRefreshToken
+                        assistantMsgId: assistantMsgId
                     ) ?? ""
                 }
                 return WatchChatReply(text: finalText, conversationId: nextConversationId, assistantMessageId: assistantMsgId)
@@ -303,7 +270,6 @@ final class WatchGatewayClient {
         let done: Bool
         let accumulated: String
         let cursor: String
-        let activeToken: String
     }
 
     /// Consumes `/v1/chat/turn/{id}/stream` SSE events using raw byte scanning so blank frame separators are preserved.
@@ -311,25 +277,17 @@ final class WatchGatewayClient {
         base: String,
         assistantMsgId: String,
         initialCursor: String,
-        token: String,
-        onRefreshToken: (@Sendable () async -> String?)?,
         onPartialUpdate: (@Sendable (String) -> Void)?
     ) async throws -> SSEStreamResult? {
         guard let streamUrl = URL(string: "\(base)/v1/chat/turn/\(assistantMsgId)/stream?after=\(initialCursor)") else {
             return nil
         }
 
-        var activeToken = token
         var streamBytes: URLSession.AsyncBytes
         var response: URLResponse
 
         do {
-            (streamBytes, response, activeToken) = try await streamBytesWithAuthRetry(
-                url: streamUrl,
-                method: "GET",
-                token: activeToken,
-                onRefreshToken: onRefreshToken
-            ) { req in
+            (streamBytes, response) = try await streamBytesWithAuthRetry(url: streamUrl, method: "GET") { req in
                 req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                 req.setValue("ios-watch", forHTTPHeaderField: "X-Imperal-Surface")
             }
@@ -449,19 +407,17 @@ final class WatchGatewayClient {
             throw CancellationError()
         } catch {
             // Transport drop mid-stream: return partial progress so caller falls back to /live from `cursor`
-            return SSEStreamResult(done: false, accumulated: accumulated, cursor: cursor, activeToken: activeToken)
+            return SSEStreamResult(done: false, accumulated: accumulated, cursor: cursor)
         }
 
-        return SSEStreamResult(done: done, accumulated: accumulated, cursor: cursor, activeToken: activeToken)
+        return SSEStreamResult(done: done, accumulated: accumulated, cursor: cursor)
     }
 
     /// Recovers persisted assistant reply text if `/live` ended with `done=true` and empty `delta`.
     private func fetchPersistedAssistantReply(
         base: String,
         conversationId: String?,
-        assistantMsgId: String,
-        token: String,
-        onRefreshToken: (@Sendable () async -> String?)?
+        assistantMsgId: String
     ) async -> String? {
         var candidateUrls: [URL] = []
         if let cid = conversationId?.trimmingCharacters(in: .whitespacesAndNewlines), !cid.isEmpty,
@@ -472,19 +428,12 @@ final class WatchGatewayClient {
             candidateUrls.append(chatUrl)
         }
 
-        var activeToken = token
         for url in candidateUrls {
             do {
-                let (data, resp, nextTok) = try await sendWithAuthRetry(
-                    url: url,
-                    method: "GET",
-                    token: activeToken,
-                    onRefreshToken: onRefreshToken
-                ) { req in
+                let (data, resp) = try await sendWithAuthRetry(url: url, method: "GET") { req in
                     req.setValue("application/json", forHTTPHeaderField: "Accept")
                     req.setValue("ios-watch", forHTTPHeaderField: "X-Imperal-Surface")
                 }
-                activeToken = nextTok
                 guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                     continue
                 }
@@ -514,15 +463,11 @@ final class WatchGatewayClient {
     /// Synthesizes assistant reply via `/v1/voice/speak` and returns raw audio bytes.
     func speakText(
         text: String,
-        token: String,
-        gatewayUrl: String,
         mode: String = "live",
         stream: Bool = true,
-        turnId: String? = nil,
-        onRefreshToken: (@Sendable () async -> String?)? = nil
+        turnId: String? = nil
     ) async throws -> Data {
-        guard !token.isEmpty else { throw WatchGatewayError.missingToken }
-        let base = normalizedBase(gatewayUrl)
+        let base = await gatewayBaseUrl()
         let isLive = mode.trimmingCharacters(in: .whitespacesAndNewlines) == "live"
         let primaryPath = isLive ? "/v1/voice/speak/live" : "/v1/voice/speak"
         guard let primaryUrl = URL(string: "\(base)\(primaryPath)") else {
@@ -547,11 +492,9 @@ final class WatchGatewayClient {
             req.httpBody = encodedBody
         }
 
-        var (data, resp, activeToken) = try await sendWithAuthRetry(
+        var (data, resp) = try await sendWithAuthRetry(
             url: primaryUrl,
             method: "POST",
-            token: token,
-            onRefreshToken: onRefreshToken,
             configure: configureSpeak
         )
 
@@ -560,16 +503,11 @@ final class WatchGatewayClient {
            let http = resp as? HTTPURLResponse,
            http.statusCode == 404,
            let fallbackUrl = URL(string: "\(base)/v1/voice/speak") {
-            let fallbackRes = try await sendWithAuthRetry(
+            (data, resp) = try await sendWithAuthRetry(
                 url: fallbackUrl,
                 method: "POST",
-                token: activeToken,
-                onRefreshToken: onRefreshToken,
                 configure: configureSpeak
             )
-            data = fallbackRes.0
-            resp = fallbackRes.1
-            activeToken = fallbackRes.2
         }
 
         try ensureSuccess(resp, data)

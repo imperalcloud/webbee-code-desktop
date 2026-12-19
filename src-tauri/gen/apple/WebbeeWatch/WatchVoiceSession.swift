@@ -34,7 +34,7 @@ final class WatchVoiceSession: NSObject, ObservableObject, AVAudioRecorderDelega
     @Published var conversationId: String? = nil
 
     private let authStore: WatchAuthStore
-    private let gateway = WatchGatewayClient()
+    private let gateway: WatchGatewayClient
 
     private var recorder: AVAudioRecorder?
     private var player: AVAudioPlayer?
@@ -56,6 +56,7 @@ final class WatchVoiceSession: NSObject, ObservableObject, AVAudioRecorderDelega
 
     init(authStore: WatchAuthStore) {
         self.authStore = authStore
+        self.gateway = WatchGatewayClient(authStore: authStore)
         super.init()
     }
 
@@ -251,7 +252,6 @@ final class WatchVoiceSession: NSObject, ObservableObject, AVAudioRecorderDelega
         }
         cleanupTempRecording()
 
-        let gatewayUrl = authStore.gatewayUrl
         let currentConvId = conversationId
         let continueLive = (mode == .live)
 
@@ -261,22 +261,10 @@ final class WatchVoiceSession: NSObject, ObservableObject, AVAudioRecorderDelega
         activeTask = Task { [weak self] in
             guard let self else { return }
             do {
-                guard let freshToken = await self.authStore.ensureFreshAccessToken(force: false),
-                      !freshToken.isEmpty else {
-                    throw WatchGatewayError.missingToken
-                }
-                let refreshCallback: @Sendable () async -> String? = { [weak self] in
-                    guard let self else { return nil }
-                    return await MainActor.run { self.authStore }.ensureFreshAccessToken(force: true)
-                }
-
                 let transcript = try await gateway.transcribe(
                     audioData: audioData,
                     filename: "watch.m4a",
-                    mimeType: "audio/mp4",
-                    token: freshToken,
-                    gatewayUrl: gatewayUrl,
-                    onRefreshToken: refreshCallback
+                    mimeType: "audio/mp4"
                 )
                 try Task.checkCancellation()
 
@@ -292,13 +280,9 @@ final class WatchVoiceSession: NSObject, ObservableObject, AVAudioRecorderDelega
                 self.lastUserText = transcript
                 self.phase = .thinking
 
-                let latestToken = await self.authStore.ensureFreshAccessToken(force: false) ?? freshToken
                 let reply = try await gateway.sendAndAwaitReply(
                     text: transcript,
-                    conversationId: currentConvId,
-                    token: latestToken,
-                    gatewayUrl: gatewayUrl,
-                    onRefreshToken: refreshCallback
+                    conversationId: currentConvId
                 )
                 try Task.checkCancellation()
 
@@ -308,15 +292,11 @@ final class WatchVoiceSession: NSObject, ObservableObject, AVAudioRecorderDelega
                 self.lastReplyText = reply.text
 
                 // Synthesize spoken answer
-                let ttsToken = await self.authStore.ensureFreshAccessToken(force: false) ?? latestToken
                 let ttsBytes = try await gateway.speakText(
                     text: reply.text,
-                    token: ttsToken,
-                    gatewayUrl: gatewayUrl,
                     mode: "live",
                     stream: true,
-                    turnId: reply.assistantMessageId,
-                    onRefreshToken: refreshCallback
+                    turnId: reply.assistantMessageId
                 )
                 try Task.checkCancellation()
 

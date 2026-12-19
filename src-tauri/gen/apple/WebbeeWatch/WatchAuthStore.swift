@@ -7,9 +7,17 @@ import WatchConnectivity
 /// Supports autonomous JWT refresh via `/v1/auth/refresh` using the synced `refresh_token`.
 @MainActor
 final class WatchAuthStore: NSObject, ObservableObject, WCSessionDelegate {
+    static let defaultGatewayUrl = "https://auth.imperal.io"
+
     @Published var accessToken: String = ""
     @Published var refreshToken: String = ""
-    @Published var gatewayUrl: String = "https://auth.imperal.io"
+    @Published var gatewayUrl: String = WatchAuthStore.defaultGatewayUrl
+
+    var normalizedGatewayUrl: String {
+        let trimmed = gatewayUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = trimmed.isEmpty ? Self.defaultGatewayUrl : trimmed
+        return base.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
     @Published var language: String = Locale.preferredLanguages.first?.lowercased().hasPrefix("ru") == true ? "ru" : "en"
     @Published var userEmail: String = ""
     @Published var isPhoneReachable: Bool = false
@@ -116,9 +124,7 @@ final class WatchAuthStore: NSObject, ObservableObject, WCSessionDelegate {
             guard let self else { return nil }
             let rt = self.refreshToken.trimmingCharacters(in: .whitespacesAndNewlines)
             if !rt.isEmpty {
-                let base = self.gatewayUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-                let cleanBase = (base.isEmpty ? "https://auth.imperal.io" : base)
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                let cleanBase = self.normalizedGatewayUrl
                 if let url = URL(string: "\(cleanBase)/v1/auth/refresh") {
                     var req = URLRequest(url: url)
                     req.httpMethod = "POST"

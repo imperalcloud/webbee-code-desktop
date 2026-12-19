@@ -214,6 +214,7 @@ fn single_request_path_in_apple_watch_swift() {
     swift_files.sort();
 
     let mut bearer_sites: Vec<String> = Vec::new();
+    let mut watch_violations: Vec<String> = Vec::new();
     for path in &swift_files {
         let rel = path
             .strip_prefix(&watch_dir)
@@ -229,6 +230,14 @@ fn single_request_path_in_apple_watch_swift() {
             if trimmed.contains("Bearer ") || trimmed.contains("\"Authorization\"") {
                 bearer_sites.push(format!("{rel}:{}: {trimmed}", idx + 1));
             }
+            if rel != "WatchAuthStore.swift" && rel != "WatchGatewayClient.swift" {
+                if trimmed.contains("ensureFreshAccessToken")
+                    || trimmed.contains("accessToken")
+                    || trimmed.contains("refreshToken")
+                {
+                    watch_violations.push(format!("[watch-token-leak] {rel}:{}: {trimmed}", idx + 1));
+                }
+            }
         }
     }
 
@@ -237,5 +246,11 @@ fn single_request_path_in_apple_watch_swift() {
         "Expected EXACTLY ONE Bearer Authorization site in WatchGatewayClient.swift, found {}:\n{}",
         bearer_sites.len(),
         bearer_sites.join("\n")
+    );
+    assert!(
+        watch_violations.is_empty(),
+        "Apple Watch callers outside WatchAuthStore/WatchGatewayClient must not access raw tokens ({}):\n{}",
+        watch_violations.len(),
+        watch_violations.join("\n")
     );
 }
