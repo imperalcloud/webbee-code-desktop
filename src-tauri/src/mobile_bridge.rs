@@ -129,11 +129,12 @@ pub fn end_live_activity() -> Result<bool, String> {
 #[cfg(mobile)]
 #[tauri::command]
 pub fn get_desktop_info() -> MobileRuntimeInfo {
+    let settings = crate::settings_store::load_settings_sync();
     MobileRuntimeInfo {
         app_name: "Webbee Mobile".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: std::env::consts::OS.to_string(),
-        panel_url: "https://panel.imperal.io".to_string(),
+        panel_url: settings.panel_url,
         mode: "native_mobile".to_string(),
     }
 }
@@ -141,5 +142,6 @@ pub fn get_desktop_info() -> MobileRuntimeInfo {
 #[cfg(mobile)]
 #[tauri::command]
 pub fn open_cloud_panel(app: AppHandle) -> Result<(), String> {
-    open_external_url(app, "https://panel.imperal.io".to_string())
+    let settings = crate::settings_store::load_settings_sync();
+    open_external_url(app, settings.panel_url)
 }

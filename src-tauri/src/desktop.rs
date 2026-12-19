@@ -11,7 +11,7 @@ use tauri::{
 };
 use tauri_plugin_opener::OpenerExt;
 
-pub const PANEL_URL: &str = "https://panel.imperal.io";
+pub use crate::gateway::DEFAULT_PANEL_URL as PANEL_URL;
 pub const MAIN_WINDOW_LABEL: &str = "main";
 pub const TOOLS_WINDOW_LABEL: &str = "desktop-tools";
 pub const CLOUD_PANEL_WINDOW_LABEL: &str = "cloud-panel";
@@ -229,7 +229,7 @@ pub fn is_panel_origin(url: &Url) -> bool {
     if !matches!(url.port(), None | Some(443)) {
         return false;
     }
-    matches!(url.host_str(), Some("panel.imperal.io"))
+    matches!(url.host_str(), Some(crate::gateway::DEFAULT_PANEL_HOST))
 }
 
 /// Strict allowlist for navigations kept inside the desktop WebView.
@@ -279,10 +279,7 @@ pub fn is_allowed_in_app_url(url: &Url) -> bool {
     };
 
     // Imperal Panel, Auth Gateway, and Imperal subdomains
-    if host == "panel.imperal.io"
-        || host == "auth.imperal.io"
-        || host == "imperal.io"
-        || host.ends_with(".imperal.io")
+    if crate::gateway::is_imperal_host(host)
         || (host == "tauri.localhost" && url.port().is_none())
     {
         return true;
@@ -431,14 +428,24 @@ pub fn normalize_tool_tab(tab: Option<&str>) -> &'static str {
     }
 }
 
-/// Lightweight, Shadow-DOM-isolated bridge injected into top-level https://panel.imperal.io.
+/// Build the Shadow-DOM-isolated bridge injected into the top-level Imperal Panel window,
+/// parameterized by the configured panel origin and Cargo package version (no hardcoded URL/version).
+pub fn build_desktop_bridge_js(panel_origin: &str) -> String {
+    let origin = panel_origin.trim().trim_end_matches('/');
+    let origin = if origin.is_empty() { PANEL_URL } else { origin };
+    DESKTOP_BRIDGE_JS
+        .replace("__IMPERAL_PANEL_ORIGIN__", origin)
+        .replace("__WEBBEE_APP_VERSION__", env!("CARGO_PKG_VERSION"))
+}
+
+/// Lightweight, Shadow-DOM-isolated bridge template injected into the top-level Imperal Panel window.
 /// Never alters panel DOM/hydration; exposes window.__WEBBEE_DESKTOP__, native hotkeys
 /// (Ctrl/Cmd+` for Terminal, Ctrl/Cmd+Shift+B for BYOLLM, Ctrl/Cmd+Shift+M for MCP),
 /// and a collapsible Imperal-styled floating pill in the bottom-right corner.
 pub const DESKTOP_BRIDGE_JS: &str = r#"
 (function () {
   if (window.top !== window.self) return;
-  if (window.location.origin !== 'https://panel.imperal.io') return;
+  if (window.location.origin !== '__IMPERAL_PANEL_ORIGIN__') return;
   if (window.__WEBBEE_DESKTOP_BOOTSTRAPPED__) return;
   window.__WEBBEE_DESKTOP_BOOTSTRAPPED__ = true;
 
@@ -455,7 +462,7 @@ pub const DESKTOP_BRIDGE_JS: &str = r#"
 
   var api = {
     isDesktop: true,
-    version: '0.1.0',
+    version: '__WEBBEE_APP_VERSION__',
     invoke: tauriInvoke,
     openTools: function (tab) {
       return tauriInvoke('open_desktop_tools', { tab: tab || 'terminal' });
@@ -755,7 +762,11 @@ pub fn open_cloud_panel(app: AppHandle) -> Result<(), String> {
         return Ok(());
     }
 
-    let panel_url = Url::parse(PANEL_URL).map_err(|e| e.to_string())?;
+    let configured_panel = crate::settings_store::load_settings_sync().panel_url;
+    let panel_url = Url::parse(&configured_panel)
+        .or_else(|_| Url::parse(PANEL_URL))
+        .map_err(|e| e.to_string())?;
+    let panel_origin = panel_url.origin().ascii_serialization();
     let app_handle_nav = app.clone();
     let app_handle_new = app.clone();
 
@@ -769,7 +780,7 @@ pub fn open_cloud_panel(app: AppHandle) -> Result<(), String> {
     .min_inner_size(900.0, 600.0)
     .resizable(true)
     .center()
-    .initialization_script(DESKTOP_BRIDGE_JS)
+    .initialization_script(&build_desktop_bridge_js(&panel_origin))
     .on_navigation(move |url| {
         if is_allowed_in_app_url(url) {
             true
@@ -811,12 +822,13 @@ pub fn open_cloud_panel(app: AppHandle) -> Result<(), String> {
 // hold up a sign-in (owner 12-18, Windows 11: the QR span forever)
 #[tauri::command(async)]
 pub fn get_desktop_info() -> DesktopInfo {
+    let configured_panel = crate::settings_store::load_settings_sync().panel_url;
     let (os_name, os_version, device_name) = device_identity();
     DesktopInfo {
         app_name: "Webbee Desktop".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: std::env::consts::OS.to_string(),
-        panel_url: PANEL_URL.to_string(),
+        panel_url: configured_panel,
         mode: "native_desktop".to_string(),
         os_name,
         os_version,
@@ -883,7 +895,10 @@ pub fn focus_panel_window(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub fn reload_panel(app: AppHandle) -> Result<(), String> {
-    let url = Url::parse(PANEL_URL).map_err(|e| e.to_string())?;
+    let configured_panel = crate::settings_store::load_settings_sync().panel_url;
+    let url = Url::parse(&configured_panel)
+        .or_else(|_| Url::parse(PANEL_URL))
+        .map_err(|e| e.to_string())?;
     if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         win.navigate(url)
             .map_err(|e| format!("Failed to reload panel: {}", e))?;

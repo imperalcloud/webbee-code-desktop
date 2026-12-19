@@ -222,11 +222,13 @@ public final class WebbeeIOSBridge: NSObject, WCSessionDelegate {
         return dirs
     }
 
+    private static let defaultGatewayUrl = "https://auth.imperal.io"
+
     private func loadAuthPayload() -> [String: Any] {
         let fm = FileManager.default
         var bestCreds: [String: Any]?
         var bestMtime: Date = .distantPast
-        var gatewayUrl = "https://auth.imperal.io"
+        var gatewayUrl = Self.defaultGatewayUrl
         var language = Locale.preferredLanguages.first?.lowercased().hasPrefix("ru") == true ? "ru" : "en"
 
         for dir in candidateDataDirectories() {

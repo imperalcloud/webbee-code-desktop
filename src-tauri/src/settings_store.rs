@@ -85,8 +85,8 @@ pub struct DesktopSettings {
 impl Default for DesktopSettings {
     fn default() -> Self {
         Self {
-            gateway_url: "https://auth.imperal.io".to_string(),
-            panel_url: "https://panel.imperal.io".to_string(),
+            gateway_url: crate::gateway::DEFAULT_GATEWAY_URL.to_string(),
+            panel_url: crate::gateway::DEFAULT_PANEL_URL.to_string(),
             theme: "system".to_string(),
             language: "en".to_string(),
             default_agent_mode: "default".to_string(),
@@ -124,7 +124,7 @@ pub fn validate_gateway_url(url: &str) -> Result<(), String> {
     match parsed.scheme() {
         "https" => Ok(()),
         "http" => {
-            if matches!(parsed.host_str(), Some("127.0.0.1" | "localhost")) {
+            if parsed.host_str().is_some_and(crate::gateway::is_loopback_host) {
                 Ok(())
             } else {
                 Err("HTTP gateway is only allowed for localhost or 127.0.0.1".to_string())
@@ -147,13 +147,13 @@ fn is_language_code(code: &str) -> bool {
 pub fn sanitize_settings(mut s: DesktopSettings) -> Result<DesktopSettings, String> {
     s.gateway_url = s.gateway_url.trim().trim_end_matches('/').to_string();
     if s.gateway_url.is_empty() {
-        s.gateway_url = "https://auth.imperal.io".to_string();
+        s.gateway_url = crate::gateway::DEFAULT_GATEWAY_URL.to_string();
     }
     validate_gateway_url(&s.gateway_url)?;
 
     s.panel_url = s.panel_url.trim().trim_end_matches('/').to_string();
     if s.panel_url.is_empty() {
-        s.panel_url = "https://panel.imperal.io".to_string();
+        s.panel_url = crate::gateway::DEFAULT_PANEL_URL.to_string();
     }
     validate_gateway_url(&s.panel_url)?;
 

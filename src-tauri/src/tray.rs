@@ -11,7 +11,6 @@ use tauri::{
 };
 
 pub const TRAY_ID: &str = "webbee-main-tray";
-const DEFAULT_GATEWAY_URL: &str = "https://auth.imperal.io";
 
 const MENU_STATUS: &str = "tray-byollm-status";
 const MENU_MODEL: &str = "tray-byollm-model";

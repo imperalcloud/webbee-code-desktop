@@ -12,14 +12,67 @@
 //! performs a single serialized refresh via `keychain::refresh_credentials_if_needed(gw, true)`
 //! and retries once automatically.
 
+use base64::Engine as _;
 use reqwest::{RequestBuilder, Response, StatusCode};
 use std::fmt;
+
+/// Canonical root domain for Imperal Cloud services.
+pub const IMPERAL_ROOT_DOMAIN: &str = "imperal.io";
+
+/// Canonical default production Imperal gateway host.
+pub const DEFAULT_GATEWAY_HOST: &str = "auth.imperal.io";
+
+/// Canonical default production Imperal panel host.
+pub const DEFAULT_PANEL_HOST: &str = "panel.imperal.io";
 
 /// Default production Imperal gateway URL when no custom override is stored.
 pub const DEFAULT_GATEWAY_URL: &str = "https://auth.imperal.io";
 
 /// Default production Imperal panel URL when no custom override is stored.
 pub const DEFAULT_PANEL_URL: &str = "https://panel.imperal.io";
+
+/// Returns true if `host` is `imperal.io` or any subdomain of `imperal.io` (case-insensitive).
+pub fn is_imperal_host(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    h == IMPERAL_ROOT_DOMAIN
+        || (h.len() > IMPERAL_ROOT_DOMAIN.len()
+            && h.ends_with(IMPERAL_ROOT_DOMAIN)
+            && h.as_bytes()[h.len() - IMPERAL_ROOT_DOMAIN.len() - 1] == b'.')
+}
+
+/// Returns true if `host` is a local loopback address (`localhost`, `127.0.0.1`, `::1`).
+pub fn is_loopback_host(host: &str) -> bool {
+    let h = host.trim().trim_start_matches('[').trim_end_matches(']');
+    h.eq_ignore_ascii_case("localhost") || h == "127.0.0.1" || h == "::1"
+}
+
+/// Returns true if `raw` begins with an `http://` or `https://` scheme.
+pub fn is_http_or_https(raw: &str) -> bool {
+    raw.starts_with("http://") || raw.starts_with("https://")
+}
+
+/// Single shared standard Base64 encoder backed by the `base64` crate.
+pub(crate) fn b64_encode(input: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(input)
+}
+
+/// Single shared Base64 decoder backed by the `base64` crate (accepts standard and URL-safe alphabets, ignoring whitespace and padding).
+pub(crate) fn b64_decode(input: &str) -> Result<Vec<u8>, String> {
+    let mut normalized = String::with_capacity(input.len());
+    for ch in input.chars() {
+        if ch.is_ascii_whitespace() || ch == '=' {
+            continue;
+        }
+        match ch {
+            '-' => normalized.push('+'),
+            '_' => normalized.push('/'),
+            _ => normalized.push(ch),
+        }
+    }
+    base64::engine::general_purpose::STANDARD_NO_PAD
+        .decode(normalized.as_bytes())
+        .map_err(|_| "Invalid base64 data".to_string())
+}
 
 /// Structured error from an authenticated gateway request.
 #[derive(Debug)]
@@ -68,19 +121,19 @@ impl From<GatewayError> for String {
 pub async fn resolve_gateway_url(override_url: Option<&str>) -> String {
     if let Some(u) = override_url
         .map(str::trim)
-        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .filter(|s| is_http_or_https(s))
     {
         return u.trim_end_matches('/').to_string();
     }
     if let Ok(env_url) = std::env::var("IMPERAL_GATEWAY_URL") {
         let trimmed = env_url.trim().trim_end_matches('/');
-        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        if is_http_or_https(trimmed) {
             return trimmed.to_string();
         }
     }
     let configured = crate::settings_store::load_settings_sync().gateway_url;
     let trimmed = configured.trim().trim_end_matches('/');
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+    if is_http_or_https(trimmed) {
         return trimmed.to_string();
     }
     if let Ok(creds) = crate::keychain::get_credentials().await {
@@ -88,7 +141,7 @@ pub async fn resolve_gateway_url(override_url: Option<&str>) -> String {
             .api_url
             .as_deref()
             .map(str::trim)
-            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+            .filter(|s| is_http_or_https(s))
         {
             return api_url.trim_end_matches('/').to_string();
         }

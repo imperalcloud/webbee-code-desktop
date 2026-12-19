@@ -42,8 +42,8 @@ pub(crate) fn validate_gateway_url(raw: &str) -> Result<Url, String> {
         .ok_or_else(|| "URL missing host".to_string())?
         .to_ascii_lowercase();
 
-    let is_imperal = host == "imperal.io" || host.ends_with(".imperal.io");
-    let is_loopback = host == "localhost" || host == "127.0.0.1" || host == "::1";
+    let is_imperal = crate::gateway::is_imperal_host(&host);
+    let is_loopback = crate::gateway::is_loopback_host(&host);
 
     match parsed.scheme() {
         "https" if is_imperal || is_loopback => Ok(parsed),
@@ -66,83 +66,29 @@ fn origin_from_url(url: &Url) -> String {
         Some(port) => format!(
             "{}://{}:{}",
             url.scheme(),
-            url.host_str().unwrap_or("auth.imperal.io"),
+            url.host_str().unwrap_or(crate::gateway::DEFAULT_GATEWAY_HOST),
             port
         ),
         None => format!(
             "{}://{}",
             url.scheme(),
-            url.host_str().unwrap_or("auth.imperal.io")
+            url.host_str().unwrap_or(crate::gateway::DEFAULT_GATEWAY_HOST)
         ),
     }
 }
 
 fn refresh_gateway_url_for(url: &Url) -> String {
     let host = url.host_str().unwrap_or("").to_ascii_lowercase();
-    if host == "localhost"
-        || host == "127.0.0.1"
-        || host == "::1"
-        || host.starts_with("auth.")
-    {
+    if crate::gateway::is_loopback_host(&host) || host.starts_with("auth.") {
         return origin_from_url(url);
     }
     let configured = crate::settings_store::load_settings_sync().gateway_url;
     let trimmed = configured.trim().trim_end_matches('/');
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+    if crate::gateway::is_http_or_https(trimmed) {
         trimmed.to_string()
     } else {
-        "https://auth.imperal.io".to_string()
+        crate::gateway::DEFAULT_GATEWAY_URL.to_string()
     }
-}
-
-fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
-    let mut out = Vec::with_capacity(input.len() * 3 / 4);
-    let mut buf: u32 = 0;
-    let mut bits: u8 = 0;
-    for b in input.bytes() {
-        let val = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' | b'\n' | b'\r' | b' ' | b'\t' => continue,
-            _ => return Err("Invalid base64 byte in request body".to_string()),
-        };
-        buf = (buf << 6) | (val as u32);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push(((buf >> bits) & 0xFF) as u8);
-        }
-    }
-    Ok(out)
-}
-
-fn base64_encode(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    let mut i = 0;
-    while i < bytes.len() {
-        let b0 = bytes[i] as u32;
-        let b1 = if i + 1 < bytes.len() { bytes[i + 1] as u32 } else { 0 };
-        let b2 = if i + 2 < bytes.len() { bytes[i + 2] as u32 } else { 0 };
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        out.push(if i + 1 < bytes.len() {
-            TABLE[((n >> 6) & 63) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if i + 2 < bytes.len() {
-            TABLE[(n & 63) as usize] as char
-        } else {
-            '='
-        });
-        i += 3;
-    }
-    out
 }
 
 fn build_proxy_request(
@@ -200,7 +146,7 @@ pub async fn gateway_http_request(req: GatewayHttpRequest) -> Result<GatewayHttp
         .map_err(|e| format!("HTTP client error: {}", e))?;
 
     let decoded_body: Option<Vec<u8>> = if let Some(ref b64) = req.body_base64 {
-        Some(base64_decode(b64)?)
+        Some(crate::gateway::b64_decode(b64)?)
     } else {
         req.body.as_ref().map(|s| s.as_bytes().to_vec())
     };
@@ -244,7 +190,7 @@ pub async fn gateway_http_request(req: GatewayHttpRequest) -> Result<GatewayHttp
             status,
             ok,
             headers: resp_headers,
-            body: base64_encode(&raw_bytes),
+            body: crate::gateway::b64_encode(&raw_bytes),
             is_base64: true,
         })
     } else {
