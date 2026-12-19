@@ -95,8 +95,20 @@ export async function invokeCommand<T = unknown>(
 
   switch (cmd) {
     // ─── Auth & Credentials ────────────────────────────────────────────
-    case 'get_credentials':
-      return { ...fallbackState.credentials } as unknown as T;
+    case 'get_session_summary': {
+      const signedIn = Boolean(
+        fallbackState.credentials.access_token || fallbackState.credentials.token
+      );
+      return {
+        signed_in: signedIn,
+        token_kind: signedIn ? 'desktop' : null,
+        email: fallbackState.credentials.email || null,
+        user_id: fallbackState.credentials.user_id || null,
+        nickname: fallbackState.credentials.nickname || null,
+        plan: fallbackState.credentials.plan || null,
+        plan_status: fallbackState.credentials.plan_status || null,
+      } as unknown as T;
+    }
 
     case 'save_credentials':
       Object.assign(fallbackState.credentials, (args.creds as Record<string, unknown>) || args);
@@ -106,15 +118,6 @@ export async function invokeCommand<T = unknown>(
       fallbackState.credentials.token = '';
       fallbackState.credentials.access_token = '';
       return { success: true } as unknown as T;
-
-    case 'check_auth_status':
-      return {
-        is_authenticated: Boolean(
-          fallbackState.credentials.access_token || fallbackState.credentials.token
-        ),
-        email: fallbackState.credentials.email,
-        plan: fallbackState.credentials.plan,
-      } as unknown as T;
 
     // ─── BYOLLM & MCP ──────────────────────────────────────────────────
     case 'start_openrouter_oauth_loopback':

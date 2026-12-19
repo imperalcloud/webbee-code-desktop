@@ -50,6 +50,20 @@ pub struct StoredCredentials {
     pub api_url: Option<String>,
 }
 
+/// Safe metadata snapshot of the stored sign-in returned to the WebView.
+/// Raw `access_token` / `refresh_token` never cross the Rust -> JS IPC boundary.
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq)]
+pub struct SessionSummary {
+    pub signed_in: bool,
+    pub token_kind: Option<String>,
+    pub email: Option<String>,
+    pub user_id: Option<String>,
+    pub nickname: Option<String>,
+    pub plan: Option<String>,
+    pub plan_status: Option<String>,
+    pub api_url: Option<String>,
+}
+
 fn get_imperal_dir() -> Option<PathBuf> {
     #[cfg(any(target_os = "ios", target_os = "android"))]
     {
@@ -603,12 +617,40 @@ fn persist() {
     }
 }
 
-#[tauri::command]
+/// Internal Rust-only credential loader (used solely by `keychain.rs` and `gateway.rs`).
 pub async fn get_credentials() -> Result<StoredCredentials, String> {
     if let Some(c) = held_sign_in() {
         return Ok(c);
     }
     tokio::task::spawn_blocking(load_session).await.map_err(|e| e.to_string())?
+}
+
+/// Safe session summary for the WebView: returns profile + `token_kind` + resolved `user_id`
+/// without exposing `access_token` or `refresh_token` across IPC.
+#[tauri::command]
+pub async fn get_session_summary() -> Result<SessionSummary, String> {
+    let creds = get_credentials().await?;
+    let signed_in = has_token(&creds);
+    if !signed_in {
+        return Ok(SessionSummary::default());
+    }
+    let user_id = creds
+        .user_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| jwt_user_id(&creds.access_token));
+    Ok(SessionSummary {
+        signed_in: true,
+        token_kind: token_kind(&creds.access_token),
+        email: creds.email,
+        user_id,
+        nickname: creds.nickname,
+        plan: creds.plan,
+        plan_status: creds.plan_status,
+        api_url: creds.api_url,
+    })
 }
 
 #[tauri::command]

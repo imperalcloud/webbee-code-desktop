@@ -143,13 +143,32 @@ fn single_token_holder_in_rust_keychain_only() {
         let lines = rust_prod_lines(&content);
 
         // 1. No module outside keychain.rs and gateway.rs may call refresh_credentials_if_needed
-        //    directly to manage auth retries.
-        if rel != "keychain.rs" && rel != "gateway.rs" && rel != "lib.rs" {
+        //    or get_credentials directly (or register get_credentials as a Tauri IPC command).
+        if rel != "keychain.rs" && rel != "gateway.rs" {
             for (line_no, code) in &lines {
                 if code.contains("refresh_credentials_if_needed(") {
                     violations.push(format!(
                         "[direct-refresh] {rel}:{line_no}: {}",
                         code.trim()
+                    ));
+                }
+                if code.contains("get_credentials") {
+                    violations.push(format!(
+                        "[direct-credentials-read] {rel}:{line_no}: {}",
+                        code.trim()
+                    ));
+                }
+            }
+        }
+        if rel == "keychain.rs" {
+            for idx in 0..lines.len() {
+                if lines[idx].1.contains("pub async fn get_credentials(")
+                    && idx > 0
+                    && lines[idx - 1].1.contains("tauri::command")
+                {
+                    violations.push(format!(
+                        "[ipc-raw-token-leak] {rel}:{}: get_credentials must not be a #[tauri::command]",
+                        lines[idx].0
                     ));
                 }
             }

@@ -1,4 +1,4 @@
-import { gatewayFetch, invokeCommand, isTauriEnvironment } from './bridge';
+import { gatewayFetch, invokeCommand, isTauriEnvironment, listenEvent } from './bridge';
 import { beginGlobalLoading } from './globalLoading';
 import { getClientSurface } from '../features/mobile/platform';
 import { pairingClientInfo } from './deviceInfo';
@@ -298,13 +298,6 @@ class ApiClient {
     }
 
     return { pending: false, error: `HTTP ${response.status}` };
-  }
-
-  async refreshToken(refreshToken: string): Promise<AuthTokenResponse> {
-    return this.request<AuthTokenResponse>('/v1/auth/refresh', {
-      method: 'POST',
-      body: JSON.stringify({ refresh_token: refreshToken }),
-    });
   }
 
   /**
@@ -835,6 +828,113 @@ class ApiClient {
     } = {}
   ): Promise<string> {
     const { signal, onChunk, onFrame, onError, onDone } = options;
+    let fullText = '';
+
+    const handleDataPayload = (dataStr: string) => {
+      if (!dataStr || dataStr === '[DONE]') return;
+      try {
+        const parsed = JSON.parse(dataStr);
+        const ftype = String(parsed.type || parsed.kind || '');
+        // text pieces stream into the answer; every other frame goes to the run view as in the terminal
+        if (ftype && !['token', 'delta', 'text', 'content', 'chunk'].includes(ftype) && onFrame) {
+          onFrame({ ...parsed, kind: parsed.kind || parsed.type });
+          return;
+        }
+        const delta = parsed.delta || parsed.text || parsed.content || '';
+        if (delta) {
+          fullText += delta;
+          onChunk?.(delta);
+        }
+      } catch {
+        fullText += dataStr;
+        onChunk?.(dataStr);
+      }
+    };
+
+    if (isTauriEnvironment()) {
+      const streamId = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      const cleanup: { unlisten: (() => void) | null; abortListener: (() => void) | null } = {
+        unlisten: null,
+        abortListener: null,
+      };
+      try {
+        if (signal?.aborted) {
+          throw signal.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError');
+        }
+        return await new Promise<string>((resolve, reject) => {
+          let settled = false;
+          const finishResolve = () => {
+            if (settled) return;
+            settled = true;
+            onDone?.();
+            resolve(fullText);
+          };
+          const finishReject = (err: unknown, aborted = false) => {
+            if (settled) return;
+            settled = true;
+            if (aborted) {
+              reject(err);
+              return;
+            }
+            const errorObj = err instanceof Error ? err : new Error(String(err));
+            onError?.(errorObj);
+            reject(errorObj);
+          };
+
+          cleanup.abortListener = () => {
+            void invokeCommand('agent_stop_session_stream', { stream_id: streamId }).catch(() => {});
+            finishReject(
+              signal?.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError'),
+              true
+            );
+          };
+          signal?.addEventListener('abort', cleanup.abortListener, { once: true });
+
+          void listenEvent<{
+            stream_id?: string;
+            event?: string;
+            raw?: string;
+            data?: Record<string, unknown>;
+            error?: string;
+          }>('agent_session_stream_event', (evt) => {
+            if (!evt || evt.stream_id !== streamId) return;
+            if (evt.event === 'data') {
+              handleDataPayload(String(evt.raw ?? ''));
+            } else if (evt.event === 'json' && evt.data) {
+              const reply = String(evt.data.reply || evt.data.content || evt.data.text || '');
+              if (reply) {
+                fullText += reply;
+                onChunk?.(reply);
+              }
+            } else if (evt.event === 'done') {
+              finishResolve();
+            } else if (evt.event === 'error') {
+              finishReject(new Error(String(evt.error || 'Session message failed')));
+            }
+          })
+            .then((off) => {
+              cleanup.unlisten = off;
+              if (settled) {
+                off();
+                return;
+              }
+              return invokeCommand('agent_start_session_stream', {
+                session_id: sessionId,
+                message,
+                stream_id: streamId,
+                gateway_url: this.baseUrl,
+              });
+            })
+            .catch((err) => {
+              finishReject(err);
+            });
+        });
+      } finally {
+        if (cleanup.abortListener) signal?.removeEventListener('abort', cleanup.abortListener);
+        cleanup.unlisten?.();
+      }
+    }
+
     const url = `${this.baseUrl}/v1/agent/sessions/${encodeURIComponent(sessionId)}/message`;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -856,7 +956,6 @@ class ApiClient {
       if (response.body && typeof response.body.getReader === 'function') {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
-        let fullText = '';
         let buffer = '';
 
         const abortHandler = () => {
@@ -879,27 +978,7 @@ class ApiClient {
             for (const line of lines) {
               const trimmed = line.trim();
               if (trimmed.startsWith('data:')) {
-                const dataStr = trimmed.slice(5).trim();
-                if (dataStr === '[DONE]') continue;
-                try {
-                  const parsed = JSON.parse(dataStr);
-                  const ftype = String(parsed.type || parsed.kind || '');
-                  // text pieces stream into the answer; every other frame goes to the run view as in the terminal
-                  if (ftype && !['token', 'delta', 'text', 'content', 'chunk'].includes(ftype) && onFrame) {
-                    onFrame({ ...parsed, kind: parsed.kind || parsed.type });
-                    continue;
-                  }
-                  const delta = parsed.delta || parsed.text || parsed.content || '';
-                  if (delta) {
-                    fullText += delta;
-                    onChunk?.(delta);
-                  }
-                } catch {
-                  if (dataStr) {
-                    fullText += dataStr;
-                    onChunk?.(dataStr);
-                  }
-                }
+                handleDataPayload(trimmed.slice(5).trim());
               }
             }
           }
@@ -1871,27 +1950,34 @@ class ApiClient {
     });
   }
 
-  async getStoredCredentials(): Promise<{ token: string; email: string; nickname?: string; plan?: string; plan_status?: string; user_id?: string } | null> {
-    const { invokeCommand } = await import('./bridge');
-    const creds = await invokeCommand<{
-      access_token?: string;
-      token?: string;
-      email?: string;
-      nickname?: string;
-      plan?: string;
-      plan_status?: string;
-      user_id?: string;
-    }>('get_credentials');
-    
-    const token = creds?.access_token || creds?.token;
-    if (token) {
+  async getStoredCredentials(): Promise<{
+    signed_in: boolean;
+    token_kind?: string | null;
+    email: string;
+    nickname?: string;
+    plan?: string;
+    plan_status?: string;
+    user_id?: string;
+  } | null> {
+    const summary = await invokeCommand<{
+      signed_in?: boolean;
+      token_kind?: string | null;
+      email?: string | null;
+      nickname?: string | null;
+      plan?: string | null;
+      plan_status?: string | null;
+      user_id?: string | null;
+    }>('get_session_summary');
+
+    if (summary?.signed_in) {
       return {
-        token,
-        email: creds.email || '',
-        nickname: creds.nickname,
-        plan: creds.plan,
-        plan_status: creds.plan_status,
-        user_id: creds.user_id,
+        signed_in: true,
+        token_kind: summary.token_kind ?? null,
+        email: summary.email || '',
+        nickname: summary.nickname || undefined,
+        plan: summary.plan || undefined,
+        plan_status: summary.plan_status || undefined,
+        user_id: summary.user_id || undefined,
       };
     }
     return null;

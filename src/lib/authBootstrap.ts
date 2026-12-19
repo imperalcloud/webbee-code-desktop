@@ -1,10 +1,11 @@
 import { ApiRequestError } from './api';
-import { tokenKind, tokenSubject } from './deviceInfo';
 import type { DesktopWalletSummary } from '@imperal/ui-kit/shell';
 import type { UserAccount } from '@imperal/ui-kit/work';
 
 export interface StoredBootCredentials {
-  token: string;
+  signed_in: boolean;
+  /** Token kind marker extracted inside Rust (`keychain::token_kind`), e.g. "desktop" | "ios" | null. */
+  token_kind?: string | null;
   email: string;
   nickname?: string;
   plan?: string;
@@ -68,9 +69,8 @@ export function isAuthRejectionError(err: unknown): boolean {
 /** The profile saved with the sign-in, when it names a real account (id and email); null otherwise - the app never
  *  makes up an account (it once showed "user@imperal.io" on plan "pro" when the network was down). */
 export function storedProfile(creds: StoredBootCredentials): UserAccount | null {
-  // a record saved without the id (an older version) still names the account: the sign-in's own subject is the
-  // imperal id (gateway claims.py; owner 12-18: a team member's start waited on the network and timed out)
-  const userId = creds.user_id?.trim() || tokenSubject(creds.token) || undefined;
+  // Rust get_session_summary already resolves user_id from stored metadata or JWT subject claim
+  const userId = creds.user_id?.trim() || undefined;
   const email = creds.email?.trim();
   if (!userId || !email) return null;
   return {
@@ -98,14 +98,14 @@ export async function resolveBootAuthSession(client: AuthBootstrapClient): Promi
     if (text.includes('KEYCHAIN_REFUSED')) return { user: null, wallet: null, keychain: 'refused' };
     throw err;
   }
-  if (!creds || !creds.token) {
+  if (!creds || !creds.signed_in) {
     return { user: null, wallet: null };
   }
 
   // 2026-12-12 money-gate fix: a token without a kind marker came from the old sign-in, which the gateway could
   // not tell from the browser panel, so it could release money; agents running inside this app use the same
   // token. Such a sign-in is replaced once by a fresh one that names this app (desktop / ios).
-  if (tokenKind(creds.token) === null && storageGet(UNMARKED_REAUTH_KEY) === null) {
+  if ((creds.token_kind ?? null) === null && storageGet(UNMARKED_REAUTH_KEY) === null) {
     storageSet(UNMARKED_REAUTH_KEY, new Date().toISOString());
     await client.clearStoredCredentials();
     return { user: null, wallet: null, reauthReason: 'unmarked_token' };

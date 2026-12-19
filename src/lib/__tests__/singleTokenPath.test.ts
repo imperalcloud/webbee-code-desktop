@@ -72,6 +72,10 @@ describe('Single Token Holder & Single Request Path (TypeScript window)', () => 
       { tag: 'setToken', re: /\bsetToken\s*\(/ },
       { tag: 'getToken', re: /\bgetToken\s*\(/ },
       { tag: 'direct-refresh', re: /['"]refresh_stored_credentials['"]/ },
+      { tag: 'raw-get-credentials', re: /['"]get_credentials['"]/ },
+      { tag: 'dead-check-auth-status', re: /['"]check_auth_status['"]/ },
+      { tag: 'ts-refresh-token', re: /\brefreshToken\s*\(/ },
+      { tag: 'ts-jwt-decode', re: /\b(?:tokenKind|tokenSubject)\s*\(/ },
     ];
     for (const file of files) {
       const rel = path.relative(SRC_ROOT, file).replace(/\\/g, '/');

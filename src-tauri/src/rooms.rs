@@ -1282,6 +1282,202 @@ pub async fn chat_stop_turn_stream(assistant_message_id: Option<String>) -> Resu
     Ok(true)
 }
 
+fn active_agent_session_streams() -> &'static Mutex<HashMap<String, JoinHandle<()>>> {
+    static STREAMS: OnceLock<Mutex<HashMap<String, JoinHandle<()>>>> = OnceLock::new();
+    STREAMS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn agent_start_session_stream(
+    app: AppHandle,
+    session_id: String,
+    message: String,
+    stream_id: String,
+    gateway_url: Option<String>,
+) -> Result<bool, String> {
+    validate_safe_id(&session_id, "session_id")?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
+    crate::gateway::ensure_signed_in(&gw).await?;
+
+    if let Ok(mut map) = active_agent_session_streams().lock() {
+        if let Some(prev) = map.remove(&stream_id) {
+            prev.abort();
+        }
+    }
+
+    let sid = session_id.clone();
+    let stid = stream_id.clone();
+    let app_clone = app.clone();
+    let handle = tokio::spawn(async move {
+        let client = match build_sse_http_client() {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = app_clone.emit(
+                    "agent_session_stream_event",
+                    json!({ "session_id": sid, "stream_id": stid, "event": "error", "error": e }),
+                );
+                return;
+            }
+        };
+        let url = format!("{}/v1/agent/sessions/{}/message", gw, sid);
+        let body = json!({ "message": message, "stream": true });
+        let resp_res = crate::gateway::send_authed_raw(&gw, || {
+            Ok(client
+                .post(&url)
+                .header("Content-Type", "application/json")
+                .header("Accept", "text/event-stream, application/json")
+                .header("X-Imperal-Surface", runtime_chat_surface())
+                .json(&body))
+        })
+        .await;
+
+        let mut resp = match resp_res {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = app_clone.emit(
+                    "agent_session_stream_event",
+                    json!({
+                        "session_id": sid,
+                        "stream_id": stid,
+                        "event": "error",
+                        "error": format!("Session message failed: {}", e),
+                    }),
+                );
+                if let Ok(mut map) = active_agent_session_streams().lock() {
+                    map.remove(&stid);
+                }
+                return;
+            }
+        };
+
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let _ = app_clone.emit(
+                "agent_session_stream_event",
+                json!({
+                    "session_id": sid,
+                    "stream_id": stid,
+                    "event": "error",
+                    "error": format!("Session message failed with HTTP {}", status),
+                }),
+            );
+            if let Ok(mut map) = active_agent_session_streams().lock() {
+                map.remove(&stid);
+            }
+            return;
+        }
+
+        let is_sse = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(|ct| ct.to_ascii_lowercase().contains("text/event-stream"))
+            .unwrap_or(true);
+
+        if !is_sse {
+            let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+            let _ = app_clone.emit(
+                "agent_session_stream_event",
+                json!({ "session_id": sid, "stream_id": stid, "event": "json", "data": payload }),
+            );
+            let _ = app_clone.emit(
+                "agent_session_stream_event",
+                json!({ "session_id": sid, "stream_id": stid, "event": "done" }),
+            );
+            if let Ok(mut map) = active_agent_session_streams().lock() {
+                map.remove(&stid);
+            }
+            return;
+        }
+
+        let mut buffer = String::new();
+        loop {
+            match resp.chunk().await {
+                Ok(Some(chunk)) => {
+                    buffer.push_str(&String::from_utf8_lossy(&chunk));
+                    while let Some(pos) = buffer.find('\n') {
+                        let line = buffer[..pos].trim().to_string();
+                        buffer.drain(..=pos);
+                        if let Some(rest) = line.strip_prefix("data:") {
+                            let data_str = rest.trim();
+                            if !data_str.is_empty() && data_str != "[DONE]" {
+                                let _ = app_clone.emit(
+                                    "agent_session_stream_event",
+                                    json!({
+                                        "session_id": sid,
+                                        "stream_id": stid,
+                                        "event": "data",
+                                        "raw": data_str,
+                                    }),
+                                );
+                            }
+                        }
+                    }
+                }
+                Ok(None) => {
+                    let trailing = buffer.trim();
+                    if let Some(rest) = trailing.strip_prefix("data:") {
+                        let data_str = rest.trim();
+                        if !data_str.is_empty() && data_str != "[DONE]" {
+                            let _ = app_clone.emit(
+                                "agent_session_stream_event",
+                                json!({
+                                    "session_id": sid,
+                                    "stream_id": stid,
+                                    "event": "data",
+                                    "raw": data_str,
+                                }),
+                            );
+                        }
+                    }
+                    let _ = app_clone.emit(
+                        "agent_session_stream_event",
+                        json!({ "session_id": sid, "stream_id": stid, "event": "done" }),
+                    );
+                    break;
+                }
+                Err(e) => {
+                    let _ = app_clone.emit(
+                        "agent_session_stream_event",
+                        json!({
+                            "session_id": sid,
+                            "stream_id": stid,
+                            "event": "error",
+                            "error": e.to_string(),
+                        }),
+                    );
+                    break;
+                }
+            }
+        }
+
+        if let Ok(mut map) = active_agent_session_streams().lock() {
+            map.remove(&stid);
+        }
+    });
+
+    if let Ok(mut map) = active_agent_session_streams().lock() {
+        map.insert(stream_id, handle);
+    }
+    Ok(true)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn agent_stop_session_stream(stream_id: Option<String>) -> Result<bool, String> {
+    if let Ok(mut map) = active_agent_session_streams().lock() {
+        if let Some(id) = stream_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(h) = map.remove(id) {
+                h.abort();
+            }
+        } else {
+            for (_id, h) in map.drain() {
+                h.abort();
+            }
+        }
+    }
+    Ok(true)
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_cloud_user_settings(gateway_url: Option<String>) -> Result<Value, String> {
     let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;

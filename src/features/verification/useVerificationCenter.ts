@@ -1,6 +1,5 @@
 import { isLiveConfirmation } from '@imperal/ui-kit/work';
 import { canReleaseOnThisDevice, needsDeviceRelease, signDecision, signWaitingKeyApproval } from '../../lib/deviceRelease';
-import { tokenSubject } from '../../lib/deviceInfo';
 import { isTauriEnvironment, listenEvent } from '../../lib/bridge';
 import { playWebbeeNotificationSound, sendWebbeeOsNotification } from '../../lib/notifications';
 
@@ -511,7 +510,7 @@ export function useVerificationCenter(
     }));
   }, []);
 
-  const signingAccount = userId?.trim() || tokenSubject(token);
+  const signingAccount = userId?.trim() || null;
   const approvePendingDeviceKey = useCallback(
     async (pendingId: string) => {
       if (!signingAccount) throw new Error(tx('unifiedSecurityCenter.approve_device_key_failed'));

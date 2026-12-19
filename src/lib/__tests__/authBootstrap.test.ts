@@ -2,15 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ApiRequestError } from '../api';
 import { resolveBootAuthSession, verifyStoredSession, storedProfile, UNMARKED_REAUTH_KEY, type AuthBootstrapClient } from '../authBootstrap';
 
-/** A JWT-shaped string whose payload carries the given claims (signature not checked on the client). */
-function fakeJwt(claims: Record<string, unknown>): string {
-  const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  return `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64(claims)}.sig`;
-}
-
-const MARKED = fakeJwt({ sub: 'imp_u_123', token_use: 'desktop' });
-const UNMARKED = fakeJwt({ sub: 'imp_u_123' });
-
 // the test runtime's localStorage has no clear(): drop only the key this suite sets
 const memoryStore = new Map<string, string>();
 beforeEach(() => {
@@ -25,7 +16,8 @@ beforeEach(() => {
 function makeClient(overrides: Partial<AuthBootstrapClient> = {}): AuthBootstrapClient {
   return {
     getStoredCredentials: vi.fn().mockResolvedValue({
-      token: MARKED,
+      signed_in: true,
+      token_kind: 'desktop',
       email: 'admin@imperal.io',
       nickname: 'Admin',
       plan: 'pro',
@@ -77,9 +69,14 @@ describe('resolveBootAuthSession - the start opens without the network', () => {
     expect(client.getMe).not.toHaveBeenCalled();
   });
 
-  it('an old record without the account id names it from the sign-in itself and opens with no request', async () => {
+  it('a session summary whose user_id was extracted from the JWT in Rust opens with no request', async () => {
     const client = makeClient({
-      getStoredCredentials: vi.fn().mockResolvedValue({ token: MARKED, email: 'admin@imperal.io' }),
+      getStoredCredentials: vi.fn().mockResolvedValue({
+        signed_in: true,
+        token_kind: 'desktop',
+        email: 'admin@imperal.io',
+        user_id: 'imp_u_123',
+      }),
       getMe: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
     });
     const result = await resolveBootAuthSession(client);
@@ -90,20 +87,32 @@ describe('resolveBootAuthSession - the start opens without the network', () => {
 
   it('a record with no email still asks the server, without waiting for the wallet; no network -> signed out', async () => {
     const client = makeClient({
-      getStoredCredentials: vi.fn().mockResolvedValue({ token: MARKED, email: '' }),
+      getStoredCredentials: vi.fn().mockResolvedValue({
+        signed_in: true,
+        token_kind: 'desktop',
+        email: '',
+        user_id: 'imp_u_123',
+      }),
       getMe: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
     });
     expect(await resolveBootAuthSession(client)).toEqual({ user: null, wallet: null });
-    expect(storedProfile({ token: MARKED, email: '' })).toBeNull();
-    expect(storedProfile({ token: 'not-a-jwt', email: 'admin@imperal.io' })).toBeNull();
-    const ok = makeClient({ getStoredCredentials: vi.fn().mockResolvedValue({ token: MARKED, email: '' }) });
+    expect(storedProfile({ signed_in: true, token_kind: 'desktop', email: '', user_id: 'imp_u_123' })).toBeNull();
+    expect(storedProfile({ signed_in: true, token_kind: 'desktop', email: 'admin@imperal.io' })).toBeNull();
+    const ok = makeClient({
+      getStoredCredentials: vi.fn().mockResolvedValue({
+        signed_in: true,
+        token_kind: 'desktop',
+        email: '',
+        user_id: 'imp_u_123',
+      }),
+    });
     await resolveBootAuthSession(ok);
     expect(ok.getWallet).not.toHaveBeenCalled();
   });
 
   // money-gate fix 2026-12-12: an unmarked token (old sign-in, looked like the browser panel) is replaced once
   it('asks for a fresh sign-in once when the stored token carries no kind marker', async () => {
-    const stored = { token: UNMARKED, email: 'admin@imperal.io', user_id: 'imp_u_123' };
+    const stored = { signed_in: true, token_kind: null, email: 'admin@imperal.io', user_id: 'imp_u_123' };
     const first = makeClient({ getStoredCredentials: vi.fn().mockResolvedValue(stored) });
 
     const r1 = await resolveBootAuthSession(first);
