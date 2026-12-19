@@ -225,12 +225,10 @@ async fn uv_program() -> Result<PathBuf, String> {
     let asset = format!("uv-{}.{}", target, ext);
     let base = format!("https://github.com/astral-sh/uv/releases/download/{}/{}", UV_VERSION, asset);
     let want = UV_SHA256.iter().find(|(t, _)| *t == target).map(|(_, h)| h.to_string()).ok_or("no pinned uv for this computer")?;
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(300)).build().map_err(|e| e.to_string())?;
+    let client = crate::gateway::http_client_with_timeout(300)?;
     let bytes = client.get(&base).send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string())?;
-    let mut h = crate::updater::StreamingSha256::new();
-    h.update(&bytes);
-    let got = h.finalize_hex();
+    let got = crate::gateway::sha256_hex(&bytes);
     if want.len() != 64 || got != want {
         return Err(format!("the uv download did not match its sha256 ({} vs {})", got, want));
     }
@@ -267,7 +265,7 @@ async fn installed_version() -> String {
 
 /// the newest released webbee on PyPI ("" when it cannot be read - offline)
 async fn newest_version() -> String {
-    let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(30)).build() else { return String::new() };
+    let Ok(client) = crate::gateway::http_client_with_timeout(30) else { return String::new() };
     let Ok(resp) = client.get(PYPI_WEBBEE).send().await else { return String::new() };
     let Ok(v) = resp.json::<Value>().await else { return String::new() };
     v.pointer("/info/version").and_then(|x| x.as_str()).unwrap_or("").to_string()
@@ -277,8 +275,7 @@ async fn newest_version() -> String {
 /// publish workflow, and the file's sha256 is the one the attestation signed and the one PyPI lists. Anything else is
 /// refused - nothing unproven is installed.
 async fn attested_wheel(version: &str) -> Result<PathBuf, String> {
-    use base64::Engine;
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(300)).build().map_err(|e| e.to_string())?;
+    let client = crate::gateway::http_client_with_timeout(300)?;
     let meta: Value = client.get(format!("https://pypi.org/pypi/webbee/{}/json", version)).send().await
         .map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
     let wheel = meta["urls"].as_array().and_then(|a| a.iter().find(|u| u["packagetype"] == "bdist_wheel"))
@@ -294,14 +291,12 @@ async fn attested_wheel(version: &str) -> Result<PathBuf, String> {
         .header("Accept", "application/vnd.pypi.integrity.v1+json")
         .send().await.map_err(|e| e.to_string())?
         .json().await.map_err(|_| format!("webbee {} has no publication proof on PyPI - not installed", version))?;
-    if !provenance_names_us(&prov, &listed, &file, |s| base64::engine::general_purpose::STANDARD.decode(s).ok()) {
+    if !provenance_names_us(&prov, &listed, &file, |s| crate::gateway::b64_decode(s).ok()) {
         return Err(format!("webbee {} is not proven to come from {} ({}) - not installed", version, WEBBEE_REPOSITORY, WEBBEE_WORKFLOW));
     }
     let bytes = client.get(&url).send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string())?;
-    let mut h = crate::updater::StreamingSha256::new();
-    h.update(&bytes);
-    if h.finalize_hex() != listed {
+    if crate::gateway::sha256_hex(&bytes) != listed {
         return Err("the webbee download did not match its proven sha256 - not installed".into());
     }
     let dir = tools_home().join("downloads");

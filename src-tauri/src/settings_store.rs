@@ -13,7 +13,6 @@ static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 pub fn set_app_data_dir(dir: PathBuf) {
     let _ = APP_DATA_DIR.set(dir);
 }
-use url::Url;
 
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
@@ -119,19 +118,7 @@ impl Default for DesktopSettings {
 }
 
 pub fn validate_gateway_url(url: &str) -> Result<(), String> {
-    let trimmed = url.trim();
-    let parsed = Url::parse(trimmed).map_err(|_| "Invalid gateway URL format".to_string())?;
-    match parsed.scheme() {
-        "https" => Ok(()),
-        "http" => {
-            if parsed.host_str().is_some_and(crate::gateway::is_loopback_host) {
-                Ok(())
-            } else {
-                Err("HTTP gateway is only allowed for localhost or 127.0.0.1".to_string())
-            }
-        }
-        _ => Err("Gateway URL must use https:// or local http://127.0.0.1".to_string()),
-    }
+    crate::gateway::validate_configured_url(url).map(|_| ())
 }
 
 /// A BCP 47 language tag in its simple form: a 2-3 letter language, then optional 2-8 letter/digit subtags

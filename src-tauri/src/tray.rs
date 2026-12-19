@@ -383,10 +383,7 @@ fn offline_fallback_snapshot(prev: Option<TrayByollmSnapshot>, err: String) -> T
 }
 
 async fn fetch_byollm_snapshot(prev: Option<TrayByollmSnapshot>) -> TrayByollmSnapshot {
-    let client = match reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
-        .build()
-    {
+    let client = match crate::gateway::http_client_with_timeout(8) {
         Ok(c) => c,
         Err(e) => return offline_fallback_snapshot(prev, format!("HTTP init failed: {}", e)),
     };
@@ -447,9 +444,7 @@ fn gateway_error_text(code: u16, val: &serde_json::Value) -> String {
 }
 
 async fn test_active_byollm_connection(provider: &str, model: &str) -> Result<String, String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
+    let client = crate::gateway::http_client_with_timeout(20)
         .map_err(|e| truncate_menu_text(&format!("HTTP init failed: {}", e), 72))?;
     // the tray tests the active (main) model: the gateway's stage 3 is the kernel's own forced tool call
     let mut payload = serde_json::json!({ "provider": provider, "slot": "main_model" });

@@ -113,51 +113,15 @@ pub fn message_time(m: &Value) -> Option<String> {
 }
 
 fn build_voice_http_client() -> Result<Client, String> {
-    static VOICE_CLIENT: OnceLock<Client> = OnceLock::new();
-    if let Some(c) = VOICE_CLIENT.get() {
-        return Ok(c.clone());
-    }
-    let built = Client::builder()
-        .timeout(Duration::from_secs(45))
-        .connect_timeout(Duration::from_secs(10))
-        .pool_idle_timeout(Duration::from_secs(90))
-        .pool_max_idle_per_host(8)
-        .tcp_nodelay(true)
-        .build()
-        .map_err(|e| e.to_string())?;
-    let _ = VOICE_CLIENT.set(built.clone());
-    Ok(VOICE_CLIENT.get().cloned().unwrap_or(built))
+    crate::gateway::voice_http_client()
 }
 
 pub(crate) fn build_http_client() -> Result<Client, String> {
-    static SHARED_CLIENT: OnceLock<Client> = OnceLock::new();
-    if let Some(c) = SHARED_CLIENT.get() {
-        return Ok(c.clone());
-    }
-    let created = Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(25))
-        .pool_idle_timeout(Duration::from_secs(90))
-        .pool_max_idle_per_host(8)
-        .tcp_keepalive(Duration::from_secs(30))
-        .build()
-        .map_err(|e| e.to_string())?;
-    Ok(SHARED_CLIENT.get_or_init(|| created).clone())
+    crate::gateway::http_client()
 }
 
 pub(crate) fn build_sse_http_client() -> Result<Client, String> {
-    static SHARED_SSE_CLIENT: OnceLock<Client> = OnceLock::new();
-    if let Some(c) = SHARED_SSE_CLIENT.get() {
-        return Ok(c.clone());
-    }
-    let created = Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .pool_idle_timeout(Duration::from_secs(90))
-        .pool_max_idle_per_host(4)
-        .tcp_keepalive(Duration::from_secs(30))
-        .build()
-        .map_err(|e| e.to_string())?;
-    Ok(SHARED_SSE_CLIENT.get_or_init(|| created).clone())
+    crate::gateway::sse_http_client()
 }
 
 fn first_non_empty_str(v: &Value, keys: &[&str]) -> Option<String> {
@@ -2890,10 +2854,7 @@ pub async fn voice_transcribe_audio(
     body.extend_from_slice(&bytes);
     body.extend_from_slice(format!("\r\n--{}--\r\n", boundary).as_bytes());
 
-    let client = Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::gateway::proxy_http_client()?;
     let url = format!("{}/v1/voice/stt", gw);
     let content_type = format!("multipart/form-data; boundary={}", boundary);
     let resp = crate::gateway::send_authed_raw(&gw, || {
@@ -3306,19 +3267,6 @@ pub async fn call_extension_action(
         });
     }
     resp.json::<Value>().await.map_err(|e| e.to_string())
-}
-
-
-
-pub(crate) fn build_upload_http_client() -> Result<Client, String> {
-    Client::builder()
-        .timeout(Duration::from_secs(90))
-        .build()
-        .map_err(|e| e.to_string())
-}
-
-pub fn extract_user_id_from_jwt(token: &str) -> Option<String> {
-    crate::keychain::jwt_user_id(token)
 }
 
 async fn resolve_user_id_for_gateway(gw: &str) -> Result<String, String> {

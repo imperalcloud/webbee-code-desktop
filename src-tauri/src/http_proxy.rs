@@ -6,7 +6,6 @@
 use reqwest::{Client, Method, Url};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::time::Duration;
 
 #[derive(Debug, Deserialize)]
 pub struct GatewayHttpRequest {
@@ -35,22 +34,7 @@ pub struct GatewayHttpResponse {
     pub is_base64: bool,
 }
 
-pub(crate) fn validate_gateway_url(raw: &str) -> Result<Url, String> {
-    let parsed = Url::parse(raw.trim()).map_err(|e| format!("Invalid URL: {}", e))?;
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| "URL missing host".to_string())?
-        .to_ascii_lowercase();
-
-    let is_imperal = crate::gateway::is_imperal_host(&host);
-    let is_loopback = crate::gateway::is_loopback_host(&host);
-
-    match parsed.scheme() {
-        "https" if is_imperal || is_loopback => Ok(parsed),
-        "http" if is_loopback => Ok(parsed),
-        _ => Err(format!("Blocked non-gateway host or insecure scheme: {}", host)),
-    }
-}
+pub(crate) use crate::gateway::validate_imperal_gateway_url as validate_gateway_url;
 
 fn is_auth_refresh_exempt(url: &Url) -> bool {
     let p = url.path().trim_end_matches('/');
@@ -122,16 +106,7 @@ fn build_proxy_request(
     builder
 }
 
-/// One name for every desktop request, so the gateway's log tells the desktop, its version and its system apart
-/// (kernel 12-18: the proxy sent no User-Agent, a Linux AppImage could not be told from macOS)
-pub fn desktop_user_agent() -> String {
-    format!(
-        "ImperalDesktop/{} ({} {}; tauri)",
-        env!("CARGO_PKG_VERSION"),
-        std::env::consts::OS,
-        std::env::consts::ARCH
-    )
-}
+pub use crate::gateway::desktop_user_agent;
 
 #[tauri::command]
 pub async fn gateway_http_request(req: GatewayHttpRequest) -> Result<GatewayHttpResponse, String> {
@@ -139,11 +114,7 @@ pub async fn gateway_http_request(req: GatewayHttpRequest) -> Result<GatewayHttp
     let method = Method::from_bytes(req.method.trim().to_ascii_uppercase().as_bytes())
         .map_err(|e| format!("Invalid HTTP method: {}", e))?;
 
-    let client = Client::builder()
-        .user_agent(desktop_user_agent())
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|e| format!("HTTP client error: {}", e))?;
+    let client = crate::gateway::proxy_http_client()?;
 
     let decoded_body: Option<Vec<u8>> = if let Some(ref b64) = req.body_base64 {
         Some(crate::gateway::b64_decode(b64)?)

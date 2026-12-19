@@ -967,10 +967,7 @@ pub async fn start_agent_turn(
     let repo_root = workspace::find_repo_root(&canonical_ws);
     let repo_key = workspace::compute_repo_key(&repo_root);
 
-    let client = Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::gateway::sse_http_client()?;
 
     let imperal_id = resolve_imperal_id(&client, &gateway_url, cached_uid).await?;
 
@@ -1697,10 +1694,7 @@ pub async fn attach_agent_session(
     let repo_root = workspace::find_repo_root(&canonical_ws);
     let repo_key = workspace::compute_repo_key(&repo_root);
 
-    let client = Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::gateway::sse_http_client()?;
 
     stop_idle_poller_internal(&session_id);
     if let Ok(mut runs) = active_runs().lock() {
@@ -1778,10 +1772,7 @@ pub async fn start_idle_poller(
     if crate::gateway::ensure_signed_in(&gw).await.is_err() {
         return Ok(false);
     }
-    let client = Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::gateway::sse_http_client()?;
     spawn_idle_poller(app, client, gw, sid);
     Ok(true)
 }
@@ -1844,10 +1835,7 @@ pub async fn stop_agent_turn(
     if let Some(run) = run_opt {
         run.handle.abort();
         crate::tools_runner::cancel_all().await;
-        let client = Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|e| e.to_string())?;
+        let client = crate::gateway::http_client_with_timeout(10)?;
         let url = format!("{}/v1/agent/sessions/{}/cancel", run.gateway_url, sid);
         let cancelled = matches!(
             crate::gateway::send_authed_infallible(&run.gateway_url, || client.post(&url)).await,
@@ -1866,10 +1854,7 @@ pub async fn stop_agent_turn(
             );
         }
         // an aborted run skips its own idle-poller restart: start it here, so a late answer still arrives
-        let poll_client = Client::builder()
-            .connect_timeout(Duration::from_secs(15))
-            .build()
-            .map_err(|e| e.to_string())?;
+        let poll_client = crate::gateway::sse_http_client()?;
         spawn_idle_poller(app, poll_client, run.gateway_url, sid);
         Ok(true)
     } else {
@@ -1893,10 +1878,7 @@ pub async fn set_agent_mode(
     if crate::gateway::ensure_signed_in(&gw).await.is_err() {
         return Ok(false);
     }
-    let client = Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::gateway::http_client_with_timeout(10)?;
     let url = format!("{}/v1/agent/sessions/{}/mode", gw, sid);
     let (status, _) = post_gateway_json(&client, &gw, &url, &json!({ "mode": mode })).await?;
     let ok = (200..300).contains(&status);
@@ -1928,10 +1910,7 @@ pub async fn set_agent_tier(
     if crate::gateway::ensure_signed_in(&gw).await.is_err() {
         return Ok(false);
     }
-    let client = Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::gateway::http_client_with_timeout(10)?;
     let url = format!("{}/v1/agent/sessions/{}/tier", gw, sid);
     let (status, _) = post_gateway_json(&client, &gw, &url, &json!({ "tier": tier })).await?;
     Ok((200..300).contains(&status))

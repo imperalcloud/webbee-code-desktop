@@ -294,6 +294,8 @@ fn single_config_source_and_no_duplication_in_rust() {
         "fn base64_decode(",
         "fn b64_encode(",
         "fn b64_decode(",
+        "fn sha256_hex(",
+        "struct StreamingSha256",
     ];
 
     for path in &rs_files {
@@ -318,10 +320,16 @@ fn single_config_source_and_no_duplication_in_rust() {
             for pat in forbidden_dup_fns {
                 if code.contains(pat) {
                     violations.push(format!(
-                        "[duplicated-base64] {rel}:{line_no}: {}",
+                        "[duplicated-helper] {rel}:{line_no}: {}",
                         code.trim()
                     ));
                 }
+            }
+            if rel != "mcp.rs" && code.contains("Client::builder(") {
+                violations.push(format!(
+                    "[ad-hoc-http-client] {rel}:{line_no}: {}",
+                    code.trim()
+                ));
             }
             if code.contains("\"desktop-0.") {
                 violations.push(format!(
@@ -334,7 +342,7 @@ fn single_config_source_and_no_duplication_in_rust() {
 
     assert!(
         violations.is_empty(),
-        "Hardcoded Imperal URLs/versions or duplicated Base64 helpers found outside gateway.rs ({}):\n{}",
+        "Hardcoded Imperal URLs/versions or duplicated crypto/HTTP/Base64 helpers found outside gateway.rs ({}):\n{}",
         violations.len(),
         violations.join("\n")
     );

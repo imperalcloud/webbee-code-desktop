@@ -5,7 +5,7 @@
 //! `hub_usage_charged`) and sign-in requests (event `hub_sign_in_request`) reach the window; after every reconnect
 //! the window hears `hub_events_reconnect` and re-reads what it shows. One reader for the signed-in account.
 
-use crate::rooms::build_sse_http_client;
+use crate::gateway::sse_http_client as build_sse_http_client;
 use serde_json::Value;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;

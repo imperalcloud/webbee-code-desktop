@@ -678,10 +678,10 @@ async fn revoke_on_server(creds: &StoredCredentials) {
         .unwrap_or(crate::gateway::DEFAULT_GATEWAY_URL)
         .trim_end_matches('/')
         .to_string();
-    let Ok(url) = crate::http_proxy::validate_gateway_url(&format!("{}/v1/auth/logout", gw)) else {
+    let Ok(url) = crate::gateway::validate_imperal_gateway_url(&format!("{}/v1/auth/logout", gw)) else {
         return;
     };
-    let Ok(client) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build() else {
+    let Ok(client) = crate::gateway::http_client_with_timeout(10) else {
         return;
     };
     let _ = client
@@ -844,13 +844,11 @@ pub async fn refresh_credentials_if_needed(
 
     let gw = gateway_url.trim().trim_end_matches('/');
     let gw = if gw.is_empty() { crate::gateway::DEFAULT_GATEWAY_URL } else { gw };
-    let url = crate::http_proxy::validate_gateway_url(&format!("{}/v1/auth/refresh", gw))?
+    let url = crate::gateway::validate_imperal_gateway_url(&format!("{}/v1/auth/refresh", gw))?
         .as_str()
         .to_string();
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
+    let client = crate::gateway::http_client_with_timeout(15)
         .map_err(|e| format!("Failed to build refresh HTTP client: {}", e))?;
 
     let resp = client
