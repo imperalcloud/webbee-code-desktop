@@ -296,6 +296,8 @@ fn single_config_source_and_no_duplication_in_rust() {
         "fn b64_decode(",
         "fn sha256_hex(",
         "struct StreamingSha256",
+        "fn build_tree_snapshot(",
+        "fn detect_verify_cmd(",
     ];
 
     for path in &rs_files {

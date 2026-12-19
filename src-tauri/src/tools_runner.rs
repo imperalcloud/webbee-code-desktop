@@ -55,6 +55,8 @@ pub struct Runner {
     pub writes: Vec<String>,
     /// the only tools plan mode runs - the terminal's own allowlist (empty from an older runner: plan mode runs none)
     pub plan_safe: Vec<String>,
+    /// true when this runner supports the `{"coding_context": true}` RPC (webbee >= 0.7.56)
+    pub supports_coding_context: bool,
     pub version: String,
     alive: AtomicBool,
     /// a newer webbee was installed: replace this runner when it is idle
@@ -465,6 +467,7 @@ async fn spawn(root: &str, gateway_url: &str) -> Result<Arc<Runner>, String> {
         tools: names(&ready, "tools"),
         writes: names(&ready, "writes"),
         plan_safe: names(&ready, "plan_safe"),
+        supports_coding_context: ready.get("coding_context").and_then(|v| v.as_bool()).unwrap_or(false),
         version,
         alive: AtomicBool::new(true),
         stale: AtomicBool::new(false),
@@ -538,10 +541,25 @@ pub async fn why_not(root: &str) -> String {
     state().lock().await.failed.get(root).map(|(_, w)| w.clone()).unwrap_or_default()
 }
 
-/// The tools the folder's runner serves, if it runs (a quick look, never waits)
-pub fn tools_now(root: &str) -> Option<Vec<String>> {
-    let st = state().try_lock().ok()?;
-    st.runners.get(root).filter(|r| r.alive.load(Ordering::SeqCst)).map(|r| r.tools.clone())
+/// Request the canonical lightweight `coding_context` (including `client_now`, `client_tz_label`,
+/// `tree`, `git`, `checkouts`, `verify_cmd`, and live `repo_profile`) from `webbee tools-serve`.
+/// Returns `None` immediately for older runners that did not advertise `"coding_context": true`.
+pub async fn coding_context(runner: &Runner) -> Option<Value> {
+    if !runner.supports_coding_context || !runner.alive.load(Ordering::SeqCst) {
+        return None;
+    }
+    let res = tokio::time::timeout(
+        Duration::from_secs(15),
+        ask(runner, json!({ "coding_context": true })),
+    )
+    .await
+    .ok()?;
+    if res.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        return None;
+    }
+    res.get("coding_context")
+        .filter(|v| v.is_object())
+        .cloned()
 }
 
 async fn ask(runner: &Runner, mut line: Value) -> Value {
@@ -678,6 +696,7 @@ mod tests {
             tools: v(tools),
             writes: v(writes),
             plan_safe: v(plan_safe),
+            supports_coding_context: false,
             version: String::new(),
             alive: AtomicBool::new(true),
             stale: AtomicBool::new(false),
@@ -724,6 +743,13 @@ mod tests {
         // an older runner that sent no allowlist: plan mode runs nothing
         let old = runner_with(&["read_file"], &[], &[]);
         assert!(!old.plan_allows("read_file"));
+    }
+
+    #[tokio::test]
+    async fn test_coding_context_skips_older_runner_without_capability() {
+        let r = runner_with(&["read_file"], &[], &["read_file"]);
+        assert!(!r.supports_coding_context);
+        assert!(coding_context(&r).await.is_none());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "webbee-code-desktop"
-version = "0.2.24"
+version = "0.2.25"
 description = "Webbee — Imperal Cloud AI OS Unified Desktop & Mobile App"
 authors = ["Imperal, Inc."]
 edition = "2021"
@@ -40,6 +40,8 @@ tauri-plugin-shell = "2.0"
 tauri-plugin-single-instance = "2"
 portable-pty = "0.8"
 keyring = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+iana-time-zone = "0.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # the webview's own microphone answer on Linux (the same webkit2gtk wry uses)

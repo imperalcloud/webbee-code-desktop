@@ -729,59 +729,117 @@ pub(crate) fn collect_checkouts(workspace_root: &str) -> Vec<Value> {
     rows
 }
 
-fn build_coding_context_json(
+fn client_clock_fields() -> (String, String) {
+    let now = chrono::Local::now();
+    let client_now = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+    let tz_label = iana_time_zone::get_timezone()
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let abbr = now.format("%Z").to_string();
+            let trimmed = abbr.trim();
+            if !trimmed.is_empty() {
+                trimmed.to_string()
+            } else {
+                now.format("%:z").to_string()
+            }
+        });
+    (client_now, tz_label)
+}
+
+fn merge_coding_context(
+    from_runner: Option<Value>,
     workspace_root: &str,
     mode: &str,
     model_tier: &str,
     kernel_notes: bool,
+    runner_tools: Option<&[String]>,
 ) -> Value {
-    let root_path = workspace::find_repo_root(Path::new(workspace_root));
-    let repo_key = workspace::compute_repo_key(&root_path);
-    let git_status = crate::workspace::hidden_command("git")
-        .args(["status", "-sb"])
-        .current_dir(workspace_root)
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-        .unwrap_or_default();
-    let tree = workspace::build_tree_snapshot(Path::new(workspace_root), 200);
+    let (client_now, client_tz_label) = client_clock_fields();
     let client_os = match std::env::consts::OS {
         "macos" => "Darwin",
         "windows" => "Windows",
         _ => "Linux",
     };
 
-    let mut ctx = json!({
-        "cwd": workspace_root,
-        "git": git_status,
-        "tree": tree.join("\n"),
-        "repo_key": repo_key,
-        "repo_root": root_path.to_string_lossy().to_string(),
-        "checkouts": collect_checkouts(workspace_root),
-        "client_os": client_os,
-        "client_version": CLIENT_VERSION,
-        "client_capabilities": CLIENT_CAPABILITIES,
-        // the local tools this client runs - the kernel offers the model only these (owner 12-14: read_symbol came
-        // to the desktop, which did not have it: "unsupported local tool")
-        // the tools of the terminal's executor running for this folder (none of our own)
-        "client_tools": crate::tools_runner::tools_now(workspace_root).unwrap_or_default(),
-        "mode": mode,
-    });
+    let mut ctx = match from_runner {
+        Some(Value::Object(mut obj)) => {
+            // Canonical lightweight coding_context from `webbee tools-serve` (single source of truth
+            // shared with the terminal, including lightweight `repo_profile`, `tree`, `git`, `checkouts`,
+            // `verify_cmd`, `client_now`, `client_tz_label`, `client_tools`).
+            obj.entry("cwd".to_string())
+                .or_insert_with(|| Value::String(workspace_root.to_string()));
+            obj.entry("client_now".to_string())
+                .or_insert_with(|| Value::String(client_now));
+            obj.entry("client_tz_label".to_string())
+                .or_insert_with(|| Value::String(client_tz_label));
+            obj.entry("client_os".to_string())
+                .or_insert_with(|| Value::String(client_os.to_string()));
+            if !obj.contains_key("client_tools") {
+                obj.insert(
+                    "client_tools".to_string(),
+                    json!(runner_tools.unwrap_or(&[])),
+                );
+            }
+            Value::Object(obj)
+        }
+        _ => {
+            // Safe minimal fallback only when `webbee tools-serve` is unavailable or pre-0.7.56:
+            // never duplicates Python's tree walk or verify_cmd detection, while still honoring
+            // I-CODING-TIME-CONTRACT (`client_now` + `client_tz_label`).
+            let root_path = workspace::find_repo_root(Path::new(workspace_root));
+            let repo_key = workspace::compute_repo_key(&root_path);
+            json!({
+                "cwd": workspace_root,
+                "repo_key": repo_key,
+                "repo_root": root_path.to_string_lossy().to_string(),
+                "checkouts": collect_checkouts(workspace_root),
+                "client_now": client_now,
+                "client_tz_label": client_tz_label,
+                "client_os": client_os,
+                "client_tools": runner_tools.unwrap_or(&[]),
+            })
+        }
+    };
 
     if let Some(obj) = ctx.as_object_mut() {
+        obj.insert(
+            "client_version".to_string(),
+            Value::String(CLIENT_VERSION.to_string()),
+        );
+        obj.insert(
+            "client_capabilities".to_string(),
+            json!(CLIENT_CAPABILITIES),
+        );
+        obj.insert("mode".to_string(), Value::String(mode.to_string()));
         if !model_tier.trim().is_empty() {
-            obj.insert("model_tier".to_string(), Value::String(model_tier.to_string()));
+            obj.insert(
+                "model_tier".to_string(),
+                Value::String(model_tier.to_string()),
+            );
         }
         if kernel_notes {
             obj.insert("kernel_notes".to_string(), Value::Bool(true));
         }
-        // spec v1 C5: the project's own check rides every turn (the Guide picks the turn's shape, not the client)
-        let verify_cmd = workspace::detect_verify_cmd(&root_path);
-        obj.insert("verify_cmd".to_string(), Value::String(verify_cmd));
     }
 
     ctx
+}
+
+async fn build_coding_context_json(
+    workspace_root: &str,
+    mode: &str,
+    model_tier: &str,
+    kernel_notes: bool,
+    runner: Option<&crate::tools_runner::Runner>,
+) -> Value {
+    let from_runner = match runner {
+        Some(r) => crate::tools_runner::coding_context(r).await,
+        None => None,
+    };
+    let tools = runner.map(|r| r.tools.as_slice());
+    merge_coding_context(from_runner, workspace_root, mode, model_tier, kernel_notes, tools)
 }
 
 async fn post_result_with_retry(
@@ -973,9 +1031,15 @@ pub async fn start_agent_turn(
 
     // the folder's tool runner first: the turn starts with every tool - a first install waits here, and the agent's
     // window shows it ("installing the agent's tools", or the reason with Retry)
-    let _ = crate::tools_runner::for_step(&ws_str, &gateway_url).await;
-    let coding_context =
-        build_coding_context_json(&ws_str, &mode, &model_tier, kernel_notes);
+    let runner = crate::tools_runner::for_step(&ws_str, &gateway_url).await;
+    let coding_context = build_coding_context_json(
+        &ws_str,
+        &mode,
+        &model_tier,
+        kernel_notes,
+        runner.as_deref(),
+    )
+    .await;
 
     // Enrich task with any user-attached files cleanly so Webbee can inspect them immediately
     let mut composed_task = req.task.clone();
@@ -2093,6 +2157,71 @@ mod tests {
         assert_eq!(rows[1]["branch"], "lane/ch11");
         assert_eq!(rows[2]["detached"], true);
         assert!(rows[2]["branch"].is_null());
+    }
+
+    #[test]
+    fn test_merge_coding_context_preserves_runner_payload_and_overlays_desktop_fields() {
+        let runner_ctx = json!({
+            "cwd": "/tmp/ws",
+            "git": "## main",
+            "tree": "src/app.py",
+            "repo_key": "abc123def456",
+            "repo_root": "/tmp/ws",
+            "client_now": "2026-12-19T12:00:00+02:00",
+            "client_tz_label": "Europe/Kyiv",
+            "client_os": "Darwin",
+            "client_tools": ["read_file", "edit_file"],
+            "verify_cmd": "pytest -q",
+            "repo_profile": {
+                "file_count": 12,
+                "languages": {"python": 12},
+                "content_digest": "deadbeef"
+            }
+        });
+        let merged = merge_coding_context(
+            Some(runner_ctx),
+            "/tmp/ws",
+            "autopilot",
+            "supersmart",
+            true,
+            None,
+        );
+        assert_eq!(merged["client_now"], "2026-12-19T12:00:00+02:00");
+        assert_eq!(merged["client_tz_label"], "Europe/Kyiv");
+        assert_eq!(merged["verify_cmd"], "pytest -q");
+        assert_eq!(merged["repo_profile"]["file_count"], 12);
+        assert_eq!(merged["repo_profile"]["content_digest"], "deadbeef");
+        assert!(merged["repo_profile"].get("endpoints").is_none());
+        assert!(merged["repo_profile"].get("schemas").is_none());
+        assert_eq!(merged["client_version"], CLIENT_VERSION);
+        assert_eq!(merged["client_capabilities"], json!(CLIENT_CAPABILITIES));
+        assert_eq!(merged["mode"], "autopilot");
+        assert_eq!(merged["model_tier"], "supersmart");
+        assert_eq!(merged["kernel_notes"], true);
+    }
+
+    #[test]
+    fn test_merge_coding_context_fallback_includes_client_now_and_tz_label() {
+        let tmp = std::env::temp_dir();
+        let tools = vec!["read_file".to_string()];
+        let fallback = merge_coding_context(
+            None,
+            &tmp.to_string_lossy(),
+            "default",
+            "",
+            false,
+            Some(&tools),
+        );
+        let now = fallback["client_now"].as_str().unwrap_or("");
+        let tz = fallback["client_tz_label"].as_str().unwrap_or("");
+        assert!(now.contains('T') && now.len() >= 19, "expected RFC3339 client_now, got {now}");
+        assert!(!tz.is_empty(), "expected non-empty client_tz_label");
+        assert_eq!(fallback["client_version"], CLIENT_VERSION);
+        assert_eq!(fallback["client_capabilities"], json!(CLIENT_CAPABILITIES));
+        assert_eq!(fallback["client_tools"], json!(["read_file"]));
+        assert_eq!(fallback["mode"], "default");
+        assert!(fallback.get("model_tier").is_none());
+        assert!(fallback.get("kernel_notes").is_none());
     }
 
 }
