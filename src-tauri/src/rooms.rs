@@ -11,8 +11,6 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::task::JoinHandle;
 
-use crate::keychain;
-
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ShareRecipientSummary {
     pub id: String,
@@ -3172,27 +3170,12 @@ pub(crate) fn build_upload_http_client() -> Result<Client, String> {
 }
 
 pub fn extract_user_id_from_jwt(token: &str) -> Option<String> {
-    let payload_b64 = token.split('.').nth(1)?;
-    let decoded = b64_decode(payload_b64).ok()?;
-    let claims: Value = serde_json::from_slice(&decoded).ok()?;
-    claims
-        .get("user_id")
-        .or_else(|| claims.get("imperal_id"))
-        .or_else(|| claims.get("sub"))
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
+    crate::keychain::jwt_user_id(token)
 }
 
 async fn resolve_user_id_for_gateway(gw: &str) -> Result<String, String> {
-    if let Ok(creds) = keychain::get_credentials().await {
-        if let Some(uid) = creds.user_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            return Ok(uid.to_string());
-        }
-        if let Some(uid) = extract_user_id_from_jwt(&creds.access_token) {
-            return Ok(uid);
-        }
+    if let Some(uid) = crate::gateway::cached_user_id().await {
+        return Ok(uid);
     }
     let client = build_http_client()?;
     let url = format!("{}/v1/auth/me", gw);

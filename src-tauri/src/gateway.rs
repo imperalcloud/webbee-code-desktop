@@ -18,6 +18,9 @@ use std::fmt;
 /// Default production Imperal gateway URL when no custom override is stored.
 pub const DEFAULT_GATEWAY_URL: &str = "https://auth.imperal.io";
 
+/// Default production Imperal panel URL when no custom override is stored.
+pub const DEFAULT_PANEL_URL: &str = "https://panel.imperal.io";
+
 /// Structured error from an authenticated gateway request.
 #[derive(Debug)]
 pub enum GatewayError {
@@ -278,6 +281,11 @@ pub async fn ensure_signed_in(gateway_url: &str) -> Result<(), String> {
         .await
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// Return the signed-in user's id from stored credentials/JWT without exposing any token.
+pub async fn cached_user_id() -> Option<String> {
+    crate::keychain::cached_user_id().await
 }
 
 /// Internal helper for child-process JSON-RPC authentication (e.g. `tools_runner.rs`)

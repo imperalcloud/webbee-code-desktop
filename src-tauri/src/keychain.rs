@@ -633,7 +633,7 @@ async fn revoke_on_server(creds: &StoredCredentials) {
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("https://auth.imperal.io")
+        .unwrap_or(crate::gateway::DEFAULT_GATEWAY_URL)
         .trim_end_matches('/')
         .to_string();
     let Ok(url) = crate::http_proxy::validate_gateway_url(&format!("{}/v1/auth/logout", gw)) else {
@@ -684,27 +684,19 @@ fn refresh_mutex() -> &'static tokio::sync::Mutex<()> {
 }
 
 fn decode_base64url_no_pad(input: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(input.len() * 3 / 4);
-    let mut buf: u32 = 0;
-    let mut bits: u32 = 0;
-    for b in input.bytes() {
-        let val = match b {
-            b'A'..=b'Z' => (b - b'A') as u32,
-            b'a'..=b'z' => (b - b'a' + 26) as u32,
-            b'0'..=b'9' => (b - b'0' + 52) as u32,
-            b'-' | b'+' => 62,
-            b'_' | b'/' => 63,
-            b'=' | b'\n' | b'\r' | b' ' | b'\t' => continue,
-            _ => return None,
-        };
-        buf = (buf << 6) | val;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push(((buf >> bits) & 0xff) as u8);
-        }
-    }
-    Some(out)
+    use base64::Engine;
+    let cleaned: String = input
+        .chars()
+        .filter(|c| !matches!(c, '=' | '\n' | '\r' | ' ' | '\t'))
+        .map(|c| match c {
+            '+' => '-',
+            '/' => '_',
+            other => other,
+        })
+        .collect();
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(cleaned.as_bytes())
+        .ok()
 }
 
 fn jwt_claims(token: &str) -> Option<serde_json::Value> {
@@ -725,6 +717,28 @@ pub fn token_kind(token: &str) -> Option<String> {
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
         .map(String::from)
+}
+
+/// Extract the user id (`user_id`, `imperal_id`, or `sub`) from a JWT without verifying signature.
+pub fn jwt_user_id(token: &str) -> Option<String> {
+    let claims = jwt_claims(token)?;
+    claims
+        .get("user_id")
+        .or_else(|| claims.get("imperal_id"))
+        .or_else(|| claims.get("sub"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+/// Return the signed-in user's id from stored credentials (or their JWT) without exposing any token.
+pub async fn cached_user_id() -> Option<String> {
+    let creds = get_credentials().await.ok()?;
+    if let Some(uid) = creds.user_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(uid.to_string());
+    }
+    jwt_user_id(&creds.access_token)
 }
 
 fn unix_now_secs() -> f64 {
@@ -787,7 +801,7 @@ pub async fn refresh_credentials_if_needed(
     };
 
     let gw = gateway_url.trim().trim_end_matches('/');
-    let gw = if gw.is_empty() { "https://auth.imperal.io" } else { gw };
+    let gw = if gw.is_empty() { crate::gateway::DEFAULT_GATEWAY_URL } else { gw };
     let url = crate::http_proxy::validate_gateway_url(&format!("{}/v1/auth/refresh", gw))?
         .as_str()
         .to_string();
@@ -847,20 +861,6 @@ pub async fn refresh_credentials_if_needed(
 
     let _ = save_credentials(updated.clone()).await;
     Ok(updated)
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn refresh_stored_credentials(
-    gateway_url: Option<String>,
-    force: Option<bool>,
-) -> Result<StoredCredentials, String> {
-    let settings = crate::settings_store::load_settings_sync();
-    let gw = gateway_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&settings.gateway_url);
-    refresh_credentials_if_needed(gw, force.unwrap_or(false)).await
 }
 
 #[cfg(test)]

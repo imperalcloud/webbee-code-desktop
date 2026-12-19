@@ -1,6 +1,5 @@
 // Webbee — Tauri v2 Unified Core Library (Desktop + iOS + Android)
 
-pub mod auth;
 pub mod chat_files;
 pub mod gateway;
 pub mod http_proxy;
@@ -77,11 +76,9 @@ pub fn run() {
             desktop::send_os_notification,
             macos_notifications::take_pending_notification_click,
             macos_window::get_macos_window_chrome,
-            auth::check_auth_status,
             keychain::get_credentials,
             keychain::save_credentials,
             keychain::clear_credentials,
-            keychain::refresh_stored_credentials,
             byollm::start_openrouter_oauth_loopback,
             byollm::wait_openrouter_oauth_loopback,
             byollm::cancel_openrouter_oauth_loopback,
@@ -255,11 +252,9 @@ pub fn run() {
             mobile_bridge::open_cloud_panel,
             mobile_bridge::update_live_activity,
             mobile_bridge::end_live_activity,
-            auth::check_auth_status,
             keychain::get_credentials,
             keychain::save_credentials,
             keychain::clear_credentials,
-            keychain::refresh_stored_credentials,
             settings_store::get_desktop_settings,
             settings_store::save_desktop_settings,
             settings_store::reset_desktop_settings,
