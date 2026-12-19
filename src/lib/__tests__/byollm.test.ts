@@ -9,7 +9,6 @@ describe('Desktop BYOLLM v3 — API client, validation & dual-run contracts', ()
 
   beforeEach(() => {
     api.setBaseUrl('https://auth.imperal.io');
-    api.setToken('test-user-jwt');
   });
 
   afterEach(() => {
@@ -87,12 +86,12 @@ describe('Desktop BYOLLM v3 — API client, validation & dual-run contracts', ()
     ).toBe('Free');
   });
 
-  it('calls /v1/me/llm* gateway routes with Bearer auth and parses structured errors', async () => {
+  it('calls /v1/me/llm* gateway routes without TS-side Bearer auth and parses structured errors', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = (init?.method || 'GET').toUpperCase();
       const auth = (init?.headers as Record<string, string>)?.Authorization;
-      expect(auth).toBe('Bearer test-user-jwt');
+      expect(auth).toBeUndefined();
 
       if (url.endsWith('/v1/me/llm') && method === 'GET') {
         return new Response(

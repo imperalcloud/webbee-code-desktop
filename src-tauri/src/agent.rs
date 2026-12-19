@@ -116,7 +116,6 @@ pub struct AttachSessionRequest {
 struct ActiveRun {
     handle: JoinHandle<()>,
     gateway_url: String,
-    token: String,
     mode: Arc<std::sync::RwLock<String>>,
 }
 
@@ -128,20 +127,17 @@ fn active_runs() -> &'static Mutex<HashMap<String, ActiveRun>> {
 fn run_endpoint(
     sid: &str,
     default_gw: &str,
-    default_token: &str,
-) -> (String, String, Option<Arc<std::sync::RwLock<String>>>) {
+) -> (String, Option<Arc<std::sync::RwLock<String>>>) {
     if let Ok(runs) = active_runs().lock() {
         if let Some(run) = runs.get(sid) {
             return (
                 run.gateway_url.clone(),
-                run.token.clone(),
                 Some(Arc::clone(&run.mode)),
             );
         }
     }
     (
         default_gw.trim_end_matches('/').to_string(),
-        default_token.to_string(),
         None,
     )
 }
@@ -317,10 +313,10 @@ fn is_session_running(session_id: &str) -> bool {
         .unwrap_or(false)
 }
 
-async fn ack_late_final(client: &Client, gateway_url: &str, token: &str, session_id: &str, iid: &str) {
+async fn ack_late_final(client: &Client, gateway_url: &str, session_id: &str, iid: &str) {
     let url = format!("{}/v1/agent/sessions/{}/pending-steer/ack", gateway_url.trim_end_matches('/'), session_id);
     let body = json!({ "iid": iid, "reader": late_reader(), "shown": "context" });
-    let _ = post_gateway_json(client, &url, token, &body).await;
+    let _ = post_gateway_json(client, gateway_url, &url, &body).await;
 }
 
 /// K2: a late answer of an earlier turn waiting in the session's inbox (kind "answered") is drawn once as a late
@@ -329,7 +325,6 @@ async fn poll_inbox_once(
     app: &AppHandle,
     client: &Client,
     gateway_url: &str,
-    token: &str,
     session_id: &str,
 ) -> Result<(bool, Option<Value>, Option<u16>), String> {
     let url = format!(
@@ -339,13 +334,15 @@ async fn poll_inbox_once(
         late_reader(),
         LATE_FINAL_CAP
     );
-    let resp = client
-        .get(&url)
-        .bearer_auth(token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+    let resp = match crate::gateway::send_authed_infallible(gateway_url, || {
+        client.get(&url).header("Accept", "application/json")
+    })
+    .await
+    {
+        Ok(r) => r,
+        Err(e) if e.is_auth() => return Ok((false, None, Some(401))),
+        Err(e) => return Err(e.to_string()),
+    };
     let status = resp.status().as_u16();
     if status == 401 || status == 403 || status == 404 {
         return Ok((false, None, Some(status)));
@@ -362,7 +359,7 @@ async fn poll_inbox_once(
         activity = true;
         let iid = item.get("iid").and_then(|v| v.as_str()).unwrap_or("").to_string();
         if !iid.is_empty() {
-            ack_late_final(client, gateway_url, token, session_id, &iid).await;
+            ack_late_final(client, gateway_url, session_id, &iid).await;
         }
         if first_showing(&iid) {
             let mut frame = item.clone();
@@ -377,8 +374,8 @@ async fn poll_inbox_once(
     Ok((activity, attach, None))
 }
 
-async fn drain_late_answers(app: &AppHandle, client: &Client, gateway_url: &str, token: &str, session_id: &str) {
-    let _ = poll_inbox_once(app, client, gateway_url, token, session_id).await;
+async fn drain_late_answers(app: &AppHandle, client: &Client, gateway_url: &str, session_id: &str) {
+    let _ = poll_inbox_once(app, client, gateway_url, session_id).await;
 }
 
 /// Gap #3: background idle poller per session. Runs while no active SSE turn is attached; delivers late finals
@@ -387,7 +384,6 @@ fn spawn_idle_poller(
     app: AppHandle,
     client: Client,
     gateway_url: String,
-    mut token: String,
     session_id: String,
 ) {
     stop_idle_poller_internal(&session_id);
@@ -396,7 +392,6 @@ fn spawn_idle_poller(
         let mut last_activity = Instant::now();
         let mut consecutive_errors: u32 = 0;
         let mut last_attach_sig = String::new();
-        let mut refreshed_after_401 = false;
         loop {
             let delay = idle_poll_delay_ms(last_activity.elapsed().as_secs(), consecutive_errors);
             tokio::time::sleep(Duration::from_millis(delay)).await;
@@ -405,24 +400,12 @@ fn spawn_idle_poller(
                 consecutive_errors = 0;
                 continue;
             }
-            match poll_inbox_once(&app, &client, &gateway_url, &token, &sid).await {
+            match poll_inbox_once(&app, &client, &gateway_url, &sid).await {
                 Ok((activity, attach, fatal)) => {
                     consecutive_errors = 0;
-                    if fatal == Some(401) && !refreshed_after_401 {
-                        refreshed_after_401 = true;
-                        if let Ok(fresh) =
-                            crate::keychain::refresh_credentials_if_needed(&gateway_url, true).await
-                        {
-                            if !fresh.access_token.trim().is_empty() {
-                                token = fresh.access_token;
-                                continue;
-                            }
-                        }
-                    }
                     if fatal.is_some() {
                         break;
                     }
-                    refreshed_after_401 = false;
                     if activity {
                         last_activity = Instant::now();
                     }
@@ -568,22 +551,22 @@ fn change_place(target: &std::path::Path) -> Value {
 
 async fn post_gateway_json_with_timeout(
     client: &Client,
+    gateway_url: &str,
     url: &str,
-    token: &str,
     body: &Value,
     timeout_s: u64,
 ) -> Result<(u16, Value), String> {
-    let resp = client
-        .post(url)
-        .timeout(Duration::from_secs(timeout_s))
-        .bearer_auth(token)
-        .header("Content-Type", "application/json")
-        .header("Accept", "application/json")
-        .header("X-Webbee-Instance", instance_id())
-        .json(body)
-        .send()
-        .await
-        .map_err(|e| format!("Network error: {}", e))?;
+    let resp = crate::gateway::send_authed_infallible(gateway_url, || {
+        client
+            .post(url)
+            .timeout(Duration::from_secs(timeout_s))
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .header("X-Webbee-Instance", instance_id())
+            .json(body)
+    })
+    .await
+    .map_err(|e| format!("Network error: {}", e))?;
     let status = resp.status().as_u16();
     let val = resp.json::<Value>().await.unwrap_or_else(|_| json!({}));
     Ok((status, val))
@@ -610,17 +593,16 @@ pub(crate) fn start_refusal_text(status: u16, resp: &Value) -> String {
 
 async fn post_gateway_json(
     client: &Client,
+    gateway_url: &str,
     url: &str,
-    token: &str,
     body: &Value,
 ) -> Result<(u16, Value), String> {
-    post_gateway_json_with_timeout(client, url, token, body, POST_RESULT_TIMEOUT_S).await
+    post_gateway_json_with_timeout(client, gateway_url, url, body, POST_RESULT_TIMEOUT_S).await
 }
 
 async fn resolve_imperal_id(
     client: &Client,
     gateway_url: &str,
-    token: &str,
     cached_uid: Option<String>,
 ) -> Result<String, String> {
     if let Some(uid) = cached_uid {
@@ -629,13 +611,11 @@ async fn resolve_imperal_id(
         }
     }
     let url = format!("{}/v1/auth/me", gateway_url.trim_end_matches('/'));
-    let resp = client
-        .get(&url)
-        .bearer_auth(token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to reach /v1/auth/me: {}", e))?;
+    let resp = crate::gateway::send_authed_infallible(gateway_url, || {
+        client.get(&url).header("Accept", "application/json")
+    })
+    .await
+    .map_err(|e| format!("Failed to reach /v1/auth/me: {}", e))?;
     if !resp.status().is_success() {
         return Err(format!("Auth check failed with HTTP {}", resp.status()));
     }
@@ -808,7 +788,6 @@ fn build_coding_context_json(
 async fn post_result_with_retry(
     client: &Client,
     gateway_url: &str,
-    token: &str,
     session_id: &str,
     payload: &Value,
 ) -> Result<(), String> {
@@ -817,27 +796,19 @@ async fn post_result_with_retry(
         gateway_url.trim_end_matches('/'),
         session_id
     );
-    let mut active_token = active_runs()
-        .lock()
-        .ok()
-        .and_then(|runs| runs.get(session_id).map(|r| r.token.clone()))
-        .filter(|t| !t.trim().is_empty())
-        .unwrap_or_else(|| token.to_string());
     let mut current_payload = payload.clone();
-    let mut refreshed_auth = false;
     let mut shrunk_payload = false;
     let delays = [0u64, 500, 1500, 3000, 5000, 8000];
     let mut last_err = String::from("delivery failed");
 
-    for attempt in 0..delays.len() {
-        let delay_ms = delays[attempt];
+    for delay_ms in delays {
         if delay_ms > 0 {
             tokio::time::sleep(Duration::from_millis(delay_ms)).await;
         }
         match post_gateway_json_with_timeout(
             client,
+            gateway_url,
             &url,
-            &active_token,
             &current_payload,
             POST_RESULT_TIMEOUT_S,
         )
@@ -845,36 +816,10 @@ async fn post_result_with_retry(
         {
             Ok((status, body)) => match classify_result_status(status) {
                 ResultDeliveryAction::Delivered => return Ok(()),
-                ResultDeliveryAction::RefreshAuthAndRetry if !refreshed_auth => {
-                    refreshed_auth = true;
+                ResultDeliveryAction::RefreshAuthAndRetry => {
+                    // `crate::gateway` already refreshed and retried once on 401; retry on next backoff slot.
                     last_err = format!("HTTP {}", status);
-                    if let Ok(fresh) =
-                        crate::keychain::refresh_credentials_if_needed(gateway_url, true).await
-                    {
-                        if !fresh.access_token.trim().is_empty() {
-                            active_token = fresh.access_token;
-                            if let Ok(mut runs) = active_runs().lock() {
-                                if let Some(run) = runs.get_mut(session_id) {
-                                    run.token = active_token.clone();
-                                }
-                            }
-                            // Immediately retry with the refreshed token without consuming extra backoff
-                            if let Ok((s2, _)) = post_gateway_json_with_timeout(
-                                client,
-                                &url,
-                                &active_token,
-                                &current_payload,
-                                POST_RESULT_TIMEOUT_S,
-                            )
-                            .await
-                            {
-                                if (200..300).contains(&s2) {
-                                    return Ok(());
-                                }
-                                last_err = format!("HTTP {} after token refresh", s2);
-                            }
-                        }
-                    }
+                    continue;
                 }
                 ResultDeliveryAction::ShrinkPayloadAndRetry if !shrunk_payload => {
                     shrunk_payload = true;
@@ -882,8 +827,8 @@ async fn post_result_with_retry(
                     current_payload = shrink_result_payload(&current_payload);
                     if let Ok((s2, _)) = post_gateway_json_with_timeout(
                         client,
+                        gateway_url,
                         &url,
-                        &active_token,
                         &current_payload,
                         POST_RESULT_TIMEOUT_S,
                     )
@@ -925,13 +870,12 @@ async fn post_result_or_note(
     app: &AppHandle,
     client: &Client,
     gateway_url: &str,
-    token: &str,
     session_id: &str,
     req_id: &str,
     payload: &Value,
     label: &str,
 ) -> bool {
-    match post_result_with_retry(client, gateway_url, token, session_id, payload).await {
+    match post_result_with_retry(client, gateway_url, session_id, payload).await {
         Ok(()) => true,
         Err(reason) => {
             emit_agent_frame(
@@ -987,13 +931,13 @@ pub async fn start_agent_turn(
         .trim_end_matches('/')
         .to_string();
 
-    let creds = match keychain::refresh_credentials_if_needed(&gateway_url, false).await {
-        Ok(c) => c,
-        Err(_) => keychain::get_credentials().await?,
-    };
-    if creds.access_token.trim().is_empty() {
-        return Err("Not signed in to Imperal Cloud. Please sign in first.".to_string());
-    }
+    crate::gateway::ensure_signed_in(&gateway_url)
+        .await
+        .map_err(|_| "Not signed in to Imperal Cloud. Please sign in first.".to_string())?;
+    let cached_uid = keychain::get_credentials()
+        .await
+        .ok()
+        .and_then(|c| c.user_id);
 
     let mode = req
         .mode
@@ -1032,17 +976,11 @@ pub async fn start_agent_turn(
         .build()
         .map_err(|e| e.to_string())?;
 
-    let imperal_id = resolve_imperal_id(
-        &client,
-        &gateway_url,
-        &creds.access_token,
-        creds.user_id.clone(),
-    )
-    .await?;
+    let imperal_id = resolve_imperal_id(&client, &gateway_url, cached_uid).await?;
 
     // the folder's tool runner first: the turn starts with every tool - a first install waits here, and the agent's
     // window shows it ("installing the agent's tools", or the reason with Retry)
-    let _ = crate::tools_runner::for_step(&ws_str, &gateway_url, &creds.access_token).await;
+    let _ = crate::tools_runner::for_step(&ws_str, &gateway_url).await;
     let coding_context =
         build_coding_context_json(&ws_str, &mode, &model_tier, kernel_notes);
 
@@ -1119,19 +1057,8 @@ pub async fn start_agent_turn(
     }
 
     let start_url = format!("{}/v1/agent/sessions", gateway_url);
-    let mut access_token = creds.access_token.clone();
-    let (mut status, mut resp_val) =
-        post_gateway_json(&client, &start_url, &access_token, &body).await?;
-    if status == 401 {
-        if let Ok(fresh) = keychain::refresh_credentials_if_needed(&gateway_url, true).await {
-            if !fresh.access_token.trim().is_empty() {
-                access_token = fresh.access_token;
-                let retry = post_gateway_json(&client, &start_url, &access_token, &body).await?;
-                status = retry.0;
-                resp_val = retry.1;
-            }
-        }
-    }
+    let (status, resp_val) =
+        post_gateway_json(&client, &gateway_url, &start_url, &body).await?;
 
     if !(200..300).contains(&status) {
         return Err(start_refusal_text(status, &resp_val));
@@ -1165,17 +1092,15 @@ pub async fn start_agent_turn(
     let sid_clone = session_id.clone();
     let tid_clone = task_id.clone();
     let gw_clone = gateway_url.clone();
-    let tok_clone = access_token.clone();
     let ws_clone = ws_str.clone();
     let mode_cell = Arc::new(std::sync::RwLock::new(mode.clone()));
     let mode_clone = Arc::clone(&mode_cell);
 
     let handle = tokio::spawn(async move {
-        let final_tok = run_sse_loop(
+        run_sse_loop(
             app_clone.clone(),
             client.clone(),
             gw_clone.clone(),
-            tok_clone,
             sid_clone.clone(),
             start_id,
             tid_clone,
@@ -1189,7 +1114,7 @@ pub async fn start_agent_turn(
             runs.remove(&sid_clone);
         }
         // Gap #3: keep polling pending-steer in the background for late finals and attach hints while idle
-        spawn_idle_poller(app_clone, client, gw_clone, final_tok, sid_clone);
+        spawn_idle_poller(app_clone, client, gw_clone, sid_clone);
     });
 
     if let Ok(mut runs) = active_runs().lock() {
@@ -1198,7 +1123,6 @@ pub async fn start_agent_turn(
             ActiveRun {
                 handle,
                 gateway_url,
-                token: access_token,
                 mode: mode_cell,
             },
         );
@@ -1243,14 +1167,13 @@ async fn run_sse_loop(
     app: AppHandle,
     client: Client,
     gateway_url: String,
-    mut token: String,
     session_id: String,
     initial_last_id: String,
     task_id: String,
     workspace_root: String,
     mode: Arc<std::sync::RwLock<String>>,
     marathon: bool,
-) -> String {
+) {
     let mut last_id = initial_last_id;
     let mut seen_reqs: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut active_proof_mode = String::new();
@@ -1258,7 +1181,6 @@ async fn run_sse_loop(
     let io_lock = Arc::new(RwLock::new(()));
     let mut child_tasks = AbortTasksOnDrop::new();
     let mut backoff_ms = 1000u64;
-    let mut refreshed_after_401 = false;
     let stream_url = format!("{}/v1/agent/sessions/{}/stream", gateway_url, session_id);
 
     emit_agent_frame(
@@ -1273,14 +1195,14 @@ async fn run_sse_loop(
     );
 
     'outer: loop {
-        let resp_res = client
-            .get(&stream_url)
-            .bearer_auth(&token)
-            .header("Accept", "text/event-stream")
-            .header("Last-Event-ID", &last_id)
-            .header("X-Webbee-Instance", instance_id())
-            .send()
-            .await;
+        let resp_res = crate::gateway::send_authed_infallible(&gateway_url, || {
+            client
+                .get(&stream_url)
+                .header("Accept", "text/event-stream")
+                .header("Last-Event-ID", &last_id)
+                .header("X-Webbee-Instance", instance_id())
+        })
+        .await;
 
         let mut resp = match resp_res {
             Ok(r) => r,
@@ -1302,24 +1224,6 @@ async fn run_sse_loop(
 
         let status = resp.status().as_u16();
         if status >= 400 {
-            // a 401 refreshes the token every time it happens (owner 12-18: the terminal never stays dropped);
-            // a refresh that fails only waits and tries again
-            if status == 401 {
-                if let Ok(fresh) = crate::keychain::refresh_credentials_if_needed(&gateway_url, true).await {
-                    if !fresh.access_token.trim().is_empty() {
-                        token = fresh.access_token;
-                        if let Ok(mut runs) = active_runs().lock() {
-                            if let Some(run) = runs.get_mut(&session_id) {
-                                run.token = token.clone();
-                            }
-                        }
-                        if !refreshed_after_401 {
-                            refreshed_after_401 = true;
-                            continue 'outer;
-                        }
-                    }
-                }
-            }
             if stream_status_is_final(status) {
                 emit_agent_frame(
                     &app,
@@ -1348,7 +1252,6 @@ async fn run_sse_loop(
         }
 
         backoff_ms = 1000;
-        refreshed_after_401 = false;
         // back after a cut: the stream replays from Last-Event-ID, so nothing said while away is lost
         let mut buffer = String::new();
         let mut current_id: Option<String> = None;
@@ -1384,7 +1287,6 @@ async fn run_sse_loop(
                                 &app,
                                 &client,
                                 &gateway_url,
-                                &token,
                                 &session_id,
                                 &task_id,
                                 &workspace_root,
@@ -1418,7 +1320,7 @@ async fn run_sse_loop(
     }
 
     // a final that came after this window had stopped reading waits in the inbox: draw it once now
-    drain_late_answers(&app, &client, &gateway_url, &token, &session_id).await;
+    drain_late_answers(&app, &client, &gateway_url, &session_id).await;
 
     emit_agent_frame(
         &app,
@@ -1428,7 +1330,6 @@ async fn run_sse_loop(
         }),
         &session_id,
     );
-    token
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1436,7 +1337,6 @@ async fn handle_stream_frame(
     app: &AppHandle,
     client: &Client,
     gateway_url: &str,
-    token: &str,
     session_id: &str,
     task_id: &str,
     workspace_root: &str,
@@ -1499,7 +1399,7 @@ async fn handle_stream_frame(
         let iid = late_iid(&frame);
         if !iid.is_empty() {
             // shown from the stream -> the inbox copy is acked; the same final read again is not drawn twice
-            ack_late_final(client, gateway_url, token, session_id, &iid).await;
+            ack_late_final(client, gateway_url, session_id, &iid).await;
             if !first_showing(&iid) {
                 return !marathon || stopped;
             }
@@ -1547,7 +1447,6 @@ async fn handle_stream_frame(
             let app_c = app.clone();
             let client_c = client.clone();
             let gw_c = gateway_url.to_string();
-            let tok_c = token.to_string();
             let sid_c = session_id.to_string();
             let ws_c = workspace_root.to_string();
             let mode_c = mode.to_string();
@@ -1558,8 +1457,8 @@ async fn handle_stream_frame(
                     let ack_url = format!("{}/v1/agent/sessions/{}/result", gw_c, sid_c);
                     let _ = post_gateway_json(
                         &client_c,
+                        &gw_c,
                         &ack_url,
-                        &tok_c,
                         &json!({ "req_id": req_id, "result": { "state": "ack" } }),
                     )
                     .await;
@@ -1571,7 +1470,7 @@ async fn handle_stream_frame(
                 // the call's own run time, measured here where it runs (owner 12-15: a step's time is its call's, never
                 // the gap between two frames the window happened to receive -- `ls -la` was shown as 1560.0s)
                 let mut call_ms: Option<u64> = None;
-                let result_val = match crate::tools_runner::for_step(&ws_c, &gw_c, &tok_c).await {
+                let result_val = match crate::tools_runner::for_step(&ws_c, &gw_c).await {
                     None => {
                         let why = crate::tools_runner::why_not(&ws_c).await;
                         json!({
@@ -1597,13 +1496,13 @@ async fn handle_stream_frame(
                         let mut v = if r.changes(&tool) {
                             let _write_guard = lock_c.write().await;
                             let t0 = std::time::Instant::now();
-                            let out = crate::tools_runner::call(&r, &tool, &args, &tok_c, &sid_c).await;
+                            let out = crate::tools_runner::call(&r, &gw_c, &tool, &args, &sid_c).await;
                             call_ms = Some(t0.elapsed().as_millis() as u64);
                             out
                         } else {
                             let _read_guard = lock_c.read().await;
                             let t0 = std::time::Instant::now();
-                            let out = crate::tools_runner::call(&r, &tool, &args, &tok_c, &sid_c).await;
+                            let out = crate::tools_runner::call(&r, &gw_c, &tool, &args, &sid_c).await;
                             call_ms = Some(t0.elapsed().as_millis() as u64);
                             out
                         };
@@ -1649,7 +1548,7 @@ async fn handle_stream_frame(
                     }
                 }
                 let capped = cap_result_payload(&req_id, for_model);
-                post_result_or_note(&app_c, &client_c, &gw_c, &tok_c, &sid_c, &req_id, &capped, "tool").await;
+                post_result_or_note(&app_c, &client_c, &gw_c, &sid_c, &req_id, &capped, "tool").await;
             }));
             false
         }
@@ -1668,13 +1567,12 @@ async fn handle_stream_frame(
             let app_c = app.clone();
             let client_c = client.clone();
             let gw_c = gateway_url.to_string();
-            let tok_c = token.to_string();
             let sid_c = session_id.to_string();
 
             if let Some(res_obj) = confirm_auto {
                 let out = json!({ "req_id": req_id, "result": res_obj });
                 child_tasks.push(tokio::spawn(async move {
-                    post_result_or_note(&app_c, &client_c, &gw_c, &tok_c, &sid_c, &req_id, &out, "confirmation").await;
+                    post_result_or_note(&app_c, &client_c, &gw_c, &sid_c, &req_id, &out, "confirmation").await;
                 }));
                 return false;
             }
@@ -1731,7 +1629,7 @@ async fn handle_stream_frame(
                     }
                 };
                 if let Some(out) = out_opt {
-                    post_result_or_note(&app_c, &client_c, &gw_c, &tok_c, &sid_c, &req_id, &out, "confirmation").await;
+                    post_result_or_note(&app_c, &client_c, &gw_c, &sid_c, &req_id, &out, "confirmation").await;
                 }
             }));
             false
@@ -1770,13 +1668,9 @@ pub async fn attach_agent_session(
         .unwrap_or(&settings.gateway_url)
         .trim_end_matches('/')
         .to_string();
-    let creds = match keychain::refresh_credentials_if_needed(&gateway_url, false).await {
-        Ok(c) => c,
-        Err(_) => keychain::get_credentials().await?,
-    };
-    if creds.access_token.trim().is_empty() {
-        return Err("Not signed in to Imperal Cloud. Please sign in first.".to_string());
-    }
+    crate::gateway::ensure_signed_in(&gateway_url)
+        .await
+        .map_err(|_| "Not signed in to Imperal Cloud. Please sign in first.".to_string())?;
     let mode = req
         .mode
         .as_deref()
@@ -1823,17 +1717,15 @@ pub async fn attach_agent_session(
     let sid_clone = session_id.clone();
     let tid_clone = task_id.clone();
     let gw_clone = gateway_url.clone();
-    let tok_clone = creds.access_token.clone();
     let ws_clone = ws_str.clone();
     let mode_cell = Arc::new(std::sync::RwLock::new(mode));
     let mode_clone = Arc::clone(&mode_cell);
 
     let handle = tokio::spawn(async move {
-        let final_tok = run_sse_loop(
+        run_sse_loop(
             app_clone.clone(),
             client.clone(),
             gw_clone.clone(),
-            tok_clone,
             sid_clone.clone(),
             last_id,
             tid_clone,
@@ -1846,7 +1738,7 @@ pub async fn attach_agent_session(
         if let Ok(mut runs) = active_runs().lock() {
             runs.remove(&sid_clone);
         }
-        spawn_idle_poller(app_clone, client, gw_clone, final_tok, sid_clone);
+        spawn_idle_poller(app_clone, client, gw_clone, sid_clone);
     });
 
     if let Ok(mut runs) = active_runs().lock() {
@@ -1855,7 +1747,6 @@ pub async fn attach_agent_session(
             ActiveRun {
                 handle,
                 gateway_url,
-                token: creds.access_token,
                 mode: mode_cell,
             },
         );
@@ -1888,18 +1779,14 @@ pub async fn start_idle_poller(
         .unwrap_or(&settings.gateway_url)
         .trim_end_matches('/')
         .to_string();
-    let creds = match keychain::refresh_credentials_if_needed(&gw, false).await {
-        Ok(c) => c,
-        Err(_) => keychain::get_credentials().await?,
-    };
-    if creds.access_token.trim().is_empty() {
+    if crate::gateway::ensure_signed_in(&gw).await.is_err() {
         return Ok(false);
     }
     let client = Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .build()
         .map_err(|e| e.to_string())?;
-    spawn_idle_poller(app, client, gw, creds.access_token, sid);
+    spawn_idle_poller(app, client, gw, sid);
     Ok(true)
 }
 
@@ -1967,7 +1854,7 @@ pub async fn stop_agent_turn(
             .map_err(|e| e.to_string())?;
         let url = format!("{}/v1/agent/sessions/{}/cancel", run.gateway_url, sid);
         let cancelled = matches!(
-            client.post(&url).bearer_auth(&run.token).send().await,
+            crate::gateway::send_authed_infallible(&run.gateway_url, || client.post(&url)).await,
             Ok(r) if r.status().is_success()
         );
         if !cancelled {
@@ -1987,7 +1874,7 @@ pub async fn stop_agent_turn(
             .connect_timeout(Duration::from_secs(15))
             .build()
             .map_err(|e| e.to_string())?;
-        spawn_idle_poller(app, poll_client, run.gateway_url, run.token, sid);
+        spawn_idle_poller(app, poll_client, run.gateway_url, sid);
         Ok(true)
     } else {
         Ok(false)
@@ -2000,20 +1887,22 @@ pub async fn set_agent_mode(
     run_id: Option<String>,
     mode: String,
 ) -> Result<bool, String> {
-    let creds = keychain::get_credentials().await?;
     let settings = settings_store::load_settings_sync();
     let sid = session_id.or(run_id).unwrap_or_default();
-    if creds.access_token.is_empty() || sid.trim().is_empty() {
+    if sid.trim().is_empty() {
+        return Ok(false);
+    }
+    let sid = sid.trim().to_string();
+    let (gw, mode_cell) = run_endpoint(&sid, &settings.gateway_url);
+    if crate::gateway::ensure_signed_in(&gw).await.is_err() {
         return Ok(false);
     }
     let client = Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| e.to_string())?;
-    let sid = sid.trim().to_string();
-    let (gw, token, mode_cell) = run_endpoint(&sid, &settings.gateway_url, &creds.access_token);
     let url = format!("{}/v1/agent/sessions/{}/mode", gw, sid);
-    let (status, _) = post_gateway_json(&client, &url, &token, &json!({ "mode": mode })).await?;
+    let (status, _) = post_gateway_json(&client, &gw, &url, &json!({ "mode": mode })).await?;
     let ok = (200..300).contains(&status);
     // the live run follows: on success; and to plan at once even if the cloud did not answer (only ever stricter)
     let new_mode = mode.trim().to_string();
@@ -2033,20 +1922,22 @@ pub async fn set_agent_tier(
     run_id: Option<String>,
     tier: String,
 ) -> Result<bool, String> {
-    let creds = keychain::get_credentials().await?;
     let settings = settings_store::load_settings_sync();
     let sid = session_id.or(run_id).unwrap_or_default();
-    if creds.access_token.is_empty() || sid.trim().is_empty() {
+    if sid.trim().is_empty() {
+        return Ok(false);
+    }
+    let sid = sid.trim().to_string();
+    let (gw, _) = run_endpoint(&sid, &settings.gateway_url);
+    if crate::gateway::ensure_signed_in(&gw).await.is_err() {
         return Ok(false);
     }
     let client = Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| e.to_string())?;
-    let sid = sid.trim().to_string();
-    let (gw, token, _) = run_endpoint(&sid, &settings.gateway_url, &creds.access_token);
     let url = format!("{}/v1/agent/sessions/{}/tier", gw, sid);
-    let (status, _) = post_gateway_json(&client, &url, &token, &json!({ "tier": tier })).await?;
+    let (status, _) = post_gateway_json(&client, &gw, &url, &json!({ "tier": tier })).await?;
     Ok((200..300).contains(&status))
 }
 

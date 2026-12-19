@@ -12,7 +12,6 @@ use tauri::{AppHandle, Emitter};
 use tokio::task::JoinHandle;
 
 use crate::keychain;
-use crate::settings_store;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ShareRecipientSummary {
@@ -161,41 +160,6 @@ pub(crate) fn build_sse_http_client() -> Result<Client, String> {
         .build()
         .map_err(|e| e.to_string())?;
     Ok(SHARED_SSE_CLIENT.get_or_init(|| created).clone())
-}
-
-pub(crate) async fn resolve_gateway_and_token(
-    gateway_override: Option<String>,
-) -> Result<(String, String), String> {
-    let settings = settings_store::load_settings_sync();
-    let gw = gateway_override
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&settings.gateway_url)
-        .trim_end_matches('/')
-        .to_string();
-    let creds = match keychain::refresh_credentials_if_needed(&gw, false).await {
-        Ok(c) => c,
-        Err(refresh_err) => {
-            let fallback = keychain::get_credentials().await?;
-            if fallback.access_token.trim().is_empty() {
-                return Err(refresh_err);
-            }
-            fallback
-        }
-    };
-    if creds.access_token.trim().is_empty() {
-        return Err("Not authenticated".to_string());
-    }
-    Ok((gw, creds.access_token))
-}
-
-pub(crate) async fn force_refresh_token(gw: &str) -> Option<String> {
-    keychain::refresh_credentials_if_needed(gw, true)
-        .await
-        .ok()
-        .map(|c| c.access_token)
-        .filter(|t| !t.trim().is_empty())
 }
 
 fn first_non_empty_str(v: &Value, keys: &[&str]) -> Option<String> {
@@ -428,18 +392,16 @@ pub async fn list_rooms_and_conversations(
     gateway_url: Option<String>,
     limit: Option<u32>,
 ) -> Result<Vec<RoomGroup>, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let lim = limit.unwrap_or(50).clamp(1, 200);
     let url = format!("{}/v1/conversations?limit={}", gw, lim);
 
-    let resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch conversations: {}", e))?;
+    let resp = crate::gateway::send_authed_infallible(&gw, || {
+        client.get(&url).header("Accept", "application/json")
+    })
+    .await
+    .map_err(|e| format!("Failed to fetch conversations: {}", e))?;
 
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} loading conversations", resp.status()));
@@ -464,7 +426,7 @@ pub async fn get_conversation_messages(
     gateway_url: Option<String>,
     limit: Option<u32>,
 ) -> Result<Vec<ConversationMessage>, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let lim = limit.unwrap_or(80).clamp(1, 250);
     let url = format!(
@@ -472,13 +434,11 @@ pub async fn get_conversation_messages(
         gw, conversation_id, lim
     );
 
-    let resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch conversation messages: {}", e))?;
+    let resp = crate::gateway::send_authed_infallible(&gw, || {
+        client.get(&url).header("Accept", "application/json")
+    })
+    .await
+    .map_err(|e| format!("Failed to fetch conversation messages: {}", e))?;
 
     if !resp.status().is_success() {
         return Err(format!(
@@ -607,7 +567,7 @@ pub async fn create_conversation_with_status(
     project_id: Option<String>,
     gateway_url: Option<String>,
 ) -> Result<(u16, ConversationSummary), String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/conversations", gw);
     let clean_pid = project_id
@@ -620,37 +580,21 @@ pub async fn create_conversation_with_status(
     }
     let body = build_desktop_create_conversation_payload(&title, clean_pid.as_deref());
 
-    let mut resp = client
-        .post(&url)
-        .bearer_auth(&token)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to create conversation: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .post(&url)
-                .bearer_auth(&fresh)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to create conversation: {}", e))?;
-        }
-    }
+    let mut resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.post(&url).json(&body))
+    })
+    .await
+    .map_err(|e| format!("Failed to create conversation: {}", e))?;
 
     // Soft compatibility before gateway rollout of `project_id` on POST /v1/conversations:
     // if strict schema returns 422 while project_id was included, retry once without project_id.
     if resp.status().as_u16() == 422 && clean_pid.is_some() {
         let fallback_body = build_desktop_create_conversation_payload(&title, None);
-        resp = client
-            .post(&url)
-            .bearer_auth(&token)
-            .json(&fallback_body)
-            .send()
-            .await
-            .map_err(|e| format!("Failed to create conversation: {}", e))?;
+        resp = crate::gateway::send_authed_raw(&gw, || {
+            Ok(client.post(&url).json(&fallback_body))
+        })
+        .await
+        .map_err(|e| format!("Failed to create conversation: {}", e))?;
     }
 
     let status = resp.status().as_u16();
@@ -794,7 +738,7 @@ pub async fn chat_send_message(
             return Err("At most 20 attachments are allowed per message".to_string());
         }
     }
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/chat/send", gw);
     let body = build_desktop_chat_send_payload(
@@ -804,7 +748,6 @@ pub async fn chat_send_message(
         attachments,
     );
 
-    let mut active_token = token;
     let mut active_body = body;
     if let Some(vm) = voice_mode
         .as_deref()
@@ -816,32 +759,15 @@ pub async fn chat_send_message(
         }
     }
 
-    let mut resp = send_with_connect_retry(|| {
-        client
+    let resp = crate::gateway::send_authed_with_connect_retry(&gw, || {
+        Ok(client
             .post(&url)
-            .bearer_auth(&active_token)
             .header("Accept", "application/json")
             .header("Idempotency-Key", &idem)
-            .json(&active_body)
+            .json(&active_body))
     })
     .await
     .map_err(|e| format!("Failed to send chat message: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            active_token = fresh;
-            resp = send_with_connect_retry(|| {
-                client
-                    .post(&url)
-                    .bearer_auth(&active_token)
-                    .header("Accept", "application/json")
-                    .header("Idempotency-Key", &idem)
-                    .json(&active_body)
-            })
-            .await
-            .map_err(|e| format!("Failed to send chat message: {}", e))?;
-        }
-    }
 
     let mut status = resp.status().as_u16();
     let mut payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
@@ -854,15 +780,15 @@ pub async fn chat_send_message(
         if let Some(obj) = active_body.as_object_mut() {
             obj.insert("surface".to_string(), Value::String("ios-phone".to_string()));
         }
-        let retry_resp = client
-            .post(&url)
-            .bearer_auth(&active_token)
-            .header("Accept", "application/json")
-            .header("Idempotency-Key", &idem)
-            .json(&active_body)
-            .send()
-            .await
-            .map_err(|e| format!("Failed to send chat message: {}", e))?;
+        let retry_resp = crate::gateway::send_authed_raw(&gw, || {
+            Ok(client
+                .post(&url)
+                .header("Accept", "application/json")
+                .header("Idempotency-Key", &idem)
+                .json(&active_body))
+        })
+        .await
+        .map_err(|e| format!("Failed to send chat message: {}", e))?;
         status = retry_resp.status().as_u16();
         payload = retry_resp.json().await.unwrap_or_else(|_| json!({}));
     }
@@ -934,34 +860,21 @@ pub async fn chat_poll_turn_live(
     if !is_valid_sse_after(&cursor) {
         return Err("Invalid live after cursor: expected <digits>-<digits>".to_string());
     }
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!(
         "{}/v1/chat/turn/{}/live?after={}",
         gw, assistant_message_id, cursor
     );
 
-    let mut resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .header("X-Imperal-Surface", runtime_chat_surface())
-        .send()
-        .await
-        .map_err(|e| format!("Failed to poll live turn: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .get(&url)
-                .bearer_auth(&fresh)
-                .header("Accept", "application/json")
-                .header("X-Imperal-Surface", runtime_chat_surface())
-                .send()
-                .await
-                .map_err(|e| format!("Failed to poll live turn: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client
+            .get(&url)
+            .header("Accept", "application/json")
+            .header("X-Imperal-Surface", runtime_chat_surface()))
+    })
+    .await
+    .map_err(|e| format!("Failed to poll live turn: {}", e))?;
 
     if !resp.status().is_success() {
         let status = resp.status();
@@ -978,7 +891,7 @@ pub async fn chat_stop_turn(
     conversation_id: Option<String>,
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/chat/stop", gw);
     let mut body = serde_json::Map::new();
@@ -991,15 +904,16 @@ pub async fn chat_stop_turn(
     if let Some(cid) = conversation_id.filter(|s| !s.trim().is_empty()) {
         body.insert("conversation_id".to_string(), Value::String(cid));
     }
+    let body_val = Value::Object(body);
 
-    let resp = client
-        .post(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .json(&Value::Object(body))
-        .send()
-        .await
-        .map_err(|e| format!("Failed to stop chat turn: {}", e))?;
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client
+            .post(&url)
+            .header("Accept", "application/json")
+            .json(&body_val))
+    })
+    .await
+    .map_err(|e| format!("Failed to stop chat turn: {}", e))?;
 
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} stopping chat turn", resp.status()));
@@ -1012,18 +926,16 @@ pub async fn chat_get_messages(
     limit: Option<u32>,
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let lim = limit.unwrap_or(50).clamp(1, 250);
     let url = format!("{}/v1/chat/messages?limit={}", gw, lim);
 
-    let resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch /v1/chat/messages: {}", e))?;
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.get(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to fetch /v1/chat/messages: {}", e))?;
 
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} loading /v1/chat/messages", resp.status()));
@@ -1074,7 +986,6 @@ pub fn is_valid_sse_after(after: &str) -> bool {
 
 pub async fn consume_chat_turn_sse<F>(
     gw: &str,
-    token: &str,
     assistant_message_id: &str,
     initial_after: Option<&str>,
     mut on_frame: F,
@@ -1101,35 +1012,20 @@ where
     let mut reopened_count: u32 = 0;
     let mut first_status: u16 = 0;
     let mut closed_by_eof = false;
-    let mut active_token = token.to_string();
 
     loop {
         let url = format!(
             "{}/v1/chat/turn/{}/stream?after={}",
             gw, assistant_message_id, after
         );
-        let mut resp = client
-            .get(&url)
-            .bearer_auth(&active_token)
-            .header("Accept", "text/event-stream")
-            .header("X-Imperal-Surface", runtime_chat_surface())
-            .send()
-            .await
-            .map_err(|e| format!("Failed to open /v1/chat/turn/{}/stream: {}", assistant_message_id, e))?;
-
-        if resp.status().as_u16() == 401 {
-            if let Some(fresh) = force_refresh_token(gw).await {
-                active_token = fresh;
-                resp = client
-                    .get(&url)
-                    .bearer_auth(&active_token)
-                    .header("Accept", "text/event-stream")
-                    .header("X-Imperal-Surface", runtime_chat_surface())
-                    .send()
-                    .await
-                    .map_err(|e| format!("Failed to open /v1/chat/turn/{}/stream: {}", assistant_message_id, e))?;
-            }
-        }
+        let mut resp = crate::gateway::send_authed_raw(gw, || {
+            Ok(client
+                .get(&url)
+                .header("Accept", "text/event-stream")
+                .header("X-Imperal-Surface", runtime_chat_surface()))
+        })
+        .await
+        .map_err(|e| format!("Failed to open /v1/chat/turn/{}/stream: {}", assistant_message_id, e))?;
 
         let status = resp.status().as_u16();
         if first_status == 0 {
@@ -1311,7 +1207,8 @@ pub async fn chat_start_turn_stream(
             return Err("Invalid SSE after cursor".to_string());
         }
     }
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
+    crate::gateway::ensure_signed_in(&gw).await?;
 
     if let Ok(mut map) = active_chat_streams().lock() {
         for (_id, handle) in map.drain() {
@@ -1322,7 +1219,7 @@ pub async fn chat_start_turn_stream(
     let msg_id = assistant_message_id.clone();
     let app_clone = app.clone();
     let handle = tokio::spawn(async move {
-        let res = consume_chat_turn_sse(&gw, &token, &msg_id, after.as_deref(), |frame| {
+        let res = consume_chat_turn_sse(&gw, &msg_id, after.as_deref(), |frame| {
             let _ = app_clone.emit(
                 "chat_stream_event",
                 json!({
@@ -1389,16 +1286,14 @@ pub async fn chat_stop_turn_stream(assistant_message_id: Option<String>) -> Resu
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_cloud_user_settings(gateway_url: Option<String>) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/me/settings", gw);
-    let resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch /v1/me/settings: {}", e))?;
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.get(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to fetch /v1/me/settings: {}", e))?;
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} reading cloud settings", resp.status()));
     }
@@ -1410,16 +1305,14 @@ pub async fn update_cloud_user_settings(
     patch: Value,
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/me/settings", gw);
-    let resp = client
-        .patch(&url)
-        .bearer_auth(&token)
-        .json(&patch)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to update /v1/me/settings: {}", e))?;
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.patch(&url).json(&patch))
+    })
+    .await
+    .map_err(|e| format!("Failed to update /v1/me/settings: {}", e))?;
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} saving cloud settings", resp.status()));
     }
@@ -1439,17 +1332,15 @@ pub struct AgentsRoomBoardSaveResult {
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_agents_room(gateway_url: Option<String>) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/agents", gw);
 
-    let resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch /v1/agents: {}", e))?;
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.get(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to fetch /v1/agents: {}", e))?;
 
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} loading agents room", resp.status()));
@@ -1459,17 +1350,15 @@ pub async fn get_agents_room(gateway_url: Option<String>) -> Result<Value, Strin
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_agents_boards(gateway_url: Option<String>) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/agents/boards", gw);
 
-    let resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch /v1/agents/boards: {}", e))?;
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.get(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to fetch /v1/agents/boards: {}", e))?;
 
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} loading agents boards", resp.status()));
@@ -1483,18 +1372,19 @@ pub async fn save_agents_boards(
     doc: Value,
     gateway_url: Option<String>,
 ) -> Result<AgentsRoomBoardSaveResult, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/agents/boards", gw);
+    let body = json!({ "version": version, "doc": doc });
 
-    let resp = client
-        .put(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .json(&json!({ "version": version, "doc": doc }))
-        .send()
-        .await
-        .map_err(|e| format!("Failed to save /v1/agents/boards: {}", e))?;
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client
+            .put(&url)
+            .header("Accept", "application/json")
+            .json(&body))
+    })
+    .await
+    .map_err(|e| format!("Failed to save /v1/agents/boards: {}", e))?;
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
@@ -1597,16 +1487,14 @@ pub async fn activate_conversation(
     conversation_id: String,
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/conversations/{}/activate", gw, conversation_id);
-    let resp = client
-        .post(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to activate conversation: {}", e))?;
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.post(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to activate conversation: {}", e))?;
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} activating conversation", resp.status()));
     }
@@ -1619,16 +1507,15 @@ pub async fn rename_conversation(
     title: String,
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/conversations/{}", gw, conversation_id);
-    let resp = client
-        .patch(&url)
-        .bearer_auth(&token)
-        .json(&json!({ "title": title }))
-        .send()
-        .await
-        .map_err(|e| format!("Failed to rename conversation: {}", e))?;
+    let body = json!({ "title": title });
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.patch(&url).json(&body))
+    })
+    .await
+    .map_err(|e| format!("Failed to rename conversation: {}", e))?;
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} renaming conversation", resp.status()));
     }
@@ -1672,28 +1559,15 @@ pub async fn update_conversation(
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
     validate_safe_id(&conversation_id, "conversation_id")?;
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/conversations/{}", gw, conversation_id);
     let body = build_update_conversation_payload(title, pinned, archived, project_id, clear_project);
-    let mut resp = client
-        .patch(&url)
-        .bearer_auth(&token)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to update conversation: {}", e))?;
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .patch(&url)
-                .bearer_auth(&fresh)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to update conversation: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.patch(&url).json(&body))
+    })
+    .await
+    .map_err(|e| format!("Failed to update conversation: {}", e))?;
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} updating conversation", resp.status()));
     }
@@ -1835,7 +1709,7 @@ pub async fn list_chat_projects(
     include_archived: Option<bool>,
     gateway_url: Option<String>,
 ) -> Result<ChatProjectsListResult, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = if include_archived == Some(true) {
         format!("{}/v1/chat/projects?include_archived=true", gw)
@@ -1843,25 +1717,11 @@ pub async fn list_chat_projects(
         format!("{}/v1/chat/projects?include_archived=false", gw)
     };
 
-    let mut resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch chat projects: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .get(&url)
-                .bearer_auth(&fresh)
-                .header("Accept", "application/json")
-                .send()
-                .await
-                .map_err(|e| format!("Failed to fetch chat projects: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.get(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to fetch chat projects: {}", e))?;
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
@@ -1925,7 +1785,7 @@ pub async fn create_chat_project(
     if trimmed.is_empty() || trimmed.chars().count() > 120 {
         return Err("Project name must be 1..120 characters".to_string());
     }
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/chat/projects", gw);
 
@@ -1942,25 +1802,11 @@ pub async fn create_chat_project(
     }
     let body = Value::Object(body_map);
 
-    let mut resp = client
-        .post(&url)
-        .bearer_auth(&token)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to create chat project: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .post(&url)
-                .bearer_auth(&fresh)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to create chat project: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.post(&url).json(&body))
+    })
+    .await
+    .map_err(|e| format!("Failed to create chat project: {}", e))?;
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
@@ -2013,7 +1859,7 @@ pub async fn update_chat_project(
     gateway_url: Option<String>,
 ) -> Result<ChatProjectMutationResult, String> {
     validate_safe_id(&project_id, "project_id")?;
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/chat/projects/{}", gw, project_id);
 
@@ -2039,25 +1885,11 @@ pub async fn update_chat_project(
     }
     let body = Value::Object(body_map);
 
-    let mut resp = client
-        .patch(&url)
-        .bearer_auth(&token)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to update chat project: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .patch(&url)
-                .bearer_auth(&fresh)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to update chat project: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.patch(&url).json(&body))
+    })
+    .await
+    .map_err(|e| format!("Failed to update chat project: {}", e))?;
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
@@ -2105,27 +1937,13 @@ pub async fn delete_chat_project(
     gateway_url: Option<String>,
 ) -> Result<ChatProjectDeleteResult, String> {
     validate_safe_id(&project_id, "project_id")?;
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/chat/projects/{}", gw, project_id);
 
-    let mut resp = client
-        .delete(&url)
-        .bearer_auth(&token)
-        .send()
+    let resp = crate::gateway::send_authed_raw(&gw, || Ok(client.delete(&url)))
         .await
         .map_err(|e| format!("Failed to delete chat project: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .delete(&url)
-                .bearer_auth(&fresh)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to delete chat project: {}", e))?;
-        }
-    }
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
@@ -2345,7 +2163,7 @@ pub async fn list_shares(
     direction: Option<String>,
     gateway_url: Option<String>,
 ) -> Result<SharesListResult, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let mut params: Vec<(String, String)> = Vec::new();
     if let Some(rt) = resource_type.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
@@ -2359,27 +2177,14 @@ pub async fn list_shares(
     }
     let url = format!("{}/v1/shares", gw);
 
-    let mut resp = client
-        .get(&url)
-        .query(&params)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch shares: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .get(&url)
-                .query(&params)
-                .bearer_auth(&fresh)
-                .header("Accept", "application/json")
-                .send()
-                .await
-                .map_err(|e| format!("Failed to fetch shares: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client
+            .get(&url)
+            .query(&params)
+            .header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to fetch shares: {}", e))?;
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
@@ -2454,7 +2259,7 @@ pub async fn create_share(
         return Err("grantee_id is required".to_string());
     }
 
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/shares", gw);
 
@@ -2486,25 +2291,11 @@ pub async fn create_share(
     }
     let body = Value::Object(body_map);
 
-    let mut resp = client
-        .post(&url)
-        .bearer_auth(&token)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to create share: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .post(&url)
-                .bearer_auth(&fresh)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to create share: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.post(&url).json(&body))
+    })
+    .await
+    .map_err(|e| format!("Failed to create share: {}", e))?;
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
@@ -2558,7 +2349,7 @@ pub async fn update_share(
     gateway_url: Option<String>,
 ) -> Result<ShareMutationResult, String> {
     validate_safe_id(&share_id, "share_id")?;
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/shares/{}", gw, share_id);
 
@@ -2579,25 +2370,11 @@ pub async fn update_share(
     }
     let body = Value::Object(body_map);
 
-    let mut resp = client
-        .patch(&url)
-        .bearer_auth(&token)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to update share: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .patch(&url)
-                .bearer_auth(&fresh)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to update share: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.patch(&url).json(&body))
+    })
+    .await
+    .map_err(|e| format!("Failed to update share: {}", e))?;
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
@@ -2648,27 +2425,13 @@ pub async fn delete_share(
     gateway_url: Option<String>,
 ) -> Result<ShareDeleteResult, String> {
     validate_safe_id(&share_id, "share_id")?;
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/shares/{}", gw, share_id);
 
-    let mut resp = client
-        .delete(&url)
-        .bearer_auth(&token)
-        .send()
+    let resp = crate::gateway::send_authed_raw(&gw, || Ok(client.delete(&url)))
         .await
         .map_err(|e| format!("Failed to revoke share: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .delete(&url)
-                .bearer_auth(&fresh)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to revoke share: {}", e))?;
-        }
-    }
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
@@ -2710,29 +2473,15 @@ pub async fn delete_share(
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn list_agencies(gateway_url: Option<String>) -> Result<AgenciesListResult, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/agencies", gw);
 
-    let mut resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch agencies: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .get(&url)
-                .bearer_auth(&fresh)
-                .header("Accept", "application/json")
-                .send()
-                .await
-                .map_err(|e| format!("Failed to fetch agencies: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.get(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to fetch agencies: {}", e))?;
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!([]));
@@ -2779,29 +2528,15 @@ pub async fn list_agencies(gateway_url: Option<String>) -> Result<AgenciesListRe
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn list_roles(gateway_url: Option<String>) -> Result<RolesListResult, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/roles", gw);
 
-    let mut resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch roles: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .get(&url)
-                .bearer_auth(&fresh)
-                .header("Accept", "application/json")
-                .send()
-                .await
-                .map_err(|e| format!("Failed to fetch roles: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.get(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to fetch roles: {}", e))?;
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!([]));
@@ -2863,25 +2598,12 @@ pub async fn delete_conversation(
     conversation_id: String,
     gateway_url: Option<String>,
 ) -> Result<bool, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/conversations/{}", gw, conversation_id);
-    let mut resp = client
-        .delete(&url)
-        .bearer_auth(&token)
-        .send()
+    let resp = crate::gateway::send_authed_raw(&gw, || Ok(client.delete(&url)))
         .await
         .map_err(|e| format!("Failed to delete conversation: {}", e))?;
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .delete(&url)
-                .bearer_auth(&fresh)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to delete conversation: {}", e))?;
-        }
-    }
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} deleting conversation", resp.status()));
     }
@@ -2890,29 +2612,17 @@ pub async fn delete_conversation(
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn voice_list_voices(gateway_url: Option<String>) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/voice/voices", gw);
-    let mut resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .header("X-Imperal-Surface", runtime_chat_surface())
-        .send()
-        .await
-        .map_err(|e| format!("Failed to load voices: {}", e))?;
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .get(&url)
-                .bearer_auth(&fresh)
-                .header("Accept", "application/json")
-                .header("X-Imperal-Surface", runtime_chat_surface())
-                .send()
-                .await
-                .map_err(|e| format!("Failed to load voices: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client
+            .get(&url)
+            .header("Accept", "application/json")
+            .header("X-Imperal-Surface", runtime_chat_surface()))
+    })
+    .await
+    .map_err(|e| format!("Failed to load voices: {}", e))?;
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} loading voices", resp.status()));
     }
@@ -2921,29 +2631,17 @@ pub async fn voice_list_voices(gateway_url: Option<String>) -> Result<Value, Str
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn voice_get_reply_pref(gateway_url: Option<String>) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/voice/reply-pref", gw);
-    let mut resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .header("X-Imperal-Surface", runtime_chat_surface())
-        .send()
-        .await
-        .map_err(|e| format!("Failed to load voice reply preference: {}", e))?;
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .get(&url)
-                .bearer_auth(&fresh)
-                .header("Accept", "application/json")
-                .header("X-Imperal-Surface", runtime_chat_surface())
-                .send()
-                .await
-                .map_err(|e| format!("Failed to load voice reply preference: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client
+            .get(&url)
+            .header("Accept", "application/json")
+            .header("X-Imperal-Surface", runtime_chat_surface()))
+    })
+    .await
+    .map_err(|e| format!("Failed to load voice reply preference: {}", e))?;
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} loading voice preference", resp.status()));
     }
@@ -2956,7 +2654,7 @@ pub async fn voice_set_reply_pref(
     voice: Option<String>,
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/voice/reply-pref", gw);
     let trimmed_mode = reply_mode.trim().to_string();
@@ -2968,28 +2666,14 @@ pub async fn voice_set_reply_pref(
             obj.insert("voice".to_string(), Value::String(safe_voice));
         }
     }
-    let mut active_token = token;
-    let mut resp = client
-        .put(&url)
-        .bearer_auth(&active_token)
-        .header("X-Imperal-Surface", runtime_chat_surface())
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to update voice preference: {}", e))?;
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            active_token = fresh;
-            resp = client
-                .put(&url)
-                .bearer_auth(&active_token)
-                .header("X-Imperal-Surface", runtime_chat_surface())
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to update voice preference: {}", e))?;
-        }
-    }
+    let mut resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client
+            .put(&url)
+            .header("X-Imperal-Surface", runtime_chat_surface())
+            .json(&body))
+    })
+    .await
+    .map_err(|e| format!("Failed to update voice preference: {}", e))?;
     if resp.status().as_u16() == 422 || resp.status().as_u16() == 400 {
         let fallback_mode = if trimmed_mode.eq_ignore_ascii_case("off") {
             "off"
@@ -2998,14 +2682,14 @@ pub async fn voice_set_reply_pref(
         };
         if fallback_mode != trimmed_mode {
             let fallback_body = json!({ "mode": fallback_mode });
-            resp = client
-                .put(&url)
-                .bearer_auth(&active_token)
-                .header("X-Imperal-Surface", runtime_chat_surface())
-                .json(&fallback_body)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to update voice preference: {}", e))?;
+            resp = crate::gateway::send_authed_raw(&gw, || {
+                Ok(client
+                    .put(&url)
+                    .header("X-Imperal-Surface", runtime_chat_surface())
+                    .json(&fallback_body))
+            })
+            .await
+            .map_err(|e| format!("Failed to update voice preference: {}", e))?;
         }
     }
     if !resp.status().is_success() {
@@ -3021,7 +2705,7 @@ pub async fn voice_transcribe_audio(
     filename: Option<String>,
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let bytes = b64_decode(&audio_base64)?;
     if bytes.len() < 1024 {
         return Err("Recorded audio is too short to transcribe".to_string());
@@ -3065,36 +2749,17 @@ pub async fn voice_transcribe_audio(
         .build()
         .map_err(|e| e.to_string())?;
     let url = format!("{}/v1/voice/stt", gw);
-    let mut resp = client
-        .post(&url)
-        .bearer_auth(&token)
-        .header(
-            "Content-Type",
-            format!("multipart/form-data; boundary={}", boundary),
-        )
-        .header("Accept", "application/json")
-        .header("X-Imperal-Surface", runtime_chat_surface())
-        .body(body.clone())
-        .send()
-        .await
-        .map_err(|e| format!("Voice transcription request failed: {}", e))?;
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .post(&url)
-                .bearer_auth(&fresh)
-                .header(
-                    "Content-Type",
-                    format!("multipart/form-data; boundary={}", boundary),
-                )
-                .header("Accept", "application/json")
-                .header("X-Imperal-Surface", runtime_chat_surface())
-                .body(body)
-                .send()
-                .await
-                .map_err(|e| format!("Voice transcription request failed: {}", e))?;
-        }
-    }
+    let content_type = format!("multipart/form-data; boundary={}", boundary);
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client
+            .post(&url)
+            .header("Content-Type", &content_type)
+            .header("Accept", "application/json")
+            .header("X-Imperal-Surface", runtime_chat_surface())
+            .body(body.clone()))
+    })
+    .await
+    .map_err(|e| format!("Voice transcription request failed: {}", e))?;
     if !resp.status().is_success() {
         let status = resp.status();
         let err_txt = resp.text().await.unwrap_or_default();
@@ -3148,7 +2813,7 @@ pub async fn voice_speak(
     turn_id: Option<String>,
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
-    let (gw, mut active_token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_voice_http_client()?;
     let normalized_mode = mode
         .as_deref()
@@ -3192,53 +2857,27 @@ pub async fn voice_speak(
     let payload_val = Value::Object(body);
 
     let mut active_url = primary_url;
-    let mut resp = client
-        .post(&active_url)
-        .bearer_auth(&active_token)
-        .header("X-Imperal-Surface", runtime_chat_surface())
-        .json(&payload_val)
-        .send()
-        .await
-        .map_err(|e| format!("Voice speak request failed: {}", e))?;
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            active_token = fresh;
-            resp = client
-                .post(&active_url)
-                .bearer_auth(&active_token)
-                .header("X-Imperal-Surface", runtime_chat_surface())
-                .json(&payload_val)
-                .send()
-                .await
-                .map_err(|e| format!("Voice speak request failed: {}", e))?;
-        }
-    }
+    let mut resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client
+            .post(&active_url)
+            .header("X-Imperal-Surface", runtime_chat_surface())
+            .json(&payload_val))
+    })
+    .await
+    .map_err(|e| format!("Voice speak request failed: {}", e))?;
     // Silent fallback for older gateway before Stage 1 /v1/voice/speak/live rollout
     if matches!(resp.status().as_u16(), 404 | 405) {
         if let Some(fb_url) = fallback_url {
             mark_speak_live_temporarily_disabled();
             active_url = fb_url;
-            resp = client
-                .post(&active_url)
-                .bearer_auth(&active_token)
-                .header("X-Imperal-Surface", runtime_chat_surface())
-                .json(&payload_val)
-                .send()
-                .await
-                .map_err(|e| format!("Voice speak fallback request failed: {}", e))?;
-            if resp.status().as_u16() == 401 {
-                if let Some(fresh) = force_refresh_token(&gw).await {
-                    active_token = fresh;
-                    resp = client
-                        .post(&active_url)
-                        .bearer_auth(&active_token)
-                        .header("X-Imperal-Surface", runtime_chat_surface())
-                        .json(&payload_val)
-                        .send()
-                        .await
-                        .map_err(|e| format!("Voice speak fallback request failed: {}", e))?;
-                }
-            }
+            resp = crate::gateway::send_authed_raw(&gw, || {
+                Ok(client
+                    .post(&active_url)
+                    .header("X-Imperal-Surface", runtime_chat_surface())
+                    .json(&payload_val))
+            })
+            .await
+            .map_err(|e| format!("Voice speak fallback request failed: {}", e))?;
         }
     }
     if !resp.status().is_success() {
@@ -3262,16 +2901,14 @@ pub async fn voice_speak(
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn list_automations(gateway_url: Option<String>) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/automations", gw);
-    let resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch automations: {}", e))?;
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.get(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to fetch automations: {}", e))?;
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} loading automations", resp.status()));
     }
@@ -3283,13 +2920,10 @@ pub async fn pause_automation(
     automation_id: String,
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/automations/{}/pause", gw, automation_id);
-    let resp = client
-        .post(&url)
-        .bearer_auth(&token)
-        .send()
+    let resp = crate::gateway::send_authed_raw(&gw, || Ok(client.post(&url)))
         .await
         .map_err(|e| format!("Failed to pause automation: {}", e))?;
     if !resp.status().is_success() {
@@ -3303,13 +2937,10 @@ pub async fn resume_automation(
     automation_id: String,
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/automations/{}/resume", gw, automation_id);
-    let resp = client
-        .post(&url)
-        .bearer_auth(&token)
-        .send()
+    let resp = crate::gateway::send_authed_raw(&gw, || Ok(client.post(&url)))
         .await
         .map_err(|e| format!("Failed to resume automation: {}", e))?;
     if !resp.status().is_success() {
@@ -3323,13 +2954,10 @@ pub async fn delete_automation(
     automation_id: String,
     gateway_url: Option<String>,
 ) -> Result<bool, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/automations/{}", gw, automation_id);
-    let resp = client
-        .delete(&url)
-        .bearer_auth(&token)
-        .send()
+    let resp = crate::gateway::send_authed_raw(&gw, || Ok(client.delete(&url)))
         .await
         .map_err(|e| format!("Failed to delete automation: {}", e))?;
     if !resp.status().is_success() {
@@ -3340,16 +2968,14 @@ pub async fn delete_automation(
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn list_installed_extensions(gateway_url: Option<String>) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/me/extensions", gw);
-    let resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch installed apps: {}", e))?;
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.get(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to fetch installed apps: {}", e))?;
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} loading installed apps", resp.status()));
     }
@@ -3362,23 +2988,17 @@ pub async fn toggle_extension_enabled(
     enabled: bool,
     gateway_url: Option<String>,
 ) -> Result<bool, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let resp = if enabled {
         let url = format!("{}/v1/me/extensions/disable/{}", gw, app_id);
-        client
-            .delete(&url)
-            .bearer_auth(&token)
-            .send()
+        crate::gateway::send_authed_raw(&gw, || Ok(client.delete(&url)))
             .await
             .map_err(|e| format!("Failed to enable extension: {}", e))?
     } else {
         let url = format!("{}/v1/me/extensions/disable", gw);
-        client
-            .post(&url)
-            .bearer_auth(&token)
-            .json(&json!({ "app_id": app_id }))
-            .send()
+        let body = json!({ "app_id": app_id });
+        crate::gateway::send_authed_raw(&gw, || Ok(client.post(&url).json(&body)))
             .await
             .map_err(|e| format!("Failed to disable extension: {}", e))?
     };
@@ -3397,7 +3017,7 @@ pub async fn list_marketplace_apps(
     sort: Option<String>,
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let p = page.unwrap_or(1).max(1);
     let pp = per_page.unwrap_or(50).clamp(1, 500);
@@ -3418,14 +3038,14 @@ pub async fn list_marketplace_apps(
         query.push(("search", q.to_string()));
     }
     let url = format!("{}/v1/marketplace/apps", gw);
-    let resp = client
-        .get(&url)
-        .query(&query)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to load marketplace: {}", e))?;
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client
+            .get(&url)
+            .query(&query)
+            .header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to load marketplace: {}", e))?;
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} loading marketplace", resp.status()));
     }
@@ -3437,13 +3057,10 @@ pub async fn install_marketplace_app(
     app_id: String,
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/marketplace/apps/{}/install", gw, app_id);
-    let resp = client
-        .post(&url)
-        .bearer_auth(&token)
-        .send()
+    let resp = crate::gateway::send_authed_raw(&gw, || Ok(client.post(&url)))
         .await
         .map_err(|e| format!("Failed to install app: {}", e))?;
     if !resp.status().is_success() {
@@ -3473,13 +3090,10 @@ pub async fn uninstall_marketplace_app(
     app_id: String,
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/marketplace/apps/{}/install", gw, app_id);
-    let resp = client
-        .delete(&url)
-        .bearer_auth(&token)
-        .send()
+    let resp = crate::gateway::send_authed_raw(&gw, || Ok(client.delete(&url)))
         .await
         .map_err(|e| format!("Failed to uninstall app: {}", e))?;
     if !resp.status().is_success() {
@@ -3511,8 +3125,8 @@ pub async fn call_extension_action(
     params: Option<Value>,
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
-    let user_id = resolve_user_id_for_gateway(&gw, &token).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
+    let user_id = resolve_user_id_for_gateway(&gw).await?;
     let client = build_http_client()?;
     let url = format!("{}/v1/extensions/{}/call", gw, app_id);
     let body = json!({
@@ -3521,11 +3135,7 @@ pub async fn call_extension_action(
         "action": function,
         "params": params.unwrap_or_else(|| json!({})),
     });
-    let resp = client
-        .post(&url)
-        .bearer_auth(&token)
-        .json(&body)
-        .send()
+    let resp = crate::gateway::send_authed_raw(&gw, || Ok(client.post(&url).json(&body)))
         .await
         .map_err(|e| format!("Failed to call extension {}: {}", app_id, e))?;
     let status = resp.status();
@@ -3575,23 +3185,22 @@ pub fn extract_user_id_from_jwt(token: &str) -> Option<String> {
         .map(String::from)
 }
 
-async fn resolve_user_id_for_gateway(gw: &str, token: &str) -> Result<String, String> {
+async fn resolve_user_id_for_gateway(gw: &str) -> Result<String, String> {
     if let Ok(creds) = keychain::get_credentials().await {
         if let Some(uid) = creds.user_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             return Ok(uid.to_string());
         }
-    }
-    if let Some(uid) = extract_user_id_from_jwt(token) {
-        return Ok(uid);
+        if let Some(uid) = extract_user_id_from_jwt(&creds.access_token) {
+            return Ok(uid);
+        }
     }
     let client = build_http_client()?;
-    let resp = client
-        .get(format!("{}/v1/auth/me", gw))
-        .bearer_auth(token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to resolve user_id via /v1/auth/me: {}", e))?;
+    let url = format!("{}/v1/auth/me", gw);
+    let resp = crate::gateway::send_authed_raw(gw, || {
+        Ok(client.get(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to resolve user_id via /v1/auth/me: {}", e))?;
     if !resp.status().is_success() {
         return Err(format!("Gateway HTTP {} resolving user_id", resp.status()));
     }
@@ -3744,16 +3353,14 @@ pub fn build_orchestra_room_act_payload(req: &OrchestraRoomActRequest) -> Result
 pub async fn get_orchestra_rooms(
     gateway_url: Option<String>,
 ) -> Result<OrchestraRoomsHttpResult, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/agents/rooms", gw);
-    let resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch /v1/agents/rooms: {}", e))?;
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.get(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to fetch /v1/agents/rooms: {}", e))?;
 
     let status = resp.status().as_u16();
     let val = resp.json::<Value>().await.unwrap_or_else(|_| json!({}));
@@ -3803,16 +3410,14 @@ pub async fn get_orchestra_session_rooms(
         });
     }
     validate_safe_id(sid, "session_id")?;
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/agents/rooms/of/{}", gw, sid);
-    let resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch /v1/agents/rooms/of/{}: {}", sid, e))?;
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.get(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to fetch /v1/agents/rooms/of/{}: {}", sid, e))?;
 
     let status = resp.status().as_u16();
     let val = resp.json::<Value>().await.unwrap_or_else(|_| json!({}));
@@ -3849,17 +3454,17 @@ pub async fn act_orchestra_room(
     gateway_url: Option<String>,
 ) -> Result<OrchestraRoomsHttpResult, String> {
     let body = build_orchestra_room_act_payload(&request)?;
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/agents/rooms/act", gw);
-    let resp = client
-        .post(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to call /v1/agents/rooms/act: {}", e))?;
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client
+            .post(&url)
+            .header("Accept", "application/json")
+            .json(&body))
+    })
+    .await
+    .map_err(|e| format!("Failed to call /v1/agents/rooms/act: {}", e))?;
 
     let status = resp.status().as_u16();
     let val = resp.json::<Value>().await.unwrap_or_else(|_| json!({}));
@@ -3921,27 +3526,14 @@ pub async fn act_orchestra_room(
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn telegram_connector_status(gateway_url: Option<String>) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/connectors/telegram/status", gw);
-    let mut resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to check Telegram status: {}", e))?;
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .get(&url)
-                .bearer_auth(&fresh)
-                .header("Accept", "application/json")
-                .send()
-                .await
-                .map_err(|e| format!("Failed to check Telegram status: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.get(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to check Telegram status: {}", e))?;
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
@@ -3952,27 +3544,14 @@ pub async fn telegram_connector_status(gateway_url: Option<String>) -> Result<Va
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn telegram_connector_link(gateway_url: Option<String>) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/connectors/telegram/link", gw);
-    let mut resp = client
-        .post(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to create Telegram link: {}", e))?;
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .post(&url)
-                .bearer_auth(&fresh)
-                .header("Accept", "application/json")
-                .send()
-                .await
-                .map_err(|e| format!("Failed to create Telegram link: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.post(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to create Telegram link: {}", e))?;
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
@@ -3983,27 +3562,14 @@ pub async fn telegram_connector_link(gateway_url: Option<String>) -> Result<Valu
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn telegram_connector_unlink(gateway_url: Option<String>) -> Result<Value, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/connectors/telegram/unlink", gw);
-    let mut resp = client
-        .post(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to unlink Telegram: {}", e))?;
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .post(&url)
-                .bearer_auth(&fresh)
-                .header("Accept", "application/json")
-                .send()
-                .await
-                .map_err(|e| format!("Failed to unlink Telegram: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client.post(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to unlink Telegram: {}", e))?;
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
@@ -4253,14 +3819,12 @@ mod tests {
             send_res.error
         );
 
-        let (gw, token) = resolve_gateway_and_token(None)
-            .await
-            .expect("resolve gateway/token");
+        let gw = crate::gateway::resolve_gateway_url(None).await;
 
         let sse_report = if let Some(assistant_id) = send_res.assistant_message_id.clone() {
             tokio::time::timeout(
                 Duration::from_secs(120),
-                consume_chat_turn_sse(&gw, &token, &assistant_id, Some("0-0"), |_| {}),
+                consume_chat_turn_sse(&gw, &assistant_id, Some("0-0"), |_| {}),
             )
             .await
             .expect("SSE stream timed out before self-closing")
@@ -4451,17 +4015,17 @@ mod tests {
 
         // (3a) Extra field on POST /v1/conversations -> 422
         let client = build_http_client().expect("build http client");
-        let extra_field_resp = client
-            .post(format!("{}/v1/conversations", gw))
-            .bearer_auth(&token)
-            .json(&json!({
-                "title": "Desktop Extra Field Check",
-                "primary_surface": "desktop",
-                "surface": "desktop"
-            }))
-            .send()
-            .await
-            .expect("POST /v1/conversations extra-field request error");
+        let extra_url = format!("{}/v1/conversations", gw);
+        let extra_body = json!({
+            "title": "Desktop Extra Field Check",
+            "primary_surface": "desktop",
+            "surface": "desktop"
+        });
+        let extra_field_resp = crate::gateway::send_authed_raw(&gw, || {
+            Ok(client.post(&extra_url).json(&extra_body))
+        })
+        .await
+        .expect("POST /v1/conversations extra-field request error");
         let extra_field_status = extra_field_resp.status().as_u16();
         let extra_field_body = extra_field_resp.text().await.unwrap_or_default();
         println!(

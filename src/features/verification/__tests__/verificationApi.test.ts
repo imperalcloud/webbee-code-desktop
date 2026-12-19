@@ -29,7 +29,7 @@ describe('VerificationApiClient', () => {
     vi.restoreAllMocks();
   });
 
-  it('fetches active confirmations with Bearer JWT and derives human_only from requires_panel_release', async () => {
+  it('fetches active confirmations without TS-attached Bearer header and derives human_only from requires_panel_release', async () => {
     const captured: { url: string; auth: string | null }[] = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
@@ -67,7 +67,7 @@ describe('VerificationApiClient', () => {
     expect(captured).toEqual([
       {
         url: 'https://auth.imperal.io/v1/confirmations/active',
-        auth: 'Bearer jwt-token-123',
+        auth: null,
       },
     ]);
     expect(gates).toHaveLength(2);

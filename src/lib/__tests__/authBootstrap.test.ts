@@ -48,7 +48,7 @@ function makeClient(overrides: Partial<AuthBootstrapClient> = {}): AuthBootstrap
       cap: 5000,
       included_tokens: 5000,
     }),
-    setToken: vi.fn(),
+    clearStoredCredentials: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
 }
@@ -109,7 +109,7 @@ describe('resolveBootAuthSession - the start opens without the network', () => {
     const r1 = await resolveBootAuthSession(first);
 
     expect(r1).toEqual({ user: null, wallet: null, reauthReason: 'unmarked_token' });
-    expect(first.setToken).toHaveBeenCalledWith(null);
+    expect(first.clearStoredCredentials).toHaveBeenCalledTimes(1);
     expect(first.getMe).not.toHaveBeenCalled();
     expect(localStorage.getItem(UNMARKED_REAUTH_KEY)).not.toBeNull();
 
@@ -127,7 +127,7 @@ describe('resolveBootAuthSession - the key store', () => {
     const result = await resolveBootAuthSession(client);
     expect(result).toEqual({ user: null, wallet: null, keychain: 'waiting' });
     expect(client.getMe).not.toHaveBeenCalled();
-    expect(client.setToken).not.toHaveBeenCalled();
+    expect(client.clearStoredCredentials).not.toHaveBeenCalled();
   });
 
   it('says refused when the person refused the key store', async () => {
@@ -142,21 +142,21 @@ describe('verifyStoredSession - the server confirms in the background', () => {
     const client = makeClient({ getMe: vi.fn().mockRejectedValue(new ApiRequestError(401, 'Session expired')) });
     const result = await verifyStoredSession(client, SAVED as never);
     expect(result).toEqual({ user: null, wallet: null, rejected: true });
-    expect(client.setToken).toHaveBeenCalledWith(null);
+    expect(client.clearStoredCredentials).toHaveBeenCalledTimes(1);
   });
 
   it('no network keeps the saved account, still unverified', async () => {
     const client = makeClient({ getMe: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')) });
     const result = await verifyStoredSession(client, SAVED as never);
     expect(result).toEqual({ user: SAVED, wallet: null, unverified: true });
-    expect(client.setToken).not.toHaveBeenCalled();
+    expect(client.clearStoredCredentials).not.toHaveBeenCalled();
   });
 
   it('HTTP 503 keeps the saved account, still unverified', async () => {
     const client = makeClient({ getMe: vi.fn().mockRejectedValue(new ApiRequestError(503, 'Service Unavailable')) });
     const result = await verifyStoredSession(client, SAVED as never);
     expect(result.unverified).toBe(true);
-    expect(client.setToken).not.toHaveBeenCalled();
+    expect(client.clearStoredCredentials).not.toHaveBeenCalled();
   });
 
   it('a confirmed account comes with its wallet', async () => {

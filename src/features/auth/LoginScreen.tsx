@@ -120,7 +120,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
             // zero-trust (owner 12-13): a session exists only with a profile the cloud confirmed - never an
             // invented one; a token without it is dropped
             try {
-              api.setToken(res.tokens.access_token);
+              await api.saveCredentialsLocally(
+                res.tokens.access_token,
+                res.tokens.refresh_token,
+                res.tokens.expires_in
+              );
               const me = await api.getMe();
               const userId =
                 me.user_id ||
@@ -137,7 +141,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
               );
               onSuccess(me);
             } catch (err) {
-              api.setToken('');
+              await api.clearStoredCredentials().catch(() => {});
               setDeviceFlow(null);
               setError(signInErrorText(err));
               setLoading(false);
@@ -206,7 +210,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
 
     try {
       const tokens = await api.loginPassword(email.trim(), password);
-      api.setToken(tokens.access_token);
+      await api.saveCredentialsLocally(
+        tokens.access_token,
+        tokens.refresh_token,
+        tokens.expires_in,
+        email.trim()
+      );
       const me = await api.getMe();
       const userId =
         me.user_id ||
@@ -223,7 +232,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
       setPassword('');
       onSuccess(me);
     } catch (err: unknown) {
-      api.setToken('');
+      await api.clearStoredCredentials().catch(() => {});
       setPassword('');
       setError(signInErrorText(err));
     } finally {

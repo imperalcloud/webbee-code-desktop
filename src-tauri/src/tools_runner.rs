@@ -427,8 +427,7 @@ fn names(v: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-async fn spawn(root: &str, gateway_url: &str, token: &str) -> Result<Arc<Runner>, String> {
-    let _ = token; // the access goes inside each request on stdin, never in the environment
+async fn spawn(root: &str, gateway_url: &str) -> Result<Arc<Runner>, String> {
     let bin = webbee_bin().ok_or_else(|| "the agent's tools are not installed yet".to_string())?;
     let mut serve = Command::new(&bin);
     no_console(&mut serve);
@@ -503,7 +502,7 @@ async fn spawn(root: &str, gateway_url: &str, token: &str) -> Result<Arc<Runner>
 
 /// The folder's runner for the next step: the one running (replaced by a fresh one when a newer webbee came and it
 /// has nothing in work), else a new one - webbee installed when missing or too old. None while it cannot start.
-pub async fn for_step(root: &str, gateway_url: &str, token: &str) -> Option<Arc<Runner>> {
+pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
     if root.trim().is_empty() {
         return None;
     }
@@ -519,10 +518,10 @@ pub async fn for_step(root: &str, gateway_url: &str, token: &str) -> Option<Arc<
             return None;
         }
     }
-    let started = match spawn(root, gateway_url, token).await {
+    let started = match spawn(root, gateway_url).await {
         Ok(r) => Ok(r),
         Err(first) => match update_webbee().await {
-            Ok(_) => spawn(root, gateway_url, token).await,
+            Ok(_) => spawn(root, gateway_url).await,
             Err(e) => Err(format!("{}; {}", first, e)),
         },
     };
@@ -570,8 +569,16 @@ async fn ask(runner: &Runner, mut line: Value) -> Value {
     rx.await.unwrap_or_else(|_| json!({ "ok": false, "content": "the tool runner stopped; the step was not finished" }))
 }
 
-/// One tool through the runner; its answer is the terminal's own
-pub async fn call(runner: &Runner, tool: &str, args: &Value, token: &str, session_id: &str) -> Value {
+/// One tool through the runner; its answer is the terminal's own.
+/// Fetches a fresh token from `gateway` on every call instead of accepting a cached copy.
+pub async fn call(runner: &Runner, gateway_url: &str, tool: &str, args: &Value, session_id: &str) -> Value {
+    let token = if gateway_url.trim().is_empty() {
+        String::new()
+    } else {
+        crate::gateway::fresh_token_for_local_rpc(gateway_url, false)
+            .await
+            .unwrap_or_default()
+    };
     ask(runner, json!({ "tool": tool, "args": args, "token": token, "session_id": session_id })).await
 }
 
@@ -741,7 +748,7 @@ mod live_probe {
         let root = std::env::var("WEBBEE_RUNNER_PROBE").expect("set WEBBEE_RUNNER_PROBE");
         // the update path first: the newest attested wheel, checked and installed into the app's own folder
         println!("update -> {:?}", super::update_webbee().await);
-        let r = super::for_step(&root, "https://auth.imperal.io", "").await.expect(&super::why_not(&root).await);
+        let r = super::for_step(&root, "https://auth.imperal.io").await.expect(&super::why_not(&root).await);
         println!("version {} tools {} writes {:?} plan_safe {}", r.version, r.tools.len(), r.writes, r.plan_safe.len());
         for (tool, args) in [
             ("outline", serde_json::json!({ "path": "m.py" })),
@@ -749,7 +756,7 @@ mod live_probe {
             ("bash", serde_json::json!({ "command": "echo from-runner" })),
             ("checkpoint_diff", serde_json::json!({})),
         ] {
-            let v = super::call(&r, tool, &args, "", "").await;
+            let v = super::call(&r, "", tool, &args, "").await;
             println!("{} -> ok={} {}", tool, v["ok"], v["content"].to_string().chars().take(120).collect::<String>());
         }
     }

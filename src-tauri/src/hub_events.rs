@@ -5,7 +5,7 @@
 //! `hub_usage_charged`) and sign-in requests (event `hub_sign_in_request`) reach the window; after every reconnect
 //! the window hears `hub_events_reconnect` and re-reads what it shows. One reader for the signed-in account.
 
-use crate::rooms::{build_sse_http_client, force_refresh_token, resolve_gateway_and_token};
+use crate::rooms::build_sse_http_client;
 use serde_json::Value;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -66,16 +66,13 @@ pub(crate) fn notifications_of(frame: &Value) -> Option<(&str, &Value)> {
 }
 
 async fn read_once(app: &AppHandle) -> Result<(), String> {
-    let (gw, mut bearer) = resolve_gateway_and_token(None).await?;
     let client = build_sse_http_client()?;
-    let url = format!("{}/v1/events/stream", gw);
-    let mut resp = client.get(&url).bearer_auth(&bearer).header("Accept", "text/event-stream").send().await.map_err(|e| e.to_string())?;
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            bearer = fresh;
-            resp = client.get(&url).bearer_auth(&bearer).header("Accept", "text/event-stream").send().await.map_err(|e| e.to_string())?;
-        }
-    }
+    let mut resp = crate::gateway::send_authed(|gw| {
+        Ok(client
+            .get(format!("{}/v1/events/stream", gw))
+            .header("Accept", "text/event-stream"))
+    })
+    .await?;
     if !resp.status().is_success() {
         return Err(format!("events stream HTTP {}", resp.status().as_u16()));
     }

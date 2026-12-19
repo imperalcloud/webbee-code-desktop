@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod chat_files;
+pub mod gateway;
 pub mod http_proxy;
 pub mod hub_events;
 pub mod keychain;

@@ -45,23 +45,60 @@ final class WatchGatewayClient {
         return base.hasSuffix("/") ? String(base.dropLast()) : base
     }
 
-    private func sendWithAuthRetry(
-        buildRequest: (String) throws -> URLRequest,
+    /// THE ONLY PLACE IN APPLE WATCH CODE THAT ATTACHES A BEARER TOKEN TO AN HTTP REQUEST.
+    private func authorizedRequest(
+        url: URL,
+        method: String,
         token: String,
-        onRefreshToken: (@Sendable () async -> String?)?
+        configure: (inout URLRequest) throws -> Void
+    ) throws -> URLRequest {
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        try configure(&req)
+        return req
+    }
+
+    private func sendWithAuthRetry(
+        url: URL,
+        method: String,
+        token: String,
+        onRefreshToken: (@Sendable () async -> String?)?,
+        configure: (inout URLRequest) throws -> Void
     ) async throws -> (Data, URLResponse, String) {
         var activeToken = token
-        var req = try buildRequest(activeToken)
+        var req = try authorizedRequest(url: url, method: method, token: activeToken, configure: configure)
         var (data, resp) = try await session.data(for: req)
         if let http = resp as? HTTPURLResponse, http.statusCode == 401,
            let refresher = onRefreshToken,
            let fresh = await refresher(),
            !fresh.isEmpty {
             activeToken = fresh
-            req = try buildRequest(activeToken)
+            req = try authorizedRequest(url: url, method: method, token: activeToken, configure: configure)
             (data, resp) = try await session.data(for: req)
         }
         return (data, resp, activeToken)
+    }
+
+    private func streamBytesWithAuthRetry(
+        url: URL,
+        method: String,
+        token: String,
+        onRefreshToken: (@Sendable () async -> String?)?,
+        configure: (inout URLRequest) throws -> Void
+    ) async throws -> (URLSession.AsyncBytes, URLResponse, String) {
+        var activeToken = token
+        var req = try authorizedRequest(url: url, method: method, token: activeToken, configure: configure)
+        var (streamBytes, resp) = try await session.bytes(for: req)
+        if let http = resp as? HTTPURLResponse, http.statusCode == 401,
+           let refresher = onRefreshToken,
+           let fresh = await refresher(),
+           !fresh.isEmpty {
+            activeToken = fresh
+            req = try authorizedRequest(url: url, method: method, token: activeToken, configure: configure)
+            (streamBytes, resp) = try await session.bytes(for: req)
+        }
+        return (streamBytes, resp, activeToken)
     }
 
     /// Uploads recorded M4A voice clip from file URL to `/v1/voice/stt`.
@@ -106,18 +143,15 @@ final class WatchGatewayClient {
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
 
         let (data, resp, _) = try await sendWithAuthRetry(
-            buildRequest: { tok in
-                var req = URLRequest(url: url)
-                req.httpMethod = "POST"
-                req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
-                req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-                req.setValue("application/json", forHTTPHeaderField: "Accept")
-                req.httpBody = body
-                return req
-            },
+            url: url,
+            method: "POST",
             token: token,
             onRefreshToken: onRefreshToken
-        )
+        ) { req in
+            req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.httpBody = body
+        }
         try ensureSuccess(resp, data)
 
         let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
@@ -152,18 +186,15 @@ final class WatchGatewayClient {
         }
 
         let (data, resp, activeToken) = try await sendWithAuthRetry(
-            buildRequest: { tok in
-                var req = URLRequest(url: sendUrl)
-                req.httpMethod = "POST"
-                req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
-                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                req.setValue("application/json", forHTTPHeaderField: "Accept")
-                req.httpBody = try JSONSerialization.data(withJSONObject: payload)
-                return req
-            },
+            url: sendUrl,
+            method: "POST",
             token: token,
             onRefreshToken: onRefreshToken
-        )
+        ) { req in
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        }
         try ensureSuccess(resp, data)
 
         let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
@@ -222,17 +253,14 @@ final class WatchGatewayClient {
             }
 
             let (pollData, pollResp, nextTok) = try await sendWithAuthRetry(
-                buildRequest: { tok in
-                    var pollReq = URLRequest(url: pollUrl)
-                    pollReq.httpMethod = "GET"
-                    pollReq.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
-                    pollReq.setValue("application/json", forHTTPHeaderField: "Accept")
-                    pollReq.setValue("ios-watch", forHTTPHeaderField: "X-Imperal-Surface")
-                    return pollReq
-                },
+                url: pollUrl,
+                method: "GET",
                 token: pollToken,
                 onRefreshToken: onRefreshToken
-            )
+            ) { pollReq in
+                pollReq.setValue("application/json", forHTTPHeaderField: "Accept")
+                pollReq.setValue("ios-watch", forHTTPHeaderField: "X-Imperal-Surface")
+            }
             pollToken = nextTok
             try ensureSuccess(pollResp, pollData)
 
@@ -291,27 +319,19 @@ final class WatchGatewayClient {
             return nil
         }
 
-        let makeReq: (String) -> URLRequest = { tok in
-            var req = URLRequest(url: streamUrl)
-            req.httpMethod = "GET"
-            req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
-            req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-            req.setValue("ios-watch", forHTTPHeaderField: "X-Imperal-Surface")
-            return req
-        }
-
         var activeToken = token
         var streamBytes: URLSession.AsyncBytes
         var response: URLResponse
 
         do {
-            (streamBytes, response) = try await session.bytes(for: makeReq(activeToken))
-            if let http = response as? HTTPURLResponse, http.statusCode == 401,
-               let refresher = onRefreshToken,
-               let fresh = await refresher(),
-               !fresh.isEmpty {
-                activeToken = fresh
-                (streamBytes, response) = try await session.bytes(for: makeReq(activeToken))
+            (streamBytes, response, activeToken) = try await streamBytesWithAuthRetry(
+                url: streamUrl,
+                method: "GET",
+                token: activeToken,
+                onRefreshToken: onRefreshToken
+            ) { req in
+                req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                req.setValue("ios-watch", forHTTPHeaderField: "X-Imperal-Surface")
             }
         } catch is CancellationError {
             throw CancellationError()
@@ -456,17 +476,14 @@ final class WatchGatewayClient {
         for url in candidateUrls {
             do {
                 let (data, resp, nextTok) = try await sendWithAuthRetry(
-                    buildRequest: { tok in
-                        var req = URLRequest(url: url)
-                        req.httpMethod = "GET"
-                        req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
-                        req.setValue("application/json", forHTTPHeaderField: "Accept")
-                        req.setValue("ios-watch", forHTTPHeaderField: "X-Imperal-Surface")
-                        return req
-                    },
+                    url: url,
+                    method: "GET",
                     token: activeToken,
                     onRefreshToken: onRefreshToken
-                )
+                ) { req in
+                    req.setValue("application/json", forHTTPHeaderField: "Accept")
+                    req.setValue("ios-watch", forHTTPHeaderField: "X-Imperal-Surface")
+                }
                 activeToken = nextTok
                 guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                     continue
@@ -524,20 +541,18 @@ final class WatchGatewayClient {
         }
         let encodedBody = try JSONSerialization.data(withJSONObject: speakPayload)
 
-        let makeRequest: (URL, String) -> URLRequest = { targetUrl, tok in
-            var req = URLRequest(url: targetUrl)
-            req.httpMethod = "POST"
-            req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+        let configureSpeak: (inout URLRequest) -> Void = { req in
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue("ios-watch", forHTTPHeaderField: "X-Imperal-Surface")
             req.httpBody = encodedBody
-            return req
         }
 
         var (data, resp, activeToken) = try await sendWithAuthRetry(
-            buildRequest: { tok in makeRequest(primaryUrl, tok) },
+            url: primaryUrl,
+            method: "POST",
             token: token,
-            onRefreshToken: onRefreshToken
+            onRefreshToken: onRefreshToken,
+            configure: configureSpeak
         )
 
         // Silent fallback to /v1/voice/speak if older gateway has not deployed /v1/voice/speak/live yet
@@ -546,9 +561,11 @@ final class WatchGatewayClient {
            http.statusCode == 404,
            let fallbackUrl = URL(string: "\(base)/v1/voice/speak") {
             let fallbackRes = try await sendWithAuthRetry(
-                buildRequest: { tok in makeRequest(fallbackUrl, tok) },
+                url: fallbackUrl,
+                method: "POST",
                 token: activeToken,
-                onRefreshToken: onRefreshToken
+                onRefreshToken: onRefreshToken,
+                configure: configureSpeak
             )
             data = fallbackRes.0
             resp = fallbackRes.1

@@ -1602,10 +1602,15 @@ export function App() {
             orchestraFooter: orchestraFooterNode,
           }}
         >
-          <LiveCenterProvider gatewayUrl={settings.gateway_url}>
+          <LiveCenterProvider
+            gatewayUrl={settings.gateway_url}
+            signedIn={Boolean(user)}
+            userId={user.user_id || user.imperal_id || null}
+          >
           {platformCaps.isMobile ? (
             <MobileUltraShell
-              token={api.getToken()}
+              signedIn={Boolean(user)}
+              userId={user.user_id || user.imperal_id || null}
               gatewayUrl={settings.gateway_url}
               panelUrl={settings.panel_url}
               locale={resolvedLocale}

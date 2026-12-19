@@ -42,8 +42,12 @@ import type { ActiveSession, ConfirmationGate, DecisionRequestOptions, DeviceApp
 import { tx } from '../../lib/i18n';
 
 export interface UseVerificationCenterOptions {
-  /** Bearer JWT for auth.imperal.io. When absent and previewMode is false, client stays unauthenticated. */
-  token: string | null;
+  /** Whether the user is signed in (Rust gateway attaches auth headers automatically). */
+  signedIn?: boolean;
+  /** Current signed-in user id for device-key approval signing. */
+  userId?: string | null;
+  /** Optional legacy token flag for tests/previews; never attached as a header in TS. */
+  token?: string | null;
   gatewayUrl?: string;
   /** Render deterministic mock snapshot (e.g. local visual preview / Storybook). */
   previewMode?: boolean;
@@ -107,16 +111,20 @@ export function useVerificationCenter(
   options: UseVerificationCenterOptions
 ): UseVerificationCenterResult {
   const {
-    token,
+    signedIn,
+    userId = null,
+    token = null,
     gatewayUrl,
     previewMode = false,
     pollIntervalMs = 15_000,
     enabled = true,
   } = options;
 
+  const isSignedIn = signedIn ?? Boolean(token && token.trim());
+
   const client = useMemo(
-    () => new VerificationApiClient({ token, gatewayUrl }),
-    [token, gatewayUrl]
+    () => new VerificationApiClient({ gatewayUrl }),
+    [gatewayUrl]
   );
 
   const [snapshot, setSnapshot] = useState<VerificationSnapshot>(() =>
@@ -124,7 +132,7 @@ export function useVerificationCenter(
   );
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
-  const [loading, setLoading] = useState<boolean>(!previewMode && Boolean(token));
+  const [loading, setLoading] = useState<boolean>(!previewMode && isSignedIn);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [pendingGateId, setPendingGateId] = useState<string | null>(null);
   const [pendingSessionId, setPendingSessionId] = useState<string | null>(null);
@@ -177,7 +185,7 @@ export function useVerificationCenter(
       setRefreshing(false);
       return;
     }
-    if (!token) {
+    if (!isSignedIn) {
       setSnapshot(EMPTY_SNAPSHOT);
       setLoading(false);
       setRefreshing(false);
@@ -209,7 +217,7 @@ export function useVerificationCenter(
         setRefreshing(false);
       }
     }
-  }, [client, notifySignInRequest, previewMode, token]);
+  }, [client, isSignedIn, notifySignInRequest, previewMode]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -217,13 +225,13 @@ export function useVerificationCenter(
   }, [enabled, refresh]);
 
   useEffect(() => {
-    if (!enabled || previewMode || !token || pollIntervalMs <= 0) return;
+    if (!enabled || previewMode || !isSignedIn || pollIntervalMs <= 0) return;
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void refresh();
     }, pollIntervalMs);
     return () => window.clearInterval(timer);
-  }, [enabled, pollIntervalMs, previewMode, refresh, token]);
+  }, [enabled, isSignedIn, pollIntervalMs, previewMode, refresh]);
 
   const approveDeviceCode = useCallback(
     async (rawCode: string): Promise<DeviceApproveResponse> => {
@@ -421,7 +429,7 @@ export function useVerificationCenter(
 
   // another device's key asks or stopped asking (gateway event): the sessions are read again at once
   useEffect(() => {
-    if (!enabled || previewMode || !token || !isTauriEnvironment()) return;
+    if (!enabled || previewMode || !isSignedIn || !isTauriEnvironment()) return;
     let off: (() => void) | null = null;
     let gone = false;
     void listenEvent('hub_device_key', () => void refresh()).then((u) => {
@@ -432,12 +440,12 @@ export function useVerificationCenter(
       gone = true;
       off?.();
     };
-  }, [enabled, previewMode, refresh, token]);
+  }, [enabled, isSignedIn, previewMode, refresh]);
 
   // a new computer asks to sign in, or its request closed: the card appears or goes at once; a finished sign-in
   // re-reads the sessions (the new computer is one of them now)
   useEffect(() => {
-    if (!enabled || previewMode || !token || !isTauriEnvironment()) return;
+    if (!enabled || previewMode || !isSignedIn || !isTauriEnvironment()) return;
     let off: (() => void) | null = null;
     let gone = false;
     void listenEvent<{ action?: string; data?: unknown }>('hub_sign_in_request', (ev) => {
@@ -459,7 +467,7 @@ export function useVerificationCenter(
       gone = true;
       off?.();
     };
-  }, [enabled, notifySignInRequest, previewMode, refresh, token]);
+  }, [enabled, isSignedIn, notifySignInRequest, previewMode, refresh]);
 
   const approveSignInRequest = useCallback(
     async (requestId: string, userCode: string) => {
@@ -503,7 +511,7 @@ export function useVerificationCenter(
     }));
   }, []);
 
-  const signingAccount = tokenSubject(token);
+  const signingAccount = userId?.trim() || tokenSubject(token);
   const approvePendingDeviceKey = useCallback(
     async (pendingId: string) => {
       if (!signingAccount) throw new Error(tx('unifiedSecurityCenter.approve_device_key_failed'));

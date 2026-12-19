@@ -12,10 +12,7 @@
 // uploads transparently fall back to legacy `/v1/extensions/file-reader/call`
 // (`receive_files`) and return a normalized `FileRef` with `mode = "legacy"`.
 
-use crate::rooms::{
-    b64_decode, b64_encode, build_http_client, build_upload_http_client,
-    force_refresh_token, resolve_gateway_and_token,
-};
+use crate::rooms::{b64_decode, b64_encode, build_http_client, build_upload_http_client};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
@@ -427,9 +424,7 @@ async fn upload_raw_bytes_to_bus(
     }
 
     let digest = sha256_hex(&bytes);
-    let (gw, token) = resolve_gateway_and_token(gateway_url.clone()).await?;
     let client = build_upload_http_client()?;
-    let url = format!("{}/v1/files", gw);
     let boundary = format!("----WebbeeFileBus{}", uuid::Uuid::new_v4().simple());
     let multipart_body = build_multipart_file_body(
         &boundary,
@@ -443,29 +438,15 @@ async fn upload_raw_bytes_to_bus(
     );
     let content_type = format!("multipart/form-data; boundary={}", boundary);
 
-    let mut resp = client
-        .post(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .header("Content-Type", &content_type)
-        .body(multipart_body.clone())
-        .send()
-        .await
-        .map_err(|e| format!("Failed to upload file {} via /v1/files: {}", name, e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .post(&url)
-                .bearer_auth(&fresh)
-                .header("Accept", "application/json")
-                .header("Content-Type", &content_type)
-                .body(multipart_body)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to upload file {} via /v1/files: {}", name, e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_opt(gateway_url.as_deref(), |gw| {
+        Ok(client
+            .post(format!("{}/v1/files", gw))
+            .header("Accept", "application/json")
+            .header("Content-Type", &content_type)
+            .body(multipart_body.clone()))
+    })
+    .await
+    .map_err(|e| format!("Failed to upload file {} via /v1/files: {}", name, e))?;
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
@@ -630,7 +611,6 @@ pub async fn files_list(
     limit: Option<u32>,
     gateway_url: Option<String>,
 ) -> Result<FileBusListResult, String> {
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
     let client = build_http_client()?;
 
     let mut params: Vec<String> = Vec::new();
@@ -643,31 +623,18 @@ pub async fn files_list(
     if let Some(lim) = limit {
         params.push(format!("limit={}", lim.clamp(1, 200)));
     }
-    let url = if params.is_empty() {
-        format!("{}/v1/files", gw)
-    } else {
-        format!("{}/v1/files?{}", gw, params.join("&"))
-    };
+    let query = params.join("&");
 
-    let mut resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to list files: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .get(&url)
-                .bearer_auth(&fresh)
-                .header("Accept", "application/json")
-                .send()
-                .await
-                .map_err(|e| format!("Failed to list files: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_opt(gateway_url.as_deref(), |gw| {
+        let url = if query.is_empty() {
+            format!("{}/v1/files", gw)
+        } else {
+            format!("{}/v1/files?{}", gw, query)
+        };
+        Ok(client.get(&url).header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to list files: {}", e))?;
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
@@ -726,29 +693,15 @@ pub async fn files_get(
     gateway_url: Option<String>,
 ) -> Result<FileBusGetResult, String> {
     let fid = validate_file_id(&file_id)?;
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
     let client = build_http_client()?;
-    let url = format!("{}/v1/files/{}", gw, fid);
 
-    let mut resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to get file metadata: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .get(&url)
-                .bearer_auth(&fresh)
-                .header("Accept", "application/json")
-                .send()
-                .await
-                .map_err(|e| format!("Failed to get file metadata: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_opt(gateway_url.as_deref(), |gw| {
+        Ok(client
+            .get(format!("{}/v1/files/{}", gw, fid))
+            .header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to get file metadata: {}", e))?;
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
@@ -795,27 +748,13 @@ pub async fn files_get_content(
     gateway_url: Option<String>,
 ) -> Result<FileBusContentResult, String> {
     let fid = validate_file_id(&file_id)?;
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
     let client = build_upload_http_client()?;
-    let url = format!("{}/v1/files/{}/content", gw, fid);
 
-    let mut resp = client
-        .get(&url)
-        .bearer_auth(&token)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to download file content: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .get(&url)
-                .bearer_auth(&fresh)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to download file content: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_opt(gateway_url.as_deref(), |gw| {
+        Ok(client.get(format!("{}/v1/files/{}/content", gw, fid)))
+    })
+    .await
+    .map_err(|e| format!("Failed to download file content: {}", e))?;
 
     let status = resp.status().as_u16();
     let resp_mime = resp
@@ -913,34 +852,19 @@ pub async fn files_signed_url(
     gateway_url: Option<String>,
 ) -> Result<FileBusSignedUrlResult, String> {
     let fid = validate_file_id(&file_id)?;
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
     let client = build_http_client()?;
-    let url = format!("{}/v1/files/{}/signed-url", gw, fid);
     let body = json!({
         "ttl_seconds": ttl_seconds.unwrap_or(300).clamp(30, 86400),
     });
 
-    let mut resp = client
-        .post(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to request signed URL: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .post(&url)
-                .bearer_auth(&fresh)
-                .header("Accept", "application/json")
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to request signed URL: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_opt(gateway_url.as_deref(), |gw| {
+        Ok(client
+            .post(format!("{}/v1/files/{}/signed-url", gw, fid))
+            .header("Accept", "application/json")
+            .json(&body))
+    })
+    .await
+    .map_err(|e| format!("Failed to request signed URL: {}", e))?;
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
@@ -994,29 +918,15 @@ pub async fn files_delete(
     gateway_url: Option<String>,
 ) -> Result<FileBusDeleteResult, String> {
     let fid = validate_file_id(&file_id)?;
-    let (gw, token) = resolve_gateway_and_token(gateway_url).await?;
     let client = build_http_client()?;
-    let url = format!("{}/v1/files/{}", gw, fid);
 
-    let mut resp = client
-        .delete(&url)
-        .bearer_auth(&token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("Failed to delete file: {}", e))?;
-
-    if resp.status().as_u16() == 401 {
-        if let Some(fresh) = force_refresh_token(&gw).await {
-            resp = client
-                .delete(&url)
-                .bearer_auth(&fresh)
-                .header("Accept", "application/json")
-                .send()
-                .await
-                .map_err(|e| format!("Failed to delete file: {}", e))?;
-        }
-    }
+    let resp = crate::gateway::send_authed_opt(gateway_url.as_deref(), |gw| {
+        Ok(client
+            .delete(format!("{}/v1/files/{}", gw, fid))
+            .header("Accept", "application/json"))
+    })
+    .await
+    .map_err(|e| format!("Failed to delete file: {}", e))?;
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));

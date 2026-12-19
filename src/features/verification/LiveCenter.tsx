@@ -1,5 +1,4 @@
 import React, { createContext, useContext } from 'react';
-import { api } from '../../lib/api';
 import { isPreviewRuntime } from '../../lib/ui-helpers';
 import { useVerificationCenter, type UseVerificationCenterResult } from './useVerificationCenter';
 
@@ -9,9 +8,15 @@ import { useVerificationCenter, type UseVerificationCenterResult } from './useVe
  */
 const LiveCenterContext = createContext<UseVerificationCenterResult | null>(null);
 
-export const LiveCenterProvider: React.FC<{ gatewayUrl: string; children: React.ReactNode }> = ({ gatewayUrl, children }) => {
+export const LiveCenterProvider: React.FC<{
+  gatewayUrl: string;
+  signedIn?: boolean;
+  userId?: string | null;
+  children: React.ReactNode;
+}> = ({ gatewayUrl, signedIn = true, userId = null, children }) => {
   const live = useVerificationCenter({
-    token: api.getToken(),
+    signedIn,
+    userId,
     gatewayUrl,
     previewMode: isPreviewRuntime(),
     pollIntervalMs: 25_000,

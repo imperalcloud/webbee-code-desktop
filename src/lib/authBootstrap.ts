@@ -25,7 +25,7 @@ export interface AuthBootstrapClient {
   getStoredCredentials(): Promise<StoredBootCredentials | null>;
   getMe(): Promise<UserAccount>;
   getWallet(): Promise<BootWalletPayload>;
-  setToken(token: string | null): void;
+  clearStoredCredentials(): Promise<void>;
 }
 
 export interface BootAuthResult {
@@ -107,7 +107,7 @@ export async function resolveBootAuthSession(client: AuthBootstrapClient): Promi
   // token. Such a sign-in is replaced once by a fresh one that names this app (desktop / ios).
   if (tokenKind(creds.token) === null && storageGet(UNMARKED_REAUTH_KEY) === null) {
     storageSet(UNMARKED_REAUTH_KEY, new Date().toISOString());
-    client.setToken(null);
+    await client.clearStoredCredentials();
     return { user: null, wallet: null, reauthReason: 'unmarked_token' };
   }
 
@@ -147,7 +147,7 @@ export async function verifyStoredSession(
     return { user: { ...me, balance, balance_tokens: balance }, wallet };
   } catch (err) {
     if (isAuthRejectionError(err)) {
-      client.setToken(null);
+      await client.clearStoredCredentials();
       return { user: null, wallet: null, rejected: true };
     }
     return saved ? { user: saved, wallet: null, unverified: true } : { user: null, wallet: null };

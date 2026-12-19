@@ -3,7 +3,7 @@ import { gatewayFetch } from '../../lib/bridge';
  * Verification Center API client.
  *
  * Talks directly to the Imperal Auth Gateway (`https://auth.imperal.io`) using
- * the user's Bearer JWT — works identically across Desktop (macOS/Linux/Windows),
+ * the user's authenticated gateway session — works identically across Desktop (macOS/Linux/Windows),
  * iOS, and Android inside the unified Tauri v2 runtime.
  *
  * Every endpoint below is verified against live `imperal-auth-gateway`:
@@ -475,32 +475,26 @@ export interface VerificationClientOptions {
 
 export class VerificationApiClient {
   private readonly baseUrl: string;
-  private readonly accessToken: string;
   private readonly fetchImpl: FetchLike;
 
   constructor(options: VerificationClientOptions);
-  constructor(baseUrl: string, accessToken: string, fetchImpl?: FetchLike);
+  constructor(baseUrl: string, accessToken?: string, fetchImpl?: FetchLike);
   constructor(
     optionsOrBaseUrl: VerificationClientOptions | string,
-    accessTokenArg?: string,
+    _accessTokenArg?: string,
     fetchImplArg?: FetchLike
   ) {
     if (typeof optionsOrBaseUrl === "string") {
       this.baseUrl = (optionsOrBaseUrl || DEFAULT_VERIFICATION_GATEWAY_URL).replace(/\/+$/, "");
-      this.accessToken = accessTokenArg ?? "";
       this.fetchImpl = fetchImplArg ?? gatewayFetch;
     } else {
       this.baseUrl = (optionsOrBaseUrl.baseUrl || optionsOrBaseUrl.gatewayUrl || DEFAULT_VERIFICATION_GATEWAY_URL).replace(/\/+$/, "");
-      this.accessToken = optionsOrBaseUrl.accessToken ?? optionsOrBaseUrl.token ?? "";
       this.fetchImpl = optionsOrBaseUrl.fetchImpl ?? gatewayFetch;
     }
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers = new Headers(init.headers);
-    if (this.accessToken) {
-      headers.set('Authorization', `Bearer ${this.accessToken}`);
-    }
     headers.set('Accept', 'application/json');
     if (init.body && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');

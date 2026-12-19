@@ -17,6 +17,8 @@ pub struct GatewayHttpRequest {
     pub headers: HashMap<String, String>,
     pub body: Option<String>,
     #[serde(default)]
+    pub body_base64: Option<String>,
+    #[serde(default)]
     pub response_base64: bool,
 }
 
@@ -93,23 +95,28 @@ fn refresh_gateway_url_for(url: &Url) -> String {
     }
 }
 
-fn has_bearer_auth(headers: &HashMap<String, String>) -> bool {
-    headers.iter().any(|(k, v)| {
-        k.eq_ignore_ascii_case("authorization")
-            && v.trim_start().to_ascii_lowercase().starts_with("bearer ")
-    })
-}
-
-fn replace_bearer_header(headers: &mut HashMap<String, String>, token: &str) {
-    let keys: Vec<String> = headers
-        .keys()
-        .filter(|k| k.eq_ignore_ascii_case("authorization"))
-        .cloned()
-        .collect();
-    for k in keys {
-        headers.remove(&k);
+fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\n' | b'\r' | b' ' | b'\t' => continue,
+            _ => return Err("Invalid base64 byte in request body".to_string()),
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
     }
-    headers.insert("Authorization".to_string(), format!("Bearer {}", token));
+    Ok(out)
 }
 
 fn base64_encode(bytes: &[u8]) -> String {
@@ -138,16 +145,21 @@ fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
-async fn send_once(
+fn build_proxy_request(
     client: &Client,
     method: &Method,
     url: &Url,
     headers: &HashMap<String, String>,
-    body: Option<&String>,
-) -> Result<reqwest::Response, String> {
+    body_bytes: Option<&[u8]>,
+) -> reqwest::RequestBuilder {
     let mut builder = client.request(method.clone(), url.clone());
     for (k, v) in headers {
-        if k.eq_ignore_ascii_case("host") || k.eq_ignore_ascii_case("content-length") {
+        // Strip host, content-length, and any caller-supplied auth header —
+        // `crate::gateway` is the single place that attaches Bearer tokens.
+        if k.eq_ignore_ascii_case("host")
+            || k.eq_ignore_ascii_case("content-length")
+            || k.eq_ignore_ascii_case("authorization")
+        {
             continue;
         }
         builder = builder.header(k.as_str(), v.as_str());
@@ -158,13 +170,10 @@ async fn send_once(
             builder = builder.header("X-Imperal-Surface", "ios");
         }
     }
-    if let Some(b) = body {
-        builder = builder.body(b.clone());
+    if let Some(bytes) = body_bytes {
+        builder = builder.body(bytes.to_vec());
     }
     builder
-        .send()
-        .await
-        .map_err(|e| format!("Gateway request failed: {}", e))
 }
 
 /// One name for every desktop request, so the gateway's log tells the desktop, its version and its system apart
@@ -186,34 +195,35 @@ pub async fn gateway_http_request(req: GatewayHttpRequest) -> Result<GatewayHttp
 
     let client = Client::builder()
         .user_agent(desktop_user_agent())
-        .timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(60))
         .build()
         .map_err(|e| format!("HTTP client error: {}", e))?;
 
-    let mut headers = req.headers.clone();
-    let can_refresh = !is_auth_refresh_exempt(&url) && has_bearer_auth(&headers);
-    let refresh_gw = refresh_gateway_url_for(&url);
+    let decoded_body: Option<Vec<u8>> = if let Some(ref b64) = req.body_base64 {
+        Some(base64_decode(b64)?)
+    } else {
+        req.body.as_ref().map(|s| s.as_bytes().to_vec())
+    };
 
-    // Proactive refresh if stored credentials are expired / about to expire
-    if can_refresh {
-        if let Ok(fresh) = crate::keychain::refresh_credentials_if_needed(&refresh_gw, false).await {
-            if !fresh.access_token.trim().is_empty() {
-                replace_bearer_header(&mut headers, &fresh.access_token);
-            }
-        }
-    }
-
-    let mut resp = send_once(&client, &method, &url, &headers, req.body.as_ref()).await?;
-
-    // Reactive single-flight refresh on 401
-    if resp.status().as_u16() == 401 && can_refresh {
-        if let Ok(refreshed) = crate::keychain::refresh_credentials_if_needed(&refresh_gw, true).await {
-            if !refreshed.access_token.trim().is_empty() {
-                replace_bearer_header(&mut headers, &refreshed.access_token);
-                resp = send_once(&client, &method, &url, &headers, req.body.as_ref()).await?;
-            }
-        }
-    }
+    let resp = if is_auth_refresh_exempt(&url) {
+        build_proxy_request(&client, &method, &url, &req.headers, decoded_body.as_deref())
+            .send()
+            .await
+            .map_err(|e| format!("Gateway request failed: {}", e))?
+    } else {
+        let refresh_gw = refresh_gateway_url_for(&url);
+        crate::gateway::send_authed_or_anon(&refresh_gw, || {
+            Ok(build_proxy_request(
+                &client,
+                &method,
+                &url,
+                &req.headers,
+                decoded_body.as_deref(),
+            ))
+        })
+        .await
+        .map_err(|e| format!("Gateway request failed: {}", e))?
+    };
 
     let status = resp.status().as_u16();
     let ok = resp.status().is_success();

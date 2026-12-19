@@ -151,15 +151,6 @@ export function greetNameOf(attrs: Record<string, unknown> | undefined): string 
 
 class ApiClient {
   private baseUrl: string = DEFAULT_GATEWAY_URL;
-  private token: string | null = null;
-
-  setToken(token: string | null) {
-    this.token = token;
-  }
-
-  getToken(): string | null {
-    return this.token;
-  }
 
   setBaseUrl(url: string) {
     const trimmed = url.trim().replace(/\/+$/, '');
@@ -180,28 +171,6 @@ class ApiClient {
     return this.baseUrl;
   }
 
-  private async refreshTokenOnUnauthorized(): Promise<string | null> {
-    if (!isTauriEnvironment()) return null;
-    try {
-      const refreshed = await invokeCommand<{ access_token?: string }>(
-        'refresh_stored_credentials',
-        {
-          gateway_url: this.baseUrl,
-          force: true,
-        }
-      );
-      const nextToken =
-        typeof refreshed?.access_token === 'string' ? refreshed.access_token.trim() : '';
-      if (nextToken) {
-        this.token = nextToken;
-        return nextToken;
-      }
-    } catch {
-      // fall through and let the caller handle the 401
-    }
-    return null;
-  }
-
   private async request<T = unknown>(
     path: string,
     options: RequestInit & { silent?: boolean } = {}
@@ -214,10 +183,6 @@ class ApiClient {
         Accept: 'application/json',
         ...((fetchOptions.headers as Record<string, string>) || {}),
       };
-
-      if (this.token && !headers['Authorization']) {
-        headers['Authorization'] = `Bearer ${this.token}`;
-      }
 
       const url = `${this.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
       const response = await gatewayFetch(url, {
@@ -618,22 +583,6 @@ class ApiClient {
     }
   }
 
-  private extractUserIdFromToken(): string | null {
-    if (!this.token) return null;
-    const parts = this.token.split('.');
-    if (parts.length < 2) return null;
-    try {
-      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-      const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
-      const json = atob(padded);
-      const claims = JSON.parse(json) as Record<string, unknown>;
-      const candidate = claims.user_id ?? claims.imperal_id ?? claims.sub;
-      return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : null;
-    } catch {
-      return null;
-    }
-  }
-
   async pollChatTurnLive(
     assistantMessageId: string,
     after: string = '0-0'
@@ -689,31 +638,16 @@ class ApiClient {
     const headers: Record<string, string> = {
       Accept: 'text/event-stream',
     };
-    if (this.token) {
-      headers['Authorization'] = `Bearer ${this.token}`;
-    }
 
     try {
       while (true) {
         if (signal?.aborted) break;
         const url = `${this.baseUrl}/v1/chat/turn/${encodeURIComponent(assistantMessageId)}/stream?after=${encodeURIComponent(after)}`;
-        let response = await fetch(url, {
+        const response = await fetch(url, {
           method: 'GET',
           headers,
           signal,
         });
-
-        if (response.status === 401) {
-          const fresh = await this.refreshTokenOnUnauthorized();
-          if (fresh) {
-            headers['Authorization'] = `Bearer ${fresh}`;
-            response = await fetch(url, {
-              method: 'GET',
-              headers,
-              signal,
-            });
-          }
-        }
 
         if (!response.ok) {
           let detail = `${response.status} ${response.statusText}`;
@@ -906,30 +840,14 @@ class ApiClient {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream, application/json',
     };
-    if (this.token) {
-      headers['Authorization'] = `Bearer ${this.token}`;
-    }
 
     try {
-      let response = await fetch(url, {
+      const response = await fetch(url, {
         method: 'POST',
         headers,
         body: JSON.stringify({ message, stream: true }),
         signal,
       });
-
-      if (response.status === 401) {
-        const fresh = await this.refreshTokenOnUnauthorized();
-        if (fresh) {
-          headers['Authorization'] = `Bearer ${fresh}`;
-          response = await fetch(url, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({ message, stream: true }),
-            signal,
-          });
-        }
-      }
 
       if (!response.ok) {
         throw new Error(`Session message failed with HTTP ${response.status}`);
@@ -1240,7 +1158,7 @@ class ApiClient {
   }
 
   async callExtension(appId: string, fnOrAction: string, params: Record<string, unknown> = {}, userId?: string): Promise<unknown> {
-    let resolvedUserId = userId?.trim() || this.extractUserIdFromToken() || '';
+    let resolvedUserId = userId?.trim() || '';
     if (!resolvedUserId) {
       try {
         const me = await this.getMe();
@@ -1332,28 +1250,28 @@ class ApiClient {
     blob: Blob,
     filename = 'voice.webm'
   ): Promise<{ text?: string; transcript?: string }> {
+    if (isTauriEnvironment()) {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let binary = '';
+      const chunkSize = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+      }
+      return invokeCommand<{ text?: string; transcript?: string }>('voice_transcribe_audio', {
+        audio_base64: btoa(binary),
+        mime_type: blob.type || 'audio/webm',
+        filename,
+        gateway_url: this.baseUrl,
+      });
+    }
     const form = new FormData();
     form.append('audio', blob, filename);
     const headers: Record<string, string> = { Accept: 'application/json' };
-    if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
-    let response = await fetch(`${this.baseUrl}/v1/voice/stt`, {
+    const response = await fetch(`${this.baseUrl}/v1/voice/stt`, {
       method: 'POST',
       headers,
       body: form,
     });
-    if (response.status === 401) {
-      const fresh = await this.refreshTokenOnUnauthorized();
-      if (fresh) {
-        headers['Authorization'] = `Bearer ${fresh}`;
-        const retryForm = new FormData();
-        retryForm.append('audio', blob, filename);
-        response = await fetch(`${this.baseUrl}/v1/voice/stt`, {
-          method: 'POST',
-          headers,
-          body: retryForm,
-        });
-      }
-    }
     if (!response.ok) {
       const txt = await response.text().catch(() => '');
       // the gateway's own words (413 audio_too_long / audio_too_large: "a recording is at most 10 min 0 s")
@@ -1393,7 +1311,6 @@ class ApiClient {
       'Content-Type': 'application/json',
       'X-Imperal-Surface': getClientSurface(),
     };
-    if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
 
     const isLive = params.mode === 'live';
     const basePayload: Record<string, unknown> = {};
@@ -1748,7 +1665,6 @@ class ApiClient {
     error?: string | null;
   }> {
     const headers: Record<string, string> = { Accept: 'application/json' };
-    if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
     const response = await gatewayFetch(`${this.baseUrl}/v1/agents/rooms`, {
       method: 'GET',
       headers,
@@ -1799,7 +1715,6 @@ class ApiClient {
       return { status: 200, ok: true, version: 0, in: [], error: null };
     }
     const headers: Record<string, string> = { Accept: 'application/json' };
-    if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
     const response = await gatewayFetch(
       `${this.baseUrl}/v1/agents/rooms/of/${encodeURIComponent(sid)}`,
       {
@@ -1875,7 +1790,6 @@ class ApiClient {
       'Content-Type': 'application/json',
       Accept: 'application/json',
     };
-    if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
     const response = await gatewayFetch(`${this.baseUrl}/v1/agents/rooms/act`, {
       method: 'POST',
       headers,
@@ -1944,7 +1858,6 @@ class ApiClient {
     email?: string,
     userId?: string
   ): Promise<void> {
-    this.setToken(accessToken);
     const expiresAt = expiresIn ? Math.floor(Date.now() / 1000) + expiresIn : undefined;
     const { invokeCommand } = await import('./bridge');
     await invokeCommand('save_credentials', {
@@ -1972,7 +1885,6 @@ class ApiClient {
     
     const token = creds?.access_token || creds?.token;
     if (token) {
-      this.setToken(token);
       return {
         token,
         email: creds.email || '',
@@ -1986,7 +1898,6 @@ class ApiClient {
   }
 
   async clearStoredCredentials(): Promise<void> {
-    this.setToken(null);
     const { invokeCommand } = await import('./bridge');
     await invokeCommand('clear_credentials');
   }

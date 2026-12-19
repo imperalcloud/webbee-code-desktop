@@ -56,8 +56,12 @@ function resolveAllowedSections(
 }
 
 export interface VerificationCenterViewProps {
-  /** Bearer JWT for auth.imperal.io. */
-  token: string | null;
+  /** Whether the user is signed in (Rust gateway attaches auth headers automatically). */
+  signedIn?: boolean;
+  /** Signed-in user id for device-key approval signing. */
+  userId?: string | null;
+  /** Optional legacy token prop for tests/previews; never attached as a header in TS. */
+  token?: string | null;
   gatewayUrl?: string;
   panelUrl?: string;
   /** Language override ('en' | 'ru' | 'auto'). */
@@ -80,7 +84,9 @@ export interface VerificationCenterViewProps {
 }
 
 export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
-  token,
+  signedIn,
+  userId = null,
+  token = null,
   gatewayUrl,
   panelUrl,
   language = 'auto',
@@ -121,6 +127,8 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
   }, [allowedSections.join(',')]);
 
   const internalVc = useVerificationCenter({
+    signedIn,
+    userId,
     token,
     gatewayUrl,
     previewMode,
@@ -129,7 +137,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
 
   const vc = controller ?? internalVc;
 
-  const isAuthenticated = previewMode || Boolean(token && token.trim());
+  const isAuthenticated = previewMode || Boolean(signedIn ?? (token && token.trim()));
 
   const sectionTabs: Array<{
     id: VerificationSection;

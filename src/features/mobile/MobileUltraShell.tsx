@@ -38,8 +38,12 @@ export type MobileSheetKind =
   | 'settings';
 
 export interface MobileUltraShellProps {
-  /** Bearer JWT for auth.imperal.io (used for single shared Verification Center controller). */
-  token: string | null;
+  /** Whether the user is signed in (Rust gateway attaches auth headers automatically). */
+  signedIn?: boolean;
+  /** Signed-in user id for device-key approval signing. */
+  userId?: string | null;
+  /** Optional legacy token prop for tests/previews; never attached as a header in TS. */
+  token?: string | null;
   gatewayUrl?: string;
   panelUrl?: string;
   locale?: ResolvedLocale;
@@ -84,7 +88,9 @@ export interface MobileUltraShellProps {
  * - Single shared `useVerificationCenter` controller prevents duplicate gateway polling.
  */
 export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
-  token,
+  signedIn,
+  userId = null,
+  token = null,
   gatewayUrl,
   panelUrl,
   locale = 'en',
@@ -112,10 +118,13 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
   const voiceOpen = controlledVoiceOpen ?? internalVoiceOpen;
   const setVoiceOpen = onVoiceOpenChange ?? setInternalVoiceOpen;
 
+  const isSignedIn = signedIn ?? Boolean(token && token.trim());
   const vc = useVerificationCenter({
+    signedIn: isSignedIn,
+    userId,
     token,
     gatewayUrl,
-    enabled: Boolean(token),
+    enabled: isSignedIn,
     pollIntervalMs: 15_000,
   });
 

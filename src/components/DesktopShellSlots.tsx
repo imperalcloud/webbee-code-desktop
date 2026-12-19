@@ -23,7 +23,6 @@ import { ExtAppView } from '../features/apps/ExtAppView';
 import { AutomationsView } from '../features/automations/AutomationsView';
 import { SettingsTab } from '../features/settings/SettingsTab';
 import { VerificationCenterView } from '../features/verification/VerificationCenterView';
-import { api } from '../lib/api';
 import { openExternalUrl } from '../lib/bridge';
 import { detectMacosPlatform } from '../lib/macosIntegration';
 import { useI18n } from '../lib/ui-helpers';
@@ -224,7 +223,8 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
         {activeNav === 'verify' && (
           <div className="h-full w-full overflow-y-auto p-4 sm:p-6">
             <VerificationCenterView
-              token={api.getToken()}
+              signedIn={Boolean(user)}
+              userId={user.user_id || user.imperal_id || null}
               gatewayUrl={settings.gateway_url}
               panelUrl={settings.panel_url}
               language={settings.language}

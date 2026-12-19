@@ -6,7 +6,6 @@ describe('ApiClient Subsystem — OpenAPI Contract & Device Flow', () => {
 
   beforeEach(() => {
     vi.restoreAllMocks();
-    api.setToken(null);
     api.setBaseUrl(DEFAULT_GATEWAY_URL);
   });
 
@@ -14,7 +13,7 @@ describe('ApiClient Subsystem — OpenAPI Contract & Device Flow', () => {
     globalThis.fetch = originalFetch;
   });
 
-  it('manages baseUrl (HTTPS-only except loopback HTTP) and tokens correctly', () => {
+  it('manages baseUrl (HTTPS-only except loopback HTTP) correctly', () => {
     expect(api.getBaseUrl()).toBe(DEFAULT_GATEWAY_URL);
     api.setBaseUrl('https://custom-gateway.imperal.io/');
     expect(api.getBaseUrl()).toBe('https://custom-gateway.imperal.io');
@@ -35,10 +34,6 @@ describe('ApiClient Subsystem — OpenAPI Contract & Device Flow', () => {
     expect(() => api.setBaseUrl('ftp://auth.imperal.io')).toThrow(
       'Gateway URL must use HTTPS'
     );
-
-    expect(api.getToken()).toBeNull();
-    api.setToken('imp_test_token_123');
-    expect(api.getToken()).toBe('imp_test_token_123');
   });
 
   it('initiates Device Flow with PKCE challenge', async () => {
@@ -495,7 +490,7 @@ describe('ApiClient Subsystem — OpenAPI Contract & Device Flow', () => {
     expect(parsed.attachments[0]).toEqual({ file_id: 'file_0', name: 'f_0.txt' });
   });
 
-  it('retries transcribeAudio once after HTTP 401 when Tauri refresh_stored_credentials returns a fresh token', async () => {
+  it('routes transcribeAudio through Tauri voice_transcribe_audio so Rust gateway handles auth and 401 refresh', async () => {
     const win = globalThis as unknown as {
       window?: {
         __TAURI_INTERNALS__?: {
@@ -504,47 +499,28 @@ describe('ApiClient Subsystem — OpenAPI Contract & Device Flow', () => {
       };
     };
     const prevWindow = win.window;
-    const invokeMock = vi.fn().mockResolvedValue({ access_token: 'fresh_jwt_after_401' });
+    const invokeMock = vi.fn().mockResolvedValue({ text: 'hello from rust gateway' });
     win.window = {
       ...(prevWindow || {}),
       __TAURI_INTERNALS__: { invoke: invokeMock },
     };
 
-    const seenAuthHeaders: string[] = [];
-    globalThis.fetch = vi.fn().mockImplementation(async (_url, opts) => {
-      const headers = (opts?.headers || {}) as Record<string, string>;
-      seenAuthHeaders.push(headers['Authorization'] || '');
-      if (seenAuthHeaders.length === 1) {
-        return {
-          ok: false,
-          status: 401,
-          text: async () => 'token expired',
-        } as unknown as Response;
-      }
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ text: 'hello after refresh' }),
-      } as unknown as Response;
-    });
+    const rawFetchMock = vi.fn();
+    globalThis.fetch = rawFetchMock as unknown as typeof fetch;
 
     try {
-      api.setToken('stale_jwt_before_401');
       const res = await api.transcribeAudio(new Blob(['audio'], { type: 'audio/webm' }), 'voice.webm');
-      expect(res.text).toBe('hello after refresh');
+      expect(res.text).toBe('hello from rust gateway');
+      expect(rawFetchMock).not.toHaveBeenCalled();
       expect(invokeMock).toHaveBeenCalledWith(
-        'refresh_stored_credentials',
-        {
+        'voice_transcribe_audio',
+        expect.objectContaining({
+          mime_type: 'audio/webm',
+          filename: 'voice.webm',
           gateway_url: DEFAULT_GATEWAY_URL,
-          force: true,
-        },
+        }),
         undefined
       );
-      expect(seenAuthHeaders).toEqual([
-        'Bearer stale_jwt_before_401',
-        'Bearer fresh_jwt_after_401',
-      ]);
-      expect(api.getToken()).toBe('fresh_jwt_after_401');
     } finally {
       win.window = prevWindow;
     }
@@ -575,7 +551,6 @@ describe('ApiClient Subsystem — OpenAPI Contract & Device Flow', () => {
     globalThis.fetch = rawFetchMock as unknown as typeof fetch;
 
     try {
-      api.setToken('jwt_room_test');
       const res = await api.getOrchestraRooms();
       expect(res.ok).toBe(true);
       expect(res.rooms).toHaveLength(1);
@@ -605,7 +580,6 @@ describe('ApiClient Subsystem — OpenAPI Contract & Device Flow', () => {
       );
     });
 
-    api.setToken('live_voice_test_token');
     const res = await api.sendChatMessage({
       text: 'Привет, как дела?',
       conversation_id: 'conv_live_1',
@@ -636,7 +610,6 @@ describe('ApiClient Subsystem — OpenAPI Contract & Device Flow', () => {
       });
     });
 
-    api.setToken('live_voice_test_token');
     const res = await api.speakText({
       text: 'Привет!',
       voice: 'nova',

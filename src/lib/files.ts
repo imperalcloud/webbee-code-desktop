@@ -226,10 +226,6 @@ function extractErrorMessage(payload: Record<string, unknown>, fallback: string)
 function getGatewayAuthContext(): { baseUrl: string; headers: Record<string, string> } {
   const baseUrl = api.getBaseUrl().replace(/\/+$/, '');
   const headers: Record<string, string> = { Accept: 'application/json' };
-  const token = api.getToken();
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
   return { baseUrl, headers };
 }
 
@@ -251,10 +247,6 @@ export function createHttpFileBusTransport(
     const defaults = getGatewayAuthContext();
     const baseUrl = (options?.gatewayUrl ?? defaults.baseUrl).replace(/\/+$/, '');
     const headers: Record<string, string> = { Accept: 'application/json' };
-    const token = options?.accessToken !== undefined ? options.accessToken : api.getToken();
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
     return { baseUrl, headers };
   };
   return {
