@@ -101,6 +101,7 @@ describe('Single Token Holder & Single Request Path (TypeScript window)', () => 
       { tag: 'hardcoded-gateway-url', re: /['"]https:\/\/auth\.imperal\.io['"]/ },
       { tag: 'hardcoded-panel-url', re: /['"]https:\/\/panel\.imperal\.io['"]/ },
       { tag: 'duplicated-imperal-host-check', re: /\.endsWith\(\s*['"]\.imperal\.io['"]\s*\)/ },
+      { tag: 'duplicated-loopback-check', re: /===\s*['"]127\.0\.0\.1['"]\s*\|\|\s*[^;]*===\s*['"]localhost['"]/ },
       { tag: 'hardcoded-app-version', re: /\b(?:current_version|available_version)\s*:\s*['"]0\.\d+\.\d+['"]/ },
     ];
     for (const file of files) {

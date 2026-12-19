@@ -54,7 +54,7 @@ import { getConnectivity, subscribeConnectivity, startConnectivity } from './lib
 import { getNextAgentModelTier } from './features/code/codeCommands';
 import { useSectionHints } from './components/SectionHintBar';
 import { api } from './lib/api';
-import { DEFAULT_DESKTOP_SETTINGS, DEFAULT_PANEL_URL } from './lib/imperalConfig';
+import { DEFAULT_DESKTOP_SETTINGS, DEFAULT_PANEL_URL, isLoopbackHost } from './lib/imperalConfig';
 import { LiveCenterProvider } from './features/verification/LiveCenter';
 import { resolveBootAuthSession, verifyStoredSession } from './lib/authBootstrap';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from './lib/bridge';
@@ -206,8 +206,7 @@ function mapWorkspaceViewToNav(view: string): NavSection {
 
 function isLoopbackPreviewAllowed(): boolean {
   if (typeof window === 'undefined' || isTauriEnvironment()) return false;
-  const host = (window.location.hostname || '').toLowerCase();
-  return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+  return isLoopbackHost(window.location.hostname || '');
 }
 
 function getInitialQueryParams(): {

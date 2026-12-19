@@ -31,7 +31,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { invokeCommand } from '../../lib/bridge';
-import { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL } from '../../lib/imperalConfig';
+import { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL, isValidGatewayUrl } from '../../lib/imperalConfig';
 import { HISTORY_WIDTH, UI_SCALE } from '../../lib/uiLayout';
 import { api, type AuthSessionItem } from '../../lib/api';
 import {
@@ -378,25 +378,9 @@ export function SettingsTab({
 
   const isDirty = JSON.stringify(draft) !== JSON.stringify(settings);
 
-  const isValidGateway = (url: string): boolean => {
-    try {
-      const parsed = new URL(url.trim());
-      if (parsed.protocol === 'https:') return true;
-      if (
-        parsed.protocol === 'http:' &&
-        (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')
-      ) {
-        return true;
-      }
-      return false;
-    } catch {
-      return false;
-    }
-  };
-
   const handleSave = async (nextDraft: DesktopSettings = draft) => {
     setError(null);
-    if (!isValidGateway(nextDraft.gateway_url)) {
+    if (!isValidGatewayUrl(nextDraft.gateway_url)) {
       setError(
         tx('settingsTab.server_url_must_use_https')
       );

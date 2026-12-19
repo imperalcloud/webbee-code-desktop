@@ -7,7 +7,7 @@ import { parsePinned } from './pinnedApps';
 import { UserAccount, ExtensionApp, MarketplaceCategoryCount, MarketplaceListResponse, MarketplaceReview, CloudByollmConfig, CloudByollmModelsResponse, CloudByollmTestRequest, CloudByollmTestResponse, CloudByollmUpdatePayload, OpenRouterOAuthExchangeResponse, OpenRouterOAuthStartResponse } from '@imperal/ui-kit/work';
 import { filterMarketplaceCatalogApps, filterMarketplaceCategories } from '@imperal/ui-kit/shell';
 
-import { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL, isLoopbackHost } from './imperalConfig';
+import { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL, isValidGatewayUrl } from './imperalConfig';
 export { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL };
 
 export class ApiRequestError extends Error {
@@ -154,11 +154,7 @@ class ApiClient {
   setBaseUrl(url: string) {
     const trimmed = url.trim().replace(/\/+$/, '');
     if (!trimmed) return;
-    const parsed = new URL(trimmed);
-    const isHttps = parsed.protocol === 'https:';
-    const isLoopbackHttp =
-      parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname);
-    if (!isHttps && !isLoopbackHttp) {
+    if (!isValidGatewayUrl(trimmed)) {
       throw new Error('Gateway URL must use HTTPS (or HTTP only for localhost)');
     }
     this.baseUrl = trimmed;
@@ -624,6 +620,102 @@ class ApiClient {
     let reopened = 0;
     let closedByEof = false;
     let sawDone = false;
+
+    if (isTauriEnvironment()) {
+      const cleanup: {
+        unlisten: (() => void) | null;
+        abortListener: (() => void) | null;
+      } = {
+        unlisten: null,
+        abortListener: null,
+      };
+      try {
+        if (signal?.aborted) {
+          throw signal.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError');
+        }
+        return await new Promise<{ lastId: string; closedByEof: boolean; events: string[] }>((resolve, reject) => {
+          let settled = false;
+          const finishResolve = (eof: boolean) => {
+            if (settled) return;
+            settled = true;
+            onDone?.();
+            resolve({ lastId: after, closedByEof: eof, events: seenEvents });
+          };
+          const finishReject = (err: unknown, aborted = false) => {
+            if (settled) return;
+            settled = true;
+            if (aborted) {
+              reject(err);
+              return;
+            }
+            const errorObj = err instanceof Error ? err : new Error(String(err));
+            onError?.(errorObj);
+            reject(errorObj);
+          };
+
+          cleanup.abortListener = () => {
+            void invokeCommand('chat_stop_turn_stream', { assistant_message_id: assistantMessageId }).catch(() => {});
+            finishReject(
+              signal?.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError'),
+              true
+            );
+          };
+          signal?.addEventListener('abort', cleanup.abortListener, { once: true });
+
+          void listenEvent<{
+            assistant_message_id?: string;
+            id?: string;
+            event?: string;
+            data?: Record<string, unknown>;
+          }>('chat_stream_event', (evt) => {
+            if (!evt) return;
+            if (evt.assistant_message_id && evt.assistant_message_id !== assistantMessageId) return;
+            const evType = evt.event || 'message';
+            const data = evt.data && typeof evt.data === 'object' ? evt.data : {};
+            if (evType === 'stream_closed') {
+              finishResolve(sawDone);
+              return;
+            }
+            if (evType === 'error') {
+              if (sawDone) {
+                finishResolve(true);
+              } else {
+                finishReject(new Error(String(data.error || data.message || 'Chat turn stream failed')));
+              }
+              return;
+            }
+            const eid = evt.id || after;
+            if (afterPattern.test(eid)) after = eid;
+            seenEvents.push(evType);
+            if (evType === 'done') {
+              sawDone = true;
+            }
+            onEvent?.({ id: eid, event: evType, data });
+            if (evType === 'done') {
+              finishResolve(true);
+            }
+          })
+            .then((off) => {
+              cleanup.unlisten = off;
+              if (settled) {
+                off();
+                return;
+              }
+              return invokeCommand('chat_start_turn_stream', {
+                assistant_message_id: assistantMessageId,
+                after,
+                gateway_url: this.baseUrl,
+              });
+            })
+            .catch((err) => {
+              finishReject(err);
+            });
+        });
+      } finally {
+        if (cleanup.abortListener) signal?.removeEventListener('abort', cleanup.abortListener);
+        cleanup.unlisten?.();
+      }
+    }
 
     const headers: Record<string, string> = {
       Accept: 'text/event-stream',

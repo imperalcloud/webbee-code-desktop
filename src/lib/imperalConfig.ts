@@ -59,6 +59,17 @@ export function isImperalGatewayUrl(rawUrl: string): boolean {
   }
 }
 
+/** Valid custom or default gateway URL (any `https://` origin, or `http://` only on loopback). */
+export function isValidGatewayUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol === 'https:') return true;
+    return parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** Single canonical default DesktopSettings matching Rust `settings_store::DesktopSettings::default()`. */
 export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   gateway_url: DEFAULT_GATEWAY_URL,
