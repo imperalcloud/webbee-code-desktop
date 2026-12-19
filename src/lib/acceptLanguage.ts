@@ -1,18 +1,11 @@
+import { isImperalUrl } from './imperalConfig';
+
 /**
  * Every request to Imperal says the interface language (owner 12-13, gateway a7de1e1: refusals come as {code, message}
  * in the person's language, taken from Accept-Language). One place for all requests: the app's fetch, installed once.
  */
 let uiLanguage = 'en';
 let installed = false;
-
-function isImperalUrl(raw: string): boolean {
-  try {
-    const host = new URL(raw, window.location.href).hostname.toLowerCase();
-    return host === 'imperal.io' || host.endsWith('.imperal.io');
-  } catch {
-    return false;
-  }
-}
 
 export function setUiLanguage(lang: string): void {
   uiLanguage = lang || 'en';
@@ -34,7 +27,7 @@ export function installAcceptLanguage(): void {
   const original = window.fetch.bind(window);
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (!isImperalUrl(url)) return original(input, init);
+    if (!isImperalUrl(url, window.location.href)) return original(input, init);
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     if (!headers.has('Accept-Language')) headers.set('Accept-Language', acceptLanguageValue());
     return original(input, { ...init, headers });

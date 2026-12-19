@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { Copy, RefreshCw } from 'lucide-react';
 import { Button } from '@imperal/ui-kit/controls';
 import { tx } from '../lib/i18n';
+import { isImperalHttpsUrl } from '../lib/imperalConfig';
 
 /**
  * Sign in on this device from one you are already signed in on (spec section 6, owner's choice "a"): this device
@@ -10,15 +11,7 @@ import { tx } from '../lib/i18n';
  * device") with the code, or the link in a browser where the panel is open. The same device-code flow the terminal
  * uses (/v1/auth/cli/device/*) - one mechanism for every client.
  */
-export function isImperalHttpsUrl(raw: string | undefined | null): boolean {
-  try {
-    const u = new URL(String(raw ?? ''));
-    const host = u.hostname.toLowerCase();
-    return u.protocol === 'https:' && (host === 'imperal.io' || host.endsWith('.imperal.io'));
-  } catch {
-    return false;
-  }
-}
+export { isImperalHttpsUrl };
 
 export const DevicePairingCard: React.FC<{
   userCode: string;

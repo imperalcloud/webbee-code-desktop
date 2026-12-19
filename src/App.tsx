@@ -54,6 +54,7 @@ import { getConnectivity, subscribeConnectivity, startConnectivity } from './lib
 import { getNextAgentModelTier } from './features/code/codeCommands';
 import { useSectionHints } from './components/SectionHintBar';
 import { api } from './lib/api';
+import { DEFAULT_DESKTOP_SETTINGS, DEFAULT_PANEL_URL } from './lib/imperalConfig';
 import { LiveCenterProvider } from './features/verification/LiveCenter';
 import { resolveBootAuthSession, verifyStoredSession } from './lib/authBootstrap';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from './lib/bridge';
@@ -81,32 +82,7 @@ registerDesktopShellComponents();
 const BOOT_AUTH_DEADLINE_MS = 20_000;
 
 const DEFAULT_SETTINGS: DesktopSettings = {
-  gateway_url: 'https://auth.imperal.io',
-  panel_url: 'https://panel.imperal.io',
-  theme: 'system',
-  language: 'en',
-  default_agent_mode: 'default',
-  default_model_tier: '',
-  marathon_mode: true,
-  show_thinking: true,
-  show_kernel_notes: false,
-  auto_approve_reads: true,
-  terminal_shell: '',
-  terminal_font_size: 13,
-  terminal_scrollback: 5000,
-  memory_limit_mb: 0,
-  cache_dir: '',
-  cache_max_mb: 2048,
-  notify_mirror: 'off',
-  editor_font_size: 13,
-  editor_word_wrap: false,
-  editor_show_hidden: false,
-  notifications_desktop: true,
-  notifications_sound: true,
-  coding_remote_sync: true,
-  compact_sidebar: true,
-  onboarding_completed: false,
-  coworking_module_migrated_v1: true,
+  ...DEFAULT_DESKTOP_SETTINGS,
   enabled_modules: { ...DEFAULT_ENABLED_MODULES },
 };
 
@@ -1080,7 +1056,7 @@ export function App() {
 
   const handleOpenCloudPanel = useCallback(() => {
     invokeCommand('open_cloud_panel').catch(() => {
-      window.open(settings.panel_url || 'https://panel.imperal.io', '_blank');
+      window.open(settings.panel_url || DEFAULT_PANEL_URL, '_blank');
     });
   }, [settings.panel_url]);
 

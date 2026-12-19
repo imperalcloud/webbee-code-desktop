@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { invokeCommand } from '../bridge';
+import { APP_VERSION } from '../imperalConfig';
 import { isUpdateReadyToRestart, type AppUpdateStatus } from '../updater';
 
 describe('Portable mandatory updater helpers & bridge', () => {
@@ -31,7 +32,7 @@ describe('Portable mandatory updater helpers & bridge', () => {
   it('provides safe browser/vitest fallbacks for updater Tauri commands', async () => {
     const snap = await invokeCommand<AppUpdateStatus>('get_update_status');
     expect(snap.status).toBe('idle');
-    expect(snap.current_version).toBe('0.2.3');
+    expect(snap.current_version).toBe(APP_VERSION);
 
     const checked = await invokeCommand<AppUpdateStatus>('check_for_updates_now');
     expect(checked.status).toBe('idle');

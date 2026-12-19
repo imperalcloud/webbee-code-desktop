@@ -1,4 +1,5 @@
 import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
+import { DEFAULT_DESKTOP_SETTINGS } from '../../lib/imperalConfig';
 import { AgentReplyBox } from '../../components/AgentReplyBox';
 import { canReleaseOnThisDevice } from '../../lib/deviceRelease';
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
@@ -319,25 +320,10 @@ const SURFACE_ICON: Record<string, React.ReactNode> = {
 };
 
 const FALLBACK_SETTINGS: DesktopSettings = {
-  gateway_url: 'https://auth.imperal.io',
-  panel_url: 'https://panel.imperal.io',
+  ...DEFAULT_DESKTOP_SETTINGS,
   theme: 'dark',
   language: 'auto',
-  default_agent_mode: 'default',
-  default_model_tier: '',
-  marathon_mode: true,
-  show_thinking: true,
-  show_kernel_notes: false,
-  auto_approve_reads: true,
-  terminal_shell: '',
-  terminal_font_size: 13,
-  editor_font_size: 13,
   editor_word_wrap: true,
-  editor_show_hidden: false,
-  notifications_desktop: true,
-  notifications_sound: true,
-  coding_remote_sync: true,
-  compact_sidebar: true,
 };
 
 function buildPreviewConversations(): ConversationSummary[] {

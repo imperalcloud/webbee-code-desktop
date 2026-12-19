@@ -1,6 +1,7 @@
 // Dual-Run Bridge: Seamless execution in Tauri v2 and pure Browser/Vitest
 
 import { tx } from './i18n';
+import { APP_VERSION, DEFAULT_DESKTOP_SETTINGS, isImperalGatewayUrl } from './imperalConfig';
 import type { AgentsBoardSaveResult, AgentsBoardsResponse, AgentsRoomSnapshot, DesktopSettings, DirEntry, GitCommitItem, GitStatusInfo, RoomInfo, SearchMatch, WorkspaceProject } from '@imperal/ui-kit/work';
 
 export interface TauriInvokeBridge {
@@ -13,47 +14,6 @@ export function isTauriEnvironment(): boolean {
 }
 
 export const isTauriRuntime = isTauriEnvironment;
-
-const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
-  gateway_url: 'https://auth.imperal.io',
-  panel_url: 'https://panel.imperal.io',
-  theme: 'system',
-  language: 'en',
-  default_agent_mode: 'default',
-  default_model_tier: '',
-  marathon_mode: true,
-  show_thinking: true,
-  show_kernel_notes: false,
-  auto_approve_reads: true,
-  terminal_shell: '',
-  terminal_font_size: 13,
-  terminal_scrollback: 5000,
-  memory_limit_mb: 0,
-  cache_dir: '',
-  cache_max_mb: 2048,
-  notify_mirror: 'off',
-  editor_font_size: 13,
-  editor_word_wrap: false,
-  editor_show_hidden: false,
-  notifications_desktop: true,
-  notifications_sound: true,
-  coding_remote_sync: true,
-  compact_sidebar: true,
-  ui_scale: 1,
-  history_sidebar_width: 288,
-  onboarding_completed: false,
-  coworking_module_migrated_v1: true,
-  enabled_modules: {
-    conversations: true,
-    code: true,
-    dev: false,
-    agents: true,
-    ops: false,
-    coworking: true,
-    apps: true,
-    automations: true,
-  },
-};
 
 // Minimal in-memory state for non-Tauri / Vitest runtime — never fabricates projects, rooms, boards, or agent nodes
 const fallbackState = {
@@ -163,7 +123,7 @@ export async function invokeCommand<T = unknown>(
     case 'get_desktop_info':
       return {
         app_name: 'Webbee Desktop',
-        version: '0.1.0',
+        version: APP_VERSION,
         platform: 'web',
         panel_url: fallbackState.settings.panel_url,
         mode: 'native-desktop',
@@ -181,7 +141,7 @@ export async function invokeCommand<T = unknown>(
     case 'check_for_updates_now':
       return {
         status: 'idle',
-        current_version: '0.2.3',
+        current_version: APP_VERSION,
         available_version: null,
         notes: null,
         downloaded_bytes: 0,
@@ -550,20 +510,6 @@ interface GatewayHttpProxyResponse {
   headers: Record<string, string>;
   body: string;
   is_base64: boolean;
-}
-
-function isImperalGatewayUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-    const isImperal = host === 'imperal.io' || host.endsWith('.imperal.io');
-    const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1';
-    if (parsed.protocol === 'https:') return isImperal || isLoopback;
-    if (parsed.protocol === 'http:') return isLoopback;
-    return false;
-  } catch {
-    return false;
-  }
 }
 
 function headersToRecord(headers?: HeadersInit): Record<string, string> {

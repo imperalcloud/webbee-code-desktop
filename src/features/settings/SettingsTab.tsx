@@ -31,6 +31,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { invokeCommand } from '../../lib/bridge';
+import { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL } from '../../lib/imperalConfig';
 import { HISTORY_WIDTH, UI_SCALE } from '../../lib/uiLayout';
 import { api, type AuthSessionItem } from '../../lib/api';
 import {
@@ -1697,7 +1698,7 @@ export function SettingsTab({
                       type="text"
                       value={draft.gateway_url}
                       onChange={(e) => patchDraft('gateway_url', e.target.value)}
-                      placeholder="https://auth.imperal.io"
+                      placeholder={DEFAULT_GATEWAY_URL}
                       size="sm" className="w-full font-mono" />
                   </div>
 
@@ -1709,7 +1710,7 @@ export function SettingsTab({
                       type="text"
                       value={draft.panel_url}
                       onChange={(e) => patchDraft('panel_url', e.target.value)}
-                      placeholder="https://panel.imperal.io"
+                      placeholder={DEFAULT_PANEL_URL}
                       size="sm" className="w-full font-mono" />
                   </div>
                 </div>

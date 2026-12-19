@@ -7,9 +7,8 @@ import { parsePinned } from './pinnedApps';
 import { UserAccount, ExtensionApp, MarketplaceCategoryCount, MarketplaceListResponse, MarketplaceReview, CloudByollmConfig, CloudByollmModelsResponse, CloudByollmTestRequest, CloudByollmTestResponse, CloudByollmUpdatePayload, OpenRouterOAuthExchangeResponse, OpenRouterOAuthStartResponse } from '@imperal/ui-kit/work';
 import { filterMarketplaceCatalogApps, filterMarketplaceCategories } from '@imperal/ui-kit/shell';
 
-export const DEFAULT_GATEWAY_URL = 'https://auth.imperal.io';
-import { DEFAULT_PANEL_URL } from '@imperal/ui-kit/work';
-export { DEFAULT_PANEL_URL };
+import { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL, isLoopbackHost } from './imperalConfig';
+export { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL };
 
 export class ApiRequestError extends Error {
   status: number;
@@ -157,10 +156,8 @@ class ApiClient {
     if (!trimmed) return;
     const parsed = new URL(trimmed);
     const isHttps = parsed.protocol === 'https:';
-    const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
     const isLoopbackHttp =
-      parsed.protocol === 'http:' &&
-      (host === 'localhost' || host === '127.0.0.1' || host === '::1');
+      parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname);
     if (!isHttps && !isLoopbackHttp) {
       throw new Error('Gateway URL must use HTTPS (or HTTP only for localhost)');
     }

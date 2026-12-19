@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { DeclarativeRenderer, type UIAction, type UINode } from '@imperal/ui-kit';
 import { api } from '../../lib/api';
+import { DEFAULT_PANEL_URL } from '../../lib/imperalConfig';
 import { invokeCommand, isTauriRuntime, openExternalUrl } from '../../lib/bridge';
 import {
   extractActionRedirectUrl,
@@ -385,7 +386,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
             typeof params.period === 'string' && params.period.trim()
               ? params.period.trim().toLowerCase()
               : 'monthly';
-          const panelBase = (shell?.settings?.panel_url || 'https://panel.imperal.io').replace(/\/+$/, '');
+          const panelBase = (shell?.settings?.panel_url || DEFAULT_PANEL_URL).replace(/\/+$/, '');
           const panelCheckoutUrl = `${panelBase}/billing?checkout=1&plan=${encodeURIComponent(plan)}&period=${encodeURIComponent(period)}`;
           try {
             const checkoutRes = await api.createBillingCheckoutSession(plan, period);

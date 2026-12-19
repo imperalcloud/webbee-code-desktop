@@ -273,3 +273,69 @@ fn single_request_path_in_apple_watch_swift() {
         watch_violations.join("\n")
     );
 }
+
+#[test]
+fn single_config_source_and_no_duplication_in_rust() {
+    let src_dir = repo_root().join("src-tauri").join("src");
+    let mut rs_files = Vec::new();
+    collect_files(&src_dir, "rs", &mut rs_files);
+    rs_files.sort();
+
+    let mut violations: Vec<String> = Vec::new();
+    let forbidden_literals = [
+        "\"https://auth.imperal.io\"",
+        "\"https://panel.imperal.io\"",
+        "\"auth.imperal.io\"",
+        "\"panel.imperal.io\"",
+        "ends_with(\".imperal.io\")",
+    ];
+    let forbidden_dup_fns = [
+        "fn base64_encode(",
+        "fn base64_decode(",
+        "fn b64_encode(",
+        "fn b64_decode(",
+    ];
+
+    for path in &rs_files {
+        let rel = path
+            .strip_prefix(&src_dir)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel == "gateway.rs" {
+            continue;
+        }
+        let content = fs::read_to_string(path).expect("read rust source");
+        for (line_no, code) in rust_prod_lines(&content) {
+            for pat in forbidden_literals {
+                if code.contains(pat) {
+                    violations.push(format!(
+                        "[hardcoded-imperal-url] {rel}:{line_no}: {}",
+                        code.trim()
+                    ));
+                }
+            }
+            for pat in forbidden_dup_fns {
+                if code.contains(pat) {
+                    violations.push(format!(
+                        "[duplicated-base64] {rel}:{line_no}: {}",
+                        code.trim()
+                    ));
+                }
+            }
+            if code.contains("\"desktop-0.") {
+                violations.push(format!(
+                    "[hardcoded-version] {rel}:{line_no}: {}",
+                    code.trim()
+                ));
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Hardcoded Imperal URLs/versions or duplicated Base64 helpers found outside gateway.rs ({}):\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+}

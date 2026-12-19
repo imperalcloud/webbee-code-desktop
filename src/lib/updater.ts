@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invokeCommand, isTauriEnvironment, listenEvent } from './bridge';
 import { isPreviewRuntime } from './ui-helpers';
-// the version of this build, from the one place it is set (package.json, kept equal to tauri.conf.json and Cargo.toml)
-import { version as BUILD_VERSION } from '../../package.json';
+import { APP_VERSION } from './imperalConfig';
 
 export type UpdatePhase =
   | 'idle'
@@ -25,7 +24,7 @@ export interface AppUpdateStatus {
 
 const INITIAL_STATUS: AppUpdateStatus = {
   status: 'idle',
-  current_version: BUILD_VERSION,
+  current_version: APP_VERSION,
   available_version: null,
   notes: null,
   downloaded_bytes: 0,
@@ -40,8 +39,8 @@ export function getPreviewUpdateStatus(): AppUpdateStatus | null {
   if (mode === 'ready') {
     return {
       status: 'ready',
-      current_version: '0.2.3',
-      available_version: '0.2.4',
+      current_version: APP_VERSION,
+      available_version: `${APP_VERSION}-preview`,
       notes: 'Portable auto-update verified via SHA-256.',
       downloaded_bytes: 18_432_000,
       total_bytes: 18_432_000,
@@ -51,8 +50,8 @@ export function getPreviewUpdateStatus(): AppUpdateStatus | null {
   if (mode === 'applying') {
     return {
       status: 'applying',
-      current_version: '0.2.3',
-      available_version: '0.2.4',
+      current_version: APP_VERSION,
+      available_version: `${APP_VERSION}-preview`,
       notes: null,
       downloaded_bytes: 18_432_000,
       total_bytes: 18_432_000,

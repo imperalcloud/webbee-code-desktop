@@ -94,4 +94,31 @@ describe('Single Token Holder & Single Request Path (TypeScript window)', () => 
       `TypeScript window must not hold a copy of the JWT token — Rust keychain.rs is the single holder:\n${violations.join('\n')}`
     ).toEqual([]);
   });
+
+  it('enforces single config source (imperalConfig.ts) with no hardcoded Imperal URLs, host checks, or app versions', () => {
+    const violations: string[] = [];
+    const forbidden = [
+      { tag: 'hardcoded-gateway-url', re: /['"]https:\/\/auth\.imperal\.io['"]/ },
+      { tag: 'hardcoded-panel-url', re: /['"]https:\/\/panel\.imperal\.io['"]/ },
+      { tag: 'duplicated-imperal-host-check', re: /\.endsWith\(\s*['"]\.imperal\.io['"]\s*\)/ },
+      { tag: 'hardcoded-app-version', re: /\b(?:current_version|available_version)\s*:\s*['"]0\.\d+\.\d+['"]/ },
+    ];
+    for (const file of files) {
+      const rel = path.relative(SRC_ROOT, file).replace(/\\/g, '/');
+      if (rel === 'lib/imperalConfig.ts') continue;
+      const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+      lines.forEach((raw, idx) => {
+        const code = stripLineComment(raw);
+        for (const { tag, re } of forbidden) {
+          if (re.test(code)) {
+            violations.push(`[${tag}] ${rel}:${idx + 1}: ${code.trim()}`);
+          }
+        }
+      });
+    }
+    expect(
+      violations,
+      `TypeScript production files must import URLs, host checks, and app version from src/lib/imperalConfig.ts:\n${violations.join('\n')}`
+    ).toEqual([]);
+  });
 });

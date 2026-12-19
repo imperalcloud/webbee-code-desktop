@@ -25,7 +25,9 @@ import type { ActiveSession, SessionDeviceKey, SignInRequest, CanonicalAgentStat
 import { normalizeDeviceUserCode } from '@imperal/ui-kit/work';
 export { DEFAULT_PANEL_URL, normalizeDeviceUserCode, normalizeDeviceCode, formatDeviceCodeInput } from '@imperal/ui-kit/work';
 
-export const DEFAULT_VERIFICATION_GATEWAY_URL = 'https://auth.imperal.io';
+import { DEFAULT_GATEWAY_URL } from '../../lib/imperalConfig';
+
+export const DEFAULT_VERIFICATION_GATEWAY_URL = DEFAULT_GATEWAY_URL;
 
 export type FetchLike = (
   input: string | URL | Request,
