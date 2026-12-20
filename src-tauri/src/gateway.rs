@@ -370,11 +370,262 @@ pub(crate) fn b64_decode(input: &str) -> Result<Vec<u8>, String> {
         .map_err(|_| "Invalid base64 data".to_string())
 }
 
+/// Canonical surface identifier sent in `X-Imperal-Surface` across Rust modules.
+pub fn runtime_surface() -> &'static str {
+    #[cfg(target_os = "ios")]
+    {
+        "ios"
+    }
+    #[cfg(target_os = "android")]
+    {
+        "android-phone"
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        "desktop"
+    }
+}
+
+static ACTIVE_ACCOUNT: OnceLock<std::sync::RwLock<Option<String>>> = OnceLock::new();
+
+fn active_account_cell() -> &'static std::sync::RwLock<Option<String>> {
+    ACTIVE_ACCOUNT.get_or_init(|| std::sync::RwLock::new(None))
+}
+
+/// Optional active account context for multisession / shared-account requests (`X-Imperal-Account`).
+/// Reads from runtime session context (or `IMPERAL_ACCOUNT` env override); never hardcoded.
+pub fn active_account() -> Option<String> {
+    if let Ok(guard) = active_account_cell().read() {
+        if let Some(ref acc) = *guard {
+            if !acc.trim().is_empty() {
+                return Some(acc.clone());
+            }
+        }
+    }
+    std::env::var("IMPERAL_ACCOUNT")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '@' | ':')))
+}
+
+/// Set or clear the active account context used for `X-Imperal-Account`.
+pub fn set_active_account(account: Option<String>) {
+    let clean = account
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '@' | ':')))
+        .map(String::from);
+    if let Ok(mut guard) = active_account_cell().write() {
+        *guard = clean;
+    }
+}
+
+/// Attach canonical Zero-Trust client identity headers (`X-Imperal-Device-Id`, `X-Imperal-Surface`,
+/// and optional `X-Imperal-Account`) to a gateway HTTP request.
+pub fn attach_standard_headers(mut req: RequestBuilder) -> RequestBuilder {
+    req = req
+        .header("X-Imperal-Device-Id", crate::keychain::device_id())
+        .header("X-Imperal-Surface", runtime_surface());
+    if let Some(acc) = active_account() {
+        req = req.header("X-Imperal-Account", acc);
+    }
+    req
+}
+
+/// Dynamic auth discovery document from `GET /v1/auth/.well-known/auth-config` (`imperal-pq-auth-v1`).
+/// Zero hardcoded PQ keys: fetched dynamically and cached in memory with TTL + graceful fallback when
+/// the server has not rolled out the discovery endpoint yet.
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+pub struct AuthDiscoveryKem {
+    #[serde(default)]
+    pub alg: Option<String>,
+    pub kid: String,
+    pub x25519_pk_b64: String,
+    pub mlkem768_pk_b64: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+pub struct AuthDiscoverySig {
+    #[serde(default)]
+    pub alg: Option<String>,
+    #[serde(default)]
+    pub supported: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize, Default, PartialEq, Eq)]
+pub struct AuthDiscoveryPq {
+    #[serde(default)]
+    pub kem: Option<AuthDiscoveryKem>,
+    #[serde(default)]
+    pub sig: Option<AuthDiscoverySig>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize, Default, PartialEq)]
+pub struct AuthDiscoveryConfig {
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub protocol: Option<String>,
+    #[serde(default)]
+    pub issuer: Option<String>,
+    #[serde(default)]
+    pub jwks_uri: Option<String>,
+    #[serde(default)]
+    pub pop_header: Option<String>,
+    #[serde(default)]
+    pub pop_protocol: Option<String>,
+    #[serde(default)]
+    pub pop_required: bool,
+    #[serde(default)]
+    pub pop_skew_seconds: Option<u64>,
+    #[serde(default)]
+    pub pq_enabled: bool,
+    #[serde(default)]
+    pub pq_required: bool,
+    #[serde(default)]
+    pub supported_sig_algs: Vec<String>,
+    #[serde(default)]
+    pub supported_kem_algs: Vec<String>,
+    #[serde(default)]
+    pub kem_keys: Vec<AuthDiscoveryKem>,
+    #[serde(default)]
+    pub pairing: Option<serde_json::Value>,
+    #[serde(default)]
+    pub voice: Option<serde_json::Value>,
+    #[serde(default)]
+    pub refresh: Option<serde_json::Value>,
+    /// Legacy nested format fallback.
+    #[serde(default)]
+    pub pq: Option<AuthDiscoveryPq>,
+}
+
+impl AuthDiscoveryConfig {
+    /// Returns the preferred hybrid `X25519-MLKEM768` KEM key advertised by the gateway (flat `kem_keys`
+    /// per wire contract U163, with fallback to legacy `pq.kem`).
+    pub fn preferred_kem_key(&self) -> Option<&AuthDiscoveryKem> {
+        self.kem_keys
+            .iter()
+            .find(|k| {
+                k.alg
+                    .as_deref()
+                    .map(|a| a.eq_ignore_ascii_case(crate::device_key::HYBRID_KEM_ALG))
+                    .unwrap_or(false)
+            })
+            .or_else(|| self.kem_keys.first())
+            .or_else(|| self.pq.as_ref().and_then(|p| p.kem.as_ref()))
+    }
+}
+
+struct CachedDiscovery {
+    config: Option<AuthDiscoveryConfig>,
+    expires_at: std::time::Instant,
+}
+
+const DISCOVERY_OK_TTL: Duration = Duration::from_secs(300);
+const DISCOVERY_MISS_TTL: Duration = Duration::from_secs(60);
+
+fn discovery_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, CachedDiscovery>> {
+    static CACHE: OnceLock<std::sync::Mutex<std::collections::HashMap<String, CachedDiscovery>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Fetch (or return cached) gateway auth configuration from `GET {gateway_url}/v1/auth/.well-known/auth-config`.
+/// Never fails hard: returns `None` when the gateway is older (404/405) or temporarily unreachable.
+pub async fn fetch_auth_discovery(gateway_url: &str) -> Option<AuthDiscoveryConfig> {
+    let base = gateway_url.trim().trim_end_matches('/').to_string();
+    if !is_http_or_https(&base) {
+        return None;
+    }
+    let now = std::time::Instant::now();
+    if let Ok(guard) = discovery_cache().lock() {
+        if let Some(entry) = guard.get(&base) {
+            if entry.expires_at > now {
+                return entry.config.clone();
+            }
+        }
+    }
+
+    let url = format!("{}/v1/auth/.well-known/auth-config", base);
+    let parsed_cfg: Option<AuthDiscoveryConfig> = match http_client_with_timeout(5) {
+        Ok(client) => match attach_standard_headers(client.get(&url).header("Accept", "application/json"))
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => resp.json::<AuthDiscoveryConfig>().await.ok(),
+            _ => None,
+        },
+        Err(_) => None,
+    };
+
+    let ttl = if parsed_cfg.is_some() {
+        DISCOVERY_OK_TTL
+    } else {
+        DISCOVERY_MISS_TTL
+    };
+    if let Ok(mut guard) = discovery_cache().lock() {
+        guard.insert(
+            base,
+            CachedDiscovery {
+                config: parsed_cfg.clone(),
+                expires_at: std::time::Instant::now() + ttl,
+            },
+        );
+    }
+    parsed_cfg
+}
+
+/// Optional Proof-of-Possession (`X-Imperal-Proof`) header for refresh and all authenticated requests
+/// when an unlocked hybrid `ES256+ML-DSA-65` device key is available for the current account.
+pub(crate) fn build_pop_header_for_request(
+    user_id: Option<&str>,
+    method: &str,
+    url_or_path: &str,
+    body: &[u8],
+) -> Option<String> {
+    let account = user_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(active_account)?;
+    let path = Url::parse(url_or_path)
+        .map(|u| u.path().to_string())
+        .unwrap_or_else(|_| {
+            url_or_path
+                .trim()
+                .split('?')
+                .next()
+                .unwrap_or("/")
+                .to_string()
+        });
+    let dev_id = crate::keychain::device_id();
+    crate::device_key::try_build_pop_header_for_account(&account, method, &path, body, &dev_id)
+}
+
+/// Optional PQ-hybrid KEM binding payload (`X25519-MLKEM768`) for `/v1/auth/refresh` and voice handshake
+/// when gateway discovery (`GET /v1/auth/.well-known/auth-config`) advertises `kem_keys` (or legacy `pq.kem`).
+/// Zero hardcoded keys; graceful `None` fallback if discovery is unavailable.
+pub(crate) async fn maybe_pq_kem_binding(gateway_url: &str) -> Option<serde_json::Value> {
+    let cfg = fetch_auth_discovery(gateway_url).await?;
+    let kem = cfg.preferred_kem_key()?;
+    let encap = crate::device_key::pq_kem_encapsulate(&kem.x25519_pk_b64, &kem.mlkem768_pk_b64).ok()?;
+    Some(serde_json::json!({
+        "alg": encap.alg,
+        "kid": kem.kid,
+        "ct_x25519_b64": encap.ct_x25519_b64,
+        "ct_mlkem768_b64": encap.ct_mlkem768_b64,
+    }))
+}
+
 /// Structured error from an authenticated gateway request.
+/// Strictly separates confirmed terminal auth rejection (`AuthTerminal`) from temporary
+/// network/keychain/5xx/429 outages (`Transient`) so outages NEVER log the user out.
 #[derive(Debug)]
 pub enum GatewayError {
-    /// Missing credentials or token refresh failure.
-    Auth(String),
+    /// Confirmed terminal auth rejection (revoked/invalid refresh token or no stored credentials).
+    AuthTerminal(String),
+    /// Temporary error (network, timeout, DNS, 429, 5xx, KEYCHAIN_WAITING, KEYCHAIN_REFUSED, transient refresh failure).
+    Transient(String),
     /// Caller's request builder closure returned an error (e.g. file/multipart error).
     Build(String),
     /// Network / HTTP transport error from `reqwest`.
@@ -390,15 +641,26 @@ impl GatewayError {
         matches!(self, GatewayError::Transport(e) if e.is_connect())
     }
 
+    /// True ONLY for confirmed terminal auth rejection (never for transient refresh/keychain errors).
+    pub fn is_auth_terminal(&self) -> bool {
+        matches!(self, GatewayError::AuthTerminal(_))
+    }
+
+    /// Alias kept for existing callers: true ONLY on confirmed `AuthTerminal`.
     pub fn is_auth(&self) -> bool {
-        matches!(self, GatewayError::Auth(_))
+        self.is_auth_terminal()
+    }
+
+    pub fn is_transient(&self) -> bool {
+        matches!(self, GatewayError::Transient(_) | GatewayError::Transport(_))
     }
 }
 
 impl fmt::Display for GatewayError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            GatewayError::Auth(msg) => write!(f, "{msg}"),
+            GatewayError::AuthTerminal(msg) => write!(f, "{msg}"),
+            GatewayError::Transient(msg) => write!(f, "{msg}"),
             GatewayError::Build(msg) => write!(f, "{msg}"),
             GatewayError::Transport(err) => write!(f, "{err}"),
         }
@@ -451,25 +713,47 @@ pub async fn gateway_base_url() -> String {
 }
 
 /// THE ONLY PLACE IN THE ENTIRE RUST CODEBASE THAT ATTACHES A BEARER TOKEN TO AN HTTP REQUEST.
+/// Also attaches canonical `X-Imperal-Proof` (when the account's hybrid `ES256+ML-DSA-65` device key
+/// is unlocked in memory) over `METHOD`, `PATH` (no query), and raw `BODY_SHA256_HEX`.
 async fn send_with_bearer(req: RequestBuilder, token: &str) -> Result<Response, reqwest::Error> {
-    req.bearer_auth(token).send().await
+    let mut req = attach_standard_headers(req).bearer_auth(token);
+    if let Some(cloned) = req.try_clone() {
+        if let Ok(built) = cloned.build() {
+            let user_id = crate::keychain::jwt_user_id(token);
+            let method = built.method().as_str();
+            let path = built.url().path();
+            let body_bytes = built.body().and_then(|b| b.as_bytes()).unwrap_or(&[]);
+            if let Some(pop) = build_pop_header_for_request(user_id.as_deref(), method, path, body_bytes) {
+                req = req.header("X-Imperal-Proof", pop);
+            }
+        }
+    }
+    req.send().await
 }
 
 /// Obtain a valid access token from the single holder (`keychain.rs`), refreshing if near expiry.
+/// Preserves the strict `RefreshError::Terminal` vs `RefreshError::Transient` classification.
 async fn current_access_token(gateway_url: &str, force_refresh: bool) -> Result<String, GatewayError> {
     let gw = gateway_url.trim().trim_end_matches('/');
     let gw = if gw.is_empty() { DEFAULT_GATEWAY_URL } else { gw };
     let creds = crate::keychain::refresh_credentials_if_needed(gw, force_refresh)
         .await
-        .map_err(|e| GatewayError::Auth(format!("Not signed in: {e}")))?;
+        .map_err(|e| match e {
+            crate::keychain::RefreshError::Terminal(msg) => GatewayError::AuthTerminal(msg),
+            crate::keychain::RefreshError::Transient(msg) => GatewayError::Transient(msg),
+        })?;
     let tok = creds.access_token.trim().to_string();
     if tok.is_empty() {
-        return Err(GatewayError::Auth("Not signed in: empty access token".to_string()));
+        return Err(GatewayError::AuthTerminal("Not signed in: empty access token".to_string()));
     }
     Ok(tok)
 }
 
 /// Send an authenticated request to `gateway_url` with automatic 401 refresh + single retry.
+///
+/// Zero-Trust invariant: on HTTP 401, forces a refresh. If that refresh fails transiently
+/// (network/5xx/429/keychain), returns `Err(GatewayError::Transient)` — NEVER a raw 401 `Response` —
+/// so callers/UI never misinterpret a transient outage as a revoked session.
 ///
 /// The `build_req` closure may be invoked up to twice (initial attempt + 401 retry) so
 /// non-cloneable request bodies (such as `multipart::Form`) can be rebuilt cleanly.
@@ -487,13 +771,17 @@ where
         .map_err(GatewayError::Transport)?;
 
     if resp.status() == StatusCode::UNAUTHORIZED {
-        if let Ok(fresh) = current_access_token(gateway_url, true).await {
-            if fresh != token {
+        match current_access_token(gateway_url, true).await {
+            Ok(fresh) if fresh != token => {
                 let retry_req = build_req().map_err(GatewayError::Build)?;
                 return send_with_bearer(retry_req, &fresh)
                     .await
                     .map_err(GatewayError::Transport);
             }
+            Ok(_) => {}
+            Err(GatewayError::Transient(msg)) => return Err(GatewayError::Transient(msg)),
+            Err(GatewayError::AuthTerminal(msg)) => return Err(GatewayError::AuthTerminal(msg)),
+            Err(other) => return Err(other),
         }
     }
 
@@ -502,6 +790,7 @@ where
 
 /// Send an authenticated request with connect-error exponential backoff (0.4s, 1.2s, 3.6s + jitter)
 /// and automatic 401 refresh + single retry. Uses the single `send_with_bearer` path.
+/// On 401 with transient refresh failure, returns `Err(GatewayError::Transient)` (never raw 401).
 pub async fn send_authed_with_connect_retry<F>(
     gateway_url: &str,
     mut build_req: F,
@@ -538,10 +827,14 @@ where
     let resp = attempt_with_connect_retry(&token, &mut build_req).await?;
 
     if resp.status() == StatusCode::UNAUTHORIZED {
-        if let Ok(fresh) = current_access_token(gateway_url, true).await {
-            if fresh != token {
+        match current_access_token(gateway_url, true).await {
+            Ok(fresh) if fresh != token => {
                 return attempt_with_connect_retry(&fresh, &mut build_req).await;
             }
+            Ok(_) => {}
+            Err(GatewayError::Transient(msg)) => return Err(GatewayError::Transient(msg)),
+            Err(GatewayError::AuthTerminal(msg)) => return Err(GatewayError::AuthTerminal(msg)),
+            Err(other) => return Err(other),
         }
     }
 
@@ -605,23 +898,17 @@ where
     send_authed_raw(&gw, || Ok(build_req(&gw))).await
 }
 
-/// Send through the single authenticated path when credentials exist in keychain,
-/// falling back to an unauthenticated request when signed out (used by `http_proxy.rs`).
-pub async fn send_authed_or_anon<F>(
+/// Send an authenticated request through the single path — NEVER falls back to an anonymous
+/// request on `Transient` or `AuthTerminal` errors (Zero-Trust invariant).
+/// Public endpoints must be explicitly allowlisted as auth-exempt before calling this.
+pub async fn send_authed_strict<F>(
     gateway_url: &str,
-    mut build_req: F,
+    build_req: F,
 ) -> Result<Response, GatewayError>
 where
     F: FnMut() -> Result<RequestBuilder, String>,
 {
-    match send_authed_raw(gateway_url, &mut build_req).await {
-        Ok(resp) => Ok(resp),
-        Err(GatewayError::Auth(_)) => {
-            let req = build_req().map_err(GatewayError::Build)?;
-            req.send().await.map_err(GatewayError::Transport)
-        }
-        Err(e) => Err(e),
-    }
+    send_authed_raw(gateway_url, build_req).await
 }
 
 /// Check whether valid credentials exist (without exposing any token to callers).
@@ -640,8 +927,97 @@ pub async fn cached_user_id() -> Option<String> {
 /// Internal helper for child-process JSON-RPC authentication (e.g. `tools_runner.rs`)
 /// that requires passing an auth header over local stdio without ever storing the token
 /// in any struct or environment variable.
-pub(crate) async fn fresh_token_for_local_rpc(gateway_url: &str, force_refresh: bool) -> Result<String, String> {
-    current_access_token(gateway_url, force_refresh)
-        .await
-        .map_err(|e| e.to_string())
+pub(crate) async fn fresh_token_for_local_rpc(gateway_url: &str, force_refresh: bool) -> Result<String, GatewayError> {
+    current_access_token(gateway_url, force_refresh).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auth_discovery_parses_flat_well_known_contract_and_picks_hybrid_kem() {
+        let json = serde_json::json!({
+            "version": "1",
+            "issuer": "https://auth.imperal.io",
+            "jwks_uri": "https://auth.imperal.io/.well-known/jwks.json",
+            "pop_header": "X-Imperal-Proof",
+            "pop_protocol": "imperal-pop-v1",
+            "pop_required": false,
+            "pop_skew_seconds": 120,
+            "pq_enabled": true,
+            "pq_required": false,
+            "supported_sig_algs": ["ES256+ML-DSA-65", "ES256"],
+            "supported_kem_algs": ["X25519-MLKEM768", "X25519"],
+            "kem_keys": [
+                {
+                    "kid": "kem-legacy",
+                    "alg": "X25519",
+                    "x25519_pk_b64": "AAAA",
+                    "mlkem768_pk_b64": ""
+                },
+                {
+                    "kid": "kem-pq-2026",
+                    "alg": "X25519-MLKEM768",
+                    "x25519_pk_b64": "BBBB",
+                    "mlkem768_pk_b64": "CCCC"
+                }
+            ],
+            "pairing": { "device_authorize": "/v1/auth/cli/device/authorize" },
+            "voice": { "ws_path": "/v1/voice/live", "protocol": "imperal.voice.v1" },
+            "refresh": { "path": "/v1/auth/refresh", "idempotent_grace_seconds": 30 }
+        });
+
+        let cfg: AuthDiscoveryConfig = serde_json::from_value(json).expect("parse AuthDiscoveryConfig");
+        assert_eq!(cfg.pop_header.as_deref(), Some("X-Imperal-Proof"));
+        assert_eq!(cfg.pop_protocol.as_deref(), Some("imperal-pop-v1"));
+        assert_eq!(cfg.pop_skew_seconds, Some(120));
+        assert!(cfg.pq_enabled);
+        assert!(!cfg.pq_required);
+        assert_eq!(cfg.supported_sig_algs, vec!["ES256+ML-DSA-65", "ES256"]);
+        assert_eq!(cfg.supported_kem_algs, vec!["X25519-MLKEM768", "X25519"]);
+        assert!(cfg.pairing.is_some());
+        assert!(cfg.voice.is_some());
+        assert!(cfg.refresh.is_some());
+
+        let kem = cfg.preferred_kem_key().expect("preferred KEM key");
+        assert_eq!(kem.kid, "kem-pq-2026");
+        assert_eq!(kem.alg.as_deref(), Some("X25519-MLKEM768"));
+        assert_eq!(kem.x25519_pk_b64, "BBBB");
+        assert_eq!(kem.mlkem768_pk_b64, "CCCC");
+    }
+
+    #[test]
+    fn auth_discovery_falls_back_to_legacy_nested_pq_kem() {
+        let json = serde_json::json!({
+            "pq": {
+                "kem": {
+                    "kid": "kem-nested",
+                    "alg": "X25519-MLKEM768",
+                    "x25519_pk_b64": "XXXX",
+                    "mlkem768_pk_b64": "YYYY"
+                }
+            }
+        });
+        let cfg: AuthDiscoveryConfig = serde_json::from_value(json).expect("parse legacy AuthDiscoveryConfig");
+        let kem = cfg.preferred_kem_key().expect("fallback nested KEM key");
+        assert_eq!(kem.kid, "kem-nested");
+    }
+
+    #[test]
+    fn gateway_error_strictly_separates_auth_terminal_from_transient() {
+        let term = GatewayError::AuthTerminal("Session revoked".to_string());
+        assert!(term.is_auth_terminal());
+        assert!(term.is_auth());
+        assert!(!term.is_transient());
+
+        let transient = GatewayError::Transient("KEYCHAIN_WAITING".to_string());
+        assert!(!transient.is_auth_terminal());
+        assert!(!transient.is_auth());
+        assert!(transient.is_transient());
+
+        let build = GatewayError::Build("multipart error".to_string());
+        assert!(!build.is_auth_terminal());
+        assert!(!build.is_transient());
+    }
 }

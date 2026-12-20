@@ -29,6 +29,8 @@ export interface AuthBootstrapClient {
   clearStoredCredentials(): Promise<void>;
 }
 
+export type AuthFailureKind = 'auth_rejected' | 'network_unavailable' | 'server_error';
+
 export interface BootAuthResult {
   user: UserAccount | null;
   wallet: DesktopWalletSummary | null;
@@ -38,6 +40,8 @@ export interface BootAuthResult {
   unverified?: boolean;
   /** The server refused the saved sign-in (HTTP 401): it is over. */
   rejected?: boolean;
+  /** Explicit classification separating confirmed auth rejection from transient network / 5xx outages. */
+  failureKind?: AuthFailureKind;
   /** The OS key store holds the key to the saved sign-in: waiting for the person to allow it, or refused. */
   keychain?: 'waiting' | 'refused';
 }
@@ -64,6 +68,21 @@ function storageSet(key: string, value: string): void {
 
 export function isAuthRejectionError(err: unknown): boolean {
   return err instanceof ApiRequestError && err.status === 401;
+}
+
+/**
+ * Classifies an auth verification error into confirmed `auth_rejected` vs transient
+ * `server_error` (5xx / 429) vs `network_unavailable` (offline, DNS, timeout, Rust proxy transport error).
+ * Only `auth_rejected` may clear stored credentials.
+ */
+export function classifyAuthError(err: unknown): AuthFailureKind {
+  if (isAuthRejectionError(err)) {
+    return 'auth_rejected';
+  }
+  if (err instanceof ApiRequestError && (err.status >= 500 || err.status === 429)) {
+    return 'server_error';
+  }
+  return 'network_unavailable';
 }
 
 /** The profile saved with the sign-in, when it names a real account (id and email); null otherwise - the app never
@@ -146,10 +165,13 @@ export async function verifyStoredSession(
     }
     return { user: { ...me, balance, balance_tokens: balance }, wallet };
   } catch (err) {
-    if (isAuthRejectionError(err)) {
+    const failureKind = classifyAuthError(err);
+    if (failureKind === 'auth_rejected') {
       await client.clearStoredCredentials();
-      return { user: null, wallet: null, rejected: true };
+      return { user: null, wallet: null, rejected: true, failureKind };
     }
-    return saved ? { user: saved, wallet: null, unverified: true } : { user: null, wallet: null };
+    return saved
+      ? { user: saved, wallet: null, unverified: true, failureKind }
+      : { user: null, wallet: null, failureKind };
   }
 }

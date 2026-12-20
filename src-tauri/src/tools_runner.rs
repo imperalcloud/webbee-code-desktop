@@ -584,13 +584,26 @@ async fn ask(runner: &Runner, mut line: Value) -> Value {
 
 /// One tool through the runner; its answer is the terminal's own.
 /// Fetches a fresh token from `gateway` on every call instead of accepting a cached copy.
+/// Zero-Trust: never falls back to an empty token when authentication fails.
 pub async fn call(runner: &Runner, gateway_url: &str, tool: &str, args: &Value, session_id: &str) -> Value {
     let token = if gateway_url.trim().is_empty() {
         String::new()
     } else {
-        crate::gateway::fresh_token_for_local_rpc(gateway_url, false)
-            .await
-            .unwrap_or_default()
+        match crate::gateway::fresh_token_for_local_rpc(gateway_url, false).await {
+            Ok(tok) => tok,
+            Err(err) => {
+                let code = if err.is_auth_terminal() {
+                    "auth_terminal"
+                } else {
+                    "auth_transient"
+                };
+                return json!({
+                    "ok": false,
+                    "error": code,
+                    "content": format!("authentication unavailable for local tool '{}': {}", tool, err),
+                });
+            }
+        }
     };
     ask(runner, json!({ "tool": tool, "args": args, "token": token, "session_id": session_id })).await
 }

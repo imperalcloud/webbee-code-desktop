@@ -312,14 +312,85 @@ fn is_session_running(session_id: &str) -> bool {
         .unwrap_or(false)
 }
 
-async fn ack_late_final(client: &Client, gateway_url: &str, session_id: &str, iid: &str) {
+#[derive(Debug, Clone, PartialEq)]
+enum InboxAction {
+    LateAnswer { iid: String, frame: Value },
+    WakeItem { iid: String, inbox_kind: String, frame: Value },
+}
+
+/// Pure helper (Section 4): classifies `/pending-steer` inbox items for idle sessions.
+/// - `kind == "answered"` -> `LateAnswer` (`late_answer`, same as before)
+/// - `kind == "agent"` | `"steer"` -> `WakeItem` (`agent_inbox_item` so idle Desktop sisters wake up from `message_session` / steer)
+/// Deduplicates by `iid` via `mark_seen` so a re-polled item is never emitted twice.
+fn classify_inbox_items<F>(items: &[Value], mut mark_seen: F) -> Vec<InboxAction>
+where
+    F: FnMut(&str) -> bool,
+{
+    let mut actions = Vec::new();
+    for item in items {
+        let item_kind = item.get("kind").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let iid = item
+            .get("iid")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        match item_kind {
+            "answered" => {
+                if !mark_seen(&iid) {
+                    continue;
+                }
+                let mut frame = item.clone();
+                if let Some(obj) = frame.as_object_mut() {
+                    obj.insert("type".to_string(), Value::String("late_answer".to_string()));
+                    obj.insert("kind".to_string(), Value::String("late_answer".to_string()));
+                }
+                actions.push(InboxAction::LateAnswer { iid, frame });
+            }
+            "agent" | "steer" => {
+                let dedup_key = if iid.is_empty() {
+                    String::new()
+                } else {
+                    format!("inbox:{}:{}", item_kind, iid)
+                };
+                if !mark_seen(&dedup_key) {
+                    continue;
+                }
+                let mut frame = item.clone();
+                if let Some(obj) = frame.as_object_mut() {
+                    obj.insert("inbox_kind".to_string(), Value::String(item_kind.to_string()));
+                    obj.insert("type".to_string(), Value::String("agent_inbox_item".to_string()));
+                    obj.insert("kind".to_string(), Value::String("agent_inbox_item".to_string()));
+                }
+                actions.push(InboxAction::WakeItem {
+                    iid,
+                    inbox_kind: item_kind.to_string(),
+                    frame,
+                });
+            }
+            _ => continue,
+        }
+    }
+    actions
+}
+
+async fn ack_inbox_item(client: &Client, gateway_url: &str, session_id: &str, iid: &str) {
     let url = format!("{}/v1/agent/sessions/{}/pending-steer/ack", gateway_url.trim_end_matches('/'), session_id);
     let body = json!({ "iid": iid, "reader": late_reader(), "shown": "context" });
     let _ = post_gateway_json(client, gateway_url, &url, &body).await;
 }
 
-/// K2: a late answer of an earlier turn waiting in the session's inbox (kind "answered") is drawn once as a late
-/// answer and acked -- never started as a new task. Also returns `(had_activity, attach_hint, fatal_status)`.
+async fn ack_late_final(client: &Client, gateway_url: &str, session_id: &str, iid: &str) {
+    ack_inbox_item(client, gateway_url, session_id, iid).await;
+}
+
+/// K2 + Section 4: polls the session's idle inbox (`/pending-steer`):
+/// - `kind == "answered"`: drawn once as `late_answer` and acked -- never started as a new task.
+/// - `kind == "agent"` | `"steer"`: deduplicated by `iid`, acked, and emitted as `agent_inbox_item`
+///   so an idle Desktop session wakes up cleanly on `message_session` or room steer.
+/// Also returns `(had_activity, attach_hint, fatal_status)`.
+/// Transient errors (network/5xx/429/KEYCHAIN_WAITING) return `Err` so `spawn_idle_poller` backs off
+/// instead of stopping; only confirmed `AuthTerminal` or HTTP 401/403/404/410 returns `fatal_status`.
 async fn poll_inbox_once(
     app: &AppHandle,
     client: &Client,
@@ -339,34 +410,41 @@ async fn poll_inbox_once(
     .await
     {
         Ok(r) => r,
-        Err(e) if e.is_auth() => return Ok((false, None, Some(401))),
+        Err(e) if e.is_auth_terminal() => return Ok((false, None, Some(401))),
         Err(e) => return Err(e.to_string()),
     };
     let status = resp.status().as_u16();
-    if status == 401 || status == 403 || status == 404 {
+    if status == 401 || status == 403 || status == 404 || status == 410 {
         return Ok((false, None, Some(status)));
     }
     if status >= 400 {
         return Err(format!("pending-steer HTTP {}", status));
     }
     let got = resp.json::<Value>().await.unwrap_or_else(|_| json!({}));
+    let items = got
+        .get("items")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
     let mut activity = false;
-    for item in got.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
-        if item.get("kind").and_then(|v| v.as_str()) != Some("answered") {
-            continue;
-        }
-        activity = true;
-        let iid = item.get("iid").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        if !iid.is_empty() {
-            ack_late_final(client, gateway_url, session_id, &iid).await;
-        }
-        if first_showing(&iid) {
-            let mut frame = item.clone();
-            if let Some(obj) = frame.as_object_mut() {
-                obj.insert("type".to_string(), Value::String("late_answer".to_string()));
-                obj.insert("kind".to_string(), Value::String("late_answer".to_string()));
+    // Ack all recognized items up-front (even if already seen locally) so the server queue drains cleanly
+    for item in &items {
+        let k = item.get("kind").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if matches!(k, "answered" | "agent" | "steer") {
+            activity = true;
+            if let Some(iid) = item.get("iid").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+                ack_inbox_item(client, gateway_url, session_id, iid).await;
             }
-            emit_agent_frame(app, frame, session_id);
+        }
+    }
+    for action in classify_inbox_items(&items, first_showing) {
+        match action {
+            InboxAction::LateAnswer { frame, .. } => {
+                emit_agent_frame(app, frame, session_id);
+            }
+            InboxAction::WakeItem { frame, .. } => {
+                emit_agent_frame(app, frame, session_id);
+            }
         }
     }
     let attach = got.get("attach").filter(|v| !v.is_null()).cloned();
@@ -2224,4 +2302,74 @@ mod tests {
         assert!(fallback.get("kernel_notes").is_none());
     }
 
+    #[test]
+    fn test_classify_inbox_items_wakes_idle_sessions_for_agent_and_steer_without_duplication() {
+        let items = vec![
+            json!({
+                "kind": "answered",
+                "iid": "final.1-0",
+                "text": "Late answer text"
+            }),
+            json!({
+                "kind": "agent",
+                "iid": "msg_abc123",
+                "from_session": "master-room-1",
+                "about": "Sync contract",
+                "text": "Start step 2"
+            }),
+            json!({
+                "kind": "steer",
+                "iid": "steer_xyz",
+                "text": "Check gateway.rs"
+            }),
+            json!({
+                "kind": "agent",
+                "iid": "msg_abc123",
+                "text": "Duplicate delivery should be suppressed"
+            }),
+            json!({
+                "kind": "unknown_noise",
+                "iid": "noise_1",
+                "text": "Ignored"
+            }),
+        ];
+
+        let mut seen = std::collections::HashSet::<String>::new();
+        let actions = classify_inbox_items(&items, |key| {
+            if key.is_empty() {
+                true
+            } else {
+                seen.insert(key.to_string())
+            }
+        });
+
+        assert_eq!(actions.len(), 3);
+        match &actions[0] {
+            InboxAction::LateAnswer { iid, frame } => {
+                assert_eq!(iid, "final.1-0");
+                assert_eq!(frame["type"], "late_answer");
+                assert_eq!(frame["kind"], "late_answer");
+            }
+            other => panic!("expected LateAnswer, got {:?}", other),
+        }
+        match &actions[1] {
+            InboxAction::WakeItem { iid, inbox_kind, frame } => {
+                assert_eq!(iid, "msg_abc123");
+                assert_eq!(inbox_kind, "agent");
+                assert_eq!(frame["type"], "agent_inbox_item");
+                assert_eq!(frame["inbox_kind"], "agent");
+                assert_eq!(frame["text"], "Start step 2");
+            }
+            other => panic!("expected WakeItem(agent), got {:?}", other),
+        }
+        match &actions[2] {
+            InboxAction::WakeItem { iid, inbox_kind, frame } => {
+                assert_eq!(iid, "steer_xyz");
+                assert_eq!(inbox_kind, "steer");
+                assert_eq!(frame["type"], "agent_inbox_item");
+                assert_eq!(frame["inbox_kind"], "steer");
+            }
+            other => panic!("expected WakeItem(steer), got {:?}", other),
+        }
+    }
 }

@@ -526,6 +526,83 @@ export async function streamBrowserLiveVoiceTurn(
 
 
 /**
+ * Canonical Stage 2 `/v1/voice/live` WebSocket auth contract (`imperal-auth-v2`):
+ * NEVER pass `ticket` in the URL query string (prevents leakage in access logs / proxies).
+ * Pass via WebSocket subprotocol `["imperal.voice.v1", "imperal.ticket.<ticket>"]`
+ * and optionally send a first JSON auth frame `{"type":"auth","ticket":"..."}`.
+ */
+export const VOICE_LIVE_WS_PROTOCOL = "imperal.voice.v1";
+export const VOICE_LIVE_TICKET_SUBPROTOCOL_PREFIX = "imperal.ticket.";
+
+/**
+ * Builds the canonical `/v1/voice/live` WebSocket URL from a gateway HTTP/WS base URL,
+ * strictly stripping any query parameters so tickets can never leak into the query string.
+ */
+export function buildVoiceLiveWebSocketUrl(gatewayBaseUrl: string): string {
+  const parsed = new URL(gatewayBaseUrl);
+  const wsScheme = parsed.protocol === "http:" || parsed.protocol === "ws:" ? "ws:" : "wss:";
+  return `${wsScheme}//${parsed.host}/v1/voice/live`;
+}
+
+/**
+ * Builds the canonical WebSocket subprotocol tuple `["imperal.voice.v1", "imperal.ticket.<ticket>"]`.
+ * Validates that the ticket is non-empty and safe for Sec-WebSocket-Protocol token syntax.
+ */
+export function buildVoiceLiveWsSubprotocols(ticket: string): [string, string] {
+  const clean = ticket.trim();
+  if (!clean || /[\s,;"'<>\\/?:@=&{}[\]()]/.test(clean)) {
+    throw new Error("Invalid voice live ticket for WebSocket subprotocol");
+  }
+  return [VOICE_LIVE_WS_PROTOCOL, `${VOICE_LIVE_TICKET_SUBPROTOCOL_PREFIX}${clean}`];
+}
+
+/**
+ * Builds the canonical first-frame JSON auth payload `{"type":"auth","ticket":"..."}`
+ * for clients/servers that negotiate auth via the initial WebSocket text frame.
+ */
+export function buildVoiceLiveAuthFrame(ticket: string): string {
+  const clean = ticket.trim();
+  if (!clean) {
+    throw new Error("Voice live ticket is required");
+  }
+  return JSON.stringify({ type: "auth", ticket: clean });
+}
+
+export interface OpenVoiceLiveWebSocketOptions {
+  /** Also send `{"type":"auth","ticket":"..."}` as the first frame upon open (for dual-mode servers). */
+  sendAuthFrameOnOpen?: boolean;
+  /** Optional WebSocket constructor override for testing. */
+  WebSocketCtor?: new (url: string, protocols?: string | string[]) => WebSocket;
+}
+
+/**
+ * Opens a canonical Stage 2 `/v1/voice/live` WebSocket connection using Sec-WebSocket-Protocol
+ * authentication (zero query-string ticket leakage).
+ */
+export function openVoiceLiveWebSocket(
+  gatewayBaseUrl: string,
+  ticket: string,
+  options?: OpenVoiceLiveWebSocketOptions
+): WebSocket {
+  const url = buildVoiceLiveWebSocketUrl(gatewayBaseUrl);
+  const protocols = buildVoiceLiveWsSubprotocols(ticket);
+  const Ctor = options?.WebSocketCtor ?? WebSocket;
+  const ws = new Ctor(url, protocols);
+  ws.binaryType = "arraybuffer";
+  if (options?.sendAuthFrameOnOpen) {
+    const authFrame = buildVoiceLiveAuthFrame(ticket);
+    ws.addEventListener(
+      "open",
+      () => {
+        ws.send(authFrame);
+      },
+      { once: true }
+    );
+  }
+  return ws;
+}
+
+/**
  * Parses a Stage 2 full-duplex WS (/v1/voice/live) binary audio frame:
  * [4-byte big-endian uint32 turn_seq][raw 24kHz mono s16le PCM payload].
  */

@@ -8,8 +8,9 @@ import ActivityKit
 
 /// Native iOS runtime bridge for Webbee Mobile (Tauri v2):
 /// 1. Configures AVAudioSession for simultaneous WKWebView microphone capture and loud speaker TTS playback.
-/// 2. Syncs authenticated Imperal session credentials (`access_token` + `refresh_token` + `gateway_url`)
-///    to the paired Apple Watch (`WebbeeWatch`) via WatchConnectivity.
+/// 2. Syncs non-secret runtime settings (`gateway_url`, `language`, display email) to paired Apple Watch
+///    (`WebbeeWatch`) and approves independent Watch device-code pairing (`POST /v1/auth/cli/device/approve`)
+///    without ever copying iPhone `access_token` or `refresh_token` to the Watch.
 /// 3. Drives iOS Dynamic Island & Lock Screen Live Activity (`WebbeeIsland`) during Live Voice sessions.
 @objc(WebbeeIOSBridge)
 public final class WebbeeIOSBridge: NSObject, WCSessionDelegate {
@@ -224,7 +225,8 @@ public final class WebbeeIOSBridge: NSObject, WCSessionDelegate {
 
     private static let defaultGatewayUrl = "https://auth.imperal.io"
 
-    private func loadAuthPayload() -> [String: Any] {
+    /// Returns ONLY non-secret runtime config for Apple Watch (never `access_token` or `refresh_token`).
+    private func loadWatchConfigPayload() -> [String: Any] {
         let fm = FileManager.default
         var bestCreds: [String: Any]?
         var bestMtime: Date = .distantPast
@@ -252,11 +254,6 @@ public final class WebbeeIOSBridge: NSObject, WCSessionDelegate {
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 continue
             }
-
-            let token = (obj["access_token"] as? String ?? obj["token"] as? String ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !token.isEmpty else { continue }
-
             let attrs = try? fm.attributesOfItem(atPath: credsUrl.path)
             let mtime = (attrs?[.modificationDate] as? Date) ?? Date()
             if mtime >= bestMtime {
@@ -271,26 +268,103 @@ public final class WebbeeIOSBridge: NSObject, WCSessionDelegate {
             "synced_at": Date().timeIntervalSince1970,
         ]
         if let creds = bestCreds {
-            let token = (creds["access_token"] as? String ?? creds["token"] as? String ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            payload["access_token"] = token
-            if let rt = creds["refresh_token"] as? String {
-                let cleanRt = rt.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !cleanRt.isEmpty {
-                    payload["refresh_token"] = cleanRt
-                }
-            }
             if let email = creds["email"] as? String {
                 payload["email"] = email
             }
             if let nickname = creds["nickname"] as? String {
                 payload["nickname"] = nickname
             }
-        } else {
-            payload["access_token"] = ""
-            payload["refresh_token"] = ""
         }
         return payload
+    }
+
+    /// Reads the iPhone's own access token strictly for local iPhone -> Gateway pairing approval
+    /// (`POST /v1/auth/cli/device/approve`). Never transmitted over WatchConnectivity.
+    private func loadPhoneSessionForApprove() -> (token: String, gatewayUrl: String)? {
+        let fm = FileManager.default
+        var bestToken: String?
+        var bestMtime: Date = .distantPast
+        var gatewayUrl = Self.defaultGatewayUrl
+
+        for dir in candidateDataDirectories() {
+            let settingsUrl = dir.appendingPathComponent("desktop-settings.json")
+            if let data = try? Data(contentsOf: settingsUrl),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let gw = obj["gateway_url"] as? String,
+               !gw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                gatewayUrl = gw.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+
+            let credsUrl = dir.appendingPathComponent("credentials.json")
+            guard fm.fileExists(atPath: credsUrl.path),
+                  let data = try? Data(contentsOf: credsUrl),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                continue
+            }
+            let token = (obj["access_token"] as? String ?? obj["token"] as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !token.isEmpty else { continue }
+            let attrs = try? fm.attributesOfItem(atPath: credsUrl.path)
+            let mtime = (attrs?[.modificationDate] as? Date) ?? Date()
+            if mtime >= bestMtime {
+                bestMtime = mtime
+                bestToken = token
+            }
+        }
+        guard let tok = bestToken else { return nil }
+        return (tok, gatewayUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+    }
+
+    /// Approves an independent Watch device-code pairing request on behalf of the signed-in iPhone user.
+    private func approveWatchPairing(
+        userCode: String,
+        requestId: String?,
+        completion: @escaping ([String: Any]) -> Void
+    ) {
+        let cleanCode = userCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanCode.isEmpty else {
+            completion(["ok": false, "error": "missing_user_code"])
+            return
+        }
+        guard let phoneSession = loadPhoneSessionForApprove() else {
+            completion(["ok": false, "error": "phone_not_signed_in"])
+            return
+        }
+        guard let url = URL(string: "\(phoneSession.gatewayUrl)/v1/auth/cli/device/approve") else {
+            completion(["ok": false, "error": "invalid_gateway_url"])
+            return
+        }
+        var bodyObj: [String: Any] = ["user_code": cleanCode]
+        if let rid = requestId?.trimmingCharacters(in: .whitespacesAndNewlines), !rid.isEmpty {
+            bodyObj["request_id"] = rid
+        }
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyObj) else {
+            completion(["ok": false, "error": "serialization_failed"])
+            return
+        }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 15
+        req.setValue("Bearer \(phoneSession.token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("ios", forHTTPHeaderField: "X-Imperal-Surface")
+        req.httpBody = bodyData
+
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            if let err {
+                completion(["ok": false, "error": err.localizedDescription])
+                return
+            }
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if (200...299).contains(status) {
+                completion(["ok": true, "approved": true])
+            } else {
+                let detail = data.flatMap { String(data: $0, encoding: .utf8) } ?? "HTTP \(status)"
+                completion(["ok": false, "status": status, "error": detail])
+            }
+        }.resume()
     }
 
     private func syncAuthToWatch(force: Bool) {
@@ -298,12 +372,11 @@ public final class WebbeeIOSBridge: NSObject, WCSessionDelegate {
         let session = WCSession.default
         guard session.activationState == .activated else { return }
 
-        let payload = loadAuthPayload()
-        let token = payload["access_token"] as? String ?? ""
-        let rt = payload["refresh_token"] as? String ?? ""
+        let payload = loadWatchConfigPayload()
         let gw = payload["gateway_url"] as? String ?? ""
         let lang = payload["language"] as? String ?? ""
-        let digest = "\(token)|\(rt)|\(gw)|\(lang)"
+        let email = payload["email"] as? String ?? ""
+        let digest = "\(gw)|\(lang)|\(email)"
 
         if !force && digest == lastSyncedDigest {
             return
@@ -357,9 +430,20 @@ public final class WebbeeIOSBridge: NSObject, WCSessionDelegate {
         replyHandler: @escaping ([String: Any]) -> Void
     ) {
         let action = message["action"] as? String ?? ""
-        if action == "syncAuth" {
-            let payload = loadAuthPayload()
-            replyHandler(payload)
+        if action == "approveWatchPairing" {
+            let userCode = message["user_code"] as? String ?? ""
+            let requestId = message["request_id"] as? String
+            approveWatchPairing(userCode: userCode, requestId: requestId) { result in
+                var enriched = self.loadWatchConfigPayload()
+                for (k, v) in result {
+                    enriched[k] = v
+                }
+                replyHandler(enriched)
+            }
+            return
+        }
+        if action == "syncConfig" || action == "syncAuth" {
+            replyHandler(loadWatchConfigPayload())
             return
         }
         replyHandler(["ok": true])

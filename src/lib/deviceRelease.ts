@@ -89,7 +89,16 @@ export async function registerDeviceKey(account: string): Promise<boolean> {
     }
     const ch = await api.gateway<{ challenge?: string }>('/v1/auth/sessions/current/device-key/challenge', { method: 'POST', silent: true });
     if (!ch?.challenge) return false;
-    const proof = await invokeCommand<{ public_key: string; key_kind: string; proof: string }>('device_key_register_proof', {
+    const proof = await invokeCommand<{
+      public_key: string;
+      key_kind: string;
+      proof: string;
+      alg?: string;
+      p256_pk_b64?: string;
+      mldsa65_pk_b64?: string;
+      sig_p256_b64?: string;
+      sig_mldsa65_b64?: string;
+    }>('device_key_register_proof', {
       account,
       challenge: ch.challenge,
       lang: currentLocale(),
@@ -105,6 +114,11 @@ export async function registerDeviceKey(account: string): Promise<boolean> {
           key_kind: proof.key_kind,
           challenge: ch.challenge,
           proof: proof.proof,
+          ...(proof.alg ? { alg: proof.alg } : {}),
+          ...(proof.p256_pk_b64 ? { p256_pk_b64: proof.p256_pk_b64 } : {}),
+          ...(proof.mldsa65_pk_b64 ? { mldsa65_pk_b64: proof.mldsa65_pk_b64 } : {}),
+          ...(proof.sig_p256_b64 ? { sig_p256_b64: proof.sig_p256_b64 } : {}),
+          ...(proof.sig_mldsa65_b64 ? { sig_mldsa65_b64: proof.sig_mldsa65_b64 } : {}),
           device_name: info?.device_name || undefined,
         }),
         silent: true,

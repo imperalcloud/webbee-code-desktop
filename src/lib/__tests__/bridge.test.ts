@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { invokeCommand, isTauriRuntime } from '../bridge';
+import { gatewayFetch, invokeCommand, isTauriRuntime } from '../bridge';
 
 describe('Bridge Subsystem', () => {
   const originalWindow = (globalThis as unknown as { window?: unknown }).window;
@@ -87,5 +87,63 @@ describe('Bridge Subsystem', () => {
     const res = await invokeCommand('greet', { name: 'Sister' });
     expect(mockInvoke).toHaveBeenCalledWith('greet', { name: 'Sister' }, undefined);
     expect(res).toEqual({ success: true });
+  });
+
+  it('never falls back to unauthenticated browser fetch() when gateway_http_request fails in Tauri (Zero-Trust)', async () => {
+    const mockInvoke = vi.fn().mockRejectedValue(new Error('network timeout'));
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    (globalThis as unknown as { window: { __TAURI_INTERNALS__: { invoke: typeof mockInvoke } } }).window = {
+      __TAURI_INTERNALS__: {
+        invoke: mockInvoke,
+      },
+    };
+
+    await expect(gatewayFetch('https://auth.imperal.io/v1/auth/me')).rejects.toThrow(
+      /Gateway transport error: network timeout/
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Direct SSE and multipart requests to gateway must also never leak to unauthenticated fetch() in Tauri
+    await expect(
+      gatewayFetch('https://auth.imperal.io/v1/chat/turn/1/stream', {
+        headers: { Accept: 'text/event-stream' },
+      })
+    ).rejects.toThrow(/direct SSE fetch is disabled in Tauri/);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    vi.unstubAllGlobals();
+  });
+
+  it('proxies Imperal Gateway requests through Rust gateway_http_request in Tauri', async () => {
+    const mockInvoke = vi.fn().mockResolvedValue({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ok: true }),
+      is_base64: false,
+    });
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    (globalThis as unknown as { window: { __TAURI_INTERNALS__: { invoke: typeof mockInvoke } } }).window = {
+      __TAURI_INTERNALS__: {
+        invoke: mockInvoke,
+      },
+    };
+
+    const res = await gatewayFetch('https://auth.imperal.io/v1/auth/me', { method: 'GET' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(mockInvoke).toHaveBeenCalledWith(
+      'gateway_http_request',
+      expect.objectContaining({
+        req: expect.objectContaining({
+          url: 'https://auth.imperal.io/v1/auth/me',
+          method: 'GET',
+        }),
+      }),
+      undefined
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 });

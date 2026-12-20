@@ -719,13 +719,14 @@ class ApiClient {
 
     const headers: Record<string, string> = {
       Accept: 'text/event-stream',
+      'X-Imperal-Surface': getClientSurface(),
     };
 
     try {
       while (true) {
         if (signal?.aborted) break;
         const url = `${this.baseUrl}/v1/chat/turn/${encodeURIComponent(assistantMessageId)}/stream?after=${encodeURIComponent(after)}`;
-        const response = await fetch(url, {
+        const response = await gatewayFetch(url, {
           method: 'GET',
           headers,
           signal,
@@ -1028,10 +1029,11 @@ class ApiClient {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream, application/json',
+      'X-Imperal-Surface': getClientSurface(),
     };
 
     try {
-      const response = await fetch(url, {
+      const response = await gatewayFetch(url, {
         method: 'POST',
         headers,
         body: JSON.stringify({ message, stream: true }),
@@ -1434,8 +1436,11 @@ class ApiClient {
     }
     const form = new FormData();
     form.append('audio', blob, filename);
-    const headers: Record<string, string> = { Accept: 'application/json' };
-    const response = await fetch(`${this.baseUrl}/v1/voice/stt`, {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'X-Imperal-Surface': getClientSurface(),
+    };
+    const response = await gatewayFetch(`${this.baseUrl}/v1/voice/stt`, {
       method: 'POST',
       headers,
       body: form,

@@ -33,6 +33,87 @@ pub const KEYCHAIN_WAITING: &str = "KEYCHAIN_WAITING";
 /// get_credentials says this when the person refused the key store: the sealed sign-in stays closed.
 pub const KEYCHAIN_REFUSED: &str = "KEYCHAIN_REFUSED";
 
+/// Confirmed terminal error codes returned by `POST /v1/auth/refresh` (imperal-auth-v2).
+pub const TERMINAL_REFRESH_CODES: &[&str] = &[
+    "invalid_grant",
+    "revoked",
+    "reuse_detected",
+    "session_revoked",
+    "token_revoked",
+    "rotated_reuse_detected",
+    "user_inactive",
+    "invalid_refresh_token",
+];
+
+/// Structured error from credential loading or token refresh.
+/// Distinguishes confirmed server-side session revocation (`Terminal`) from temporary
+/// network/5xx/429/keychain failures (`Transient`) so transient outages NEVER log the user out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefreshError {
+    /// Confirmed terminal auth rejection (revoked/invalid refresh token or no stored credentials).
+    Terminal(String),
+    /// Temporary error (network, timeout, DNS, 429, 5xx, KEYCHAIN_WAITING, KEYCHAIN_REFUSED, transient I/O).
+    Transient(String),
+}
+
+impl RefreshError {
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, RefreshError::Terminal(_))
+    }
+
+    pub fn is_transient(&self) -> bool {
+        matches!(self, RefreshError::Transient(_))
+    }
+}
+
+impl std::fmt::Display for RefreshError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RefreshError::Terminal(msg) => write!(f, "{msg}"),
+            RefreshError::Transient(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+impl std::error::Error for RefreshError {}
+
+/// Returns true ONLY when `POST /v1/auth/refresh` returned HTTP 400/401/403 with a confirmed
+/// terminal revocation code (`invalid_grant`, `revoked`, `reuse_detected`, `session_revoked`,
+/// `token_revoked`, `rotated_reuse_detected`, `user_inactive`, `invalid_refresh_token`).
+pub fn is_terminal_refresh_response(status: u16, body: &str) -> bool {
+    if status != 400 && status != 401 && status != 403 {
+        return false;
+    }
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(body) {
+        let candidates = [
+            val.get("error").and_then(|v| v.as_str()),
+            val.get("error_code").and_then(|v| v.as_str()),
+            val.get("code").and_then(|v| v.as_str()),
+            val.get("detail").and_then(|d| d.get("error")).and_then(|v| v.as_str()),
+            val.get("detail").and_then(|d| d.get("error_code")).and_then(|v| v.as_str()),
+            val.get("detail").and_then(|d| d.get("code")).and_then(|v| v.as_str()),
+            val.get("detail").and_then(|v| v.as_str()),
+        ];
+        for cand in candidates.into_iter().flatten() {
+            let c = cand.trim().to_ascii_lowercase();
+            if TERMINAL_REFRESH_CODES.iter().any(|code| c == *code || c.contains(code)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    let lower = body.to_ascii_lowercase();
+    TERMINAL_REFRESH_CODES.iter().any(|code| lower.contains(code))
+}
+
+fn classify_load_error(err: String) -> RefreshError {
+    if err.contains(KEYCHAIN_WAITING) || err.contains(KEYCHAIN_REFUSED) {
+        RefreshError::Transient(err)
+    } else {
+        RefreshError::Transient(err)
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq)]
 pub struct StoredCredentials {
     #[serde(rename = "access_token", alias = "token")]
@@ -141,39 +222,308 @@ fn has_token(c: &StoredCredentials) -> bool {
 // ---------------------------------------------------------------------------------------------------------------
 
 const SEALED_FILE: &str = "session.sealed";
+const SESSION_LOCK_FILE: &str = "session.lock";
+const DEVICE_ID_FILE: &str = "device.id";
 /// Set after the one-time move from the old stores and after every sign-out: from then on the old stores are never
 /// read again, so a sign-out cannot be undone by an old copy (security review 12-13).
 const MIGRATED_MARK: &str = "migrated";
+
+/// Stable per-installation device identifier persisted in the app's own folder (0600).
+/// Sent in `X-Imperal-Device-Id` and in `POST /v1/auth/refresh` for idempotent single-chain rotation.
+pub fn device_id() -> String {
+    static DEVICE_ID: OnceLock<String> = OnceLock::new();
+    DEVICE_ID
+        .get_or_init(|| {
+            let path = store_dir()
+                .or_else(get_imperal_dir)
+                .map(|d| d.join(DEVICE_ID_FILE));
+            if let Some(ref p) = path {
+                if let Ok(raw) = fs::read_to_string(p) {
+                    let trimmed = raw.trim();
+                    if trimmed.len() >= 12
+                        && trimmed.len() <= 64
+                        && trimmed
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                    {
+                        return trimmed.to_string();
+                    }
+                }
+            }
+            let generated = format!("wdv2-{}", uuid::Uuid::new_v4().simple());
+            if let Some(ref p) = path {
+                let _ = write_private(p, generated.as_bytes());
+            }
+            generated
+        })
+        .clone()
+}
+
+fn session_lock_path() -> Option<PathBuf> {
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        get_imperal_dir().map(|d| d.join(SESSION_LOCK_FILE))
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        store_dir().map(|d| d.join(SESSION_LOCK_FILE))
+    }
+}
+
+/// Cross-process exclusive file lock (`flock` on Unix/macOS/Linux/iOS, `LockFileEx` on Windows)
+/// around `session.lock` next to `session.sealed` so parallel windows/processes never race on refresh.
+pub(crate) struct SessionFileLock {
+    file: fs::File,
+}
+
+impl SessionFileLock {
+    pub(crate) fn acquire_at(lock_path: &Path) -> Result<Self, String> {
+        if let Some(parent) = lock_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed to create lock dir: {}", e))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+            }
+        }
+        let mut opts = OpenOptions::new();
+        opts.read(true).write(true).create(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let file = opts
+            .open(lock_path)
+            .map_err(|e| format!("Failed to open session lock file: {}", e))?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            let fd = file.as_raw_fd();
+            loop {
+                let rc = unsafe { libc::flock(fd, libc::LOCK_EX) };
+                if rc == 0 {
+                    break;
+                }
+                let err = std::io::Error::last_os_error();
+                if err.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(format!("Failed to acquire flock on session lock: {}", err));
+            }
+        }
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            const LOCKFILE_EXCLUSIVE_LOCK: u32 = 0x0000_0002;
+            #[repr(C)]
+            struct Overlapped {
+                internal: usize,
+                internal_high: usize,
+                offset: u32,
+                offset_high: u32,
+                h_event: *mut core::ffi::c_void,
+            }
+            extern "system" {
+                fn LockFileEx(
+                    h_file: *mut core::ffi::c_void,
+                    dw_flags: u32,
+                    dw_reserved: u32,
+                    n_number_of_bytes_to_lock_low: u32,
+                    n_number_of_bytes_to_lock_high: u32,
+                    lp_overlapped: *mut Overlapped,
+                ) -> i32;
+            }
+            let mut ov = Overlapped {
+                internal: 0,
+                internal_high: 0,
+                offset: 0,
+                offset_high: 0,
+                h_event: core::ptr::null_mut(),
+            };
+            let ok = unsafe {
+                LockFileEx(
+                    file.as_raw_handle(),
+                    LOCKFILE_EXCLUSIVE_LOCK,
+                    0,
+                    1,
+                    0,
+                    &mut ov,
+                )
+            };
+            if ok == 0 {
+                return Err(format!(
+                    "Failed to acquire Windows LockFileEx: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+        }
+
+        Ok(Self { file })
+    }
+
+    pub(crate) fn acquire_default() -> Result<Self, String> {
+        let path = session_lock_path().ok_or_else(|| "no folder for session lock".to_string())?;
+        Self::acquire_at(&path)
+    }
+}
+
+impl Drop for SessionFileLock {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            unsafe {
+                libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            #[repr(C)]
+            struct Overlapped {
+                internal: usize,
+                internal_high: usize,
+                offset: u32,
+                offset_high: u32,
+                h_event: *mut core::ffi::c_void,
+            }
+            extern "system" {
+                fn UnlockFileEx(
+                    h_file: *mut core::ffi::c_void,
+                    dw_reserved: u32,
+                    n_number_of_bytes_to_unlock_low: u32,
+                    n_number_of_bytes_to_unlock_high: u32,
+                    lp_overlapped: *mut Overlapped,
+                ) -> i32;
+            }
+            let mut ov = Overlapped {
+                internal: 0,
+                internal_high: 0,
+                offset: 0,
+                offset_high: 0,
+                h_event: core::ptr::null_mut(),
+            };
+            unsafe {
+                UnlockFileEx(self.file.as_raw_handle(), 0, 1, 0, &mut ov);
+            }
+        }
+    }
+}
 
 fn mark_migrated(dir: &Path) {
     let _ = write_private(&dir.join(MIGRATED_MARK), b"1");
 }
 const SEAL_AAD: &[u8] = b"webbee-desktop-session-v1";
+const POP_SEED_AAD: &[u8] = b"webbee-desktop-pop-seed-v1";
+const POP_LOCK_FILE: &str = "pop.lock";
 
-/// AES-256-GCM: a fresh 12-byte nonce, then the ciphertext with its tag. Anything changed in the file fails to open.
-pub(crate) fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
+fn seal_with_aad(key: &[u8; 32], aad: &[u8], plain: &[u8]) -> Result<Vec<u8>, String> {
     use aes_gcm::aead::{Aead, KeyInit, Payload};
     use rand_core::RngCore;
     let cipher = aes_gcm::Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
     let mut nonce = [0u8; 12];
     rand_core::OsRng.fill_bytes(&mut nonce);
     let sealed = cipher
-        .encrypt(aes_gcm::Nonce::from_slice(&nonce), Payload { msg: plain, aad: SEAL_AAD })
-        .map_err(|_| "the sign-in could not be sealed".to_string())?;
+        .encrypt(aes_gcm::Nonce::from_slice(&nonce), Payload { msg: plain, aad })
+        .map_err(|_| "the secret could not be sealed".to_string())?;
     let mut out = nonce.to_vec();
     out.extend_from_slice(&sealed);
     Ok(out)
 }
 
-pub(crate) fn open(key: &[u8; 32], blob: &[u8]) -> Result<Vec<u8>, String> {
+fn open_with_aad(key: &[u8; 32], aad: &[u8], blob: &[u8]) -> Result<Vec<u8>, String> {
     use aes_gcm::aead::{Aead, KeyInit, Payload};
     if blob.len() < 12 + 16 {
-        return Err("the sealed sign-in is too short".to_string());
+        return Err("the sealed secret is too short".to_string());
     }
     let cipher = aes_gcm::Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
     cipher
-        .decrypt(aes_gcm::Nonce::from_slice(&blob[..12]), Payload { msg: &blob[12..], aad: SEAL_AAD })
-        .map_err(|_| "the sealed sign-in does not open with this key".to_string())
+        .decrypt(aes_gcm::Nonce::from_slice(&blob[..12]), Payload { msg: &blob[12..], aad })
+        .map_err(|_| "the sealed secret does not open with this key".to_string())
+}
+
+/// AES-256-GCM: a fresh 12-byte nonce, then the ciphertext with its tag. Anything changed in the file fails to open.
+pub(crate) fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
+    seal_with_aad(key, SEAL_AAD, plain).map_err(|_| "the sign-in could not be sealed".to_string())
+}
+
+pub(crate) fn open(key: &[u8; 32], blob: &[u8]) -> Result<Vec<u8>, String> {
+    open_with_aad(key, SEAL_AAD, blob)
+}
+
+fn pop_seed_mutex() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn sanitize_pop_slot(slot: &str) -> String {
+    let clean: String = slot
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(80)
+        .collect();
+    if clean.is_empty() {
+        "default".to_string()
+    } else {
+        clean
+    }
+}
+
+/// Load or create a persistent 32-byte PoP seed sealed with `key` (AES-256-GCM + `POP_SEED_AAD`)
+/// in `dir/pop.<slot>.sealed`. Uses an independent `pop.lock` file lock so concurrent processes
+/// always converge on the same seed without deadlocking with `session.lock`.
+pub(crate) fn load_or_create_pop_seed_in(
+    dir: &Path,
+    key: &[u8; 32],
+    slot: &str,
+) -> Result<[u8; 32], String> {
+    use rand_core::RngCore;
+    let _in_proc = pop_seed_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    let _file_lock = SessionFileLock::acquire_at(&dir.join(POP_LOCK_FILE))?;
+    let path = dir.join(format!("pop.{}.sealed", sanitize_pop_slot(slot)));
+    if let Ok(blob) = fs::read(&path) {
+        if let Ok(plain) = open_with_aad(key, POP_SEED_AAD, &blob) {
+            if let Ok(arr) = <[u8; 32]>::try_from(plain.as_slice()) {
+                return Ok(arr);
+            }
+        }
+    }
+    let mut seed = [0u8; 32];
+    rand_core::OsRng.fill_bytes(&mut seed);
+    let sealed = seal_with_aad(key, POP_SEED_AAD, &seed)?;
+    write_private(&path, &sealed)?;
+    Ok(seed)
+}
+
+/// Non-interactive persistent PoP seed loader for `X-Imperal-Proof`:
+/// - Desktop: seals `pop.<slot>.sealed` using the already-unlocked `session-key` (zero extra OS Keychain prompts).
+///   Returns `None` only while the OS key store is not unlocked yet (never generates an ephemeral key that would
+///   desync gateway anti-strip session binding on restart).
+/// - iOS/Android: stores `pop.<slot>.seed` (0600) in the app sandbox dir.
+pub(crate) fn load_or_create_pop_seed(slot: &str) -> Option<[u8; 32]> {
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        let key = key_store::known_key()?;
+        let dir = store_dir()?;
+        load_or_create_pop_seed_in(&dir, &key, slot).ok()
+    }
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        use rand_core::RngCore;
+        let dir = get_imperal_dir()?;
+        let _in_proc = pop_seed_mutex().lock().unwrap_or_else(|e| e.into_inner());
+        let _file_lock = SessionFileLock::acquire_at(&dir.join(POP_LOCK_FILE)).ok()?;
+        let path = dir.join(format!("pop.{}.seed", sanitize_pop_slot(slot)));
+        if let Ok(raw) = fs::read(&path) {
+            if let Ok(arr) = <[u8; 32]>::try_from(raw.as_slice()) {
+                return Some(arr);
+            }
+        }
+        let mut seed = [0u8; 32];
+        rand_core::OsRng.fill_bytes(&mut seed);
+        write_private(&path, &seed).ok()?;
+        Some(seed)
+    }
 }
 
 fn store_dir() -> Option<PathBuf> {
@@ -247,7 +597,7 @@ mod key_store {
                 *lock.lock().unwrap_or_else(|e| e.into_inner()) = got.clone();
                 cv.notify_all();
                 if let KeyState::Ready(k) = &got {
-                    super::flush_pending(k);
+                    let _ = super::flush_pending(k);
                 }
                 if let Some(app) = APP_HANDLE.get() {
                     use tauri::Emitter;
@@ -510,21 +860,35 @@ fn session() -> &'static Mutex<Session> {
 }
 
 /// Seals the sign-in held in memory, or removes the sealed file after a sign-out.
-fn flush_pending(key: &[u8; 32]) {
+fn flush_pending(key: &[u8; 32]) -> Result<(), String> {
     let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
     if !s.unsealed_change {
-        return;
+        return Ok(());
     }
-    let Some(dir) = store_dir() else { return };
+    let Some(dir) = store_dir() else {
+        return Err("no folder for the app".to_string());
+    };
     let done = match &s.creds {
         Some(c) => write_sealed_in(&dir, key, c),
-        None => fs::remove_file(dir.join(SEALED_FILE)).or_else(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }
-        }).map_err(|e| e.to_string()),
+        None => fs::remove_file(dir.join(SEALED_FILE))
+            .or_else(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    Ok(())
+                } else {
+                    Err(e)
+                }
+            })
+            .map_err(|e| e.to_string()),
     };
     match done {
-        Ok(()) => s.unsealed_change = false,
-        Err(e) => wait_log(&format!("the sign-in could not be saved in the app's folder: {}", e)),
+        Ok(()) => {
+            s.unsealed_change = false;
+            Ok(())
+        }
+        Err(e) => {
+            wait_log(&format!("the sign-in could not be saved in the app's folder: {}", e));
+            Err(e)
+        }
     }
 }
 
@@ -535,6 +899,47 @@ fn held_sign_in() -> Option<StoredCredentials> {
     } else {
         None
     }
+}
+
+/// Re-read credentials directly from disk (bypassing the in-memory RAM cache) and synchronize RAM.
+/// Must be called while holding `SessionFileLock` so a refresh done by another process/window is observed immediately.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn reload_from_disk_blocking() -> Result<Option<StoredCredentials>, String> {
+    let key = match key_store::session_key() {
+        key_store::KeyAccess::Ready(k) => k,
+        key_store::KeyAccess::Waiting => return Err(KEYCHAIN_WAITING.to_string()),
+        key_store::KeyAccess::Refused(r) => return Err(format!("{}: {}", KEYCHAIN_REFUSED, r)),
+    };
+    let dir = store_dir().ok_or_else(|| "no folder for the app".to_string())?;
+    let on_disk = read_sealed_in(&dir, &key);
+    let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
+    s.loaded = true;
+    if let Some(ref c) = on_disk {
+        s.creds = Some(c.clone());
+        s.unsealed_change = false;
+    }
+    Ok(on_disk)
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn reload_from_disk_blocking() -> Result<Option<StoredCredentials>, String> {
+    let on_disk = get_legacy_credentials_path()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<StoredCredentials>(&t).ok())
+        .filter(has_token);
+    let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
+    s.loaded = true;
+    if let Some(ref c) = on_disk {
+        s.creds = Some(c.clone());
+        s.unsealed_change = false;
+    }
+    Ok(on_disk)
+}
+
+async fn reload_from_disk() -> Result<Option<StoredCredentials>, String> {
+    tokio::task::spawn_blocking(reload_from_disk_blocking)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -589,7 +994,7 @@ fn load_session() -> Result<StoredCredentials, String> {
 }
 
 /// Writes what memory holds: sealed on desktop (now, or once the key store answers), the sandbox file on mobile.
-fn persist() {
+fn persist_strict() -> Result<(), String> {
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
         match key_store::known_key() {
@@ -599,21 +1004,61 @@ fn persist() {
                 std::thread::spawn(|| {
                     let _ = key_store::session_key();
                 });
+                Ok(())
             }
         }
     }
     #[cfg(any(target_os = "ios", target_os = "android"))]
     {
         let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(path) = get_legacy_credentials_path() {
-            let done = match &s.creds {
-                Some(c) => serde_json::to_vec_pretty(c).map_err(|e| e.to_string()).and_then(|b| write_private(&path, &b)),
-                None => fs::remove_file(&path).map_err(|e| e.to_string()).or(Ok(())),
-            };
-            if done.is_ok() {
-                s.unsealed_change = false;
-            }
-        }
+        let Some(path) = get_legacy_credentials_path() else {
+            return Err("no folder for credentials".to_string());
+        };
+        let done = match &s.creds {
+            Some(c) => serde_json::to_vec_pretty(c)
+                .map_err(|e| e.to_string())
+                .and_then(|b| write_private(&path, &b)),
+            None => fs::remove_file(&path)
+                .or_else(|e| {
+                    if e.kind() == std::io::ErrorKind::NotFound {
+                        Ok(())
+                    } else {
+                        Err(e)
+                    }
+                })
+                .map_err(|e| e.to_string()),
+        };
+        done?;
+        s.unsealed_change = false;
+        Ok(())
+    }
+}
+
+fn persist() {
+    let _ = persist_strict();
+}
+
+/// Clear local credentials ONLY (without calling `/v1/auth/logout` on the server) and notify the UI.
+/// Called when `POST /v1/auth/refresh` returns a confirmed `AuthTerminal` revocation error.
+pub(crate) async fn clear_credentials_local_only(reason: &str) {
+    {
+        let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
+        s.creds = None;
+        s.loaded = true;
+        s.unsealed_change = true;
+    }
+    let _ = tokio::task::spawn_blocking(persist).await;
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    if let Some(dir) = store_dir() {
+        let _ = fs::remove_file(dir.join(SEALED_FILE));
+        mark_migrated(&dir);
+    }
+    if let Some(app) = APP_HANDLE.get() {
+        use tauri::Emitter;
+        let _ = app.emit(
+            "session-auth-terminal",
+            serde_json::json!({ "reason": reason }),
+        );
     }
 }
 
@@ -661,7 +1106,9 @@ pub async fn save_credentials(creds: StoredCredentials) -> Result<(), String> {
         s.loaded = true;
         s.unsealed_change = true;
     }
-    tokio::task::spawn_blocking(persist).await.map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(persist_strict)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Ends the desktop's sign-in on the server (the door imperal-mcp's logout uses too), so any copy left behind is
@@ -804,30 +1251,62 @@ pub fn is_token_expiring_soon(creds: &StoredCredentials, leeway_secs: f64) -> bo
     }
 }
 
-/// One refresh for every agent and window at a time (`{gateway_url}/v1/auth/refresh`): whoever comes while a
-/// refresh runs gets its result instead of spending the refresh token again.
+/// One refresh for every agent, window, and process at a time (`{gateway_url}/v1/auth/refresh`):
+/// acquires both intra-process `REFRESH_LOCK` and cross-process `SessionFileLock`, ALWAYS re-reads
+/// `session.sealed` from disk to observe tokens rotated by another process, sends `device_id` for
+/// idempotent single-chain rotation, and strictly splits `RefreshError::Terminal` vs `RefreshError::Transient`.
 pub async fn refresh_credentials_if_needed(
     gateway_url: &str,
     force: bool,
-) -> Result<StoredCredentials, String> {
-    let current = get_credentials().await?;
+) -> Result<StoredCredentials, RefreshError> {
+    let current = get_credentials().await.map_err(classify_load_error)?;
+    if !has_token(&current) {
+        return Err(RefreshError::Terminal("Not signed in".to_string()));
+    }
     if !force && !is_token_expiring_soon(&current, 60.0) {
         return Ok(current);
     }
 
     let _guard = refresh_mutex().lock().await;
+    let _file_lock = tokio::task::spawn_blocking(SessionFileLock::acquire_default)
+        .await
+        .map_err(|e| RefreshError::Transient(format!("Session lock task failed: {}", e)))?
+        .map_err(|e| RefreshError::Transient(format!("Failed to acquire session lock: {}", e)))?;
 
-    let latest = get_credentials().await?;
-    // another caller refreshed while this one waited: take its token
-    if latest.access_token != current.access_token
-        && !latest.access_token.trim().is_empty()
-        && !is_token_expiring_soon(&latest, 30.0)
-    {
-        return Ok(latest);
-    }
-    if !force && !is_token_expiring_soon(&latest, 60.0) {
-        return Ok(latest);
-    }
+    // ALWAYS re-read from disk after acquiring both locks: another process or window may have rotated tokens.
+    let latest = match reload_from_disk().await {
+        Ok(Some(disk)) => {
+            let rotated_elsewhere = disk.access_token != current.access_token
+                || disk.refresh_token != current.refresh_token;
+            if rotated_elsewhere
+                && !disk.access_token.trim().is_empty()
+                && !is_token_expiring_soon(&disk, 30.0)
+            {
+                return Ok(disk);
+            }
+            if !force && !is_token_expiring_soon(&disk, 60.0) {
+                return Ok(disk);
+            }
+            disk
+        }
+        Ok(None) => {
+            let mem = get_credentials().await.map_err(classify_load_error)?;
+            if !has_token(&mem) {
+                return Err(RefreshError::Terminal("Not signed in".to_string()));
+            }
+            if mem.access_token != current.access_token
+                && !mem.access_token.trim().is_empty()
+                && !is_token_expiring_soon(&mem, 30.0)
+            {
+                return Ok(mem);
+            }
+            if !force && !is_token_expiring_soon(&mem, 60.0) {
+                return Ok(mem);
+            }
+            mem
+        }
+        Err(e) => return Err(classify_load_error(e)),
+    };
 
     let rt = latest
         .refresh_token
@@ -839,41 +1318,85 @@ pub async fn refresh_credentials_if_needed(
         if !force && !latest.access_token.trim().is_empty() {
             return Ok(latest);
         }
-        return Err("Session expired - please sign in again".to_string());
+        return Err(RefreshError::Terminal(
+            "Session expired - please sign in again".to_string(),
+        ));
     };
 
     let gw = gateway_url.trim().trim_end_matches('/');
     let gw = if gw.is_empty() { crate::gateway::DEFAULT_GATEWAY_URL } else { gw };
-    let url = crate::gateway::validate_imperal_gateway_url(&format!("{}/v1/auth/refresh", gw))?
+    let url = crate::gateway::validate_imperal_gateway_url(&format!("{}/v1/auth/refresh", gw))
+        .map_err(RefreshError::Transient)?
         .as_str()
         .to_string();
 
     let client = crate::gateway::http_client_with_timeout(15)
-        .map_err(|e| format!("Failed to build refresh HTTP client: {}", e))?;
+        .map_err(|e| RefreshError::Transient(format!("Failed to build refresh HTTP client: {}", e)))?;
 
-    let resp = client
+    let dev_id = device_id();
+    let mut refresh_req = client
         .post(&url)
         .header("Accept", "application/json")
-        .json(&serde_json::json!({ "refresh_token": rt }))
+        .header("X-Imperal-Device-Id", &dev_id)
+        .header("X-Imperal-Surface", crate::gateway::runtime_surface());
+
+    if let Some(acc) = crate::gateway::active_account() {
+        refresh_req = refresh_req.header("X-Imperal-Account", acc);
+    }
+
+    let mut refresh_body = serde_json::json!({
+        "refresh_token": rt,
+        "device_id": dev_id,
+    });
+    if let Some(pq_binding) = crate::gateway::maybe_pq_kem_binding(gw).await {
+        if let Some(obj) = refresh_body.as_object_mut() {
+            obj.insert("pq_kem".to_string(), pq_binding);
+        }
+    }
+    let body_bytes = serde_json::to_vec(&refresh_body)
+        .map_err(|e| RefreshError::Transient(format!("Failed to serialize refresh body: {}", e)))?;
+    if let Some(pop_header) = crate::gateway::build_pop_header_for_request(
+        latest.user_id.as_deref(),
+        "POST",
+        &url,
+        &body_bytes,
+    ) {
+        refresh_req = refresh_req.header("X-Imperal-Proof", pop_header);
+    }
+
+    let resp = refresh_req
+        .header("Content-Type", "application/json")
+        .body(body_bytes)
         .send()
         .await
-        .map_err(|e| format!("Failed to refresh session: {}", e))?;
+        .map_err(|e| RefreshError::Transient(format!("Failed to refresh session: {}", e)))?;
+
     if !resp.status().is_success() {
-        let status = resp.status();
+        let status = resp.status().as_u16();
         let body = resp.text().await.unwrap_or_default();
-        return Err(format!("Session refresh failed (HTTP {}): {}", status, body));
+        if is_terminal_refresh_response(status, &body) {
+            clear_credentials_local_only(&format!("refresh_terminal_http_{}", status)).await;
+            return Err(RefreshError::Terminal(format!(
+                "Session revoked (HTTP {}): {}",
+                status, body
+            )));
+        }
+        return Err(RefreshError::Transient(format!(
+            "Session refresh temporarily failed (HTTP {}): {}",
+            status, body
+        )));
     }
     let payload: serde_json::Value = resp
         .json()
         .await
-        .map_err(|e| format!("Invalid refresh response: {}", e))?;
+        .map_err(|e| RefreshError::Transient(format!("Invalid refresh response: {}", e)))?;
 
     let new_access = payload
         .get("access_token")
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Refresh response missing access_token".to_string())?
+        .ok_or_else(|| RefreshError::Transient("Refresh response missing access_token".to_string()))?
         .to_string();
     let new_refresh = payload
         .get("refresh_token")
@@ -899,7 +1422,9 @@ pub async fn refresh_credentials_if_needed(
         api_url: latest.api_url.clone().or_else(|| Some(gw.to_string())),
     };
 
-    let _ = save_credentials(updated.clone()).await;
+    save_credentials(updated.clone())
+        .await
+        .map_err(|e| RefreshError::Transient(format!("Failed to persist refreshed session: {}", e)))?;
     Ok(updated)
 }
 
@@ -1006,5 +1531,73 @@ mod tests {
             ..Default::default()
         };
         assert!(!is_token_expiring_soon(&fresh, 60.0));
+    }
+
+    #[test]
+    fn terminal_refresh_response_strictly_splits_revocation_from_transient_errors() {
+        for status in [400u16, 401, 403] {
+            for code in [
+                "invalid_grant",
+                "revoked",
+                "reuse_detected",
+                "session_revoked",
+                "token_revoked",
+                "rotated_reuse_detected",
+                "user_inactive",
+                "invalid_refresh_token",
+            ] {
+                let body = format!(r#"{{"error":"{code}"}}"#);
+                assert!(
+                    is_terminal_refresh_response(status, &body),
+                    "expected HTTP {status} {code} to be terminal"
+                );
+                let nested = format!(r#"{{"detail":{{"error_code":"{code}"}}}}"#);
+                assert!(
+                    is_terminal_refresh_response(status, &nested),
+                    "expected nested HTTP {status} {code} to be terminal"
+                );
+            }
+        }
+        // Transient statuses and generic errors must NEVER be classified as terminal revocation
+        assert!(!is_terminal_refresh_response(500, r#"{"error":"invalid_grant"}"#));
+        assert!(!is_terminal_refresh_response(502, "Bad Gateway"));
+        assert!(!is_terminal_refresh_response(503, "Service Unavailable"));
+        assert!(!is_terminal_refresh_response(429, r#"{"error":"rate_limited"}"#));
+        assert!(!is_terminal_refresh_response(401, r#"{"error":"upstream_timeout"}"#));
+        assert!(!is_terminal_refresh_response(403, r#"{"error":"waf_challenge"}"#));
+
+        assert!(RefreshError::Terminal("revoked".into()).is_terminal());
+        assert!(!RefreshError::Terminal("revoked".into()).is_transient());
+        assert!(RefreshError::Transient(KEYCHAIN_WAITING.into()).is_transient());
+        assert!(!RefreshError::Transient(KEYCHAIN_WAITING.into()).is_terminal());
+    }
+
+    #[test]
+    fn pop_seed_persists_across_cold_restarts_and_isolates_accounts() {
+        let dir = std::env::temp_dir().join(format!(
+            "webbee-pop-seed-test-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let key = [0x5Au8; 32];
+        let seed_a1 = load_or_create_pop_seed_in(&dir, &key, "imp_u_alice").expect("create alice pop seed");
+        let seed_a2 = load_or_create_pop_seed_in(&dir, &key, "imp_u_alice").expect("reload alice pop seed");
+        assert_eq!(seed_a1, seed_a2, "PoP seed must be identical across cold restarts");
+
+        let seed_b = load_or_create_pop_seed_in(&dir, &key, "imp_u_bob").expect("create bob pop seed");
+        assert_ne!(seed_a1, seed_b, "Different accounts must have isolated PoP seeds");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(dir.join("pop.imp_u_alice.sealed"))
+                .expect("sealed pop seed metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -699,6 +699,21 @@ export function App() {
     };
   }, [keychainWaiting]);
 
+  // Zero-Trust (imperal-auth-v2): sign out ONLY on confirmed AuthTerminal event from Rust keychain/gateway
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    void listenEvent<{ reason?: string }>('session-auth-terminal', () => {
+      setUser(null);
+      setWallet(null);
+      setLoginNotice('Your sign-in has ended. Please sign in again.');
+    }).then((fn) => {
+      off = fn;
+    });
+    return () => {
+      off?.();
+    };
+  }, []);
+
   const hasSignedInUser = Boolean(user);
 
   const refreshWallet = useCallback(async () => {

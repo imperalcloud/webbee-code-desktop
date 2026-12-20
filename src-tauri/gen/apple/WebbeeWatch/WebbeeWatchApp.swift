@@ -62,6 +62,21 @@ struct WatchRootView: View {
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
 
+                if let code = authStore.pairingUserCode, !code.isEmpty {
+                    VStack(spacing: 2) {
+                        Text(authStore.isRu ? "Код подключения" : "Pairing code")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Text(code)
+                            .font(.headline.monospaced())
+                            .foregroundColor(.white)
+                    }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 8)
+                    .background(Color.white.opacity(0.1))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+
                 if let err = authStore.lastSyncError, !err.isEmpty {
                     Text(err)
                         .font(.caption2)
@@ -70,11 +85,17 @@ struct WatchRootView: View {
                 }
 
                 Button {
-                    authStore.requestSyncFromPhone()
+                    authStore.startWatchPairing()
                 } label: {
-                    Label(authStore.isRu ? "Синхр. iPhone" : "Sync iPhone", systemImage: "arrow.triangle.2.circlepath")
+                    Label(
+                        authStore.isSyncing
+                            ? (authStore.isRu ? "Подключаю…" : "Pairing…")
+                            : (authStore.isRu ? "Привязать iPhone" : "Pair iPhone"),
+                        systemImage: "arrow.triangle.2.circlepath"
+                    )
                         .font(.footnote.weight(.semibold))
                 }
+                .disabled(authStore.isSyncing)
                 .buttonStyle(.borderedProminent)
                 .tint(Color(red: 0.42, green: 0.39, blue: 1.0))
             }

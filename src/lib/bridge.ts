@@ -547,9 +547,18 @@ export async function gatewayFetch(
   const body = init?.body;
   const canProxyBody = body === undefined || body === null || typeof body === 'string';
 
-  if (isTauriEnvironment() && isImperalGatewayUrl(url) && !isSse && canProxyBody) {
+  if (isTauriEnvironment() && isImperalGatewayUrl(url)) {
+    if (isSse || !canProxyBody) {
+      // Zero-Trust (imperal-auth-v2): NEVER fall through to unauthenticated WebView fetch()
+      // for Imperal Gateway URLs in Tauri. SSE streams and multipart uploads must use their
+      // dedicated authenticated Rust Tauri commands.
+      throw new Error(
+        `Gateway transport error: direct ${isSse ? 'SSE' : 'multipart'} fetch is disabled in Tauri; use native Rust command`
+      );
+    }
+    let res: GatewayHttpProxyResponse;
     try {
-      const res = await invokeCommand<GatewayHttpProxyResponse>('gateway_http_request', {
+      res = await invokeCommand<GatewayHttpProxyResponse>('gateway_http_request', {
         req: {
           url,
           method: (init?.method || 'GET').toUpperCase(),
@@ -558,23 +567,30 @@ export async function gatewayFetch(
           response_base64: Boolean(init?.responseBase64),
         },
       });
-
-      const respHeaders = new Headers(res.headers || {});
-      if (res.is_base64) {
-        const bin = atob(res.body || '');
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i += 1) {
-          bytes[i] = bin.charCodeAt(i);
-        }
-        return new Response(bytes, { status: res.status, headers: respHeaders });
-      }
-      return new Response(res.body ?? '', { status: res.status, headers: respHeaders });
     } catch (err) {
-      console.warn('[gatewayFetch] Rust proxy failed, falling back to native fetch:', err);
+      // Zero-Trust (imperal-auth-v2): NEVER fall back to unauthenticated browser fetch() in Tauri!
+      // Propagate as a transport/transient error so UI never receives a false anonymous 401.
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(`Gateway transport error: ${msg}`);
     }
+
+    const respHeaders = new Headers(res.headers || {});
+    if (res.is_base64) {
+      const bin = atob(res.body || '');
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+      return new Response(bytes, { status: res.status, headers: respHeaders });
+    }
+    return new Response(res.body ?? '', { status: res.status, headers: respHeaders });
   }
 
-  return fetch(input, init);
+  const nextInit: RequestInit | undefined =
+    isImperalGatewayUrl(url) && init?.credentials === undefined
+      ? { ...init, credentials: 'include' }
+      : init;
+  return fetch(input, nextInit);
 }
 
 /**

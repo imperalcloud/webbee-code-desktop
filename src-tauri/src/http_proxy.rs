@@ -40,9 +40,14 @@ fn is_auth_refresh_exempt(url: &Url) -> bool {
     let p = url.path().trim_end_matches('/');
     p.starts_with("/v1/auth/refresh")
         || p.starts_with("/v1/auth/login")
+        || p.starts_with("/v1/auth/register")
+        || p.starts_with("/v1/auth/forgot-password")
+        || p == "/v1/auth/.well-known/auth-config"
         || p == "/v1/auth/cli/device/authorize"
         || p == "/v1/auth/cli/device/code"
         || p == "/v1/auth/cli/device/token"
+        || p == "/v1/health"
+        || p == "/health"
 }
 
 fn origin_from_url(url: &Url) -> String {
@@ -123,13 +128,19 @@ pub async fn gateway_http_request(req: GatewayHttpRequest) -> Result<GatewayHttp
     };
 
     let resp = if is_auth_refresh_exempt(&url) {
-        build_proxy_request(&client, &method, &url, &req.headers, decoded_body.as_deref())
-            .send()
-            .await
-            .map_err(|e| format!("Gateway request failed: {}", e))?
+        crate::gateway::attach_standard_headers(build_proxy_request(
+            &client,
+            &method,
+            &url,
+            &req.headers,
+            decoded_body.as_deref(),
+        ))
+        .send()
+        .await
+        .map_err(|e| format!("TRANSIENT: Gateway request failed: {}", e))?
     } else {
         let refresh_gw = refresh_gateway_url_for(&url);
-        crate::gateway::send_authed_or_anon(&refresh_gw, || {
+        match crate::gateway::send_authed_strict(&refresh_gw, || {
             Ok(build_proxy_request(
                 &client,
                 &method,
@@ -139,7 +150,44 @@ pub async fn gateway_http_request(req: GatewayHttpRequest) -> Result<GatewayHttp
             ))
         })
         .await
-        .map_err(|e| format!("Gateway request failed: {}", e))?
+        {
+            Ok(r) => r,
+            // Zero-Trust: NEVER send an unauthenticated request when refresh fails.
+            // Confirmed AuthTerminal -> return synthetic 401 with explicit error_code so UI signs out cleanly.
+            Err(crate::gateway::GatewayError::AuthTerminal(msg)) => {
+                let mut resp_headers = HashMap::new();
+                resp_headers.insert("content-type".to_string(), "application/json".to_string());
+                let body = serde_json::json!({
+                    "detail": {
+                        "error": "auth_terminal",
+                        "error_code": "auth_terminal",
+                        "message": msg,
+                    }
+                })
+                .to_string();
+                return Ok(GatewayHttpResponse {
+                    status: 401,
+                    ok: false,
+                    headers: resp_headers,
+                    body: if req.response_base64 {
+                        crate::gateway::b64_encode(body.as_bytes())
+                    } else {
+                        body
+                    },
+                    is_base64: req.response_base64,
+                });
+            }
+            // Transient outage / keychain wait / 5xx / 429 -> surface as transport error, NEVER 401.
+            Err(crate::gateway::GatewayError::Transient(msg)) => {
+                return Err(format!("TRANSIENT: {}", msg));
+            }
+            Err(crate::gateway::GatewayError::Transport(e)) => {
+                return Err(format!("TRANSIENT: Gateway transport error: {}", e));
+            }
+            Err(crate::gateway::GatewayError::Build(msg)) => {
+                return Err(format!("Gateway request build error: {}", msg));
+            }
+        }
     };
 
     let status = resp.status().as_u16();

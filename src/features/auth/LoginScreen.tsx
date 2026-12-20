@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { AlertCircle, Eye, EyeOff, RefreshCw, ShieldCheck } from 'lucide-react';
 import { api, DEFAULT_PANEL_URL, DeviceAuthResponse } from '../../lib/api';
+import { isAuthRejectionError } from '../../lib/authBootstrap';
 import { openExternalUrl } from '../../lib/bridge';
 import { ImperalLogo } from '@imperal/ui-kit/shell';
 import { UserAccount } from '@imperal/ui-kit/work';
@@ -141,7 +142,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
               );
               onSuccess(me);
             } catch (err) {
-              await api.clearStoredCredentials().catch(() => {});
+              // Zero-Trust (imperal-auth-v2): clear credentials ONLY on confirmed 401/AuthTerminal,
+              // never on transient network/5xx errors after login.
+              if (isAuthRejectionError(err)) {
+                await api.clearStoredCredentials().catch(() => {});
+              }
               setDeviceFlow(null);
               setError(signInErrorText(err));
               setLoading(false);
@@ -232,7 +237,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
       setPassword('');
       onSuccess(me);
     } catch (err: unknown) {
-      await api.clearStoredCredentials().catch(() => {});
+      // Zero-Trust (imperal-auth-v2): clear credentials ONLY on confirmed 401/AuthTerminal,
+      // never on transient network/5xx errors on getMe() after password login.
+      if (isAuthRejectionError(err)) {
+        await api.clearStoredCredentials().catch(() => {});
+      }
       setPassword('');
       setError(signInErrorText(err));
     } finally {

@@ -1,13 +1,26 @@
 import Combine
+import CryptoKit
 import Foundation
 import Security
 import WatchConnectivity
 
-/// Syncs and persists Imperal auth credentials on Apple Watch via WatchConnectivity + watchOS Keychain.
-/// Supports autonomous JWT refresh via `/v1/auth/refresh` using the synced `refresh_token`.
+/// Manages independent Imperal auth credentials on Apple Watch via PKCE device-code pairing
+/// (`client_kind="watch"`, `surface="watch"`) + watchOS Keychain.
+/// Never copies iPhone `access_token` / `refresh_token`; approves pairing via paired iPhone
+/// (`POST /v1/auth/cli/device/approve`) and obtains its own `watch_...` session from `/v1/auth/cli/device/token`.
 @MainActor
 final class WatchAuthStore: NSObject, ObservableObject, WCSessionDelegate {
     static let defaultGatewayUrl = "https://auth.imperal.io"
+    private static let terminalRefreshCodes: [String] = [
+        "invalid_grant",
+        "revoked",
+        "reuse_detected",
+        "session_revoked",
+        "token_revoked",
+        "rotated_reuse_detected",
+        "user_inactive",
+        "invalid_refresh_token",
+    ]
 
     @Published var accessToken: String = ""
     @Published var refreshToken: String = ""
@@ -22,6 +35,7 @@ final class WatchAuthStore: NSObject, ObservableObject, WCSessionDelegate {
     @Published var userEmail: String = ""
     @Published var isPhoneReachable: Bool = false
     @Published var isSyncing: Bool = false
+    @Published var pairingUserCode: String? = nil
     @Published var lastSyncError: String? = nil
 
     var isAuthenticated: Bool {
@@ -39,7 +53,19 @@ final class WatchAuthStore: NSObject, ObservableObject, WCSessionDelegate {
     private let defaultsGatewayKey = "webbee_watch_gateway_url"
     private let defaultsLangKey = "webbee_watch_language"
     private let defaultsEmailKey = "webbee_watch_email"
+    private let defaultsDeviceIdKey = "webbee_watch_device_id"
     private var inFlightRefresh: Task<String?, Never>?
+    private var pairingTask: Task<Void, Never>?
+
+    var deviceId: String {
+        if let existing = UserDefaults.standard.string(forKey: defaultsDeviceIdKey),
+           !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return existing
+        }
+        let fresh = "watch-\(UUID().uuidString.lowercased())"
+        UserDefaults.standard.set(fresh, forKey: defaultsDeviceIdKey)
+        return fresh
+    }
 
     override init() {
         super.init()
@@ -54,43 +80,214 @@ final class WatchAuthStore: NSObject, ObservableObject, WCSessionDelegate {
         session.activate()
     }
 
+    /// Starts independent PKCE device-code pairing (`client_kind="watch"`, `surface="watch"`).
+    /// If the paired iPhone is reachable, asks iPhone to call `POST /v1/auth/cli/device/approve`
+    /// with the Watch's `user_code` so the Watch receives its own independent `watch_...` session.
+    func startWatchPairing() {
+        if WCSession.isSupported() {
+            let session = WCSession.default
+            if session.activationState != .activated {
+                session.activate()
+            }
+            let cachedCtx = session.receivedApplicationContext
+            if !cachedCtx.isEmpty {
+                applyConfigPayload(cachedCtx)
+            }
+        }
+
+        pairingTask?.cancel()
+        isSyncing = true
+        lastSyncError = nil
+        pairingUserCode = nil
+
+        pairingTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.isSyncing = false
+                self.pairingTask = nil
+            }
+            await self.runWatchPairingFlow()
+        }
+    }
+
+    /// Compatibility entry point invoked by WatchRootView / WCSession activation.
     func requestSyncFromPhone() {
-        guard WCSession.isSupported() else { return }
-        let session = WCSession.default
-        if session.activationState != .activated {
-            session.activate()
-        }
+        startWatchPairing()
+    }
 
-        let cachedCtx = session.receivedApplicationContext
-        if !cachedCtx.isEmpty {
-            applyPayload(cachedCtx)
-        }
-
-        guard session.isReachable else {
-            lastSyncError = isRu
-                ? "Открой Webbee Mobile на iPhone рядом"
-                : "Open Webbee Mobile on your nearby iPhone"
+    private func runWatchPairingFlow() async {
+        let base = normalizedGatewayUrl
+        guard let authorizeUrl = URL(string: "\(base)/v1/auth/cli/device/authorize"),
+              let tokenUrl = URL(string: "\(base)/v1/auth/cli/device/token") else {
+            lastSyncError = isRu ? "Неверный адрес шлюза" : "Invalid gateway URL"
             return
         }
 
-        isSyncing = true
-        lastSyncError = nil
-        session.sendMessage(["action": "syncAuth"]) { [weak self] reply in
+        let codeVerifier = Self.generatePkceVerifier()
+        let codeChallenge = Self.pkceS256Challenge(verifier: codeVerifier)
+        let devId = deviceId
+
+        var authReq = URLRequest(url: authorizeUrl)
+        authReq.httpMethod = "POST"
+        authReq.timeoutInterval = 20
+        authReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        authReq.setValue("application/json", forHTTPHeaderField: "Accept")
+        authReq.setValue("watch", forHTTPHeaderField: "X-Imperal-Surface")
+        authReq.setValue(devId, forHTTPHeaderField: "X-Imperal-Device-Id")
+        let authorizePayload: [String: Any] = [
+            "client_kind": "watch",
+            "surface": "watch",
+            "device_id": devId,
+            "code_challenge": codeChallenge,
+            "code_challenge_method": "S256",
+        ]
+        authReq.httpBody = try? JSONSerialization.data(withJSONObject: authorizePayload)
+
+        let authJson: [String: Any]
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: authReq)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                lastSyncError = isRu ? "Ошибка pairing (HTTP \(code))" : "Pairing failed (HTTP \(code))"
+                return
+            }
+            authJson = obj
+        } catch {
+            lastSyncError = error.localizedDescription
+            return
+        }
+
+        guard let deviceCode = (authJson["device_code"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !deviceCode.isEmpty,
+              let userCode = (authJson["user_code"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !userCode.isEmpty else {
+            lastSyncError = isRu ? "Некорректный ответ pairing" : "Invalid pairing response"
+            return
+        }
+
+        let requestId = (authJson["request_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pollIntervalSecs = max(2.0, (authJson["interval"] as? Double) ?? Double(authJson["interval"] as? Int ?? 3))
+        let expiresInSecs = max(30.0, (authJson["expires_in"] as? Double) ?? Double(authJson["expires_in"] as? Int ?? 300))
+
+        pairingUserCode = userCode
+        requestPhoneApproval(userCode: userCode, requestId: requestId)
+
+        let deadline = Date().addingTimeInterval(expiresInSecs)
+        var currentInterval = pollIntervalSecs
+        while Date() < deadline && !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: UInt64(currentInterval * 1_000_000_000))
+            if Task.isCancelled { return }
+
+            var tokReq = URLRequest(url: tokenUrl)
+            tokReq.httpMethod = "POST"
+            tokReq.timeoutInterval = 20
+            tokReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            tokReq.setValue("application/json", forHTTPHeaderField: "Accept")
+            tokReq.setValue("watch", forHTTPHeaderField: "X-Imperal-Surface")
+            tokReq.setValue(devId, forHTTPHeaderField: "X-Imperal-Device-Id")
+            let tokBody: [String: Any] = [
+                "device_code": deviceCode,
+                "code_verifier": codeVerifier,
+                "device_id": devId,
+            ]
+            tokReq.httpBody = try? JSONSerialization.data(withJSONObject: tokBody)
+
+            guard let (data, resp) = try? await URLSession.shared.data(for: tokReq),
+                  let http = resp as? HTTPURLResponse else {
+                continue
+            }
+
+            let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            if (200...299).contains(http.statusCode),
+               let newAccess = (json["access_token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !newAccess.isEmpty {
+                accessToken = newAccess
+                saveKeychainValue(newAccess, account: tokenAccount)
+                if let newRefresh = (json["refresh_token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !newRefresh.isEmpty {
+                    refreshToken = newRefresh
+                    saveKeychainValue(newRefresh, account: refreshTokenAccount)
+                }
+                if let email = json["email"] as? String, !email.isEmpty {
+                    userEmail = email
+                    UserDefaults.standard.set(email, forKey: defaultsEmailKey)
+                }
+                pairingUserCode = nil
+                lastSyncError = nil
+                return
+            }
+
+            let errCode = ((json["error"] as? String) ?? (json["detail"] as? String) ?? "").lowercased()
+            if errCode.contains("slow_down") {
+                currentInterval = min(currentInterval + 2.0, 10.0)
+                continue
+            }
+            if errCode.contains("authorization_pending") || errCode.contains("pending") || http.statusCode == 428 {
+                continue
+            }
+            if errCode.contains("expired") || errCode.contains("denied") {
+                pairingUserCode = nil
+                lastSyncError = isRu ? "Код pairing истёк или отклонён" : "Pairing code expired or denied"
+                return
+            }
+        }
+
+        if !isAuthenticated {
+            pairingUserCode = nil
+            lastSyncError = isRu ? "Подтверди код на iPhone" : "Approve pairing on iPhone"
+        }
+    }
+
+    private func requestPhoneApproval(userCode: String, requestId: String?) {
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        guard session.isReachable else { return }
+        var msg: [String: Any] = [
+            "action": "approveWatchPairing",
+            "user_code": userCode,
+        ]
+        if let rid = requestId, !rid.isEmpty {
+            msg["request_id"] = rid
+        }
+        session.sendMessage(msg) { [weak self] reply in
             Task { @MainActor in
-                self?.isSyncing = false
-                self?.applyPayload(reply)
-                if self?.isAuthenticated == false {
+                self?.applyConfigPayload(reply)
+                if (reply["ok"] as? Bool) == false,
+                   let err = reply["error"] as? String,
+                   err == "phone_not_signed_in" {
                     self?.lastSyncError = self?.isRu == true
                         ? "Сначала войди в аккаунт на iPhone"
                         : "Sign in on Webbee Mobile iPhone first"
                 }
             }
-        } errorHandler: { [weak self] err in
-            Task { @MainActor in
-                self?.isSyncing = false
-                self?.lastSyncError = err.localizedDescription
-            }
+        } errorHandler: { _ in
+            // User can still approve via the displayed user_code in Webbee Mobile / panel
         }
+    }
+
+    private static func generatePkceVerifier() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return base64UrlNoPad(Data(bytes))
+    }
+
+    private static func pkceS256Challenge(verifier: String) -> String {
+        let digest = SHA256.hash(data: Data(verifier.utf8))
+        return base64UrlNoPad(Data(digest))
+    }
+
+    private static func base64UrlNoPad(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    private static func isTerminalRefreshResponse(status: Int, data: Data) -> Bool {
+        guard status == 400 || status == 401 || status == 403 else { return false }
+        let body = (String(data: data, encoding: .utf8) ?? "").lowercased()
+        return terminalRefreshCodes.contains { body.contains($0) }
     }
 
     /// Returns true if the JWT `exp` claim is missing or expires within `leewaySeconds`.
@@ -111,7 +308,8 @@ final class WatchAuthStore: NSObject, ObservableObject, WCSessionDelegate {
         return Date().timeIntervalSince1970 + leewaySeconds >= exp
     }
 
-    /// Ensures a fresh access token, refreshing via `/v1/auth/refresh` when expired or forced.
+    /// Ensures a fresh access token, refreshing via `/v1/auth/refresh` using Watch's own `watch_...` refresh_token + `device_id`.
+    /// Never clears stored credentials on transient network/5xx/429 failures and never copies tokens from iPhone.
     func ensureFreshAccessToken(force: Bool = false) async -> String? {
         if !force && !accessToken.isEmpty && !isAccessTokenExpiredOrExpiring() {
             return accessToken
@@ -125,32 +323,41 @@ final class WatchAuthStore: NSObject, ObservableObject, WCSessionDelegate {
             let rt = self.refreshToken.trimmingCharacters(in: .whitespacesAndNewlines)
             if !rt.isEmpty {
                 let cleanBase = self.normalizedGatewayUrl
+                let devId = self.deviceId
                 if let url = URL(string: "\(cleanBase)/v1/auth/refresh") {
                     var req = URLRequest(url: url)
                     req.httpMethod = "POST"
                     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     req.setValue("application/json", forHTTPHeaderField: "Accept")
-                    req.httpBody = try? JSONSerialization.data(withJSONObject: ["refresh_token": rt])
+                    req.setValue("watch", forHTTPHeaderField: "X-Imperal-Surface")
+                    req.setValue(devId, forHTTPHeaderField: "X-Imperal-Device-Id")
+                    req.httpBody = try? JSONSerialization.data(withJSONObject: [
+                        "refresh_token": rt,
+                        "device_id": devId,
+                    ])
                     if let (data, resp) = try? await URLSession.shared.data(for: req),
-                       let http = resp as? HTTPURLResponse,
-                       (200...299).contains(http.statusCode),
-                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                       let newAccess = (json["access_token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                       !newAccess.isEmpty {
-                        self.accessToken = newAccess
-                        self.saveKeychainValue(newAccess, account: self.tokenAccount)
-                        if let newRefresh = (json["refresh_token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                           !newRefresh.isEmpty {
-                            self.refreshToken = newRefresh
-                            self.saveKeychainValue(newRefresh, account: self.refreshTokenAccount)
+                       let http = resp as? HTTPURLResponse {
+                        if (200...299).contains(http.statusCode),
+                           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                           let newAccess = (json["access_token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !newAccess.isEmpty {
+                            self.accessToken = newAccess
+                            self.saveKeychainValue(newAccess, account: self.tokenAccount)
+                            if let newRefresh = (json["refresh_token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                               !newRefresh.isEmpty {
+                                self.refreshToken = newRefresh
+                                self.saveKeychainValue(newRefresh, account: self.refreshTokenAccount)
+                            }
+                            self.lastSyncError = nil
+                            return newAccess
                         }
-                        self.lastSyncError = nil
-                        return newAccess
+                        if Self.isTerminalRefreshResponse(status: http.statusCode, data: data) {
+                            self.clearLocalCredentials()
+                            return nil
+                        }
                     }
                 }
             }
-            // Fallback: pull latest credentials from paired iPhone if reachable
-            self.requestSyncFromPhone()
             return self.accessToken.isEmpty ? nil : self.accessToken
         }
 
@@ -160,21 +367,15 @@ final class WatchAuthStore: NSObject, ObservableObject, WCSessionDelegate {
         return result
     }
 
-    private func applyPayload(_ payload: [String: Any]) {
-        if let token = payload["access_token"] as? String {
-            let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed != accessToken {
-                accessToken = trimmed
-                saveKeychainValue(trimmed, account: tokenAccount)
-            }
-        }
-        if let rtoken = payload["refresh_token"] as? String {
-            let trimmed = rtoken.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty && trimmed != refreshToken {
-                refreshToken = trimmed
-                saveKeychainValue(trimmed, account: refreshTokenAccount)
-            }
-        }
+    private func clearLocalCredentials() {
+        accessToken = ""
+        refreshToken = ""
+        saveKeychainValue("", account: tokenAccount)
+        saveKeychainValue("", account: refreshTokenAccount)
+    }
+
+    /// Applies ONLY non-secret runtime settings from WatchConnectivity (never tokens).
+    private func applyConfigPayload(_ payload: [String: Any]) {
         if let gw = payload["gateway_url"] as? String {
             let trimmed = gw.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
@@ -189,12 +390,9 @@ final class WatchAuthStore: NSObject, ObservableObject, WCSessionDelegate {
                 UserDefaults.standard.set(trimmed, forKey: defaultsLangKey)
             }
         }
-        if let email = payload["email"] as? String {
+        if let email = payload["email"] as? String, !email.isEmpty {
             userEmail = email
             UserDefaults.standard.set(email, forKey: defaultsEmailKey)
-        }
-        if isAuthenticated {
-            lastSyncError = nil
         }
     }
 
@@ -252,10 +450,10 @@ final class WatchAuthStore: NSObject, ObservableObject, WCSessionDelegate {
             self.isPhoneReachable = session.isReachable
             let cachedCtx = session.receivedApplicationContext
             if !cachedCtx.isEmpty {
-                self.applyPayload(cachedCtx)
+                self.applyConfigPayload(cachedCtx)
             }
-            if !self.isAuthenticated && session.isReachable {
-                self.requestSyncFromPhone()
+            if !self.isAuthenticated && session.isReachable && !self.isSyncing {
+                self.startWatchPairing()
             }
         }
     }
@@ -264,21 +462,21 @@ final class WatchAuthStore: NSObject, ObservableObject, WCSessionDelegate {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.isPhoneReachable = session.isReachable
-            if session.isReachable && !self.isAuthenticated {
-                self.requestSyncFromPhone()
+            if session.isReachable && !self.isAuthenticated && !self.isSyncing {
+                self.startWatchPairing()
             }
         }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
         Task { @MainActor [weak self] in
-            self?.applyPayload(applicationContext)
+            self?.applyConfigPayload(applicationContext)
         }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         Task { @MainActor [weak self] in
-            self?.applyPayload(message)
+            self?.applyConfigPayload(message)
         }
     }
 }

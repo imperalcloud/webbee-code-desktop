@@ -2,6 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   SentenceStreamChunker,
   StreamingVoiceSpeaker,
+  VOICE_LIVE_WS_PROTOCOL,
+  buildVoiceLiveAuthFrame,
+  buildVoiceLiveWebSocketUrl,
+  buildVoiceLiveWsSubprotocols,
+  openVoiceLiveWebSocket,
   parseStage2BinaryAudioFrame,
   streamBrowserLiveVoiceTurn,
   type SynthesizedAudioChunk,
@@ -217,5 +222,54 @@ describe('liveVoicePipeline — ultra-low-latency streaming voice engine', () =>
     expect(parsed?.turnSeq).toBe(42);
     expect(parsed?.pcm16.byteLength).toBe(4);
     expect(parseStage2BinaryAudioFrame(new ArrayBuffer(4))).toBeNull();
+  });
+
+  it('builds canonical /v1/voice/live WS URL and Sec-WebSocket-Protocol auth without query-string ticket leakage', () => {
+    const url = buildVoiceLiveWebSocketUrl('https://auth.imperal.io/?ticket=should_be_stripped&foo=bar');
+    expect(url).toBe('wss://auth.imperal.io/v1/voice/live');
+    expect(url).not.toContain('ticket');
+    expect(url).not.toContain('?');
+
+    expect(buildVoiceLiveWebSocketUrl('http://127.0.0.1:8080/api')).toBe('ws://127.0.0.1:8080/v1/voice/live');
+
+    const protos = buildVoiceLiveWsSubprotocols('vt_abc123._-XYZ');
+    expect(protos).toEqual([VOICE_LIVE_WS_PROTOCOL, 'imperal.ticket.vt_abc123._-XYZ']);
+    expect(() => buildVoiceLiveWsSubprotocols('bad ticket?query=1')).toThrow();
+    expect(() => buildVoiceLiveWsSubprotocols('   ')).toThrow();
+
+    expect(JSON.parse(buildVoiceLiveAuthFrame('vt_abc123'))).toEqual({
+      type: 'auth',
+      ticket: 'vt_abc123',
+    });
+
+    const sent: string[] = [];
+    const openHandlers: Array<() => void> = [];
+    let capturedUrl = '';
+    let capturedProtocols: string | string[] | undefined;
+
+    class FakeWebSocket {
+      binaryType = 'blob';
+      constructor(u: string, p?: string | string[]) {
+        capturedUrl = u;
+        capturedProtocols = p;
+      }
+      addEventListener(event: string, fn: () => void) {
+        if (event === 'open') openHandlers.push(fn);
+      }
+      send(payload: string) {
+        sent.push(payload);
+      }
+    }
+
+    const ws = openVoiceLiveWebSocket('https://auth.imperal.io', 'vt_secret_99', {
+      sendAuthFrameOnOpen: true,
+      WebSocketCtor: FakeWebSocket as unknown as new (url: string, protocols?: string | string[]) => WebSocket,
+    });
+    expect(ws.binaryType).toBe('arraybuffer');
+    expect(capturedUrl).toBe('wss://auth.imperal.io/v1/voice/live');
+    expect(capturedProtocols).toEqual(['imperal.voice.v1', 'imperal.ticket.vt_secret_99']);
+    expect(openHandlers).toHaveLength(1);
+    openHandlers.forEach((fn) => fn());
+    expect(sent).toEqual([JSON.stringify({ type: 'auth', ticket: 'vt_secret_99' })]);
   });
 });

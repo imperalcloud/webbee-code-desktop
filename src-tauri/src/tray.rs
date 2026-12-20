@@ -407,7 +407,7 @@ async fn fetch_byollm_snapshot(prev: Option<TrayByollmSnapshot>) -> TrayByollmSn
         Ok(resp) => {
             offline_fallback_snapshot(prev, format!("Gateway HTTP {}", resp.status().as_u16()))
         }
-        Err(crate::gateway::GatewayError::Auth(_)) => TrayByollmSnapshot {
+        Err(crate::gateway::GatewayError::AuthTerminal(_)) => TrayByollmSnapshot {
             signed_in: false,
             fallback_mode: "platform".to_string(),
             ..Default::default()
@@ -458,7 +458,7 @@ async fn test_active_byollm_connection(provider: &str, model: &str) -> Result<St
     })
     .await
     .map_err(|e| match e {
-        crate::gateway::GatewayError::Auth(_) => "Not signed in".to_string(),
+        crate::gateway::GatewayError::AuthTerminal(_) => "Not signed in".to_string(),
         _ => "Gateway unreachable (offline)".to_string(),
     })?;
     let code = resp.status().as_u16();

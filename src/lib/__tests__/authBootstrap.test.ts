@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ApiRequestError } from '../api';
-import { resolveBootAuthSession, verifyStoredSession, storedProfile, UNMARKED_REAUTH_KEY, type AuthBootstrapClient } from '../authBootstrap';
+import {
+  classifyAuthError,
+  resolveBootAuthSession,
+  verifyStoredSession,
+  storedProfile,
+  UNMARKED_REAUTH_KEY,
+  type AuthBootstrapClient,
+} from '../authBootstrap';
 
 // the test runtime's localStorage has no clear(): drop only the key this suite sets
 const memoryStore = new Map<string, string>();
@@ -95,7 +102,11 @@ describe('resolveBootAuthSession - the start opens without the network', () => {
       }),
       getMe: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
     });
-    expect(await resolveBootAuthSession(client)).toEqual({ user: null, wallet: null });
+    expect(await resolveBootAuthSession(client)).toEqual({
+      user: null,
+      wallet: null,
+      failureKind: 'network_unavailable',
+    });
     expect(storedProfile({ signed_in: true, token_kind: 'desktop', email: '', user_id: 'imp_u_123' })).toBeNull();
     expect(storedProfile({ signed_in: true, token_kind: 'desktop', email: 'admin@imperal.io' })).toBeNull();
     const ok = makeClient({
@@ -150,22 +161,35 @@ describe('verifyStoredSession - the server confirms in the background', () => {
   it('HTTP 401 ends the sign-in and drops the token', async () => {
     const client = makeClient({ getMe: vi.fn().mockRejectedValue(new ApiRequestError(401, 'Session expired')) });
     const result = await verifyStoredSession(client, SAVED as never);
-    expect(result).toEqual({ user: null, wallet: null, rejected: true });
+    expect(result).toEqual({ user: null, wallet: null, rejected: true, failureKind: 'auth_rejected' });
     expect(client.clearStoredCredentials).toHaveBeenCalledTimes(1);
   });
 
   it('no network keeps the saved account, still unverified', async () => {
     const client = makeClient({ getMe: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')) });
     const result = await verifyStoredSession(client, SAVED as never);
-    expect(result).toEqual({ user: SAVED, wallet: null, unverified: true });
+    expect(result).toEqual({ user: SAVED, wallet: null, unverified: true, failureKind: 'network_unavailable' });
     expect(client.clearStoredCredentials).not.toHaveBeenCalled();
   });
 
-  it('HTTP 503 keeps the saved account, still unverified', async () => {
-    const client = makeClient({ getMe: vi.fn().mockRejectedValue(new ApiRequestError(503, 'Service Unavailable')) });
-    const result = await verifyStoredSession(client, SAVED as never);
-    expect(result.unverified).toBe(true);
-    expect(client.clearStoredCredentials).not.toHaveBeenCalled();
+  it('HTTP 503 and HTTP 429 keep the saved account with server_error classification', async () => {
+    const client503 = makeClient({ getMe: vi.fn().mockRejectedValue(new ApiRequestError(503, 'Service Unavailable')) });
+    const res503 = await verifyStoredSession(client503, SAVED as never);
+    expect(res503).toEqual({ user: SAVED, wallet: null, unverified: true, failureKind: 'server_error' });
+    expect(client503.clearStoredCredentials).not.toHaveBeenCalled();
+
+    const client429 = makeClient({ getMe: vi.fn().mockRejectedValue(new ApiRequestError(429, 'Too Many Requests')) });
+    const res429 = await verifyStoredSession(client429, SAVED as never);
+    expect(res429).toEqual({ user: SAVED, wallet: null, unverified: true, failureKind: 'server_error' });
+    expect(client429.clearStoredCredentials).not.toHaveBeenCalled();
+  });
+
+  it('classifyAuthError distinguishes auth_rejected, server_error, and network_unavailable', () => {
+    expect(classifyAuthError(new ApiRequestError(401, 'Unauthorized'))).toBe('auth_rejected');
+    expect(classifyAuthError(new ApiRequestError(502, 'Bad Gateway'))).toBe('server_error');
+    expect(classifyAuthError(new ApiRequestError(429, 'Rate limit'))).toBe('server_error');
+    expect(classifyAuthError(new Error('Gateway transport error: timeout'))).toBe('network_unavailable');
+    expect(classifyAuthError(new TypeError('Failed to fetch'))).toBe('network_unavailable');
   });
 
   it('a confirmed account comes with its wallet', async () => {

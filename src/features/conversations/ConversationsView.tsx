@@ -936,6 +936,60 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         return;
       }
 
+      if ((evt.kind as string) === 'agent_inbox_item') {
+        const inboxEvt = evt as AgentEventPayload & {
+          inbox_kind?: string;
+          iid?: string;
+          message?: string;
+          body?: string;
+          from_session?: string;
+          from_name?: string;
+          about?: string;
+        };
+        const targetSession = evt.run_id
+          ? agentSessionsRef.current.find((item) => item.activeRunId === evt.run_id)
+          : agentSessionsRef.current.find((item) => item.id === activeAgentIdRef.current);
+        const rawText = String(inboxEvt.text || inboxEvt.message || inboxEvt.body || '').trim();
+        if (!targetSession || !rawText) return;
+        const iid = typeof inboxEvt.iid === 'string' ? inboxEvt.iid.trim() : '';
+        const itemId = iid ? `inbox_${iid}` : makeId('inbox');
+        const sender = String(inboxEvt.from_name || inboxEvt.from_session || '').trim();
+        const wakeText =
+          inboxEvt.inbox_kind === 'agent' && sender && !rawText.includes('[MESSAGE FROM ANOTHER AGENT')
+            ? `[MESSAGE FROM ANOTHER AGENT: ${sender}${inboxEvt.about ? ` — ${inboxEvt.about}` : ''}]\n${rawText}`
+            : rawText;
+        const notifCfg = notificationSettingsRef.current;
+        void notifyWebbeeAttention({
+          kind: 'reply',
+          preview: wakeText,
+          agentId: targetSession.id,
+          settings: notifCfg,
+        });
+        setAgentSessions((prev) =>
+          prev.map((item) => {
+            if (item.id !== targetSession.id) return item;
+            const existing = item.queuedMessages || [];
+            if (iid && existing.some((q) => q.steerIid === iid || q.id === itemId)) {
+              return item;
+            }
+            return {
+              ...item,
+              updatedAt: new Date(now).toISOString(),
+              queuedMessages: [
+                ...existing,
+                {
+                  id: itemId,
+                  text: wakeText,
+                  createdAt: now,
+                  ...(iid ? { steerIid: iid } : {}),
+                },
+              ],
+            };
+          })
+        );
+        return;
+      }
+
       setAgentSessions((prev) => {
         const targetIdx = evt.run_id
           ? prev.findIndex((item) => item.activeRunId === evt.run_id)
