@@ -5,18 +5,45 @@ import { tx } from '../lib/i18n';
 import { Button, Input } from '@imperal/ui-kit/controls';
 
 /**
- * Answer an agent that waits on you, right on its card (owner 12-13: "cards with questions must have answers - in
- * the tray and in the Agents Room"): quick answers and your own words, sent into the agent's own session the way the
- * terminal does (gateway door /v1/agent/sessions/{id}/inject - the kernel takes it at the agent's next step).
+ * Answer or wake an agent directly from its card (owner 12-13, gateway 710472f / U816):
+ * uses canonical `POST /v1/agents/{session_id}/poke` (`{ reason: "user_poke", text, iid }`),
+ * which wakes paused/idle sessions AND injects the reply cleanly, with graceful fallback to
+ * legacy `/v1/agent/sessions/{id}/inject` if talking to an older gateway build.
  */
+export async function pokeAgent(
+  sessionId: string,
+  text = '',
+  reason: 'user_poke' | 'agent_message' | 'steer_inject' | 'wake' = 'user_poke'
+): Promise<boolean> {
+  const sid = sessionId.trim();
+  if (!sid) return false;
+  const iid = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `p_${Date.now()}`;
+  const trimmed = text.trim();
+  const payload: Record<string, string> = { reason, iid };
+  if (trimmed) payload.text = trimmed;
+  try {
+    const res = await api.gateway<{ ok?: boolean }>(`/v1/agents/${encodeURIComponent(sid)}/poke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return Boolean(res?.ok !== false);
+  } catch (err) {
+    const status = (err as { status?: number })?.status;
+    if ((status === 404 || status === 405) && trimmed) {
+      const legacy = await api.gateway<{ ok?: boolean }>(`/v1/agent/sessions/${encodeURIComponent(sid)}/inject`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: trimmed, steer_iid: iid }),
+      });
+      return Boolean(legacy?.ok);
+    }
+    throw err;
+  }
+}
+
 export async function sendToAgent(sessionId: string, text: string): Promise<boolean> {
-  const steerIid = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `s_${Date.now()}`;
-  const res = await api.gateway<{ ok?: boolean }>(`/v1/agent/sessions/${encodeURIComponent(sessionId)}/inject`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, steer_iid: steerIid }),
-  });
-  return Boolean(res?.ok);
+  return pokeAgent(sessionId, text, 'user_poke');
 }
 
 export const AgentReplyBox: React.FC<{ sessionId: string; options?: string[] }> = ({ sessionId, options }) => {

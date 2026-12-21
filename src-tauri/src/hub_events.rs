@@ -65,6 +65,40 @@ pub(crate) fn notifications_of(frame: &Value) -> Option<(&str, &Value)> {
     Some((action, frame.get("data").unwrap_or(&Value::Null)))
 }
 
+/// Canonical wake/poke notification from `GET /v1/events/stream` (gateway 710472f, U816):
+/// emitted when a user or sister pokes/wakes a paused or idle session (`scope="agents", action="poke"`
+/// or `action="agents.poke"` / `type="agents.poke"`). Normalizes `session_id` onto the emitted payload
+/// so Desktop can immediately attach/wake the local session and refresh live agent state.
+pub(crate) fn agent_poke_of(frame: &Value) -> Option<Value> {
+    let scope = frame.get("scope").and_then(Value::as_str);
+    let action = frame.get("action").and_then(Value::as_str);
+    let kind = frame.get("type").and_then(Value::as_str);
+    let is_poke = (scope == Some("agents") && action == Some("poke"))
+        || action == Some("agents.poke")
+        || kind == Some("agents.poke");
+    if !is_poke {
+        return None;
+    }
+    let data = frame
+        .get("data")
+        .filter(|v| v.is_object())
+        .unwrap_or(frame);
+    let session_id = data
+        .get("session_id")
+        .or_else(|| data.get("conversation_id"))
+        .or_else(|| data.get("id"))
+        .or_else(|| frame.get("session_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let mut out = data.clone();
+    if let Some(obj) = out.as_object_mut() {
+        obj.entry("session_id".to_string())
+            .or_insert_with(|| Value::String(session_id.to_string()));
+    }
+    Some(out)
+}
+
 async fn read_once(app: &AppHandle) -> Result<(), String> {
     let client = build_sse_http_client()?;
     let mut resp = crate::gateway::send_authed(|gw| {
@@ -97,6 +131,8 @@ async fn read_once(app: &AppHandle) -> Result<(), String> {
                             let _ = app.emit("hub_device_key", serde_json::json!({ "action": action, "data": data }));
                         } else if let Some((action, data)) = notifications_of(&frame) {
                             let _ = app.emit("hub_notifications", serde_json::json!({ "action": action, "data": data }));
+                        } else if let Some(poke) = agent_poke_of(&frame) {
+                            let _ = app.emit("hub_agent_poke", poke);
                         }
                     }
                 }
@@ -145,7 +181,31 @@ pub async fn hub_events_stop() -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{device_key_pending_of, notifications_of, sign_in_request_of, usage_charged_of};
+    use super::{agent_poke_of, device_key_pending_of, notifications_of, sign_in_request_of, usage_charged_of};
+
+    #[test]
+    fn agent_poke_passes_canonical_and_flat_forms_with_normalized_session_id() {
+        let scoped = json!({
+            "scope": "agents",
+            "action": "poke",
+            "data": {"session_id": "sess-1", "reason": "user_poke", "text": "wake up"}
+        });
+        let got = agent_poke_of(&scoped).expect("canonical scope=agents action=poke");
+        assert_eq!(got.get("session_id").and_then(|v| v.as_str()), Some("sess-1"));
+        assert_eq!(got.get("text").and_then(|v| v.as_str()), Some("wake up"));
+
+        let flat = json!({
+            "type": "agents.poke",
+            "conversation_id": "conv-2",
+            "attach": {"last_id": "170000-0", "task_id": "t1"}
+        });
+        let got2 = agent_poke_of(&flat).expect("flat type=agents.poke");
+        assert_eq!(got2.get("session_id").and_then(|v| v.as_str()), Some("conv-2"));
+        assert!(got2.get("attach").is_some());
+
+        assert!(agent_poke_of(&json!({"scope": "agents", "action": "poke", "data": {}})).is_none());
+        assert!(agent_poke_of(&json!({"scope": "hub", "action": "usage_charged", "data": {"session_id": "s1"}})).is_none());
+    }
 
     #[test]
     fn the_one_bell_passes_added_and_seen_of_its_own_scope() {

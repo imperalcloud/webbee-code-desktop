@@ -346,3 +346,261 @@
   border-color: transparent;
 }
 :root:not([data-theme='light']) .imp-markdown a code { color: inherit; background: none; }
+
+/* ═══ Live Agents & Activity Hub (centralized looks for LiveAgentCard & UnifiedSessionsHubDesktop) ═══════════════════ */
+.live-pill-work {
+  color: var(--imp-color-success);
+  background-color: color-mix(in srgb, var(--imp-color-success) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--imp-color-success) 30%, transparent);
+  border-radius: 9999px;
+}
+.live-pill-wait {
+  color: var(--imp-color-warning);
+  background-color: color-mix(in srgb, var(--imp-color-warning) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--imp-color-warning) 35%, transparent);
+  border-radius: 9999px;
+}
+.live-pill-fail {
+  color: var(--imp-color-danger);
+  background-color: color-mix(in srgb, var(--imp-color-danger) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--imp-color-danger) 35%, transparent);
+  border-radius: 9999px;
+}
+.live-pill-idle {
+  color: var(--imp-color-text-subtle, var(--imp-color-text-muted));
+  background-color: var(--imp-color-surface-card, var(--imp-color-surface-2));
+  border: 1px solid var(--imp-color-border-subtle);
+  border-radius: 9999px;
+}
+
+.live-card-shell {
+  transition: border-color var(--imp-duration-fast, 120ms);
+}
+.live-card-shell:hover,
+.live-card-shell[data-expanded='true'] {
+  border-color: color-mix(in srgb, var(--imp-color-primary) 45%, transparent);
+}
+.live-card-shell[data-active='true'] {
+  border-color: color-mix(in srgb, var(--imp-color-primary) 55%, transparent);
+}
+.live-card-toggle {
+  border-radius: var(--imp-radius-sm);
+  transition: background-color var(--imp-duration-fast, 120ms), color var(--imp-duration-fast, 120ms);
+}
+.live-card-toggle:hover {
+  background-color: var(--imp-color-surface-card, var(--imp-color-surface-2));
+}
+
+.live-chip {
+  border-radius: var(--imp-radius-sm);
+  border: 1px solid var(--imp-color-border-subtle);
+  background-color: var(--imp-color-surface-0);
+}
+.live-chip-local {
+  border-radius: var(--imp-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--imp-color-success) 30%, transparent);
+  background-color: color-mix(in srgb, var(--imp-color-success) 10%, transparent);
+  color: var(--imp-color-success);
+}
+.live-chip-remote {
+  border-radius: var(--imp-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--imp-color-warning) 35%, transparent);
+  background-color: color-mix(in srgb, var(--imp-color-warning) 10%, transparent);
+  color: var(--imp-color-warning);
+}
+.live-chip-room {
+  border-radius: var(--imp-radius-sm);
+  background-color: color-mix(in srgb, var(--imp-color-primary) 10%, transparent);
+  color: var(--imp-color-primary);
+}
+.live-chip-route {
+  border-radius: var(--imp-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--imp-color-success) 40%, transparent);
+  background-color: color-mix(in srgb, var(--imp-color-success) 10%, transparent);
+  color: var(--imp-color-success);
+}
+.live-chip-peer {
+  border-radius: var(--imp-radius-sm);
+  border: 1px solid var(--imp-color-border-subtle);
+  background-color: var(--imp-color-surface-card, var(--imp-color-surface-2));
+}
+
+.live-need-box {
+  border-radius: var(--imp-radius-md);
+  border: 1px solid color-mix(in srgb, var(--imp-color-warning) 35%, transparent);
+  background-color: color-mix(in srgb, var(--imp-color-warning) 10%, transparent);
+}
+.live-progress-track {
+  border-radius: 9999px;
+  background-color: var(--imp-color-surface-card, var(--imp-color-surface-2));
+}
+.live-progress-bar {
+  background-color: var(--imp-color-primary);
+}
+.live-details-box {
+  border-radius: var(--imp-radius-md);
+  border: 1px solid var(--imp-color-border-subtle);
+  background-color: var(--imp-color-surface-0);
+}
+.live-details-box-wait {
+  border-radius: var(--imp-radius-md);
+  border: 1px solid color-mix(in srgb, var(--imp-color-warning) 30%, transparent);
+  background-color: color-mix(in srgb, var(--imp-color-warning) 5%, transparent);
+}
+
+.live-dot-work {
+  border-radius: 9999px;
+  background-color: var(--imp-color-success);
+}
+.live-dot-wait {
+  border-radius: 9999px;
+  background-color: var(--imp-color-warning);
+}
+.live-dot-fail {
+  border-radius: 9999px;
+  background-color: var(--imp-color-danger);
+}
+.live-dot-idle {
+  border-radius: 9999px;
+  background-color: var(--imp-color-text-subtle, var(--imp-color-text-muted));
+}
+
+.live-cap-80 { max-width: 80px; }
+.live-cap-110 { max-width: 110px; }
+.live-cap-120 { max-width: 120px; }
+.live-cap-140 { max-width: 140px; }
+.live-cap-200 { max-width: 200px; }
+.live-cap-260 { max-width: 260px; }
+
+.hub-icon-badge {
+  border-radius: var(--imp-radius-md);
+  background-color: color-mix(in srgb, var(--imp-color-primary) 12%, transparent);
+  color: var(--imp-color-primary);
+}
+.hub-title {
+  font-size: 13px;
+}
+.hub-icon-btn {
+  border-radius: var(--imp-radius-md);
+  border: 1px solid var(--imp-color-border-subtle);
+  background-color: var(--imp-color-surface-0);
+  transition: background-color var(--imp-duration-fast, 120ms), color var(--imp-duration-fast, 120ms);
+}
+.hub-icon-btn:hover {
+  background-color: var(--imp-color-surface-card, var(--imp-color-surface-2));
+}
+.hub-strip {
+  border-radius: var(--imp-radius-md);
+  border: 1px solid var(--imp-color-border-subtle);
+  background-color: var(--imp-color-surface-0);
+}
+.hub-tablist {
+  border-radius: var(--imp-radius-md);
+  border: 1px solid var(--imp-color-border-subtle);
+  background-color: var(--imp-color-surface-0);
+}
+.hub-tab {
+  min-height: 32px;
+  border-radius: var(--imp-radius-sm);
+  border: 1px solid transparent;
+  transition: background-color var(--imp-duration-fast, 120ms), color var(--imp-duration-fast, 120ms);
+}
+.hub-tab-sheet {
+  min-height: 44px;
+}
+.hub-tab-active {
+  background-color: var(--imp-color-surface-card, var(--imp-color-surface-2));
+  border-color: var(--imp-color-border-subtle);
+  box-shadow: var(--imp-shadow-xs, 0 1px 2px rgb(0 0 0 / 0.12));
+}
+.hub-badge {
+  min-width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background-color: var(--imp-color-surface-card, var(--imp-color-surface-2));
+}
+.hub-badge-active {
+  background-color: color-mix(in srgb, var(--imp-color-primary) 16%, transparent);
+  color: var(--imp-color-primary);
+}
+.hub-badge-alert {
+  background-color: var(--imp-color-warning);
+  color: var(--imp-color-surface-0);
+}
+.hub-badge-warn {
+  background-color: color-mix(in srgb, var(--imp-color-warning) 20%, transparent);
+  color: var(--imp-color-warning);
+}
+.hub-filter-pill {
+  min-height: 26px;
+  border-radius: 9999px;
+  border: 1px solid var(--imp-color-border-subtle);
+  background-color: var(--imp-color-surface-0);
+  transition: background-color var(--imp-duration-fast, 120ms), color var(--imp-duration-fast, 120ms);
+}
+.hub-filter-pill-sheet {
+  min-height: 36px;
+}
+.hub-cat-pill {
+  min-height: 22px;
+  border-radius: var(--imp-radius-sm);
+  border: 1px solid var(--imp-color-border-subtle);
+  transition: background-color var(--imp-duration-fast, 120ms), color var(--imp-duration-fast, 120ms);
+}
+.hub-empty-box {
+  border-radius: var(--imp-radius-md);
+  border: 1px dashed var(--imp-color-border-subtle);
+  background-color: color-mix(in srgb, var(--imp-color-surface-0) 60%, transparent);
+}
+.hub-scroll-agents {
+  max-height: 340px;
+}
+.hub-scroll-rooms {
+  max-height: 280px;
+}
+.hub-attach-btn {
+  min-height: 28px;
+  border-radius: var(--imp-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--imp-color-primary) 40%, transparent);
+  background-color: color-mix(in srgb, var(--imp-color-primary) 10%, transparent);
+  color: var(--imp-color-primary);
+  transition: background-color var(--imp-duration-fast, 120ms);
+}
+.hub-attach-btn:hover {
+  background-color: color-mix(in srgb, var(--imp-color-primary) 18%, transparent);
+}
+.hub-attach-btn-sheet {
+  min-height: 38px;
+}
+.hub-room-card {
+  border-radius: var(--imp-radius-md);
+  border: 1px solid var(--imp-color-border-subtle);
+  background-color: var(--imp-color-surface-0);
+  transition: border-color var(--imp-duration-fast, 120ms);
+}
+.hub-room-card:hover {
+  border-color: color-mix(in srgb, var(--imp-color-primary) 45%, transparent);
+}
+.hub-room-card-sheet {
+  min-height: 52px;
+}
+.hub-room-count {
+  border-radius: 9999px;
+  background-color: var(--imp-color-surface-card, var(--imp-color-surface-2));
+}
+.hub-footer {
+  border-top: 1px solid var(--imp-color-border-subtle);
+}
+.hub-footer-btn {
+  min-height: 32px;
+  border-radius: var(--imp-radius-md);
+  border: 1px solid var(--imp-color-border-subtle);
+  background-color: var(--imp-color-surface-0);
+  transition: background-color var(--imp-duration-fast, 120ms);
+}
+.hub-footer-btn:hover {
+  background-color: var(--imp-color-surface-card, var(--imp-color-surface-2));
+}
+.hub-footer-btn-sheet {
+  min-height: 44px;
+}

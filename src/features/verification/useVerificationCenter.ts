@@ -37,7 +37,8 @@ import {
 } from './verificationApi';
 import type { SignInRequest } from '@imperal/ui-kit/work';
 import { normalizeSignInRequest } from './verificationApi';
-import type { ActiveSession, ConfirmationGate, DecisionRequestOptions, DeviceApproveResponse, DeviceDenyResponse, GateDecision, OrchestraAgentSession, OrchestraRoomSummary, VerificationSnapshot } from '@imperal/ui-kit/work';
+import type { ActiveSession, ConfirmationGate, DecisionRequestOptions, DeviceApproveResponse, DeviceDenyResponse, GateDecision, OrchestraRoomSummary, VerificationSnapshot } from '@imperal/ui-kit/work';
+import type { RichLiveAgent } from '../../lib/liveAgents';
 import { tx } from '../../lib/i18n';
 
 export interface UseVerificationCenterOptions {
@@ -67,7 +68,7 @@ export interface UseVerificationCenterResult {
   confirmations: ConfirmationGate[];
   pendingConfirmations: ConfirmationGate[];
   sessions: ActiveSession[];
-  agents: OrchestraAgentSession[];
+  agents: RichLiveAgent[];
   rooms: OrchestraRoomSummary[];
   loading: boolean;
   refreshing: boolean;
@@ -429,15 +430,21 @@ export function useVerificationCenter(
   // another device's key asks or stopped asking (gateway event): the sessions are read again at once
   useEffect(() => {
     if (!enabled || previewMode || !isSignedIn || !isTauriEnvironment()) return;
-    let off: (() => void) | null = null;
+    let offKey: (() => void) | null = null;
+    let offPoke: (() => void) | null = null;
     let gone = false;
     void listenEvent('hub_device_key', () => void refresh()).then((u) => {
       if (gone) u();
-      else off = u;
+      else offKey = u;
+    });
+    void listenEvent('hub_agent_poke', () => void refresh()).then((u) => {
+      if (gone) u();
+      else offPoke = u;
     });
     return () => {
       gone = true;
-      off?.();
+      offKey?.();
+      offPoke?.();
     };
   }, [enabled, isSignedIn, previewMode, refresh]);
 
@@ -561,7 +568,7 @@ export function useVerificationCenter(
     confirmations: snapshot.confirmations,
     pendingConfirmations,
     sessions: snapshot.sessions,
-    agents: snapshot.agents,
+    agents: snapshot.agents as RichLiveAgent[],
     rooms: snapshot.rooms,
     loading,
     refreshing,

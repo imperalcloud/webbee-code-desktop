@@ -27,6 +27,9 @@ const MENU_EFFORT_OPEN: &str = "tray-byollm-effort";
 const MENU_OPEN_BYOLLM: &str = "tray-open-byollm";
 const MENU_OPEN_SECURITY: &str = "tray-open-security";
 const MENU_OPEN_SESSIONS: &str = "tray-open-sessions";
+const MENU_AGENT_PREFIX: &str = "tray-agent:";
+const MENU_AGENTS_HEADER_LOCAL: &str = "tray-agents-hdr-local";
+const MENU_AGENTS_HEADER_CLOUD: &str = "tray-agents-hdr-cloud";
 const MENU_OPEN_MAIN: &str = "tray-open-main";
 const MENU_OPEN_SETTINGS: &str = "tray-open-settings";
 const MENU_OPEN_SERVERS: &str = "tray-open-servers";
@@ -70,6 +73,102 @@ pub fn server_line(s: &TrayServer) -> String {
         format!("{} {}", dot, addr)
     } else {
         format!("{} {} — {}", dot, name, addr)
+    }
+}
+
+/// One live agent as the native OS system tray shows it (split cleanly into Local vs Cloud/Other machines).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrayAgent {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub is_local: bool,
+    #[serde(default)]
+    pub machine_label: Option<String>,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub task: Option<String>,
+    #[serde(default)]
+    pub room_name: Option<String>,
+}
+
+fn agent_category_tag(category: &str) -> &'static str {
+    match category {
+        "mcp" => "MCP",
+        "terminal" => "CLI",
+        "desktop" => "Desktop",
+        "shared" => "Shared",
+        "cloud" => "Cloud",
+        _ => "",
+    }
+}
+
+/// One agent's menu line in the OS system tray: status dot, category, name, machine/project/task context.
+pub fn agent_line(a: &TrayAgent) -> String {
+    let dot = match a.state.as_str() {
+        "work" => "🟢",
+        "wait" => "🟡",
+        "fail" => "🔴",
+        _ => "⚪",
+    };
+    let tag = agent_category_tag(a.category.as_str());
+    let name = truncate_menu_text(&a.label, 28);
+    let head = if tag.is_empty() {
+        format!("{} {}", dot, name)
+    } else {
+        format!("{} [{}] {}", dot, tag, name)
+    };
+    let mut extras: Vec<String> = Vec::new();
+    if !a.is_local {
+        if let Some(m) = a.machine_label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            extras.push(format!("@{}", truncate_menu_text(m, 18)));
+        }
+    }
+    if let Some(proj) = a.project.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        extras.push(truncate_menu_text(proj, 20));
+    } else if let Some(room) = a.room_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        extras.push(truncate_menu_text(room, 20));
+    } else if let Some(task) = a.task.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        extras.push(truncate_menu_text(task, 24));
+    }
+    if extras.is_empty() {
+        head
+    } else {
+        truncate_menu_text(&format!("{} · {}", head, extras.join(" · ")), 78)
+    }
+}
+
+/// Submenu headline for live agents in the OS tray: highlights waiting/working counts and local vs cloud split.
+pub fn agents_menu_text(known: bool, agents: &[TrayAgent]) -> String {
+    if !known {
+        return "Activity - agents & rooms…".to_string();
+    }
+    if agents.is_empty() {
+        return "Agents & Activity — quiet".to_string();
+    }
+    let local_n = agents.iter().filter(|a| a.is_local).count();
+    let cloud_n = agents.len().saturating_sub(local_n);
+    let waiting = agents
+        .iter()
+        .filter(|a| a.state == "wait" || a.state == "fail")
+        .count();
+    let working = agents.iter().filter(|a| a.state == "work").count();
+    let split = match (local_n, cloud_n) {
+        (l, 0) => format!("{} local", l),
+        (0, c) => format!("{} cloud", c),
+        (l, c) => format!("{} local · {} cloud", l, c),
+    };
+    if waiting > 0 {
+        format!("🟡 Agents ({}) — {} need you", split, waiting)
+    } else if working > 0 {
+        format!("🟢 Agents ({}) — {} working", split, working)
+    } else {
+        format!("Agents ({})", split)
     }
 }
 const MENU_OPEN_TASKS: &str = "tray-open-tasks";
@@ -150,6 +249,8 @@ pub struct TrayState {
     pub remote: Arc<Mutex<(bool, bool, Vec<String>)>>,
     /// The Tasks item: (known, running now, commands an agent waits for that can go to the background).
     pub tasks: Arc<Mutex<(bool, u32, u32)>>,
+    /// Live agents for the native tray submenu: (known, list), split cleanly into local vs cloud/other machines.
+    pub agents: Arc<Mutex<(bool, Vec<TrayAgent>)>>,
 }
 
 impl Default for TrayState {
@@ -165,6 +266,7 @@ impl Default for TrayState {
             server_list: Arc::new(Mutex::new(Vec::new())),
             remote: Arc::new(Mutex::new((false, false, Vec::new()))),
             tasks: Arc::new(Mutex::new((false, 0, 0))),
+            agents: Arc::new(Mutex::new((false, Vec::new()))),
         }
     }
 }
@@ -735,13 +837,67 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
         true,
         None::<&str>,
     )?;
-    let open_sessions_item = MenuItem::with_id(
+    let (agents_known, agent_rows) = app
+        .try_state::<TrayState>()
+        .and_then(|st| st.agents.lock().ok().map(|g| g.clone()))
+        .unwrap_or_else(|| (false, Vec::new()));
+    let mut agents_builder = SubmenuBuilder::new(app, agents_menu_text(agents_known, &agent_rows));
+    let local_agents: Vec<&TrayAgent> = agent_rows.iter().filter(|a| a.is_local).collect();
+    let cloud_agents: Vec<&TrayAgent> = agent_rows.iter().filter(|a| !a.is_local).collect();
+    if !local_agents.is_empty() {
+        let hdr = MenuItem::with_id(
+            app,
+            MENU_AGENTS_HEADER_LOCAL,
+            format!("On this computer ({})", local_agents.len()),
+            false,
+            None::<&str>,
+        )?;
+        agents_builder = agents_builder.item(&hdr);
+        for row in local_agents.iter().take(15) {
+            let item = MenuItem::with_id(
+                app,
+                format!("{}{}", MENU_AGENT_PREFIX, row.id),
+                agent_line(row),
+                true,
+                None::<&str>,
+            )?;
+            agents_builder = agents_builder.item(&item);
+        }
+    }
+    if !cloud_agents.is_empty() {
+        if !local_agents.is_empty() {
+            agents_builder = agents_builder.separator();
+        }
+        let hdr = MenuItem::with_id(
+            app,
+            MENU_AGENTS_HEADER_CLOUD,
+            format!("Cloud & other machines ({})", cloud_agents.len()),
+            false,
+            None::<&str>,
+        )?;
+        agents_builder = agents_builder.item(&hdr);
+        for row in cloud_agents.iter().take(15) {
+            let item = MenuItem::with_id(
+                app,
+                format!("{}{}", MENU_AGENT_PREFIX, row.id),
+                agent_line(row),
+                true,
+                None::<&str>,
+            )?;
+            agents_builder = agents_builder.item(&item);
+        }
+    }
+    if !local_agents.is_empty() || !cloud_agents.is_empty() {
+        agents_builder = agents_builder.separator();
+    }
+    let open_hub_item = MenuItem::with_id(
         app,
         MENU_OPEN_SESSIONS,
-        "Activity - agents & rooms…",
+        "Open Activity Hub…",
         true,
         None::<&str>,
     )?;
+    let open_sessions_item = agents_builder.item(&open_hub_item).build()?;
     let (srv_known, srv_total, srv_bad) = app
         .try_state::<TrayState>()
         .and_then(|st| st.servers.lock().ok().map(|g| *g))
@@ -975,6 +1131,17 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
+            if let Some(agent_id) = id.strip_prefix(MENU_AGENT_PREFIX) {
+                if let Some(win) = app.get_webview_window(crate::desktop::MAIN_WINDOW_LABEL) {
+                    let _ = win.unminimize();
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                    let _ = win.emit("tray-open-agent", agent_id.to_string());
+                } else {
+                    crate::lifecycle::show_main(app);
+                }
+                return;
+            }
             if let Some(server_id) = id.strip_prefix(MENU_SERVER_PREFIX) {
                 // a server's line: Settings -> Cloud SSH, and its connection is checked at once
                 open_settings_in_app(app, Some("servers"));
@@ -1274,6 +1441,9 @@ pub fn tray_set_servers_state(
             if let Ok(mut g) = st.remote.lock() {
                 *g = (false, false, Vec::new());
             }
+            if let Ok(mut g) = st.agents.lock() {
+                *g = (false, Vec::new());
+            }
             if let Some(snap) = get_cached_snapshot(&app) {
                 apply_snapshot_to_tray(&app, snap);
             }
@@ -1290,6 +1460,33 @@ pub fn tray_set_servers_state(
         }
         if let Ok(mut g) = st.server_list.lock() {
             *g = list;
+        }
+    }
+    if let Some(snap) = get_cached_snapshot(&app) {
+        apply_snapshot_to_tray(&app, snap);
+    }
+    Ok(())
+}
+
+/// The desktop tells the OS tray which live agents exist, already split into local vs cloud/other machines.
+#[tauri::command(rename_all = "snake_case")]
+pub fn tray_set_agents_state(
+    app: AppHandle,
+    agents: Vec<TrayAgent>,
+    signed_out: Option<bool>,
+) -> Result<(), String> {
+    if let Some(st) = app.try_state::<TrayState>() {
+        let next = if signed_out.unwrap_or(false) {
+            (false, Vec::new())
+        } else {
+            // Keep tray payload bounded and deterministic.
+            (true, agents.into_iter().take(40).collect())
+        };
+        if let Ok(mut g) = st.agents.lock() {
+            if *g == next {
+                return Ok(());
+            }
+            *g = next;
         }
     }
     if let Some(snap) = get_cached_snapshot(&app) {
@@ -1508,5 +1705,53 @@ mod servers_menu_tests {
         assert_eq!(super::server_line(&s), "🟢 prod — root@1.2.3.4:22");
         let s = super::TrayServer { id: "c2".into(), label: "".into(), address: "5.6.7.8".into(), status: "error".into() };
         assert_eq!(super::server_line(&s), "🔴 5.6.7.8");
+    }
+}
+
+#[cfg(test)]
+mod agents_menu_tests {
+    use super::{agent_line, agents_menu_text, TrayAgent};
+
+    fn sample(id: &str, category: &str, state: &str, is_local: bool) -> TrayAgent {
+        TrayAgent {
+            id: id.into(),
+            label: format!("Agent {}", id),
+            category: category.into(),
+            state: state.into(),
+            is_local,
+            machine_label: Some("MacBook-Pro".into()),
+            project: Some("webbee-desktop".into()),
+            task: Some("Testing".into()),
+            room_name: None,
+        }
+    }
+
+    #[test]
+    fn agents_menu_headline_splits_local_and_cloud_and_highlights_attention() {
+        assert_eq!(agents_menu_text(false, &[]), "Activity - agents & rooms…");
+        assert_eq!(agents_menu_text(true, &[]), "Agents & Activity — quiet");
+
+        let only_local = vec![sample("1", "mcp", "work", true)];
+        assert_eq!(agents_menu_text(true, &only_local), "🟢 Agents (1 local) — 1 working");
+
+        let mixed = vec![
+            sample("1", "mcp", "work", true),
+            sample("2", "cloud", "wait", false),
+        ];
+        assert_eq!(agents_menu_text(true, &mixed), "🟡 Agents (1 local · 1 cloud) — 1 need you");
+    }
+
+    #[test]
+    fn agent_line_shows_machine_label_only_for_non_local_agents() {
+        let local = sample("1", "mcp", "work", true);
+        let local_txt = agent_line(&local);
+        assert!(local_txt.starts_with("🟢 [MCP] Agent 1"));
+        assert!(!local_txt.contains("@MacBook-Pro"));
+        assert!(local_txt.contains("webbee-desktop"));
+
+        let remote = sample("2", "terminal", "wait", false);
+        let remote_txt = agent_line(&remote);
+        assert!(remote_txt.starts_with("🟡 [CLI] Agent 2"));
+        assert!(remote_txt.contains("@MacBook-Pro"));
     }
 }

@@ -420,12 +420,122 @@ pub fn set_active_account(account: Option<String>) {
     }
 }
 
-/// Attach canonical Zero-Trust client identity headers (`X-Imperal-Device-Id`, `X-Imperal-Surface`,
-/// and optional `X-Imperal-Account`) to a gateway HTTP request.
+/// Canonical client display name sent in `X-Client-Name` for gateway `live_agents.extract_client_meta`.
+pub fn runtime_client_name() -> &'static str {
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        "webbee-mobile"
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        "webbee-desktop"
+    }
+}
+
+/// Sanitize a computer/host name into a safe visible-ASCII HTTP header value (max 120 chars).
+/// macOS ComputerName often contains typographic apostrophes (U+2019), which would be rejected by HTTP headers.
+pub(crate) fn sanitize_device_name_header(raw: &str) -> Option<String> {
+    let normalized: String = raw
+        .chars()
+        .map(|c| match c {
+            '\u{2018}' | '\u{2019}' | '\u{02BC}' => '\'',
+            '\u{201C}' | '\u{201D}' => '"',
+            '\u{2013}' | '\u{2014}' => '-',
+            _ => c,
+        })
+        .filter(|c| c.is_ascii_graphic() || *c == ' ')
+        .collect();
+    let trimmed = normalized.split_whitespace().collect::<Vec<_>>().join(" ");
+    let clipped: String = trimmed.chars().take(120).collect();
+    if clipped.is_empty() {
+        None
+    } else {
+        Some(clipped)
+    }
+}
+
+pub(crate) fn device_name_header() -> Option<String> {
+    #[cfg(desktop)]
+    {
+        crate::desktop::cached_device_name()
+            .and_then(|s| sanitize_device_name_header(&s))
+            .or_else(|| {
+                crate::desktop::local_hostname().and_then(|s| sanitize_device_name_header(&s))
+            })
+    }
+    #[cfg(not(desktop))]
+    {
+        None
+    }
+}
+
+/// Canonical platform identifier matching Python `imperal_sdk.auth.session._canonical_platform`.
+pub fn runtime_platform() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "linux") {
+        "linux"
+    } else if cfg!(target_os = "ios") {
+        "ios"
+    } else if cfg!(target_os = "android") {
+        "android"
+    } else {
+        std::env::consts::OS
+    }
+}
+
+pub(crate) fn host_name_header() -> Option<String> {
+    #[cfg(desktop)]
+    {
+        crate::desktop::local_hostname().and_then(|s| sanitize_device_name_header(&s))
+    }
+    #[cfg(not(desktop))]
+    {
+        None
+    }
+}
+
+pub(crate) fn machine_id_header() -> Option<String> {
+    #[cfg(desktop)]
+    {
+        crate::desktop::local_machine_id().and_then(|s| sanitize_device_name_header(&s))
+    }
+    #[cfg(not(desktop))]
+    {
+        None
+    }
+}
+
+/// Attach canonical Zero-Trust client identity and live-agents `viewer_device` headers
+/// (`X-Imperal-Device-Id`, `X-Imperal-Machine-Id`, `X-Imperal-Host`, `X-Imperal-Device-Name`,
+/// `X-Imperal-Surface`, `X-Imperal-Client`, `X-Imperal-Platform`, legacy aliases `X-Device-Id`,
+/// `X-Surface`, `X-Client-Name`, `X-Device-Name`, and optional `X-Imperal-Account`)
+/// to every gateway HTTP request.
 pub fn attach_standard_headers(mut req: RequestBuilder) -> RequestBuilder {
+    let dev_id = crate::keychain::device_id();
+    let surface = runtime_surface();
+    let client = runtime_client_name();
     req = req
-        .header("X-Imperal-Device-Id", crate::keychain::device_id())
-        .header("X-Imperal-Surface", runtime_surface());
+        .header("X-Imperal-Device-Id", &dev_id)
+        .header("X-Imperal-Surface", surface)
+        .header("X-Imperal-Client", client)
+        .header("X-Imperal-Platform", runtime_platform())
+        .header("X-Device-Id", &dev_id)
+        .header("X-Surface", surface)
+        .header("X-Client-Name", client);
+    if let Some(dev_name) = device_name_header() {
+        req = req
+            .header("X-Imperal-Device-Name", &dev_name)
+            .header("X-Device-Name", dev_name);
+    }
+    if let Some(host) = host_name_header() {
+        req = req.header("X-Imperal-Host", host);
+    }
+    if let Some(mid) = machine_id_header() {
+        req = req.header("X-Imperal-Machine-Id", mid);
+    }
     if let Some(acc) = active_account() {
         req = req.header("X-Imperal-Account", acc);
     }
@@ -467,9 +577,21 @@ pub struct AuthDiscoveryConfig {
     #[serde(default)]
     pub protocol: Option<String>,
     #[serde(default)]
+    pub protocol_version: Option<String>,
+    #[serde(default)]
     pub issuer: Option<String>,
     #[serde(default)]
     pub jwks_uri: Option<String>,
+    #[serde(default)]
+    pub access_ttl_s: Option<u64>,
+    #[serde(default)]
+    pub refresh_ttl_s: Option<u64>,
+    #[serde(default)]
+    pub refresh_grace_s: Option<u64>,
+    #[serde(default)]
+    pub terminal_refresh_codes: Vec<String>,
+    #[serde(default)]
+    pub retryable_refresh_codes: Vec<String>,
     #[serde(default)]
     pub pop_header: Option<String>,
     #[serde(default)]
@@ -478,6 +600,8 @@ pub struct AuthDiscoveryConfig {
     pub pop_required: bool,
     #[serde(default)]
     pub pop_skew_seconds: Option<u64>,
+    #[serde(default)]
+    pub pop: Option<serde_json::Value>,
     #[serde(default)]
     pub pq_enabled: bool,
     #[serde(default)]
@@ -490,6 +614,8 @@ pub struct AuthDiscoveryConfig {
     pub kem_keys: Vec<AuthDiscoveryKem>,
     #[serde(default)]
     pub pairing: Option<serde_json::Value>,
+    #[serde(default)]
+    pub handoff: Option<serde_json::Value>,
     #[serde(default)]
     pub voice: Option<serde_json::Value>,
     #[serde(default)]
@@ -1019,5 +1145,46 @@ mod tests {
         let build = GatewayError::Build("multipart error".to_string());
         assert!(!build.is_auth_terminal());
         assert!(!build.is_transient());
+    }
+
+    #[test]
+    fn sanitize_device_name_header_strips_non_ascii_and_caps_length() {
+        assert_eq!(
+            sanitize_device_name_header("Val’s MacBook Pro\n\r"),
+            Some("Val's MacBook Pro".to_string())
+        );
+        assert_eq!(sanitize_device_name_header("   \t  "), None);
+        let long = "a".repeat(200);
+        assert_eq!(sanitize_device_name_header(&long).unwrap().len(), 120);
+    }
+
+    #[test]
+    fn auth_discovery_parses_v2_policy_fields_and_viewer_headers_build_cleanly() {
+        let json = serde_json::json!({
+            "protocol_version": "imperal-auth-v2",
+            "access_ttl_s": 900,
+            "refresh_ttl_s": 2592000,
+            "refresh_grace_s": 30,
+            "terminal_refresh_codes": ["invalid_grant", "rotated_beyond_grace"],
+            "retryable_refresh_codes": ["refresh_in_progress", "claim_race_lost"],
+            "pop": { "header": "X-Imperal-Proof", "protocol": "imperal-pop-v1" },
+            "handoff": { "create": "/v1/auth/handoff", "redeem": "/v1/auth/handoff/redeem", "ttl_s": 60 }
+        });
+        let cfg: AuthDiscoveryConfig = serde_json::from_value(json).expect("parse v2 auth-config");
+        assert_eq!(cfg.protocol_version.as_deref(), Some("imperal-auth-v2"));
+        assert_eq!(cfg.refresh_grace_s, Some(30));
+        assert_eq!(cfg.terminal_refresh_codes, vec!["invalid_grant", "rotated_beyond_grace"]);
+        assert_eq!(cfg.retryable_refresh_codes, vec!["refresh_in_progress", "claim_race_lost"]);
+        assert!(cfg.handoff.is_some());
+
+        let client = reqwest::Client::new();
+        let req = attach_standard_headers(client.get("https://auth.imperal.io/v1/agents/live-sessions"))
+            .build()
+            .expect("build request with viewer_device headers");
+        let h = req.headers();
+        assert!(h.contains_key("x-imperal-device-id"));
+        assert_eq!(h.get("x-imperal-client").and_then(|v| v.to_str().ok()), Some(runtime_client_name()));
+        assert_eq!(h.get("x-imperal-surface").and_then(|v| v.to_str().ok()), Some(runtime_surface()));
+        assert_eq!(h.get("x-imperal-platform").and_then(|v| v.to_str().ok()), Some(runtime_platform()));
     }
 }

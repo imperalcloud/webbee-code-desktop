@@ -5,6 +5,12 @@ import { KeyCaps } from '@imperal/ui-kit/shell';
 import { api } from '../lib/api';
 import { cancelJob, forgetJob, jobLog, sendToBackground, sinceText, stopHeld, type LocalWork } from '../lib/localJobs';
 import type { OrchestraAgentSession } from '@imperal/ui-kit/work';
+import {
+  isSessionLocalToThisMachine,
+  useLocalMachineContext,
+  type LocalMachineContext,
+  type RichLiveAgent,
+} from '../lib/liveAgents';
 import { tx } from '../lib/i18n';
 import { useI18n } from '../lib/ui-helpers';
 import { Button, SegmentedControl, Select } from '@imperal/ui-kit/controls';
@@ -104,10 +110,13 @@ export function localRunningCount(work: LocalWork): number {
 export const LocalTasksPanel: React.FC<{
   work: LocalWork;
   cloud: CloudTask[];
-  agents: OrchestraAgentSession[];
+  agents: RichLiveAgent[];
+  localContext?: LocalMachineContext;
   onOpenAgent?: (agent: OrchestraAgentSession) => void;
-}> = ({ work, cloud, agents, onOpenAgent }) => {
+}> = ({ work, cloud, agents, localContext, onOpenAgent }) => {
   const { locale } = useI18n();
+  const fallbackLocalCtx = useLocalMachineContext();
+  const effectiveLocalCtx = localContext ?? fallbackLocalCtx;
   const [phaseFilter, setPhaseFilter] = useState<'all' | 'running' | 'ended'>('all');
   const [whereFilter, setWhereFilter] = useState<'all' | Where>('all');
   const [sessionFilter, setSessionFilter] = useState<string>('all');
@@ -191,13 +200,15 @@ export const LocalTasksPanel: React.FC<{
         ownerLabel: j.session_id ? undefined : 'terminal',
       });
     }
-    // an agent that works right now is work too: one row per working agent, with its current task
+    // an agent that works right now is work too: one row per working agent, classified via canonical SSoT
+    // (owner 12-21: local desktop/terminal/mcp agents on THIS computer belong in "here", never under "cloud")
     for (const a of agents.filter((x) => x.state === 'work')) {
+      const local = isSessionLocalToThisMachine(a, effectiveLocalCtx);
       out.push({
         key: `agent:${a.id}`,
-        where: 'cloud',
-        kind: 'cloud',
-        title: a.task || a.title || a.name || a.id,
+        where: local ? 'here' : 'cloud',
+        kind: local ? 'tool' : 'cloud',
+        title: a.step || a.task || a.title || a.name || a.id,
         phase: 'running',
         stateText: tx('localTasksPanel.agent_at_work'),
         started: a.moved_at ?? a.updatedAt,
@@ -223,7 +234,7 @@ export const LocalTasksPanel: React.FC<{
     }
     // running first, then the newest
     return out.sort((a, b) => (a.phase === 'running' ? 0 : 1) - (b.phase === 'running' ? 0 : 1) || (b.started ?? 0) - (a.started ?? 0));
-  }, [work, cloud, agents, locale]);
+  }, [work, cloud, agents, effectiveLocalCtx, locale]);
 
   const sessions = useMemo(() => {
     const m = new Map<string, { label: string; n: number }>();

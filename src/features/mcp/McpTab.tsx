@@ -106,6 +106,26 @@ export function McpTab({ servers, setServers }: McpTabProps) {
     }
   };
 
+  const handleUpdateOwnMcp = async () => {
+    setStatusMessage(null);
+    const next = await agentTools.update();
+    if (!next) return;
+    if (next.last_error) {
+      setStatusMessage({
+        type: 'error',
+        text: next.last_error,
+      });
+      return;
+    }
+    const ver = next.own_mcp_version || next.version || '';
+    setStatusMessage({
+      type: 'success',
+      text: ver
+        ? tx('mcpTab.built_in_version', { v: ver })
+        : tx('mcpTab.update_imperal_mcp_with_the_agent_tools'),
+    });
+  };
+
   const handleTestServer = async (id: string) => {
     setTestingId(id);
     setStatusMessage(null);
@@ -368,6 +388,11 @@ export function McpTab({ servers, setServers }: McpTabProps) {
                 : server.last_message;
             const remote = server.type === 'http' || server.type === 'sse' || Boolean(server.url);
             const own = isOwnImperalMcp(server);
+            const ownUpdateErr = own && !agentTools.updating ? agentTools.st?.last_error || '' : '';
+            const cardDescription = isError
+              ? description
+              : ownUpdateErr || description;
+            const cardDescriptionTone = isError || Boolean(ownUpdateErr) ? 'danger' : 'muted';
             return (
               <AppCard
                 key={server.id}
@@ -380,8 +405,8 @@ export function McpTab({ servers, setServers }: McpTabProps) {
                 subtitle={commandLine(server) || server.id}
                 subtitleTitle={`ID: ${server.id} · ${commandLine(server)}`}
                 status={statusOf(server)}
-                description={description}
-                descriptionTone={isError ? 'danger' : 'muted'}
+                description={cardDescription}
+                descriptionTone={cardDescriptionTone}
                 descriptionFallback={
                   tx('mcpTab.not_tested_yet_press_test')
                 }
@@ -415,7 +440,7 @@ export function McpTab({ servers, setServers }: McpTabProps) {
                       icon={<RotateCcw className="h-3 w-3" />}
                       busy={agentTools.updating}
                       disabled={agentTools.updating}
-                      onClick={() => void agentTools.update()}
+                      onClick={() => void handleUpdateOwnMcp()}
                     />
                   )}
                   <AppCardButton

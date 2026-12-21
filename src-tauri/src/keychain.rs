@@ -33,7 +33,7 @@ pub const KEYCHAIN_WAITING: &str = "KEYCHAIN_WAITING";
 /// get_credentials says this when the person refused the key store: the sealed sign-in stays closed.
 pub const KEYCHAIN_REFUSED: &str = "KEYCHAIN_REFUSED";
 
-/// Confirmed terminal error codes returned by `POST /v1/auth/refresh` (imperal-auth-v2).
+/// Confirmed terminal error codes returned by `POST /v1/auth/refresh` (imperal-auth-v2 / imperal-sdk v6.19.0).
 pub const TERMINAL_REFRESH_CODES: &[&str] = &[
     "invalid_grant",
     "revoked",
@@ -41,18 +41,32 @@ pub const TERMINAL_REFRESH_CODES: &[&str] = &[
     "session_revoked",
     "token_revoked",
     "rotated_reuse_detected",
+    "rotated_beyond_grace",
+    "refresh_token_reused",
+    "token_expired",
+    "refresh_token_expired",
     "user_inactive",
+    "account_disabled",
+    "session_not_found",
     "invalid_refresh_token",
 ];
 
+/// Canonical retryable refresh code returned with HTTP 409 when another process/device
+/// holds the refresh claim (`claim_race_lost` -> `409 refresh_in_progress`).
+pub const RETRYABLE_REFRESH_CODE: &str = "refresh_in_progress";
+pub const RETRYABLE_REFRESH_CODES: &[&str] = &[RETRYABLE_REFRESH_CODE, "claim_race_lost"];
+
+const MAX_REFRESH_CONFLICT_RETRIES: u32 = 3;
+const MAX_REFRESH_RETRY_DELAY_MS: u64 = 5_000;
+
 /// Structured error from credential loading or token refresh.
 /// Distinguishes confirmed server-side session revocation (`Terminal`) from temporary
-/// network/5xx/429/keychain failures (`Transient`) so transient outages NEVER log the user out.
+/// network/5xx/429/409/keychain failures (`Transient`) so transient outages NEVER log the user out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefreshError {
     /// Confirmed terminal auth rejection (revoked/invalid refresh token or no stored credentials).
     Terminal(String),
-    /// Temporary error (network, timeout, DNS, 429, 5xx, KEYCHAIN_WAITING, KEYCHAIN_REFUSED, transient I/O).
+    /// Temporary error (network, timeout, DNS, 409 conflict, 429, 5xx, KEYCHAIN_WAITING, KEYCHAIN_REFUSED, transient I/O).
     Transient(String),
 }
 
@@ -77,26 +91,189 @@ impl std::fmt::Display for RefreshError {
 
 impl std::error::Error for RefreshError {}
 
-/// Returns true ONLY when `POST /v1/auth/refresh` returned HTTP 400/401/403 with a confirmed
-/// terminal revocation code (`invalid_grant`, `revoked`, `reuse_detected`, `session_revoked`,
-/// `token_revoked`, `rotated_reuse_detected`, `user_inactive`, `invalid_refresh_token`).
+fn extract_refresh_bool(val: &serde_json::Value, key: &str) -> Option<bool> {
+    val.get(key)
+        .and_then(|v| v.as_bool())
+        .or_else(|| val.get("detail").and_then(|d| d.get(key)).and_then(|v| v.as_bool()))
+}
+
+/// Extract canonical server-directed refresh action (`"retry"` | `"reauth"`), checking top-level and `detail`.
+fn extract_refresh_action(val: &serde_json::Value) -> Option<String> {
+    val.get("action")
+        .and_then(|v| v.as_str())
+        .or_else(|| {
+            val.get("detail")
+                .and_then(|d| d.get("action"))
+                .and_then(|v| v.as_str())
+        })
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+}
+
+fn extract_refresh_codes(val: &serde_json::Value) -> Vec<String> {
+    let candidates = [
+        val.get("error").and_then(|v| v.as_str()),
+        val.get("error_code").and_then(|v| v.as_str()),
+        val.get("code").and_then(|v| v.as_str()),
+        val.get("reason").and_then(|v| v.as_str()),
+        val.get("detail").and_then(|d| d.get("error")).and_then(|v| v.as_str()),
+        val.get("detail").and_then(|d| d.get("error_code")).and_then(|v| v.as_str()),
+        val.get("detail").and_then(|d| d.get("code")).and_then(|v| v.as_str()),
+        val.get("detail").and_then(|d| d.get("reason")).and_then(|v| v.as_str()),
+        val.get("detail").and_then(|v| v.as_str()),
+    ];
+    candidates
+        .into_iter()
+        .flatten()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Parse an HTTP `Retry-After` header value (seconds, integer or fractional) into milliseconds, capped at `MAX_REFRESH_RETRY_DELAY_MS`.
+pub fn parse_retry_after_ms(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(secs) = trimmed.parse::<f64>() {
+        if secs.is_finite() && secs > 0.0 {
+            let ms = (secs * 1000.0).round() as u64;
+            if ms > 0 {
+                return Some(ms.min(MAX_REFRESH_RETRY_DELAY_MS));
+            }
+        }
+    }
+    None
+}
+
+/// Returns true when a `/v1/auth/refresh` failure is transient / retryable (never logout).
+/// Server-driven verdicts (`action: "retry" | "reauth"`, `retryable`, `terminal`) take precedence
+/// over legacy fallback error codes.
+pub fn is_retryable_refresh_response(status: u16, body: &str) -> bool {
+    let parsed = serde_json::from_str::<serde_json::Value>(body).ok();
+    let obj = parsed.as_ref().filter(|v| v.is_object());
+    if let Some(val) = obj {
+        match extract_refresh_action(val).as_deref() {
+            Some("retry") => return true,
+            Some("reauth") => return false,
+            _ => {}
+        }
+        if extract_refresh_bool(val, "terminal") == Some(true) {
+            return false;
+        }
+        if extract_refresh_bool(val, "retryable") == Some(true) {
+            return true;
+        }
+        if extract_refresh_bool(val, "retryable") == Some(false) && status != 408 && status != 425 && status != 429 && status < 500 {
+            return false;
+        }
+    }
+    if matches!(status, 408 | 425 | 429) || status >= 500 {
+        return true;
+    }
+    if status == 409 {
+        let Some(val) = obj else {
+            return true;
+        };
+        if extract_refresh_bool(val, "terminal") == Some(false) {
+            return true;
+        }
+        let codes = extract_refresh_codes(val);
+        if codes
+            .iter()
+            .any(|c| RETRYABLE_REFRESH_CODES.iter().any(|code| c == *code || c.contains(code)))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when the gateway reported a retryable refresh conflict / temporary throttle
+/// (`409 refresh_in_progress`, `429`, `503`, or explicit `action: "retry"` / `retryable: true`)
+/// that should be retried after `max(retry_after_ms, backoff_ms)` and a disk re-read of `session.sealed`.
+pub fn is_refresh_conflict_retryable(status: u16, body: &str) -> bool {
+    if matches!(status, 409 | 429 | 503) && is_retryable_refresh_response(status, body) {
+        return true;
+    }
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(body) {
+        if val.is_object() {
+            match extract_refresh_action(&val).as_deref() {
+                Some("retry") => return true,
+                Some("reauth") => return false,
+                _ => {}
+            }
+            if extract_refresh_bool(&val, "terminal") == Some(true) {
+                return false;
+            }
+            if extract_refresh_bool(&val, "retryable") == Some(true) {
+                return true;
+            }
+            let codes = extract_refresh_codes(&val);
+            if codes
+                .iter()
+                .any(|c| RETRYABLE_REFRESH_CODES.iter().any(|code| c == *code))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn refresh_conflict_backoff_ms(attempt: u32, jitter_seed: u64) -> u64 {
+    let base = match attempt {
+        0 => 180u64,
+        1 => 420u64,
+        _ => 850u64,
+    };
+    base + (jitter_seed % 151)
+}
+
+/// Compute the effective retry sleep delay honoring gateway `Retry-After` when present,
+/// bounded by `MAX_REFRESH_RETRY_DELAY_MS` (~5s).
+pub fn effective_refresh_retry_delay_ms(
+    attempt: u32,
+    jitter_seed: u64,
+    retry_after_ms: Option<u64>,
+) -> u64 {
+    let backoff = refresh_conflict_backoff_ms(attempt, jitter_seed);
+    retry_after_ms
+        .map(|ra| ra.max(backoff))
+        .unwrap_or(backoff)
+        .min(MAX_REFRESH_RETRY_DELAY_MS)
+}
+
+/// Returns true ONLY when `POST /v1/auth/refresh` returned a confirmed terminal revocation verdict.
+/// Precedence (server-driven first, fallback codes only for legacy gateways):
+/// 1. HTTP 409, 429, 5xx are NEVER terminal.
+/// 2. Explicit `action: "retry"`, `terminal: false`, or `retryable: true` is NEVER terminal.
+/// 3. Explicit `action: "reauth"` or `terminal: true` (on 400/401/403) is ALWAYS terminal.
+/// 4. Fallback for older responses without flags: code in `TERMINAL_REFRESH_CODES` on 400/401/403.
 pub fn is_terminal_refresh_response(status: u16, body: &str) -> bool {
     if status != 400 && status != 401 && status != 403 {
         return false;
     }
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(body) {
-        let candidates = [
-            val.get("error").and_then(|v| v.as_str()),
-            val.get("error_code").and_then(|v| v.as_str()),
-            val.get("code").and_then(|v| v.as_str()),
-            val.get("detail").and_then(|d| d.get("error")).and_then(|v| v.as_str()),
-            val.get("detail").and_then(|d| d.get("error_code")).and_then(|v| v.as_str()),
-            val.get("detail").and_then(|d| d.get("code")).and_then(|v| v.as_str()),
-            val.get("detail").and_then(|v| v.as_str()),
-        ];
-        for cand in candidates.into_iter().flatten() {
-            let c = cand.trim().to_ascii_lowercase();
-            if TERMINAL_REFRESH_CODES.iter().any(|code| c == *code || c.contains(code)) {
+        match extract_refresh_action(&val).as_deref() {
+            Some("retry") => return false,
+            Some("reauth") => return true,
+            _ => {}
+        }
+        if extract_refresh_bool(&val, "terminal") == Some(false)
+            || extract_refresh_bool(&val, "retryable") == Some(true)
+        {
+            return false;
+        }
+        if extract_refresh_bool(&val, "terminal") == Some(true) {
+            return true;
+        }
+        for cand in extract_refresh_codes(&val) {
+            if TERMINAL_REFRESH_CODES
+                .iter()
+                .any(|code| cand == *code || cand.contains(code))
+            {
                 return true;
             }
         }
@@ -1268,60 +1445,6 @@ pub async fn refresh_credentials_if_needed(
     }
 
     let _guard = refresh_mutex().lock().await;
-    let _file_lock = tokio::task::spawn_blocking(SessionFileLock::acquire_default)
-        .await
-        .map_err(|e| RefreshError::Transient(format!("Session lock task failed: {}", e)))?
-        .map_err(|e| RefreshError::Transient(format!("Failed to acquire session lock: {}", e)))?;
-
-    // ALWAYS re-read from disk after acquiring both locks: another process or window may have rotated tokens.
-    let latest = match reload_from_disk().await {
-        Ok(Some(disk)) => {
-            let rotated_elsewhere = disk.access_token != current.access_token
-                || disk.refresh_token != current.refresh_token;
-            if rotated_elsewhere
-                && !disk.access_token.trim().is_empty()
-                && !is_token_expiring_soon(&disk, 30.0)
-            {
-                return Ok(disk);
-            }
-            if !force && !is_token_expiring_soon(&disk, 60.0) {
-                return Ok(disk);
-            }
-            disk
-        }
-        Ok(None) => {
-            let mem = get_credentials().await.map_err(classify_load_error)?;
-            if !has_token(&mem) {
-                return Err(RefreshError::Terminal("Not signed in".to_string()));
-            }
-            if mem.access_token != current.access_token
-                && !mem.access_token.trim().is_empty()
-                && !is_token_expiring_soon(&mem, 30.0)
-            {
-                return Ok(mem);
-            }
-            if !force && !is_token_expiring_soon(&mem, 60.0) {
-                return Ok(mem);
-            }
-            mem
-        }
-        Err(e) => return Err(classify_load_error(e)),
-    };
-
-    let rt = latest
-        .refresh_token
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
-    let Some(rt) = rt else {
-        if !force && !latest.access_token.trim().is_empty() {
-            return Ok(latest);
-        }
-        return Err(RefreshError::Terminal(
-            "Session expired - please sign in again".to_string(),
-        ));
-    };
 
     let gw = gateway_url.trim().trim_end_matches('/');
     let gw = if gw.is_empty() { crate::gateway::DEFAULT_GATEWAY_URL } else { gw };
@@ -1334,98 +1457,187 @@ pub async fn refresh_credentials_if_needed(
         .map_err(|e| RefreshError::Transient(format!("Failed to build refresh HTTP client: {}", e)))?;
 
     let dev_id = device_id();
-    let mut refresh_req = client
-        .post(&url)
-        .header("Accept", "application/json")
-        .header("X-Imperal-Device-Id", &dev_id)
-        .header("X-Imperal-Surface", crate::gateway::runtime_surface());
 
-    if let Some(acc) = crate::gateway::active_account() {
-        refresh_req = refresh_req.header("X-Imperal-Account", acc);
-    }
+    for attempt in 0..=MAX_REFRESH_CONFLICT_RETRIES {
+        let file_lock = tokio::task::spawn_blocking(SessionFileLock::acquire_default)
+            .await
+            .map_err(|e| RefreshError::Transient(format!("Session lock task failed: {}", e)))?
+            .map_err(|e| RefreshError::Transient(format!("Failed to acquire session lock: {}", e)))?;
 
-    let mut refresh_body = serde_json::json!({
-        "refresh_token": rt,
-        "device_id": dev_id,
-    });
-    if let Some(pq_binding) = crate::gateway::maybe_pq_kem_binding(gw).await {
-        if let Some(obj) = refresh_body.as_object_mut() {
-            obj.insert("pq_kem".to_string(), pq_binding);
+        // ALWAYS re-read from disk after acquiring both locks: another process or window may have rotated tokens.
+        let latest = match reload_from_disk().await {
+            Ok(Some(disk)) => {
+                let rotated_elsewhere = disk.access_token != current.access_token
+                    || disk.refresh_token != current.refresh_token;
+                if rotated_elsewhere
+                    && !disk.access_token.trim().is_empty()
+                    && !is_token_expiring_soon(&disk, 30.0)
+                {
+                    return Ok(disk);
+                }
+                if !force && !is_token_expiring_soon(&disk, 60.0) {
+                    return Ok(disk);
+                }
+                disk
+            }
+            Ok(None) => {
+                let mem = get_credentials().await.map_err(classify_load_error)?;
+                if !has_token(&mem) {
+                    return Err(RefreshError::Terminal("Not signed in".to_string()));
+                }
+                if mem.access_token != current.access_token
+                    && !mem.access_token.trim().is_empty()
+                    && !is_token_expiring_soon(&mem, 30.0)
+                {
+                    return Ok(mem);
+                }
+                if !force && !is_token_expiring_soon(&mem, 60.0) {
+                    return Ok(mem);
+                }
+                mem
+            }
+            Err(e) => return Err(classify_load_error(e)),
+        };
+
+        let rt = latest
+            .refresh_token
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        let Some(rt) = rt else {
+            if !force && !latest.access_token.trim().is_empty() {
+                return Ok(latest);
+            }
+            return Err(RefreshError::Terminal(
+                "Session expired - please sign in again".to_string(),
+            ));
+        };
+
+        let mut refresh_req = client
+            .post(&url)
+            .header("Accept", "application/json")
+            .header("X-Imperal-Device-Id", &dev_id)
+            .header("X-Device-Id", &dev_id)
+            .header("X-Imperal-Surface", crate::gateway::runtime_surface())
+            .header("X-Surface", crate::gateway::runtime_surface())
+            .header("X-Client-Name", crate::gateway::runtime_client_name());
+
+        if let Some(dev_name) = crate::gateway::device_name_header() {
+            refresh_req = refresh_req.header("X-Device-Name", dev_name);
         }
-    }
-    let body_bytes = serde_json::to_vec(&refresh_body)
-        .map_err(|e| RefreshError::Transient(format!("Failed to serialize refresh body: {}", e)))?;
-    if let Some(pop_header) = crate::gateway::build_pop_header_for_request(
-        latest.user_id.as_deref(),
-        "POST",
-        &url,
-        &body_bytes,
-    ) {
-        refresh_req = refresh_req.header("X-Imperal-Proof", pop_header);
-    }
 
-    let resp = refresh_req
-        .header("Content-Type", "application/json")
-        .body(body_bytes)
-        .send()
-        .await
-        .map_err(|e| RefreshError::Transient(format!("Failed to refresh session: {}", e)))?;
+        if let Some(acc) = crate::gateway::active_account() {
+            refresh_req = refresh_req.header("X-Imperal-Account", acc);
+        }
 
-    if !resp.status().is_success() {
-        let status = resp.status().as_u16();
-        let body = resp.text().await.unwrap_or_default();
-        if is_terminal_refresh_response(status, &body) {
-            clear_credentials_local_only(&format!("refresh_terminal_http_{}", status)).await;
-            return Err(RefreshError::Terminal(format!(
-                "Session revoked (HTTP {}): {}",
+        let mut refresh_body = serde_json::json!({
+            "refresh_token": rt,
+            "device_id": dev_id,
+        });
+        if let Some(pq_binding) = crate::gateway::maybe_pq_kem_binding(gw).await {
+            if let Some(obj) = refresh_body.as_object_mut() {
+                obj.insert("pq_kem".to_string(), pq_binding);
+            }
+        }
+        let body_bytes = serde_json::to_vec(&refresh_body)
+            .map_err(|e| RefreshError::Transient(format!("Failed to serialize refresh body: {}", e)))?;
+        if let Some(pop_header) = crate::gateway::build_pop_header_for_request(
+            latest.user_id.as_deref(),
+            "POST",
+            &url,
+            &body_bytes,
+        ) {
+            refresh_req = refresh_req.header("X-Imperal-Proof", pop_header);
+        }
+
+        let resp = refresh_req
+            .header("Content-Type", "application/json")
+            .body(body_bytes)
+            .send()
+            .await
+            .map_err(|e| RefreshError::Transient(format!("Failed to refresh session: {}", e)))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let retry_after_ms = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_retry_after_ms);
+            let body = resp.text().await.unwrap_or_default();
+            if is_refresh_conflict_retryable(status, &body) || matches!(status, 429 | 503) {
+                // Release cross-process lock before backing off so a racing sibling process
+                // can finish persisting rotated tokens to `session.sealed`.
+                drop(file_lock);
+                if attempt < MAX_REFRESH_CONFLICT_RETRIES {
+                    let seed = (uuid::Uuid::new_v4().as_u128() & 0xffff_ffff) as u64;
+                    let delay_ms = effective_refresh_retry_delay_ms(attempt, seed, retry_after_ms);
+                    tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                    continue;
+                }
+                return Err(RefreshError::Transient(format!(
+                    "Session refresh temporarily unavailable after retries (HTTP {}): {}",
+                    status, body
+                )));
+            }
+            if is_terminal_refresh_response(status, &body) {
+                clear_credentials_local_only(&format!("refresh_terminal_http_{}", status)).await;
+                return Err(RefreshError::Terminal(format!(
+                    "Session revoked (HTTP {}): {}",
+                    status, body
+                )));
+            }
+            return Err(RefreshError::Transient(format!(
+                "Session refresh temporarily failed (HTTP {}): {}",
                 status, body
             )));
         }
-        return Err(RefreshError::Transient(format!(
-            "Session refresh temporarily failed (HTTP {}): {}",
-            status, body
-        )));
+        let payload: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| RefreshError::Transient(format!("Invalid refresh response: {}", e)))?;
+
+        let new_access = payload
+            .get("access_token")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| RefreshError::Transient("Refresh response missing access_token".to_string()))?
+            .to_string();
+        let new_refresh = payload
+            .get("refresh_token")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .or(latest.refresh_token.clone());
+        let new_expires_at = jwt_exp_unix(&new_access)
+            .or_else(|| payload.get("expires_at").and_then(|v| v.as_f64()))
+            .or_else(|| payload.get("expires_in").and_then(|v| v.as_f64()).map(|secs| unix_now_secs() + secs))
+            .or(latest.access_expires_at);
+
+        let updated = StoredCredentials {
+            access_token: new_access,
+            refresh_token: new_refresh,
+            access_expires_at: new_expires_at,
+            email: latest.email.clone(),
+            user_id: latest.user_id.clone(),
+            nickname: latest.nickname.clone(),
+            plan: latest.plan.clone(),
+            plan_status: latest.plan_status.clone(),
+            api_url: latest.api_url.clone().or_else(|| Some(gw.to_string())),
+        };
+
+        save_credentials(updated.clone())
+            .await
+            .map_err(|e| RefreshError::Transient(format!("Failed to persist refreshed session: {}", e)))?;
+        return Ok(updated);
     }
-    let payload: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| RefreshError::Transient(format!("Invalid refresh response: {}", e)))?;
 
-    let new_access = payload
-        .get("access_token")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| RefreshError::Transient("Refresh response missing access_token".to_string()))?
-        .to_string();
-    let new_refresh = payload
-        .get("refresh_token")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .or(latest.refresh_token.clone());
-    let new_expires_at = jwt_exp_unix(&new_access)
-        .or_else(|| payload.get("expires_at").and_then(|v| v.as_f64()))
-        .or_else(|| payload.get("expires_in").and_then(|v| v.as_f64()).map(|secs| unix_now_secs() + secs))
-        .or(latest.access_expires_at);
-
-    let updated = StoredCredentials {
-        access_token: new_access,
-        refresh_token: new_refresh,
-        access_expires_at: new_expires_at,
-        email: latest.email.clone(),
-        user_id: latest.user_id.clone(),
-        nickname: latest.nickname.clone(),
-        plan: latest.plan.clone(),
-        plan_status: latest.plan_status.clone(),
-        api_url: latest.api_url.clone().or_else(|| Some(gw.to_string())),
-    };
-
-    save_credentials(updated.clone())
-        .await
-        .map_err(|e| RefreshError::Transient(format!("Failed to persist refreshed session: {}", e)))?;
-    Ok(updated)
+    Err(RefreshError::Transient(
+        "Session refresh conflict retry loop exhausted".to_string(),
+    ))
 }
 
 #[cfg(test)]
@@ -1565,6 +1777,63 @@ mod tests {
         assert!(!is_terminal_refresh_response(429, r#"{"error":"rate_limited"}"#));
         assert!(!is_terminal_refresh_response(401, r#"{"error":"upstream_timeout"}"#));
         assert!(!is_terminal_refresh_response(403, r#"{"error":"waf_challenge"}"#));
+
+        // Canonical gateway 710472f / imperal-sdk v6.19.0 409 conflict & explicit terminal flags
+        let conflict_409 = r#"{"detail":"Concurrent token refresh in progress; retry","code":"refresh_in_progress","error":"refresh_in_progress","reason":"claim_race_lost","terminal":false,"retryable":true}"#;
+        assert!(!is_terminal_refresh_response(409, conflict_409));
+        assert!(is_retryable_refresh_response(409, conflict_409));
+        assert!(is_refresh_conflict_retryable(409, conflict_409));
+        assert!(!is_terminal_refresh_response(409, r#"{"error":"invalid_grant"}"#));
+        assert!(is_retryable_refresh_response(409, ""));
+        assert!(!is_retryable_refresh_response(409, "{}"));
+
+        // Explicit terminal:false / retryable:true overrides legacy string matches -> NEVER terminal
+        let non_term_401 = r#"{"error":"invalid_grant","code":"refresh_in_progress","terminal":false,"retryable":true}"#;
+        assert!(!is_terminal_refresh_response(401, non_term_401));
+        assert!(is_retryable_refresh_response(401, non_term_401));
+        assert!(is_refresh_conflict_retryable(401, non_term_401));
+
+        // Explicit terminal:true on 401 -> terminal, NOT retryable (even with custom reason code)
+        let term_401 = r#"{"detail":"Invalid or expired refresh token","code":"session_not_found","error":"session_not_found","reason":"session_not_found","terminal":true}"#;
+        assert!(is_terminal_refresh_response(401, term_401));
+        assert!(!is_retryable_refresh_response(401, term_401));
+        assert!(is_terminal_refresh_response(401, r#"{"code":"device_policy_revoked","terminal":true}"#));
+
+        // Explicit server `action` directive takes precedence over hardcoded legacy codes
+        let action_retry = r#"{"error":"invalid_grant","action":"retry"}"#;
+        assert!(!is_terminal_refresh_response(401, action_retry));
+        assert!(is_retryable_refresh_response(401, action_retry));
+        assert!(is_refresh_conflict_retryable(401, action_retry));
+
+        let action_reauth = r#"{"detail":"Re-authenticate","code":"custom_policy_block","action":"reauth"}"#;
+        assert!(is_terminal_refresh_response(401, action_reauth));
+        assert!(!is_retryable_refresh_response(401, action_reauth));
+        assert!(!is_refresh_conflict_retryable(401, action_reauth));
+
+        // 429 and 503 are retryable conflicts (respecting Retry-After) and never terminal
+        assert!(is_retryable_refresh_response(429, r#"{"error":"rate_limited"}"#));
+        assert!(is_refresh_conflict_retryable(429, r#"{"error":"rate_limited"}"#));
+        assert!(is_retryable_refresh_response(503, "Service Unavailable"));
+        assert!(is_refresh_conflict_retryable(503, "Service Unavailable"));
+        assert!(!is_refresh_conflict_retryable(500, "Internal Server Error"));
+        assert!(!is_terminal_refresh_response(503, r#"{"terminal":true,"action":"reauth"}"#));
+
+        // Retry-After parsing and 5s ceiling
+        assert_eq!(parse_retry_after_ms("2"), Some(2000));
+        assert_eq!(parse_retry_after_ms("0.5"), Some(500));
+        assert_eq!(parse_retry_after_ms("120"), Some(MAX_REFRESH_RETRY_DELAY_MS));
+        assert_eq!(parse_retry_after_ms("0"), None);
+        assert_eq!(parse_retry_after_ms("invalid"), None);
+        assert_eq!(effective_refresh_retry_delay_ms(0, 77, Some(1500)), 1500);
+        assert_eq!(effective_refresh_retry_delay_ms(0, 77, Some(99999)), MAX_REFRESH_RETRY_DELAY_MS);
+        assert_eq!(
+            effective_refresh_retry_delay_ms(0, 77, Some(50)),
+            refresh_conflict_backoff_ms(0, 77)
+        );
+
+        assert!((180..=330).contains(&refresh_conflict_backoff_ms(0, 77)));
+        assert!((420..=570).contains(&refresh_conflict_backoff_ms(1, 77)));
+        assert!((850..=1000).contains(&refresh_conflict_backoff_ms(2, 77)));
 
         assert!(RefreshError::Terminal("revoked".into()).is_terminal());
         assert!(!RefreshError::Terminal("revoked".into()).is_transient());

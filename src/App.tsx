@@ -66,6 +66,7 @@ import {
   type NotificationClickTarget,
 } from './lib/notifications';
 import { resolveDesktopOrchestraSessionId } from './lib/orchestraRooms';
+import { requestOpenAgentChat } from './lib/openAgentRequest';
 import { applyUiScale, stepUiScale, zoomKeyDirection } from './lib/uiLayout';
 import { I18nProvider, resolveLocale } from './lib/ui-helpers';
 import { translate } from './lib/i18n';
@@ -514,6 +515,7 @@ export function App() {
     let unlistenTrayOpen: (() => void) | undefined;
     let unlistenTraySettings: (() => void) | undefined;
     let unlistenTrayConfig: (() => void) | undefined;
+    let unlistenTrayAgent: (() => void) | undefined;
     let unlistenNotificationClick: (() => void) | undefined;
     listenEvent<string>('desktop-tools-select-tab', (tab) => {
       if (tab) setToolsTab(tab);
@@ -540,6 +542,15 @@ export function App() {
       }
     }).then((fn) => {
       unlistenTrayConfig = fn;
+    });
+    listenEvent<string>('tray-open-agent', (agentId) => {
+      const trimmed = typeof agentId === 'string' ? agentId.trim() : '';
+      if (trimmed) {
+        setActiveNav('conversation');
+        requestOpenAgentChat(trimmed);
+      }
+    }).then((fn) => {
+      unlistenTrayAgent = fn;
     });
     listenEvent<NotificationClickTarget>('notification-clicked', (payload) => {
       if (payload && typeof payload === 'object') {
@@ -571,6 +582,7 @@ export function App() {
       unlistenTrayOpen?.();
       unlistenTraySettings?.();
       unlistenTrayConfig?.();
+      unlistenTrayAgent?.();
       unlistenNotificationClick?.();
       window.removeEventListener(WEBBEE_NOTIFICATION_CLICK_EVENT, onWindowNotificationClick);
     };
@@ -837,8 +849,9 @@ export function App() {
   useEffect(() => {
     if (!isTauriEnvironment()) return;
     if (!user) {
-      // signed out: the tray forgets the account's servers and tasks
+      // signed out: the tray forgets the account's servers, agents, and tasks
       invokeCommand('tray_set_servers_state', { total: 0, unreachable: 0, servers: [], signed_out: true }).catch(() => {});
+      invokeCommand('tray_set_agents_state', { agents: [], signed_out: true }).catch(() => {});
       return;
     }
     let stop = false;

@@ -21,6 +21,19 @@ import { gatewayFetch } from '../../lib/bridge';
  */
 
 import type { ActiveSession, SessionDeviceKey, SignInRequest, CanonicalAgentState, ConfirmationDecideResponse, ConfirmationGate, DecisionRequestOptions, DeviceApproveResponse, DeviceDenyResponse, GateDecision, OrchestraAgentSession, OrchestraRoomSummary, SessionRevokeResponse, VerificationSnapshot } from '@imperal/ui-kit/work';
+import {
+  resolveAgentCategory,
+  type LiveAgentAccess,
+  type LiveAgentActions,
+  type LiveAgentActivityState,
+  type LiveAgentCategory,
+  type LiveAgentDevice,
+  type LiveAgentLocality,
+  type LiveAgentProjectInfo,
+  type LiveAgentTandem,
+  type LiveAgentTandemPeer,
+  type RichLiveAgent,
+} from '../../lib/liveAgents';
 // these are the kit's (one implementation on every surface)
 import { normalizeDeviceUserCode } from '@imperal/ui-kit/work';
 export { DEFAULT_PANEL_URL, normalizeDeviceUserCode, normalizeDeviceCode, formatDeviceCodeInput } from '@imperal/ui-kit/work';
@@ -351,7 +364,155 @@ export function normalizeAgentsRoomPayload(payload: unknown): {
   return { agents, rooms };
 }
 
-export function normalizeLiveSessionsPayload(payload: unknown): OrchestraAgentSession[] {
+function parseLiveAgentDevice(obj: Record<string, unknown>): LiveAgentDevice | undefined {
+  const raw = obj.device && typeof obj.device === 'object' && !Array.isArray(obj.device) ? asRecord(obj.device) : {};
+  const id = asString(raw.id) ?? asString(obj.device_id);
+  const name = asString(raw.name) ?? asString(obj.device_name);
+  const kind = asString(raw.kind) ?? asString(obj.device_kind);
+  const host = asString(raw.host) ?? asString(raw.hostname) ?? asString(obj.host) ?? asString(obj.hostname);
+  const cwd = asString(raw.cwd) ?? asString(obj.cwd);
+  const repo_key = asString(raw.repo_key) ?? asString(obj.repo_key);
+  const client = asString(raw.client) ?? asString(obj.client);
+  const machine_id = asString(raw.machine_id) ?? asString(obj.machine_id);
+  if (!id && !name && !kind && !host && !cwd && !repo_key && !client && !machine_id) {
+    return undefined;
+  }
+  return {
+    ...(id ? { id } : {}),
+    ...(name ? { name } : {}),
+    ...(kind ? { kind } : {}),
+    ...(host ? { host } : {}),
+    ...(cwd ? { cwd } : {}),
+    ...(repo_key ? { repo_key } : {}),
+    ...(client ? { client } : {}),
+    ...(machine_id ? { machine_id } : {}),
+  };
+}
+
+function parseLiveAgentProject(
+  obj: Record<string, unknown>,
+  device?: LiveAgentDevice
+): { project?: string; projectInfo?: LiveAgentProjectInfo } {
+  const rawProj =
+    obj.project && typeof obj.project === 'object' && !Array.isArray(obj.project)
+      ? asRecord(obj.project)
+      : null;
+  const projectInfo: LiveAgentProjectInfo | undefined = rawProj
+    ? {
+        ...(asString(rawProj.name) ? { name: asString(rawProj.name) } : {}),
+        ...(asString(rawProj.repo_key) ? { repo_key: asString(rawProj.repo_key) } : {}),
+        ...(asString(rawProj.cwd) ? { cwd: asString(rawProj.cwd) } : {}),
+      }
+    : undefined;
+  const hasInfo = Boolean(projectInfo && (projectInfo.name || projectInfo.repo_key || projectInfo.cwd));
+  const project =
+    (rawProj ? asString(rawProj.name) ?? asString(rawProj.repo_key) : asString(obj.project)) ??
+    asString(obj.workspace) ??
+    asString(obj.repo) ??
+    device?.repo_key;
+  return { project, projectInfo: hasInfo ? projectInfo : undefined };
+}
+
+function parseLiveAgentTandem(obj: Record<string, unknown>): LiveAgentTandem | undefined {
+  const raw = obj.tandem && typeof obj.tandem === 'object' && !Array.isArray(obj.tandem) ? asRecord(obj.tandem) : null;
+  if (!raw) return undefined;
+  const room_id = asString(raw.room_id) ?? asString(raw.id);
+  const room_name = asString(raw.room_name) ?? asString(raw.name);
+  const goal = asString(raw.goal);
+  const role = asString(raw.role);
+  const rawPeers = Array.isArray(raw.peers) ? raw.peers : [];
+  const peers: LiveAgentTandemPeer[] = [];
+  for (const p of rawPeers) {
+    if (!p || typeof p !== 'object') continue;
+    const rec = asRecord(p);
+    const sid = asString(rec.session_id) ?? asString(rec.id);
+    if (!sid) continue;
+    const peerCategory = parseLiveAgentCategory(rec.category);
+    peers.push({
+      session_id: sid,
+      label: asString(rec.label) ?? asString(rec.name) ?? sid,
+      ...(asString(rec.role) ? { role: asString(rec.role) } : {}),
+      ...(asString(rec.status) ?? asString(rec.state) ? { status: asString(rec.status) ?? asString(rec.state) } : {}),
+      ...(peerCategory ? { category: peerCategory } : {}),
+    });
+  }
+  if (!room_id && !room_name && !goal && !role && peers.length === 0) return undefined;
+  return {
+    ...(room_id ? { room_id } : {}),
+    ...(room_name ? { room_name } : {}),
+    ...(goal ? { goal } : {}),
+    ...(role ? { role } : {}),
+    ...(peers.length > 0 ? { peers } : {}),
+  };
+}
+
+function parseLiveAgentActions(obj: Record<string, unknown>): LiveAgentActions | undefined {
+  const raw = obj.actions && typeof obj.actions === 'object' && !Array.isArray(obj.actions) ? asRecord(obj.actions) : null;
+  const can_poke =
+    typeof raw?.can_poke === 'boolean'
+      ? raw.can_poke
+      : typeof obj.can_poke === 'boolean'
+        ? obj.can_poke
+        : undefined;
+  const chat_path = asString(raw?.chat_path);
+  if (!raw && can_poke === undefined && !chat_path) return undefined;
+  const out: LiveAgentActions = {
+    ...(typeof raw?.can_reply === 'boolean' ? { can_reply: raw.can_reply } : {}),
+    ...(typeof raw?.can_open_chat === 'boolean' ? { can_open_chat: raw.can_open_chat } : {}),
+    ...(can_poke !== undefined ? { can_poke } : {}),
+    ...(typeof raw?.can_stop === 'boolean' ? { can_stop: raw.can_stop } : {}),
+    ...(chat_path ? { chat_path } : {}),
+  };
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function parseLiveAgentAccess(obj: Record<string, unknown>): LiveAgentAccess | undefined {
+  const raw = obj.access && typeof obj.access === 'object' && !Array.isArray(obj.access) ? asRecord(obj.access) : null;
+  if (!raw) return undefined;
+  const strList = (v: unknown) =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((s) => s.trim()) : undefined;
+  const scopes = strList(raw.scopes);
+  const restrictions = strList(raw.restrictions);
+  const limits =
+    raw.limits && typeof raw.limits === 'object' && !Array.isArray(raw.limits)
+      ? (raw.limits as Record<string, unknown>)
+      : undefined;
+  const out: LiveAgentAccess = {
+    ...(asString(raw.kind) ? { kind: asString(raw.kind) } : {}),
+    ...(asString(raw.owner_id) ? { owner_id: asString(raw.owner_id) } : {}),
+    ...(asString(raw.right) ? { right: asString(raw.right) } : {}),
+    ...(scopes && scopes.length > 0 ? { scopes } : {}),
+    ...(restrictions && restrictions.length > 0 ? { restrictions } : {}),
+    ...(limits && Object.keys(limits).length > 0 ? { limits } : {}),
+  };
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function parseLiveAgentCategory(raw: unknown): LiveAgentCategory | undefined {
+  const s = asString(raw)?.toLowerCase();
+  if (s === 'mcp' || s === 'terminal' || s === 'desktop' || s === 'cloud' || s === 'shared') {
+    return s;
+  }
+  return undefined;
+}
+
+function parseLiveAgentLocality(raw: unknown): LiveAgentLocality | undefined {
+  const s = asString(raw)?.toLowerCase();
+  if (s === 'local' || s === 'remote' || s === 'cloud') {
+    return s;
+  }
+  return undefined;
+}
+
+function parseLiveAgentActivityState(raw: unknown): LiveAgentActivityState | undefined {
+  const s = asString(raw)?.toLowerCase();
+  if (s === 'working' || s === 'waiting_user' || s === 'idle') {
+    return s;
+  }
+  return undefined;
+}
+
+export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] {
   const root = asRecord(payload);
   // the list under any of the names the gateway uses (owner 12-13: AI agents were sent and not read)
   const named = ['sessions', 'items', 'rows', 'live_sessions', 'live', 'agents', 'data'].map((k) => root[k]);
@@ -363,7 +524,7 @@ export function normalizeLiveSessionsPayload(payload: unknown): OrchestraAgentSe
       ) as unknown[] | undefined) ??
       []);
 
-  const out: OrchestraAgentSession[] = [];
+  const out: RichLiveAgent[] = [];
   const seen = new Set<string>();
   for (const item of rawList) {
     const obj = asRecord(item);
@@ -387,19 +548,61 @@ export function normalizeLiveSessionsPayload(payload: unknown): OrchestraAgentSe
       return undefined;
     };
     const updatedAt = when(obj.moved_at) ?? when(obj.updated_at) ?? when(obj.last_activity_at);
+    const device = parseLiveAgentDevice(obj);
+    const { project, projectInfo } = parseLiveAgentProject(obj, device);
+    const tandem = parseLiveAgentTandem(obj);
+    const actions = parseLiveAgentActions(obj);
+    const access = parseLiveAgentAccess(obj);
+    const topLimits =
+      obj.limits && typeof obj.limits === 'object' && !Array.isArray(obj.limits)
+        ? (obj.limits as Record<string, unknown>)
+        : access?.limits;
+    const needs_user = typeof obj.needs_user === 'boolean' ? obj.needs_user : undefined;
+    const busy = typeof obj.busy === 'boolean' ? obj.busy : undefined;
+    const locality = parseLiveAgentLocality(obj.locality);
+    const is_local_device =
+      typeof obj.is_local_device === 'boolean' ? obj.is_local_device : undefined;
+    const location_label = asString(obj.location_label);
+    const activity_state = parseLiveAgentActivityState(obj.activity_state);
+    const current_activity = asString(obj.current_activity);
+    let state = normalizeAgentState(obj.state ?? obj.status);
+    if (needs_user === true || activity_state === 'waiting_user') {
+      state = 'wait';
+    } else if ((busy === true || activity_state === 'working') && state === 'idle') {
+      state = 'work';
+    }
+    const surface = asString(obj.surface) ?? (asString(obj.kind) === 'mcp' ? 'mcp' : undefined);
+    const mode = asString(obj.mode) ?? asString(obj.role) ?? tandem?.role ?? asString(obj.kind);
+    const explicitCategory = parseLiveAgentCategory(obj.category);
+    const category =
+      explicitCategory ??
+      resolveAgentCategory({
+        id,
+        surface,
+        kind: asString(obj.kind),
+        mode,
+        device,
+        access,
+      });
+    const step = asString(obj.step) ?? (typeof obj.step === 'number' ? String(obj.step) : undefined);
+    const summary = asString(obj.summary);
+    const machine_id = asString(obj.machine_id) ?? device?.machine_id;
+    const can_poke =
+      actions?.can_poke ?? (typeof obj.can_poke === 'boolean' ? obj.can_poke : undefined);
 
     out.push({
       id,
       name: asString(obj.name) ?? asString(obj.agent_name),
       title: asString(obj.title) ?? asString(obj.label) ?? asString(obj.about),
-      surface: asString(obj.surface) ?? (asString(obj.kind) === 'mcp' ? 'mcp' : undefined),
-      state: normalizeAgentState(obj.state ?? obj.status),
+      surface,
+      state,
       task:
         asString(obj.task) ??
-        asString(obj.summary) ??
+        current_activity ??
+        summary ??
         asString(obj.last_request),
-      project: asString(obj.project) ?? asString(obj.workspace) ?? asString(obj.repo),
-      roomName: asString(obj.room_name) ?? asString(obj.roomName),
+      project,
+      roomName: asString(obj.room_name) ?? asString(obj.roomName) ?? tandem?.room_name,
       done,
       all,
       progress:
@@ -411,18 +614,36 @@ export function normalizeLiveSessionsPayload(payload: unknown): OrchestraAgentSe
       moved_at: updatedAt,
       updatedAt,
       online: typeof obj.online === "boolean" ? obj.online : true,
-      mode: asString(obj.mode) ?? asString(obj.role) ?? asString(obj.kind),
+      mode,
       source: "live-sessions",
+      category,
+      ...(locality ? { locality } : {}),
+      ...(is_local_device !== undefined ? { is_local_device } : {}),
+      ...(location_label ? { location_label } : {}),
+      ...(device ? { device } : {}),
+      ...(machine_id ? { machine_id } : {}),
+      ...(busy !== undefined ? { busy } : {}),
+      ...(needs_user !== undefined ? { needs_user } : {}),
+      ...(activity_state ? { activity_state } : {}),
+      ...(current_activity ? { current_activity } : {}),
+      ...(step ? { step } : {}),
+      ...(summary ? { summary } : {}),
+      ...(projectInfo ? { projectInfo } : {}),
+      ...(tandem ? { tandem } : {}),
+      ...(actions ? { actions } : {}),
+      ...(access ? { access } : {}),
+      ...(can_poke !== undefined ? { can_poke } : {}),
+      ...(topLimits ? { limits: topLimits } : {}),
     });
   }
   return out;
 }
 
 export function mergeAgentSessions(
-  baseAgents: OrchestraAgentSession[],
-  liveAgents: OrchestraAgentSession[]
-): OrchestraAgentSession[] {
-  const byId = new Map<string, OrchestraAgentSession>();
+  baseAgents: RichLiveAgent[],
+  liveAgents: RichLiveAgent[]
+): RichLiveAgent[] {
+  const byId = new Map<string, RichLiveAgent>();
 
   for (const agent of baseAgents) {
     byId.set(agent.id, { ...agent, source: agent.source ?? "rooms" });
@@ -437,30 +658,54 @@ export function mergeAgentSessions(
 
     const mergedUpdatedAt = Math.max(existing.updatedAt ?? 0, live.updatedAt ?? 0) || undefined;
     // the live row is the fresher fact (owner 12-13: a working AI agent showed as waiting from its room record):
-    // working in the live list wins; otherwise the live state fills an idle one
+    // needs_user/wait, working or failed in the live list wins; otherwise the live state fills an idle one
     const mergedState =
-      live.state === "work" ? "work" : existing.state === "idle" && live.state !== "idle" ? live.state : existing.state;
+      live.needs_user === true || live.activity_state === "waiting_user"
+        ? "wait"
+        : live.state === "work" || live.activity_state === "working"
+          ? "work"
+          : existing.state === "idle" && live.state !== "idle"
+            ? live.state
+            : existing.state;
 
     byId.set(live.id, {
       ...existing,
       name: existing.name ?? live.name,
       title: existing.title ?? live.title,
-      surface: existing.surface ?? live.surface,
+      surface: live.surface ?? existing.surface,
       state: mergedState,
-      task: existing.task ?? live.task,
-      project: existing.project ?? live.project,
-      roomName: existing.roomName ?? live.roomName,
+      task: live.task ?? existing.task,
+      project: live.project ?? existing.project,
+      roomName: live.roomName ?? existing.roomName,
       done: existing.done ?? live.done,
       all: existing.all ?? live.all,
       progress: existing.progress ?? live.progress,
-      need: existing.need ?? live.need,
-      needs: existing.needs ?? live.needs,
-      error: existing.error ?? live.error,
+      need: live.need ?? existing.need,
+      needs: live.needs ?? existing.needs,
+      error: live.error ?? existing.error,
       moved_at: mergedUpdatedAt,
       updatedAt: mergedUpdatedAt,
       online: live.online ?? existing.online,
       mode: existing.mode ?? live.mode,
       source: "merged",
+      category: live.category ?? existing.category,
+      locality: live.locality ?? existing.locality,
+      is_local_device: live.is_local_device ?? existing.is_local_device,
+      location_label: live.location_label ?? existing.location_label,
+      device: live.device ?? existing.device,
+      machine_id: live.machine_id ?? existing.machine_id,
+      busy: live.busy ?? existing.busy,
+      needs_user: live.needs_user ?? existing.needs_user,
+      activity_state: live.activity_state ?? existing.activity_state,
+      current_activity: live.current_activity ?? existing.current_activity,
+      step: live.step ?? existing.step,
+      summary: live.summary ?? existing.summary,
+      projectInfo: live.projectInfo ?? existing.projectInfo,
+      tandem: live.tandem ?? existing.tandem,
+      actions: live.actions ?? existing.actions,
+      access: live.access ?? existing.access,
+      can_poke: live.can_poke ?? existing.can_poke,
+      limits: live.limits ?? existing.limits,
     });
   }
 
@@ -817,7 +1062,7 @@ export class VerificationApiClient {
    * Returns merged active Temporal agent sessions + open tab sessions for the
    * authenticated user. Gracefully returns [] on 404/405 pre-deploy.
    */
-  async listLiveAgentSessions(): Promise<OrchestraAgentSession[]> {
+  async listLiveAgentSessions(): Promise<RichLiveAgent[]> {
     try {
       const raw = await this.request<unknown>('/v1/agents/live-sessions', { method: 'GET' });
       return normalizeLiveSessionsPayload(raw);
@@ -834,7 +1079,7 @@ export class VerificationApiClient {
    * and merges live user sessions from GET /v1/agents/live-sessions.
    */
   async getAgentsOverview(): Promise<{
-    agents: OrchestraAgentSession[];
+    agents: RichLiveAgent[];
     rooms: OrchestraRoomSummary[];
   }> {
     // The rooms come from their own door (/v1/agents/rooms); /v1/agents is the live graph of agents and has no
@@ -1139,10 +1384,18 @@ export const buildPreviewVerificationSnapshot = createPreviewVerificationSnapsho
  * An agent that moved in the last two minutes is working (owner 12-13: "I do not see you two in Working"): the
  * stored state of an AI agent session lags while its steps go on; the last move is the fact.
  */
-export function withLiveState(agents: OrchestraAgentSession[], nowSec = Date.now() / 1000): OrchestraAgentSession[] {
+export function withLiveState(agents: RichLiveAgent[], nowSec = Date.now() / 1000): RichLiveAgent[] {
   return agents.map((a) => {
+    if (a.needs_user === true || a.activity_state === 'waiting_user') {
+      return a.state === 'wait' ? a : { ...a, state: 'wait' };
+    }
     const moved = a.moved_at ?? a.updatedAt;
-    if (a.state === 'idle' && typeof moved === 'number' && nowSec - (moved > 1e12 ? moved / 1000 : moved) < 120) {
+    if (
+      a.state === 'idle' &&
+      (a.busy === true ||
+        a.activity_state === 'working' ||
+        (typeof moved === 'number' && nowSec - (moved > 1e12 ? moved / 1000 : moved) < 120))
+    ) {
       return { ...a, state: 'work' };
     }
     return a;

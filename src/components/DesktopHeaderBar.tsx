@@ -44,7 +44,10 @@ import { NotificationBell } from '@imperal/ui-kit/shell';
 import { desktopBellSource } from '../lib/bellSource';
 import { ConnectionBadge } from './ConnectionBadge';
 import { requestOpenAgentsTarget } from '../lib/agentsNavigation';
+import { requestOpenAgentChat } from '../lib/openAgentRequest';
 import { UnifiedSessionsHubDesktop } from './UnifiedSessionsHubDesktop';
+import { buildTrayAgentsPayload, useLocalMachineContext } from '../lib/liveAgents';
+import { useLocalAgentSessionIds } from '../features/conversations/agentSessionsStore';
 import { HeaderBar } from '@imperal/ui-kit/shell';
 import { ByollmQuickControlDesktop } from './ByollmQuickControlDesktop';
 import { type SessionsHubBackgroundTask, type SessionsHubTab, type SessionsHubConnectedSession } from '@imperal/ui-kit/work';
@@ -577,6 +580,8 @@ export const DesktopHeaderBar: React.FC = () => {
 
   // the tray's Tasks line: everything that runs now - this computer (agent commands, tools, jobs) and the cloud
   const localWork = useLocalWork(!isPreviewRuntime());
+  const localSessionIds = useLocalAgentSessionIds();
+  const localMachineCtx = useLocalMachineContext(localSessionIds);
   useEffect(() => {
     if (isPreviewRuntime()) return;
     const cloudRunning = activeTasks.filter((task) =>
@@ -587,6 +592,18 @@ export const DesktopHeaderBar: React.FC = () => {
       held: localWork.held.length,
     }).catch(() => {});
   }, [localWork, activeTasks]);
+
+  // Sync canonical live agents (strictly split into local vs cloud/other machines) to the native OS system tray
+  useEffect(() => {
+    if (isPreviewRuntime() || !isTauriEnvironment()) return;
+    if (!user) {
+      invokeCommand('tray_set_agents_state', { agents: [], signed_out: true }).catch(() => {});
+      return;
+    }
+    if (verification.loading && verification.agents.length === 0) return;
+    const payload = buildTrayAgentsPayload(verification.agents, localMachineCtx);
+    invokeCommand('tray_set_agents_state', { agents: payload, signed_out: false }).catch(() => {});
+  }, [user, verification.loading, verification.agents, localMachineCtx]);
 
   const securityPendingCount = verification.pendingConfirmations.length;
 
@@ -974,7 +991,7 @@ export const DesktopHeaderBar: React.FC = () => {
                   <span className="font-semibold text-body truncate">
                     {isByollmActive ? activeProviderLabel : 'Imperal AI'}
                   </span>
-                  <span className="text-2xs text-muted truncate">
+                  <span className="hidden lg:inline text-2xs text-muted truncate">
                     {isByollmActive
                       ? activeModelShort || (tx('desktopHeaderBar.own_key'))
                       : tx('desktopHeaderBar.auto')}
@@ -1085,6 +1102,7 @@ export const DesktopHeaderBar: React.FC = () => {
                   <UnifiedSessionsHubDesktop
                     agents={verification.agents}
                     rooms={verification.rooms}
+                    localSessionIds={localSessionIds}
                     connectedSessions={connectedSessions}
                     backgroundTasks={activeTasks}
                     initialTab={hubTab}
@@ -1108,6 +1126,11 @@ export const DesktopHeaderBar: React.FC = () => {
                         loadBackgroundActivity(),
                         verification.refresh(),
                       ]);
+                    }}
+                    onOpenAgentChat={(agent) => {
+                      setOpenMenu(null);
+                      setActiveNav('conversation');
+                      if (agent?.id) requestOpenAgentChat(agent.id);
                     }}
                     onSelectAgent={(agent) => {
                       setOpenMenu(null);
@@ -1178,7 +1201,7 @@ export const DesktopHeaderBar: React.FC = () => {
                 ) : (
                   <Zap className="h-3 w-3 shrink-0" />
                 )}
-                <span className="hidden md:inline">
+                <span className="hidden lg:inline">
                   {twoStep.enabled ? (tx('desktopHeaderBar.asks_first')) : tx('desktopHeaderBar.no_asking')}
                 </span>
               </Button>
@@ -1396,7 +1419,7 @@ export const DesktopHeaderBar: React.FC = () => {
                   void refreshWallet?.();
                   openBilling?.();
                 }}
-                className="hidden sm:inline-flex font-mono whitespace-nowrap"
+                className="hidden lg:inline-flex font-mono whitespace-nowrap"
                 leading={<Coins className={`h-3 w-3 shrink-0 ${balance <= 0 ? 'text-danger' : 'text-primary'}`} />}
                 title={`${tx('desktopHeaderBar.balance')}: ${balance.toLocaleString()} ${tx('desktopHeaderBar.credits')}${
                   wallet?.plan ? ` · ${wallet.plan}` : ''
@@ -1468,7 +1491,7 @@ export const DesktopHeaderBar: React.FC = () => {
                 // the version with the same click as the old header mark (owner 12-18): installs a ready update,
                 // otherwise checks now; the menu opens again so the answer is seen in this very line
                 {
-                  label: versionCheck.note || versionCheck.actionLabel,
+                  label: versionCheck.buttonLabel,
                   icon: <RefreshCw className={`h-3.5 w-3.5 ${versionCheck.isReady ? 'text-primary' : 'text-muted'} ${versionCheck.busy ? 'animate-spin' : ''}`} />,
                   shortcut: versionCheck.downloading
                     ? `v${versionCheck.version} ↓${versionCheck.pct != null ? `${versionCheck.pct}%` : ''}`

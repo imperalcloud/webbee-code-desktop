@@ -84,6 +84,7 @@ pub fn run() {
             tray::set_app_badge,
             tray::tray_set_tasks_state,
             tray::tray_set_remote_state,
+            tray::tray_set_agents_state,
             lifecycle::app_quit_now,
             lifecycle::app_hide_main,
             lifecycle::app_quit_seen,

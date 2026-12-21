@@ -12,6 +12,7 @@ pub struct MobileRuntimeInfo {
     pub platform: String,
     pub panel_url: String,
     pub mode: String,
+    pub device_id: String,
 }
 
 #[tauri::command]
@@ -136,5 +137,6 @@ pub fn get_desktop_info() -> MobileRuntimeInfo {
         platform: std::env::consts::OS.to_string(),
         panel_url: settings.panel_url,
         mode: "native_mobile".to_string(),
+        device_id: crate::keychain::device_id(),
     }
 }

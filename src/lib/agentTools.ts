@@ -42,12 +42,31 @@ export function useAgentTools() {
     };
   }, []);
 
-  const update = useCallback(async () => {
+  const update = useCallback(async (): Promise<AgentToolsState | null> => {
     setPressed(true);
     try {
-      setSt(await invokeCommand<AgentToolsState>('agent_tools_update'));
-    } catch {
-      // the state event already says what happened
+      const next = await invokeCommand<AgentToolsState>('agent_tools_update');
+      setSt(next);
+      return next;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      let fallback: AgentToolsState | null = null;
+      setSt((prev) => {
+        fallback = prev
+          ? { ...prev, updating: false, state: 'failed', last_error: prev.last_error || msg }
+          : {
+              state: 'failed',
+              version: '',
+              versions: {},
+              packages: [],
+              own_mcp_version: '',
+              updating: false,
+              last_error: msg,
+              installed: false,
+            };
+        return fallback;
+      });
+      return fallback;
     } finally {
       setPressed(false);
     }

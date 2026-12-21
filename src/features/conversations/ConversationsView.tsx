@@ -51,6 +51,8 @@ import {
   ShieldCheck,
   Network,
   Download,
+  Laptop,
+  Cloud,
 } from 'lucide-react';
 import type { CloudAgency, CloudRole, CloudShareRecord, FilePlace, ShareRight } from '@imperal/ui-kit/work';
 import {
@@ -100,7 +102,19 @@ const isCloudBookkeeping = (tool: string) => /^intel_sync_(local|remote)$/.test(
 import { agentDisplayName, agentStateWord, agentWhere, isPersonChat } from '@imperal/ui-kit/work';
 import { HiveHome } from '@imperal/ui-kit/work';
 import { useLiveCenterOptional } from '../verification/LiveCenter';
-import { requestOpenAgent } from '../../lib/openAgentRequest';
+import {
+  OPEN_AGENT_CHAT_EVENT,
+  requestOpenAgent,
+  takeOpenAgentChatRequest,
+} from '../../lib/openAgentRequest';
+import { LiveAgentCard } from '../../components/LiveAgentCard';
+import {
+  classifyAgentLocation,
+  resolveAgentCategory,
+  useLocalMachineContext,
+  type RichLiveAgent,
+  type SessionLocationInfo,
+} from '../../lib/liveAgents';
 import { createProject, projectShareTarget, removeProject, renameProject } from './projectActions';
 import { CHAT_COLUMN } from '@imperal/ui-kit/work';
 import { AgentMessageCard } from '@imperal/ui-kit/work';
@@ -2289,6 +2303,65 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       window.removeEventListener(WEBBEE_NOTIFICATION_CLICK_EVENT, onNotificationClick);
     };
   }, [applyNotificationTarget]);
+
+  // 1-click open of any live agent from OS tray, Activity Hub, or left Agents sidebar:
+  // opens matching local Desktop agent tab first, else its cloud conversation thread, else Agents Room selected.
+  const openLiveAgentById = useCallback(
+    (agentId: string) => {
+      const id = (agentId || '').trim();
+      if (!id) return;
+      const tail = id.split('-').pop() || id;
+      if (enableLocalCoding) {
+        const matchedLocal = agentSessionsRef.current.find((s) => {
+          const cid = agentCloudId(s);
+          return (
+            s.id === id ||
+            s.remoteSessionId === id ||
+            s.activeRunId === id ||
+            cid === id ||
+            (tail.length >= 8 && (s.id.endsWith(tail) || (cid ? cid.endsWith(tail) : false)))
+          );
+        });
+        if (matchedLocal) {
+          setActiveAgentId(matchedLocal.id);
+          if (matchedLocal.project) onSelectProject?.(matchedLocal.project);
+          setDrawerOpen(false);
+          return;
+        }
+      }
+      const chat = conversationsRef.current.find(
+        (c) => c.id === id || (tail.length >= 8 && c.id.endsWith(tail))
+      );
+      if (chat) {
+        setActiveAgentId(null);
+        setSelectedConv(chat);
+        setDrawerOpen(false);
+        return;
+      }
+      requestOpenAgent(id);
+      if (onNavigate) onNavigate('agents');
+      else shell?.setActiveNav?.('agents');
+    },
+    [enableLocalCoding, onNavigate, onSelectProject, shell]
+  );
+
+  useEffect(() => {
+    const pendingAgentId = takeOpenAgentChatRequest();
+    if (pendingAgentId) {
+      openLiveAgentById(pendingAgentId);
+    }
+    const onOpenAgentChat = (evt: Event) => {
+      const detail = (evt as CustomEvent<string>).detail;
+      takeOpenAgentChatRequest();
+      if (typeof detail === 'string' && detail.trim()) {
+        openLiveAgentById(detail);
+      }
+    };
+    window.addEventListener(OPEN_AGENT_CHAT_EVENT, onOpenAgentChat);
+    return () => {
+      window.removeEventListener(OPEN_AGENT_CHAT_EVENT, onOpenAgentChat);
+    };
+  }, [openLiveAgentById]);
 
   useEffect(() => {
     if (selectedConv?.id) {
@@ -4527,9 +4600,29 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     );
   };
 
+  // Canonical machine identity SSoT for local-vs-cloud agent split in the left Agents sidebar
+  const localAgentIdsForCtx = useMemo(() => {
+    const ids: string[] = [];
+    for (const s of enableLocalCoding ? agentSessions : []) {
+      if (s.id) ids.push(s.id);
+      if (s.remoteSessionId) ids.push(s.remoteSessionId);
+      if (s.activeRunId) ids.push(s.activeRunId);
+      const cid = agentCloudId(s);
+      if (cid) ids.push(cid);
+    }
+    return ids;
+  }, [enableLocalCoding, agentSessions]);
+  const localMachineCtx = useLocalMachineContext(localAgentIdsForCtx);
+
   // one agent card, the same in the Agents section and inside a project's folder (owner 12-16: the agents in a
   // project keep their card - its look and what it can do - and stand apart from the chats around them)
-  type OtherAgent = { id: string; name: string; resident?: Resident };
+  type OtherAgent = {
+    id: string;
+    name: string;
+    agent: RichLiveAgent;
+    location: SessionLocationInfo;
+    active?: boolean;
+  };
   const agentCardClass = (active: boolean, _inProject?: boolean) =>
     // a flat row like every other row of the list; the open one wears the selected state (owner 12-16: calm, flat lists)
     `group item-interactive border px-2.5 py-1.5 select-none ${active ? 'state-selected' : 'border-transparent'}`;
@@ -4654,31 +4747,30 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   };
 
   const renderOtherAgentCard = (o: OtherAgent, opts: { inProject?: boolean } = {}) => (
-    <button
+    <LiveAgentCard
       key={`other_${o.id}`}
-      type="button"
-      data-testid={opts.inProject ? `project-agent-other-${o.id}` : `agent-other-${o.id}`}
+      testId={opts.inProject ? `project-agent-other-${o.id}` : `agent-other-${o.id}`}
+      agent={o.agent}
+      location={o.location}
+      compact
+      active={Boolean(o.active)}
       onPointerDown={(e) => startAgentPointerDrag(e, o.id, o.name)}
-      onClick={() =>
-        Date.now() < suppressConvClickUntilRef.current
-          ? undefined
-          : o.resident?.onOpen
-            ? o.resident.onOpen()
-            : (requestOpenAgent(o.id), onNavigate ? onNavigate('agents') : shell?.setActiveNav?.('agents'))
-      }
-      title={o.resident?.fullName || o.name}
-      className={`w-full flex items-center gap-1.5 text-left ${agentCardClass(Boolean(o.resident?.active), Boolean(opts.inProject))}`}
-    >
-      <HiveCell resident={o.resident || { id: o.id, name: o.name, kind: 'agent', state: 'idle' }} size={opts.inProject ? 20 : 16} />
-      <span className="flex-1 min-w-0 truncate text-xs font-medium text-body">{o.name}</span>
-      <span className={`shrink-0 text-2xs tabular-nums ${agentStateInk(o.resident?.state)}`}>
-        {agentStateWord(o.resident?.state, o.resident?.movedAt)}
-      </span>
-    </button>
+      onPrimaryClick={() => {
+        if (Date.now() < suppressConvClickUntilRef.current) return;
+        openLiveAgentById(o.id);
+      }}
+      onOpenChat={() => openLiveAgentById(o.id)}
+      onSelectAgent={() => {
+        requestOpenAgent(o.id);
+        if (onNavigate) onNavigate('agents');
+        else shell?.setActiveNav?.('agents');
+      }}
+      onAfterPoke={() => void live?.refresh?.()}
+    />
   );
 
-  // a project's agents for its folder: the ones on this computer as their full cards, the rest (cloud, MCP) by
-  // their share
+  // a project's agents for its folder: the ones on this computer as their full cards, the rest (local CLI/MCP, cloud, shared)
+  // enriched from GET /v1/agents/live-sessions via LiveAgentCard
   const agentsOfProject = (projectId: string): { local: AgentSessionRuntimeState[]; others: OtherAgent[] } => {
     const shares = agentSharesOfProject(projectId);
     // an agent of this computer put here before the cloud knew it (joinProject) is in the project already
@@ -4688,39 +4780,109 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     const idsOf = (a: AgentSessionRuntimeState) => [a.remoteSessionId, a.id, a.activeRunId, agentCloudId(a)].filter(Boolean) as string[];
     const local = enableLocalCoding ? agentSessions.filter((a) => joining(a) || idsOf(a).some((id) => granted.has(id))) : [];
     const localIds = new Set(local.flatMap(idsOf));
-    const others = shares
+    const openId = activeAgentId || selectedConv?.id || '';
+    const openTail = openId ? openId.split('-').pop() || openId : '';
+    const liveById = new Map((live?.agents ?? []).map((g) => [g.id, g]));
+    const others: OtherAgent[] = shares
       .filter((sh) => !localIds.has(sh.grantee_id))
       .map((sh) => {
-        const name = (sh.grantee_label || sh.grantee_id).replace(/@.*/, '');
-        const found = residents.find((r) => r.sessionId === sh.grantee_id || r.id === `cloud_${sh.grantee_id}`);
+        const liveAgent = liveById.get(sh.grantee_id);
+        const fallbackName = (sh.grantee_label || sh.grantee_id).replace(/@.*/, '');
+        const agentRecord: RichLiveAgent = liveAgent || {
+          id: sh.grantee_id,
+          name: fallbackName,
+          state: 'idle',
+          category: sh.grantee_id.startsWith('mcp-') ? 'mcp' : 'cloud',
+          surface: sh.grantee_id.startsWith('mcp-') ? 'mcp' : 'cloud',
+        };
+        const location = classifyAgentLocation(agentRecord, localMachineCtx);
+        const active = Boolean(
+          openId && (sh.grantee_id === openId || (openTail.length >= 8 && sh.grantee_id.endsWith(openTail)))
+        );
         return {
           id: sh.grantee_id,
-          name,
-          resident: found || {
-            id: `cloud_${sh.grantee_id}`,
-            name,
-            kind: 'agent' as const,
-            state: 'idle' as const,
-            where: sh.grantee_id.startsWith('mcp-') ? ('mcp' as const) : ('cloud' as const),
-          },
+          name: agentRecord.name || agentRecord.title || fallbackName,
+          agent: agentRecord,
+          location,
+          active,
         };
       });
     return { local, others };
   };
 
-  // the agents in no project - the sidebar's "Unassigned agents" and the project space's "can be added" (one rule)
-  const unassignedAgents = (): { local: AgentSessionRuntimeState[]; others: OtherAgent[]; any: boolean } => {
+  // the agents in no project - strictly split into local (on this computer) vs cloud/other machines via SSoT
+  const unassignedAgents = (): {
+    local: AgentSessionRuntimeState[];
+    localOthers: OtherAgent[];
+    cloudOthers: OtherAgent[];
+    others: OtherAgent[];
+    any: boolean;
+  } => {
     const inSomeProject = new Set(chatProjects.flatMap((p) => agentSharesOfProject(p.id).map((sh) => sh.grantee_id)));
-    const allOthers: OtherAgent[] = residents
-      .filter((r) => r.id.startsWith('cloud_'))
-      .map((r) => ({ id: r.id.replace(/^cloud_/, ''), name: r.name, resident: r }));
+    const localTabIds = new Set<string>();
+    for (const a of enableLocalCoding ? agentSessions : []) {
+      for (const id of [a.remoteSessionId, a.id, a.activeRunId, agentCloudId(a)]) {
+        if (id) localTabIds.add(id);
+      }
+    }
+    const q = search.trim().toLowerCase();
+    const openId = activeAgentId || selectedConv?.id || '';
+    const openTail = openId ? openId.split('-').pop() || openId : '';
+    const stateRank: Record<string, number> = { wait: 0, fail: 1, work: 2, idle: 3 };
+
+    const allOthers: OtherAgent[] = [];
+    const seen = new Set<string>();
+    for (const g of live?.agents ?? []) {
+      if (!g.id || seen.has(g.id) || localTabIds.has(g.id)) continue;
+      const category = resolveAgentCategory(g);
+      // Personal 1-on-1 Webbee chats (web/telegram/ios) are not separate agents; real mcp/terminal/desktop/shared agents always stay
+      if (category === 'cloud' && isPersonChat(g) && !g.tandem && !g.access) continue;
+      seen.add(g.id);
+      const location = classifyAgentLocation(g, localMachineCtx);
+      const displayName = (g.name || g.title || agentDisplayName(g) || g.id).trim();
+      if (q) {
+        const hay = [
+          displayName,
+          g.projectInfo?.name,
+          g.project,
+          g.task,
+          g.step,
+          g.summary,
+          g.tandem?.room_name,
+          g.roomName,
+          g.device?.name,
+          g.device?.host,
+          location.category,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      const active = Boolean(openId && (g.id === openId || (openTail.length >= 8 && g.id.endsWith(openTail))));
+      allOthers.push({ id: g.id, name: displayName, agent: g, location, active });
+    }
+    allOthers.sort(
+      (a, b) =>
+        (stateRank[a.agent.state] ?? 3) - (stateRank[b.agent.state] ?? 3) ||
+        (b.agent.updatedAt ?? 0) - (a.agent.updatedAt ?? 0)
+    );
+
     const local = filteredAgentSessions.filter(
       (a) =>
         !(a.joinProject && chatProjects.some((p) => p.id === a.joinProject?.id)) &&
         ![a.remoteSessionId, a.id, a.activeRunId, agentCloudId(a)].some((id) => id && inSomeProject.has(id))
     );
-    const others = allOthers.filter((o) => !inSomeProject.has(o.id) && !(o.resident?.sessionId && inSomeProject.has(o.resident.sessionId)));
-    return { local, others, any: filteredAgentSessions.length + allOthers.length > 0 };
+    const unassignedOthers = allOthers.filter((o) => !inSomeProject.has(o.id));
+    const localOthers = unassignedOthers.filter((o) => o.location.isLocal);
+    const cloudOthers = unassignedOthers.filter((o) => !o.location.isLocal);
+    return {
+      local,
+      localOthers,
+      cloudOthers,
+      others: unassignedOthers,
+      any: filteredAgentSessions.length + allOthers.length > 0,
+    };
   };
 
   // a project chosen in the sidebar: the sidebar shows only that project and the centre its space, with what can be
@@ -5100,10 +5262,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           {/* the agents' own section only when there are agents: making one is the "Agent" button and "+ agent" in
               "Who is with you now" (owner 12-14: three ways to start an agent were on screen at once) */}
           {(() => {
-            // the agents in no project (owner 12-16: "Unassigned agents", like the unassigned chats - an agent given
-            // to a project is shown only inside its folder, never twice); they can be dragged into a project
-            const { local: unassignedLocal, others, any: anyAgents } = unassignedAgents();
-            const total = unassignedLocal.length + others.length;
+            // Canonical SSoT split: agents on THIS computer (Desktop tabs + local CLI/MCP) vs Cloud & other machines.
+            // An agent assigned to a project lives inside its project folder, never duplicated here.
+            const { local: unassignedLocal, localOthers, cloudOthers, any: anyAgents } = unassignedAgents();
+            const hasLocalAgents = unassignedLocal.length > 0 || localOthers.length > 0;
+            const total = unassignedLocal.length + localOthers.length + cloudOthers.length;
             const titled = chatProjects.length > 0;
             // inside a project the sidebar shows only the project (its agents are in its folder, never twice)
             if (projectMode || !anyAgents || !(selectedRoomId === 'all' || agentsFilterOn)) return null;
@@ -5138,10 +5301,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   {tx('conversationsView.every_agent_is_in_a')}
                 </div>
               )}
-              {unassignedLocal.length > 0 && others.length > 0 && (
-                <div className="px-1.5 pt-2 pb-0.5 text-2xs font-medium uppercase tracking-widest text-subtle">{tx('conversationsView.on_this_computer')}</div>
+              {hasLocalAgents && (cloudOthers.length > 0 || localOthers.length > 0) && (
+                <div
+                  data-testid="sidebar-agents-group-local"
+                  className="px-1.5 pt-2 pb-0.5 text-2xs font-medium uppercase tracking-widest text-subtle flex items-center gap-1"
+                >
+                  <Laptop className="h-3 w-3 text-success shrink-0" />
+                  <span>{tx('liveAgents.on_this_computer')}</span>
+                </div>
               )}
-              {unassignedLocal.length === 0 ? (others.length > 0 || filteredAgentSessions.length > 0 ? null :
+              {!hasLocalAgents ? (cloudOthers.length > 0 || filteredAgentSessions.length > 0 ? null :
                 <Button
                   onClick={() => void handleDeployAgentInPickedFolder()}
                   className="text-sm mx-0.5 text-left"
@@ -5155,21 +5324,23 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   </div>
                 </Button>
               ) : (
-                unassignedLocal.map((sess) => renderAgentCard(sess))
+                <>
+                  {unassignedLocal.map((sess) => renderAgentCard(sess))}
+                  {localOthers.map((o) => renderOtherAgentCard(o))}
+                </>
               )}
-              {/* where each agent lives, said once per group (owner 12-14: local, cloud and MCP agents told apart) */}
-              {(['cloud', 'mcp'] as const).map((where) => {
-                const rows = others.filter((o) => (o.resident?.where || 'cloud') === where);
-                if (!rows.length) return null;
-                return (
-                  <React.Fragment key={where}>
-                    <div className="px-1.5 pt-2 pb-0.5 text-2xs font-medium uppercase tracking-widest text-subtle">
-                      {where === 'mcp' ? (tx('conversationsView.outside_agents_mcp')) : tx('conversationsView.in_the_cloud')}
-                    </div>
-                    {rows.map((o) => renderOtherAgentCard(o))}
-                  </React.Fragment>
-                );
-              })}
+              {cloudOthers.length > 0 && (
+                <>
+                  <div
+                    data-testid="sidebar-agents-group-cloud"
+                    className="px-1.5 pt-2 pb-0.5 text-2xs font-medium uppercase tracking-widest text-subtle flex items-center gap-1"
+                  >
+                    <Cloud className="h-3 w-3 text-primary shrink-0" />
+                    <span>{tx('liveAgents.cloud_and_other_machines')}</span>
+                  </div>
+                  {cloudOthers.map((o) => renderOtherAgentCard(o))}
+                </>
+              )}
               </>)}
             </div>
             );

@@ -1,8 +1,10 @@
+import { useEffect, useState } from 'react';
 import { accountTotals, EMPTY_TOTALS, feedWorkMs, type SessionTotals } from '../../lib/sessionTotals';
 import type { ShareRight } from '@imperal/ui-kit/work';
 import type { AgentMode, AgentTimelineItem, AgentUsage, DesktopSettings, LiveTodoItem, ModelTier, PendingConfirm, WorkspaceProject } from '@imperal/ui-kit/work';
 
 export const AGENT_SESSIONS_STORAGE_KEY = 'webbee_desktop_agent_sessions_v1';
+export const AGENT_SESSIONS_CHANGED_EVENT = 'webbee-local-agent-sessions-changed';
 const MAX_PERSISTED_SESSIONS = 24;
 const MAX_PERSISTED_TIMELINE_ITEMS = 200;
 
@@ -273,9 +275,48 @@ export function savePersistedAgentSessions(sessions: AgentSessionRuntimeState[])
         updatedAt: s.updatedAt,
       }));
     window.localStorage.setItem(AGENT_SESSIONS_STORAGE_KEY, JSON.stringify(payload));
+    window.dispatchEvent(new CustomEvent(AGENT_SESSIONS_CHANGED_EVENT));
   } catch {
     // ignore quota / storage errors
   }
+}
+
+/**
+ * Collect every cloud/local identifier belonging to Desktop agent sessions opened on THIS computer,
+ * so the OS tray, Activity Hub, and sidebar classify them strictly as local (never under Cloud).
+ */
+export function getPersistedLocalSessionIds(): string[] {
+  const sessions = loadPersistedAgentSessions();
+  const ids = new Set<string>();
+  for (const s of sessions) {
+    if (s.id?.trim()) ids.add(s.id.trim());
+    if (s.remoteSessionId?.trim()) ids.add(s.remoteSessionId.trim());
+    if (s.activeRunId?.trim()) ids.add(s.activeRunId.trim());
+  }
+  return Array.from(ids);
+}
+
+/** Reactive hook returning all local Desktop agent session identifiers on this machine. */
+export function useLocalAgentSessionIds(): string[] {
+  const [ids, setIds] = useState<string[]>(() => getPersistedLocalSessionIds());
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sync = () => {
+      const next = getPersistedLocalSessionIds();
+      setIds((prev) =>
+        prev.length === next.length && prev.every((v, i) => v === next[i]) ? prev : next
+      );
+    };
+    window.addEventListener(AGENT_SESSIONS_CHANGED_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(AGENT_SESSIONS_CHANGED_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  return ids;
 }
 
 

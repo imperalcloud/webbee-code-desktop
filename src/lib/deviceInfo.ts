@@ -40,6 +40,55 @@ interface NativeIdentity {
   os_name?: string;
   os_version?: string;
   device_name?: string;
+  device_id?: string;
+  hostname?: string;
+  cli_device_id?: string;
+  machine_id?: string;
+}
+
+export interface LocalMachineIdentity {
+  deviceId: string | null;
+  cliDeviceId: string | null;
+  machineId: string | null;
+  deviceName: string | null;
+  hostname: string | null;
+}
+
+let cachedMachineIdentityPromise: Promise<LocalMachineIdentity> | null = null;
+
+/** Cached identity of THIS computer from Rust `get_desktop_info` (device_id, machine_id, hostname, CLI/MCP public device_id). */
+export function getLocalMachineIdentity(): Promise<LocalMachineIdentity> {
+  if (!cachedMachineIdentityPromise) {
+    cachedMachineIdentityPromise = (async () => {
+      try {
+        const info = await within(
+          invokeCommand<NativeIdentity & { mode?: string }>('get_desktop_info'),
+          2500,
+          null as (NativeIdentity & { mode?: string }) | null
+        );
+        if (!info) {
+          return { deviceId: null, cliDeviceId: null, machineId: null, deviceName: null, hostname: null };
+        }
+        const clean = (v: unknown, max: number) =>
+          typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null;
+        return {
+          deviceId: clean(info.device_id, 128),
+          cliDeviceId: clean(info.cli_device_id, 128),
+          machineId: clean(info.machine_id, 64),
+          deviceName: clean(info.device_name, 80),
+          hostname: clean(info.hostname, 128),
+        };
+      } catch {
+        return { deviceId: null, cliDeviceId: null, machineId: null, deviceName: null, hostname: null };
+      }
+    })();
+  }
+  return cachedMachineIdentityPromise;
+}
+
+/** Reset cached machine identity (tests only). */
+export function resetLocalMachineIdentityCache(): void {
+  cachedMachineIdentityPromise = null;
 }
 
 /** A nice-to-have answer, or nothing after `ms`: the device's name never holds up a sign-in (owner 12-18, Windows 11:

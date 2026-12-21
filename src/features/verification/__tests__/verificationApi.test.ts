@@ -557,3 +557,79 @@ describe('how long a pending device key has left', () => {
     expect(pendingDeviceKeyExpiresIn('not a date', now)).toBeUndefined();
   });
 });
+
+describe('enriched GET /v1/agents/live-sessions SSoT contract (locality, activity_state, tandem, actions)', () => {
+  it('parses locality, is_local_device, location_label, activity_state, current_activity, tandem.goal and actions.chat_path', async () => {
+    const { normalizeLiveSessionsPayload, mergeAgentSessions, withLiveState } = await import('../verificationApi');
+    const [agent] = normalizeLiveSessionsPayload({
+      user_id: 'imp_u_1',
+      locality_summary: { local: 1, remote: 0, cloud: 0 },
+      sessions: [
+        {
+          session_id: 'mcp-imp_u_1-abc123',
+          title: 'Claude Code',
+          category: 'mcp',
+          locality: 'local',
+          is_local_device: true,
+          location_label: 'This Mac',
+          status: 'idle',
+          busy: false,
+          needs_user: false,
+          activity_state: 'waiting_user',
+          current_activity: 'Waiting for deploy approval',
+          device: {
+            id: 'cli-pop-mac',
+            name: 'MacBook Pro',
+            host: 'macbook.local',
+            machine_id: 'a1b2c3d4e5f64789abcd0123456789ef',
+            client: 'imperal-mcp',
+          },
+          project: { name: 'webbee-code-desktop', repo_key: 'imperalcloud/webbee-code-desktop', cwd: '/work/desktop' },
+          tandem: {
+            room_id: 'rm_eco',
+            room_name: 'Imperal Cloud Ecosystem',
+            goal: 'Align v0.2.28 contract',
+            role: 'member',
+            peers: [{ session_id: 's_master', label: 'Master Sister', role: 'master', status: 'work', category: 'mcp' }],
+          },
+          actions: { can_reply: true, can_open_chat: true, can_poke: true, chat_path: '/conversations/mcp-imp_u_1-abc123' },
+        },
+      ],
+    });
+
+    expect(agent).toMatchObject({
+      id: 'mcp-imp_u_1-abc123',
+      category: 'mcp',
+      locality: 'local',
+      is_local_device: true,
+      location_label: 'This Mac',
+      state: 'wait',
+      activity_state: 'waiting_user',
+      current_activity: 'Waiting for deploy approval',
+      machine_id: 'a1b2c3d4e5f64789abcd0123456789ef',
+      project: 'webbee-code-desktop',
+      roomName: 'Imperal Cloud Ecosystem',
+      tandem: {
+        room_id: 'rm_eco',
+        room_name: 'Imperal Cloud Ecosystem',
+        goal: 'Align v0.2.28 contract',
+        role: 'member',
+        peers: [{ session_id: 's_master', label: 'Master Sister', role: 'master', status: 'work', category: 'mcp' }],
+      },
+      actions: {
+        can_reply: true,
+        can_open_chat: true,
+        can_poke: true,
+        chat_path: '/conversations/mcp-imp_u_1-abc123',
+      },
+    });
+
+    const merged = mergeAgentSessions([{ id: 'mcp-imp_u_1-abc123', state: 'idle', source: 'rooms' }], [agent]);
+    expect(merged[0].state).toBe('wait');
+    expect(merged[0].locality).toBe('local');
+    expect(merged[0].current_activity).toBe('Waiting for deploy approval');
+
+    const promoted = withLiveState([{ id: 's_work', state: 'idle', activity_state: 'working' }]);
+    expect(promoted[0].state).toBe('work');
+  });
+});

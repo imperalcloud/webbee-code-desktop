@@ -23,6 +23,8 @@ pub struct DesktopInfo {
     pub platform: String,
     pub panel_url: String,
     pub mode: String,
+    /// Stable per-installation device identifier (`wdv2-...`) matching `X-Device-Id` / `X-Imperal-Device-Id`.
+    pub device_id: String,
     /// 2026-12-12: what the gateway names this device by ("Webbee Desktop 0.2.4 (macOS 26.2)", label = computer
     /// name). Read from the OS itself: the WebView user agent is frozen at "Mac OS X 10_15_7" on every macOS 11+.
     /// A value the OS does not give is left out, never guessed.
@@ -32,6 +34,17 @@ pub struct DesktopInfo {
     pub os_version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_name: Option<String>,
+    /// POSIX / OS hostname matching `socket.gethostname()` reported by local `imperal-mcp` / `webbee` CLI agents.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hostname: Option<String>,
+    /// Read-only public `device_id` of local CLI/MCP tools on this machine (from `~/.imperal/pop.json`)
+    /// so Desktop can tell local machine agents apart from other machines / cloud without reading any secrets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cli_device_id: Option<String>,
+    /// Canonical machine fingerprint matching `webbee` CLI / `imperal-mcp` (`IOPlatformUUID` on macOS,
+    /// `/etc/machine-id` on Linux, `MachineGuid` on Windows) for deterministic local-vs-remote dedup.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine_id: Option<String>,
 }
 
 /// One short line of a command's stdout, or nothing (missing tool, error, empty answer).
@@ -516,21 +529,207 @@ fn allow_microphone_on_linux(window: &tauri::WebviewWindow) {
     });
 }
 
+/// Cached OS identity (OS name, OS version, computer name) so repeated HTTP requests never re-spawn `sw_vers`/`scutil`/`reg`.
+pub fn cached_device_identity() -> &'static (Option<String>, Option<String>, Option<String>) {
+    static IDENTITY: std::sync::OnceLock<(Option<String>, Option<String>, Option<String>)> =
+        std::sync::OnceLock::new();
+    IDENTITY.get_or_init(device_identity)
+}
+
+/// Cached computer display name (e.g. macOS ComputerName, Windows COMPUTERNAME, Linux hostname).
+pub fn cached_device_name() -> Option<String> {
+    cached_device_identity().2.clone()
+}
+
+/// Cached OS hostname matching Python `socket.gethostname()` used by local `imperal-mcp` and `webbee` CLI agents.
+pub fn local_hostname() -> Option<String> {
+    static HOSTNAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    HOSTNAME
+        .get_or_init(|| {
+            #[cfg(target_os = "macos")]
+            {
+                command_line("/bin/hostname", &[])
+                    .or_else(|| command_line("/usr/sbin/scutil", &["--get", "LocalHostName"]))
+            }
+            #[cfg(target_os = "windows")]
+            {
+                std::env::var("COMPUTERNAME")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            }
+            #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+            {
+                std::fs::read_to_string("/etc/hostname")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| command_line("hostname", &[]))
+            }
+        })
+        .clone()
+}
+
+/// Read-only lookup of the public `device_id` stored by local CLI/MCP tools
+/// (`~/.imperal/pop.json` canonical since imperal-sdk v6.19, fallback `~/.imperal/pop_identity.json`)
+/// so the UI can recognize MCP/terminal agents running on THIS computer without touching any keys or tokens.
+fn extract_public_device_id_from_json(raw: &str) -> Option<String> {
+    let val: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let did = val.get("device_id").and_then(|v| v.as_str())?.trim();
+    if did.len() >= 8
+        && did.len() <= 128
+        && did
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        Some(did.to_string())
+    } else {
+        None
+    }
+}
+
+pub fn local_cli_device_id() -> Option<String> {
+    let dir = dirs::home_dir()?.join(".imperal");
+    for filename in ["pop.json", "pop_identity.json"] {
+        let path = dir.join(filename);
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Some(did) = extract_public_device_id_from_json(&raw) {
+                return Some(did);
+            }
+        }
+    }
+    None
+}
+
+/// Normalize a raw machine UUID/fingerprint identically to Python `webbee.intel.service.machine_id()`
+/// (strip hyphens, lowercase, ASCII alphanumeric/hyphen/underscore, max 32 chars).
+pub(crate) fn normalize_machine_id(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .trim()
+        .trim_matches('"')
+        .chars()
+        .filter(|c| *c != '-')
+        .map(|c| c.to_ascii_lowercase())
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .take(32)
+        .collect();
+    if cleaned.len() >= 8 {
+        Some(cleaned)
+    } else {
+        None
+    }
+}
+
+/// Extract `IOPlatformUUID` from macOS `ioreg -rd1 -c IOPlatformExpertDevice` output,
+/// matching Python `webbee.intel.service.machine_id()` byte-for-byte.
+pub(crate) fn parse_macos_platform_uuid(ioreg_stdout: &str) -> Option<String> {
+    for line in ioreg_stdout.lines() {
+        if line.contains("IOPlatformUUID") {
+            if let Some((_, rhs)) = line.split_once('=') {
+                if let Some(mid) = normalize_machine_id(rhs) {
+                    return Some(mid);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn read_local_machine_id_uncached() -> Option<String> {
+    // 1. Linux `/etc/machine-id` (same primary source as Python CLI/MCP)
+    if let Ok(raw) = std::fs::read_to_string("/etc/machine-id") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            if let Some(mid) = normalize_machine_id(trimmed) {
+                return Some(mid);
+            }
+        }
+    }
+    // 2. macOS hardware UUID (`IOPlatformUUID`)
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("/usr/sbin/ioreg")
+            .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+            .output()
+        {
+            if out.status.success() {
+                let txt = String::from_utf8_lossy(&out.stdout);
+                if let Some(mid) = parse_macos_platform_uuid(&txt) {
+                    return Some(mid);
+                }
+            }
+        }
+    }
+    // 3. Windows `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        if let Ok(out) = std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKLM\SOFTWARE\Microsoft\Cryptography",
+                "/v",
+                "MachineGuid",
+            ])
+            .creation_flags(0x0800_0000)
+            .output()
+        {
+            if out.status.success() {
+                let txt = String::from_utf8_lossy(&out.stdout);
+                if let Some(val) = txt
+                    .lines()
+                    .find(|l| l.trim_start().starts_with("MachineGuid"))
+                    .and_then(|l| l.split_whitespace().last())
+                {
+                    if let Some(mid) = normalize_machine_id(val) {
+                        return Some(mid);
+                    }
+                }
+            }
+        }
+    }
+    // 4. Shared webbee CLI fallback file (`~/.local/share/webbee/machine-id`)
+    if let Some(home) = dirs::home_dir() {
+        let fallback = home
+            .join(".local")
+            .join("share")
+            .join("webbee")
+            .join("machine-id");
+        if let Ok(raw) = std::fs::read_to_string(fallback) {
+            if let Some(mid) = normalize_machine_id(&raw) {
+                return Some(mid);
+            }
+        }
+    }
+    None
+}
+
+/// Cached canonical machine fingerprint matching `webbee` CLI and `imperal-mcp`,
+/// sent as `X-Imperal-Machine-Id` and exposed to Desktop UI for deterministic local-vs-remote dedup.
+pub fn local_machine_id() -> Option<String> {
+    static MACHINE_ID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    MACHINE_ID.get_or_init(read_local_machine_id_uncached).clone()
+}
+
 // off the main thread: on Windows it asks `reg` for the version, and a slow `reg` must never freeze the window or
 // hold up a sign-in (owner 12-18, Windows 11: the QR span forever)
 #[tauri::command(async)]
 pub fn get_desktop_info() -> DesktopInfo {
     let configured_panel = crate::settings_store::load_settings_sync().panel_url;
-    let (os_name, os_version, device_name) = device_identity();
+    let (os_name, os_version, device_name) = cached_device_identity().clone();
     DesktopInfo {
         app_name: "Webbee Desktop".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: std::env::consts::OS.to_string(),
         panel_url: configured_panel,
         mode: "native_desktop".to_string(),
+        device_id: crate::keychain::device_id(),
         os_name,
         os_version,
         device_name,
+        hostname: local_hostname(),
+        cli_device_id: local_cli_device_id(),
+        machine_id: local_machine_id(),
     }
 }
 
@@ -860,5 +1059,28 @@ mod tests {
         assert!(!should_disable_webkit_dmabuf(true, None, Some("1")));
         assert!(!should_disable_webkit_dmabuf(true, None, Some("true")));
         assert!(should_disable_webkit_dmabuf(true, None, Some("0")));
+    }
+
+    #[test]
+    fn test_machine_id_and_cli_device_id_parsers() {
+        let ioreg = r#"
++-o Root  <class IORegistryEntry, id 0x100000100, retain 24>
+    "IOPlatformUUID" = "A1B2C3D4-E5F6-4789-ABCD-0123456789EF"
+"#;
+        assert_eq!(
+            parse_macos_platform_uuid(ioreg).as_deref(),
+            Some("a1b2c3d4e5f64789abcd0123456789ef")
+        );
+        assert_eq!(
+            normalize_machine_id("  11223344-5566-7788-99AA-BBCCDDEEFF00 \n").as_deref(),
+            Some("112233445566778899aabbccddeeff00")
+        );
+        assert_eq!(normalize_machine_id("short"), None);
+
+        assert_eq!(
+            extract_public_device_id_from_json(r#"{"device_id":"cli-pop-12345678","priv":"ignored"}"#).as_deref(),
+            Some("cli-pop-12345678")
+        );
+        assert_eq!(extract_public_device_id_from_json(r#"{"device_id":"bad"}"#), None);
     }
 }
