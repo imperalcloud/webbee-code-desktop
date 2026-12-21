@@ -13,15 +13,16 @@ export interface AgentToolsState {
   state: AgentToolsPhase;
   /** webbee's version (kept for older readers) */
   version: string;
-  /** package -> version, what the running set really holds: webbee, imperal-mcp, imperal-sdk */
+  /** package -> version, what the running set really holds */
   versions: Record<string, string>;
+  /** the packages of the agent tools in their order, with their versions - the app names them, this window does not */
+  packages: { name: string; version: string }[];
+  /** the version of the app's own imperal-mcp ("" while none is installed) */
+  own_mcp_version: string;
   updating: boolean;
   last_error: string;
   installed: boolean;
 }
-
-/** The packages shown, in this order */
-export const AGENT_TOOL_PACKAGES = ['webbee', 'imperal-mcp', 'imperal-sdk'] as const;
 
 export function useAgentTools() {
   const [st, setSt] = useState<AgentToolsState | null>(null);

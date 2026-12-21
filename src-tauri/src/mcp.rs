@@ -27,6 +27,9 @@ pub struct McpServerRecord {
     pub tool_count: usize,
     #[serde(default)]
     pub env: Option<HashMap<String, String>>,
+    /// the app's own imperal-mcp (the one the agent loads, updated with it): worked out on every read, never stored
+    #[serde(default)]
+    pub own: bool,
 }
 
 fn get_mcp_config_path() -> Option<PathBuf> {
@@ -60,7 +63,9 @@ pub async fn get_mcp_servers() -> Result<Vec<McpServerRecord>, String> {
                                 env_map = Some(m);
                             }
 
+                            let own = url.is_none() && cmd.as_deref().is_some_and(crate::tools_runner::is_own_mcp_command);
                             list.push(McpServerRecord {
+                                own,
                                 id: format!("mcp_{}", name),
                                 name: name.clone(),
                                 server_type,
@@ -80,13 +85,14 @@ pub async fn get_mcp_servers() -> Result<Vec<McpServerRecord>, String> {
         }
     }
 
-    // Default built-in fallback: imperal-mcp
+    // Default built-in fallback: the app's own imperal-mcp
     Ok(vec![
         McpServerRecord {
+            own: true,
             id: "mcp_imperal_default".to_string(),
-            name: "imperal-mcp".to_string(),
+            name: crate::tools_runner::OWN_MCP.to_string(),
             server_type: "stdio".to_string(),
-            command: Some("imperal-mcp".to_string()),
+            command: Some(crate::tools_runner::OWN_MCP.to_string()),
             args: None,
             url: None,
             enabled: true,
@@ -254,13 +260,12 @@ fn build_augmented_path_env() -> Option<std::ffi::OsString> {
 /// The bare `imperal-mcp` is the app's own, proven copy - the very one the agent's runner loads, updated with it
 /// (owner 12-21) - and the one on PATH only while the app has none yet. A path someone typed is taken as it is.
 fn resolve_mcp_command(cmd: &str, own: Option<PathBuf>) -> Option<PathBuf> {
-    let t = cmd.trim();
-    if t == "imperal-mcp" || t == "imperal-mcp.exe" {
+    if crate::tools_runner::is_own_mcp_command(cmd) {
         if let Some(p) = own {
             return Some(p);
         }
     }
-    resolve_executable_path(t)
+    resolve_executable_path(cmd.trim())
 }
 
 /// Legacy Desktop preset saved `args: ["serve"]` for `imperal-mcp`, which fails
@@ -733,6 +738,13 @@ mod tests {
     }
 
     #[test]
+    fn test_own_mcp_is_only_the_bare_program_name() {
+        use crate::tools_runner::is_own_mcp_command as own;
+        assert!(own("imperal-mcp") && own(" imperal-mcp ") && own("imperal-mcp.exe"));
+        assert!(!own("/opt/bin/imperal-mcp") && !own("npx") && !own("imperal-mcp-dev") && !own(""));
+    }
+
+    #[test]
     fn test_mcp_record_serialization() {
         let mut env = HashMap::new();
         env.insert("API_KEY".to_string(), "test_secret".to_string());
@@ -748,6 +760,7 @@ mod tests {
             status: "configured".to_string(),
             tool_count: 0,
             env: Some(env),
+            own: false,
         };
 
         let json = serde_json::to_string(&record).expect("serialize");

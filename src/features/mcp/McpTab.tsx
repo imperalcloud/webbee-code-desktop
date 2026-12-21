@@ -24,13 +24,11 @@ import { Input } from '@imperal/ui-kit/controls';
 type McpStatusFilter = 'all' | 'connected' | 'not_tested' | 'error';
 
 /**
- * The bare `imperal-mcp` is the app's own copy - the one the agent loads, proven and updated together with the agent's
- * tools (owner 12-21); a server with a typed path or a URL is someone's own and is never touched.
+ * The app's own imperal-mcp - the one the agent loads, proven and updated together with the agent's tools (owner
+ * 12-21). The app decides it (`own` in every read of the saved list); this window never guesses it from a name.
  */
 export function isOwnImperalMcp(server: McpServerConfig): boolean {
-  if (server.url) return false;
-  const cmd = (server.command || '').trim();
-  return cmd === 'imperal-mcp' || cmd === 'imperal-mcp.exe';
+  return (server as McpServerConfig & { own?: boolean }).own === true;
 }
 
 function commandLine(server: McpServerConfig): string {
@@ -55,7 +53,7 @@ export function McpTab({ servers, setServers }: McpTabProps) {
   const [reloading, setReloading] = useState(false);
   const { t } = useI18n();
   const agentTools = useAgentTools();
-  const ownMcpVersion = agentTools.st?.versions?.['imperal-mcp'] || '';
+  const ownMcpVersion = agentTools.st?.own_mcp_version || '';
 
   const filteredServers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -73,27 +71,31 @@ export function McpTab({ servers, setServers }: McpTabProps) {
     });
   }, [servers, search, statusFilter]);
 
-  // Re-read the saved server list; keeps the last test result of servers that are still there
+  // Re-read the saved server list as the app reads it; keeps the last test result of servers that are still there
+  const refreshFromSaved = async () => {
+    const list = await invokeCommand<McpServerConfig[]>('get_mcp_servers');
+    if (Array.isArray(list)) {
+      setServers((prev) =>
+        list.map((saved) => {
+          const known = prev.find((p) => p.id === saved.id);
+          return known
+            ? {
+                ...saved,
+                status: known.status,
+                tool_count: known.tool_count,
+                tools: known.tools,
+                last_message: known.last_message,
+              }
+            : saved;
+        })
+      );
+    }
+  };
+
   const handleReload = async () => {
     setReloading(true);
     try {
-      const list = await invokeCommand<McpServerConfig[]>('get_mcp_servers');
-      if (Array.isArray(list)) {
-        setServers((prev) =>
-          list.map((saved) => {
-            const known = prev.find((p) => p.id === saved.id);
-            return known
-              ? {
-                  ...saved,
-                  status: known.status,
-                  tool_count: known.tool_count,
-                  tools: known.tools,
-                  last_message: known.last_message,
-                }
-              : saved;
-          })
-        );
-      }
+      await refreshFromSaved();
     } catch (e: unknown) {
       setStatusMessage({
         type: 'error',
@@ -188,6 +190,7 @@ export function McpTab({ servers, setServers }: McpTabProps) {
 
     try {
       await invokeCommand('save_mcp_servers', { servers: updated });
+      await refreshFromSaved();
       setStatusMessage({ type: 'success', text: `MCP server "${newServer.name}" added and saved.` });
     } catch (e: unknown) {
       setStatusMessage({ type: 'error', text: `Failed to persist MCP server: ${String(e)}` });
@@ -233,6 +236,7 @@ export function McpTab({ servers, setServers }: McpTabProps) {
     setServers(updated);
     try {
       await invokeCommand('save_mcp_servers', { servers: updated });
+      await refreshFromSaved();
       await handleTestServer(targetId);
     } catch (e: unknown) {
       setStatusMessage({ type: 'error', text: `Failed to save Imperal preset: ${String(e)}` });

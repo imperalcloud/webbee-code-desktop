@@ -54,9 +54,12 @@ struct Package {
 }
 
 /// webbee first: it is the tool uv installs; the other two go in with it (`--with`), in place of what PyPI would pick
+/// the agent's runner, and the app's own MCP server - each is also a package of the set below
+const WEBBEE: &str = "webbee";
+pub const OWN_MCP: &str = "imperal-mcp";
 const PACKAGES: [Package; 3] = [
-    Package { dist: "webbee", repository: "imperalcloud/webbee-code", workflow: "publish.yml" },
-    Package { dist: "imperal-mcp", repository: "imperalcloud/imperal-mcp", workflow: "release.yml" },
+    Package { dist: WEBBEE, repository: "imperalcloud/webbee-code", workflow: "publish.yml" },
+    Package { dist: OWN_MCP, repository: "imperalcloud/imperal-mcp", workflow: "release.yml" },
     Package { dist: "imperal-sdk", repository: "imperalcloud/imperal-sdk", workflow: "publish.yml" },
 ];
 
@@ -85,6 +88,8 @@ pub struct Runner {
     pub version: String,
     /// the set it was started from (`sets/<set>`, or LEGACY): another current set replaces it when it is idle
     set: String,
+    /// the gateway it was started for: every request to it that is not a tool call gets its access from this one
+    gateway: String,
     alive: AtomicBool,
     _child: AsyncMutex<Child>,
 }
@@ -209,12 +214,12 @@ fn set_dir(home: &Path, set: &str) -> PathBuf {
 
 /// webbee's launcher in a set (uv's tool bin)
 fn set_webbee(home: &Path, set: &str) -> PathBuf {
-    set_dir(home, set).join("bin").join(exe_name("webbee"))
+    set_dir(home, set).join("bin").join(exe_name(WEBBEE))
 }
 
 /// A program of the set's own Python environment (imperal-mcp is there, not in the tool bin)
 fn set_program(home: &Path, set: &str, name: &str) -> PathBuf {
-    let env = set_dir(home, set).join("tools").join("webbee");
+    let env = set_dir(home, set).join("tools").join(WEBBEE);
     if cfg!(windows) {
         env.join("Scripts").join(exe_name(name))
     } else {
@@ -255,8 +260,15 @@ fn webbee_bin() -> Option<(String, PathBuf)> {
 /// imperal-mcp as this app installed it, the same one the agent's runner loads (the MCP tab checks this one)
 pub fn own_mcp_program() -> Option<PathBuf> {
     let home = tools_home();
-    let p = set_program(&home, &active_set(&home)?, "imperal-mcp");
+    let p = set_program(&home, &active_set(&home)?, OWN_MCP);
     p.is_file().then_some(p)
+}
+
+/// The one rule for "this MCP server is the app's own imperal-mcp": its command is the bare program name (a path
+/// someone typed is theirs). The MCP tab learns it from `get_mcp_servers` (`own`), the test resolves it here.
+pub fn is_own_mcp_command(cmd: &str) -> bool {
+    let t = cmd.trim();
+    t == OWN_MCP || t.strip_suffix(".exe") == Some(OWN_MCP)
 }
 
 /// The versions of our packages a Python environment really holds, read from its `*.dist-info` folders (what uv
@@ -541,8 +553,8 @@ async fn build_set(home: &Path, want: &Versions) -> Result<Current, String> {
         let r = spawn_from(&set_webbee(home, &set), &set, &probe.to_string_lossy(), "").await?;
         r.retire().await;
         let _ = std::fs::remove_dir_all(&probe);
-        if r.version != want["webbee"] {
-            return Err(format!("the new tools started as webbee {}, not {}", r.version, want["webbee"]));
+        if r.version != want[WEBBEE] {
+            return Err(format!("the new tools started as webbee {}, not {}", r.version, want[WEBBEE]));
         }
         Ok(Current { set: set.clone(), versions: want.clone() })
     }
@@ -713,6 +725,7 @@ async fn spawn_from(bin: &Path, set: &str, root: &str, gateway_url: &str) -> Res
         supports_coding_context: ready.get("coding_context").and_then(|v| v.as_bool()).unwrap_or(false),
         version,
         set: set.to_string(),
+        gateway: gateway_url.trim_end_matches('/').to_string(),
         alive: AtomicBool::new(true),
         _child: AsyncMutex::new(child),
     });
@@ -749,8 +762,8 @@ async fn spawn(root: &str, gateway_url: &str) -> Result<Arc<Runner>, String> {
 
 /// The commands the runner waits for now; a runner that cannot be asked (no access now, no answer in time) counts as
 /// busy - it is not replaced
-async fn has_held(r: &Runner, gateway_url: &str) -> bool {
-    let Ok(access) = local_access(gateway_url, "held").await else { return true };
+async fn has_held(r: &Runner) -> bool {
+    let Ok(access) = local_access(&r.gateway, "held").await else { return true };
     match tokio::time::timeout(Duration::from_secs(5), ask(r, json!({ "held": "", "token": access }))).await {
         Ok(v) => v.as_array().map(|a| !a.is_empty()).unwrap_or(true),
         Err(_) => true,
@@ -782,7 +795,7 @@ pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
     let existing = state().lock().await.runners.get(root).cloned();
     if let Some(r) = existing {
         let alive = r.alive.load(Ordering::SeqCst);
-        let replace = replaceable(alive, active_set(&home).as_deref(), &r.set, r.idle()) && !has_held(&r, gateway_url).await;
+        let replace = replaceable(alive, active_set(&home).as_deref(), &r.set, r.idle()) && !has_held(&r).await;
         if alive && !replace {
             return Some(r);
         }
@@ -908,12 +921,9 @@ pub async fn cancel_all() {
         let st = state().lock().await;
         st.runners.values().chain(st.retiring.iter()).cloned().collect()
     };
-    if runners.is_empty() {
-        return;
-    }
-    let access = local_access(&crate::gateway::gateway_base_url().await, "cancel").await.unwrap_or_default();
-    let line = json!({ "cancel": true, "token": access }).to_string() + "\n";
     for r in runners {
+        let access = local_access(&r.gateway, "cancel").await.unwrap_or_default();
+        let line = json!({ "cancel": true, "token": access }).to_string() + "\n";
         if let Some(w) = r.stdin.lock().await.as_mut() {
             let _ = w.write_all(line.as_bytes()).await;
             let _ = w.flush().await;
@@ -929,9 +939,9 @@ async fn all_runners() -> Vec<Arc<Runner>> {
 #[tauri::command(rename_all = "snake_case")]
 pub async fn agent_held(session_id: Option<String>) -> Vec<Value> {
     let sid = session_id.unwrap_or_default();
-    let Ok(access) = local_access(&crate::gateway::gateway_base_url().await, "held").await else { return Vec::new() };
     let mut out = Vec::new();
     for r in all_runners().await {
+        let Ok(access) = local_access(&r.gateway, "held").await else { continue };
         if let Some(list) = ask(&r, json!({ "held": sid, "token": access })).await.as_array() {
             out.extend(list.iter().cloned());
         }
@@ -942,12 +952,15 @@ pub async fn agent_held(session_id: Option<String>) -> Vec<Value> {
 /// Ctrl+Shift+B: what the agent of `session_id` waits for becomes jobs of its session (the terminal's own code)
 #[tauri::command(rename_all = "snake_case")]
 pub async fn agent_to_background(session_id: String) -> Vec<String> {
-    let access = match local_access(&crate::gateway::gateway_base_url().await, "background").await {
-        Ok(a) => a,
-        Err(e) => return vec![e["content"].as_str().unwrap_or("no access now").to_string()],
-    };
     let mut lines = Vec::new();
     for r in all_runners().await {
+        let access = match local_access(&r.gateway, "background").await {
+            Ok(a) => a,
+            Err(e) => {
+                lines.push(e["content"].as_str().unwrap_or("no access now").to_string());
+                continue;
+            }
+        };
         if let Some(list) = ask(&r, json!({ "background": session_id, "token": access })).await.as_array() {
             lines.extend(list.iter().filter_map(|x| x.as_str().map(str::to_string)));
         }
@@ -978,8 +991,13 @@ fn status_json() -> Value {
     let st = install_state().lock().map(|s| s.clone()).unwrap_or_default();
     let installed = webbee_bin().is_some();
     let versions = installed_versions();
+    // the packages in their own order, named here only: the window shows what it gets
+    let packages: Vec<Value> =
+        PACKAGES.iter().map(|p| json!({ "name": p.dist, "version": versions.get(p.dist).cloned().unwrap_or_default() })).collect();
     json!({
-        "version": versions.get("webbee").cloned().unwrap_or_default(),
+        "version": versions.get(WEBBEE).cloned().unwrap_or_default(),
+        "own_mcp_version": versions.get(OWN_MCP).cloned().unwrap_or_default(),
+        "packages": packages,
         "versions": versions,
         "updating": st.updating,
         "last_error": st.last_error,
@@ -1026,6 +1044,7 @@ mod tests {
             supports_coding_context: false,
             version: String::new(),
             set: String::new(),
+            gateway: String::new(),
             alive: AtomicBool::new(true),
             _child: AsyncMutex::new(child),
         }
@@ -1225,7 +1244,7 @@ mod tests {
         let r = spawn_from(&script, "s1", &dir.to_string_lossy(), "").await.unwrap();
         assert_eq!((r.version.as_str(), r.set.as_str()), ("9.9.9", "s1"));
         assert_eq!(call(&r, "", "read_file", &serde_json::json!({}), "").await["ok"], true);
-        assert!(has_held(&r, "").await, "a runner that waits for a command is not replaced");
+        assert!(has_held(&r).await, "a runner that waits for a command is not replaced");
         r.retire().await;
         for _ in 0..50 {
             if !r.alive.load(Ordering::SeqCst) {

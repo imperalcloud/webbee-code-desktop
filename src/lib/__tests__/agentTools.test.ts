@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { versionButtonLabel } from '../../components/AppVersionChip';
 import { isOwnImperalMcp } from '../../features/mcp/McpTab';
-import { AGENT_TOOL_PACKAGES } from '../agentTools';
 
 describe('the update button says what is happening now (owner 12-21)', () => {
   const base = { isReady: false, downloading: false, busy: false, note: null, actionLabel: 'Check for updates' };
@@ -28,22 +27,12 @@ describe('the update button says what is happening now (owner 12-21)', () => {
 });
 
 describe("the MCP tab's own imperal-mcp", () => {
-  const server = (command?: string, url?: string) =>
-    ({ id: 'x', name: 'imperal-mcp', type: url ? 'sse' : 'stdio', command, url, args: [], enabled: true }) as never;
+  const server = (command: string, own?: boolean) =>
+    ({ id: 'x', name: 'x', type: 'stdio', command, args: [], enabled: true, own }) as never;
 
-  it('is the bare imperal-mcp only', () => {
-    expect(isOwnImperalMcp(server('imperal-mcp'))).toBe(true);
-    expect(isOwnImperalMcp(server(' imperal-mcp '))).toBe(true);
-    expect(isOwnImperalMcp(server('imperal-mcp.exe'))).toBe(true);
-  });
-
-  it("never someone's own server: a typed path, another command or a URL", () => {
-    expect(isOwnImperalMcp(server('/opt/bin/imperal-mcp'))).toBe(false);
-    expect(isOwnImperalMcp(server('npx'))).toBe(false);
-    expect(isOwnImperalMcp(server(undefined, 'https://mcp.example.com/sse'))).toBe(false);
-  });
-
-  it('shows the three packages of the agent tools in one order', () => {
-    expect([...AGENT_TOOL_PACKAGES]).toEqual(['webbee', 'imperal-mcp', 'imperal-sdk']);
+  it('is what the app marked as its own, never a guess from the name', () => {
+    expect(isOwnImperalMcp(server('anything', true))).toBe(true);
+    expect(isOwnImperalMcp(server('imperal-mcp'))).toBe(false);
+    expect(isOwnImperalMcp(server('imperal-mcp', false))).toBe(false);
   });
 });

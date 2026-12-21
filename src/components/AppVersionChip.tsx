@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAppUpdater } from '../lib/updater';
 import { invokeCommand, isTauriEnvironment } from '../lib/bridge';
-import { AGENT_TOOL_PACKAGES, useAgentTools } from '../lib/agentTools';
+import { useAgentTools } from '../lib/agentTools';
 import { tx } from '../lib/i18n';
 import { Button } from '@imperal/ui-kit/controls';
 
@@ -145,7 +145,6 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
  */
 const AgentToolsVersion: React.FC = () => {
   const { st, updating, update } = useAgentTools();
-  const versions = st?.versions ?? {};
   return (
     <div data-testid="agent-tools-about" className="flex flex-col gap-1.5">
       <div className="flex items-baseline justify-between gap-2">
@@ -159,10 +158,10 @@ const AgentToolsVersion: React.FC = () => {
         )}
       </div>
       {st?.installed !== false &&
-        AGENT_TOOL_PACKAGES.map((name) => (
+        (st?.packages ?? []).map(({ name, version }) => (
           <div key={name} data-testid={`agent-tools-version-${name}`} className="flex items-baseline justify-between gap-2">
             <span className="text-2xs text-muted">{name}</span>
-            <span className="text-2xs text-muted tabular-nums">{versions[name] || '—'}</span>
+            <span className="text-2xs text-muted tabular-nums">{version || '—'}</span>
           </div>
         ))}
       {st?.last_error && !updating && <div className="text-2xs text-danger break-words">{st.last_error}</div>}
