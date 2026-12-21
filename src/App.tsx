@@ -54,7 +54,7 @@ import { getConnectivity, subscribeConnectivity, startConnectivity } from './lib
 import { getNextAgentModelTier } from './features/code/codeCommands';
 import { useSectionHints } from './components/SectionHintBar';
 import { api } from './lib/api';
-import { DEFAULT_DESKTOP_SETTINGS, DEFAULT_PANEL_URL, isLoopbackHost } from './lib/imperalConfig';
+import { DEFAULT_DESKTOP_SETTINGS, isLoopbackHost } from './lib/imperalConfig';
 import { LiveCenterProvider } from './features/verification/LiveCenter';
 import { resolveBootAuthSession, verifyStoredSession } from './lib/authBootstrap';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from './lib/bridge';
@@ -1068,12 +1068,6 @@ export function App() {
     setUser(null);
   }, []);
 
-  const handleOpenCloudPanel = useCallback(() => {
-    invokeCommand('open_cloud_panel').catch(() => {
-      window.open(settings.panel_url || DEFAULT_PANEL_URL, '_blank');
-    });
-  }, [settings.panel_url]);
-
   const openExtApp = useCallback((appId: string) => {
     setActiveExtAppId(appId);
     setActiveNav(appId === 'billing' ? 'billing' : 'ext_app');
@@ -1479,7 +1473,6 @@ export function App() {
                   onSaveSettings={handleSaveSettings}
                   onResetSettings={handleResetSettings}
                   onLogout={handleLogout}
-                  onOpenCloudPanel={handleOpenCloudPanel}
                 />
               )}
             </div>
@@ -1578,7 +1571,6 @@ export function App() {
             triggerNewChat,
             onToggleTheme: handleToggleTheme,
             onToggleSidebar: handleToggleSidebar,
-            onOpenCloudPanel: handleOpenCloudPanel,
             onSaveSettings: handleSaveSettings,
             onPatchSettings: handlePatchSettings,
             onResetSettings: handleResetSettings,
@@ -1590,7 +1582,7 @@ export function App() {
             apps,
             setApps,
             orchestraFooter: orchestraFooterNode,
-          }}
+          } as unknown as React.ComponentProps<typeof DesktopShellProvider>['value']}
         >
           <LiveCenterProvider
             gatewayUrl={settings.gateway_url}
@@ -1630,7 +1622,6 @@ export function App() {
                     userId={user.user_id || user.imperal_id}
                     onBack={() => setActiveNav('apps')}
                     onSelectApp={(nextId) => openExtApp(nextId)}
-                    onOpenCloudPanel={handleOpenCloudPanel}
                   />
                 ) : (
                   <AppsView
@@ -1639,7 +1630,6 @@ export function App() {
                     mcpServers={mcpServers}
                     setMcpServers={setMcpServers}
                     userId={user.user_id || user.imperal_id}
-                    onOpenCloudPanel={handleOpenCloudPanel}
                   />
                 )
               }
@@ -1653,7 +1643,6 @@ export function App() {
                   onSaveSettings={handleSaveSettings}
                   onResetSettings={handleResetSettings}
                   onLogout={handleLogout}
-                  onOpenCloudPanel={handleOpenCloudPanel}
                 />
               )}
             >

@@ -11,7 +11,6 @@ import {
   KeyRound,
   Sparkles,
   CreditCard,
-  ExternalLink,
   HelpCircle,
   Laptop,
   Lock,
@@ -253,7 +252,6 @@ export const DesktopHeaderBar: React.FC = () => {
     openSettingsSection,
     onToggleHint,
     onToggleTheme,
-    onOpenCloudPanel,
     onLogout,
     cloudByollm,
     setCloudByollm,
@@ -937,8 +935,6 @@ export const DesktopHeaderBar: React.FC = () => {
               ...(onToggleHint
                 ? [{ label: t('header.toggle_hint'), icon: <HelpCircle className="h-3.5 w-3.5 text-primary" />, onSelect: () => onToggleHint() }]
                 : []),
-              'separator',
-              { label: t('header.tray_panel'), icon: <ExternalLink className="h-3.5 w-3.5 text-primary" />, onSelect: () => onOpenCloudPanel() },
             ] satisfies MenuEntry[]}
           />
 
@@ -1462,7 +1458,6 @@ export const DesktopHeaderBar: React.FC = () => {
                 { label: t('header.tray_settings'), icon: <Settings className="h-3.5 w-3.5 text-primary" />, onSelect: () => goToSettingsTab('account') },
                 { label: t('settings.nav_devices'), icon: <Laptop className="h-3.5 w-3.5 text-primary" />, onSelect: () => goToSettingsTab('devices') },
                 { label: t('header.tray_billing'), icon: <CreditCard className="h-3.5 w-3.5 text-primary" />, onSelect: () => openBilling?.() },
-                { label: t('header.tray_panel'), icon: <ExternalLink className="h-3.5 w-3.5 text-primary" />, onSelect: () => onOpenCloudPanel() },
                 // light or dark lives with the account menu, not as its own icon in the header (owner 12-18)
                 {
                   label: resolvedTheme === 'dark' ? t('app.theme_toggle_light') : t('app.theme_toggle_dark'),

@@ -130,7 +130,6 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
     onPatchSettings,
     onResetSettings,
     onLogout,
-    onOpenCloudPanel,
     mcpServers,
     setMcpServers,
     apps,
@@ -243,7 +242,6 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
             setMcpServers={setMcpServers}
             userId={user.user_id || user.imperal_id}
             onOpenApp={openExtApp}
-            onOpenCloudPanel={onOpenCloudPanel}
           />
         )}
 
@@ -254,7 +252,6 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
             userId={user.user_id || user.imperal_id}
             onBack={() => setActiveNav(enabledModules?.apps !== false ? 'apps' : 'conversation')}
             onSelectApp={(nextId) => openExtApp?.(nextId)}
-            onOpenCloudPanel={onOpenCloudPanel}
           />
         )}
 
@@ -271,12 +268,24 @@ export const DesktopMainSurfaceSlot: UIComponent = () => {
             onSaveSettings={onSaveSettings}
             onResetSettings={onResetSettings}
             onLogout={onLogout}
-            onOpenCloudPanel={onOpenCloudPanel}
             onOpenWizard={openWizard}
           />
         )}
       </div>
-      <StartLauncher source={desktopLauncherSource} />
+      <StartLauncher
+        source={desktopLauncherSource}
+        actions={[
+          'new-chat',
+          'nav-conversations',
+          'nav-agents',
+          'nav-apps',
+          'nav-automations',
+          'nav-billing',
+          'nav-settings',
+          'nav-servers',
+          'toggle-theme',
+        ]}
+      />
     </div>
   );
 };

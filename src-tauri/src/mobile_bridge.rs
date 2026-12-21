@@ -138,10 +138,3 @@ pub fn get_desktop_info() -> MobileRuntimeInfo {
         mode: "native_mobile".to_string(),
     }
 }
-
-#[cfg(mobile)]
-#[tauri::command]
-pub fn open_cloud_panel(app: AppHandle) -> Result<(), String> {
-    let settings = crate::settings_store::load_settings_sync();
-    open_external_url(app, settings.panel_url)
-}

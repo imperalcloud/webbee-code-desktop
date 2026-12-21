@@ -11,10 +11,8 @@ use tauri::{
 };
 use tauri_plugin_opener::OpenerExt;
 
-pub use crate::gateway::DEFAULT_PANEL_URL as PANEL_URL;
 pub const MAIN_WINDOW_LABEL: &str = "main";
 pub const TOOLS_WINDOW_LABEL: &str = "desktop-tools";
-pub const CLOUD_PANEL_WINDOW_LABEL: &str = "cloud-panel";
 
 const ALLOWED_TOOL_TABS: &[&str] = &["terminal", "byollm", "mcp", "settings"];
 
@@ -221,17 +219,6 @@ pub async fn get_system_resources() -> Result<SystemResourcesInfo, String> {
     })
 }
 
-/// Returns true only for the canonical HTTPS Imperal Panel origin.
-pub fn is_panel_origin(url: &Url) -> bool {
-    if url.scheme() != "https" {
-        return false;
-    }
-    if !matches!(url.port(), None | Some(443)) {
-        return false;
-    }
-    matches!(url.host_str(), Some(crate::gateway::DEFAULT_PANEL_HOST))
-}
-
 /// Strict allowlist for navigations kept inside the desktop WebView.
 /// Everything else (external docs, third-party links) opens in the OS browser.
 /// The app's own bundled page only (tauri://localhost, the Windows http://tauri.localhost, the dev server on
@@ -428,230 +415,6 @@ pub fn normalize_tool_tab(tab: Option<&str>) -> &'static str {
     }
 }
 
-/// Build the Shadow-DOM-isolated bridge injected into the top-level Imperal Panel window,
-/// parameterized by the configured panel origin and Cargo package version (no hardcoded URL/version).
-pub fn build_desktop_bridge_js(panel_origin: &str) -> String {
-    let origin = panel_origin.trim().trim_end_matches('/');
-    let origin = if origin.is_empty() { PANEL_URL } else { origin };
-    DESKTOP_BRIDGE_JS
-        .replace("__IMPERAL_PANEL_ORIGIN__", origin)
-        .replace("__WEBBEE_APP_VERSION__", env!("CARGO_PKG_VERSION"))
-}
-
-/// Lightweight, Shadow-DOM-isolated bridge template injected into the top-level Imperal Panel window.
-/// Never alters panel DOM/hydration; exposes window.__WEBBEE_DESKTOP__, native hotkeys
-/// (Ctrl/Cmd+` for Terminal, Ctrl/Cmd+Shift+B for BYOLLM, Ctrl/Cmd+Shift+M for MCP),
-/// and a collapsible Imperal-styled floating pill in the bottom-right corner.
-pub const DESKTOP_BRIDGE_JS: &str = r#"
-(function () {
-  if (window.top !== window.self) return;
-  if (window.location.origin !== '__IMPERAL_PANEL_ORIGIN__') return;
-  if (window.__WEBBEE_DESKTOP_BOOTSTRAPPED__) return;
-  window.__WEBBEE_DESKTOP_BOOTSTRAPPED__ = true;
-
-  function tauriInvoke(cmd, args) {
-    var payload = args || {};
-    if (window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function') {
-      return window.__TAURI__.core.invoke(cmd, payload);
-    }
-    if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {
-      return window.__TAURI_INTERNALS__.invoke(cmd, payload);
-    }
-    return Promise.reject(new Error('Tauri IPC unavailable'));
-  }
-
-  var api = {
-    isDesktop: true,
-    version: '__WEBBEE_APP_VERSION__',
-    invoke: tauriInvoke,
-    openTools: function (tab) {
-      return tauriInvoke('open_desktop_tools', { tab: tab || 'terminal' });
-    },
-    toggleTools: function (tab) {
-      return tauriInvoke('toggle_desktop_tools', { tab: tab || 'terminal' });
-    },
-    reloadPanel: function () {
-      return tauriInvoke('reload_panel', {});
-    },
-    getInfo: function () {
-      return tauriInvoke('get_desktop_info', {});
-    }
-  };
-
-  try {
-    Object.defineProperty(window, '__WEBBEE_DESKTOP__', {
-      value: api,
-      writable: false,
-      configurable: false
-    });
-  } catch (_) {
-    window.__WEBBEE_DESKTOP__ = api;
-  }
-
-  // Native Desktop keyboard shortcuts
-  window.addEventListener('keydown', function (e) {
-    var mod = e.ctrlKey || e.metaKey;
-    if (!mod) return;
-    if (e.code === 'Backquote' && !e.shiftKey && !e.altKey) {
-      e.preventDefault();
-      api.toggleTools('terminal').catch(function () {});
-    } else if (e.shiftKey && !e.altKey && e.code === 'KeyB') {
-      e.preventDefault();
-      api.openTools('byollm').catch(function () {});
-    } else if (e.shiftKey && !e.altKey && e.code === 'KeyM') {
-      e.preventDefault();
-      api.openTools('mcp').catch(function () {});
-    }
-  }, true);
-
-  // Mount unobtrusive collapsible Desktop Tools pill in Shadow DOM AFTER window load
-  // (attaching to documentElement prevents any Next.js/React body hydration mismatch)
-  function mountDesktopPill() {
-    if (document.getElementById('webbee-desktop-dock-host')) return;
-    var rootEl = document.documentElement;
-    if (!rootEl) return;
-
-    rootEl.classList.add('webbee-desktop');
-
-    var host = document.createElement('div');
-    host.id = 'webbee-desktop-dock-host';
-    host.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:2147483000;pointer-events:auto;';
-    var shadow = host.attachShadow({ mode: 'open' });
-
-    var collapsed = false;
-    try {
-      collapsed = window.localStorage.getItem('webbee_desktop_pill_collapsed') === '1';
-    } catch (_) {}
-
-    var style = document.createElement('style');
-    style.textContent = [
-      ':host { all: initial; font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }',
-      '.pill { display:flex; align-items:center; gap:4px; padding:4px 6px; border-radius:999px; background:rgba(15,17,21,0.95); border:1px solid rgba(255,255,255,0.14); box-shadow:0 6px 18px rgba(0,0,0,0.32); color:#f3f4f6; font-size:11px; line-height:1; contain:layout style paint; }',
-      '.pill.light { background:rgba(255,255,255,0.96); border:1px solid rgba(15,23,42,0.14); color:#0f172a; box-shadow:0 6px 18px rgba(15,23,42,0.12); }',
-      '.btn { display:inline-flex; align-items:center; gap:4px; border:none; background:transparent; color:inherit; padding:5px 8px; border-radius:999px; cursor:pointer; font-size:11px; font-weight:600; transition:background 0.15s ease, color 0.15s ease; white-space:nowrap; }',
-      '.btn:hover { background:rgba(245,158,11,0.18); color:#f59e0b; }',
-      '.btn.primary { background:rgba(245,158,11,0.16); color:#fbbf24; }',
-      '.pill.light .btn.primary { background:rgba(245,158,11,0.14); color:#b45309; }',
-      '.btn.icon { padding:5px 7px; font-size:12px; }',
-      '.kbd { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:9px; opacity:0.65; padding:1px 4px; border-radius:4px; border:1px solid currentColor; }',
-      '.sep { width:1px; height:14px; background:currentColor; opacity:0.15; }',
-      '.hidden { display:none !important; }'
-    ].join('\n');
-
-    var pill = document.createElement('div');
-    pill.className = 'pill';
-
-    var lastIsLight = null;
-    function syncTheme() {
-      var isLight = rootEl.getAttribute('data-theme') === 'light' ||
-        (rootEl.classList.contains('light') && !rootEl.classList.contains('dark'));
-      if (isLight === lastIsLight) return;
-      lastIsLight = isLight;
-      if (isLight) {
-        pill.classList.add('light');
-      } else {
-        pill.classList.remove('light');
-      }
-    }
-
-    var toggleBtn = document.createElement('button');
-    toggleBtn.className = 'btn icon';
-    toggleBtn.title = 'Webbee Desktop Tools (Ctrl+`)';
-    toggleBtn.textContent = '\uD83D\uDC1D';
-
-    var actionsWrap = document.createElement('div');
-    actionsWrap.style.cssText = 'display:flex;align-items:center;gap:3px;';
-
-    function makeBtn(label, tab, title, isPrimary, hotkey) {
-      var b = document.createElement('button');
-      b.className = isPrimary ? 'btn primary' : 'btn';
-      b.title = title;
-      var txt = document.createElement('span');
-      txt.textContent = label;
-      b.appendChild(txt);
-      if (hotkey) {
-        var k = document.createElement('span');
-        k.className = 'kbd';
-        k.textContent = hotkey;
-        b.appendChild(k);
-      }
-      b.addEventListener('click', function () {
-        api.openTools(tab).catch(function () {});
-      });
-      return b;
-    }
-
-    var termBtn = makeBtn('Terminal', 'terminal', 'Open local PTY terminal (Ctrl+`)', true, '^`');
-    var byoBtn = makeBtn('BYOLLM', 'byollm', 'Local Ollama / LM Studio proxy (Ctrl+Shift+B)', false, '');
-    var mcpBtn = makeBtn('MCP', 'mcp', 'Local MCP Hub (Ctrl+Shift+M)', false, '');
-
-    var sep = document.createElement('span');
-    sep.className = 'sep';
-
-    var hideBtn = document.createElement('button');
-    hideBtn.className = 'btn icon';
-    hideBtn.title = 'Collapse desktop bar';
-    hideBtn.textContent = '\u203A';
-
-    function renderCollapsed() {
-      if (collapsed) {
-        actionsWrap.classList.add('hidden');
-        toggleBtn.title = 'Expand Webbee Desktop tools (Click) — or press Ctrl+` for Terminal';
-      } else {
-        actionsWrap.classList.remove('hidden');
-        toggleBtn.title = 'Toggle Terminal (Ctrl+`)';
-      }
-      try {
-        window.localStorage.setItem('webbee_desktop_pill_collapsed', collapsed ? '1' : '0');
-      } catch (_) {}
-    }
-
-    toggleBtn.addEventListener('click', function () {
-      if (collapsed) {
-        collapsed = false;
-        renderCollapsed();
-      } else {
-        api.toggleTools('terminal').catch(function () {});
-      }
-    });
-
-    hideBtn.addEventListener('click', function () {
-      collapsed = true;
-      renderCollapsed();
-    });
-
-    actionsWrap.appendChild(termBtn);
-    actionsWrap.appendChild(byoBtn);
-    actionsWrap.appendChild(mcpBtn);
-    actionsWrap.appendChild(sep);
-    actionsWrap.appendChild(hideBtn);
-
-    pill.appendChild(toggleBtn);
-    pill.appendChild(actionsWrap);
-
-    shadow.appendChild(style);
-    shadow.appendChild(pill);
-    rootEl.appendChild(host);
-
-    syncTheme();
-    renderCollapsed();
-
-    try {
-      var obs = new MutationObserver(syncTheme);
-      obs.observe(rootEl, { attributes: true, attributeFilter: ['class', 'data-theme'] });
-    } catch (_) {}
-  }
-
-  if (document.readyState === 'complete') {
-    setTimeout(mountDesktopPill, 250);
-  } else {
-    window.addEventListener('load', function () {
-      setTimeout(mountDesktopPill, 250);
-    }, { once: true });
-  }
-})();
-"#;
-
 pub fn create_main_panel_window(app: &App) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     {
@@ -753,71 +516,6 @@ fn allow_microphone_on_linux(window: &tauri::WebviewWindow) {
     });
 }
 
-#[tauri::command]
-pub fn open_cloud_panel(app: AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window(CLOUD_PANEL_WINDOW_LABEL) {
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_focus();
-        return Ok(());
-    }
-
-    let configured_panel = crate::settings_store::load_settings_sync().panel_url;
-    let panel_url = Url::parse(&configured_panel)
-        .or_else(|_| Url::parse(PANEL_URL))
-        .map_err(|e| e.to_string())?;
-    let panel_origin = panel_url.origin().ascii_serialization();
-    let app_handle_nav = app.clone();
-    let app_handle_new = app.clone();
-
-    let mut builder = WebviewWindowBuilder::new(
-        &app,
-        CLOUD_PANEL_WINDOW_LABEL,
-        WebviewUrl::External(panel_url),
-    )
-    .title("Imperal Cloud Panel")
-    .inner_size(1360.0, 880.0)
-    .min_inner_size(900.0, 600.0)
-    .resizable(true)
-    .center()
-    .initialization_script(&build_desktop_bridge_js(&panel_origin))
-    .on_navigation(move |url| {
-        if is_allowed_in_app_url(url) {
-            true
-        } else {
-            if is_safe_external_url(url) {
-                let _ = app_handle_nav.opener().open_url(url.as_str(), None::<&str>);
-            }
-            false
-        }
-    })
-    .on_new_window(move |url, _features| {
-        if is_allowed_in_app_url(&url) {
-            if let Some(win) = app_handle_new.get_webview_window(CLOUD_PANEL_WINDOW_LABEL) {
-                let _ = win.navigate(url);
-            }
-            NewWindowResponse::Deny
-        } else {
-            if is_safe_external_url(&url) {
-                let _ = app_handle_new.opener().open_url(url.as_str(), None::<&str>);
-            }
-            NewWindowResponse::Deny
-        }
-    });
-
-    if let Ok(mut data_dir) = app.path().app_data_dir() {
-        data_dir.push("webview");
-        let _ = std::fs::create_dir_all(&data_dir);
-        builder = builder.data_directory(data_dir);
-    }
-
-    builder
-        .build()
-        .map_err(|e| format!("Failed to open Imperal Cloud Panel window: {}", e))?;
-
-    Ok(())
-}
-
 // off the main thread: on Windows it asks `reg` for the version, and a slow `reg` must never freeze the window or
 // hold up a sign-in (owner 12-18, Windows 11: the QR span forever)
 #[tauri::command(async)]
@@ -879,35 +577,6 @@ pub fn toggle_desktop_tools(app: AppHandle, tab: Option<String>) -> Result<bool,
     }
     open_desktop_tools(app, tab)?;
     Ok(true)
-}
-
-#[tauri::command]
-pub fn focus_panel_window(app: AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_focus();
-        Ok(())
-    } else {
-        Err("Main panel window not found".to_string())
-    }
-}
-
-#[tauri::command]
-pub fn reload_panel(app: AppHandle) -> Result<(), String> {
-    let configured_panel = crate::settings_store::load_settings_sync().panel_url;
-    let url = Url::parse(&configured_panel)
-        .or_else(|_| Url::parse(PANEL_URL))
-        .map_err(|e| e.to_string())?;
-    if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-        win.navigate(url)
-            .map_err(|e| format!("Failed to reload panel: {}", e))?;
-        let _ = win.show();
-        let _ = win.set_focus();
-        Ok(())
-    } else {
-        Err("Main panel window not found".to_string())
-    }
 }
 
 #[tauri::command]
@@ -1104,25 +773,6 @@ mod tests {
         write_if_changed(&f, b"two").unwrap();
         assert_eq!(std::fs::read(&f).unwrap(), b"two");
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn test_panel_origin_strict_https_only() {
-        assert!(is_panel_origin(
-            &Url::parse("https://panel.imperal.io/workspace/agents").unwrap()
-        ));
-        assert!(is_panel_origin(
-            &Url::parse("https://panel.imperal.io:443/").unwrap()
-        ));
-        assert!(!is_panel_origin(
-            &Url::parse("http://panel.imperal.io/").unwrap()
-        ));
-        assert!(!is_panel_origin(
-            &Url::parse("https://evil-panel.imperal.io.attacker.com/").unwrap()
-        ));
-        assert!(!is_panel_origin(
-            &Url::parse("https://panel.imperal.io:8443/").unwrap()
-        ));
     }
 
     #[test]

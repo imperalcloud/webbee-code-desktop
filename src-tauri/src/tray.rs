@@ -935,7 +935,7 @@ fn open_tray_popover_in_app(app: &AppHandle, event_name: &str) {
         let _ = win.set_focus();
         let _ = win.emit(event_name, ());
     } else {
-        let _ = crate::desktop::focus_panel_window(app.clone());
+        crate::lifecycle::show_main(app);
     }
 }
 
@@ -1003,7 +1003,7 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
             }
             match id {
                 MENU_OPEN_MAIN => {
-                    let _ = crate::desktop::focus_panel_window(app.clone());
+                    crate::lifecycle::show_main(app);
                 }
                 // owner 12-12: the tray never switches who answers (or failover, or the checker) by itself - a menu
                 // cannot ask "Save?"; these items open the settings, where the change is made with Save
@@ -1125,7 +1125,7 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                 ..
             } = event
             {
-                let _ = crate::desktop::focus_panel_window(tray.app_handle().clone());
+                crate::lifecycle::show_main(tray.app_handle());
             } else if let TrayIconEvent::Click {
                 button: MouseButton::Right,
                 button_state: MouseButtonState::Up,

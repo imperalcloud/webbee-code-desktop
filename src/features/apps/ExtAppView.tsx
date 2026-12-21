@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Coins,
-  ExternalLink,
   KeyRound,
   PanelLeft,
   RefreshCw,
@@ -38,7 +37,6 @@ export interface ExtAppViewProps {
   userId?: string;
   onBack: () => void;
   onSelectApp?: (appId: string) => void;
-  onOpenCloudPanel: () => void;
 }
 
 type PanelSlotKey = 'left' | 'center' | 'right' | 'overlay';
@@ -76,7 +74,6 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
   apps,
   userId,
   onBack,
-  onOpenCloudPanel,
 }) => {
   const { locale } = useI18n();
   const shell = useOptionalDesktopShell();
@@ -693,15 +690,6 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading || actionBusy ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline">{tx('extAppView.refresh')}</span>
-          </Button>
-
-          <Button
-            onClick={onOpenCloudPanel}
-            size="xs"
-            title={tx('extAppView.open_in_web_panel')}
-          >
-            <ExternalLink className="h-3.5 w-3.5 text-primary" />
-            <span className="hidden sm:inline">{tx('extAppView.web_panel')}</span>
           </Button>
         </div>
       </header>

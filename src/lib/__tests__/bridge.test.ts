@@ -65,12 +65,6 @@ describe('Bridge Subsystem', () => {
     const openRes = await invokeCommand<{ ok: boolean }>('open_desktop_tools', { tab: 'terminal' });
     expect(openRes.ok).toBe(true);
 
-    const focusRes = await invokeCommand<{ ok: boolean }>('focus_panel_window');
-    expect(focusRes.ok).toBe(true);
-
-    const reloadRes = await invokeCommand<{ ok: boolean }>('reload_panel');
-    expect(reloadRes.ok).toBe(true);
-
     const offlineRes = await invokeCommand<{ ok: boolean }>('open_offline_fallback');
     expect(offlineRes.ok).toBe(true);
   });

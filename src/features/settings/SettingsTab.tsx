@@ -14,7 +14,6 @@ import {
   LogOut,
   CheckCircle2,
   RotateCcw,
-  ExternalLink,
   RefreshCw,
   ShieldCheck,
   Compass,
@@ -76,7 +75,6 @@ export interface SettingsTabProps {
   onSaveSettings: (next: DesktopSettings) => Promise<void>;
   onResetSettings: () => Promise<void>;
   onLogout: () => void;
-  onOpenCloudPanel: () => void;
   onOpenWizard?: () => void;
   /** Hide desktop-only hardware/terminal sections on mobile (iOS/Android). */
   mobileCompact?: boolean;
@@ -113,7 +111,6 @@ export function SettingsTab({
   onSaveSettings,
   onResetSettings,
   onLogout,
-  onOpenCloudPanel,
   onOpenWizard,
   mobileCompact = false,
 }: SettingsTabProps) {
@@ -535,13 +532,6 @@ export function SettingsTab({
         <div className="hidden md:flex p-3 border-t divide-hairline flex-col gap-2">
           {/* About: the version and updates (owner 12-13) */}
           <AppVersionChip variant="about" />
-          <Button
-            onClick={onOpenCloudPanel}
-            className="text-sm w-full"
-          >
-            <ExternalLink className="h-3.5 w-3.5 text-primary" />
-            <span>{t('app.open_panel_title')}</span>
-          </Button>
         </div>
       </aside>
 

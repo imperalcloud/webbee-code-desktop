@@ -3,7 +3,7 @@
   "identifier": "desktop-shell",
   "description": "Desktop-only shell plugin permissions",
   "platforms": ["linux", "macOS", "windows"],
-  "windows": ["main", "desktop-tools", "offline-fallback", "cloud-panel"],
+  "windows": ["main", "desktop-tools", "offline-fallback"],
   "permissions": [
     "shell:default"
   ]

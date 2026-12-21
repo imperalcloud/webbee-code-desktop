@@ -28,7 +28,6 @@ interface AppsViewProps {
   setMcpServers: React.Dispatch<React.SetStateAction<McpServerConfig[]>>;
   userId?: string;
   onOpenApp?: (appId: string) => void;
-  onOpenCloudPanel: () => void;
 }
 
 type AppsSubTab = 'installed' | 'marketplace' | 'mcp';
@@ -100,7 +99,6 @@ export const AppsView: React.FC<AppsViewProps> = ({
   setMcpServers,
   userId,
   onOpenApp,
-  onOpenCloudPanel: _onOpenCloudPanel,
 }) => {
   const { t } = useI18n();
   const [subTab, setSubTab] = useState<AppsSubTab>(() => {

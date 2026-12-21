@@ -131,9 +131,6 @@ export async function invokeCommand<T = unknown>(
 
     case 'open_desktop_tools':
     case 'toggle_desktop_tools':
-    case 'focus_panel_window':
-    case 'reload_panel':
-    case 'open_cloud_panel':
     case 'open_offline_fallback':
       return { ok: true } as unknown as T;
 
