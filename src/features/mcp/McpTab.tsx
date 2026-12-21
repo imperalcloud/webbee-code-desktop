@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Database, Globe, Play, Plus, Trash2, Zap } from 'lucide-react';
+import { Database, Globe, Play, Plus, RotateCcw, Trash2, Zap } from 'lucide-react';
 import { McpServerConfig } from '@imperal/ui-kit/work';
 import { invokeCommand } from '../../lib/bridge';
+import { useAgentTools } from '../../lib/agentTools';
 import { UiAlert, UiEmpty, useI18n } from '../../lib/ui-helpers';
 import {
   AppCard,
@@ -21,6 +22,16 @@ import { tx } from '../../lib/i18n';
 import { Input } from '@imperal/ui-kit/controls';
 
 type McpStatusFilter = 'all' | 'connected' | 'not_tested' | 'error';
+
+/**
+ * The bare `imperal-mcp` is the app's own copy - the one the agent loads, proven and updated together with the agent's
+ * tools (owner 12-21); a server with a typed path or a URL is someone's own and is never touched.
+ */
+export function isOwnImperalMcp(server: McpServerConfig): boolean {
+  if (server.url) return false;
+  const cmd = (server.command || '').trim();
+  return cmd === 'imperal-mcp' || cmd === 'imperal-mcp.exe';
+}
 
 function commandLine(server: McpServerConfig): string {
   if (server.url) return server.url;
@@ -43,6 +54,8 @@ export function McpTab({ servers, setServers }: McpTabProps) {
   const [statusFilter, setStatusFilter] = useState<McpStatusFilter>('all');
   const [reloading, setReloading] = useState(false);
   const { t } = useI18n();
+  const agentTools = useAgentTools();
+  const ownMcpVersion = agentTools.st?.versions?.['imperal-mcp'] || '';
 
   const filteredServers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -350,6 +363,7 @@ export function McpTab({ servers, setServers }: McpTabProps) {
                 ? `${tx('mcpTab.tools')}: ${tools.join(', ')}`
                 : server.last_message;
             const remote = server.type === 'http' || server.type === 'sse' || Boolean(server.url);
+            const own = isOwnImperalMcp(server);
             return (
               <AppCard
                 key={server.id}
@@ -371,7 +385,9 @@ export function McpTab({ servers, setServers }: McpTabProps) {
                   category: {
                     label: remote
                       ? tx('mcpTab.remote', { p: server.type || 'http' })
-                      : tx('mcpTab.local_stdio'),
+                      : own && ownMcpVersion
+                        ? tx('mcpTab.built_in_version', { v: ownMcpVersion })
+                        : tx('mcpTab.local_stdio'),
                   },
                   tools: toolCount,
                   toolsTitle: tools.length > 0 ? tools.join(', ') : tx('mcpTab.tools'),
@@ -386,6 +402,18 @@ export function McpTab({ servers, setServers }: McpTabProps) {
                   />
                 }
                 primary={
+                  <>
+                  {own && (
+                    <AppCardButton
+                      testId="mcp-update-own"
+                      label={agentTools.updating ? tx('mcpTab.updating') : tx('mcpTab.update')}
+                      title={tx('mcpTab.update_imperal_mcp_with_the_agent_tools')}
+                      icon={<RotateCcw className="h-3 w-3" />}
+                      busy={agentTools.updating}
+                      disabled={agentTools.updating}
+                      onClick={() => void agentTools.update()}
+                    />
+                  )}
                   <AppCardButton
                     variant="primary"
                     label={
@@ -396,6 +424,7 @@ export function McpTab({ servers, setServers }: McpTabProps) {
                     busy={testing}
                     onClick={() => void handleTestServer(server.id)}
                   />
+                  </>
                 }
               />
             );

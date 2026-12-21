@@ -251,6 +251,18 @@ fn build_augmented_path_env() -> Option<std::ffi::OsString> {
     std::env::join_paths(augmented_search_paths()).ok()
 }
 
+/// The bare `imperal-mcp` is the app's own, proven copy - the very one the agent's runner loads, updated with it
+/// (owner 12-21) - and the one on PATH only while the app has none yet. A path someone typed is taken as it is.
+fn resolve_mcp_command(cmd: &str, own: Option<PathBuf>) -> Option<PathBuf> {
+    let t = cmd.trim();
+    if t == "imperal-mcp" || t == "imperal-mcp.exe" {
+        if let Some(p) = own {
+            return Some(p);
+        }
+    }
+    resolve_executable_path(t)
+}
+
 /// Legacy Desktop preset saved `args: ["serve"]` for `imperal-mcp`, which fails
 /// with argparse exit code 2 because `imperal-mcp` runs stdio JSON-RPC directly
 /// with no subcommand. Strip that legacy argument automatically.
@@ -610,7 +622,7 @@ pub async fn test_mcp_server(id: String) -> Result<McpTestResult, String> {
 
     if server.server_type == "stdio" {
         if let Some(cmd) = server.command {
-            if let Some(resolved_bin) = resolve_executable_path(&cmd) {
+            if let Some(resolved_bin) = resolve_mcp_command(&cmd, crate::tools_runner::own_mcp_program()) {
                 let args = normalize_stdio_args(&cmd, server.args.unwrap_or_default());
                 Ok(probe_stdio_mcp_server(&resolved_bin, &cmd, &args, server.env.as_ref()).await)
             } else {
@@ -708,6 +720,17 @@ pub async fn test_mcp_server(id: String) -> Result<McpTestResult, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_bare_imperal_mcp_is_the_apps_own_copy() {
+        let own = PathBuf::from("/agent-tools/sets/s/tools/webbee/bin/imperal-mcp");
+        assert_eq!(resolve_mcp_command("imperal-mcp", Some(own.clone())), Some(own.clone()));
+        assert_eq!(resolve_mcp_command(" imperal-mcp ", Some(own.clone())), Some(own.clone()));
+        // another server, or a path someone typed, is never swapped
+        let sh = if cfg!(windows) { "cmd" } else { "sh" };
+        assert_ne!(resolve_mcp_command(sh, Some(own.clone())), Some(own.clone()));
+        assert_eq!(resolve_mcp_command("/no/such/imperal-mcp", Some(own)), None);
+    }
 
     #[test]
     fn test_mcp_record_serialization() {

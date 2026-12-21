@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useAppUpdater } from '../lib/updater';
 import { invokeCommand, isTauriEnvironment } from '../lib/bridge';
+import { AGENT_TOOL_PACKAGES, useAgentTools } from '../lib/agentTools';
 import { tx } from '../lib/i18n';
 import { Button } from '@imperal/ui-kit/controls';
 
@@ -72,11 +73,28 @@ export function useAppVersionCheck() {
         ? tx('appVersionChip.checking')
         : tx('appVersionChip.check_for_updates');
 
-  return { version, isReady, downloading, busy, pct, note, mark, title, actionLabel, onClick };
+  const buttonLabel = versionButtonLabel({ isReady, downloading, busy, note, actionLabel });
+  return { version, isReady, downloading, busy, pct, note, mark, title, actionLabel, buttonLabel, onClick };
+}
+
+/**
+ * What the update button says. What is happening now wins over what an earlier click found: a ready update, a
+ * download with its percent and a check in progress are always shown; the click's answer ("this is the latest", "could
+ * not check") only while nothing happens (owner 12-21: the "Checking…" note hid the download's progress for 6 s).
+ */
+export function versionButtonLabel(p: {
+  isReady: boolean;
+  downloading: boolean;
+  busy: boolean;
+  note: string | null;
+  actionLabel: string;
+}): string {
+  if (p.isReady || p.downloading || p.busy) return p.actionLabel;
+  return p.note || p.actionLabel;
 }
 
 export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ variant = 'header' }) => {
-  const { version, isReady, downloading, busy, pct, note, mark, title, actionLabel, onClick } = useAppVersionCheck();
+  const { version, isReady, downloading, busy, pct, note, mark, title, actionLabel, buttonLabel, onClick } = useAppVersionCheck();
 
   if (variant === 'about') {
     return (
@@ -93,7 +111,7 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
           onClick={() => void onClick()}
           disabled={busy}
         >
-          {note || actionLabel}
+          {buttonLabel}
         </Button>
       </div>
       <AgentToolsVersion />
@@ -121,55 +139,35 @@ export const AppVersionChip: React.FC<{ variant?: 'header' | 'about' }> = ({ var
 };
 
 /**
- * The agent's tools (owner 12-14): the terminal's own executor (webbee) the desktop installs and updates by itself
- * - on launch and while it runs, taken in between the agent's steps; here its version and a button that forces it.
+ * The agent's tools (owner 12-14, 12-21): webbee with imperal-mcp and imperal-sdk, installed and updated by the app
+ * itself - on launch and while it runs, taken in between the agent's steps; here their versions and the one button
+ * that forces the update.
  */
 const AgentToolsVersion: React.FC = () => {
-  const [st, setSt] = useState<{ version: string; updating: boolean; last_error: string; installed: boolean } | null>(null);
-  const [busy, setBusy] = useState(false);
-  React.useEffect(() => {
-    if (!isTauriEnvironment()) return;
-    let on = true;
-    const load = () =>
-      invokeCommand<{ version: string; updating: boolean; last_error: string; installed: boolean }>('agent_tools_status')
-        .then((v) => on && setSt(v))
-        .catch(() => undefined);
-    void load();
-    const t = window.setInterval(load, 5000);
-    return () => {
-      on = false;
-      window.clearInterval(t);
-    };
-  }, []);
-  const updating = busy || Boolean(st?.updating);
-  const update = async () => {
-    setBusy(true);
-    try {
-      setSt(await invokeCommand('agent_tools_update'));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { st, updating, update } = useAgentTools();
+  const versions = st?.versions ?? {};
   return (
     <div data-testid="agent-tools-about" className="flex flex-col gap-1.5">
       <div className="flex items-baseline justify-between gap-2">
-        <span
-          className="text-xs font-semibold text-body"
-          title={
-            tx('appVersionChip.every_agent_tool_the_same')
-          }
-        >
+        <span className="text-xs font-semibold text-body" title={tx('appVersionChip.every_agent_tool_the_same')}>
           {tx('appVersionChip.agent_tools')}
         </span>
-        <span className="text-xs text-muted tabular-nums">
-          {updating
-            ? tx('appVersionChip.updating')
-            : st?.version || (st?.installed === false ? (tx('appVersionChip.they_install_themselves_at_launch')) : '—')}
-        </span>
+        {(updating || st?.installed === false) && (
+          <span className="text-xs text-muted">
+            {updating ? tx('appVersionChip.updating') : tx('appVersionChip.they_install_themselves_at_launch')}
+          </span>
+        )}
       </div>
+      {st?.installed !== false &&
+        AGENT_TOOL_PACKAGES.map((name) => (
+          <div key={name} data-testid={`agent-tools-version-${name}`} className="flex items-baseline justify-between gap-2">
+            <span className="text-2xs text-muted">{name}</span>
+            <span className="text-2xs text-muted tabular-nums">{versions[name] || '—'}</span>
+          </div>
+        ))}
       {st?.last_error && !updating && <div className="text-2xs text-danger break-words">{st.last_error}</div>}
       <Button size="sm" fullWidth onClick={() => void update()} disabled={updating || !isTauriEnvironment()}>
-        {updating ? (tx('appVersionChip.updating_the_tools')) : tx('appVersionChip.update_the_agent_tools')}
+        {updating ? tx('appVersionChip.updating_the_tools') : tx('appVersionChip.update_the_agent_tools')}
       </Button>
     </div>
   );

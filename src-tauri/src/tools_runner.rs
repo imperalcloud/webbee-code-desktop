@@ -6,19 +6,25 @@
 //!
 //! It installs and updates itself, with no person involved, into the app's own folder (never the terminal's install):
 //! uv - the one on this computer, else a pinned release downloaded from astral-sh and checked against its sha256 -
-//! then exactly the newest released `webbee==X` from PyPI (uv checks the package hashes). PyPI is looked at on
-//! launch and every 10 minutes; a new release is installed in the background and the running runner is replaced at
-//! the agent's next step while it has nothing in work - a marathon gets the update without restarting the app and
-//! without breaking a step. The access goes only inside the requests on stdin, never in the environment. Settings
-//! shows the version and has a button that forces the update; the agent's window shows the first install.
+//! then the newest releases of our three packages (webbee, imperal-mcp, imperal-sdk), each only from a wheel PyPI
+//! attests (PEP 740) was published by its own repository's workflow. Every set of versions goes into its own folder
+//! (`sets/<versions>`); a set becomes the current one only after it holds exactly the proven versions and its
+//! `tools-serve` answers ready - a failed or half-made set never replaces a working one. PyPI is looked at on launch
+//! and every 10 minutes; a running runner whose set is not the current one is retired at the agent's next step while
+//! it has nothing in work and no command waited for, and the next step starts in the new set - a new webbee or a new
+//! MCP reaches a marathon without restarting the app and without breaking a step (owner 12-21). A retired runner's
+//! stdin is closed: it finishes what it runs and ends by itself. The access goes only inside the requests on stdin,
+//! never in the environment. Settings and the MCP tab show the versions and have the one button that forces the
+//! update; the agent's window shows the first install.
 //!
 //! Wire: JSON lines. The runner prints `{"ready": true, "version", "tools", "writes"}` first, then one
 //! `{"id", "result"}` per request `{"id", "tool", "args", "token", "session_id"}`; `{"cancel": true}` stops running
 //! commands; `{"id", "held": sid}` lists the commands waited for, `{"id", "background": sid}` sends them away.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -27,8 +33,6 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
-/// the newest released webbee: PyPI's own record (its CI publishes each tag there)
-const PYPI_WEBBEE: &str = "https://pypi.org/pypi/webbee/json";
 /// the uv release taken when this computer has none: pinned, and its download checked against the sha256 built in
 /// here (taken once from astral-sh's release; a download that differs is refused, whatever the server says)
 const UV_VERSION: &str = "0.12.23";
@@ -39,16 +43,37 @@ const UV_SHA256: &[(&str, &str)] = &[
     ("aarch64-unknown-linux-gnu", "6524bd338177ed50d035d39354e12545e993bbeba2ecbddf0480c5b3a81d313f"),
     ("x86_64-pc-windows-msvc", "75d05de6762778c31ee183398de7dd15093fad0ed90b1f236d8205ea5ec00c90"),
 ];
-/// webbee is installed only from a wheel PyPI attests (PEP 740) was published by this repository's workflow
-const WEBBEE_REPOSITORY: &str = "imperalcloud/webbee-code";
-const WEBBEE_WORKFLOW: &str = "publish.yml";
-/// how often the stable branch is looked at while the app runs
+/// One of our packages the agent's tools are made of, and who alone may have published it: a wheel is installed only
+/// when PyPI's PEP 740 provenance names this repository and workflow (all three are published that way - checked on
+/// PyPI 12-21 for webbee 0.7.58, imperal-mcp 0.9.36, imperal-sdk 6.19.0).
+#[derive(Clone, Copy, Debug)]
+struct Package {
+    dist: &'static str,
+    repository: &'static str,
+    workflow: &'static str,
+}
+
+/// webbee first: it is the tool uv installs; the other two go in with it (`--with`), in place of what PyPI would pick
+const PACKAGES: [Package; 3] = [
+    Package { dist: "webbee", repository: "imperalcloud/webbee-code", workflow: "publish.yml" },
+    Package { dist: "imperal-mcp", repository: "imperalcloud/imperal-mcp", workflow: "release.yml" },
+    Package { dist: "imperal-sdk", repository: "imperalcloud/imperal-sdk", workflow: "publish.yml" },
+];
+
+/// package name -> version, for exactly the PACKAGES
+type Versions = BTreeMap<String, String>;
+
+/// the runners started before the sets existed (the old one-folder install): replaced once a set is current
+const LEGACY: &str = "legacy";
+
+/// how often PyPI is looked at while the app runs
 const CHECK_EVERY: Duration = Duration::from_secs(600);
 /// a runner that failed to start is tried again after this long, not on every tool
 const RETRY_AFTER: Duration = Duration::from_secs(120);
 
 pub struct Runner {
-    stdin: AsyncMutex<ChildStdin>,
+    /// None once the runner is retired: its stdin closed, it finishes what it runs and ends
+    stdin: AsyncMutex<Option<ChildStdin>>,
     pending: Mutex<HashMap<String, oneshot::Sender<Value>>>,
     pub tools: Vec<String>,
     /// the tools that change files or run commands - the terminal's own list (they run one at a time)
@@ -58,9 +83,9 @@ pub struct Runner {
     /// true when this runner supports the `{"coding_context": true}` RPC (webbee >= 0.7.56)
     pub supports_coding_context: bool,
     pub version: String,
+    /// the set it was started from (`sets/<set>`, or LEGACY): another current set replaces it when it is idle
+    set: String,
     alive: AtomicBool,
-    /// a newer webbee was installed: replace this runner when it is idle
-    stale: AtomicBool,
     _child: AsyncMutex<Child>,
 }
 
@@ -79,23 +104,36 @@ impl Runner {
     fn idle(&self) -> bool {
         self.pending.lock().map(|p| p.is_empty()).unwrap_or(false)
     }
+    /// Close its stdin: `tools-serve` ends its read loop, waits for the tools it runs and exits by itself - nothing
+    /// is cut. (Only dropping it from the list left the process running: the reader task holds it.)
+    async fn retire(&self) {
+        self.stdin.lock().await.take();
+    }
 }
 
 struct State {
     runners: HashMap<String, Arc<Runner>>,
     failed: HashMap<String, (Instant, String)>,
+    /// retired runners still finishing: their sets stay until they end
+    retiring: Vec<Arc<Runner>>,
 }
 
 fn state() -> &'static AsyncMutex<State> {
     static S: OnceLock<AsyncMutex<State>> = OnceLock::new();
-    S.get_or_init(|| AsyncMutex::new(State { runners: HashMap::new(), failed: HashMap::new() }))
+    S.get_or_init(|| AsyncMutex::new(State { runners: HashMap::new(), failed: HashMap::new(), retiring: Vec::new() }))
 }
 
 #[derive(Default, Clone)]
 struct Install {
-    version: String,
     updating: bool,
     last_error: String,
+}
+
+/// The set the next runner starts from: written last, only after the set was proven (`current.json`)
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Current {
+    set: String,
+    versions: Versions,
 }
 
 fn install_state() -> &'static Mutex<Install> {
@@ -116,6 +154,11 @@ fn next_id() -> String {
 
 /// The app's own folder for the agent's tools: webbee, its Python, uv's cache - apart from the terminal's install
 pub fn tools_home() -> PathBuf {
+    // tests only: the live probe installs into a folder of its own, never the app's
+    #[cfg(test)]
+    if let Some(h) = std::env::var_os("WEBBEE_TOOLS_HOME_TEST") {
+        return PathBuf::from(h);
+    }
     dirs::data_local_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_else(std::env::temp_dir)
@@ -131,16 +174,130 @@ fn exe_name(name: &str) -> String {
     }
 }
 
+// ---- the folder's layout: agent-tools/{sets/<set>/{tools,bin}, current.json, python, cache, uv, downloads};
+// ---- before the sets: agent-tools/{tools,bin} (LEGACY), used until the first set is current, then removed
+
+/// A version from PyPI is used in a folder name: only the characters a release number has, nothing that walks paths
+fn safe_version(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= 40
+        && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'+' || b == b'-' || b == b'_')
+        && !v.starts_with('.')
+}
+
+/// The set's name: every package with its version, in PACKAGES order ("webbee-0.7.59_imperal-mcp-0.9.36_..."); None
+/// unless all of them are there with a sound version
+fn set_name(v: &Versions) -> Option<String> {
+    let mut parts = Vec::new();
+    for p in PACKAGES {
+        let ver = v.get(p.dist)?;
+        if !safe_version(ver) {
+            return None;
+        }
+        parts.push(format!("{}-{}", p.dist, ver));
+    }
+    (v.len() == PACKAGES.len()).then(|| parts.join("_"))
+}
+
+fn set_dir(home: &Path, set: &str) -> PathBuf {
+    if set == LEGACY {
+        home.to_path_buf()
+    } else {
+        home.join("sets").join(set)
+    }
+}
+
+/// webbee's launcher in a set (uv's tool bin)
+fn set_webbee(home: &Path, set: &str) -> PathBuf {
+    set_dir(home, set).join("bin").join(exe_name("webbee"))
+}
+
+/// A program of the set's own Python environment (imperal-mcp is there, not in the tool bin)
+fn set_program(home: &Path, set: &str, name: &str) -> PathBuf {
+    let env = set_dir(home, set).join("tools").join("webbee");
+    if cfg!(windows) {
+        env.join("Scripts").join(exe_name(name))
+    } else {
+        env.join("bin").join(name)
+    }
+}
+
+fn read_current(home: &Path) -> Option<Current> {
+    let raw = std::fs::read(home.join("current.json")).ok()?;
+    let c: Current = serde_json::from_slice(&raw).ok()?;
+    // a record that does not match its own versions, or whose set is gone, is no current set
+    (set_name(&c.versions).as_deref() == Some(c.set.as_str()) && set_webbee(home, &c.set).is_file()).then_some(c)
+}
+
+/// Written whole and renamed into place: a crash leaves the old record or the new one, never half of one
+fn write_current(home: &Path, c: &Current) -> Result<(), String> {
+    let tmp = home.join("current.json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(c).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, home.join("current.json")).map_err(|e| e.to_string())
+}
+
+/// The set the next runner starts from: the current one, else the install from before the sets, else none
+fn active_set(home: &Path) -> Option<String> {
+    if let Some(c) = read_current(home) {
+        return Some(c.set);
+    }
+    set_webbee(home, LEGACY).is_file().then(|| LEGACY.to_string())
+}
+
 /// webbee as this app installed it (only there - never the terminal's)
-fn webbee_bin() -> Option<PathBuf> {
-    let p = tools_home().join("bin").join(exe_name("webbee"));
+fn webbee_bin() -> Option<(String, PathBuf)> {
+    let home = tools_home();
+    let set = active_set(&home)?;
+    let bin = set_webbee(&home, &set);
+    Some((set, bin))
+}
+
+/// imperal-mcp as this app installed it, the same one the agent's runner loads (the MCP tab checks this one)
+pub fn own_mcp_program() -> Option<PathBuf> {
+    let home = tools_home();
+    let p = set_program(&home, &active_set(&home)?, "imperal-mcp");
     p.is_file().then_some(p)
 }
 
-fn uv_env(cmd: &mut Command) {
+/// The versions of our packages a Python environment really holds, read from its `*.dist-info` folders (what uv
+/// installed - not what was asked for)
+fn dist_versions(env: &Path) -> Versions {
+    fn walk(dir: &Path, depth: u32, out: &mut Versions) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().to_string();
+            if let Some(stem) = name.strip_suffix(".dist-info") {
+                if let Some((dist, ver)) = stem.rsplit_once('-') {
+                    let dist = dist.to_ascii_lowercase().replace('_', "-");
+                    if PACKAGES.iter().any(|p| p.dist == dist) {
+                        out.insert(dist, ver.to_string());
+                    }
+                }
+            } else if depth > 0 && p.is_dir() && !p.is_symlink() {
+                // inside site-packages only its own entries count: the packages' folders are not walked
+                walk(&p, if name.eq_ignore_ascii_case("site-packages") { 0 } else { depth - 1 }, out);
+            }
+        }
+    }
+    let mut out = Versions::new();
+    walk(env, 6, &mut out);
+    out
+}
+
+/// what the active set holds (shown in Settings and the MCP tab)
+fn installed_versions() -> Versions {
     let home = tools_home();
-    cmd.env("UV_TOOL_DIR", home.join("tools"))
-        .env("UV_TOOL_BIN_DIR", home.join("bin"))
+    match active_set(&home) {
+        Some(set) => dist_versions(&set_dir(&home, &set).join("tools")),
+        None => Versions::new(),
+    }
+}
+
+fn uv_env(cmd: &mut Command, home: &Path, set: &str) {
+    let dir = set_dir(home, set);
+    cmd.env("UV_TOOL_DIR", dir.join("tools"))
+        .env("UV_TOOL_BIN_DIR", dir.join("bin"))
         .env("UV_PYTHON_INSTALL_DIR", home.join("python"))
         .env("UV_CACHE_DIR", home.join("cache"))
         .env("UV_NO_MODIFY_PATH", "1");
@@ -255,68 +412,81 @@ async fn uv_program() -> Result<PathBuf, String> {
     Ok(own)
 }
 
-async fn installed_version() -> String {
-    let Some(bin) = webbee_bin() else { return String::new() };
-    let mut c = Command::new(bin);
-    c.arg("--version");
-    run_quiet(c, Duration::from_secs(60), "webbee --version")
-        .await
-        .map(|s| s.trim().trim_start_matches("webbee").trim().to_string())
-        .unwrap_or_default()
-}
-
-/// the newest released webbee on PyPI ("" when it cannot be read - offline)
-async fn newest_version() -> String {
-    let Ok(client) = crate::gateway::http_client_with_timeout(30) else { return String::new() };
-    let Ok(resp) = client.get(PYPI_WEBBEE).send().await else { return String::new() };
+/// the newest release of `p` on PyPI ("" when it cannot be read - offline)
+async fn newest_version(client: &reqwest::Client, p: &Package) -> String {
+    let Ok(resp) = client.get(format!("https://pypi.org/pypi/{}/json", p.dist)).send().await else { return String::new() };
     let Ok(v) = resp.json::<Value>().await else { return String::new() };
     v.pointer("/info/version").and_then(|x| x.as_str()).unwrap_or("").to_string()
 }
 
-/// The newest wheel of `version`, downloaded and proven: PyPI's PEP 740 provenance names this repository and its
-/// publish workflow, and the file's sha256 is the one the attestation signed and the one PyPI lists. Anything else is
+/// The newest release of every package; a package PyPI did not answer for is missing (then no set is named)
+async fn newest_versions() -> Versions {
+    let Ok(client) = crate::gateway::http_client_with_timeout(30) else { return Versions::new() };
+    let (a, b, c) = tokio::join!(
+        newest_version(&client, &PACKAGES[0]),
+        newest_version(&client, &PACKAGES[1]),
+        newest_version(&client, &PACKAGES[2])
+    );
+    PACKAGES
+        .iter()
+        .zip([a, b, c])
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(p, v)| (p.dist.to_string(), v))
+        .collect()
+}
+
+/// A wheel's file name from PyPI is used as a file name here: one plain name, no folder in it
+fn safe_wheel_name(f: &str) -> bool {
+    f.ends_with(".whl")
+        && f.len() <= 200
+        && f.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-' || b == b'+')
+        && !f.starts_with('.')
+}
+
+/// The wheel of `p` at `version`, downloaded and proven: PyPI's PEP 740 provenance names the package's own repository
+/// and workflow, and the file's sha256 is the one the attestation signed and the one PyPI lists. Anything else is
 /// refused - nothing unproven is installed.
-async fn attested_wheel(version: &str) -> Result<PathBuf, String> {
+async fn attested_wheel(home: &Path, p: &Package, version: &str) -> Result<PathBuf, String> {
     let client = crate::gateway::http_client_with_timeout(300)?;
-    let meta: Value = client.get(format!("https://pypi.org/pypi/webbee/{}/json", version)).send().await
+    let meta: Value = client.get(format!("https://pypi.org/pypi/{}/{}/json", p.dist, version)).send().await
         .map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
     let wheel = meta["urls"].as_array().and_then(|a| a.iter().find(|u| u["packagetype"] == "bdist_wheel"))
-        .ok_or("no wheel of webbee on PyPI")?;
+        .ok_or_else(|| format!("no wheel of {} {} on PyPI", p.dist, version))?;
     let file = wheel["filename"].as_str().unwrap_or("").to_string();
     let url = wheel["url"].as_str().unwrap_or("").to_string();
     let listed = wheel["digests"]["sha256"].as_str().unwrap_or("").to_lowercase();
-    if file.is_empty() || url.is_empty() || listed.len() != 64 {
-        return Err("PyPI's record of webbee is incomplete".into());
+    if !safe_wheel_name(&file) || !url.starts_with("https://") || listed.len() != 64 {
+        return Err(format!("PyPI's record of {} {} is incomplete", p.dist, version));
     }
     let prov: Value = client
-        .get(format!("https://pypi.org/integrity/webbee/{}/{}/provenance", version, file))
+        .get(format!("https://pypi.org/integrity/{}/{}/{}/provenance", p.dist, version, file))
         .header("Accept", "application/vnd.pypi.integrity.v1+json")
         .send().await.map_err(|e| e.to_string())?
-        .json().await.map_err(|_| format!("webbee {} has no publication proof on PyPI - not installed", version))?;
-    if !provenance_names_us(&prov, &listed, &file, |s| crate::gateway::b64_decode(s).ok()) {
-        return Err(format!("webbee {} is not proven to come from {} ({}) - not installed", version, WEBBEE_REPOSITORY, WEBBEE_WORKFLOW));
+        .json().await.map_err(|_| format!("{} {} has no publication proof on PyPI - not installed", p.dist, version))?;
+    if !provenance_names_us(p, &prov, &listed, &file, |s| crate::gateway::b64_decode(s).ok()) {
+        return Err(format!("{} {} is not proven to come from {} ({}) - not installed", p.dist, version, p.repository, p.workflow));
     }
     let bytes = client.get(&url).send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string())?;
     if crate::gateway::sha256_hex(&bytes) != listed {
-        return Err("the webbee download did not match its proven sha256 - not installed".into());
+        return Err(format!("the {} download did not match its proven sha256 - not installed", p.dist));
     }
-    let dir = tools_home().join("downloads");
+    let dir = home.join("downloads");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(&file);
     std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
     Ok(path)
 }
 
-/// A provenance (PyPI integrity API) proves the file when one of its bundles was published by our repository's
-/// workflow and one of its attestations' signed statements names this file with this sha256.
-fn provenance_names_us(prov: &Value, sha256: &str, file: &str, decode: impl Fn(&str) -> Option<Vec<u8>>) -> bool {
+/// A provenance (PyPI integrity API) proves the file when one of its bundles was published by the package's own
+/// repository's workflow and one of its attestations' signed statements names this file with this sha256.
+fn provenance_names_us(p: &Package, prov: &Value, sha256: &str, file: &str, decode: impl Fn(&str) -> Option<Vec<u8>>) -> bool {
     let Some(bundles) = prov["attestation_bundles"].as_array() else { return false };
     bundles.iter().any(|b| {
-        let p = &b["publisher"];
-        let ours = p["kind"].as_str() == Some("GitHub")
-            && p["repository"].as_str().map(|r| r.eq_ignore_ascii_case(WEBBEE_REPOSITORY)).unwrap_or(false)
-            && p["workflow"].as_str() == Some(WEBBEE_WORKFLOW);
+        let publ = &b["publisher"];
+        let ours = publ["kind"].as_str() == Some("GitHub")
+            && publ["repository"].as_str().map(|r| r.eq_ignore_ascii_case(p.repository)).unwrap_or(false)
+            && publ["workflow"].as_str() == Some(p.workflow);
         ours && b["attestations"].as_array().map(|atts| {
             atts.iter().any(|a| {
                 a["envelope"]["statement"].as_str().and_then(&decode)
@@ -331,53 +501,123 @@ fn provenance_names_us(prov: &Value, sha256: &str, file: &str, decode: impl Fn(&
     })
 }
 
-/// Install or upgrade webbee to exactly the newest release (uv first when missing), into the app's own folder.
-/// Running runners are replaced at their next idle step.
-pub async fn update_webbee() -> Result<String, String> {
+/// uv's arguments for a set: webbee is the tool, the other two go in with it - the proven files, not PyPI's pick
+fn install_args(wheels: &[PathBuf]) -> Vec<std::ffi::OsString> {
+    let mut a: Vec<std::ffi::OsString> = ["tool", "install", "--force", "--python", "3.12"].iter().map(|s| s.into()).collect();
+    if let Some((tool, with)) = wheels.split_first() {
+        a.push(tool.clone().into_os_string());
+        for w in with {
+            a.push("--with".into());
+            a.push(w.clone().into_os_string());
+        }
+    }
+    a
+}
+
+/// Build the set of `want` in its own folder and prove it: it holds exactly the proven versions, and its
+/// `tools-serve` answers ready with that webbee. A set that fails is removed; the current one is never touched.
+async fn build_set(home: &Path, want: &Versions) -> Result<Current, String> {
+    let set = set_name(want).ok_or("PyPI gave no sound version for every package")?;
+    let dir = set_dir(home, &set);
+    let result = async {
+        let mut wheels = Vec::new();
+        for p in PACKAGES {
+            wheels.push(attested_wheel(home, &p, &want[p.dist]).await?);
+        }
+        let uv = uv_program().await?;
+        // what an earlier try left half made goes first (never the current set: the caller checked it differs)
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let mut c = Command::new(uv);
+        c.args(install_args(&wheels));
+        uv_env(&mut c, home, &set);
+        run_quiet(c, Duration::from_secs(900), "installing the agent's tools").await?;
+        let got = dist_versions(&dir.join("tools"));
+        if &got != want {
+            return Err(format!("the installed tools are {:?}, not the proven {:?}", got, want));
+        }
+        let probe = dir.join("probe");
+        std::fs::create_dir_all(&probe).map_err(|e| e.to_string())?;
+        let r = spawn_from(&set_webbee(home, &set), &set, &probe.to_string_lossy(), "").await?;
+        r.retire().await;
+        let _ = std::fs::remove_dir_all(&probe);
+        if r.version != want["webbee"] {
+            return Err(format!("the new tools started as webbee {}, not {}", r.version, want["webbee"]));
+        }
+        Ok(Current { set: set.clone(), versions: want.clone() })
+    }
+    .await;
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    for f in std::fs::read_dir(home.join("downloads")).into_iter().flatten().flatten() {
+        let _ = std::fs::remove_file(f.path());
+    }
+    result
+}
+
+/// Bring the agent's tools to the newest proven set (uv first when missing). Nothing changes when PyPI cannot be
+/// read or the current set is the newest; a new set becomes current only once proven. Running runners of another
+/// set are retired at their next idle step (`for_step`). Never called under the runners' lock.
+pub async fn update_tools() -> Result<Versions, String> {
     let _one = install_lock().lock().await;
+    let home = tools_home();
     if let Ok(mut st) = install_state().lock() {
         st.updating = true;
     }
     announce();
     let result = async {
-        let want = newest_version().await;
-        if !want.is_empty() && want == installed_version().await {
-            return Ok::<String, String>(want);
-        }
-        if want.is_empty() {
+        let want = newest_versions().await;
+        if set_name(&want).is_none() {
             return Err("PyPI cannot be reached - the agent's tools stay as they are".to_string());
         }
-        // only a wheel proven to come from our repository's publish workflow (PEP 740); a running install stays if not
-        let wheel = attested_wheel(&want).await?;
-        let uv = uv_program().await?;
-        let mut c = Command::new(uv);
-        c.arg("tool").arg("install").arg("--force").arg("--python").arg("3.12").arg(&wheel);
-        uv_env(&mut c);
-        run_quiet(c, Duration::from_secs(900), "installing webbee").await?;
-        Ok::<String, String>(installed_version().await)
+        if let Some(c) = read_current(&home) {
+            if c.versions == want {
+                return Ok(c);
+            }
+        }
+        let c = build_set(&home, &want).await?;
+        write_current(&home, &c)?;
+        Ok(c)
     }
     .await;
     if let Ok(mut st) = install_state().lock() {
         st.updating = false;
         match &result {
-            Ok(v) => {
-                st.version = v.clone();
-                st.last_error.clear();
-            }
+            Ok(_) => st.last_error.clear(),
             Err(e) => st.last_error = e.clone(),
         }
     }
+    if let Ok(c) = &result {
+        let mut st = state().lock().await;
+        st.failed.clear();
+        prune(&home, &c.set, &mut st);
+    }
     announce();
-    if let Ok(v) = &result {
-        let mut stt = state().lock().await;
-        stt.failed.clear();
-        for r in stt.runners.values() {
-            if r.version != *v {
-                r.stale.store(true, Ordering::SeqCst);
-            }
+    result.map(|c| c.versions)
+}
+
+/// Remove every set no runner uses and that is not current, and the install from before the sets once nothing runs
+/// from it (best effort: a folder still open - Windows - goes next time)
+fn prune(home: &Path, current: &str, st: &mut State) {
+    st.retiring.retain(|r| r.alive.load(Ordering::SeqCst));
+    let in_use: HashSet<String> = st
+        .runners
+        .values()
+        .chain(st.retiring.iter())
+        .filter(|r| r.alive.load(Ordering::SeqCst))
+        .map(|r| r.set.clone())
+        .collect();
+    for e in std::fs::read_dir(home.join("sets")).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name != current && !in_use.contains(&name) {
+            let _ = std::fs::remove_dir_all(e.path());
         }
     }
-    result
+    if current != LEGACY && !in_use.contains(LEGACY) {
+        let _ = std::fs::remove_dir_all(home.join("tools"));
+        let _ = std::fs::remove_dir_all(home.join("bin"));
+    }
 }
 
 fn app_handle() -> &'static Mutex<Option<tauri::AppHandle>> {
@@ -394,27 +634,34 @@ fn announce() {
     }
 }
 
-/// On launch and every 10 minutes after: a new webbee release is installed in the background and taken in at the
-/// agent's next step (owner 12-14: an important update during a marathon comes in without restarting the app)
+/// On launch and every 10 minutes after: when PyPI has another version of any of our packages than the current set
+/// (or there is no set yet - a first install, or the install from before the sets), the newest proven set is built
+/// in the background and taken in at the agent's next step (owner 12-14, 12-21: a new webbee or MCP reaches a
+/// marathon without restarting the app)
 pub fn start_background_update(app: tauri::AppHandle) {
     if let Ok(mut a) = app_handle().lock() {
         *a = Some(app);
     }
     tauri::async_runtime::spawn(async {
         tokio::time::sleep(Duration::from_secs(20)).await;
-        let v = installed_version().await;
-        if let Ok(mut st) = install_state().lock() {
-            st.version = v;
-        }
         loop {
-            let newest = newest_version().await;
-            let have = install_state().lock().map(|s| s.version.clone()).unwrap_or_default();
-            if have.is_empty() || (!newest.is_empty() && newest != have) {
-                let _ = update_webbee().await;
+            let newest = newest_versions().await;
+            let have = read_current(&tools_home()).map(|c| c.versions);
+            if needs_update(have.as_ref(), &newest) {
+                let _ = update_tools().await;
             }
             tokio::time::sleep(CHECK_EVERY).await;
         }
     });
+}
+
+/// A new set is built when there is none yet, or PyPI named every package and the set differs from the current one
+/// (PyPI unreachable or partly answering changes nothing that runs)
+fn needs_update(have: Option<&Versions>, newest: &Versions) -> bool {
+    match have {
+        None => true,
+        Some(h) => set_name(newest).is_some() && h != newest,
+    }
 }
 
 fn names(v: &Value, key: &str) -> Vec<String> {
@@ -424,14 +671,15 @@ fn names(v: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-async fn spawn(root: &str, gateway_url: &str) -> Result<Arc<Runner>, String> {
-    let bin = webbee_bin().ok_or_else(|| "the agent's tools are not installed yet".to_string())?;
-    let mut serve = Command::new(&bin);
+/// One runner from `bin` (a set's webbee) in `root`; `gateway_url` empty for the probe of a new set
+async fn spawn_from(bin: &Path, set: &str, root: &str, gateway_url: &str) -> Result<Arc<Runner>, String> {
+    let mut serve = Command::new(bin);
     no_console(&mut serve);
+    serve.args(["tools-serve", "--root", root]).env("WEBBEE_NO_AUTOUPDATE", "1");
+    if !gateway_url.trim().is_empty() {
+        serve.env("IMPERAL_API_URL", gateway_url.trim_end_matches('/'));
+    }
     let mut child = serve
-        .args(["tools-serve", "--root", root])
-        .env("IMPERAL_API_URL", gateway_url.trim_end_matches('/'))
-        .env("WEBBEE_NO_AUTOUPDATE", "1")
         .current_dir(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -456,21 +704,16 @@ async fn spawn(root: &str, gateway_url: &str) -> Result<Arc<Runner>, String> {
         ));
     }
     let version = ready.get("version").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    if let Ok(mut st) = install_state().lock() {
-        if st.version.is_empty() {
-            st.version = version.clone();
-        }
-    }
     let runner = Arc::new(Runner {
-        stdin: AsyncMutex::new(stdin),
+        stdin: AsyncMutex::new(Some(stdin)),
         pending: Mutex::new(HashMap::new()),
         tools: names(&ready, "tools"),
         writes: names(&ready, "writes"),
         plan_safe: names(&ready, "plan_safe"),
         supports_coding_context: ready.get("coding_context").and_then(|v| v.as_bool()).unwrap_or(false),
         version,
+        set: set.to_string(),
         alive: AtomicBool::new(true),
-        stale: AtomicBool::new(false),
         _child: AsyncMutex::new(child),
     });
     let r = Arc::clone(&runner);
@@ -498,35 +741,83 @@ async fn spawn(root: &str, gateway_url: &str) -> Result<Arc<Runner>, String> {
     Ok(runner)
 }
 
-/// The folder's runner for the next step: the one running (replaced by a fresh one when a newer webbee came and it
-/// has nothing in work), else a new one - webbee installed when missing or too old. None while it cannot start.
+/// A runner of the active set in `root`
+async fn spawn(root: &str, gateway_url: &str) -> Result<Arc<Runner>, String> {
+    let (set, bin) = webbee_bin().ok_or_else(|| "the agent's tools are not installed yet".to_string())?;
+    spawn_from(&bin, &set, root, gateway_url).await
+}
+
+/// The commands the runner waits for now (a runner that does not answer in time counts as busy)
+async fn has_held(r: &Runner) -> bool {
+    match tokio::time::timeout(Duration::from_secs(5), ask(r, json!({ "held": "" }))).await {
+        Ok(v) => v.as_array().map(|a| !a.is_empty()).unwrap_or(true),
+        Err(_) => true,
+    }
+}
+
+/// A live runner is replaced only when a current set exists, it is not that set, and it has no tool in work (the
+/// commands it waits for are asked after this)
+fn replaceable(alive: bool, current: Option<&str>, runner_set: &str, idle: bool) -> bool {
+    alive && idle && current.map(|c| c != runner_set).unwrap_or(false)
+}
+
+/// one runner decision at a time (two tools of one step must not start two runners in one folder)
+fn step_lock() -> &'static AsyncMutex<()> {
+    static L: OnceLock<AsyncMutex<()>> = OnceLock::new();
+    L.get_or_init(|| AsyncMutex::new(()))
+}
+
+/// The folder's runner for the next step: the one running - unless its set is no longer the current one and it has
+/// nothing in work and no command waited for: then it is retired and a runner of the current set starts (the update
+/// taken in between two steps) - else a new one, the tools installed when missing. None while it cannot start.
+/// The runners' lock is never held across a start or an install (an install takes it at its end).
 pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
     if root.trim().is_empty() {
         return None;
     }
-    let mut st = state().lock().await;
-    if let Some(r) = st.runners.get(root) {
-        if r.alive.load(Ordering::SeqCst) && !(r.stale.load(Ordering::SeqCst) && r.idle()) {
-            return Some(Arc::clone(r));
+    let _one = step_lock().lock().await;
+    let home = tools_home();
+    let existing = state().lock().await.runners.get(root).cloned();
+    if let Some(r) = existing {
+        let alive = r.alive.load(Ordering::SeqCst);
+        let replace = replaceable(alive, active_set(&home).as_deref(), &r.set, r.idle()) && !has_held(&r).await;
+        if alive && !replace {
+            return Some(r);
         }
-        st.runners.remove(root);
+        if alive {
+            r.retire().await;
+        }
+        let mut st = state().lock().await;
+        if st.runners.get(root).map(|x| Arc::ptr_eq(x, &r)).unwrap_or(false) {
+            st.runners.remove(root);
+        }
+        if alive {
+            st.retiring.push(r);
+        }
     }
-    if let Some((at, _)) = st.failed.get(root) {
-        if at.elapsed() < RETRY_AFTER {
-            return None;
+    {
+        let st = state().lock().await;
+        if let Some((at, _)) = st.failed.get(root) {
+            if at.elapsed() < RETRY_AFTER {
+                return None;
+            }
         }
     }
     let started = match spawn(root, gateway_url).await {
         Ok(r) => Ok(r),
-        Err(first) => match update_webbee().await {
+        Err(first) => match update_tools().await {
             Ok(_) => spawn(root, gateway_url).await,
             Err(e) => Err(format!("{}; {}", first, e)),
         },
     };
+    let mut st = state().lock().await;
     match started {
         Ok(r) => {
             st.failed.remove(root);
             st.runners.insert(root.to_string(), Arc::clone(&r));
+            if let Some(cur) = active_set(&home) {
+                prune(&home, &cur, &mut st);
+            }
             Some(r)
         }
         Err(why) => {
@@ -571,8 +862,12 @@ async fn ask(runner: &Runner, mut line: Value) -> Value {
     line["id"] = Value::String(id.clone());
     let text = line.to_string() + "\n";
     {
-        let mut w = runner.stdin.lock().await;
-        if w.write_all(text.as_bytes()).await.is_err() || w.flush().await.is_err() {
+        let mut guard = runner.stdin.lock().await;
+        let sent = match guard.as_mut() {
+            Some(w) => w.write_all(text.as_bytes()).await.is_ok() && w.flush().await.is_ok(),
+            None => false,
+        };
+        if !sent {
             if let Ok(mut p) = runner.pending.lock() {
                 p.remove(&id);
             }
@@ -610,11 +905,15 @@ pub async fn call(runner: &Runner, gateway_url: &str, tool: &str, args: &Value, 
 
 /// Stop every running command in every runner (the person pressed Stop)
 pub async fn cancel_all() {
-    let runners: Vec<Arc<Runner>> = state().lock().await.runners.values().cloned().collect();
+    let runners: Vec<Arc<Runner>> = {
+        let st = state().lock().await;
+        st.runners.values().chain(st.retiring.iter()).cloned().collect()
+    };
     for r in runners {
-        let mut w = r.stdin.lock().await;
-        let _ = w.write_all(b"{\"cancel\": true}\n").await;
-        let _ = w.flush().await;
+        if let Some(w) = r.stdin.lock().await.as_mut() {
+            let _ = w.write_all(b"{\"cancel\": true}\n").await;
+            let _ = w.flush().await;
+        }
     }
 }
 
@@ -653,40 +952,46 @@ pub async fn agent_stop_held() {
     cancel_all().await;
 }
 
+/// The tools' state for Settings, the MCP tab and the agent's window: `installing` only while nothing is installed
+/// yet (the agent waits), `updating` while a new set is built beside the working one (nothing waits), `failed` only
+/// when nothing is installed and the last try failed - a failed update of a working set is `ready` with its reason.
+fn tools_state(updating: bool, installed: bool, failed: bool) -> &'static str {
+    match (updating, installed) {
+        (true, false) => "installing",
+        (true, true) => "updating",
+        (false, true) => "ready",
+        (false, false) if failed => "failed",
+        _ => "absent",
+    }
+}
+
 fn status_json() -> Value {
     let st = install_state().lock().map(|s| s.clone()).unwrap_or_default();
     let installed = webbee_bin().is_some();
+    let versions = installed_versions();
     json!({
-        "version": st.version,
+        "version": versions.get("webbee").cloned().unwrap_or_default(),
+        "versions": versions,
         "updating": st.updating,
         "last_error": st.last_error,
         "installed": installed,
-        "state": if st.updating { "installing" } else if installed { "ready" } else if !st.last_error.is_empty() { "failed" } else { "absent" },
+        "state": tools_state(st.updating, installed, !st.last_error.is_empty()),
     })
 }
 
-/// Settings: the agent tools' version and state
+/// Settings and the MCP tab: the agent tools' versions and state
 #[tauri::command]
 pub async fn agent_tools_status() -> Value {
-    let empty = install_state().lock().map(|s| s.version.is_empty() && !s.updating).unwrap_or(true);
-    if empty {
-        let v = installed_version().await;
-        if let Ok(mut st) = install_state().lock() {
-            if st.version.is_empty() {
-                st.version = v;
-            }
-        }
-    }
     status_json()
 }
 
-/// Settings: update the agent tools now (the person forces it); taken in at the agent's next step
+/// Settings and the MCP tab: update the agent tools now (the person forces it); taken in at the agent's next step
 #[tauri::command]
 pub async fn agent_tools_update() -> Value {
     if let Ok(mut st) = state().try_lock() {
         st.failed.clear();
     }
-    let _ = update_webbee().await;
+    let _ = update_tools().await;
     status_json()
 }
 
@@ -704,21 +1009,45 @@ mod tests {
         let stdin = child.stdin.take().unwrap();
         let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         Runner {
-            stdin: AsyncMutex::new(stdin),
+            stdin: AsyncMutex::new(Some(stdin)),
             pending: Mutex::new(HashMap::new()),
             tools: v(tools),
             writes: v(writes),
             plan_safe: v(plan_safe),
             supports_coding_context: false,
             version: String::new(),
+            set: String::new(),
             alive: AtomicBool::new(true),
-            stale: AtomicBool::new(false),
             _child: AsyncMutex::new(child),
         }
     }
 
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("webbee-tools-test-{}-{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn versions(w: &str, m: &str, s: &str) -> Versions {
+        [("webbee", w), ("imperal-mcp", m), ("imperal-sdk", s)].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    /// a set folder as uv leaves it: the launcher, and the dist-info of each package in site-packages
+    fn fake_set(home: &Path, v: &Versions) -> String {
+        let set = set_name(v).unwrap();
+        let bin = set_webbee(home, &set);
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        std::fs::write(&bin, "").unwrap();
+        let sp = set_dir(home, &set).join("tools").join("webbee").join("lib").join("python3.12").join("site-packages");
+        for (d, ver) in v {
+            std::fs::create_dir_all(sp.join(format!("{}-{}.dist-info", d.replace('-', "_"), ver))).unwrap();
+        }
+        set
+    }
+
     #[test]
-    fn test_only_our_attested_wheel_is_installed() {
+    fn test_only_each_packages_own_attested_wheel_is_installed() {
         use base64::Engine;
         let st = |name: &str, sha: &str| {
             base64::engine::general_purpose::STANDARD.encode(
@@ -733,16 +1062,171 @@ mod tests {
         };
         let dec = |s: &str| base64::engine::general_purpose::STANDARD.decode(s).ok();
         let sha = "ab".repeat(32);
-        let f = "webbee-1.0-py3-none-any.whl";
-        assert!(provenance_names_us(&bundle(WEBBEE_REPOSITORY, WEBBEE_WORKFLOW, st(f, &sha)), &sha, f, dec));
-        // another repository, another workflow, another file or digest, or no proof at all: refused
-        assert!(!provenance_names_us(&bundle("someone/else", WEBBEE_WORKFLOW, st(f, &sha)), &sha, f, dec));
-        assert!(!provenance_names_us(&bundle(WEBBEE_REPOSITORY, "other.yml", st(f, &sha)), &sha, f, dec));
-        assert!(!provenance_names_us(&bundle(WEBBEE_REPOSITORY, WEBBEE_WORKFLOW, st("x.whl", &sha)), &sha, f, dec));
-        assert!(!provenance_names_us(&bundle(WEBBEE_REPOSITORY, WEBBEE_WORKFLOW, st(f, &"cd".repeat(32))), &sha, f, dec));
-        assert!(!provenance_names_us(&serde_json::json!({}), &sha, f, dec));
+        let f = "pkg-1.0-py3-none-any.whl";
+        for p in PACKAGES {
+            assert!(provenance_names_us(&p, &bundle(p.repository, p.workflow, st(f, &sha)), &sha, f, dec), "{:?}", p);
+            // another repository, another workflow, another file or digest, or no proof at all: refused
+            assert!(!provenance_names_us(&p, &bundle("someone/else", p.workflow, st(f, &sha)), &sha, f, dec));
+            assert!(!provenance_names_us(&p, &bundle(p.repository, "other.yml", st(f, &sha)), &sha, f, dec));
+            assert!(!provenance_names_us(&p, &bundle(p.repository, p.workflow, st("x.whl", &sha)), &sha, f, dec));
+            assert!(!provenance_names_us(&p, &bundle(p.repository, p.workflow, st(f, &"cd".repeat(32))), &sha, f, dec));
+            assert!(!provenance_names_us(&p, &serde_json::json!({}), &sha, f, dec));
+            // a file proven by ANOTHER of our repositories does not prove this package
+            for other in PACKAGES.iter().filter(|o| o.repository != p.repository) {
+                assert!(!provenance_names_us(&p, &bundle(other.repository, other.workflow, st(f, &sha)), &sha, f, dec));
+            }
+        }
         // every pinned uv hash is a sha256
         assert!(UV_SHA256.iter().all(|(_, h)| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())));
+    }
+
+    #[test]
+    fn test_names_from_pypi_never_walk_paths() {
+        assert!(safe_version("0.9.36") && safe_version("1.0.0rc1") && safe_version("2.0+local"));
+        for bad in ["", "../x", "1/2", "1\\2", ".hidden", "a b", &"9".repeat(41)] {
+            assert!(!safe_version(bad), "{}", bad);
+        }
+        assert!(safe_wheel_name("imperal_mcp-0.9.36-py3-none-any.whl"));
+        for bad in ["x.tar.gz", "../x.whl", "a/b.whl", ".whl", "a b.whl"] {
+            assert!(!safe_wheel_name(bad), "{}", bad);
+        }
+        let v = versions("0.7.59", "0.9.36", "6.19.0");
+        assert_eq!(set_name(&v).unwrap(), "webbee-0.7.59_imperal-mcp-0.9.36_imperal-sdk-6.19.0");
+        // a missing package, an extra one, or a bad version: no set
+        let mut missing = v.clone();
+        missing.remove("imperal-mcp");
+        assert!(set_name(&missing).is_none());
+        let mut extra = v.clone();
+        extra.insert("other".into(), "1".into());
+        assert!(set_name(&extra).is_none());
+        assert!(set_name(&versions("0.7.59", "../../x", "6.19.0")).is_none());
+    }
+
+    #[test]
+    fn test_uv_installs_the_proven_files_together() {
+        let w = [PathBuf::from("/d/webbee.whl"), PathBuf::from("/d/mcp.whl"), PathBuf::from("/d/sdk.whl")];
+        let a: Vec<String> = install_args(&w).iter().map(|s| s.to_string_lossy().to_string()).collect();
+        assert_eq!(a, ["tool", "install", "--force", "--python", "3.12", "/d/webbee.whl", "--with", "/d/mcp.whl", "--with", "/d/sdk.whl"]);
+    }
+
+    #[test]
+    fn test_versions_are_read_from_what_uv_installed() {
+        let home = tmp("dist");
+        let v = versions("0.7.59", "0.9.36", "6.19.0");
+        let set = fake_set(&home, &v);
+        // an unrelated package and a package's own folder do not count
+        let sp = set_dir(&home, &set).join("tools").join("webbee").join("lib").join("python3.12").join("site-packages");
+        std::fs::create_dir_all(sp.join("httpx-0.28.1.dist-info")).unwrap();
+        std::fs::create_dir_all(sp.join("imperal_mcp").join("deep-9.9.9.dist-info")).unwrap();
+        assert_eq!(dist_versions(&set_dir(&home, &set).join("tools")), v);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn test_current_set_is_only_a_proven_whole_record() {
+        let home = tmp("current");
+        // nothing installed: no set
+        assert!(active_set(&home).is_none());
+        // the install from before the sets runs until a set is current
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        std::fs::write(set_webbee(&home, LEGACY), "").unwrap();
+        assert_eq!(active_set(&home).as_deref(), Some(LEGACY));
+        let v = versions("0.7.59", "0.9.36", "6.19.0");
+        let set = fake_set(&home, &v);
+        // a record whose name does not match its versions is no current set
+        write_current(&home, &Current { set: "webbee-0.7.58_x".into(), versions: v.clone() }).unwrap();
+        assert_eq!(active_set(&home).as_deref(), Some(LEGACY));
+        write_current(&home, &Current { set: set.clone(), versions: v.clone() }).unwrap();
+        assert_eq!(read_current(&home).unwrap().versions, v);
+        assert_eq!(active_set(&home).as_deref(), Some(set.as_str()));
+        assert!(!home.join("current.json.tmp").exists());
+        // a current record whose set folder is gone is no current set
+        std::fs::remove_dir_all(set_dir(&home, &set)).unwrap();
+        assert_eq!(active_set(&home).as_deref(), Some(LEGACY));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn test_prune_keeps_current_and_running_sets_only() {
+        let home = tmp("prune");
+        let cur = fake_set(&home, &versions("0.7.59", "0.9.36", "6.19.0"));
+        let running = fake_set(&home, &versions("0.7.58", "0.9.36", "6.19.0"));
+        let old = fake_set(&home, &versions("0.7.57", "0.9.35", "6.18.3"));
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        std::fs::create_dir_all(home.join("tools")).unwrap();
+        let mut r = runner_with(&[], &[], &[]);
+        r.set = running.clone();
+        let mut st = State { runners: HashMap::new(), failed: HashMap::new(), retiring: vec![Arc::new(r)] };
+        prune(&home, &cur, &mut st);
+        assert!(set_dir(&home, &cur).is_dir());
+        assert!(set_dir(&home, &running).is_dir(), "a retiring runner's set stays until it ends");
+        assert!(!set_dir(&home, &old).exists());
+        assert!(!home.join("bin").exists() && !home.join("tools").exists(), "the install from before the sets goes");
+        // once the retiring runner ended, its set goes too
+        st.retiring[0].alive.store(false, Ordering::SeqCst);
+        prune(&home, &cur, &mut st);
+        assert!(!set_dir(&home, &running).exists());
+        assert!(st.retiring.is_empty());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn test_update_and_replacement_rules() {
+        let v = versions("0.7.59", "0.9.36", "6.19.0");
+        // no set yet: build one; PyPI partly or not answering: change nothing; another version of any package: build
+        assert!(needs_update(None, &Versions::new()));
+        assert!(!needs_update(Some(&v), &Versions::new()));
+        let mut partial = v.clone();
+        partial.remove("imperal-sdk");
+        assert!(!needs_update(Some(&versions("0.7.58", "0.9.35", "6.18.3")), &partial));
+        assert!(!needs_update(Some(&v), &v));
+        assert!(needs_update(Some(&v), &versions("0.7.59", "0.9.37", "6.19.0")), "a new MCP alone is taken in");
+        // a runner is replaced only when idle, alive, and another set is current
+        assert!(replaceable(true, Some("new"), "old", true));
+        assert!(!replaceable(true, Some("new"), "old", false), "a tool in work is never cut");
+        assert!(!replaceable(true, Some("same"), "same", true));
+        assert!(!replaceable(true, None, "old", true));
+        assert!(!replaceable(false, Some("new"), "old", true));
+        // a background update of working tools is not "installing" (the agent's window says nothing then)
+        assert_eq!(tools_state(true, false, false), "installing");
+        assert_eq!(tools_state(true, true, false), "updating");
+        assert_eq!(tools_state(false, true, true), "ready");
+        assert_eq!(tools_state(false, false, true), "failed");
+        assert_eq!(tools_state(false, false, false), "absent");
+    }
+
+    /// a real process speaking the runner's wire: ready first, then one answer per request; "held" names one command
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_a_retired_runner_ends_by_itself_and_held_counts_as_busy() {
+        let dir = tmp("retire");
+        let script = dir.join("fake-webbee");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\necho '{\"ready\": true, \"version\": \"9.9.9\", \"tools\": [\"read_file\"]}'\n\
+             while IFS= read -r line; do\n\
+               id=$(printf '%s' \"$line\" | sed -n 's/.*\"id\":\"\\([^\"]*\\)\".*/\\1/p')\n\
+               case \"$line\" in *held*) echo \"{\\\"id\\\":\\\"$id\\\",\\\"result\\\":[{\\\"command\\\":\\\"sleep 9\\\"}]}\";; \
+               *) echo \"{\\\"id\\\":\\\"$id\\\",\\\"result\\\":{\\\"ok\\\":true}}\";; esac\n\
+             done\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let r = spawn_from(&script, "s1", &dir.to_string_lossy(), "").await.unwrap();
+        assert_eq!((r.version.as_str(), r.set.as_str()), ("9.9.9", "s1"));
+        assert_eq!(call(&r, "", "read_file", &serde_json::json!({}), "").await["ok"], true);
+        assert!(has_held(&r).await, "a runner that waits for a command is not replaced");
+        r.retire().await;
+        for _ in 0..50 {
+            if !r.alive.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(!r.alive.load(Ordering::SeqCst), "the retired runner's process ended");
+        assert_eq!(ask(&r, serde_json::json!({ "tool": "x" })).await["ok"], false);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -775,13 +1259,19 @@ mod tests {
 
 #[cfg(test)]
 mod live_probe {
-    /// a real runner on a real folder: `WEBBEE_RUNNER_PROBE=<folder> cargo test runner_live -- --ignored`
+    /// a real runner on a real folder: `WEBBEE_RUNNER_PROBE=<folder> [WEBBEE_TOOLS_HOME_TEST=<empty folder>]
+    /// cargo test runner_live -- --ignored --nocapture`
     #[tokio::test]
     #[ignore]
     async fn runner_live() {
         let root = std::env::var("WEBBEE_RUNNER_PROBE").expect("set WEBBEE_RUNNER_PROBE");
-        // the update path first: the newest attested wheel, checked and installed into the app's own folder
-        println!("update -> {:?}", super::update_webbee().await);
+        // the update path first: the newest attested set, checked, proven and made current
+        println!("update -> {:?}", super::update_tools().await);
+        let home = super::tools_home();
+        println!("current -> {:?}", super::read_current(&home));
+        println!("own imperal-mcp -> {:?}", super::own_mcp_program());
+        // a second update with nothing new changes nothing
+        println!("again -> {:?}", super::update_tools().await);
         let r = super::for_step(&root, "https://auth.imperal.io").await.expect(&super::why_not(&root).await);
         println!("version {} tools {} writes {:?} plan_safe {}", r.version, r.tools.len(), r.writes, r.plan_safe.len());
         for (tool, args) in [
