@@ -747,9 +747,11 @@ async fn spawn(root: &str, gateway_url: &str) -> Result<Arc<Runner>, String> {
     spawn_from(&bin, &set, root, gateway_url).await
 }
 
-/// The commands the runner waits for now (a runner that does not answer in time counts as busy)
-async fn has_held(r: &Runner) -> bool {
-    match tokio::time::timeout(Duration::from_secs(5), ask(r, json!({ "held": "" }))).await {
+/// The commands the runner waits for now; a runner that cannot be asked (no access now, no answer in time) counts as
+/// busy - it is not replaced
+async fn has_held(r: &Runner, gateway_url: &str) -> bool {
+    let Ok(access) = local_access(gateway_url, "held").await else { return true };
+    match tokio::time::timeout(Duration::from_secs(5), ask(r, json!({ "held": "", "token": access }))).await {
         Ok(v) => v.as_array().map(|a| !a.is_empty()).unwrap_or(true),
         Err(_) => true,
     }
@@ -780,7 +782,7 @@ pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
     let existing = state().lock().await.runners.get(root).cloned();
     if let Some(r) = existing {
         let alive = r.alive.load(Ordering::SeqCst);
-        let replace = replaceable(alive, active_set(&home).as_deref(), &r.set, r.idle()) && !has_held(&r).await;
+        let replace = replaceable(alive, active_set(&home).as_deref(), &r.set, r.idle()) && !has_held(&r, gateway_url).await;
         if alive && !replace {
             return Some(r);
         }
@@ -877,41 +879,43 @@ async fn ask(runner: &Runner, mut line: Value) -> Value {
     rx.await.unwrap_or_else(|_| json!({ "ok": false, "content": "the tool runner stopped; the step was not finished" }))
 }
 
-/// One tool through the runner; its answer is the terminal's own.
-/// Fetches a fresh token from `gateway` on every call instead of accepting a cached copy.
-/// Zero-Trust: never falls back to an empty token when authentication fails.
-pub async fn call(runner: &Runner, gateway_url: &str, tool: &str, args: &Value, session_id: &str) -> Value {
-    let token = if gateway_url.trim().is_empty() {
-        String::new()
-    } else {
-        match crate::gateway::fresh_token_for_local_rpc(gateway_url, false).await {
-            Ok(tok) => tok,
-            Err(err) => {
-                let code = if err.is_auth_terminal() {
-                    "auth_terminal"
-                } else {
-                    "auth_transient"
-                };
-                return json!({
-                    "ok": false,
-                    "error": code,
-                    "content": format!("authentication unavailable for local tool '{}': {}", tool, err),
-                });
-            }
-        }
-    };
-    ask(runner, json!({ "tool": tool, "args": args, "token": token, "session_id": session_id })).await
+/// The access every request to a runner carries. `tools-serve` takes the access of EVERY request it reads as its own
+/// (`token.set(req["token"] or "")`): a request without it blanks the runner's, and a background job between two tools
+/// goes without access. Fetched fresh from `gateway` each time, never a cached copy; "" only for the probe of a new set
+/// (no gateway). Zero-Trust: an error when there is none - the request is then not sent.
+async fn local_access(gateway_url: &str, what: &str) -> Result<String, Value> {
+    if gateway_url.trim().is_empty() {
+        return Ok(String::new());
+    }
+    crate::gateway::fresh_token_for_local_rpc(gateway_url, false).await.map_err(|err| {
+        let code = if err.is_auth_terminal() { "auth_terminal" } else { "auth_transient" };
+        json!({ "ok": false, "error": code, "content": format!("authentication unavailable for local tool '{}': {}", what, err) })
+    })
 }
 
-/// Stop every running command in every runner (the person pressed Stop)
+/// One tool through the runner; its answer is the terminal's own.
+pub async fn call(runner: &Runner, gateway_url: &str, tool: &str, args: &Value, session_id: &str) -> Value {
+    match local_access(gateway_url, tool).await {
+        Ok(access) => ask(runner, json!({ "tool": tool, "args": args, "token": access, "session_id": session_id })).await,
+        Err(e) => e,
+    }
+}
+
+/// Stop every running command in every runner (the person pressed Stop). Stopping matters most: it is sent with the
+/// access when there is one, and without it when there is none.
 pub async fn cancel_all() {
     let runners: Vec<Arc<Runner>> = {
         let st = state().lock().await;
         st.runners.values().chain(st.retiring.iter()).cloned().collect()
     };
+    if runners.is_empty() {
+        return;
+    }
+    let access = local_access(&crate::gateway::gateway_base_url().await, "cancel").await.unwrap_or_default();
+    let line = json!({ "cancel": true, "token": access }).to_string() + "\n";
     for r in runners {
         if let Some(w) = r.stdin.lock().await.as_mut() {
-            let _ = w.write_all(b"{\"cancel\": true}\n").await;
+            let _ = w.write_all(line.as_bytes()).await;
             let _ = w.flush().await;
         }
     }
@@ -925,9 +929,10 @@ async fn all_runners() -> Vec<Arc<Runner>> {
 #[tauri::command(rename_all = "snake_case")]
 pub async fn agent_held(session_id: Option<String>) -> Vec<Value> {
     let sid = session_id.unwrap_or_default();
+    let Ok(access) = local_access(&crate::gateway::gateway_base_url().await, "held").await else { return Vec::new() };
     let mut out = Vec::new();
     for r in all_runners().await {
-        if let Some(list) = ask(&r, json!({ "held": sid })).await.as_array() {
+        if let Some(list) = ask(&r, json!({ "held": sid, "token": access })).await.as_array() {
             out.extend(list.iter().cloned());
         }
     }
@@ -937,9 +942,13 @@ pub async fn agent_held(session_id: Option<String>) -> Vec<Value> {
 /// Ctrl+Shift+B: what the agent of `session_id` waits for becomes jobs of its session (the terminal's own code)
 #[tauri::command(rename_all = "snake_case")]
 pub async fn agent_to_background(session_id: String) -> Vec<String> {
+    let access = match local_access(&crate::gateway::gateway_base_url().await, "background").await {
+        Ok(a) => a,
+        Err(e) => return vec![e["content"].as_str().unwrap_or("no access now").to_string()],
+    };
     let mut lines = Vec::new();
     for r in all_runners().await {
-        if let Some(list) = ask(&r, json!({ "background": session_id })).await.as_array() {
+        if let Some(list) = ask(&r, json!({ "background": session_id, "token": access })).await.as_array() {
             lines.extend(list.iter().filter_map(|x| x.as_str().map(str::to_string)));
         }
     }
@@ -1216,7 +1225,7 @@ mod tests {
         let r = spawn_from(&script, "s1", &dir.to_string_lossy(), "").await.unwrap();
         assert_eq!((r.version.as_str(), r.set.as_str()), ("9.9.9", "s1"));
         assert_eq!(call(&r, "", "read_file", &serde_json::json!({}), "").await["ok"], true);
-        assert!(has_held(&r).await, "a runner that waits for a command is not replaced");
+        assert!(has_held(&r, "").await, "a runner that waits for a command is not replaced");
         r.retire().await;
         for _ in 0..50 {
             if !r.alive.load(Ordering::SeqCst) {
