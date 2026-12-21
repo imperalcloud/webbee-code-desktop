@@ -48,6 +48,8 @@ fn is_auth_refresh_exempt(url: &Url) -> bool {
         || p == "/v1/auth/cli/device/token"
         || p == "/v1/health"
         || p == "/health"
+        || p == "/v1/healthz"
+        || p == "/healthz"
 }
 
 fn origin_from_url(url: &Url) -> String {
@@ -137,7 +139,16 @@ pub async fn gateway_http_request(req: GatewayHttpRequest) -> Result<GatewayHttp
         ))
         .send()
         .await
-        .map_err(|e| format!("TRANSIENT: Gateway request failed: {}", e))?
+        .map_err(|e| {
+            let detail = crate::gateway::format_reqwest_error(&e);
+            crate::keychain::wait_log(&format!(
+                "gateway_http_request exempt {} {} failed: {}",
+                method,
+                url.path(),
+                detail
+            ));
+            format!("TRANSIENT: Gateway request failed: {}", detail)
+        })?
     } else {
         let refresh_gw = refresh_gateway_url_for(&url);
         match crate::gateway::send_authed_strict(&refresh_gw, || {
@@ -182,7 +193,8 @@ pub async fn gateway_http_request(req: GatewayHttpRequest) -> Result<GatewayHttp
                 return Err(format!("TRANSIENT: {}", msg));
             }
             Err(crate::gateway::GatewayError::Transport(e)) => {
-                return Err(format!("TRANSIENT: Gateway transport error: {}", e));
+                let detail = crate::gateway::format_reqwest_error(&e);
+                return Err(format!("TRANSIENT: Gateway transport error: {}", detail));
             }
             Err(crate::gateway::GatewayError::Build(msg)) => {
                 return Err(format!("Gateway request build error: {}", msg));
@@ -253,6 +265,22 @@ mod tests {
             resolved
         );
         assert_ne!(resolved, "https://panel.imperal.io");
+    }
+
+    #[test]
+    fn health_endpoints_are_exempt_from_jwt_refresh() {
+        for path in [
+            "https://auth.imperal.io/healthz",
+            "https://auth.imperal.io/healthz/",
+            "https://auth.imperal.io/v1/healthz",
+            "https://auth.imperal.io/health",
+            "https://auth.imperal.io/v1/health",
+        ] {
+            let url = Url::parse(path).unwrap();
+            assert!(is_auth_refresh_exempt(&url), "expected exempt: {}", path);
+        }
+        let authed = Url::parse("https://auth.imperal.io/v1/auth/me").unwrap();
+        assert!(!is_auth_refresh_exempt(&authed));
     }
 
     #[test]

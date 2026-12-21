@@ -44,6 +44,8 @@ export interface QueuedMessageItem {
   createdAt: number;
   /** the id the kernel dedups and drops by (the terminal webbee's steer_iid) */
   steerIid?: string;
+  /** origin surface of the queued message (e.g. 'agent' for sister messages, 'remote' for steer) */
+  surface?: string;
   /** files from the file bus that go with it, by number (gateway 2761d1a: attachments [{file_id, name}]) */
   files?: AgentFileRef[];
 }

@@ -572,6 +572,10 @@ export async function gatewayFetch(
     }
 
     const respHeaders = new Headers(res.headers || {});
+    const isNullBodyStatus = res.status === 204 || res.status === 205 || res.status === 304;
+    if (isNullBodyStatus) {
+      return new Response(null, { status: res.status, headers: respHeaders });
+    }
     if (res.is_base64) {
       const bin = atob(res.body || '');
       const bytes = new Uint8Array(bin.length);

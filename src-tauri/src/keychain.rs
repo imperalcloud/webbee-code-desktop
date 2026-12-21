@@ -346,7 +346,7 @@ fn get_legacy_credentials_path() -> Option<PathBuf> {
 
 /// One line per wait that ran out or store that was missing, in ~/.imperal/waits.log: on a computer where the start
 /// once hung, the file says which store kept it waiting. Never holds a credential.
-fn wait_log(line: &str) {
+pub(crate) fn wait_log(line: &str) {
     static WRITE: Mutex<()> = Mutex::new(());
     let _one = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(path) = get_imperal_dir().map(|d| d.join("waits.log")) else { return };
@@ -721,9 +721,45 @@ fn write_sealed_in(dir: &Path, key: &[u8; 32], creds: &StoredCredentials) -> Res
     write_private(&dir.join(SEALED_FILE), &seal(key, &plain)?)
 }
 
+/// Decides whether Linux may fall back to the app-folder key (`session.key`, 0600) when the OS
+/// keyring is unavailable/locked/ambiguous.
+///
+/// Invariant (owner 12-13): on cold start (`is_fresh_sign_in == false`), if `key.source == "keyring"`
+/// AND `session.sealed` already exists on disk, NEVER switch silently to `"file"` — keep waiting for
+/// the keyring so an existing sealed session is never lost. When no sealed session exists on disk or
+/// the user is completing an explicit fresh sign-in (`is_fresh_sign_in == true`), falling back to
+/// `"file"` guarantees the new session is sealed immediately and survives refresh + cold restarts.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn should_allow_linux_file_fallback(
+    source: Option<&str>,
+    has_sealed_session: bool,
+    is_fresh_sign_in: bool,
+) -> bool {
+    if is_fresh_sign_in {
+        return true;
+    }
+    if source == Some("keyring") && has_sealed_session {
+        return false;
+    }
+    true
+}
+
+/// Resolve the canonical account/user id for PoP (`X-Imperal-Proof`) signing from stored credentials,
+/// falling back to the JWT `user_id`/`imperal_id`/`sub` claim when `creds.user_id` is empty or absent.
+pub(crate) fn resolve_pop_user_id(creds: &StoredCredentials) -> Option<String> {
+    creds
+        .user_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| jwt_user_id(&creds.access_token))
+}
+
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod key_store {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Condvar;
     use std::time::{Duration, Instant};
 
@@ -734,10 +770,16 @@ mod key_store {
     /// How long the first caller waits for the key store; later callers do not wait again.
     pub(super) const KEYCHAIN_WAIT: Duration = Duration::from_secs(4);
 
+    static KEY_GEN: AtomicU64 = AtomicU64::new(0);
+
+    fn is_stale_gen(gen: u64) -> bool {
+        KEY_GEN.load(Ordering::SeqCst) != gen
+    }
+
     #[derive(Clone)]
     pub(super) enum KeyState {
         Unknown,
-        Asking(Instant),
+        Asking { since: Instant, gen: u64 },
         Ready([u8; 32]),
         Refused(String),
     }
@@ -761,32 +803,54 @@ mod key_store {
         }
     }
 
+    fn start_asking_locked(st: &mut KeyState) {
+        let gen = KEY_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+        *st = KeyState::Asking {
+            since: Instant::now(),
+            gen,
+        };
+        std::thread::spawn(move || {
+            let got = obtain_key(gen);
+            if is_stale_gen(gen) {
+                return;
+            }
+            let committed = {
+                let (lock, cv) = cell();
+                let mut cur = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if matches!(*cur, KeyState::Asking { gen: g, .. } if g == gen) {
+                    *cur = got.clone();
+                    cv.notify_all();
+                    true
+                } else {
+                    false
+                }
+            };
+            if !committed {
+                return;
+            }
+            if let KeyState::Ready(k) = &got {
+                let _ = super::flush_pending(k);
+            }
+            if let Some(app) = APP_HANDLE.get() {
+                use tauri::Emitter;
+                let _ = app.emit("session-store-ready", matches!(got, KeyState::Ready(_)));
+            }
+        });
+    }
+
     /// One question to the key store for the whole run: the first caller starts it and waits at most KEYCHAIN_WAIT;
     /// a caller that comes while it is still open waits only for what is left of that time.
     pub(super) fn session_key() -> KeyAccess {
         let (lock, cv) = cell();
         let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
         if matches!(*st, KeyState::Unknown) {
-            *st = KeyState::Asking(Instant::now());
-            std::thread::spawn(|| {
-                let got = obtain_key();
-                let (lock, cv) = cell();
-                *lock.lock().unwrap_or_else(|e| e.into_inner()) = got.clone();
-                cv.notify_all();
-                if let KeyState::Ready(k) = &got {
-                    let _ = super::flush_pending(k);
-                }
-                if let Some(app) = APP_HANDLE.get() {
-                    use tauri::Emitter;
-                    let _ = app.emit("session-store-ready", matches!(got, KeyState::Ready(_)));
-                }
-            });
+            start_asking_locked(&mut st);
         }
-        if let KeyState::Asking(since) = &*st {
+        if let KeyState::Asking { since, .. } = &*st {
             let left = KEYCHAIN_WAIT.saturating_sub(since.elapsed());
             if !left.is_zero() {
                 st = cv
-                    .wait_timeout_while(st, left, |s| matches!(s, KeyState::Asking(_)))
+                    .wait_timeout_while(st, left, |s| matches!(s, KeyState::Asking { .. }))
                     .unwrap_or_else(|e| e.into_inner())
                     .0;
             }
@@ -804,6 +868,80 @@ mod key_store {
         }
     }
 
+    /// Key acquisition for an explicit fresh sign-in (`save_credentials`):
+    /// - Re-tries the OS key store if a previous startup attempt ended in `Refused`.
+    /// - Waits at most `KEYCHAIN_WAIT` (4 s) so sign-in never hangs on a locked keyring.
+    /// - On Linux, if the OS keyring is still locked/refused/unavailable after the bounded wait,
+    ///   falls back cleanly to `session.key` (0600) in the app folder and cancels any stale
+    ///   background keyring probe so the fresh sign-in is immediately sealed to `session.sealed`
+    ///   and survives both the 14-minute token refresh and cold restarts.
+    pub(super) fn session_key_for_fresh_sign_in() -> KeyAccess {
+        let (lock, cv) = cell();
+        let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let KeyState::Ready(k) = &*st {
+            return KeyAccess::Ready(*k);
+        }
+        if matches!(*st, KeyState::Unknown | KeyState::Refused(_)) {
+            start_asking_locked(&mut st);
+        }
+        if matches!(*st, KeyState::Asking { .. }) {
+            let deadline = Instant::now() + KEYCHAIN_WAIT;
+            while matches!(*st, KeyState::Asking { .. }) {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                st = cv
+                    .wait_timeout_while(st, left, |s| matches!(s, KeyState::Asking { .. }))
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
+            }
+        }
+        if let KeyState::Ready(k) = &*st {
+            return KeyAccess::Ready(*k);
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            let reason = match &*st {
+                KeyState::Refused(r) => r.clone(),
+                KeyState::Asking { .. } => "OS keyring locked or timed out during sign-in".to_string(),
+                _ => "OS keyring unavailable".to_string(),
+            };
+            // Cancel any in-flight keyring probe so it cannot clobber the app-folder key or key.source.
+            KEY_GEN.fetch_add(1, Ordering::SeqCst);
+            drop(st);
+            let fallback = key_from_file(false);
+            if let KeyState::Ready(k) = fallback {
+                wait_log(&format!(
+                    "OS keyring unavailable on fresh sign-in ({}); using app-folder session key (0600)",
+                    reason
+                ));
+                let (lock, cv) = cell();
+                *lock.lock().unwrap_or_else(|e| e.into_inner()) = KeyState::Ready(k);
+                cv.notify_all();
+                if let Some(app) = APP_HANDLE.get() {
+                    use tauri::Emitter;
+                    let _ = app.emit("session-store-ready", true);
+                }
+                return KeyAccess::Ready(k);
+            }
+            if let KeyState::Refused(e) = fallback {
+                return KeyAccess::Refused(e);
+            }
+            return KeyAccess::Waiting;
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        {
+            match &*st {
+                KeyState::Ready(k) => KeyAccess::Ready(*k),
+                KeyState::Refused(r) => KeyAccess::Refused(r.clone()),
+                _ => KeyAccess::Waiting,
+            }
+        }
+    }
+
     /// Where the key lives ("keyring" or "file") and a sealed check of it, kept next to the sealed sign-in: the key
     /// source never changes silently and a different key is never taken for the old one (owner 12-13: on Linux each
     /// update asked to sign in again - a locked keyring answered "no entry" / an error, a new key was made, the
@@ -817,6 +955,10 @@ mod key_store {
     fn key_source() -> Option<String> {
         let dir = store_dir()?;
         fs::read_to_string(dir.join(KEY_SOURCE_FILE)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    }
+
+    fn has_sealed_session_on_disk() -> bool {
+        store_dir().map(|d| d.join(SEALED_FILE).exists()).unwrap_or(false)
     }
 
     /// True when `k` is the key the sign-in was sealed with (or nothing was sealed yet).
@@ -863,26 +1005,55 @@ mod key_store {
                 None => StoreAnswer::Empty,
             },
             Err(keyring::Error::NoEntry) => StoreAnswer::Empty,
+            Err(keyring::Error::BadEncoding(_)) => StoreAnswer::Empty,
+            Err(keyring::Error::Ambiguous(items)) => {
+                // Duplicate items across OS keyring collections (common on Linux Secret Service):
+                // prefer any item whose decoded 32-byte key opens our sealed check/session.
+                let mut first_valid: Option<[u8; 32]> = None;
+                for item in items {
+                    if let Ok(stored) = item.get_password() {
+                        if let Some(k) = decode_key(&stored) {
+                            if key_fits(&k) {
+                                return StoreAnswer::Key(k);
+                            }
+                            if first_valid.is_none() {
+                                first_valid = Some(k);
+                            }
+                        }
+                    }
+                }
+                if let Some(k) = first_valid {
+                    return StoreAnswer::Key(k);
+                }
+                StoreAnswer::Unavailable("ambiguous keyring entries".to_string())
+            }
             Err(keyring::Error::NoStorageAccess(e)) => StoreAnswer::Unavailable(e.to_string()),
             Err(keyring::Error::PlatformFailure(e)) => StoreAnswer::Unavailable(e.to_string()),
             Err(e) => StoreAnswer::Refused(e.to_string()),
         }
     }
 
-    fn obtain_key() -> KeyState {
+    fn obtain_key(gen: u64) -> KeyState {
         let source = key_source();
+        let has_sealed = has_sealed_session_on_disk();
         #[cfg(target_os = "linux")]
         if source.as_deref() == Some("file") {
             return key_from_file(false);
         }
         let entry = match keyring::Entry::new(KEY_SERVICE, KEY_ACCOUNT) {
             Ok(e) => e,
-            Err(e) => return no_key_store(&e.to_string(), source.as_deref()),
+            Err(e) => return no_key_store(&e.to_string(), source.as_deref(), has_sealed, gen),
         };
         let started = Instant::now();
         loop {
+            if is_stale_gen(gen) {
+                return KeyState::Unknown;
+            }
             match ask_store(&entry) {
                 StoreAnswer::Key(k) => {
+                    if is_stale_gen(gen) {
+                        return KeyState::Unknown;
+                    }
                     if key_fits(&k) {
                         remember_key("keyring", &k);
                         return KeyState::Ready(k);
@@ -892,43 +1063,63 @@ mod key_store {
                     #[cfg(target_os = "linux")]
                     if let KeyState::Ready(fk) = key_from_file(true) {
                         if key_fits(&fk) {
+                            if is_stale_gen(gen) {
+                                return KeyState::Unknown;
+                            }
                             remember_key("file", &fk);
                             return KeyState::Ready(fk);
                         }
                     }
                     wait_log("the keyring holds a different key than the saved sign-in; the person signs in once");
+                    if is_stale_gen(gen) {
+                        return KeyState::Unknown;
+                    }
                     remember_key("keyring", &k);
                     return KeyState::Ready(k);
                 }
                 StoreAnswer::Refused(r) => return KeyState::Refused(r),
                 answer => {
-                    // a key was kept in the keyring before: "no entry" or an error now means locked or busy -
-                    // asked again while the person unlocks it, never replaced by a new key
-                    if source.as_deref() == Some("keyring") && started.elapsed() < LOCKED_RETRY_FOR {
+                    // a key was kept in the keyring before AND a sealed session exists on disk:
+                    // "no entry" or an error now means locked or busy - asked again while the person unlocks it,
+                    // never replaced by a new key
+                    if source.as_deref() == Some("keyring")
+                        && has_sealed
+                        && started.elapsed() < LOCKED_RETRY_FOR
+                    {
                         std::thread::sleep(Duration::from_secs(2));
                         continue;
                     }
+                    if is_stale_gen(gen) {
+                        return KeyState::Unknown;
+                    }
                     return match answer {
-                        StoreAnswer::Empty if source.as_deref() == Some("keyring") => {
+                        StoreAnswer::Empty if source.as_deref() == Some("keyring") && has_sealed => {
                             wait_log("the keyring kept no key after 60 s; a new key is made and the person signs in once");
-                            make_key(&entry)
+                            make_key(&entry, gen)
                         }
                         StoreAnswer::Empty => {
                             // nothing kept yet: an earlier run may have its key in the app's folder
                             #[cfg(target_os = "linux")]
                             if let KeyState::Ready(fk) = key_from_file(true) {
                                 if key_fits(&fk) {
+                                    if is_stale_gen(gen) {
+                                        return KeyState::Unknown;
+                                    }
                                     remember_key("file", &fk);
                                     return KeyState::Ready(fk);
                                 }
                             }
-                            make_key(&entry)
+                            make_key(&entry, gen)
                         }
-                        StoreAnswer::Unavailable(e) if source.as_deref() == Some("keyring") => {
+                        StoreAnswer::Unavailable(e)
+                            if source.as_deref() == Some("keyring") && has_sealed =>
+                        {
                             wait_log(&format!("the keyring did not answer for 60 s ({}); the start screen says so", e));
                             KeyState::Refused(e)
                         }
-                        StoreAnswer::Unavailable(e) => no_key_store(&e, source.as_deref()),
+                        StoreAnswer::Unavailable(e) => {
+                            no_key_store(&e, source.as_deref(), has_sealed, gen)
+                        }
                         StoreAnswer::Key(_) | StoreAnswer::Refused(_) => unreachable!(),
                     };
                 }
@@ -936,26 +1127,33 @@ mod key_store {
         }
     }
 
-    fn make_key(entry: &keyring::Entry) -> KeyState {
+    fn make_key(entry: &keyring::Entry, gen: u64) -> KeyState {
         use base64::Engine;
         use rand_core::RngCore;
         let mut k = [0u8; 32];
         rand_core::OsRng.fill_bytes(&mut k);
         match entry.set_password(&base64::engine::general_purpose::STANDARD.encode(k)) {
             Ok(()) => {
+                if is_stale_gen(gen) {
+                    return KeyState::Unknown;
+                }
                 remember_key("keyring", &k);
                 KeyState::Ready(k)
             }
-            Err(e) => no_key_store(&e.to_string(), None),
+            Err(e) => no_key_store(&e.to_string(), None, false, gen),
         }
     }
 
     /// macOS and Windows always have a key store: a failure there is the person's refusal and the sign-in stays
-    /// sealed. Linux may have none at all: the key then lives next to the sealed file (0600), chosen once and kept.
-    fn no_key_store(reason: &str, source: Option<&str>) -> KeyState {
+    /// sealed. Linux may have none at all (or a locked/unavailable Secret Service with no sealed session to lose):
+    /// the key then lives next to the sealed file (0600), chosen once and kept.
+    fn no_key_store(reason: &str, source: Option<&str>, has_sealed: bool, gen: u64) -> KeyState {
+        if is_stale_gen(gen) {
+            return KeyState::Unknown;
+        }
         #[cfg(target_os = "linux")]
         {
-            if source == Some("keyring") {
+            if !should_allow_linux_file_fallback(source, has_sealed, false) {
                 return KeyState::Refused(reason.to_string());
             }
             wait_log(&format!("no OS key store ({}); the key is kept in the app's own folder", reason));
@@ -963,7 +1161,7 @@ mod key_store {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = source;
+            let _ = (source, has_sealed);
             KeyState::Refused(reason.to_string())
         }
     }
@@ -1080,6 +1278,8 @@ fn held_sign_in() -> Option<StoredCredentials> {
 
 /// Re-read credentials directly from disk (bypassing the in-memory RAM cache) and synchronize RAM.
 /// Must be called while holding `SessionFileLock` so a refresh done by another process/window is observed immediately.
+/// Preserves unsealed in-memory changes (e.g. a fresh sign-in or refresh performed while the key store was busy)
+/// by flushing RAM to disk first (after releasing the `session()` mutex to prevent deadlocks).
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn reload_from_disk_blocking() -> Result<Option<StoredCredentials>, String> {
     let key = match key_store::session_key() {
@@ -1087,10 +1287,28 @@ fn reload_from_disk_blocking() -> Result<Option<StoredCredentials>, String> {
         key_store::KeyAccess::Waiting => return Err(KEYCHAIN_WAITING.to_string()),
         key_store::KeyAccess::Refused(r) => return Err(format!("{}: {}", KEYCHAIN_REFUSED, r)),
     };
+    let has_unsealed_ram = {
+        let s = session().lock().unwrap_or_else(|e| e.into_inner());
+        s.unsealed_change && s.creds.as_ref().is_some_and(has_token)
+    };
+    if has_unsealed_ram {
+        if let Err(e) = flush_pending(&key) {
+            wait_log(&format!(
+                "reload_from_disk: flush_pending failed; preserving RAM session: {}",
+                e
+            ));
+        }
+        let s = session().lock().unwrap_or_else(|e| e.into_inner());
+        return Ok(s.creds.clone().filter(has_token));
+    }
     let dir = store_dir().ok_or_else(|| "no folder for the app".to_string())?;
     let on_disk = read_sealed_in(&dir, &key);
     let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
     s.loaded = true;
+    if s.unsealed_change && s.creds.as_ref().is_some_and(has_token) {
+        // Another thread saved newer credentials while we were reading disk; never overwrite them.
+        return Ok(s.creds.clone().filter(has_token));
+    }
     if let Some(ref c) = on_disk {
         s.creds = Some(c.clone());
         s.unsealed_change = false;
@@ -1106,6 +1324,9 @@ fn reload_from_disk_blocking() -> Result<Option<StoredCredentials>, String> {
         .filter(has_token);
     let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
     s.loaded = true;
+    if s.unsealed_change && s.creds.as_ref().is_some_and(has_token) {
+        return Ok(s.creds.clone().filter(has_token));
+    }
     if let Some(ref c) = on_disk {
         s.creds = Some(c.clone());
         s.unsealed_change = false;
@@ -1171,22 +1392,48 @@ fn load_session() -> Result<StoredCredentials, String> {
 }
 
 /// Writes what memory holds: sealed on desktop (now, or once the key store answers), the sandbox file on mobile.
-fn persist_strict() -> Result<(), String> {
+/// When `for_fresh_sign_in` is true, retries a previously refused key store and (on Linux) falls back cleanly
+/// to `session.key` (0600) so an explicit sign-in is sealed immediately and survives refresh + restarts.
+fn persist_strict_inner(for_fresh_sign_in: bool) -> Result<(), String> {
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
-        match key_store::known_key() {
-            Some(k) => flush_pending(&k),
-            None => {
-                // the key store has not answered yet: the change is sealed the moment it does
-                std::thread::spawn(|| {
-                    let _ = key_store::session_key();
-                });
+        if let Some(k) = key_store::known_key() {
+            return flush_pending(&k);
+        }
+        if for_fresh_sign_in {
+            match key_store::session_key_for_fresh_sign_in() {
+                key_store::KeyAccess::Ready(k) => return flush_pending(&k),
+                key_store::KeyAccess::Waiting => {
+                    wait_log("save_credentials: OS key store still waiting; session kept in RAM until unlocked");
+                    return Ok(());
+                }
+                key_store::KeyAccess::Refused(r) => {
+                    wait_log(&format!(
+                        "save_credentials: OS key store refused ({}); session kept in RAM",
+                        r
+                    ));
+                    return Ok(());
+                }
+            }
+        }
+        match key_store::session_key() {
+            key_store::KeyAccess::Ready(k) => flush_pending(&k),
+            key_store::KeyAccess::Waiting => {
+                wait_log("persist_strict: OS key store waiting; change stays pending in RAM");
                 Ok(())
+            }
+            key_store::KeyAccess::Refused(r) => {
+                wait_log(&format!(
+                    "persist_strict: OS key store refused ({}); change stays pending in RAM",
+                    r
+                ));
+                Err(format!("{}: {}", KEYCHAIN_REFUSED, r))
             }
         }
     }
     #[cfg(any(target_os = "ios", target_os = "android"))]
     {
+        let _ = for_fresh_sign_in;
         let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
         let Some(path) = get_legacy_credentials_path() else {
             return Err("no folder for credentials".to_string());
@@ -1209,6 +1456,14 @@ fn persist_strict() -> Result<(), String> {
         s.unsealed_change = false;
         Ok(())
     }
+}
+
+fn persist_strict() -> Result<(), String> {
+    persist_strict_inner(false)
+}
+
+fn persist_fresh_sign_in() -> Result<(), String> {
+    persist_strict_inner(true)
 }
 
 fn persist() {
@@ -1256,13 +1511,7 @@ pub async fn get_session_summary() -> Result<SessionSummary, String> {
     if !signed_in {
         return Ok(SessionSummary::default());
     }
-    let user_id = creds
-        .user_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .or_else(|| jwt_user_id(&creds.access_token));
+    let user_id = resolve_pop_user_id(&creds);
     Ok(SessionSummary {
         signed_in: true,
         token_kind: token_kind(&creds.access_token),
@@ -1283,7 +1532,7 @@ pub async fn save_credentials(creds: StoredCredentials) -> Result<(), String> {
         s.loaded = true;
         s.unsealed_change = true;
     }
-    tokio::task::spawn_blocking(persist_strict)
+    tokio::task::spawn_blocking(persist_fresh_sign_in)
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1457,6 +1706,9 @@ pub async fn refresh_credentials_if_needed(
         .map_err(|e| RefreshError::Transient(format!("Failed to build refresh HTTP client: {}", e)))?;
 
     let dev_id = device_id();
+    // Fetch PQ KEM discovery BEFORE acquiring cross-process `SessionFileLock` so network latency
+    // never holds `session.lock` across processes or blocks parallel callers.
+    let pq_binding = crate::gateway::maybe_pq_kem_binding(gw).await;
 
     for attempt in 0..=MAX_REFRESH_CONFLICT_RETRIES {
         let file_lock = tokio::task::spawn_blocking(SessionFileLock::acquire_default)
@@ -1465,6 +1717,8 @@ pub async fn refresh_credentials_if_needed(
             .map_err(|e| RefreshError::Transient(format!("Failed to acquire session lock: {}", e)))?;
 
         // ALWAYS re-read from disk after acquiring both locks: another process or window may have rotated tokens.
+        // If the OS key store is temporarily locked/refused while RAM already holds a live session, fall back
+        // to the RAM credentials instead of aborting before `POST /v1/auth/refresh`.
         let latest = match reload_from_disk().await {
             Ok(Some(disk)) => {
                 let rotated_elsewhere = disk.access_token != current.access_token
@@ -1496,7 +1750,27 @@ pub async fn refresh_credentials_if_needed(
                 }
                 mem
             }
-            Err(e) => return Err(classify_load_error(e)),
+            Err(e) => {
+                wait_log(&format!(
+                    "refresh_credentials_if_needed: reload_from_disk failed ({}); continuing with RAM session",
+                    e
+                ));
+                match held_sign_in().filter(has_token) {
+                    Some(mem) => {
+                        if mem.access_token != current.access_token
+                            && !mem.access_token.trim().is_empty()
+                            && !is_token_expiring_soon(&mem, 30.0)
+                        {
+                            return Ok(mem);
+                        }
+                        if !force && !is_token_expiring_soon(&mem, 60.0) {
+                            return Ok(mem);
+                        }
+                        mem
+                    }
+                    None => return Err(classify_load_error(e)),
+                }
+            }
         };
 
         let rt = latest
@@ -1514,36 +1788,24 @@ pub async fn refresh_credentials_if_needed(
             ));
         };
 
-        let mut refresh_req = client
-            .post(&url)
-            .header("Accept", "application/json")
-            .header("X-Imperal-Device-Id", &dev_id)
-            .header("X-Device-Id", &dev_id)
-            .header("X-Imperal-Surface", crate::gateway::runtime_surface())
-            .header("X-Surface", crate::gateway::runtime_surface())
-            .header("X-Client-Name", crate::gateway::runtime_client_name());
-
-        if let Some(dev_name) = crate::gateway::device_name_header() {
-            refresh_req = refresh_req.header("X-Device-Name", dev_name);
-        }
-
-        if let Some(acc) = crate::gateway::active_account() {
-            refresh_req = refresh_req.header("X-Imperal-Account", acc);
-        }
+        let mut refresh_req = crate::gateway::attach_standard_headers(
+            client.post(&url).header("Accept", "application/json"),
+        );
 
         let mut refresh_body = serde_json::json!({
             "refresh_token": rt,
             "device_id": dev_id,
         });
-        if let Some(pq_binding) = crate::gateway::maybe_pq_kem_binding(gw).await {
+        if let Some(ref binding) = pq_binding {
             if let Some(obj) = refresh_body.as_object_mut() {
-                obj.insert("pq_kem".to_string(), pq_binding);
+                obj.insert("pq_kem".to_string(), binding.clone());
             }
         }
         let body_bytes = serde_json::to_vec(&refresh_body)
             .map_err(|e| RefreshError::Transient(format!("Failed to serialize refresh body: {}", e)))?;
+        let pop_uid = resolve_pop_user_id(&latest);
         if let Some(pop_header) = crate::gateway::build_pop_header_for_request(
-            latest.user_id.as_deref(),
+            pop_uid.as_deref(),
             "POST",
             &url,
             &body_bytes,
@@ -1618,20 +1880,40 @@ pub async fn refresh_credentials_if_needed(
             .or(latest.access_expires_at);
 
         let updated = StoredCredentials {
-            access_token: new_access,
+            access_token: new_access.clone(),
             refresh_token: new_refresh,
             access_expires_at: new_expires_at,
             email: latest.email.clone(),
-            user_id: latest.user_id.clone(),
+            user_id: resolve_pop_user_id(&latest).or_else(|| jwt_user_id(&new_access)),
             nickname: latest.nickname.clone(),
             plan: latest.plan.clone(),
             plan_status: latest.plan_status.clone(),
             api_url: latest.api_url.clone().or_else(|| Some(gw.to_string())),
         };
 
-        save_credentials(updated.clone())
-            .await
-            .map_err(|e| RefreshError::Transient(format!("Failed to persist refreshed session: {}", e)))?;
+        // Commit rotated tokens to RAM BEFORE persisting to disk so a transient disk/keychain seal
+        // failure NEVER discards server-rotated tokens or causes reuse_detected on the next call.
+        {
+            let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
+            s.creds = Some(updated.clone());
+            s.loaded = true;
+            s.unsealed_change = true;
+        }
+        match tokio::task::spawn_blocking(persist_strict).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                wait_log(&format!(
+                    "refresh_credentials_if_needed: rotated tokens committed to RAM; disk seal deferred ({})",
+                    e
+                ));
+            }
+            Err(e) => {
+                wait_log(&format!(
+                    "refresh_credentials_if_needed: rotated tokens committed to RAM; disk seal task error ({})",
+                    e
+                ));
+            }
+        }
         return Ok(updated);
     }
 
@@ -1868,5 +2150,42 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn linux_file_fallback_policy_preserves_existing_keyring_sealed_session_on_cold_start() {
+        // Invariant (owner 12-13): cold start with key.source="keyring" AND existing session.sealed
+        // must NEVER silently switch to file key (would discard the sealed session while keyring is locked).
+        assert!(!should_allow_linux_file_fallback(Some("keyring"), true, false));
+
+        // Explicit fresh sign-in MUST be allowed to fall back to app-folder key (0600) so the new
+        // session is sealed immediately and survives 14-min token refresh & cold restarts.
+        assert!(should_allow_linux_file_fallback(Some("keyring"), true, true));
+        assert!(should_allow_linux_file_fallback(Some("keyring"), false, true));
+
+        // Cold start with NO sealed session on disk, or no prior keyring source, or already "file":
+        // safe to use app-folder key without losing any existing sealed session.
+        assert!(should_allow_linux_file_fallback(Some("keyring"), false, false));
+        assert!(should_allow_linux_file_fallback(None, true, false));
+        assert!(should_allow_linux_file_fallback(None, false, false));
+        assert!(should_allow_linux_file_fallback(Some("file"), true, false));
+    }
+
+    #[test]
+    fn resolve_pop_user_id_falls_back_to_jwt_subject_when_metadata_empty() {
+        let mut creds = sample();
+        assert_eq!(resolve_pop_user_id(&creds).as_deref(), Some("imp_u_test"));
+
+        // Whitespace or missing user_id must fall back to JWT claim (`sub`/`user_id`/`imperal_id`)
+        creds.user_id = Some("   ".to_string());
+        assert_eq!(resolve_pop_user_id(&creds).as_deref(), Some("imp_u_test"));
+
+        creds.user_id = None;
+        creds.access_token = fake_jwt(r#"{"imperal_id":"imp_u_from_jwt","exp":4102444800}"#);
+        assert_eq!(resolve_pop_user_id(&creds).as_deref(), Some("imp_u_from_jwt"));
+
+        // Unparseable JWT with no stored user_id returns None cleanly
+        creds.access_token = "not-a-jwt".to_string();
+        assert_eq!(resolve_pop_user_id(&creds), None);
     }
 }

@@ -140,4 +140,25 @@ describe('Bridge Subsystem', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
+
+  it('returns null-body Response cleanly for HTTP 204/205/304 statuses from Rust proxy', async () => {
+    for (const status of [204, 205, 304]) {
+      const mockInvoke = vi.fn().mockResolvedValue({
+        status,
+        ok: status < 300,
+        headers: {},
+        body: '',
+        is_base64: false,
+      });
+      (globalThis as unknown as { window: { __TAURI_INTERNALS__: { invoke: typeof mockInvoke } } }).window = {
+        __TAURI_INTERNALS__: {
+          invoke: mockInvoke,
+        },
+      };
+
+      const res = await gatewayFetch('https://auth.imperal.io/v1/healthz', { method: 'GET' });
+      expect(res.status).toBe(status);
+      expect(res.body).toBeNull();
+    }
+  });
 });

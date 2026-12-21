@@ -78,6 +78,10 @@ pub struct StartTurnRequest {
     pub gateway_url: Option<String>,
     #[serde(default)]
     pub kernel_notes: Option<bool>,
+    #[serde(default)]
+    pub steer_iid: Option<String>,
+    #[serde(default)]
+    pub surface: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -318,9 +322,35 @@ enum InboxAction {
     WakeItem { iid: String, inbox_kind: String, frame: Value },
 }
 
+/// Resolves the canonical inbox item kind from gateway `/pending-steer` items.
+/// Gateway `inbox_store.py::item_of` sets `kind="answered"` only for late finals and omits `kind`
+/// for `agent` (`surface="agent"`, `iid="agent.<mid>"`, `origin="peer:..."`) and `steer` items.
+fn resolve_inbox_kind(item: &Value) -> &'static str {
+    let explicit = item.get("kind").and_then(|v| v.as_str()).unwrap_or("").trim();
+    match explicit {
+        "answered" => return "answered",
+        "agent" => return "agent",
+        "steer" => return "steer",
+        "" => {}
+        _ => return "",
+    }
+    let surface = item.get("surface").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let iid = item.get("iid").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let origin = item.get("origin").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if surface == "agent" || iid.starts_with("agent.") || origin.starts_with("peer:") {
+        return "agent";
+    }
+    let text = item.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if !text.is_empty() && surface != "kernel" {
+        return "steer";
+    }
+    ""
+}
+
 /// Pure helper (Section 4): classifies `/pending-steer` inbox items for idle sessions.
-/// - `kind == "answered"` -> `LateAnswer` (`late_answer`, same as before)
-/// - `kind == "agent"` | `"steer"` -> `WakeItem` (`agent_inbox_item` so idle Desktop sisters wake up from `message_session` / steer)
+/// - `answered` -> `LateAnswer` (`late_answer`, same as before)
+/// - `agent` | `steer` (both explicit `kind` and gateway `item_of` shape without `kind`) ->
+///   `WakeItem` (`agent_inbox_item` so idle Desktop sisters wake up from `message_session` / steer)
 /// Deduplicates by `iid` via `mark_seen` so a re-polled item is never emitted twice.
 fn classify_inbox_items<F>(items: &[Value], mut mark_seen: F) -> Vec<InboxAction>
 where
@@ -328,7 +358,7 @@ where
 {
     let mut actions = Vec::new();
     for item in items {
-        let item_kind = item.get("kind").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let item_kind = resolve_inbox_kind(item);
         let iid = item
             .get("iid")
             .and_then(|v| v.as_str())
@@ -358,6 +388,11 @@ where
                 }
                 let mut frame = item.clone();
                 if let Some(obj) = frame.as_object_mut() {
+                    if !obj.contains_key("from_session") {
+                        if let Some(from) = obj.get("from").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+                            obj.insert("from_session".to_string(), Value::String(from.to_string()));
+                        }
+                    }
                     obj.insert("inbox_kind".to_string(), Value::String(item_kind.to_string()));
                     obj.insert("type".to_string(), Value::String("agent_inbox_item".to_string()));
                     obj.insert("kind".to_string(), Value::String("agent_inbox_item".to_string()));
@@ -429,7 +464,7 @@ async fn poll_inbox_once(
     let mut activity = false;
     // Ack all recognized items up-front (even if already seen locally) so the server queue drains cleanly
     for item in &items {
-        let k = item.get("kind").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let k = resolve_inbox_kind(item);
         if matches!(k, "answered" | "agent" | "steer") {
             activity = true;
             if let Some(iid) = item.get("iid").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
@@ -456,12 +491,23 @@ async fn drain_late_answers(app: &AppHandle, client: &Client, gateway_url: &str,
 }
 
 /// Gap #3: background idle poller per session. Runs while no active SSE turn is attached; delivers late finals
-/// (`late_answer`) and emits `attach_hint` when the gateway reports an in-flight turn waiting to be attached.
+/// (`late_answer`), agent/steer inbox items (`agent_inbox_item`), and emits `attach_hint` when the gateway reports
+/// an in-flight turn waiting to be attached.
 fn spawn_idle_poller(
     app: AppHandle,
     client: Client,
     gateway_url: String,
     session_id: String,
+) {
+    spawn_idle_poller_with_opts(app, client, gateway_url, session_id, false);
+}
+
+fn spawn_idle_poller_with_opts(
+    app: AppHandle,
+    client: Client,
+    gateway_url: String,
+    session_id: String,
+    poll_immediately: bool,
 ) {
     stop_idle_poller_internal(&session_id);
     let sid = session_id.clone();
@@ -469,9 +515,14 @@ fn spawn_idle_poller(
         let mut last_activity = Instant::now();
         let mut consecutive_errors: u32 = 0;
         let mut last_attach_sig = String::new();
+        let mut immediate = poll_immediately;
         loop {
-            let delay = idle_poll_delay_ms(last_activity.elapsed().as_secs(), consecutive_errors);
-            tokio::time::sleep(Duration::from_millis(delay)).await;
+            if immediate {
+                immediate = false;
+            } else {
+                let delay = idle_poll_delay_ms(last_activity.elapsed().as_secs(), consecutive_errors);
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
             if is_session_running(&sid) {
                 last_activity = Instant::now();
                 consecutive_errors = 0;
@@ -1142,11 +1193,23 @@ pub async fn start_agent_turn(
         }
     }
 
-    let steer_iid = uuid::Uuid::new_v4().simple().to_string();
+    let steer_iid = req
+        .steer_iid
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+    let turn_surface = req
+        .surface
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("desktop");
     let mut body = json!({
         "user_id": imperal_id,
         "task": composed_task,
-        "surface": "desktop",
+        "surface": turn_surface,
         "coding_context": coding_context,
         "start_now": true,
         "steer_iid": steer_iid,
@@ -1920,8 +1983,11 @@ pub async fn start_idle_poller(
     if crate::gateway::ensure_signed_in(&gw).await.is_err() {
         return Ok(false);
     }
+    if is_session_running(&sid) {
+        return Ok(true);
+    }
     let client = crate::gateway::sse_http_client()?;
-    spawn_idle_poller(app, client, gw, sid);
+    spawn_idle_poller_with_opts(app, client, gw, sid, true);
     Ok(true)
 }
 
@@ -2371,6 +2437,59 @@ mod tests {
         match &actions[2] {
             InboxAction::WakeItem { iid, inbox_kind, frame } => {
                 assert_eq!(iid, "steer_xyz");
+                assert_eq!(inbox_kind, "steer");
+                assert_eq!(frame["type"], "agent_inbox_item");
+                assert_eq!(frame["inbox_kind"], "steer");
+            }
+            other => panic!("expected WakeItem(steer), got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_classify_inbox_items_accepts_gateway_item_of_shape_without_kind_field() {
+        // Real payload returned by gateway agent_sessions/inbox_store.py::item_of
+        // (`kind` is omitted for both `agent` and `steer` rows).
+        let items = vec![
+            json!({
+                "text": "[MESSAGE FROM ANOTHER AGENT] Ready for release",
+                "ts": 1766350000,
+                "iid": "agent.0c90bc6c310fd94e",
+                "origin": "peer:marathon-imp_u_1-rabc-s1",
+                "surface": "agent",
+                "from": "marathon-imp_u_1-rabc-s1",
+                "thread": "0c90bc6c310fd94e"
+            }),
+            json!({
+                "text": "Please check prod logs",
+                "ts": 1766350005,
+                "iid": "q.abcdef1234567890",
+                "origin": "person:telegram",
+                "surface": "telegram"
+            }),
+            json!({
+                "text": "   ",
+                "ts": 1766350010,
+                "iid": "q.empty",
+                "surface": "panel"
+            }),
+        ];
+
+        let mut seen = std::collections::HashSet::<String>::new();
+        let actions = classify_inbox_items(&items, |key| key.is_empty() || seen.insert(key.to_string()));
+        assert_eq!(actions.len(), 2);
+        match &actions[0] {
+            InboxAction::WakeItem { iid, inbox_kind, frame } => {
+                assert_eq!(iid, "agent.0c90bc6c310fd94e");
+                assert_eq!(inbox_kind, "agent");
+                assert_eq!(frame["type"], "agent_inbox_item");
+                assert_eq!(frame["inbox_kind"], "agent");
+                assert_eq!(frame["from_session"], "marathon-imp_u_1-rabc-s1");
+            }
+            other => panic!("expected WakeItem(agent), got {:?}", other),
+        }
+        match &actions[1] {
+            InboxAction::WakeItem { iid, inbox_kind, frame } => {
+                assert_eq!(iid, "q.abcdef1234567890");
                 assert_eq!(inbox_kind, "steer");
                 assert_eq!(frame["type"], "agent_inbox_item");
                 assert_eq!(frame["inbox_kind"], "steer");

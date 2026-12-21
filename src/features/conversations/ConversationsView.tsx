@@ -954,10 +954,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         const inboxEvt = evt as AgentEventPayload & {
           inbox_kind?: string;
           iid?: string;
+          surface?: string;
           message?: string;
           body?: string;
           from_session?: string;
           from_name?: string;
+          from?: string;
           about?: string;
         };
         const targetSession = evt.run_id
@@ -967,7 +969,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         if (!targetSession || !rawText) return;
         const iid = typeof inboxEvt.iid === 'string' ? inboxEvt.iid.trim() : '';
         const itemId = iid ? `inbox_${iid}` : makeId('inbox');
-        const sender = String(inboxEvt.from_name || inboxEvt.from_session || '').trim();
+        const sender = String(inboxEvt.from_name || inboxEvt.from_session || inboxEvt.from || '').trim();
+        const wakeSurface =
+          inboxEvt.inbox_kind === 'agent'
+            ? 'agent'
+            : String(inboxEvt.surface || 'remote').trim() || 'remote';
         const wakeText =
           inboxEvt.inbox_kind === 'agent' && sender && !rawText.includes('[MESSAGE FROM ANOTHER AGENT')
             ? `[MESSAGE FROM ANOTHER AGENT: ${sender}${inboxEvt.about ? ` — ${inboxEvt.about}` : ''}]\n${rawText}`
@@ -995,6 +1001,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   id: itemId,
                   text: wakeText,
                   createdAt: now,
+                  surface: wakeSurface,
                   ...(iid ? { steerIid: iid } : {}),
                 },
               ],
@@ -1650,7 +1657,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   );
 
   const handleAgentSendTask = useCallback(
-    async (sessionId: string, text: string, files?: AgentFileRef[]) => {
+    async (
+      sessionId: string,
+      text: string,
+      files?: AgentFileRef[],
+      opts?: { steerIid?: string; surface?: string }
+    ) => {
       const session = agentSessionsRef.current.find((s) => s.id === sessionId);
       if (!session) return;
       const now = Date.now();
@@ -1778,6 +1790,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             slot_id: session.slotId,
             kernel_notes: effectiveSettings.show_kernel_notes,
             file_refs: files && files.length ? files : null,
+            surface: opts?.surface || null,
+            steer_iid: opts?.steerIid || null,
           },
         });
         const fullRunId = String(res.session_id || res.run_id || '').trim() || null;
@@ -1930,7 +1944,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           ...s,
           queuedMessages: rest,
         }));
-        void handleAgentSendTask(sess.id, nextItem.text).finally(() => {
+        void handleAgentSendTask(sess.id, nextItem.text, nextItem.files, {
+          steerIid: nextItem.steerIid,
+          surface: nextItem.surface,
+        }).finally(() => {
           drainingAgentQueuesRef.current.delete(sess.id);
         });
       }
@@ -2180,6 +2197,29 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     [locale]
   );
 
+  // Ensure every persisted/idle local agent session with a known cloud session id polls /pending-steer
+  // so sister messages (message_session) and remote steers wake idle autopilot tabs even after restart.
+  const startedIdlePollersRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!enableLocalCoding || !isTauriEnvironment() || isPreviewRuntime()) return;
+    const activeIds = new Set<string>();
+    for (const sess of agentSessions) {
+      if (sess.kind !== 'local' || !sess.activeRunId) continue;
+      activeIds.add(sess.activeRunId);
+      if (!sess.running && !startedIdlePollersRef.current.has(sess.activeRunId)) {
+        startedIdlePollersRef.current.add(sess.activeRunId);
+        void invokeCommand('start_idle_poller', { session_id: sess.activeRunId }).catch(() => {
+          startedIdlePollersRef.current.delete(sess.activeRunId!);
+        });
+      }
+    }
+    for (const tracked of Array.from(startedIdlePollersRef.current)) {
+      if (!activeIds.has(tracked)) {
+        startedIdlePollersRef.current.delete(tracked);
+      }
+    }
+  }, [enableLocalCoding, agentSessions]);
+
   // what a turn was charged, live from the account's event stream (owner 12-17: the line is the whole charge, and a
   // late charge redraws it); after a reconnect the open chat is re-read, so a charge sent meanwhile is not lost
   useEffect(() => {
@@ -2188,6 +2228,20 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     const offs: Array<() => void> = [];
     const keep = (p: Promise<() => void>) => void p.then((off) => (disposed ? off() : offs.push(off))).catch(() => {});
     keep(listenEvent<Record<string, unknown>>('hub_usage_charged', (data) => setMessages((prev) => applyUsageCharged(prev, data || {}))));
+    keep(
+      listenEvent<{ session_id?: string }>('hub_agent_poke', (poke) => {
+        if (!enableLocalCoding) return;
+        const sid = typeof poke?.session_id === 'string' ? poke.session_id.trim() : '';
+        if (!sid) return;
+        const matched = agentSessionsRef.current.find(
+          (item) => item.kind === 'local' && item.activeRunId === sid && !item.running
+        );
+        if (matched) {
+          startedIdlePollersRef.current.add(sid);
+          void invokeCommand('start_idle_poller', { session_id: sid }).catch(() => {});
+        }
+      })
+    );
     keep(
       listenEvent('hub_events_reconnect', () => {
         const convId = latestConvIdRef.current;
@@ -2199,7 +2253,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       disposed = true;
       offs.forEach((off) => off());
     };
-  }, [loadMessages]);
+  }, [loadMessages, enableLocalCoding]);
 
   useEffect(() => {
     loadConversations();

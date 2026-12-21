@@ -28,7 +28,11 @@ export function signInErrorText(err: unknown): string {
     return tx('loginScreen.too_many_attempts_wait_a');
   if (status && status.startsWith('5'))
     return tx('loginScreen.the_sign_in_service_is');
-  if (/failed to fetch|network|timeout|offline/i.test(raw))
+  if (
+    /failed to fetch|network|timeout|offline|gateway transport error|gateway request failed|\btransient:|dns|connect|certificate|tls|ssl|proxy|econn|etimedout/i.test(
+      raw
+    )
+  )
     return tx('loginScreen.no_connection_to_imperal_check');
   return tx('loginScreen.could_not_sign_in_try');
 }

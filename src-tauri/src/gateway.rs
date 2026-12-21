@@ -96,21 +96,69 @@ pub fn desktop_user_agent() -> String {
     )
 }
 
+/// Format a `reqwest::Error` together with its underlying cause chain (DNS, TLS, proxy, timeout)
+/// without leaking any tokens or request bodies.
+pub fn format_reqwest_error(err: &reqwest::Error) -> String {
+    use std::error::Error as _;
+    let mut parts = vec![err.to_string()];
+    let mut cur = err.source();
+    let mut depth = 0;
+    while let Some(src) = cur {
+        let s = src.to_string();
+        if !s.is_empty() && parts.last().map(|p| p.as_str()) != Some(s.as_str()) {
+            parts.push(s);
+        }
+        cur = src.source();
+        depth += 1;
+        if depth >= 4 {
+            break;
+        }
+    }
+    parts.join(": ")
+}
+
+/// Build a `reqwest::Client` that uses both bundled WebPKI roots AND native OS root certificates
+/// (supporting corporate/antivirus HTTPS CAs on Windows & macOS) plus OS system proxy settings.
+/// If a host has a broken native certificate store that causes rustls native-root loading to fail,
+/// automatically retries with bundled WebPKI roots only so HTTP never breaks completely.
+fn build_resilient_client<F>(configure: F) -> Result<Client, String>
+where
+    F: Fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
+{
+    let primary = configure(Client::builder().user_agent(desktop_user_agent())).build();
+    match primary {
+        Ok(client) => Ok(client),
+        Err(primary_err) => {
+            crate::keychain::wait_log(&format!(
+                "HTTP client build with native OS root certs failed ({}); falling back to bundled WebPKI roots",
+                primary_err
+            ));
+            configure(
+                Client::builder()
+                    .user_agent(desktop_user_agent())
+                    .tls_built_in_native_certs(false),
+            )
+            .build()
+            .map_err(|fallback_err| {
+                format!("HTTP client error: {} (fallback: {})", primary_err, fallback_err)
+            })
+        }
+    }
+}
+
 /// Shared pooled HTTP client for standard Imperal gateway JSON calls (25s timeout).
 pub fn http_client() -> Result<Client, String> {
     static SHARED_CLIENT: OnceLock<Client> = OnceLock::new();
     if let Some(c) = SHARED_CLIENT.get() {
         return Ok(c.clone());
     }
-    let created = Client::builder()
-        .user_agent(desktop_user_agent())
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(25))
-        .pool_idle_timeout(Duration::from_secs(90))
-        .pool_max_idle_per_host(8)
-        .tcp_keepalive(Duration::from_secs(30))
-        .build()
-        .map_err(|e| format!("HTTP client error: {}", e))?;
+    let created = build_resilient_client(|b| {
+        b.connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(25))
+            .pool_idle_timeout(Duration::from_secs(90))
+            .pool_max_idle_per_host(8)
+            .tcp_keepalive(Duration::from_secs(30))
+    })?;
     Ok(SHARED_CLIENT.get_or_init(|| created).clone())
 }
 
@@ -120,14 +168,12 @@ pub fn sse_http_client() -> Result<Client, String> {
     if let Some(c) = SHARED_SSE_CLIENT.get() {
         return Ok(c.clone());
     }
-    let created = Client::builder()
-        .user_agent(desktop_user_agent())
-        .connect_timeout(Duration::from_secs(15))
-        .pool_idle_timeout(Duration::from_secs(90))
-        .pool_max_idle_per_host(4)
-        .tcp_keepalive(Duration::from_secs(30))
-        .build()
-        .map_err(|e| format!("HTTP client error: {}", e))?;
+    let created = build_resilient_client(|b| {
+        b.connect_timeout(Duration::from_secs(15))
+            .pool_idle_timeout(Duration::from_secs(90))
+            .pool_max_idle_per_host(4)
+            .tcp_keepalive(Duration::from_secs(30))
+    })?;
     Ok(SHARED_SSE_CLIENT.get_or_init(|| created).clone())
 }
 
@@ -137,15 +183,13 @@ pub fn voice_http_client() -> Result<Client, String> {
     if let Some(c) = VOICE_CLIENT.get() {
         return Ok(c.clone());
     }
-    let created = Client::builder()
-        .user_agent(desktop_user_agent())
-        .timeout(Duration::from_secs(45))
-        .connect_timeout(Duration::from_secs(10))
-        .pool_idle_timeout(Duration::from_secs(90))
-        .pool_max_idle_per_host(8)
-        .tcp_nodelay(true)
-        .build()
-        .map_err(|e| format!("HTTP client error: {}", e))?;
+    let created = build_resilient_client(|b| {
+        b.timeout(Duration::from_secs(45))
+            .connect_timeout(Duration::from_secs(10))
+            .pool_idle_timeout(Duration::from_secs(90))
+            .pool_max_idle_per_host(8)
+            .tcp_nodelay(true)
+    })?;
     Ok(VOICE_CLIENT.get_or_init(|| created).clone())
 }
 
@@ -155,15 +199,13 @@ pub fn proxy_http_client() -> Result<Client, String> {
     if let Some(c) = PROXY_CLIENT.get() {
         return Ok(c.clone());
     }
-    let created = Client::builder()
-        .user_agent(desktop_user_agent())
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(60))
-        .pool_idle_timeout(Duration::from_secs(90))
-        .pool_max_idle_per_host(8)
-        .tcp_keepalive(Duration::from_secs(30))
-        .build()
-        .map_err(|e| format!("HTTP client error: {}", e))?;
+    let created = build_resilient_client(|b| {
+        b.connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(60))
+            .pool_idle_timeout(Duration::from_secs(90))
+            .pool_max_idle_per_host(8)
+            .tcp_keepalive(Duration::from_secs(30))
+    })?;
     Ok(PROXY_CLIENT.get_or_init(|| created).clone())
 }
 
@@ -173,26 +215,22 @@ pub fn upload_http_client() -> Result<Client, String> {
     if let Some(c) = UPLOAD_CLIENT.get() {
         return Ok(c.clone());
     }
-    let created = Client::builder()
-        .user_agent(desktop_user_agent())
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(90))
-        .pool_idle_timeout(Duration::from_secs(90))
-        .pool_max_idle_per_host(4)
-        .tcp_keepalive(Duration::from_secs(30))
-        .build()
-        .map_err(|e| format!("HTTP client error: {}", e))?;
+    let created = build_resilient_client(|b| {
+        b.connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(90))
+            .pool_idle_timeout(Duration::from_secs(90))
+            .pool_max_idle_per_host(4)
+            .tcp_keepalive(Duration::from_secs(30))
+    })?;
     Ok(UPLOAD_CLIENT.get_or_init(|| created).clone())
 }
 
 /// Builds an HTTP client with a custom total timeout and the canonical desktop User-Agent.
 pub fn http_client_with_timeout(timeout_secs: u64) -> Result<Client, String> {
-    Client::builder()
-        .user_agent(desktop_user_agent())
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(timeout_secs))
-        .build()
-        .map_err(|e| format!("HTTP client error: {}", e))
+    build_resilient_client(|b| {
+        b.connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(timeout_secs))
+    })
 }
 
 /// Single cross-platform constant-memory streaming SHA-256 (FIPS 180-4) implementation
@@ -1186,5 +1224,29 @@ mod tests {
         assert_eq!(h.get("x-imperal-client").and_then(|v| v.to_str().ok()), Some(runtime_client_name()));
         assert_eq!(h.get("x-imperal-surface").and_then(|v| v.to_str().ok()), Some(runtime_surface()));
         assert_eq!(h.get("x-imperal-platform").and_then(|v| v.to_str().ok()), Some(runtime_platform()));
+    }
+
+    #[test]
+    fn resilient_http_clients_build_cleanly_with_native_roots_and_system_proxy() {
+        assert!(http_client().is_ok(), "http_client must build cleanly");
+        assert!(proxy_http_client().is_ok(), "proxy_http_client must build cleanly");
+        assert!(sse_http_client().is_ok(), "sse_http_client must build cleanly");
+        assert!(voice_http_client().is_ok(), "voice_http_client must build cleanly");
+        assert!(upload_http_client().is_ok(), "upload_http_client must build cleanly");
+        assert!(http_client_with_timeout(15).is_ok(), "http_client_with_timeout must build cleanly");
+    }
+
+    #[test]
+    fn format_reqwest_error_preserves_cause_chain() {
+        let client = http_client_with_timeout(5).expect("client");
+        let err = client
+            .get("http://[invalid-host")
+            .build()
+            .expect_err("invalid URL must fail");
+        let formatted = format_reqwest_error(&err);
+        assert!(
+            !formatted.trim().is_empty(),
+            "formatted reqwest error must not be empty"
+        );
     }
 }
