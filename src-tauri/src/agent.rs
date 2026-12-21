@@ -1232,6 +1232,9 @@ pub async fn start_agent_turn(
     let mode_clone = Arc::clone(&mode_cell);
 
     let handle = tokio::spawn(async move {
+        // the folder's runner stays the same for the whole turn: a new set is taken in only between turns (the
+        // executor keeps what the agent saw of each file for the turn); ended or stopped, the hold goes with it
+        let _turn = crate::tools_runner::turn_runs(&ws_clone);
         run_sse_loop(
             app_clone.clone(),
             client.clone(),
@@ -1600,7 +1603,7 @@ async fn handle_stream_frame(
                 }
 
                 // every tool runs in the terminal's own executor (owner 12-14: one executor, nothing hard-coded here);
-                // a newer runner is taken in here, between steps
+                // within a turn it is always the same runner (a newer set is taken in only between turns)
                 crate::jobs::tool_started(&req_id, &sid_c, &tool, &args);
                 // the call's own run time, measured here where it runs (owner 12-15: a step's time is its call's, never
                 // the gap between two frames the window happened to receive -- `ls -la` was shown as 1560.0s)
@@ -1854,6 +1857,9 @@ pub async fn attach_agent_session(
     let mode_clone = Arc::clone(&mode_cell);
 
     let handle = tokio::spawn(async move {
+        // the folder's runner stays the same for the whole turn: a new set is taken in only between turns (the
+        // executor keeps what the agent saw of each file for the turn); ended or stopped, the hold goes with it
+        let _turn = crate::tools_runner::turn_runs(&ws_clone);
         run_sse_loop(
             app_clone.clone(),
             client.clone(),

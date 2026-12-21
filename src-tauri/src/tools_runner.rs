@@ -570,7 +570,7 @@ async fn build_set(home: &Path, want: &Versions) -> Result<Current, String> {
 
 /// Bring the agent's tools to the newest proven set (uv first when missing). Nothing changes when PyPI cannot be
 /// read or the current set is the newest; a new set becomes current only once proven. Running runners of another
-/// set are retired at their next idle step (`for_step`). Never called under the runners' lock.
+/// set are retired between turns (`for_step`). Never called under the runners' lock.
 pub async fn update_tools() -> Result<Versions, String> {
     let _one = install_lock().lock().await;
     let home = tools_home();
@@ -770,10 +770,46 @@ async fn has_held(r: &Runner) -> bool {
     }
 }
 
-/// A live runner is replaced only when a current set exists, it is not that set, and it has no tool in work (the
-/// commands it waits for are asked after this)
-fn replaceable(alive: bool, current: Option<&str>, runner_set: &str, idle: bool) -> bool {
-    alive && idle && current.map(|c| c != runner_set).unwrap_or(false)
+/// A live runner is replaced only when a current set exists, it is not that set, it has no tool in work and no turn of
+/// any conversation runs in its folder: the executor keeps, for the turn, what the agent saw of each file (the stale
+/// edit warning, the files a rollback may restore) - so a new set is taken in between turns, never inside one. The
+/// commands it waits for are asked after this.
+fn replaceable(alive: bool, current: Option<&str>, runner_set: &str, idle: bool, turn_running: bool) -> bool {
+    alive && idle && !turn_running && current.map(|c| c != runner_set).unwrap_or(false)
+}
+
+/// The turns running now in each folder (every conversation in the folder shares its runner)
+fn turns_running() -> &'static Mutex<HashMap<String, usize>> {
+    static T: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+    T.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn turn_running_in(root: &str) -> bool {
+    turns_running().lock().map(|t| t.get(root).copied().unwrap_or(0) > 0).unwrap_or(true)
+}
+
+/// A turn running in a folder, for as long as it is held (the agent's turn holds it from start to end)
+pub struct TurnHold(String);
+
+impl Drop for TurnHold {
+    fn drop(&mut self) {
+        if let Ok(mut t) = turns_running().lock() {
+            if let Some(n) = t.get_mut(&self.0) {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    t.remove(&self.0);
+                }
+            }
+        }
+    }
+}
+
+/// The agent's turn starts running in `root`; its runner is not replaced until every such hold is gone
+pub fn turn_runs(root: &str) -> TurnHold {
+    if let Ok(mut t) = turns_running().lock() {
+        *t.entry(root.to_string()).or_insert(0) += 1;
+    }
+    TurnHold(root.to_string())
 }
 
 /// one runner decision at a time (two tools of one step must not start two runners in one folder)
@@ -782,9 +818,10 @@ fn step_lock() -> &'static AsyncMutex<()> {
     L.get_or_init(|| AsyncMutex::new(()))
 }
 
-/// The folder's runner for the next step: the one running - unless its set is no longer the current one and it has
-/// nothing in work and no command waited for: then it is retired and a runner of the current set starts (the update
-/// taken in between two steps) - else a new one, the tools installed when missing. None while it cannot start.
+/// The folder's runner for the next step: the one running - unless its set is no longer the current one, no turn runs
+/// in the folder and it has nothing in work and no command waited for: then it is retired and a runner of the current
+/// set starts (the update taken in between two turns) - else a new one, the tools installed when missing. None while
+/// it cannot start.
 /// The runners' lock is never held across a start or an install (an install takes it at its end).
 pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
     if root.trim().is_empty() {
@@ -795,7 +832,8 @@ pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
     let existing = state().lock().await.runners.get(root).cloned();
     if let Some(r) = existing {
         let alive = r.alive.load(Ordering::SeqCst);
-        let replace = replaceable(alive, active_set(&home).as_deref(), &r.set, r.idle()) && !has_held(&r).await;
+        let replace = replaceable(alive, active_set(&home).as_deref(), &r.set, r.idle(), turn_running_in(root))
+            && !has_held(&r).await;
         if alive && !replace {
             return Some(r);
         }
@@ -1210,11 +1248,21 @@ mod tests {
         assert!(!needs_update(Some(&v), &v));
         assert!(needs_update(Some(&v), &versions("0.7.59", "0.9.37", "6.19.0")), "a new MCP alone is taken in");
         // a runner is replaced only when idle, alive, and another set is current
-        assert!(replaceable(true, Some("new"), "old", true));
-        assert!(!replaceable(true, Some("new"), "old", false), "a tool in work is never cut");
-        assert!(!replaceable(true, Some("same"), "same", true));
-        assert!(!replaceable(true, None, "old", true));
-        assert!(!replaceable(false, Some("new"), "old", true));
+        assert!(replaceable(true, Some("new"), "old", true, false));
+        assert!(!replaceable(true, Some("new"), "old", false, false), "a tool in work is never cut");
+        assert!(!replaceable(true, Some("new"), "old", true, true), "never inside a turn");
+        assert!(!replaceable(true, Some("same"), "same", true, false));
+        assert!(!replaceable(true, None, "old", true, false));
+        assert!(!replaceable(false, Some("new"), "old", true, false));
+        // a turn holds its folder until it ends; two turns in one folder: until both end
+        let root = "/turn-hold-test";
+        assert!(!turn_running_in(root));
+        let a = turn_runs(root);
+        let b = turn_runs(root);
+        drop(a);
+        assert!(turn_running_in(root), "the other conversation's turn still runs");
+        drop(b);
+        assert!(!turn_running_in(root));
         // a background update of working tools is not "installing" (the agent's window says nothing then)
         assert_eq!(tools_state(true, false, false), "installing");
         assert_eq!(tools_state(true, true, false), "updating");
@@ -1287,6 +1335,73 @@ mod tests {
 
 #[cfg(test)]
 mod live_probe {
+    use super::{Duration, Instant, Ordering};
+    /// The update taken in while the agent works, end to end with real sets from PyPI:
+    /// `WEBBEE_RUNNER_PROBE=<folder> WEBBEE_SWAP_FROM=<older webbee> WEBBEE_TOOLS_HOME_TEST=<empty folder>
+    /// cargo test runner_swap_live -- --ignored --nocapture`
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn runner_swap_live() {
+        use std::sync::Arc;
+        let root = std::env::var("WEBBEE_RUNNER_PROBE").expect("set WEBBEE_RUNNER_PROBE");
+        let from = std::env::var("WEBBEE_SWAP_FROM").expect("set WEBBEE_SWAP_FROM");
+        let home = super::tools_home();
+        // an older proven set is current and a turn works on it
+        let mut old = super::newest_versions().await;
+        old.insert(super::WEBBEE.to_string(), from.clone());
+        let c = super::build_set(&home, &old).await.expect("the older set");
+        super::write_current(&home, &c).unwrap();
+        let r1 = super::for_step(&root, "").await.expect("runner of the older set");
+        assert_eq!(r1.version, from);
+        println!("turn starts on webbee {} ({})", r1.version, r1.set);
+        let turn = super::turn_runs(&root);
+        // the newest set is built in the background while the turn's tools keep working on the old one
+        let up = tokio::spawn(super::update_tools());
+        let mut calls = 0;
+        while !up.is_finished() {
+            let v = super::call(&r1, "", "outline", &serde_json::json!({ "path": "m.py" }), "").await;
+            assert_eq!(v["ok"], true, "a tool during the update: {}", v);
+            calls += 1;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        let newest = up.await.unwrap().expect("the update");
+        println!("update -> {:?}; {} tools answered on the old set meanwhile", newest, calls);
+        assert_ne!(super::read_current(&home).unwrap().set, r1.set);
+        // inside the turn the runner stays
+        let r = super::for_step(&root, "").await.unwrap();
+        assert!(Arc::ptr_eq(&r, &r1), "never inside a turn");
+        drop(turn);
+        // a tool in work keeps its runner too
+        let r1c = Arc::clone(&r1);
+        let long = tokio::spawn(async move {
+            super::call(&r1c, "", "bash", &serde_json::json!({ "command": "sleep 4; echo long-done" }), "").await
+        });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let r = super::for_step(&root, "").await.unwrap();
+        assert!(Arc::ptr_eq(&r, &r1), "a tool in work is never cut");
+        let v = long.await.unwrap();
+        assert!(v["ok"] == true && v["content"].to_string().contains("long-done"), "the long tool: {}", v);
+        println!("inside the turn and with a tool in work: the same runner; the long tool finished");
+        // the next turn takes in the new set
+        let r2 = super::for_step(&root, "").await.unwrap();
+        assert!(!Arc::ptr_eq(&r2, &r1));
+        assert_eq!(&r2.version, &newest[super::WEBBEE]);
+        let v = super::call(&r2, "", "outline", &serde_json::json!({ "path": "m.py" }), "").await;
+        assert_eq!(v["ok"], true);
+        println!("next turn: webbee {} ({})", r2.version, r2.set);
+        // the old runner ends by itself and its set goes
+        let t = Instant::now();
+        while r1.alive.load(Ordering::SeqCst) && t.elapsed() < Duration::from_secs(30) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        assert!(!r1.alive.load(Ordering::SeqCst), "the retired runner did not end");
+        println!("old runner ended by itself after {:?}", t.elapsed());
+        let _ = super::for_step(&root, "").await;
+        let sets: Vec<String> = std::fs::read_dir(home.join("sets")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(sets, vec![r2.set.clone()]);
+        println!("sets left: {:?}", sets);
+    }
+
     /// a real runner on a real folder: `WEBBEE_RUNNER_PROBE=<folder> [WEBBEE_TOOLS_HOME_TEST=<empty folder>]
     /// cargo test runner_live -- --ignored --nocapture`
     #[tokio::test]
