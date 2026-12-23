@@ -13,7 +13,6 @@ import {
   CreditCard,
   HelpCircle,
   Laptop,
-  Lock,
   LogOut,
   Menu,
   Moon,
@@ -23,10 +22,11 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sun,
-  Zap,
+  WifiOff,
 } from 'lucide-react';
 import { api, ApiRequestError } from '../lib/api';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from '../lib/bridge';
+import { useConnectivity } from '../lib/connectivity';
 import { useLocalWork } from '../lib/localJobs';
 import { localRunningCount } from './LocalTasksPanel';
 import { isPreviewRuntime, useI18n } from '../lib/ui-helpers';
@@ -40,9 +40,9 @@ import { WebbeeLogo } from '@imperal/ui-kit/shell';
 import { type ByollmQuickChanges, type ByollmQuickTestResult } from '@imperal/ui-kit/work';
 import { DESKTOP_NAV_ITEMS, useDesktopShell } from '@imperal/ui-kit/shell';
 import { UnifiedSecurityCenter } from '@imperal/ui-kit/work';
+import { IncomingSharesPanel } from './IncomingSharesPanel';
 import { NotificationBell } from '@imperal/ui-kit/shell';
 import { desktopBellSource } from '../lib/bellSource';
-import { ConnectionBadge } from './ConnectionBadge';
 import { requestOpenAgentsTarget } from '../lib/agentsNavigation';
 import { requestOpenAgentChat } from '../lib/openAgentRequest';
 import { UnifiedSessionsHubDesktop } from './UnifiedSessionsHubDesktop';
@@ -52,42 +52,9 @@ import { HeaderBar } from '@imperal/ui-kit/shell';
 import { ByollmQuickControlDesktop } from './ByollmQuickControlDesktop';
 import { type SessionsHubBackgroundTask, type SessionsHubTab, type SessionsHubConnectedSession } from '@imperal/ui-kit/work';
 import { currentLocale, tx } from '../lib/i18n';
-import { Button, Checkbox, CountBadge, IconButton, Menu as KitMenu, type MenuEntry } from '@imperal/ui-kit/controls';
+import { Button, CountBadge, IconButton, Menu as KitMenu, type MenuEntry } from '@imperal/ui-kit/controls';
 
-type OpenMenuKind = 'app' | 'byollm' | 'sessions' | 'twostep' | 'security' | 'tray' | 'bell' | null;
-
-interface TwoStepGateState {
-  enabled: boolean;
-  destructive: boolean;
-  write: boolean;
-  loaded: boolean;
-}
-
-const DEFAULT_TWO_STEP_STATE: TwoStepGateState = {
-  enabled: true,
-  destructive: true,
-  write: false,
-  loaded: false,
-};
-
-function parseTwoStepSettings(raw: unknown): TwoStepGateState {
-  const root = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  const settings =
-    root.settings && typeof root.settings === 'object'
-      ? (root.settings as Record<string, unknown>)
-      : root;
-  const actions =
-    settings.confirmation_actions && typeof settings.confirmation_actions === 'object'
-      ? (settings.confirmation_actions as Record<string, unknown>)
-      : {};
-  return {
-    enabled:
-      typeof settings.confirmation_enabled === 'boolean' ? settings.confirmation_enabled : true,
-    destructive: typeof actions.destructive === 'boolean' ? actions.destructive : true,
-    write: typeof actions.write === 'boolean' ? actions.write : false,
-    loaded: true,
-  };
-}
+type OpenMenuKind = 'app' | 'byollm' | 'sessions' | 'security' | 'tray' | 'bell' | null;
 
 const PREVIEW_CLOUD_BYOLLM: CloudByollmConfig = normalizeCloudByollmConfig({
   enabled: true,
@@ -209,7 +176,6 @@ function getInitialPreviewMenu(): OpenMenuKind {
   const raw = (new URLSearchParams(window.location.search).get('menu') || '').trim().toLowerCase();
   if (raw === 'byollm') return 'byollm';
   if (raw === 'security') return 'security';
-  if (raw === 'twostep' || raw === '2step') return 'twostep';
   if (raw === 'sessions' || raw === 'monitor' || raw === 'agents') return 'sessions';
   if (raw === 'app') return 'app';
   if (raw === 'tray') return 'tray';
@@ -265,13 +231,7 @@ export const DesktopHeaderBar: React.FC = () => {
   const versionCheck = useAppVersionCheck();
 
   const [openMenu, setOpenMenu] = useState<OpenMenuKind>(() => getInitialPreviewMenu());
-  const [twoStep, setTwoStep] = useState<TwoStepGateState>(() =>
-    isPreviewRuntime()
-      ? { enabled: true, destructive: true, write: true, loaded: true }
-      : DEFAULT_TWO_STEP_STATE
-  );
-  const [twoStepBusy, setTwoStepBusy] = useState(false);
-  const [twoStepError, setTwoStepError] = useState<string | null>(null);
+  const connectivity = useConnectivity();
   const [activeTasks, setActiveTasks] = useState<SessionsHubBackgroundTask[]>(() =>
     isPreviewRuntime() ? PREVIEW_BACKGROUND_TASKS : []
   );
@@ -393,88 +353,6 @@ export const DesktopHeaderBar: React.FC = () => {
 
   // the one live feed (features/verification/LiveCenter), shared with the home
   const verification = useLiveCenter();
-
-  const loadTwoStepSettings = useCallback(async () => {
-    if (isPreviewRuntime()) {
-      setTwoStep((prev) => ({ ...prev, loaded: true }));
-      return;
-    }
-    try {
-      const raw = isTauriEnvironment()
-        ? await invokeCommand<unknown>('get_cloud_user_settings')
-        : await api.getMySettings();
-      setTwoStep(parseTwoStepSettings(raw));
-      setTwoStepError(null);
-    } catch (err) {
-      setTwoStep((prev) => ({ ...prev, loaded: true }));
-      setTwoStepError(err instanceof Error ? err.message : String(err));
-    }
-  }, []);
-
-  const updateTwoStepSettings = useCallback(
-    async (next: Partial<Pick<TwoStepGateState, 'enabled' | 'destructive' | 'write'>>) => {
-      if (twoStepBusy) return;
-      const merged: TwoStepGateState = {
-        enabled: next.enabled ?? twoStep.enabled,
-        destructive: next.destructive ?? twoStep.destructive,
-        write: next.write ?? twoStep.write,
-        loaded: true,
-      };
-      setTwoStep(merged);
-      setTwoStepError(null);
-      if (isPreviewRuntime()) return;
-      setTwoStepBusy(true);
-      try {
-        const patch = {
-          confirmation_enabled: merged.enabled,
-          confirmation_actions: {
-            destructive: merged.destructive,
-            write: merged.write,
-          },
-        };
-        const updated = isTauriEnvironment()
-          ? await invokeCommand<unknown>('update_cloud_user_settings', { patch })
-          : await api.updateMySettings(patch);
-        const parsed = parseTwoStepSettings(updated);
-        setTwoStep(parsed);
-        window.dispatchEvent(new CustomEvent('webbee-cloud-settings-updated', { detail: parsed }));
-      } catch (err) {
-        const isPolicy403 =
-          (err instanceof ApiRequestError && err.status === 403) ||
-          (err instanceof Error && /\b403\b|enforced|policy/i.test(err.message));
-        setTwoStepError(
-          isPolicy403
-            ? tx('desktopHeaderBar.2_step_gate_is_locked')
-            : err instanceof Error
-              ? err.message
-              : String(err)
-        );
-        void loadTwoStepSettings();
-      } finally {
-        setTwoStepBusy(false);
-      }
-    },
-    [twoStepBusy, twoStep.enabled, twoStep.destructive, twoStep.write, loadTwoStepSettings, locale]
-  );
-
-  useEffect(() => {
-    void loadTwoStepSettings();
-    const onExternalSync = (e: Event) => {
-      const detail = (e as CustomEvent<Partial<TwoStepGateState>>).detail;
-      if (detail && typeof detail.enabled === 'boolean') {
-        setTwoStep((prev) => ({
-          enabled: detail.enabled ?? prev.enabled,
-          destructive: detail.destructive ?? prev.destructive,
-          write: detail.write ?? prev.write,
-          loaded: true,
-        }));
-      } else {
-        void loadTwoStepSettings();
-      }
-    };
-    window.addEventListener('webbee-cloud-settings-updated', onExternalSync);
-    return () => window.removeEventListener('webbee-cloud-settings-updated', onExternalSync);
-  }, [loadTwoStepSettings]);
 
   const loadBackgroundActivity = useCallback(async () => {
     if (isPreviewRuntime()) {
@@ -605,13 +483,14 @@ export const DesktopHeaderBar: React.FC = () => {
     invokeCommand('tray_set_agents_state', { agents: payload, signed_out: false }).catch(() => {});
   }, [user, verification.loading, verification.agents, localMachineCtx]);
 
-  const securityPendingCount = verification.pendingConfirmations.length;
+  const incomingSharesCount = verification.incomingShares.length;
+  const securityPendingCount = verification.pendingConfirmations.length + incomingSharesCount;
 
   // The tray's Security Center line shows the same state in colour (owner 12-12): red - something to decide now
   // (a paid action or one only a person may release, or a high-level gate); yellow - something waiting; green -
   // all good. Sent after each refresh of the Security Center data; unchanged states are not re-sent.
   const securityLevel = useMemo(() => {
-    if (verification.loading && verification.confirmations.length === 0) return null;
+    if (verification.loading && verification.confirmations.length === 0 && incomingSharesCount === 0) return null;
     const pending = verification.pendingConfirmations;
     // a device asking for a new key is a sign-in to the account: red, like a gate only a person may release
     // (owner 12-17: a second Mac signing in must show on the open desktop's shield)
@@ -624,9 +503,11 @@ export const DesktopHeaderBar: React.FC = () => {
       pending.filter((c) => c.requires_panel_release || c.human_only || (typeof c.level === 'number' && c.level >= 3))
         .length;
     if (urgent > 0) return { level: 'urgent', count: urgent };
-    if (pending.length > 0) return { level: 'attention', count: pending.length };
+    if (pending.length > 0 || incomingSharesCount > 0) {
+      return { level: 'attention', count: pending.length + incomingSharesCount };
+    }
     return { level: 'ok', count: 0 };
-  }, [verification.loading, verification.confirmations.length, verification.pendingConfirmations, verification.sessions, verification.signInRequests]);
+  }, [verification.loading, verification.confirmations.length, verification.pendingConfirmations, verification.sessions, verification.signInRequests, incomingSharesCount]);
   useEffect(() => {
     if (!securityLevel || !isTauriEnvironment()) return;
     invokeCommand('tray_set_security_state', { level: securityLevel.level, count: securityLevel.count }).catch(() => {});
@@ -939,7 +820,7 @@ export const DesktopHeaderBar: React.FC = () => {
               'separator',
               {
                 label: t('cmd.new_chat'),
-                icon: <Plus className="h-3.5 w-3.5 text-primary" />,
+                icon: <Plus className="h-3.5 w-3.5" />,
                 shortcut: '⌘N',
                 onSelect: () => {
                   setActiveNav('conversation');
@@ -947,81 +828,13 @@ export const DesktopHeaderBar: React.FC = () => {
                 },
               },
               ...(openWizard
-                ? [{ label: t('header.configure_modules'), icon: <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />, onSelect: () => openWizard() }]
+                ? [{ label: t('header.configure_modules'), icon: <SlidersHorizontal className="h-3.5 w-3.5" />, onSelect: () => openWizard() }]
                 : []),
               ...(onToggleHint
-                ? [{ label: t('header.toggle_hint'), icon: <HelpCircle className="h-3.5 w-3.5 text-primary" />, onSelect: () => onToggleHint() }]
+                ? [{ label: t('header.toggle_hint'), icon: <HelpCircle className="h-3.5 w-3.5" />, onSelect: () => onToggleHint() }]
                 : []),
             ] satisfies MenuEntry[]}
           />
-
-          {/* no version mark and no "/ Section" crumb here (owner 12-18): the version is in the account menu; who
-              answers (Imperal AI or the person's own key) stands right by the app menu - a selling point, seen first */}
-          {/* 1. Canonical BYOLLM Quick Control Entry Point */}
-          <div className="relative">
-            {/* who answers - Imperal AI or the person's own key (owner 12-14: "one of our most important selling points"):
-                a pill of its own, with the brand's edge; it says plainly what runs now and opens the one switch */}
-            <div
-              className={`rounded-[9px] p-px ${
-   isByollmActive ? 'bg-gradient-to-r from-success via-primary to-accent' : ''
-   } ${openMenu === 'byollm' ? 'ring-[3px] ring-focus/20' : ''}`}
-              style={isByollmActive ? undefined : WEBBEE_TIER_EDGE}
-            >
-              <button
-                type="button"
-                data-testid="header-byollm-btn"
-                onClick={() => setOpenMenu((m) => (m === 'byollm' ? null : 'byollm'))}
-                aria-expanded={openMenu === 'byollm'}
-                title={
-                  isByollmActive
-                    ? tx('desktopHeaderBar.your_own_key_answers', {
-                        provider: activeProviderLabel,
-                        model: activeModelShort ? tx('desktopHeaderBar.comma_model', { model: activeModelShort }) : '',
-                      })
-                    : tx('desktopHeaderBar.imperal_ai_answers_the_best')
-                }
-                className="h-[26px] px-2 sm:px-2.5 rounded-[8px] pane-panel hover:bg-card inline-flex items-center gap-1.5 text-xs whitespace-nowrap transition-colors"
-              >
-                {isByollmActive ? (
-                  <KeyRound className="h-3.5 w-3.5 text-success shrink-0" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5 text-accent shrink-0" />
-                )}
-                <span className="hidden sm:inline-flex items-baseline gap-1 max-w-[220px] min-w-0">
-                  <span className="font-semibold text-body truncate">
-                    {isByollmActive ? activeProviderLabel : 'Imperal AI'}
-                  </span>
-                  <span className="hidden lg:inline text-2xs text-muted truncate">
-                    {isByollmActive
-                      ? activeModelShort || (tx('desktopHeaderBar.own_key'))
-                      : tx('desktopHeaderBar.auto')}
-                  </span>
-                </span>
-                <ChevronDown className="hidden sm:inline-block h-3 w-3 text-muted shrink-0" />
-              </button>
-            </div>
-
-            {openMenu === 'byollm' && (
-              <div
-                role="dialog"
-                data-testid="header-byollm-popover"
-                className="fixed sm:absolute left-2 sm:left-0 top-11 sm:top-full sm:mt-2 w-[min(370px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden surface-overlay border p-3 z-50"
-              >
-                <ByollmQuickControlDesktop
-                  config={effectiveCloudByollm}
-                  variant="popover"
-                  busy={byollmBusy}
-                  error={byollmError}
-                  errorHint={byollmErrorHint}
-                  onSaveChanges={handleSaveQuickChanges}
-                  onLoadSlotModels={handleLoadSlotModels}
-                  onTestSlot={handleTestSlot}
-                  onOpenFullSettings={() => goToSettingsTab('ai')}
-                  onProviderUpdated={applyByollmConfig}
-                />
-              </div>
-            )}
-          </div>
         </>
       }
       right={
@@ -1068,30 +881,64 @@ export const DesktopHeaderBar: React.FC = () => {
             data-testid="desktop-system-tray"
             className="surface inline-flex items-center gap-1 px-1.5 py-px"
           >
-            {/* 2. Canonical Sessions & Agents Hub Entry Point */}
+            {/* 1. Canonical Activity / Sessions & Agents Hub Entry Point (connection alert integrated here, never a separate pill) */}
             <div className="relative">
-              <Button
-                variant="ghost"
-                size="xs"
-                data-testid="desktop-platform-status-btn"
-                data-connection-state={platformConn.state}
-                aria-expanded={openMenu === 'sessions'}
-                onClick={() => {
-                  const next = openMenu === 'sessions' ? null : 'sessions';
-                  setOpenMenu(next);
-                  if (next === 'sessions') {
-                    void probePlatformConnection();
-                    void loadBackgroundActivity();
-                    void verification.refresh();
-                  }
-                }}
-                className={openMenu === 'sessions' ? 'text-primary' : 'text-muted'}
-                title={statusTitle}
-                aria-label={statusTitle}
-              >
-                <span className={`status-dot ${statusDotClass}`} />
-                <CountBadge count={activeSessionsCount} max={9} tone="primary" />
-              </Button>
+              {(() => {
+                const isOffline = connectivity === 'offline' || platformConn.state === 'offline';
+                const isReconnecting =
+                  !isOffline && (connectivity === 'reconnecting' || platformConn.state === 'degraded');
+                const effectiveDotClass = isOffline
+                  ? 'status-dot-fail'
+                  : isReconnecting
+                    ? 'status-dot-wait'
+                    : statusDotClass;
+                const connLabel = isOffline
+                  ? tx('connectionBadge.no_connection')
+                  : isReconnecting
+                    ? tx('connectionBadge.reconnecting')
+                    : '';
+                return (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    data-testid="desktop-platform-status-btn"
+                    data-connection-state={isOffline ? 'offline' : isReconnecting ? 'reconnecting' : platformConn.state}
+                    aria-expanded={openMenu === 'sessions'}
+                    onClick={() => {
+                      const next = openMenu === 'sessions' ? null : 'sessions';
+                      setOpenMenu(next);
+                      if (next === 'sessions') {
+                        void probePlatformConnection();
+                        void loadBackgroundActivity();
+                        void verification.refresh();
+                      }
+                    }}
+                    className={
+                      isOffline
+                        ? 'text-danger'
+                        : isReconnecting
+                          ? 'text-warning'
+                          : openMenu === 'sessions'
+                            ? 'text-primary'
+                            : 'text-muted'
+                    }
+                    title={connLabel ? `${connLabel} · ${statusTitle}` : statusTitle}
+                    aria-label={connLabel ? `${connLabel} · ${statusTitle}` : statusTitle}
+                  >
+                    {isOffline || isReconnecting ? (
+                      <WifiOff className="h-3 w-3 shrink-0" />
+                    ) : (
+                      <span className={`status-dot ${effectiveDotClass}`} />
+                    )}
+                    {connLabel && (
+                      <span data-testid="activity-connection-label" className="hidden lg:inline text-2xs font-medium whitespace-nowrap">
+                        {connLabel}
+                      </span>
+                    )}
+                    <CountBadge count={activeSessionsCount} max={9} tone="primary" />
+                  </Button>
+                );
+              })()}
 
               {openMenu === 'sessions' && (
                 <div
@@ -1159,10 +1006,7 @@ export const DesktopHeaderBar: React.FC = () => {
               )}
             </div>
 
-            {/* the connection, only when something is wrong (network spec 10c) */}
-            <ConnectionBadge />
-
-            {/* Notification bell as in the panel, with the sound switch in its header (owner 12-12) */}
+            {/* 2. Notification bell as in the panel, with the sound switch in its header (owner 12-12) */}
             <NotificationBell
               source={desktopBellSource}
               soundOn={settings.notifications_sound !== false}
@@ -1171,167 +1015,66 @@ export const DesktopHeaderBar: React.FC = () => {
               onOpenChange={(next) => setOpenMenu(next ? 'bell' : null)}
             />
 
-            {/* 3. Canonical 2-Step Confirmation Gate Toggle (Global Autopilot vs Ask-Before-Act, synced with /v1/me/settings) */}
+            {/* 3. Canonical BYOLLM Quick Control Entry Point — inside the system tray (in place of No asking) */}
             <div className="relative">
-              <Button
-                variant="ghost"
-                size="xs"
-                data-testid="desktop-twostep-btn"
-                data-twostep-enabled={twoStep.enabled ? 'true' : 'false'}
-                onClick={() => {
-                  const next = openMenu === 'twostep' ? null : 'twostep';
-                  setOpenMenu(next);
-                  if (next === 'twostep') void loadTwoStepSettings();
-                }}
-                aria-expanded={openMenu === 'twostep'}
-                aria-label={
-                  twoStep.enabled
-                    ? tx('desktopHeaderBar.2_step_confirmation_gate_on')
-                    : tx('desktopHeaderBar.2_step_confirmation_gate_off')
-                }
-                title={
-                  twoStep.enabled
-                    ? tx('desktopHeaderBar.webbee_asks_for_your_yes')
-                    : tx('desktopHeaderBar.webbee_acts_on_her_own')
-                }
-                className={`font-semibold whitespace-nowrap ${twoStep.enabled ? 'text-primary' : 'text-warning'}`}
+              <div
+                className={`rounded-[9px] p-px ${
+                  isByollmActive ? 'bg-gradient-to-r from-success via-primary to-accent' : ''
+                } ${openMenu === 'byollm' ? 'ring-[3px] ring-focus/20' : ''}`}
+                style={isByollmActive ? undefined : WEBBEE_TIER_EDGE}
               >
-                {twoStep.enabled ? (
-                  <Lock className="h-3 w-3 shrink-0" />
-                ) : (
-                  <Zap className="h-3 w-3 shrink-0" />
-                )}
-                <span className="hidden lg:inline">
-                  {twoStep.enabled ? (tx('desktopHeaderBar.asks_first')) : tx('desktopHeaderBar.no_asking')}
-                </span>
-              </Button>
+                <button
+                  type="button"
+                  data-testid="header-byollm-btn"
+                  onClick={() => setOpenMenu((m) => (m === 'byollm' ? null : 'byollm'))}
+                  aria-expanded={openMenu === 'byollm'}
+                  title={
+                    isByollmActive
+                      ? tx('desktopHeaderBar.your_own_key_answers', {
+                          provider: activeProviderLabel,
+                          model: activeModelShort ? tx('desktopHeaderBar.comma_model', { model: activeModelShort }) : '',
+                        })
+                      : tx('desktopHeaderBar.imperal_ai_answers_the_best')
+                  }
+                  className="h-[24px] px-2 rounded-[8px] pane-panel hover:bg-card inline-flex items-center gap-1.5 text-xs text-body whitespace-nowrap transition-colors"
+                >
+                  {isByollmActive ? (
+                    <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="hidden sm:inline-flex items-baseline gap-1 max-w-[180px] min-w-0">
+                    <span className="font-semibold text-body truncate">
+                      {isByollmActive ? activeProviderLabel : 'Imperal AI'}
+                    </span>
+                    <span className="hidden xl:inline text-2xs text-muted truncate">
+                      {isByollmActive
+                        ? activeModelShort || (tx('desktopHeaderBar.own_key'))
+                        : tx('desktopHeaderBar.auto')}
+                    </span>
+                  </span>
+                  <ChevronDown className="hidden sm:inline-block h-3 w-3 shrink-0 opacity-70" />
+                </button>
+              </div>
 
-              {openMenu === 'twostep' && (
+              {openMenu === 'byollm' && (
                 <div
                   role="dialog"
-                  data-testid="desktop-twostep-popover"
-                  className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(340px,calc(100vw-16px))] surface-overlay border p-3 z-50 flex flex-col gap-2.5 text-xs"
+                  data-testid="header-byollm-popover"
+                  className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(370px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden surface-overlay border p-3 z-50"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div
-                        className={`h-8 w-8 inline-flex items-center justify-center shrink-0 ${
-   twoStep.enabled
-   ? 'notice notice-info text-primary'
-   : 'notice notice-success text-success'
-   }`}
-                      >
-                        {twoStep.enabled ? (
-                          <Lock className="h-4 w-4" />
-                        ) : (
-                          <Zap className="h-4 w-4" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="font-semibold text-body truncate">
-                          {tx('desktopHeaderBar.2_step_confirmation_gate')}
-                        </div>
-                        <div className="text-xs text-muted leading-snug">
-                          {twoStep.enabled
-                            ? tx('desktopHeaderBar.webbee_asks_your_approval_before')
-                            : tx('desktopHeaderBar.auto_mode_webbee_executes_without')}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-1.5 p-1 surface border">
-                    <Button
-                      variant={twoStep.enabled ? 'primary' : 'ghost'}
-                      fullWidth
-                      data-testid="twostep-mode-on-btn"
-                      aria-pressed={twoStep.enabled}
-                      disabled={twoStepBusy}
-                      onClick={() => void updateTwoStepSettings({ enabled: true })}
-                      leading={<Lock className="h-3.5 w-3.5 shrink-0" />}
-                      className="font-semibold"
-                    >
-                      {tx('desktopHeaderBar.2_step_on')}
-                    </Button>
-                    <Button
-                      variant={!twoStep.enabled ? 'secondary' : 'ghost'}
-                      fullWidth
-                      data-testid="twostep-mode-off-btn"
-                      aria-pressed={!twoStep.enabled}
-                      disabled={twoStepBusy}
-                      onClick={() => void updateTwoStepSettings({ enabled: false })}
-                      leading={<Zap className="h-3.5 w-3.5 shrink-0" />}
-                      className={`font-semibold ${!twoStep.enabled ? 'text-warning' : ''}`}
-                    >
-                      {tx('desktopHeaderBar.auto_mode')}
-                    </Button>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <label
-                      className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-hair pane-app cursor-pointer ${
-   !twoStep.enabled ? 'opacity-55' : ''
-   }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-body">
-                          {tx('desktopHeaderBar.destructive_actions')}
-                        </div>
-                        <div className="text-2xs text-muted">
-                          {tx('desktopHeaderBar.deletes_purges_irreversible_actions')}
-                        </div>
-                      </div>
-                      <Checkbox
-                        data-testid="twostep-destructive-toggle"
-                        disabled={twoStepBusy || !twoStep.enabled}
-                        checked={twoStep.destructive}
-                        onChange={(e) =>
-                          void updateTwoStepSettings({ destructive: e.target.checked })
-                        }
-                        className="h-4 w-4 shrink-0"
-                      />
-                    </label>
-
-                    <label
-                      className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-hair pane-app cursor-pointer ${
-   !twoStep.enabled ? 'opacity-55' : ''
-   }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-body">
-                          {tx('desktopHeaderBar.write_state_changes')}
-                        </div>
-                        <div className="text-2xs text-muted">
-                          {tx('desktopHeaderBar.sending_messages_edits_updates')}
-                        </div>
-                      </div>
-                      <Checkbox
-                        data-testid="twostep-write-toggle"
-                        disabled={twoStepBusy || !twoStep.enabled}
-                        checked={twoStep.write}
-                        onChange={(e) => void updateTwoStepSettings({ write: e.target.checked })}
-                        className="h-4 w-4 shrink-0"
-                      />
-                    </label>
-                  </div>
-
-                  {twoStepError && (
-                    <div className="text-xs text-danger px-1">
-                      {twoStepError}
-                    </div>
-                  )}
-
-                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t divide-hairline text-xs text-muted">
-                    <span className="truncate">
-                      {tx('desktopHeaderBar.synced_across_imperal_cloud')}
-                    </span>
-                    <Button
-                      onClick={() => goToSettingsTab('ai')}
-                      size="xs" className="shrink-0"
-                    >
-                      {tx('desktopHeaderBar.full_settings')}
-                    </Button>
-                  </div>
+                  <ByollmQuickControlDesktop
+                    config={effectiveCloudByollm}
+                    variant="popover"
+                    busy={byollmBusy}
+                    error={byollmError}
+                    errorHint={byollmErrorHint}
+                    onSaveChanges={handleSaveQuickChanges}
+                    onLoadSlotModels={handleLoadSlotModels}
+                    onTestSlot={handleTestSlot}
+                    onOpenFullSettings={() => goToSettingsTab('ai')}
+                    onProviderUpdated={applyByollmConfig}
+                  />
                 </div>
               )}
             </div>
@@ -1373,8 +1116,17 @@ export const DesktopHeaderBar: React.FC = () => {
                 <div
                   role="dialog"
                   data-testid="desktop-security-popover"
-                  className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(420px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden surface-overlay border p-3 z-50"
+                  className="fixed sm:absolute right-2 sm:right-0 top-11 sm:top-full sm:mt-2 w-[min(420px,calc(100vw-16px))] max-h-[min(80vh,640px)] overflow-y-auto overflow-x-hidden surface-overlay border p-3 z-50 flex flex-col gap-3"
                 >
+                  {verification.incomingShares.length > 0 && (
+                    <IncomingSharesPanel
+                      shares={verification.incomingShares}
+                      busyShareId={verification.pendingShareId}
+                      compact
+                      onAccept={verification.acceptIncomingShare}
+                      onDecline={verification.declineIncomingShare}
+                    />
+                  )}
                   <UnifiedSecurityCenter
                     onLookupDeviceCode={lookupDeviceCode}
                     canReleaseHere={canReleaseOnThisDevice()}
@@ -1419,14 +1171,14 @@ export const DesktopHeaderBar: React.FC = () => {
                   void refreshWallet?.();
                   openBilling?.();
                 }}
-                className="hidden lg:inline-flex font-mono whitespace-nowrap"
-                leading={<Coins className={`h-3 w-3 shrink-0 ${balance <= 0 ? 'text-danger' : 'text-primary'}`} />}
+                className={`hidden lg:inline-flex font-mono whitespace-nowrap ${balance <= 0 ? 'text-danger' : ''}`}
+                leading={<Coins className="h-3 w-3 shrink-0" />}
                 title={`${tx('desktopHeaderBar.balance')}: ${balance.toLocaleString()} ${tx('desktopHeaderBar.credits')}${
                   wallet?.plan ? ` · ${wallet.plan}` : ''
                 } · ${tx('desktopHeaderBar.press_to_top_up')}`}
               >
                 {/* nothing left reads red at a glance, as in the panel (owner 12-18 sync) */}
-                <span className={`tabular-nums ${balance <= 0 ? 'text-danger' : ''}`}>{balance.toLocaleString()}</span>
+                <span className="tabular-nums">{balance.toLocaleString()}</span>
                 <span className="hidden lg:inline font-sans text-2xs text-muted">{tx('desktopHeaderBar.credits')}</span>
               </Button>
             )}
@@ -1478,13 +1230,13 @@ export const DesktopHeaderBar: React.FC = () => {
                   </div>
               }
               items={[
-                { label: t('header.tray_settings'), icon: <Settings className="h-3.5 w-3.5 text-primary" />, onSelect: () => goToSettingsTab('account') },
-                { label: t('settings.nav_devices'), icon: <Laptop className="h-3.5 w-3.5 text-primary" />, onSelect: () => goToSettingsTab('devices') },
-                { label: t('header.tray_billing'), icon: <CreditCard className="h-3.5 w-3.5 text-primary" />, onSelect: () => openBilling?.() },
+                { label: t('header.tray_settings'), icon: <Settings className="h-3.5 w-3.5" />, onSelect: () => goToSettingsTab('account') },
+                { label: t('settings.nav_devices'), icon: <Laptop className="h-3.5 w-3.5" />, onSelect: () => goToSettingsTab('devices') },
+                { label: t('header.tray_billing'), icon: <CreditCard className="h-3.5 w-3.5" />, onSelect: () => openBilling?.() },
                 // light or dark lives with the account menu, not as its own icon in the header (owner 12-18)
                 {
                   label: resolvedTheme === 'dark' ? t('app.theme_toggle_light') : t('app.theme_toggle_dark'),
-                  icon: resolvedTheme === 'dark' ? <Sun className="h-3.5 w-3.5 text-primary" /> : <Moon className="h-3.5 w-3.5 text-primary" />,
+                  icon: resolvedTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />,
                   onSelect: () => onToggleTheme(),
                 },
                 'separator',
@@ -1492,7 +1244,7 @@ export const DesktopHeaderBar: React.FC = () => {
                 // otherwise checks now; the menu opens again so the answer is seen in this very line
                 {
                   label: versionCheck.buttonLabel,
-                  icon: <RefreshCw className={`h-3.5 w-3.5 ${versionCheck.isReady ? 'text-primary' : 'text-muted'} ${versionCheck.busy ? 'animate-spin' : ''}`} />,
+                  icon: <RefreshCw className={`h-3.5 w-3.5 ${versionCheck.busy ? 'animate-spin' : ''}`} />,
                   shortcut: versionCheck.downloading
                     ? `v${versionCheck.version} ↓${versionCheck.pct != null ? `${versionCheck.pct}%` : ''}`
                     : versionCheck.mark

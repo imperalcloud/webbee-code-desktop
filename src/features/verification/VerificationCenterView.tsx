@@ -16,6 +16,7 @@ import {
   type ResolvedLocale,
 } from '../../lib/ui-helpers';
 import { AgentsPanel } from './components/AgentsPanel';
+import { IncomingSharesPanel } from '../../components/IncomingSharesPanel';
 import { ApprovalsPanel } from '@imperal/ui-kit/work';
 import { DeviceVerifyCard } from '@imperal/ui-kit/work';
 import { SessionsPanel } from '@imperal/ui-kit/work';
@@ -154,10 +155,11 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
     }
     for (const sec of allowedSections) {
       if (sec === 'approvals') {
+        const approvalsTotal = vc.pendingConfirmations.length + vc.incomingShares.length;
         tabs.push({
           id: 'approvals',
           label: copy.tabs.approvals,
-          badge: vc.pendingConfirmations.length || undefined,
+          badge: approvalsTotal || undefined,
         });
       } else if (sec === 'device') {
         tabs.push({ id: 'device', label: copy.tabs.device });
@@ -180,6 +182,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
     allowedSections,
     copy.tabs,
     vc.pendingConfirmations.length,
+    vc.incomingShares.length,
     vc.sessions.length,
     vc.agents.length,
   ]);
@@ -296,10 +299,10 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                 >
                   <div className="flex items-center justify-between text-xs font-medium text-muted">
                     <span>{copy.kpi.pendingApprovals}</span>
-                    <ShieldCheck className="h-3.5 w-3.5 text-warning" />
+                    <ShieldCheck className="h-3.5 w-3.5" />
                   </div>
                   <div className="mt-1 text-xl font-semibold tabular-nums text-body">
-                    {vc.pendingConfirmations.length}
+                    {vc.pendingConfirmations.length + vc.incomingShares.length}
                   </div>
                 </button>
               )}
@@ -312,7 +315,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                 >
                   <div className="flex items-center justify-between text-xs font-medium text-muted">
                     <span>{copy.kpi.activeDevices}</span>
-                    <Smartphone className="h-3.5 w-3.5 text-primary" />
+                    <Smartphone className="h-3.5 w-3.5" />
                   </div>
                   <div className="mt-1 text-xl font-semibold tabular-nums text-body">
                     {vc.sessions.length}
@@ -328,7 +331,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                 >
                   <div className="flex items-center justify-between text-xs font-medium text-muted">
                     <span>{copy.kpi.liveAgents}</span>
-                    <Bot className="h-3.5 w-3.5 text-success" />
+                    <Bot className="h-3.5 w-3.5" />
                   </div>
                   <div className="mt-1 text-xl font-semibold tabular-nums text-body">
                     {vc.agents.length}
@@ -344,7 +347,7 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
                 >
                   <div className="flex items-center justify-between text-xs font-medium text-muted">
                     <span>{copy.tabs.device}</span>
-                    <KeyRound className="h-3.5 w-3.5 text-accent" />
+                    <KeyRound className="h-3.5 w-3.5" />
                   </div>
                   <div className="mt-1 text-xs font-medium text-primary">
                     {copy.device.approveBtn} →
@@ -400,6 +403,16 @@ export const VerificationCenterView: React.FC<VerificationCenterViewProps> = ({
 
           {/* Main Sections Stack */}
           <div className={`${hideHeader && compact && allowedSections.length <= 1 ? '' : 'mt-3'} space-y-3 min-w-0 max-w-full`}>
+            {showApprovals && vc.incomingShares.length > 0 && (
+              <IncomingSharesPanel
+                shares={vc.incomingShares}
+                busyShareId={vc.pendingShareId}
+                compact={compact}
+                onAccept={vc.acceptIncomingShare}
+                onDecline={vc.declineIncomingShare}
+              />
+            )}
+
             {showApprovals && (
               <ApprovalsPanel
                 canReleaseHere={canReleaseOnThisDevice()}

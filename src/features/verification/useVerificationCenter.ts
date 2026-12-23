@@ -2,6 +2,8 @@ import { isLiveConfirmation } from '@imperal/ui-kit/work';
 import { canReleaseOnThisDevice, needsDeviceRelease, signDecision, signWaitingKeyApproval } from '../../lib/deviceRelease';
 import { isTauriEnvironment, listenEvent } from '../../lib/bridge';
 import { playWebbeeNotificationSound, sendWebbeeOsNotification } from '../../lib/notifications';
+import { answerCloudShare, fetchIncomingPendingShares } from '../coworking/centralShareStore';
+import type { CloudShareRecord } from '@imperal/ui-kit/work';
 
 /** the kind a sign-in request's system notification carries: its click opens Security */
 export const SIGN_IN_NOTIFICATION_KIND = 'sign_in_request';
@@ -96,6 +98,11 @@ export interface UseVerificationCenterResult {
   signInRequests: SignInRequest[];
   approveSignInRequest: (requestId: string, userCode: string) => Promise<void>;
   denySignInRequest: (requestId: string) => Promise<void>;
+  /** incoming pending share invitations addressed to this account (GET /v1/shares?direction=incoming) */
+  incomingShares: CloudShareRecord[];
+  pendingShareId: string | null;
+  acceptIncomingShare: (shareId: string) => Promise<{ ok: boolean; error?: string }>;
+  declineIncomingShare: (shareId: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const EMPTY_SNAPSHOT: VerificationSnapshot = {
@@ -140,6 +147,8 @@ export function useVerificationCenter(
   const [approvingDevice, setApprovingDevice] = useState<boolean>(false);
   const [denyingDevice, setDenyingDevice] = useState<boolean>(false);
   const [signInRequests, setSignInRequests] = useState<SignInRequest[]>([]);
+  const [incomingShares, setIncomingShares] = useState<CloudShareRecord[]>([]);
+  const [pendingShareId, setPendingShareId] = useState<string | null>(null);
   const notifiedRequestsRef = useRef<Set<string>>(new Set());
   const lastSignInNotifyRef = useRef(0);
   const decidedRequestsRef = useRef<Set<string>>(new Set());
@@ -195,10 +204,11 @@ export function useVerificationCenter(
     inFlightRef.current = true;
     setRefreshing(true);
     try {
-      // the open sign-in requests beside the snapshot; a gateway without the list keeps what was shown
-      const [next, requests] = await Promise.all([
+      // the open sign-in requests and incoming share invitations beside the snapshot
+      const [next, requests, pendingShares] = await Promise.all([
         client.loadSnapshot(),
         client.listSignInRequests().catch(() => null),
+        fetchIncomingPendingShares().catch(() => null),
       ]);
       if (mountedRef.current) {
         setSnapshot(next);
@@ -208,6 +218,9 @@ export function useVerificationCenter(
           const open = requests.filter((r) => !decidedRequestsRef.current.has(r.request_id));
           setSignInRequests(open);
           open.forEach(notifySignInRequest);
+        }
+        if (pendingShares) {
+          setIncomingShares(pendingShares);
         }
       }
     } finally {
@@ -427,11 +440,12 @@ export function useVerificationCenter(
     }
   }, [client, previewMode]);
 
-  // another device's key asks or stopped asking (gateway event): the sessions are read again at once
+  // another device's key asks or stopped asking, agent poked, or incoming share notification arrived
   useEffect(() => {
     if (!enabled || previewMode || !isSignedIn || !isTauriEnvironment()) return;
     let offKey: (() => void) | null = null;
     let offPoke: (() => void) | null = null;
+    let offNotif: (() => void) | null = null;
     let gone = false;
     void listenEvent('hub_device_key', () => void refresh()).then((u) => {
       if (gone) u();
@@ -441,10 +455,15 @@ export function useVerificationCenter(
       if (gone) u();
       else offPoke = u;
     });
+    void listenEvent('hub_notifications', () => void refresh()).then((u) => {
+      if (gone) u();
+      else offNotif = u;
+    });
     return () => {
       gone = true;
       offKey?.();
       offPoke?.();
+      offNotif?.();
     };
   }, [enabled, isSignedIn, previewMode, refresh]);
 
@@ -550,6 +569,40 @@ export function useVerificationCenter(
     [client, dropPending, refresh]
   );
 
+  const respondToIncomingShare = useCallback(
+    async (shareId: string, action: 'accept' | 'decline'): Promise<{ ok: boolean; error?: string }> => {
+      setPendingShareId(shareId);
+      try {
+        if (previewMode) {
+          setIncomingShares((prev) => prev.filter((s) => s.id !== shareId));
+          return { ok: true };
+        }
+        const res = await answerCloudShare(shareId, action);
+        if (!res.ok) {
+          return { ok: false, error: res.error || tx('securityShares.action_failed') };
+        }
+        if (mountedRef.current) {
+          setIncomingShares((prev) => prev.filter((s) => s.id !== shareId));
+        }
+        void refresh();
+        return { ok: true };
+      } finally {
+        if (mountedRef.current) setPendingShareId(null);
+      }
+    },
+    [previewMode, refresh]
+  );
+
+  const acceptIncomingShare = useCallback(
+    (shareId: string) => respondToIncomingShare(shareId, 'accept'),
+    [respondToIncomingShare]
+  );
+
+  const declineIncomingShare = useCallback(
+    (shareId: string) => respondToIncomingShare(shareId, 'decline'),
+    [respondToIncomingShare]
+  );
+
   const pendingConfirmations = useMemo(
     () =>
       snapshot.confirmations.filter((g) => isLiveConfirmation(g)),
@@ -561,12 +614,14 @@ export function useVerificationCenter(
     [snapshot.agents]
   );
 
-  const attentionCount = pendingConfirmations.length + waitingAgentsCount;
+  const attentionCount = pendingConfirmations.length + waitingAgentsCount + incomingShares.length;
 
   return {
     snapshot,
     confirmations: snapshot.confirmations,
     pendingConfirmations,
+    incomingShares,
+    pendingShareId,
     sessions: snapshot.sessions,
     agents: snapshot.agents as RichLiveAgent[],
     rooms: snapshot.rooms,
@@ -582,6 +637,8 @@ export function useVerificationCenter(
     approveDeviceCode,
     denyDeviceCode,
     decideConfirmation,
+    acceptIncomingShare,
+    declineIncomingShare,
     revokeSession,
     revokeOtherSessions,
     approvePendingDeviceKey: canReleaseOnThisDevice() && !previewMode ? approvePendingDeviceKey : undefined,

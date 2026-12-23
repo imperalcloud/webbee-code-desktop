@@ -5,11 +5,11 @@
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{oneshot, RwLock};
 use tokio::task::JoinHandle;
@@ -638,6 +638,7 @@ fn shrink_result_payload(payload: &Value) -> Value {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ResultDeliveryAction {
     Delivered,
+    TurnClosed,
     RetryTransient,
     RefreshAuthAndRetry,
     ShrinkPayloadAndRetry,
@@ -647,10 +648,132 @@ enum ResultDeliveryAction {
 fn classify_result_status(status: u16) -> ResultDeliveryAction {
     match status {
         200..=299 => ResultDeliveryAction::Delivered,
+        409 | 410 => ResultDeliveryAction::TurnClosed,
         401 => ResultDeliveryAction::RefreshAuthAndRetry,
         413 => ResultDeliveryAction::ShrinkPayloadAndRetry,
         408 | 425 | 429 | 500..=599 => ResultDeliveryAction::RetryTransient,
         _ => ResultDeliveryAction::Fatal,
+    }
+}
+
+/// Per-session bounded cache of local tool requests by `req_id` (mirror of CLI `_ResultStore` + `in_flight`).
+/// When the kernel re-dispatches a `req_id` after a network blip/re-park:
+/// - `Running` -> re-send ACK only (never execute twice)
+/// - `Done(payload)` -> immediately re-POST the cached result payload
+const REQ_CACHE_MAX: usize = 256;
+
+#[derive(Clone, Debug)]
+enum ReqEntry {
+    Running,
+    Done(Value),
+}
+
+#[derive(Default)]
+struct ReqCache {
+    entries: HashMap<String, ReqEntry>,
+    order: VecDeque<String>,
+}
+
+impl ReqCache {
+    fn get(&self, req_id: &str) -> Option<ReqEntry> {
+        self.entries.get(req_id).cloned()
+    }
+
+    fn mark_running(&mut self, req_id: &str) {
+        if !self.entries.contains_key(req_id) {
+            self.order.push_back(req_id.to_string());
+        }
+        self.entries.insert(req_id.to_string(), ReqEntry::Running);
+        self.evict_if_needed();
+    }
+
+    fn mark_done(&mut self, req_id: &str, payload: Value) {
+        if !self.entries.contains_key(req_id) {
+            self.order.push_back(req_id.to_string());
+        }
+        self.entries.insert(req_id.to_string(), ReqEntry::Done(payload));
+        self.evict_if_needed();
+    }
+
+    fn evict_if_needed(&mut self) {
+        while self.entries.len() > REQ_CACHE_MAX {
+            if let Some(oldest) = self.order.pop_front() {
+                // Only evict completed entries first; if oldest is still Running, drop it only as last resort
+                if matches!(self.entries.get(&oldest), Some(ReqEntry::Done(_))) {
+                    self.entries.remove(&oldest);
+                } else if self.order.len() >= REQ_CACHE_MAX {
+                    self.entries.remove(&oldest);
+                } else {
+                    self.order.push_back(oldest);
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+/// Detects OS sleep / hibernate / clock jump (mirror of CLI `WakeDetector`) by comparing wall-clock advance
+/// against monotonic `Instant` advance so stale pooled HTTP/SSE sockets are immediately discarded.
+struct WakeDetector {
+    last_mono: Instant,
+    last_wall: SystemTime,
+}
+
+impl WakeDetector {
+    fn new() -> Self {
+        Self {
+            last_mono: Instant::now(),
+            last_wall: SystemTime::now(),
+        }
+    }
+
+    fn check_delta(mono_elapsed: Duration, wall_elapsed: Duration) -> bool {
+        wall_elapsed.saturating_sub(mono_elapsed) > Duration::from_secs(10)
+    }
+
+    fn woke_up(&mut self) -> bool {
+        let now_mono = Instant::now();
+        let now_wall = SystemTime::now();
+        let mono_d = now_mono.saturating_duration_since(self.last_mono);
+        let wall_d = now_wall
+            .duration_since(self.last_wall)
+            .unwrap_or(Duration::ZERO);
+        self.last_mono = now_mono;
+        self.last_wall = now_wall;
+        Self::check_delta(mono_d, wall_d)
+    }
+}
+
+/// Reliable ACK delivery (mirrors CLI `_post_ack`: retries transient network/5xx/429/401, stops cleanly on 2xx/409/410).
+async fn post_ack_with_retry(
+    client: &Client,
+    gateway_url: &str,
+    session_id: &str,
+    req_id: &str,
+) {
+    let url = format!(
+        "{}/v1/agent/sessions/{}/result",
+        gateway_url.trim_end_matches('/'),
+        session_id
+    );
+    let body = json!({ "req_id": req_id, "result": { "state": "ack" } });
+    let delays = [0u64, 200, 800, 2000];
+    for delay_ms in delays {
+        if delay_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        }
+        match post_gateway_json_with_timeout(client, gateway_url, &url, &body, 15).await {
+            Ok((status, _)) => match classify_result_status(status) {
+                ResultDeliveryAction::Delivered | ResultDeliveryAction::TurnClosed => return,
+                ResultDeliveryAction::RefreshAuthAndRetry | ResultDeliveryAction::RetryTransient => {
+                    continue;
+                }
+                _ => return,
+            },
+            Err(_) => continue,
+        }
     }
 }
 
@@ -984,7 +1107,8 @@ async fn post_result_with_retry(
     );
     let mut current_payload = payload.clone();
     let mut shrunk_payload = false;
-    let delays = [0u64, 500, 1500, 3000, 5000, 8000];
+    // Patient ~86s retry window (synced with webbee CLI `_result_delays`) so Wi-Fi/VPN blips never drop tool results.
+    let delays = [0u64, 500, 1500, 3000, 6000, 10000, 15000, 20000, 30000];
     let mut last_err = String::from("delivery failed");
 
     for delay_ms in delays {
@@ -1001,7 +1125,7 @@ async fn post_result_with_retry(
         .await
         {
             Ok((status, body)) => match classify_result_status(status) {
-                ResultDeliveryAction::Delivered => return Ok(()),
+                ResultDeliveryAction::Delivered | ResultDeliveryAction::TurnClosed => return Ok(()),
                 ResultDeliveryAction::RefreshAuthAndRetry => {
                     // `crate::gateway` already refreshed and retried once on 401; retry on next backoff slot.
                     last_err = format!("HTTP {}", status);
@@ -1375,8 +1499,11 @@ async fn run_sse_loop(
     mode: Arc<std::sync::RwLock<String>>,
     marathon: bool,
 ) {
+    let mut client = client;
     let mut last_id = initial_last_id;
-    let mut seen_reqs: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let req_cache: Arc<Mutex<ReqCache>> = Arc::new(Mutex::new(ReqCache::default()));
+    let mut seen_confirms: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut wake_detector = WakeDetector::new();
     let mut active_proof_mode = String::new();
     let active_confirm_req: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let io_lock = Arc::new(RwLock::new(()));
@@ -1396,6 +1523,13 @@ async fn run_sse_loop(
     );
 
     'outer: loop {
+        if wake_detector.woke_up() {
+            // System slept or network clock jumped: discard stale pooled connections immediately.
+            if let Ok(fresh) = crate::gateway::sse_http_client() {
+                client = fresh;
+            }
+            backoff_ms = 1000;
+        }
         let resp_res = crate::gateway::send_authed_infallible(&gateway_url, || {
             client
                 .get(&stream_url)
@@ -1493,7 +1627,8 @@ async fn run_sse_loop(
                                 &workspace_root,
                                 &mode_now,
                                 marathon,
-                                &mut seen_reqs,
+                                &req_cache,
+                                &mut seen_confirms,
                                 &mut active_proof_mode,
                                 &active_confirm_req,
                                 &io_lock,
@@ -1517,6 +1652,12 @@ async fn run_sse_loop(
             }
         }
 
+        // Stream broke or hit STREAM_IDLE_SECS: rebuild HTTP pool on wake or idle drop so reconnect uses a fresh socket.
+        if wake_detector.woke_up() {
+            if let Ok(fresh) = crate::gateway::sse_http_client() {
+                client = fresh;
+            }
+        }
         tokio::time::sleep(Duration::from_millis(800)).await;
     }
 
@@ -1543,7 +1684,8 @@ async fn handle_stream_frame(
     workspace_root: &str,
     mode: &str,
     marathon: bool,
-    seen_reqs: &mut std::collections::HashSet<String>,
+    req_cache: &Arc<Mutex<ReqCache>>,
+    seen_confirms: &mut std::collections::HashSet<String>,
     active_proof_mode: &mut String,
     active_confirm_req: &Arc<Mutex<Option<String>>>,
     io_lock: &Arc<RwLock<()>>,
@@ -1638,10 +1780,49 @@ async fn handle_stream_frame(
             let args = frame.get("args").cloned().unwrap_or_else(|| json!({}));
             let needs_ack = frame.get("ack").and_then(|v| v.as_bool()).unwrap_or(false);
 
-            if req_id.is_empty() || seen_reqs.contains(&req_id) {
+            if req_id.is_empty() {
                 return false;
             }
-            seen_reqs.insert(req_id.clone());
+            let existing_entry = req_cache.lock().ok().and_then(|c| c.get(&req_id));
+            match existing_entry {
+                Some(ReqEntry::Done(cached_payload)) => {
+                    // Kernel re-dispatched a completed req_id after a network blip: re-POST cached result immediately!
+                    let app_c = app.clone();
+                    let client_c = client.clone();
+                    let gw_c = gateway_url.to_string();
+                    let sid_c = session_id.to_string();
+                    child_tasks.push(tokio::spawn(async move {
+                        post_result_or_note(
+                            &app_c,
+                            &client_c,
+                            &gw_c,
+                            &sid_c,
+                            &req_id,
+                            &cached_payload,
+                            "tool (replay)",
+                        )
+                        .await;
+                    }));
+                    return false;
+                }
+                Some(ReqEntry::Running) => {
+                    // Tool is still executing locally: re-ACK if asked, never run twice.
+                    if needs_ack {
+                        let client_c = client.clone();
+                        let gw_c = gateway_url.to_string();
+                        let sid_c = session_id.to_string();
+                        child_tasks.push(tokio::spawn(async move {
+                            post_ack_with_retry(&client_c, &gw_c, &sid_c, &req_id).await;
+                        }));
+                    }
+                    return false;
+                }
+                None => {
+                    if let Ok(mut c) = req_cache.lock() {
+                        c.mark_running(&req_id);
+                    }
+                }
+            }
 
             // Gap #2: execute tools off the SSE frame-read task; read-only tools run concurrently via RwLock::read,
             // mutating tools serialize via RwLock::write (mirror of webbee/session.py).
@@ -1652,17 +1833,11 @@ async fn handle_stream_frame(
             let ws_c = workspace_root.to_string();
             let mode_c = mode.to_string();
             let lock_c = Arc::clone(io_lock);
+            let cache_c = Arc::clone(req_cache);
 
             child_tasks.push(tokio::spawn(async move {
                 if needs_ack {
-                    let ack_url = format!("{}/v1/agent/sessions/{}/result", gw_c, sid_c);
-                    let _ = post_gateway_json(
-                        &client_c,
-                        &gw_c,
-                        &ack_url,
-                        &json!({ "req_id": req_id, "result": { "state": "ack" } }),
-                    )
-                    .await;
+                    post_ack_with_retry(&client_c, &gw_c, &sid_c, &req_id).await;
                 }
 
                 // every tool runs in the terminal's own executor (owner 12-14: one executor, nothing hard-coded here);
@@ -1697,13 +1872,29 @@ async fn handle_stream_frame(
                         let mut v = if r.changes(&tool) {
                             let _write_guard = lock_c.write().await;
                             let t0 = std::time::Instant::now();
-                            let out = crate::tools_runner::call(&r, &gw_c, &tool, &args, &sid_c).await;
+                            let out = crate::tools_runner::call_with_recovery(
+                                Arc::clone(&r),
+                                &ws_c,
+                                &gw_c,
+                                &tool,
+                                &args,
+                                &sid_c,
+                            )
+                            .await;
                             call_ms = Some(t0.elapsed().as_millis() as u64);
                             out
                         } else {
                             let _read_guard = lock_c.read().await;
                             let t0 = std::time::Instant::now();
-                            let out = crate::tools_runner::call(&r, &gw_c, &tool, &args, &sid_c).await;
+                            let out = crate::tools_runner::call_with_recovery(
+                                Arc::clone(&r),
+                                &ws_c,
+                                &gw_c,
+                                &tool,
+                                &args,
+                                &sid_c,
+                            )
+                            .await;
                             call_ms = Some(t0.elapsed().as_millis() as u64);
                             out
                         };
@@ -1749,6 +1940,9 @@ async fn handle_stream_frame(
                     }
                 }
                 let capped = cap_result_payload(&req_id, for_model);
+                if let Ok(mut c) = cache_c.lock() {
+                    c.mark_done(&req_id, capped.clone());
+                }
                 post_result_or_note(&app_c, &client_c, &gw_c, &sid_c, &req_id, &capped, "tool").await;
             }));
             false
@@ -1760,10 +1954,10 @@ async fn handle_stream_frame(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            if req_id.is_empty() || seen_reqs.contains(&req_id) {
+            if req_id.is_empty() || seen_confirms.contains(&req_id) {
                 return false;
             }
-            seen_reqs.insert(req_id.clone());
+            seen_confirms.insert(req_id.clone());
 
             let app_c = app.clone();
             let client_c = client.clone();
@@ -2496,5 +2690,44 @@ mod tests {
             }
             other => panic!("expected WakeItem(steer), got {:?}", other),
         }
+    }
+
+    #[test]
+    fn test_classify_result_status_treats_409_and_410_as_turn_closed() {
+        assert_eq!(classify_result_status(200), ResultDeliveryAction::Delivered);
+        assert_eq!(classify_result_status(409), ResultDeliveryAction::TurnClosed);
+        assert_eq!(classify_result_status(410), ResultDeliveryAction::TurnClosed);
+        assert_eq!(classify_result_status(401), ResultDeliveryAction::RefreshAuthAndRetry);
+        assert_eq!(classify_result_status(413), ResultDeliveryAction::ShrinkPayloadAndRetry);
+        assert_eq!(classify_result_status(429), ResultDeliveryAction::RetryTransient);
+        assert_eq!(classify_result_status(503), ResultDeliveryAction::RetryTransient);
+        assert_eq!(classify_result_status(400), ResultDeliveryAction::Fatal);
+    }
+
+    #[test]
+    fn test_req_cache_tracks_running_done_and_evicts_oldest() {
+        let mut cache = ReqCache::default();
+        assert!(cache.get("r1").is_none());
+        cache.mark_running("r1");
+        assert!(matches!(cache.get("r1"), Some(ReqEntry::Running)));
+        cache.mark_done("r1", json!({ "req_id": "r1", "result": { "ok": true } }));
+        match cache.get("r1") {
+            Some(ReqEntry::Done(v)) => assert_eq!(v["result"]["ok"], true),
+            other => panic!("expected Done, got {:?}", other),
+        }
+        for i in 0..(REQ_CACHE_MAX + 10) {
+            let k = format!("k_{}", i);
+            cache.mark_done(&k, json!({ "ok": true }));
+        }
+        assert!(cache.entries.len() <= REQ_CACHE_MAX);
+        assert!(cache.get("r1").is_none(), "oldest completed entry should be evicted");
+        assert!(cache.get(&format!("k_{}", REQ_CACHE_MAX + 9)).is_some());
+    }
+
+    #[test]
+    fn test_wake_detector_detects_sleep_jump_and_ignores_normal_tick() {
+        assert!(!WakeDetector::check_delta(Duration::from_secs(5), Duration::from_secs(5)));
+        assert!(!WakeDetector::check_delta(Duration::from_secs(5), Duration::from_secs(12)));
+        assert!(WakeDetector::check_delta(Duration::from_secs(2), Duration::from_secs(25)));
     }
 }

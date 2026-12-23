@@ -108,7 +108,6 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
     }
   }, [openRemoteSignal]);
 
-  const remoteAccountOn = Boolean(remoteStatus?.account.enabled);
   const remoteAccountSummary = remoteStatus ? remoteSummary(remoteStatus.account) : null;
   const routeFor = (sessionId: string): string | null => {
     if (!remoteStatus?.tabs.some((t) => t.session_id === sessionId)) return null;
@@ -247,9 +246,9 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
         <div className="flex items-center justify-between gap-2 hub-strip px-2.5 py-1.5 text-2xs min-w-0">
           <span className="inline-flex items-center gap-1.5 min-w-0 text-muted truncate">
             {connection.state === 'offline' ? (
-              <WifiOff className="h-3 w-3 text-danger shrink-0" />
+              <WifiOff className="h-3 w-3 shrink-0" />
             ) : (
-              <Wifi className="h-3 w-3 text-primary shrink-0" />
+              <Wifi className="h-3 w-3 shrink-0" />
             )}
             <span className="font-mono truncate">
               {connection.gatewayUrl.replace(/^https?:\/\//, '')}
@@ -322,7 +321,7 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
                 active ? 'hub-tab-active text-body' : 'text-muted hover:text-body'
               }`}
             >
-              <span className={active ? 'text-primary' : ''}>{tab.icon}</span>
+              <span className="shrink-0">{tab.icon}</span>
               <span className="truncate">{tab.label}</span>
               {tab.badge > 0 && (
                 <span
@@ -345,13 +344,11 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
       {/* Tab Content */}
       {activeTab === 'agents' && (
         <div className="flex flex-col gap-2 min-w-0">
-          {/* Account-wide Remote Control strip */}
-          {onManageServers && (
+          {/* Account-wide Remote Control (only shown when explicitly opened via tray-open-remote, avoiding top-bar clutter/duplication) */}
+          {onManageServers && remoteOpen && (
             <div className="surface border px-3 py-2 flex flex-col gap-2 min-w-0">
               <div className="flex items-center gap-2 min-w-0">
-                <Radio
-                  className={`h-3.5 w-3.5 shrink-0 ${remoteAccountOn ? 'text-success' : 'text-muted'}`}
-                />
+                <Radio className="h-3.5 w-3.5 shrink-0" />
                 <span className="text-xs text-body truncate flex-1">
                   {tx('unifiedSessionsHub.remote_control')}
                   <span className="font-medium">
@@ -360,17 +357,15 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
                 </span>
                 <button
                   type="button"
-                  onClick={() => setRemoteOpen((v) => !v)}
+                  onClick={() => setRemoteOpen(false)}
                   data-size="xs"
                   className="button-base button-secondary shrink-0"
                   title={tx('unifiedSessionsHub.remote_control_of_every_session')}
                 >
-                  {remoteOpen
-                    ? tx('unifiedSessionsHub.hide')
-                    : tx('unifiedSessionsHub.set_up_2')}
+                  {tx('unifiedSessionsHub.hide')}
                 </button>
               </div>
-              {remoteOpen && <RemoteControlPanel compact onDone={() => setRemoteOpen(false)} />}
+              <RemoteControlPanel compact onDone={() => setRemoteOpen(false)} />
             </div>
           )}
 
@@ -426,7 +421,7 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
                     categoryFilter === category ? 'state-selected text-body' : 'text-muted hover:text-body'
                   }`}
                 >
-                  <span className="text-primary">{categoryIcon(category, 'h-3 w-3 shrink-0')}</span>
+                  <span className="shrink-0">{categoryIcon(category, 'h-3 w-3 shrink-0')}</span>
                   <span>{categoryLabel(category)}</span>
                   <span className="tabular-nums opacity-70">{n}</span>
                 </button>
@@ -484,7 +479,7 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
                 <div data-testid="sessions-hub-group-local" className="flex flex-col gap-1.5 min-w-0">
                   <div className="px-0.5 text-2xs font-semibold uppercase tracking-wider text-subtle flex items-center justify-between gap-1">
                     <span className="inline-flex items-center gap-1">
-                      <Laptop className="h-3 w-3 text-success shrink-0" />
+                      <Laptop className="h-3 w-3 shrink-0" />
                       <span>{tx('liveAgents.on_this_computer')}</span>
                     </span>
                     <span className="font-mono tabular-nums">{localGroup.length}</span>
@@ -496,9 +491,14 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
                       location={location}
                       remoteRoute={routeFor(agent.id)}
                       compact={!isSheet}
+                      onPrimaryClick={onOpenAgentChat}
                       onOpenChat={onOpenAgentChat}
                       onSelectAgent={onSelectAgent}
                       onAfterPoke={() => void onRefresh?.()}
+                      pendingConfirmations={pendingConfirmations}
+                      pendingGateId={pendingGateId}
+                      canReleaseHere={canReleaseHere}
+                      onDecideConfirmation={onDecideConfirmation}
                     />
                   ))}
                 </div>
@@ -508,7 +508,7 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
                 <div data-testid="sessions-hub-group-cloud" className="flex flex-col gap-1.5 min-w-0">
                   <div className="px-0.5 text-2xs font-semibold uppercase tracking-wider text-subtle flex items-center justify-between gap-1">
                     <span className="inline-flex items-center gap-1">
-                      <Cloud className="h-3 w-3 text-primary shrink-0" />
+                      <Cloud className="h-3 w-3 shrink-0" />
                       <span>{tx('liveAgents.cloud_and_other_machines')}</span>
                     </span>
                     <span className="font-mono tabular-nums">{cloudGroup.length}</span>
@@ -520,9 +520,14 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
                       location={location}
                       remoteRoute={routeFor(agent.id)}
                       compact={!isSheet}
+                      onPrimaryClick={onOpenAgentChat}
                       onOpenChat={onOpenAgentChat}
                       onSelectAgent={onSelectAgent}
                       onAfterPoke={() => void onRefresh?.()}
+                      pendingConfirmations={pendingConfirmations}
+                      pendingGateId={pendingGateId}
+                      canReleaseHere={canReleaseHere}
+                      onDecideConfirmation={onDecideConfirmation}
                     />
                   ))}
                 </div>
@@ -698,7 +703,7 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
           cloud={backgroundTasks}
           agents={agents}
           localContext={localCtx}
-          onOpenAgent={onSelectAgent}
+          onOpenAgent={onOpenAgentChat ?? onSelectAgent}
         />
       )}
 
@@ -719,7 +724,7 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
                   isSheet ? 'hub-footer-btn-sheet' : ''
                 } px-2 text-xs font-medium text-body inline-flex items-center justify-center gap-1.5`}
               >
-                <Bot className="h-3.5 w-3.5 text-primary shrink-0" />
+                <Bot className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{tx('unifiedSessionsHub.agents_room')}</span>
               </button>
             )}
@@ -732,13 +737,7 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
                   isSheet ? 'hub-footer-btn-sheet' : ''
                 } px-2 text-xs font-medium text-body inline-flex items-center justify-center gap-1.5`}
               >
-                <AlertTriangle
-                  className={`h-3.5 w-3.5 shrink-0 ${
-                    pendingAttentionCount > 0 || attentionAgentsCount > 0
-                      ? 'text-warning'
-                      : 'text-primary'
-                  }`}
-                />
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{tx('unifiedSessionsHub.action_queue')}</span>
                 {pendingAttentionCount + attentionAgentsCount > 0 && (
                   <span className="hub-badge hub-badge-warn px-1 text-2xs font-mono font-bold inline-flex items-center justify-center leading-none shrink-0">

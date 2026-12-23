@@ -23,7 +23,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -71,8 +71,75 @@ const LEGACY: &str = "legacy";
 
 /// how often PyPI is looked at while the app runs
 const CHECK_EVERY: Duration = Duration::from_secs(600);
-/// a runner that failed to start is tried again after this long, not on every tool
-const RETRY_AFTER: Duration = Duration::from_secs(120);
+/// short capped exponential backoff after a runner spawn failure (1s, 2s, 5s, 10s, 15s) -- never a 120s blackout
+const RETRY_BACKOFF_SECS: &[u64] = &[1, 2, 5, 10, 15];
+/// health-probe a silent runner with `ping` before reusing it after this many seconds of inactivity
+const PING_IDLE_MS: u64 = 30_000;
+const PING_TIMEOUT: Duration = Duration::from_secs(3);
+/// default ceiling for a single RPC to `tools-serve` when the tool itself declares no timeout
+const DEFAULT_ASK_TIMEOUT: Duration = Duration::from_secs(300);
+/// keep the last N non-empty stderr lines of `tools-serve` for crash diagnostics
+const STDERR_TAIL_LINES: usize = 32;
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn retry_backoff(failures: u32) -> Duration {
+    let idx = failures.saturating_sub(1) as usize;
+    let secs = RETRY_BACKOFF_SECS
+        .get(idx)
+        .copied()
+        .unwrap_or(*RETRY_BACKOFF_SECS.last().unwrap_or(&15));
+    Duration::from_secs(secs)
+}
+
+/// Purely local filesystem/code/shell tools that must keep working even when cloud auth has a transient hiccup.
+pub(crate) fn is_pure_local_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "read_file"
+            | "write_file"
+            | "edit_file"
+            | "multi_edit"
+            | "append_file"
+            | "list_dir"
+            | "glob"
+            | "grep_code"
+            | "bash"
+            | "checkpoint"
+            | "checkpoint_diff"
+            | "checkpoint_rollback"
+            | "outline"
+            | "read_symbol"
+            | "search_code"
+            | "graph_slice"
+            | "impact_of_change"
+            | "repo_profile"
+            | "orient"
+            | "view_image"
+            | "job_start"
+            | "job_status"
+            | "job_cancel"
+            | "intel_sync_local"
+    )
+}
+
+/// Compute a safe RPC deadline for a tool call from its declared `timeout` argument (+45s headroom).
+pub(crate) fn tool_rpc_timeout(args: &Value) -> Duration {
+    let requested_s = args
+        .get("timeout")
+        .and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.max(0.0) as u64)))
+        .unwrap_or(0);
+    if requested_s > 0 {
+        Duration::from_secs((requested_s.saturating_add(45)).clamp(60, 3660))
+    } else {
+        DEFAULT_ASK_TIMEOUT
+    }
+}
 
 pub struct Runner {
     /// None once the runner is retired: its stdin closed, it finishes what it runs and ends
@@ -85,12 +152,18 @@ pub struct Runner {
     pub plan_safe: Vec<String>,
     /// true when this runner supports the `{"coding_context": true}` RPC (webbee >= 0.7.56)
     pub supports_coding_context: bool,
+    /// true when this runner answers inline `{"ping": true}` health probes without entering worker pools
+    pub supports_ping: bool,
     pub version: String,
     /// the set it was started from (`sets/<set>`, or LEGACY): another current set replaces it when it is idle
     set: String,
     /// the gateway it was started for: every request to it that is not a tool call gets its access from this one
     gateway: String,
     alive: AtomicBool,
+    /// epoch ms of last ready/response line received from this runner
+    last_activity: AtomicU64,
+    /// ring buffer of recent stderr lines from `tools-serve` for failure diagnostics
+    stderr_tail: Arc<Mutex<VecDeque<String>>>,
     _child: AsyncMutex<Child>,
 }
 
@@ -109,16 +182,41 @@ impl Runner {
     fn idle(&self) -> bool {
         self.pending.lock().map(|p| p.is_empty()).unwrap_or(false)
     }
+    fn touch(&self) {
+        self.last_activity.store(now_ms(), Ordering::SeqCst);
+    }
+    fn idle_ms(&self) -> u64 {
+        now_ms().saturating_sub(self.last_activity.load(Ordering::SeqCst))
+    }
+    fn recent_stderr(&self) -> String {
+        self.stderr_tail
+            .lock()
+            .map(|buf| buf.iter().cloned().collect::<Vec<_>>().join(" | "))
+            .unwrap_or_default()
+    }
     /// Close its stdin: `tools-serve` ends its read loop, waits for the tools it runs and exits by itself - nothing
     /// is cut. (Only dropping it from the list left the process running: the reader task holds it.)
     async fn retire(&self) {
         self.stdin.lock().await.take();
     }
+    /// Force-kill an unresponsive/zombie runner so it releases handles and cannot hang future steps.
+    async fn kill_now(&self) {
+        self.alive.store(false, Ordering::SeqCst);
+        self.stdin.lock().await.take();
+        let mut child = self._child.lock().await;
+        let _ = child.kill().await;
+    }
+}
+
+struct FailedAttempt {
+    at: Instant,
+    count: u32,
+    why: String,
 }
 
 struct State {
     runners: HashMap<String, Arc<Runner>>,
-    failed: HashMap<String, (Instant, String)>,
+    failed: HashMap<String, FailedAttempt>,
     /// retired runners still finishing: their sets stay until they end
     retiring: Vec<Arc<Runner>>,
 }
@@ -687,7 +785,12 @@ fn names(v: &Value, key: &str) -> Vec<String> {
 async fn spawn_from(bin: &Path, set: &str, root: &str, gateway_url: &str) -> Result<Arc<Runner>, String> {
     let mut serve = Command::new(bin);
     no_console(&mut serve);
-    serve.args(["tools-serve", "--root", root]).env("WEBBEE_NO_AUTOUPDATE", "1");
+    serve
+        .args(["tools-serve", "--root", root])
+        .env("WEBBEE_NO_AUTOUPDATE", "1")
+        // Force UTF-8 pipes on Windows/Linux so non-ASCII paths/args never crash tools-serve with UnicodeDecodeError
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8");
     if !gateway_url.trim().is_empty() {
         serve.env("IMPERAL_API_URL", gateway_url.trim_end_matches('/'));
     }
@@ -695,20 +798,79 @@ async fn spawn_from(bin: &Path, set: &str, root: &str, gateway_url: &str) -> Res
         .current_dir(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("webbee did not start: {}", e))?;
     let stdin = child.stdin.take().ok_or("no stdin")?;
     let stdout = child.stdout.take().ok_or("no stdout")?;
+    let stderr = child.stderr.take();
+    let stderr_tail: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
+    if let Some(err_pipe) = stderr {
+        let tail_ref = Arc::clone(&stderr_tail);
+        tokio::spawn(async move {
+            let mut err_lines = BufReader::new(err_pipe).lines();
+            while let Ok(Some(line)) = err_lines.next_line().await {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if let Ok(mut buf) = tail_ref.lock() {
+                    if buf.len() >= STDERR_TAIL_LINES {
+                        buf.pop_front();
+                    }
+                    buf.push_back(trimmed.chars().take(240).collect());
+                }
+            }
+        });
+    }
     let mut lines = BufReader::new(stdout).lines();
     // the first line says it is ready and which tools it runs; an older webbee has no tools-serve and just ends
-    let first = tokio::time::timeout(Duration::from_secs(90), lines.next_line())
-        .await
-        .map_err(|_| "webbee tools-serve gave no ready line in 90 s".to_string())?
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "this webbee has no tools-serve (an older version)".to_string())?;
-    let ready: Value = serde_json::from_str(&first).map_err(|_| "webbee tools-serve spoke no JSON".to_string())?;
+    let ready = {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+        let mut parsed: Option<Value> = None;
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match tokio::time::timeout(remaining, lines.next_line()).await {
+                Err(_) => {
+                    let diag = stderr_tail
+                        .lock()
+                        .map(|b| b.iter().cloned().collect::<Vec<_>>().join(" | "))
+                        .unwrap_or_default();
+                    return Err(if diag.is_empty() {
+                        "webbee tools-serve gave no ready line in 90 s".to_string()
+                    } else {
+                        format!("webbee tools-serve gave no ready line in 90 s (stderr: {})", diag)
+                    });
+                }
+                Ok(Err(e)) => return Err(e.to_string()),
+                Ok(Ok(None)) => {
+                    let diag = stderr_tail
+                        .lock()
+                        .map(|b| b.iter().cloned().collect::<Vec<_>>().join(" | "))
+                        .unwrap_or_default();
+                    return Err(if diag.is_empty() {
+                        "this webbee has no tools-serve (an older version)".to_string()
+                    } else {
+                        format!("webbee tools-serve exited before ready (stderr: {})", diag)
+                    });
+                }
+                Ok(Ok(Some(line))) => {
+                    // Skip any accidental non-JSON noise lines emitted by older runners before the ready JSON frame
+                    if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                        if v.is_object() && v.get("ready").is_some() {
+                            parsed = Some(v);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        parsed.ok_or_else(|| "webbee tools-serve spoke no ready JSON".to_string())?
+    };
     if ready.get("ready").and_then(|v| v.as_bool()) != Some(true) {
         return Err(format!(
             "webbee tools-serve did not start: {}",
@@ -723,16 +885,20 @@ async fn spawn_from(bin: &Path, set: &str, root: &str, gateway_url: &str) -> Res
         writes: names(&ready, "writes"),
         plan_safe: names(&ready, "plan_safe"),
         supports_coding_context: ready.get("coding_context").and_then(|v| v.as_bool()).unwrap_or(false),
+        supports_ping: ready.get("ping").and_then(|v| v.as_bool()).unwrap_or(false),
         version,
         set: set.to_string(),
         gateway: gateway_url.trim_end_matches('/').to_string(),
         alive: AtomicBool::new(true),
+        last_activity: AtomicU64::new(now_ms()),
+        stderr_tail,
         _child: AsyncMutex::new(child),
     });
     let r = Arc::clone(&runner);
     let root_key = root.to_string();
     tokio::spawn(async move {
         while let Ok(Some(line)) = lines.next_line().await {
+            r.touch();
             let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
             let Some(id) = v.get("id").and_then(|x| x.as_str()) else { continue };
             let tx = r.pending.lock().ok().and_then(|mut p| p.remove(id));
@@ -742,9 +908,15 @@ async fn spawn_from(bin: &Path, set: &str, root: &str, gateway_url: &str) -> Res
         }
         // the runner ended: every waiting tool gets an answer, never a hang; the next tool starts a new runner
         r.alive.store(false, Ordering::SeqCst);
+        let diag = r.recent_stderr();
+        let msg = if diag.is_empty() {
+            "the tool runner stopped; the step was not finished".to_string()
+        } else {
+            format!("the tool runner stopped ({}); the step was not finished", diag)
+        };
         let waiting: Vec<_> = r.pending.lock().map(|mut p| p.drain().collect()).unwrap_or_default();
         for (_, tx) in waiting {
-            let _ = tx.send(json!({ "ok": false, "content": "the tool runner stopped; the step was not finished" }));
+            let _ = tx.send(json!({ "ok": false, "error": "runner_stopped", "content": msg }));
         }
         let mut st = state().lock().await;
         if st.runners.get(&root_key).map(|x| Arc::ptr_eq(x, &r)).unwrap_or(false) {
@@ -818,11 +990,32 @@ fn step_lock() -> &'static AsyncMutex<()> {
     L.get_or_init(|| AsyncMutex::new(()))
 }
 
+/// Fast inline health probe: detects a frozen/zombie `tools-serve` process in 3s without touching worker pools.
+async fn ping_alive(r: &Runner) -> bool {
+    if !r.alive.load(Ordering::SeqCst) {
+        return false;
+    }
+    if !r.supports_ping {
+        return true;
+    }
+    let res = ask_with_timeout(r, json!({ "ping": true }), PING_TIMEOUT).await;
+    res.get("ok").and_then(|v| v.as_bool()) == Some(true)
+}
+
+/// Remove a broken/dead runner from the map and force-kill it so the next `for_step` respawns immediately.
+async fn invalidate_runner(root: &str, r: &Arc<Runner>) {
+    r.kill_now().await;
+    let mut st = state().lock().await;
+    if st.runners.get(root).map(|x| Arc::ptr_eq(x, r)).unwrap_or(false) {
+        st.runners.remove(root);
+    }
+    st.failed.remove(root);
+}
+
 /// The folder's runner for the next step: the one running - unless its set is no longer the current one, no turn runs
 /// in the folder and it has nothing in work and no command waited for: then it is retired and a runner of the current
-/// set starts (the update taken in between two turns) - else a new one, the tools installed when missing. None while
-/// it cannot start.
-/// The runners' lock is never held across a start or an install (an install takes it at its end).
+/// set starts (the update taken in between two turns) - or if a health-probe fails on a silent runner, it is killed
+/// and immediately respawned. Never holds a 120s blackout after a transient startup failure.
 pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
     if root.trim().is_empty() {
         return None;
@@ -831,7 +1024,11 @@ pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
     let home = tools_home();
     let existing = state().lock().await.runners.get(root).cloned();
     if let Some(r) = existing {
-        let alive = r.alive.load(Ordering::SeqCst);
+        let mut alive = r.alive.load(Ordering::SeqCst);
+        if alive && r.idle_ms() >= PING_IDLE_MS && !ping_alive(&r).await {
+            r.kill_now().await;
+            alive = false;
+        }
         let replace = replaceable(alive, active_set(&home).as_deref(), &r.set, r.idle(), turn_running_in(root))
             && !has_held(&r).await;
         if alive && !replace {
@@ -850,18 +1047,33 @@ pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
     }
     {
         let st = state().lock().await;
-        if let Some((at, _)) = st.failed.get(root) {
-            if at.elapsed() < RETRY_AFTER {
+        if let Some(fail) = st.failed.get(root) {
+            let wait = retry_backoff(fail.count);
+            if fail.at.elapsed() < wait {
                 return None;
             }
         }
     }
     let started = match spawn(root, gateway_url).await {
         Ok(r) => Ok(r),
-        Err(first) => match update_tools().await {
-            Ok(_) => spawn(root, gateway_url).await,
-            Err(e) => Err(format!("{}; {}", first, e)),
-        },
+        Err(first) => {
+            // If the binary is already installed on disk, retry spawning once quickly (handles Windows AV/Defender locks)
+            if webbee_bin().is_some() {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                match spawn(root, gateway_url).await {
+                    Ok(r) => Ok(r),
+                    Err(second) => match update_tools().await {
+                        Ok(_) => spawn(root, gateway_url).await,
+                        Err(e) => Err(format!("{}; retry: {}; {}", first, second, e)),
+                    },
+                }
+            } else {
+                match update_tools().await {
+                    Ok(_) => spawn(root, gateway_url).await,
+                    Err(e) => Err(format!("{}; {}", first, e)),
+                }
+            }
+        }
     };
     let mut st = state().lock().await;
     match started {
@@ -874,7 +1086,15 @@ pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
             Some(r)
         }
         Err(why) => {
-            st.failed.insert(root.to_string(), (Instant::now(), why));
+            let next_count = st.failed.get(root).map(|f| f.count.saturating_add(1)).unwrap_or(1);
+            st.failed.insert(
+                root.to_string(),
+                FailedAttempt {
+                    at: Instant::now(),
+                    count: next_count,
+                    why,
+                },
+            );
             None
         }
     }
@@ -882,7 +1102,7 @@ pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
 
 /// Why the folder has no runner ("" when none was tried or it runs)
 pub async fn why_not(root: &str) -> String {
-    state().lock().await.failed.get(root).map(|(_, w)| w.clone()).unwrap_or_default()
+    state().lock().await.failed.get(root).map(|f| f.why.clone()).unwrap_or_default()
 }
 
 /// Request the canonical lightweight `coding_context` (including `client_now`, `client_tz_label`,
@@ -906,7 +1126,7 @@ pub async fn coding_context(runner: &Runner) -> Option<Value> {
         .cloned()
 }
 
-async fn ask(runner: &Runner, mut line: Value) -> Value {
+async fn ask_with_timeout(runner: &Runner, mut line: Value, timeout: Duration) -> Value {
     let id = next_id();
     let (tx, rx) = oneshot::channel();
     if let Ok(mut p) = runner.pending.lock() {
@@ -924,31 +1144,110 @@ async fn ask(runner: &Runner, mut line: Value) -> Value {
             if let Ok(mut p) = runner.pending.lock() {
                 p.remove(&id);
             }
-            return json!({ "ok": false, "content": "the tool runner is not reachable" });
+            runner.alive.store(false, Ordering::SeqCst);
+            return json!({
+                "ok": false,
+                "error": "runner_unreachable",
+                "content": "the tool runner is not reachable"
+            });
         }
     }
-    rx.await.unwrap_or_else(|_| json!({ "ok": false, "content": "the tool runner stopped; the step was not finished" }))
+    match tokio::time::timeout(timeout, rx).await {
+        Ok(Ok(val)) => {
+            runner.touch();
+            val
+        }
+        Ok(Err(_)) => {
+            runner.alive.store(false, Ordering::SeqCst);
+            json!({
+                "ok": false,
+                "error": "runner_stopped",
+                "content": "the tool runner stopped; the step was not finished"
+            })
+        }
+        Err(_) => {
+            if let Ok(mut p) = runner.pending.lock() {
+                p.remove(&id);
+            }
+            json!({
+                "ok": false,
+                "error": "runner_timeout",
+                "content": format!("local tool runner did not answer within {}s", timeout.as_secs())
+            })
+        }
+    }
+}
+
+async fn ask(runner: &Runner, line: Value) -> Value {
+    ask_with_timeout(runner, line, DEFAULT_ASK_TIMEOUT).await
 }
 
 /// The access every request to a runner carries. `tools-serve` takes the access of EVERY request it reads as its own
-/// (`token.set(req["token"] or "")`): a request without it blanks the runner's, and a background job between two tools
-/// goes without access. Fetched fresh from `gateway` each time, never a cached copy; "" only for the probe of a new set
-/// (no gateway). Zero-Trust: an error when there is none - the request is then not sent.
+/// (`_Token.set` preserves the last valid token when given `""`). For purely local tools (FS, git, shell, code graph)
+/// a transient cloud auth hiccup degrades gracefully to `""` so local work never dies on a network blink; terminal
+/// auth failures still fail closed (Zero-Trust).
 async fn local_access(gateway_url: &str, what: &str) -> Result<String, Value> {
     if gateway_url.trim().is_empty() {
         return Ok(String::new());
     }
-    crate::gateway::fresh_token_for_local_rpc(gateway_url, false).await.map_err(|err| {
-        let code = if err.is_auth_terminal() { "auth_terminal" } else { "auth_transient" };
-        json!({ "ok": false, "error": code, "content": format!("authentication unavailable for local tool '{}': {}", what, err) })
-    })
+    match crate::gateway::fresh_token_for_local_rpc(gateway_url, false).await {
+        Ok(token) => Ok(token),
+        Err(err) => {
+            if !err.is_auth_terminal() && is_pure_local_tool(what) {
+                return Ok(String::new());
+            }
+            let code = if err.is_auth_terminal() { "auth_terminal" } else { "auth_transient" };
+            Err(json!({
+                "ok": false,
+                "error": code,
+                "content": format!("authentication unavailable for local tool '{}': {}", what, err)
+            }))
+        }
+    }
 }
 
 /// One tool through the runner; its answer is the terminal's own.
 pub async fn call(runner: &Runner, gateway_url: &str, tool: &str, args: &Value, session_id: &str) -> Value {
+    let timeout = tool_rpc_timeout(args);
     match local_access(gateway_url, tool).await {
-        Ok(access) => ask(runner, json!({ "tool": tool, "args": args, "token": access, "session_id": session_id })).await,
+        Ok(access) => {
+            ask_with_timeout(
+                runner,
+                json!({ "tool": tool, "args": args, "token": access, "session_id": session_id }),
+                timeout,
+            )
+            .await
+        }
         Err(e) => e,
+    }
+}
+
+/// Execute a tool with automatic single respawn + retry when the subprocess died before running (or mid-read).
+/// - `runner_unreachable` (write to stdin failed before the command even started): safe to respawn & retry ANY tool.
+/// - `runner_stopped` / `runner_timeout` on a read-only tool (`!runner.changes(tool)`): kill zombie, respawn & retry once.
+/// - `runner_stopped` / `runner_timeout` on a mutating tool: kill zombie so the next step gets a fresh runner, do NOT blind-retry a half-executed mutation.
+pub async fn call_with_recovery(
+    runner: Arc<Runner>,
+    root: &str,
+    gateway_url: &str,
+    tool: &str,
+    args: &Value,
+    session_id: &str,
+) -> Value {
+    let first = call(&runner, gateway_url, tool, args, session_id).await;
+    let err_code = first.get("error").and_then(|v| v.as_str()).unwrap_or("");
+    let broken = matches!(err_code, "runner_unreachable" | "runner_stopped" | "runner_timeout");
+    if !broken {
+        return first;
+    }
+    let can_retry = err_code == "runner_unreachable" || !runner.changes(tool);
+    invalidate_runner(root, &runner).await;
+    if !can_retry {
+        return first;
+    }
+    match for_step(root, gateway_url).await {
+        Some(fresh) => call(&fresh, gateway_url, tool, args, session_id).await,
+        None => first,
     }
 }
 
@@ -1080,10 +1379,13 @@ mod tests {
             writes: v(writes),
             plan_safe: v(plan_safe),
             supports_coding_context: false,
+            supports_ping: false,
             version: String::new(),
             set: String::new(),
             gateway: String::new(),
             alive: AtomicBool::new(true),
+            last_activity: AtomicU64::new(now_ms()),
+            stderr_tail: Arc::new(Mutex::new(VecDeque::new())),
             _child: AsyncMutex::new(child),
         }
     }
@@ -1330,6 +1632,66 @@ mod tests {
         let name = if cfg!(windows) { "cmd" } else { "sh" };
         assert!(find_program(name).is_some());
         assert!(find_program("surely-no-such-program-12-14").is_none());
+    }
+
+    #[test]
+    fn test_retry_backoff_is_short_and_capped() {
+        assert_eq!(retry_backoff(1), Duration::from_secs(1));
+        assert_eq!(retry_backoff(2), Duration::from_secs(2));
+        assert_eq!(retry_backoff(3), Duration::from_secs(5));
+        assert_eq!(retry_backoff(4), Duration::from_secs(10));
+        assert_eq!(retry_backoff(5), Duration::from_secs(15));
+        assert_eq!(retry_backoff(99), Duration::from_secs(15));
+    }
+
+    #[test]
+    fn test_tool_rpc_timeout_respects_declared_timeout_with_headroom() {
+        assert_eq!(tool_rpc_timeout(&json!({})), DEFAULT_ASK_TIMEOUT);
+        assert_eq!(tool_rpc_timeout(&json!({ "timeout": 120 })), Duration::from_secs(165));
+        assert_eq!(tool_rpc_timeout(&json!({ "timeout": 5 })), Duration::from_secs(60));
+        assert_eq!(tool_rpc_timeout(&json!({ "timeout": 99999 })), Duration::from_secs(3660));
+    }
+
+    #[test]
+    fn test_pure_local_tool_classification() {
+        assert!(is_pure_local_tool("read_file"));
+        assert!(is_pure_local_tool("bash"));
+        assert!(is_pure_local_tool("edit_file"));
+        assert!(is_pure_local_tool("grep_code"));
+        assert!(!is_pure_local_tool("web_search"));
+        assert!(!is_pure_local_tool("stripe_charge"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_ping_health_probe_and_ask_timeout() {
+        let dir = tmp("ping");
+        let script = dir.join("fake-webbee-ping");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\necho 'non-json-noise-before-ready'\necho '{\"ready\": true, \"version\": \"9.9.9\", \"ping\": true, \"tools\": [\"read_file\"]}'\n\
+             while IFS= read -r line; do\n\
+               id=$(printf '%s' \"$line\" | sed -n 's/.*\"id\":\"\\([^\"]*\\)\".*/\\1/p')\n\
+               case \"$line\" in \
+                 *ping*) echo \"{\\\"id\\\":\\\"$id\\\",\\\"result\\\":{\\\"ok\\\":true,\\\"alive\\\":true}}\";; \
+                 *hang*) sleep 5;; \
+                 *) echo \"{\\\"id\\\":\\\"$id\\\",\\\"result\\\":{\\\"ok\\\":true}}\";; \
+               esac\n\
+             done\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let r = spawn_from(&script, "s-ping", &dir.to_string_lossy(), "").await.unwrap();
+        assert!(r.supports_ping);
+        assert!(ping_alive(&r).await);
+        // Hung tool must return runner_timeout instead of blocking forever
+        let timed = ask_with_timeout(&r, json!({ "tool": "hang" }), Duration::from_millis(250)).await;
+        assert_eq!(timed["ok"], false);
+        assert_eq!(timed["error"], "runner_timeout");
+        r.kill_now().await;
+        assert!(!ping_alive(&r).await);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

@@ -17,9 +17,10 @@ import {
   Users,
   Zap,
 } from 'lucide-react';
-import { IdChip, formatUnixRelative } from '@imperal/ui-kit/work';
+import { IdChip, formatUnixRelative, type ConfirmationGate, type DecisionRequestOptions, type GateDecision } from '@imperal/ui-kit/work';
 import { Button } from '@imperal/ui-kit/controls';
 import { AgentReplyBox, pokeAgent } from './AgentReplyBox';
+import { matchPendingGateForAgent } from '../lib/remoteAgentSteering';
 import {
   formatAgentAccessSummary,
   type LiveAgentCategory,
@@ -110,6 +111,19 @@ export interface LiveAgentCardProps {
   onOpenChat?: (agent: RichLiveAgent) => void;
   onSelectAgent?: (agent: RichLiveAgent) => void;
   onAfterPoke?: () => void;
+  pendingConfirmations?: readonly ConfirmationGate[];
+  pendingGateId?: string | null;
+  canReleaseHere?: boolean;
+  onDecideConfirmation?: (
+    confirmationId: string,
+    decision: GateDecision,
+    options?: DecisionRequestOptions
+  ) => Promise<{
+    ok: boolean;
+    panelOnly?: boolean;
+    alreadyResolved?: boolean;
+    error?: string;
+  }>;
 }
 
 export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
@@ -125,6 +139,10 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
   onOpenChat,
   onSelectAgent,
   onAfterPoke,
+  pendingConfirmations = [],
+  pendingGateId = null,
+  canReleaseHere = false,
+  onDecideConfirmation,
 }) => {
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [poking, setPoking] = useState(false);
@@ -250,7 +268,7 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
 
         <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted">
           <span className="inline-flex items-center gap-1 live-chip px-1.5 py-0.5 text-body">
-            <span className="text-primary">{categoryIcon(location.category, 'h-2.5 w-2.5 shrink-0')}</span>
+            <span>{categoryIcon(location.category, 'h-2.5 w-2.5 shrink-0')}</span>
             <span>{categoryLabel(location.category)}</span>
           </span>
 
@@ -308,7 +326,7 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
 
         {accessSummary && (
           <div className="flex items-center gap-1 text-2xs text-subtle">
-            <ShieldCheck className="h-3 w-3 shrink-0 text-primary/80" />
+            <ShieldCheck className="h-3 w-3 shrink-0" />
             <span className="truncate" title={accessSummary}>
               {accessSummary}
             </span>
@@ -394,7 +412,30 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
             </div>
           )}
 
-          {canReply && <AgentReplyBox sessionId={agent.id} />}
+          {canReply && (() => {
+            const rawConsent = (agent as unknown as Record<string, unknown>).pending_consent as
+              | Record<string, unknown>
+              | null
+              | undefined;
+            const matchedGate = matchPendingGateForAgent(agent.id, pendingConfirmations, rawConsent);
+            const waitingFor = matchedGate
+              ? ('you' as const)
+              : agent.state === 'wait'
+                ? ('other_or_reply' as const)
+                : null;
+            return (
+              <AgentReplyBox
+                sessionId={agent.id}
+                question={agent.need || undefined}
+                pendingGate={matchedGate}
+                waitingFor={waitingFor}
+                onDecide={onDecideConfirmation}
+                busyGateId={pendingGateId}
+                canReleaseHere={canReleaseHere}
+                onAfterReply={onAfterPoke}
+              />
+            );
+          })()}
 
           {pokeNote && (
             <div className={`text-2xs ${pokeNote.ok ? 'text-success' : 'text-danger'}`}>
@@ -415,7 +456,7 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
                   poking ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
                   ) : (
-                    <Zap className="h-3 w-3 text-primary" />
+                    <Zap className="h-3 w-3" />
                   )
                 }
               >
@@ -428,7 +469,7 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
                 variant="secondary"
                 data-testid={`agent-open-chat-btn-${agent.id}`}
                 onClick={() => onOpenChat?.(agent)}
-                leading={<MessageSquare className="h-3 w-3 text-primary" />}
+                leading={<MessageSquare className="h-3 w-3" />}
               >
                 {tx('liveAgents.open_chat')}
               </Button>

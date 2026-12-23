@@ -707,6 +707,36 @@ export async function deleteCloudShare(
 }
 
 /**
+ * Fetches pending incoming share invitations addressed to the signed-in user
+ * (`GET /v1/shares?direction=incoming`, filtered to `status === 'pending'`).
+ * Canonical source of truth for Security Center incoming share requests.
+ */
+export async function fetchIncomingPendingShares(): Promise<CloudShareRecord[]> {
+  const { api } = await import('../../lib/api');
+  try {
+    const body = await api.gateway<{ shares?: unknown[]; items?: unknown[] }>(
+      '/v1/shares?direction=incoming',
+      { method: 'GET', silent: true }
+    );
+    const rawList = Array.isArray(body?.shares)
+      ? body.shares
+      : Array.isArray(body?.items)
+        ? body.items
+        : [];
+    const out: CloudShareRecord[] = [];
+    for (const raw of rawList) {
+      const norm = normalizeShareRecord(raw);
+      if (norm && norm.status === 'pending') {
+        out.push({ ...norm, direction: 'incoming' });
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/**
  * The recipient's answer to a share (owner 12-12): accept turns a pending share into access, decline refuses it.
  * Only the recipient may answer (gateway POST /v1/shares/{id}/accept | /decline).
  */

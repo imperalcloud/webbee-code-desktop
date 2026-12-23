@@ -87,10 +87,12 @@ pub async fn pty_spawn(
     cwd: Option<String>,
 ) -> Result<SpawnPtyResult, String> {
     let pty_system = native_pty_system();
+    let safe_cols = cols.max(2);
+    let safe_rows = rows.max(1);
     let pair = pty_system
         .openpty(PtySize {
-            rows,
-            cols,
+            rows: safe_rows,
+            cols: safe_cols,
             pixel_width: 0,
             pixel_height: 0,
         })
@@ -107,6 +109,10 @@ pub async fn pty_spawn(
     }
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
+    cmd.env("PYTHONUTF8", "1");
+    if std::env::var_os("LANG").is_none() {
+        cmd.env("LANG", "en_US.UTF-8");
+    }
 
     // Apply configured RAM limit to local PTY / Node-based tooling
     if desktop_settings.memory_limit_mb > 0 {
@@ -124,7 +130,11 @@ pub async fn pty_spawn(
     }
 
     if let Some(ref dir) = cwd {
-        cmd.cwd(dir);
+        if std::path::Path::new(dir).is_dir() {
+            cmd.cwd(dir);
+        } else if let Some(home) = dirs::home_dir() {
+            cmd.cwd(home);
+        }
     } else if let Some(home) = dirs::home_dir() {
         cmd.cwd(home);
     }
@@ -198,6 +208,7 @@ pub async fn pty_spawn(
                         }
                     }
                 }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
         }
@@ -241,11 +252,14 @@ pub async fn pty_resize(pty_id: String, cols: u16, rows: u16) -> Result<(), Stri
     };
 
     if let Some(master_arc) = master_opt {
+        // Guard against 0x0 resize events (e.g. minimized window / hidden drawer on Windows ConPTY)
+        let safe_cols = cols.max(2);
+        let safe_rows = rows.max(1);
         let master = master_arc.lock().map_err(|e| e.to_string())?;
         master
             .resize(PtySize {
-                rows,
-                cols,
+                rows: safe_rows,
+                cols: safe_cols,
                 pixel_width: 0,
                 pixel_height: 0,
             })

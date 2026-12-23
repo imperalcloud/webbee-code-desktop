@@ -6,12 +6,15 @@ import {
   Bot,
   Check,
   Clock,
+  Cloud,
   Copy,
   Crown,
   Eye,
   Folder,
   Globe,
+  Laptop,
   MessageSquare,
+  Search,
   Shield,
   User,
   Users,
@@ -37,7 +40,16 @@ export interface ShareAgentOption {
   id: string;
   label: string;
   detail?: string;
+  /** Optional location/group for canonical searchable picker ('local' | 'cloud'). */
+  where?: 'local' | 'cloud';
+  /** Optional current task or activity snippet. */
+  task?: string;
+  /** Optional project name this agent belongs to. */
+  project?: string;
 }
+
+export type AccountShareScope = 'conversation' | 'project' | 'agent' | 'file';
+const ACCOUNT_SHARE_SCOPES: AccountShareScope[] = ['conversation', 'project', 'agent', 'file'];
 
 export interface ShareTarget {
   resource_type: ShareResourceType;
@@ -102,10 +114,15 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const [granteeKind, setGranteeKind] = useState<ShareGranteeKind>('user');
   const [granteeInput, setGranteeInput] = useState('');
   const [selectedAgentId, setSelectedAgentId] = useState('');
+  const [agentQuery, setAgentQuery] = useState('');
+  const [showAllAgents, setShowAllAgents] = useState(false);
+  const [manualAgentIdOpen, setManualAgentIdOpen] = useState(false);
   const [right, setRight] = useState<ShareRight>('work');
   const [expiryPreset, setExpiryPreset] = useState<ExpiryPreset>('never');
   const [selectedAgencyId, setSelectedAgencyId] = useState<string>('');
   const [selectedRoleName, setSelectedRoleName] = useState<string>('');
+  const [accountScopes, setAccountScopes] = useState<AccountShareScope[]>(['conversation', 'project']);
+  const [accountBudgetTokens, setAccountBudgetTokens] = useState<string>('0');
   const [canDelegate, setCanDelegate] = useState(false);
   const [busy, setBusy] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -117,7 +134,21 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const [showMore, setShowMore] = useState(false);
   useEffect(() => {
     setShowMore(false);
-  }, [target?.resource_id]);
+    setAgentQuery('');
+    setShowAllAgents(false);
+    setManualAgentIdOpen(false);
+    setSelectedAgentId('');
+    setGranteeInput('');
+    setError(null);
+  }, [target?.resource_id, target?.resource_type]);
+
+  const isAccountTarget = target?.resource_type === 'account';
+  useEffect(() => {
+    // Gateway forbids right="manage" on account shares (app/collab/router.py)
+    if (isAccountTarget && right === 'manage') {
+      setRight('work');
+    }
+  }, [isAccountTarget, right]);
 
   const lockedKind = target?.grantee;
   useEffect(() => {
@@ -147,38 +178,42 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       id: 'view',
       label: t('coworking.right_view'),
       desc: t('coworking.right_view_desc'),
-      icon: <Eye className="h-3.5 w-3.5 text-primary shrink-0" />,
+      icon: <Eye className="h-3.5 w-3.5 shrink-0" />,
     },
     {
       id: 'work',
       label: t('coworking.right_work'),
       desc: t('coworking.right_work_desc'),
-      icon: <Wrench className="h-3.5 w-3.5 text-primary shrink-0" />,
+      icon: <Wrench className="h-3.5 w-3.5 shrink-0" />,
     },
     {
       id: 'decide',
       label: t('coworking.right_decide'),
       desc: t('coworking.right_decide_desc'),
-      icon: <CheckSquare className="h-3.5 w-3.5 text-primary shrink-0" />,
+      icon: <CheckSquare className="h-3.5 w-3.5 shrink-0" />,
     },
-    {
-      id: 'manage',
-      label: t('coworking.right_manage'),
-      desc: t('coworking.right_manage_desc'),
-      icon: <Crown className="h-3.5 w-3.5 text-primary shrink-0" />,
-    },
+    ...(isAccountTarget
+      ? []
+      : [
+          {
+            id: 'manage' as ShareRight,
+            label: t('coworking.right_manage'),
+            desc: t('coworking.right_manage_desc'),
+            icon: <Crown className="h-3.5 w-3.5 shrink-0" />,
+          },
+        ]),
   ];
 
   const resourceTypeIcon = () => {
     switch (target.resource_type) {
       case 'conversation':
-        return <MessageSquare className="h-4 w-4 text-primary shrink-0" />;
+        return <MessageSquare className="h-4 w-4 shrink-0" />;
       case 'project':
-        return <Folder className="h-4 w-4 text-primary shrink-0" />;
+        return <Folder className="h-4 w-4 shrink-0" />;
       case 'agent':
-        return <Bot className="h-4 w-4 text-primary shrink-0" />;
+        return <Bot className="h-4 w-4 shrink-0" />;
       case 'account':
-        return <Globe className="h-4 w-4 text-primary shrink-0" />;
+        return <Globe className="h-4 w-4 shrink-0" />;
     }
   };
 
@@ -211,6 +246,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const canSubmit =
     !busy &&
     resolvedGranteeId.length > 0 &&
+    (!isAccountTarget || accountScopes.length > 0) &&
     (granteeKind === 'agent' || resolvedGranteeId.includes('@') || resolvedGranteeId.startsWith('imp_'));
 
   const handleCreate = async () => {
@@ -244,6 +280,11 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     if (selectedAgencyId) constraints.agency_id = selectedAgencyId;
     if (selectedRoleName) constraints.role = selectedRoleName;
     if (canDelegate) constraints.can_delegate = true;
+    if (isAccountTarget) {
+      constraints.scopes = accountScopes;
+      const parsedBudget = Number.parseInt(accountBudgetTokens.trim(), 10);
+      constraints.budget_tokens_month = Number.isFinite(parsedBudget) && parsedBudget > 0 ? parsedBudget : 0;
+    }
 
     const res = await createCloudShare({
       resource_type: target.resource_type,
@@ -392,7 +433,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
         {target.inProject && (
           <div className="notice px-3 py-2 text-xs text-body flex items-center gap-2" data-testid="share-modal-in-project">
-            <Folder className="h-3.5 w-3.5 text-primary shrink-0" />
+            <Folder className="h-3.5 w-3.5 shrink-0" />
             <span>{tx('shareModal.in_project', { name: target.inProject })}</span>
           </div>
         )}
@@ -428,82 +469,16 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           </div>
 
           {granteeKind === 'user' ? (
-            <div className="flex flex-col sm:flex-row gap-2">
-              <Input
-                type="text"
-                data-testid="share-grantee-email-input"
-                value={granteeInput}
-                onChange={(e) => setGranteeInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && canSubmit) {
-                    e.preventDefault();
-                    void handleCreate();
-                  }
-                }}
-                placeholder={
-                  tx('shareModal.teammate_email_or_imperal_id')
-                }
-                size="sm" className="flex-1 min-w-0" />
-              <DButton
-                node={{
-                  id: 'share-modal-grant-user-btn',
-                  type: 'Button',
-                  props: {
-                    label: tx('shareModal.grant_access'),
-                    variant: 'primary',
-                    size: 'sm',
-                    icon: 'UserPlus',
-                    loading: busy,
-                    disabled: !canSubmit,
-                    on_click: { action: 'call', function: 'grant_share' },
-                  },
-                }}
-                onAction={() => void handleCreate()}
-              />
-            </div>
-          ) : (
-            <div className="flex flex-col gap-2">
-              {availableAgents.length > 0 && (
-                <div className="flex flex-wrap gap-1.5" data-testid="share-agent-quick-picks">
-                  {/* a few at a time (owner 12-18: the long list confused): typing in the field below narrows them */}
-                  {availableAgents
-                    .filter((ag) => !granteeInput.trim() || selectedAgentId === ag.id || `${ag.label} ${ag.id}`.toLowerCase().includes(granteeInput.trim().toLowerCase()))
-                    .slice(0, 8)
-                    .map((ag) => {
-                    const selected = selectedAgentId === ag.id;
-                    // an agent that already has access is not offered again (owner 12-13)
-                    const alreadyIn = shares.some(
-                      (sh) =>
-                        sh.resource_id === target.resource_id &&
-                        sh.grantee_id === ag.id &&
-                        !['revoked', 'declined', 'expired'].includes(String(sh.status || ''))
-                    );
-                    if (alreadyIn) return null;
-                    return (
-                      <Chip
-                        key={ag.id}
-                        selected={selected}
-                        onClick={() => {
-                          setSelectedAgentId(selected ? '' : ag.id);
-                          setGranteeInput(selected ? '' : ag.id);
-                        }}
-                        leading={<Bot className="h-3 w-3 text-primary shrink-0" />}
-                      >
-                        <span className="truncate max-w-40">{ag.label}</span>
-                      </Chip>
-                    );
-                  })}
-                </div>
-              )}
+            <div className="flex flex-col gap-1.5">
+              <div className="text-2xs text-muted">
+                {tx('shareModal.person_flow_hint')}
+              </div>
               <div className="flex flex-col sm:flex-row gap-2">
                 <Input
                   type="text"
-                  data-testid="share-grantee-agent-input"
+                  data-testid="share-grantee-email-input"
                   value={granteeInput}
-                  onChange={(e) => {
-                    setGranteeInput(e.target.value);
-                    setSelectedAgentId('');
-                  }}
+                  onChange={(e) => setGranteeInput(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && canSubmit) {
                       e.preventDefault();
@@ -511,28 +486,192 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                     }
                   }}
                   placeholder={
-                    tx('shareModal.agent_or_session_id_e')
+                    tx('shareModal.teammate_email_or_imperal_id')
                   }
                   size="sm" className="flex-1 min-w-0" />
                 <DButton
                   node={{
-                    id: 'share-modal-grant-agent-btn',
+                    id: 'share-modal-grant-user-btn',
                     type: 'Button',
                     props: {
-                      label: tx('shareModal.add_agent'),
+                      label: tx('shareModal.grant_access'),
                       variant: 'primary',
                       size: 'sm',
-                      icon: 'Bot',
+                      icon: 'UserPlus',
                       loading: busy,
                       disabled: !canSubmit,
-                      on_click: { action: 'call', function: 'grant_agent_share' },
+                      on_click: { action: 'call', function: 'grant_share' },
                     },
                   }}
                   onAction={() => void handleCreate()}
                 />
               </div>
             </div>
-          )}
+          ) : (() => {
+            const alreadyInIds = new Set(
+              shares
+                .filter(
+                  (sh) =>
+                    sh.resource_id === target.resource_id &&
+                    !['revoked', 'declined', 'expired'].includes(String(sh.status || ''))
+                )
+                .map((sh) => sh.grantee_id)
+            );
+            const selectableAgents = availableAgents.filter((ag) => !alreadyInIds.has(ag.id));
+            const q = agentQuery.trim().toLowerCase();
+            const matchedAgents = q
+              ? selectableAgents.filter((ag) =>
+                  `${ag.label} ${ag.task || ''} ${ag.project || ''} ${ag.detail || ''} ${ag.id}`
+                    .toLowerCase()
+                    .includes(q)
+                )
+              : selectableAgents;
+            const visibleAgents = showAllAgents || q ? matchedAgents : matchedAgents.slice(0, 6);
+            const hiddenCount = Math.max(0, matchedAgents.length - visibleAgents.length);
+            const localAgents = visibleAgents.filter((ag) => ag.where === 'local');
+            const cloudAgents = visibleAgents.filter((ag) => ag.where !== 'local');
+
+            const renderAgentOption = (ag: ShareAgentOption) => {
+              const selected = selectedAgentId === ag.id;
+              return (
+                <ListRow
+                  key={ag.id}
+                  size="sm"
+                  selected={selected}
+                  data-testid={`share-agent-option-${ag.id}`}
+                  onClick={() => {
+                    setSelectedAgentId(selected ? '' : ag.id);
+                    setGranteeInput(selected ? '' : ag.id);
+                  }}
+                  leading={
+                    ag.where === 'local' ? (
+                      <Laptop className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <Cloud className="h-3.5 w-3.5 shrink-0" />
+                    )
+                  }
+                  title={<span className="truncate font-medium">{ag.label}</span>}
+                  description={
+                    [ag.task, ag.project ? `project ${ag.project}` : ag.detail]
+                      .filter(Boolean)
+                      .join(' · ') || ag.id
+                  }
+                  meta={selected ? <Check className="h-3.5 w-3.5 shrink-0" /> : undefined}
+                />
+              );
+            };
+
+            return (
+              <div className="flex flex-col gap-2" data-testid="share-agent-picker">
+                <div className="text-2xs text-muted">
+                  {tx('shareModal.agent_flow_hint')}
+                </div>
+                {selectableAgents.length > 0 ? (
+                  <>
+                    <div className="relative">
+                      <Search className="h-3.5 w-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <Input
+                        type="text"
+                        data-testid="share-agent-search-input"
+                        value={agentQuery}
+                        onChange={(e) => setAgentQuery(e.target.value)}
+                        placeholder={tx('shareModal.search_your_agents')}
+                        size="sm"
+                        className="w-full pl-8"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-2 max-h-52 overflow-y-auto pr-0.5" data-testid="share-agent-quick-picks">
+                      {localAgents.length > 0 && (
+                        <div className="flex flex-col gap-1">
+                          <div className="px-1 text-2xs font-semibold uppercase tracking-wider text-subtle">
+                            {tx('liveAgents.on_this_computer')}
+                          </div>
+                          {localAgents.map(renderAgentOption)}
+                        </div>
+                      )}
+                      {cloudAgents.length > 0 && (
+                        <div className="flex flex-col gap-1">
+                          <div className="px-1 text-2xs font-semibold uppercase tracking-wider text-subtle">
+                            {tx('shareModal.in_the_cloud')}
+                          </div>
+                          {cloudAgents.map(renderAgentOption)}
+                        </div>
+                      )}
+                      {matchedAgents.length === 0 && (
+                        <div className="surface border px-3 py-3 text-center text-xs text-muted">
+                          {tx('shareModal.no_matching_agents')}
+                        </div>
+                      )}
+                    </div>
+                    {hiddenCount > 0 && (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        className="self-start text-muted"
+                        onClick={() => setShowAllAgents(true)}
+                      >
+                        {tx('shareModal.show_more_agents', { count: hiddenCount })}
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <div className="card-shape border-dashed divide-hairline px-3 py-3 text-xs text-muted">
+                    {tx('shareModal.no_agents_available_hint')}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    className="text-muted"
+                    onClick={() => setManualAgentIdOpen((v) => !v)}
+                  >
+                    {manualAgentIdOpen
+                      ? tx('shareModal.hide_manual_agent_id')
+                      : tx('shareModal.enter_agent_id_manually')}
+                  </Button>
+                  <DButton
+                    node={{
+                      id: 'share-modal-grant-agent-btn',
+                      type: 'Button',
+                      props: {
+                        label: tx('shareModal.add_agent'),
+                        variant: 'primary',
+                        size: 'sm',
+                        icon: 'Bot',
+                        loading: busy,
+                        disabled: !canSubmit,
+                        on_click: { action: 'call', function: 'grant_agent_share' },
+                      },
+                    }}
+                    onAction={() => void handleCreate()}
+                  />
+                </div>
+
+                {manualAgentIdOpen && (
+                  <Input
+                    type="text"
+                    data-testid="share-grantee-agent-input"
+                    value={granteeInput}
+                    onChange={(e) => {
+                      setGranteeInput(e.target.value);
+                      setSelectedAgentId('');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && canSubmit) {
+                        e.preventDefault();
+                        void handleCreate();
+                      }
+                    }}
+                    placeholder={tx('shareModal.agent_or_session_id_e')}
+                    size="sm"
+                    className="w-full"
+                  />
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Granular 4-Rights Grid */}
@@ -550,11 +689,58 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 leading={r.icon}
                 title={r.label}
                 description={r.desc}
-                meta={right === r.id ? <Check className="h-3.5 w-3.5 text-primary shrink-0" /> : undefined}
+                meta={right === r.id ? <Check className="h-3.5 w-3.5 shrink-0" /> : undefined}
               />
             ))}
           </div>
         </div>
+
+        {/* Account-level canonical scopes & monthly budget (denied by default per gateway contract) */}
+        {isAccountTarget && (
+          <div className="surface border p-3 flex flex-col gap-2.5" data-testid="share-account-scopes-section">
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-semibold text-body">
+                {tx('shareModal.account_scopes_title')}
+              </span>
+              <span className="text-2xs text-muted">
+                {tx('shareModal.account_scopes_hint')}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {ACCOUNT_SHARE_SCOPES.map((sc) => {
+                const active = accountScopes.includes(sc);
+                return (
+                  <Chip
+                    key={sc}
+                    selected={active}
+                    data-testid={`share-account-scope-${sc}`}
+                    onClick={() =>
+                      setAccountScopes((prev) =>
+                        prev.includes(sc) ? prev.filter((x) => x !== sc) : [...prev, sc]
+                      )
+                    }
+                  >
+                    {tx(`shareModal.scope.${sc}`)}
+                  </Chip>
+                );
+              })}
+            </div>
+            <label className="flex flex-col gap-1 text-xs text-muted">
+              <span>{tx('shareModal.account_budget_label')}</span>
+              <Input
+                type="number"
+                min={0}
+                step={1000}
+                size="sm"
+                data-testid="share-account-budget-input"
+                value={accountBudgetTokens}
+                onChange={(e) => setAccountBudgetTokens(e.target.value)}
+                placeholder="0"
+              />
+              <span className="text-2xs text-subtle">{tx('shareModal.account_budget_hint')}</span>
+            </label>
+          </div>
+        )}
 
         <Button
           variant="ghost"
@@ -573,7 +759,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         <div className="surface border p-3 flex flex-col gap-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-body">
-              <Clock className="h-3.5 w-3.5 text-primary" />
+              <Clock className="h-3.5 w-3.5" />
               <span>{tx('shareModal.access_expiry')}</span>
             </span>
             <SegmentedControl<ExpiryPreset>
@@ -646,7 +832,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         <div className="flex flex-col gap-2" data-testid="share-modal-recipients-list">
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-subtle">
-              <Users className="h-3.5 w-3.5 text-primary" />
+              <Users className="h-3.5 w-3.5" />
               <span>
                 {tx('shareModal.who_has_access')} ({resourceShares.length})
               </span>
@@ -666,7 +852,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                   className="flex flex-wrap items-center justify-between gap-2 surface border px-3 py-2"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="h-7 w-7 surface border flex items-center justify-center shrink-0 text-primary">
+                    <span className="h-7 w-7 surface border flex items-center justify-center shrink-0 text-body">
                       {s.grantee_kind === 'agent' ? (
                         <Bot className="h-3.5 w-3.5" />
                       ) : (
@@ -704,7 +890,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                         }
                         size="xs"
                       >
-                        {linkState[s.id] === 'copied' ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3 text-primary" />}
+                        {linkState[s.id] === 'copied' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                         {linkState[s.id] === 'copied'
                           ? tx('shareModal.copied')
                           : linkState[s.id] === 'missing'
@@ -722,7 +908,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                       <option value="view">{t('coworking.right_view')}</option>
                       <option value="work">{t('coworking.right_work')}</option>
                       <option value="decide">{t('coworking.right_decide')}</option>
-                      <option value="manage">{t('coworking.right_manage')}</option>
+                      {!isAccountTarget && <option value="manage">{t('coworking.right_manage')}</option>}
                     </Select>
                     <DangerButton
                       testId={`share-revoke-btn-${s.id}`}
@@ -744,7 +930,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           <div className="flex items-center gap-2">
 
             <span className="text-xs text-muted hidden sm:inline-flex items-center gap-1">
-              <Shield className="h-3 w-3 text-primary" />
+              <Shield className="h-3 w-3" />
               <span>
                 {tx('shareModal.the_cloud_checks_rights_on')}
               </span>

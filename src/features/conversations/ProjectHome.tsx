@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { KitButton } from '@imperal/ui-kit/shell';
-import { DBadge, DEmpty, DIcon, DTabs, DText, Grid, type UIAction, type UINode } from '@imperal/ui-kit';
+import { DBadge, DEmpty, DTabs, DText, Grid, type UIAction, type UINode } from '@imperal/ui-kit';
 import { HiveCell } from '@imperal/ui-kit/work';
-import { PageBar } from '@imperal/ui-kit/shell';
 import { Button } from '@imperal/ui-kit/controls';
+import { Folder, FolderOpen, PanelLeftClose, PanelLeftOpen, UserPlus } from 'lucide-react';
+import { WorkspaceBreadcrumb } from '../../components/WorkspaceBreadcrumb';
 import { ProjectFiles } from '../coworking/ProjectFiles';
 import { roleLabel, useProjectMembers, type ProjectMember } from '../coworking/projectMembers';
 import { formatIsoShort } from '../../lib/ui-helpers';
@@ -35,6 +36,9 @@ export const ProjectHome: React.FC<{
   onAddAgent: () => void;
   /** close the project: back to all chats and agents (owner 12-16: a cross at the top right) */
   onClose: () => void;
+  onOpenDrawer?: () => void;
+  leftSidebarCollapsed?: boolean;
+  onToggleLeftSidebar?: () => void;
   /** what can be added to the project: the chats and the agents in no project */
   addableChats: ProjectChat[];
   addableAgents: Array<{ id: string; name: string }>;
@@ -45,10 +49,13 @@ export const ProjectHome: React.FC<{
   chats,
   sharesVersion,
   onOpenChat,
-  onNewChat,
+  onNewChat: _onNewChat,
   onInvite,
   onAddAgent,
   onClose,
+  onOpenDrawer,
+  leftSidebarCollapsed = false,
+  onToggleLeftSidebar,
   addableChats,
   addableAgents,
   onAddChat,
@@ -133,29 +140,73 @@ export const ProjectHome: React.FC<{
 
   return (
     <div data-testid="project-home" className="flex flex-col min-h-full">
-      <PageBar
-        leading={<DIcon node={{ id: 'project-home-icon', type: 'icon', props: { name: 'FolderOpen', size: 'xl', className: 'text-primary' } }} />}
-        title={
-          <>
-            <span className="truncate">{project.name}</span>
-            {project.pending_cloud && (
-              <DBadge node={{ id: 'project-local', type: 'badge', props: { label: tx('projectHome.this_device_only'), color: 'yellow' } }} />
-            )}
-          </>
-        }
-        hint={summary}
-        actions={
-          <>
-            {canInvite && (
-              <KitButton id="project-invite" label={tx('projectHome.invite')} icon="UserPlus" onPress={onInvite} />
-            )}
-            <KitButton id="project-new-chat" label={tx('projectHome.new_chat')} icon="Plus" variant="primary" onPress={onNewChat} />
-            <span title={tx('projectHome.close_the_project_back_to')}>
-              <KitButton id="project-close" label={tx('projectHome.close')} icon="X" variant="ghost" onPress={onClose} />
-            </span>
-          </>
-        }
-      />
+      <div
+        data-testid="project-home-topbar"
+        className="sticky top-0 z-20 min-h-14 px-3 sm:px-4 py-2 chat-dynamic-header flex flex-wrap items-center justify-between gap-2 shrink-0"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {onOpenDrawer && (
+            <Button
+              onClick={onOpenDrawer}
+              size="xs"
+              className="lg:hidden"
+              aria-label={tx('conversationsView.projects')}
+            >
+              <PanelLeftOpen className="h-4 w-4" />
+            </Button>
+          )}
+          {onToggleLeftSidebar && (
+            <Button
+              size="xs"
+              variant="ghost"
+              data-testid="project-left-sidebar-toggle"
+              aria-pressed={!leftSidebarCollapsed}
+              onClick={onToggleLeftSidebar}
+              className="hidden lg:inline-flex"
+              title={leftSidebarCollapsed ? tx('sidebar.expand_sidebar') : tx('sidebar.collapse_sidebar')}
+              aria-label={leftSidebarCollapsed ? tx('sidebar.expand_sidebar') : tx('sidebar.collapse_sidebar')}
+            >
+              {leftSidebarCollapsed ? (
+                <PanelLeftOpen className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <PanelLeftClose className="h-3.5 w-3.5 shrink-0" />
+              )}
+            </Button>
+          )}
+          <WorkspaceBreadcrumb
+            testId="project-home-breadcrumb"
+            ancestors={[
+              {
+                id: 'projects',
+                label: tx('conversationsView.projects'),
+                icon: <Folder className="h-3 w-3" />,
+                onClick: onClose,
+              },
+            ]}
+            currentLabel={project.name}
+            currentIcon={<FolderOpen className="h-3.5 w-3.5" />}
+          />
+          {project.pending_cloud && (
+            <DBadge node={{ id: 'project-local', type: 'badge', props: { label: tx('projectHome.this_device_only'), color: 'yellow' } }} />
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="project-home-summary hidden md:inline text-2xs text-muted truncate">
+            {summary}
+          </span>
+          {canInvite && (
+            <Button
+              size="xs"
+              data-testid="project-invite"
+              onClick={onInvite}
+              leading={<UserPlus className="h-3.5 w-3.5" />}
+            >
+              <span>{tx('projectHome.invite')}</span>
+            </Button>
+          )}
+        </div>
+      </div>
 
       <div className="px-5 pt-3">
         <DTabs

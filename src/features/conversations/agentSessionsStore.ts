@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { accountTotals, EMPTY_TOTALS, feedWorkMs, type SessionTotals } from '../../lib/sessionTotals';
-import type { ShareRight } from '@imperal/ui-kit/work';
-import type { AgentMode, AgentTimelineItem, AgentUsage, DesktopSettings, LiveTodoItem, ModelTier, PendingConfirm, WorkspaceProject } from '@imperal/ui-kit/work';
+import { splitLocalFolderNote, type ShareRight } from '@imperal/ui-kit/work';
+import type { AgentMode, AgentTimelineItem, AgentUsage, ConversationMessage, DesktopSettings, LiveTodoItem, ModelTier, PendingConfirm, WorkspaceProject } from '@imperal/ui-kit/work';
 
 export const AGENT_SESSIONS_STORAGE_KEY = 'webbee_desktop_agent_sessions_v1';
 export const AGENT_SESSIONS_CHANGED_EVENT = 'webbee-local-agent-sessions-changed';
@@ -28,6 +28,8 @@ export interface PersistedAgentSession {
   totals?: SessionTotals;
   /** Last active gateway session/run id for stream routing and session continuity. */
   activeRunId: string | null;
+  /** Linked cloud conversation id (universal Agent contract: seamless cloud <-> local folder upgrade via POST /v1/agent/sessions conversation_id). */
+  conversationId?: string | null;
   /**
    * The project it was put in before the cloud knew it (owner 12-18: an agent made from a project's "+", or
    * dragged in, stayed "unassigned" / "You can share only with your own agents"). An agent gets its cloud id at its
@@ -80,12 +82,17 @@ export function createLocalAgentSession(
   index: number,
   settings?: Partial<DesktopSettings> | null,
   project: WorkspaceProject | null = null,
-  customTitle?: string
+  customTitle?: string,
+  opts?: {
+    conversationId?: string | null;
+    timeline?: AgentTimelineItem[];
+  }
 ): AgentSessionRuntimeState {
   const rand = Math.random().toString(36).slice(2, 8).replace(/[^0-9a-z]/g, '');
   const nowIso = new Date().toISOString();
   const id = `agent_${Date.now()}_${rand}`;
   const slotId = normalizeAgentSlotId(rand);
+  const convId = opts?.conversationId?.trim() || null;
   return {
     id,
     slotId,
@@ -95,10 +102,11 @@ export function createLocalAgentSession(
     mode: settings?.default_agent_mode || 'default',
     modelTier: settings?.default_model_tier || '',
     marathon: settings?.marathon_mode ?? true,
-    timeline: [],
+    timeline: opts?.timeline ? sanitizeTimeline(opts.timeline) : [],
     todos: [],
     usage: { tokens: 0, credits: 0 },
     activeRunId: null,
+    conversationId: convId,
     createdAt: nowIso,
     updatedAt: nowIso,
     running: false,
@@ -106,6 +114,44 @@ export function createLocalAgentSession(
     proofMode: '',
     queuedMessages: [],
   };
+}
+
+/**
+ * Converts cloud conversation messages into AgentTimelineItem[] for seamless cloud -> local folder upgrade
+ * without duplicating feed rendering logic.
+ */
+export function cloudMessagesToTimeline(messages: ConversationMessage[]): AgentTimelineItem[] {
+  const out: AgentTimelineItem[] = [];
+  for (let i = 0; i < messages.length; i += 1) {
+    const m = messages[i];
+    if (!m) continue;
+    const role = m.role === 'user' ? 'user' : m.role === 'assistant' ? 'assistant' : null;
+    if (!role) continue;
+    const rawText = (m.content || '').trim();
+    const cleanedText = role === 'user' ? splitLocalFolderNote(rawText).text.trim() : rawText;
+    if (!cleanedText) continue;
+    const parsedTs = m.created_at ? Date.parse(m.created_at) : NaN;
+    const timestamp = Number.isFinite(parsedTs) ? parsedTs : Date.now() - (messages.length - i) * 1000;
+    out.push({
+      id: m.id || `cloud_${role}_${i}_${timestamp}`,
+      kind: role,
+      text: cleanedText,
+      timestamp,
+      streaming: false,
+      ...(m.id ? { serverId: m.id } : {}),
+    });
+  }
+  return sanitizeTimeline(out);
+}
+
+/** Finds an existing local agent session already linked to a given cloud conversation id. */
+export function findLocalAgentByConversationId(
+  sessions: AgentSessionRuntimeState[],
+  conversationId: string | null | undefined
+): AgentSessionRuntimeState | null {
+  const cid = (conversationId || '').trim();
+  if (!cid) return null;
+  return sessions.find((s) => (s.conversationId || '').trim() === cid) ?? null;
 }
 
 export function createRemoteAgentSession(
@@ -238,6 +284,7 @@ export function loadPersistedAgentSessions(): AgentSessionRuntimeState[] {
             : { tokens: 0, credits: 0 },
         totals: loadTotals(s),
         activeRunId: typeof s.activeRunId === 'string' && s.activeRunId.trim() ? s.activeRunId : null,
+        conversationId: typeof s.conversationId === 'string' && s.conversationId.trim() ? s.conversationId.trim() : null,
         joinProject: loadJoinProject(s.joinProject),
         createdAt: typeof s.createdAt === 'string' ? s.createdAt : new Date().toISOString(),
         updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : new Date().toISOString(),
@@ -272,6 +319,7 @@ export function savePersistedAgentSessions(sessions: AgentSessionRuntimeState[])
         usage: s.usage,
         totals: s.totals,
         activeRunId: s.activeRunId,
+        conversationId: s.conversationId ?? null,
         joinProject: s.joinProject ?? null,
         createdAt: s.createdAt,
         updatedAt: s.updatedAt,

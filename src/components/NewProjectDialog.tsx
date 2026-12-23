@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { FolderOpen, X } from 'lucide-react';
 import type { WorkspaceProject } from '@imperal/ui-kit/work';
 import { Button, IconButton, Input } from '@imperal/ui-kit/controls';
+import { AttachedResourceRow } from './AttachedResourceRow';
 import { tx } from '../lib/i18n';
 
 /**
@@ -80,18 +81,32 @@ export const NewProjectDialog: React.FC<{
         </div>
 
         {needsFolder && (
-          <Button
-            type="button"
-            data-testid="new-project-folder"
-            variant={folder ? 'secondary' : 'primary'}
-            fullWidth
-            onClick={() => void pick()}
-            title={folder?.path}
-            leading={<FolderOpen className="h-4 w-4 shrink-0" />}
-            className="justify-start"
-          >
-            <span className="truncate">{folder ? folder.path.replace(/^\/(Users|home)\/[^/]+/, '~') : tx('newProjectDialog.pick_folder')}</span>
-          </Button>
+          folder ? (
+            <AttachedResourceRow
+              size="md"
+              testId="new-project-folder"
+              detachTestId="new-project-detach-folder-btn"
+              icon={<FolderOpen className="h-4 w-4 shrink-0" />}
+              label={folder.name}
+              sublabel={folder.path.replace(/^\/(Users|home)\/[^/]+/, '~')}
+              title={folder.path}
+              onSelect={() => void pick()}
+              onDetach={() => setFolder(null)}
+              detachLabel={tx('rightSidebar.detach_folder')}
+            />
+          ) : (
+            <Button
+              type="button"
+              data-testid="new-project-folder"
+              variant="primary"
+              fullWidth
+              onClick={() => void pick()}
+              leading={<FolderOpen className="h-4 w-4 shrink-0" />}
+              className="justify-start"
+            >
+              <span className="truncate">{tx('newProjectDialog.pick_folder')}</span>
+            </Button>
+          )
         )}
         {needsFolder && folderError && !folder && (
           <div className="text-xs text-danger leading-relaxed break-words" role="alert" data-testid="new-project-folder-error">

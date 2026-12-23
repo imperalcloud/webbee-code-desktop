@@ -1,5 +1,12 @@
 import React, { useState } from 'react';
-import { Check, Loader2, Send, X } from 'lucide-react';
+import { Check, HelpCircle, Loader2, Send, ShieldCheck, X } from 'lucide-react';
+import {
+  gateOptions,
+  needsDeviceRelease,
+  type ConfirmationGate,
+  type DecisionRequestOptions,
+  type GateDecision,
+} from '@imperal/ui-kit/work';
 import { api } from '../lib/api';
 import { tx } from '../lib/i18n';
 import { Button, Input } from '@imperal/ui-kit/controls';
@@ -46,32 +53,124 @@ export async function sendToAgent(sessionId: string, text: string): Promise<bool
   return pokeAgent(sessionId, text, 'user_poke');
 }
 
-export const AgentReplyBox: React.FC<{ sessionId: string; options?: string[] }> = ({ sessionId, options }) => {
+export interface AgentReplyBoxProps {
+  sessionId: string;
+  /** Real question / summary the agent is waiting on (from ConfirmationGate, pending_consent, or need). */
+  question?: string;
+  /** Real answer choices provided by the agent/gate (never fabricated). */
+  options?: string[];
+  /** Matching active ConfirmationGate addressed to the current user. */
+  pendingGate?: ConfirmationGate | null;
+  /** Whether the agent is explicitly waiting on the current user or on a free reply / another participant. */
+  waitingFor?: 'you' | 'other_or_reply' | null;
+  /** Optional decision handler from useVerificationCenter so real gates resolve canonically. */
+  onDecide?: (
+    confirmationId: string,
+    decision: GateDecision,
+    options?: DecisionRequestOptions
+  ) => Promise<{
+    ok: boolean;
+    panelOnly?: boolean;
+    alreadyResolved?: boolean;
+    error?: string;
+  }>;
+  busyGateId?: string | null;
+  canReleaseHere?: boolean;
+  onAfterReply?: () => void;
+}
+
+export const AgentReplyBox: React.FC<AgentReplyBoxProps> = ({
+  sessionId,
+  question,
+  options,
+  pendingGate,
+  waitingFor,
+  onDecide,
+  busyGateId,
+  canReleaseHere = false,
+  onAfterReply,
+}) => {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const quick = options && options.length
-    ? options.slice(0, 4)
-    : [tx('agentReplyBox.yes_go_on'), tx('agentReplyBox.no_wait')];
 
-  const send = async (t: string) => {
-    const body = t.trim();
-    if (!body) return;
+  const gateOpts = pendingGate ? gateOptions(pendingGate) : [];
+  const resolvedOptions =
+    gateOpts.length > 0
+      ? gateOpts.slice(0, 6)
+      : options && options.length > 0
+        ? options.slice(0, 6)
+        : [];
+  const resolvedQuestion = (
+    question ||
+    pendingGate?.summary ||
+    (pendingGate?.params && typeof (pendingGate.params as Record<string, unknown>).question === 'string'
+      ? String((pendingGate.params as Record<string, unknown>).question)
+      : '') ||
+    ''
+  ).trim();
+  const isGateBusy = Boolean(pendingGate && busyGateId === pendingGate.confirmation_id);
+  const isBusy = busy || isGateBusy;
+  const isPersonOnlyGate = Boolean(pendingGate && needsDeviceRelease(pendingGate));
+  const resolvedWaitingFor = waitingFor ?? (pendingGate ? 'you' : null);
+
+  const decideGate = async (decision: GateDecision, answer?: string) => {
+    if (!pendingGate || !onDecide || isBusy) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const res = await onDecide(pendingGate.confirmation_id, decision, {
+        actionId: pendingGate.action_id,
+        answer,
+      });
+      if (res.ok) {
+        setText('');
+        setNote({ ok: true, text: tx('agentReplyBox.sent_to_the_agent') });
+        onAfterReply?.();
+      } else if (res.alreadyResolved) {
+        setNote({ ok: true, text: tx('remoteSteering.already_resolved') });
+        onAfterReply?.();
+      } else {
+        setNote({ ok: false, text: res.error || tx('agentReplyBox.the_agent_did_not_take') });
+      }
+    } catch (e) {
+      setNote({
+        ok: false,
+        text: `${tx('agentReplyBox.not_sent')}${e instanceof Error ? e.message : String(e)}`,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const send = async (raw: string) => {
+    const body = raw.trim();
+    if (!body || isBusy) return;
+    if (pendingGate && onDecide && gateOpts.length > 0) {
+      await decideGate('answer', body);
+      return;
+    }
     setBusy(true);
     setNote(null);
     try {
       const ok = await sendToAgent(sessionId, body);
-      setNote(ok ? { ok: true, text: tx('agentReplyBox.sent_to_the_agent') } : { ok: false, text: tx('agentReplyBox.the_agent_did_not_take') });
-      if (ok) setText('');
+      setNote(
+        ok
+          ? { ok: true, text: tx('agentReplyBox.sent_to_the_agent') }
+          : { ok: false, text: tx('agentReplyBox.the_agent_did_not_take') }
+      );
+      if (ok) {
+        setText('');
+        onAfterReply?.();
+      }
     } catch (e) {
       const status = (e as { status?: number })?.status;
-      // the gateway does not yet write into AI agent (MCP) sessions from here - say it plainly (owner 12-13)
       setNote({
         ok: false,
         text:
           status === 403 || status === 404
             ? tx('agentReplyBox.this_agent_does_not_take')
-            : (tx('agentReplyBox.not_sent')) + (e instanceof Error ? e.message : String(e)),
+            : tx('agentReplyBox.not_sent') + (e instanceof Error ? e.message : String(e)),
       });
     } finally {
       setBusy(false);
@@ -79,24 +178,74 @@ export const AgentReplyBox: React.FC<{ sessionId: string; options?: string[] }> 
   };
 
   return (
-    <div className="flex flex-col gap-1.5 min-w-0" data-testid="agent-reply-box" onClick={(e) => e.stopPropagation()}>
-      <div className="flex flex-wrap gap-1">
-        {quick.map((q, i) => (
+    <div className="flex flex-col gap-2 min-w-0" data-testid="agent-reply-box" onClick={(e) => e.stopPropagation()}>
+      {(resolvedQuestion || resolvedWaitingFor) && (
+        <div className="agent-question-card p-2.5 flex flex-col gap-1.5" data-testid="agent-question-card">
+          {resolvedWaitingFor && (
+            <div className="flex items-center gap-1.5 text-2xs font-medium text-muted">
+              {resolvedWaitingFor === 'you' ? (
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <HelpCircle className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>
+                {resolvedWaitingFor === 'you'
+                  ? tx('remoteSteering.waiting_for_you')
+                  : tx('remoteSteering.waiting_for_reply_or_other')}
+              </span>
+            </div>
+          )}
+          {resolvedQuestion && (
+            <div className="text-xs text-body leading-snug break-words">{resolvedQuestion}</div>
+          )}
+        </div>
+      )}
+
+      {pendingGate && onDecide && resolvedOptions.length === 0 && (
+        <div className="flex flex-wrap gap-1.5" data-testid="agent-gate-actions">
           <Button
-            key={q}
             size="xs"
-            variant={!options?.length && i === 1 ? 'ghost-danger' : 'secondary'}
-            disabled={busy}
-            onClick={() => void send(q)}
-            className={!options?.length && i === 1 ? undefined : 'text-success'}
-            title={tx('agentReplyBox.answer_the_agent', { q })}
-            leading={!options?.length && i === 1 ? <X className="h-3 w-3" /> : <Check className="h-3 w-3" />}
+            variant="primary"
+            disabled={isBusy || (isPersonOnlyGate && !canReleaseHere)}
+            onClick={() => void decideGate('approve')}
+            leading={<Check className="h-3 w-3" />}
           >
-            {q}
+            {tx('chat.confirm_allow')}
           </Button>
-        ))}
-      </div>
-      <div className="flex items-center gap-1 min-w-0">
+          <Button
+            size="xs"
+            variant="ghost-danger"
+            disabled={isBusy}
+            onClick={() => void decideGate('reject')}
+            leading={<X className="h-3 w-3" />}
+          >
+            {tx('chat.confirm_deny')}
+          </Button>
+        </div>
+      )}
+
+      {resolvedOptions.length > 0 && (
+        <div className="flex flex-wrap gap-1.5" data-testid="agent-real-options">
+          {resolvedOptions.map((opt) => (
+            <Button
+              key={opt}
+              size="xs"
+              variant="secondary"
+              disabled={isBusy}
+              onClick={() =>
+                pendingGate && onDecide
+                  ? void decideGate('answer', opt)
+                  : void send(opt)
+              }
+              title={tx('agentReplyBox.answer_the_agent', { q: opt })}
+            >
+              {opt}
+            </Button>
+          ))}
+        </div>
+      )}
+
+      <div className="flex items-center gap-1.5 min-w-0">
         <Input
           type="text"
           value={text}
@@ -105,14 +254,18 @@ export const AgentReplyBox: React.FC<{ sessionId: string; options?: string[] }> 
             if (e.key === 'Enter') void send(text);
           }}
           placeholder={tx('agentReplyBox.your_answer_to_the_agent')}
-          size="sm" className="flex-1 min-w-0" />
-        <Button variant="primary"
-          disabled={busy || !text.trim()}
+          size="sm"
+          className="flex-1 min-w-0"
+        />
+        <Button
+          variant="primary"
+          disabled={isBusy || !text.trim()}
           onClick={() => void send(text)}
           title={tx('agentReplyBox.send_to_the_agent')}
-          size="xs" className="border shrink-0"
+          size="xs"
+          className="border shrink-0"
         >
-          {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+          {isBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
           {tx('agentReplyBox.answer')}
         </Button>
       </div>

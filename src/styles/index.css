@@ -80,7 +80,7 @@
   align-items: center !important;
   flex-wrap: nowrap !important;
   background-color: var(--imp-color-surface-1);
-  border-bottom: 1px solid var(--imp-color-border);
+  border-bottom: 1px solid color-mix(in srgb, var(--imp-color-border-subtle) 35%, transparent);
 }
 
 [data-testid="workspace-shell"] > header > div:first-child {
@@ -295,26 +295,160 @@
 /* fill-primary, item-interactive, state-selected and empty-slot came from here into the kit (design-tokens 0.7.0) */
 /* checks and sliders are the kit's Checkbox and Slider (@imperal/ui-kit/controls) */
 
-/* a search field that reads as one at a glance: a light grey line and a soft fill a step above the pane
-   (owner 12-18: the conversations' search "a light grey frame and a pleasant fill") */
-.control-base.field-soft {
-  background: var(--imp-color-surface-card);
-  border-color: var(--imp-color-border);
-}
-.control-base.field-soft:hover { border-color: var(--imp-color-border-strong); }
-.control-base.field-soft:focus-within { border-color: var(--imp-color-primary, var(--imp-color-border-strong)); }
-.control-base.field-soft:hover,
-.field-soft-btn:hover { background: color-mix(in srgb, var(--imp-color-surface-card), var(--imp-color-text) 6%); }
+/* ═══ Canonical Borderless Airy Design Layer (centralized tokens, zero hardcoded component borders) ═════════════════
+   Replaces heavy 1px chrome boxes with calm tonal elevation and subtle hover states matching the ghost control feel
+   of "No asking" in the prompt field. Every rule uses @imperal/design-tokens variables so dark & light themes stay
+   crisp and unified without per-component overrides. */
+@layer components {
+  .button-secondary {
+    border-color: transparent;
+    background-color: color-mix(in srgb, var(--imp-color-text) 5%, transparent);
+    color: var(--imp-color-text);
+  }
+  .button-secondary:hover:not(:disabled) {
+    border-color: transparent;
+    background-color: color-mix(in srgb, var(--imp-color-text) 10%, transparent);
+  }
+  .button-ghost:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--imp-color-text) 7%, transparent);
+    color: var(--imp-color-text);
+  }
+  .icon-btn {
+    border-color: transparent;
+  }
+  .icon-btn:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--imp-color-text) 8%, transparent);
+    color: var(--imp-color-text);
+  }
+  .surface,
+  .surface-raised {
+    border-color: color-mix(in srgb, var(--imp-color-border-subtle) 32%, transparent);
+  }
+  .surface-overlay {
+    border-color: color-mix(in srgb, var(--imp-color-border) 38%, transparent);
+    box-shadow: 0 12px 34px -8px rgb(0 0 0 / 0.34), 0 2px 8px -2px rgb(0 0 0 / 0.16);
+  }
+  .control-base {
+    border-color: color-mix(in srgb, var(--imp-color-border) 38%, transparent);
+    background-color: color-mix(in srgb, var(--imp-color-surface-card) 82%, var(--imp-color-surface-0));
+  }
+  .control-base:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--imp-color-border-strong) 55%, transparent);
+  }
+  .composer-field {
+    border-color: color-mix(in srgb, var(--imp-color-border) 36%, transparent);
+    background-color: color-mix(in srgb, var(--imp-color-surface-card) 72%, var(--imp-color-surface-0));
+    box-shadow: 0 8px 28px -12px rgb(0 0 0 / 0.28);
+  }
+  .composer-field:focus-within {
+    border-color: color-mix(in srgb, var(--imp-color-primary) 55%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--imp-color-primary) 16%, transparent), 0 10px 30px -12px rgb(0 0 0 / 0.32);
+  }
+  .chip {
+    border-color: transparent;
+    background-color: color-mix(in srgb, var(--imp-color-text) 6%, transparent);
+  }
+  .chip:hover {
+    border-color: transparent;
+    background-color: color-mix(in srgb, var(--imp-color-text) 11%, transparent);
+  }
 
-/* the search's own button wears the field's look from the start: the frame, the fill and a hover (owner 12-18:
-   "it must have a background and a hover by default") */
+  /* Calm borderless system tray cluster in top bar */
+  .desktop-system-tray-cluster {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 2px 4px;
+    border-radius: var(--imp-radius-lg, 12px);
+    background-color: color-mix(in srgb, var(--imp-color-text) 4%, transparent);
+  }
+
+  /* Canonical attached resource row with inline contextual action (e.g. Folder + inline Detach icon) */
+  .attached-resource-row {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+    border-radius: var(--imp-radius-md, 8px);
+    background-color: color-mix(in srgb, var(--imp-color-text) 5%, transparent);
+    transition: background-color var(--imp-duration-fast, 120ms);
+  }
+  .attached-resource-row:hover {
+    background-color: color-mix(in srgb, var(--imp-color-text) 8%, transparent);
+  }
+  .attached-resource-row-sm {
+    padding: 0.125rem 0.25rem 0.125rem 0.5rem;
+    min-height: 2rem;
+    font-size: 12px;
+  }
+  .attached-resource-row-md {
+    padding: 0.375rem 0.375rem 0.375rem 0.625rem;
+    min-height: 2.5rem;
+    font-size: 12px;
+  }
+  .attached-resource-main {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: 1 1 0%;
+    min-width: 0;
+    padding: 0.25rem 0;
+    color: var(--imp-color-text);
+    background: transparent;
+    border: 0;
+    text-align: left;
+    cursor: pointer;
+  }
+  .attached-resource-detach-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.625rem;
+    height: 1.625rem;
+    flex-shrink: 0;
+    border-radius: var(--imp-radius-sm, 6px);
+    border: 0;
+    background: transparent;
+    color: var(--imp-color-text-muted);
+    cursor: pointer;
+    transition: background-color var(--imp-duration-fast, 120ms), color var(--imp-duration-fast, 120ms);
+  }
+  .attached-resource-detach-btn:hover:not(:disabled),
+  .attached-resource-detach-btn-active {
+    color: var(--imp-color-danger);
+    background-color: color-mix(in srgb, var(--imp-color-danger) 13%, transparent);
+  }
+  .attached-resource-detach-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+}
+
+/* a search field that reads as one at a glance: soft tonal fill with clean focus */
+.control-base.field-soft {
+  background: color-mix(in srgb, var(--imp-color-text) 5%, transparent);
+  border-color: transparent;
+}
+.control-base.field-soft:hover {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--imp-color-text) 8%, transparent);
+}
+.control-base.field-soft:focus-within {
+  border-color: color-mix(in srgb, var(--imp-color-primary) 50%, transparent);
+}
 .field-soft-btn {
-  background: var(--imp-color-surface-card);
-  border: 1px solid var(--imp-color-border);
+  background: color-mix(in srgb, var(--imp-color-text) 5%, transparent);
+  border: 1px solid transparent;
   transition: background-color var(--imp-duration-fast), border-color var(--imp-duration-fast);
 }
-.field-soft-btn:hover { border-color: var(--imp-color-border-strong); }
-.field-soft-btn[aria-expanded='true'] { border-color: var(--imp-color-primary, var(--imp-color-border-strong)); }
+.field-soft-btn:hover {
+  background: color-mix(in srgb, var(--imp-color-text) 10%, transparent);
+  border-color: transparent;
+}
+.field-soft-btn[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--imp-color-primary) 12%, transparent);
+  border-color: transparent;
+}
 
 /* Blue in a chat answer on dark (owner 12-18: "the blue on black cuts the eye and the letters blur; on white it is
    fine"): the saturated primary on near-black vibrates. On dark only, a link is a soft light blue - the primary mixed
@@ -603,4 +737,543 @@
 }
 .hub-footer-btn-sheet {
   min-height: 44px;
+}
+
+/* ═══ Unified Z-Index Scale & Portal Overlays (sidebar, popovers, modals) ═══════════════════════════════════════════ */
+@layer components {
+.imp-portal-popover {
+  position: fixed;
+  z-index: 60;
+  max-width: calc(100vw - 16px);
+  max-height: min(76vh, 540px);
+  border-radius: var(--imp-radius-lg, 12px);
+  border: 1px solid color-mix(in srgb, var(--imp-color-border) 38%, transparent);
+  background-color: var(--imp-color-surface-overlay, var(--imp-color-surface-1));
+  box-shadow: 0 14px 36px -8px rgb(0 0 0 / 0.36), 0 2px 10px -2px rgb(0 0 0 / 0.16);
+}
+.imp-modal-layer {
+  z-index: 70;
+}
+.imp-sticky-date {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background-color: var(--imp-color-surface-1);
+}
+
+/* ═══ Sidebar Date Dividers & Hover Metadata ════════════════════════════════════════════════════════════════════════ */
+.sidebar-date-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.5rem 0.25rem;
+}
+.sidebar-date-divider-rule {
+  flex: 1 1 0%;
+  height: 1px;
+  background-color: color-mix(in srgb, var(--imp-color-border-subtle) 75%, transparent);
+}
+.sidebar-hover-time {
+  font-variant-numeric: tabular-nums;
+  border-radius: var(--imp-radius-sm, 6px);
+  padding: 0 0.25rem;
+  color: var(--imp-color-text-subtle, var(--imp-color-text-muted));
+}
+.sidebar-pin-left {
+  border-radius: var(--imp-radius-sm, 6px);
+  transition: background-color var(--imp-duration-fast, 120ms), color var(--imp-duration-fast, 120ms);
+}
+.sidebar-pin-left:hover {
+  background-color: color-mix(in srgb, var(--imp-color-primary) 14%, transparent);
+}
+.sidebar-shared-left {
+  border-radius: var(--imp-radius-sm, 6px);
+  transition: background-color var(--imp-duration-fast, 120ms), color var(--imp-duration-fast, 120ms);
+}
+.sidebar-shared-left:hover {
+  background-color: color-mix(in srgb, var(--imp-color-primary) 14%, transparent);
+}
+
+/* Project cloud sync hover indicator */
+.project-cloud-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  padding: 2px;
+  transition: opacity var(--imp-duration-fast, 120ms);
+}
+
+/* Project Back button (ProjectHome & Sidebar project mode) */
+.project-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 2rem;
+  padding: 0 0.625rem;
+  border-radius: var(--imp-radius-md, 8px);
+  border: 1px solid var(--imp-color-border-subtle);
+  background-color: var(--imp-color-surface-card, var(--imp-color-surface-2));
+  color: var(--imp-color-text);
+  transition: background-color var(--imp-duration-fast, 120ms), border-color var(--imp-duration-fast, 120ms);
+}
+.project-back-btn:hover {
+  border-color: var(--imp-color-border-strong);
+  background-color: color-mix(in srgb, var(--imp-color-surface-card, var(--imp-color-surface-2)), var(--imp-color-text) 7%);
+}
+
+}
+
+/* ═══ Live Agent Hover Status Pills (Working with green typing dots / Waiting / Attention) ═══════════════════════════ */
+@keyframes agent-work-dot {
+  0%, 80%, 100% {
+    transform: translateY(0);
+    opacity: 0.35;
+  }
+  40% {
+    transform: translateY(-2px);
+    opacity: 1;
+  }
+}
+@keyframes agent-pulse-ring {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+@layer components {
+.agent-hover-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.agent-hover-pill-work {
+  color: var(--imp-color-success);
+  background-color: color-mix(in srgb, var(--imp-color-success) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--imp-color-success) 32%, transparent);
+}
+.agent-hover-pill-wait {
+  color: var(--imp-color-warning);
+  background-color: color-mix(in srgb, var(--imp-color-warning) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--imp-color-warning) 35%, transparent);
+}
+.agent-hover-pill-fail {
+  color: var(--imp-color-danger);
+  background-color: color-mix(in srgb, var(--imp-color-danger) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--imp-color-danger) 35%, transparent);
+}
+.agent-work-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.agent-work-dots > span {
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 9999px;
+  background-color: var(--imp-color-success);
+  animation: agent-work-dot 1.15s infinite ease-in-out;
+}
+.agent-work-dots > span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.agent-work-dots > span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+.agent-wait-beacon {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: var(--imp-color-warning);
+  animation: agent-pulse-ring 1.6s infinite ease-in-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-work-dots > span,
+  .agent-wait-beacon {
+    animation: none;
+  }
+}
+
+/* ═══ Composer Mode & Model Popover + Folder Attach/Detach Guide ═════════════════════════════════════════════════════ */
+.composer-mode-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.5rem 0.625rem;
+  border-radius: var(--imp-radius-md, 8px);
+  border: 1px solid transparent;
+  background-color: transparent;
+  text-align: left;
+  transition: background-color var(--imp-duration-fast, 120ms), border-color var(--imp-duration-fast, 120ms);
+}
+.composer-mode-card:hover {
+  background-color: color-mix(in srgb, var(--imp-color-surface-card, var(--imp-color-surface-2)) 85%, transparent);
+}
+.composer-mode-card-active {
+  border-color: color-mix(in srgb, var(--imp-color-primary) 45%, transparent);
+  background-color: color-mix(in srgb, var(--imp-color-primary) 10%, transparent);
+}
+.composer-section-divider {
+  height: 1px;
+  width: 100%;
+  background-color: var(--imp-color-border-subtle);
+}
+.folder-guide-box {
+  border-radius: var(--imp-radius-md, 8px);
+  border: 1px solid var(--imp-color-border-subtle);
+  background-color: var(--imp-color-surface-card, var(--imp-color-surface-2));
+}
+.folder-warn-box {
+  border-radius: var(--imp-radius-md, 8px);
+  border: 1px solid color-mix(in srgb, var(--imp-color-warning) 40%, transparent);
+  background-color: color-mix(in srgb, var(--imp-color-warning) 10%, transparent);
+}
+.popover-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.4rem 0.6rem;
+  border-radius: var(--imp-radius-sm, 6px);
+  font-size: 12px;
+  color: var(--imp-color-text);
+  text-align: left;
+  transition: background-color var(--imp-duration-fast, 120ms);
+}
+.popover-menu-item:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--imp-color-surface-card, var(--imp-color-surface-2)) 90%, var(--imp-color-text) 6%);
+}
+.popover-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.popover-menu-item-danger {
+  color: var(--imp-color-danger);
+}
+.popover-menu-item-danger:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--imp-color-danger) 12%, transparent);
+}
+
+/* ═══ Right Inspector Sidebar (Execution Plan, Workspace, Collaboration — collapsible on demand) ═════════════════════ */
+.agent-right-sidebar {
+  width: 19rem;
+  border-left: 1px solid var(--imp-color-border-subtle);
+  background-color: var(--imp-color-surface-1);
+}
+@media (min-width: 1280px) {
+  .agent-right-sidebar {
+    width: 20.5rem;
+  }
+}
+.agent-right-sidebar-mobile-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  background-color: rgb(0 0 0 / 0.42);
+  backdrop-filter: blur(2px);
+}
+.agent-right-sidebar-mobile-sheet {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 50;
+  width: min(90vw, 21rem);
+  border-left: 1px solid var(--imp-color-border);
+  background-color: var(--imp-color-surface-1);
+  box-shadow: var(--imp-shadow-xl, -12px 0 36px rgb(0 0 0 / 0.36));
+}
+.agent-right-sidebar-section {
+  border-radius: var(--imp-radius-lg, 12px);
+  border: 1px solid var(--imp-color-border-subtle);
+  background-color: var(--imp-color-surface-card, var(--imp-color-surface-2));
+}
+.agent-right-sidebar-progress-track {
+  height: 4px;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: color-mix(in srgb, var(--imp-color-border-subtle) 85%, transparent);
+}
+.agent-right-sidebar-progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background-color: var(--imp-color-primary);
+  transition: width 220ms ease-out;
+}
+.plan-step-row {
+  border-radius: var(--imp-radius-md, 8px);
+  border: 1px solid transparent;
+  transition: background-color var(--imp-duration-fast, 120ms), border-color var(--imp-duration-fast, 120ms);
+}
+.plan-step-row-active {
+  border-color: color-mix(in srgb, var(--imp-color-primary) 42%, transparent);
+  background-color: color-mix(in srgb, var(--imp-color-primary) 10%, transparent);
+}
+.plan-step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.375rem;
+  height: 1.125rem;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--imp-color-border-subtle);
+  background-color: var(--imp-color-surface-card, var(--imp-color-surface-2));
+  color: var(--imp-color-text-muted);
+}
+.plan-step-badge-active {
+  border-color: color-mix(in srgb, var(--imp-color-primary) 45%, transparent);
+  background-color: color-mix(in srgb, var(--imp-color-primary) 14%, transparent);
+  color: var(--imp-color-primary);
+}
+
+/* ═══ Sidebar Date Filter Pills & Clean Project Row ══════════════════════════════════════════════════════════════════ */
+.sidebar-date-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.15rem 0.45rem;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  border: 1px solid transparent;
+  color: var(--imp-color-text-muted);
+  transition: background-color var(--imp-duration-fast, 120ms), color var(--imp-duration-fast, 120ms), border-color var(--imp-duration-fast, 120ms);
+}
+.sidebar-date-pill:hover {
+  color: var(--imp-color-text);
+  background-color: color-mix(in srgb, var(--imp-color-surface-card, var(--imp-color-surface-2)) 85%, transparent);
+}
+.sidebar-date-pill-active {
+  color: var(--imp-color-primary);
+  border-color: color-mix(in srgb, var(--imp-color-primary) 40%, transparent);
+  background-color: color-mix(in srgb, var(--imp-color-primary) 12%, transparent);
+}
+.sidebar-inline-rename {
+  border-radius: var(--imp-radius-md, 8px);
+  border: 1px solid color-mix(in srgb, var(--imp-color-primary) 45%, transparent);
+  background-color: var(--imp-color-surface-card, var(--imp-color-surface-2));
+}
+.sidebar-project-picker-box {
+  border-radius: var(--imp-radius-md, 8px);
+  background-color: color-mix(in srgb, var(--imp-color-surface-0) 55%, transparent);
+}
+.sidebar-popover-danger-box {
+  border-radius: var(--imp-radius-md, 8px);
+  border: 1px solid color-mix(in srgb, var(--imp-color-danger) 38%, transparent);
+  background-color: color-mix(in srgb, var(--imp-color-danger) 10%, transparent);
+}
+.sidebar-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--imp-radius-sm, 6px);
+  color: var(--imp-color-text-muted);
+  transition: background-color var(--imp-duration-fast, 120ms), color var(--imp-duration-fast, 120ms);
+}
+.sidebar-icon-btn:hover {
+  color: var(--imp-color-text);
+  background-color: color-mix(in srgb, var(--imp-color-surface-card, var(--imp-color-surface-2)) 90%, var(--imp-color-text) 8%);
+}
+.sidebar-icon-btn-active {
+  color: var(--imp-color-primary);
+  background-color: color-mix(in srgb, var(--imp-color-primary) 14%, transparent);
+}
+.sidebar-project-trigger {
+  position: relative;
+  height: 2rem;
+  min-height: 2rem;
+  overflow: hidden;
+  border-radius: var(--imp-radius-md, 8px);
+  transition: background-color var(--imp-duration-fast, 120ms);
+}
+.sidebar-project-trigger:hover {
+  background-color: color-mix(in srgb, var(--imp-color-surface-card, var(--imp-color-surface-2)) 88%, var(--imp-color-text) 5%);
+}
+.sidebar-project-trigger-active {
+  background-color: color-mix(in srgb, var(--imp-color-primary) 12%, transparent);
+}
+.sidebar-item-row-inner {
+  position: relative;
+  height: 1.75rem;
+  min-height: 1.75rem;
+  overflow: hidden;
+}
+.sidebar-hover-actions {
+  position: absolute;
+  right: 0.25rem;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  padding-left: 1rem;
+  border-radius: var(--imp-radius-sm, 6px);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--imp-color-surface-1) 32%,
+    var(--imp-color-surface-1) 100%
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--imp-duration-fast, 120ms);
+}
+.group:hover .sidebar-hover-actions,
+.group:focus-within .sidebar-hover-actions,
+.sidebar-hover-actions-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+.sidebar-project-trigger:hover .sidebar-hover-actions,
+.sidebar-project-trigger:focus-within .sidebar-hover-actions {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--imp-color-surface-card, var(--imp-color-surface-2)) 94%, var(--imp-color-text) 5%) 32%,
+    color-mix(in srgb, var(--imp-color-surface-card, var(--imp-color-surface-2)) 94%, var(--imp-color-text) 5%) 100%
+  );
+}
+.sidebar-project-trigger-active .sidebar-hover-actions {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--imp-color-primary) 16%, var(--imp-color-surface-1)) 32%,
+    color-mix(in srgb, var(--imp-color-primary) 16%, var(--imp-color-surface-1)) 100%
+  );
+}
+.sidebar-rest-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+  transition: opacity var(--imp-duration-fast, 120ms);
+}
+.group:hover .sidebar-rest-slot-hide-hover,
+.group:focus-within .sidebar-rest-slot-hide-hover {
+  opacity: 0;
+  pointer-events: none;
+}
+.imp-portal-popover-wide {
+  width: 22rem;
+}
+.imp-portal-popover-md {
+  width: 18rem;
+}
+.imp-portal-popover-sm {
+  width: 14rem;
+}
+}
+
+/* Dynamic translucent top bar for chat & agent panes (frost glass + scroll elevation) */
+.chat-dynamic-header {
+  background: color-mix(in srgb, var(--imp-bg-panel) 78%, transparent);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  border-bottom: 1px solid color-mix(in srgb, var(--imp-border-subtle) 55%, transparent);
+  transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.chat-dynamic-header-scrolled {
+  background: color-mix(in srgb, var(--imp-bg-panel) 90%, transparent);
+  border-bottom-color: var(--imp-border-default);
+  box-shadow: 0 4px 16px -8px color-mix(in srgb, var(--imp-text-primary) 16%, transparent);
+}
+
+/* Canonical workspace breadcrumbs for Chat, Agent & Project Dashboard headers */
+.workspace-breadcrumb {
+  color: var(--imp-color-text-muted);
+  line-height: 1.3;
+}
+.workspace-breadcrumb-link {
+  max-width: 140px;
+  padding: 0.15rem 0.375rem;
+  border-radius: var(--imp-radius-sm, 6px);
+  color: var(--imp-color-text-muted);
+  transition: background-color var(--imp-duration-fast, 120ms), color var(--imp-duration-fast, 120ms);
+}
+.workspace-breadcrumb-link:hover {
+  color: var(--imp-color-text);
+  background-color: color-mix(in srgb, var(--imp-color-surface-card, var(--imp-color-surface-2)) 88%, var(--imp-color-text) 6%);
+}
+.workspace-breadcrumb-ancestor {
+  max-width: 140px;
+  padding: 0.15rem 0.25rem;
+  color: var(--imp-color-text-muted);
+}
+.workspace-breadcrumb-current {
+  max-width: 180px;
+  padding: 0.15rem 0.25rem;
+  color: var(--imp-color-text);
+}
+@media (min-width: 640px) {
+  .workspace-breadcrumb-link,
+  .workspace-breadcrumb-ancestor {
+    max-width: 180px;
+  }
+  .workspace-breadcrumb-current {
+    max-width: 280px;
+  }
+}
+.project-home-summary {
+  max-width: 260px;
+}
+
+/* Smooth reveal when attaching a folder transforms simple chat composer into full Agent Prompt Field */
+@keyframes impComposerToolbarReveal {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.agent-composer-toolbar-enter {
+  animation: impComposerToolbarReveal 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* Canonical question & decision box for Steering Bar and Main Dashboard waiting agents */
+.steering-question-box {
+  background: color-mix(in srgb, var(--imp-status-warning) 8%, var(--imp-bg-surface));
+  border: 1px solid color-mix(in srgb, var(--imp-status-warning) 28%, var(--imp-border-default));
+  border-radius: var(--imp-radius-lg, 12px);
+}
+
+/* Canonical incoming share invitation card in Security Center */
+.incoming-share-card {
+  background: var(--imp-bg-surface);
+  border: 1px solid var(--imp-border-default);
+  border-radius: var(--imp-radius-lg, 12px);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.incoming-share-card:hover {
+  border-color: var(--imp-border-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-dynamic-header,
+  .agent-composer-toolbar-enter {
+    animation: none;
+    transition: none;
+  }
 }

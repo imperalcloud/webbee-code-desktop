@@ -28,6 +28,8 @@ import {
   Smartphone,
   Trash2,
   Loader2,
+  Share2,
+  Users,
 } from 'lucide-react';
 import { invokeCommand } from '../../lib/bridge';
 import { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL, isValidGatewayUrl } from '../../lib/imperalConfig';
@@ -40,10 +42,18 @@ import {
 import {
   formatIsoShort,
   formatUnixRelative,
+  isPreviewRuntime,
   UiBadge,
   UiEmpty,
   useI18n,
 } from '../../lib/ui-helpers';
+import { ShareModal } from '../coworking/ShareModal';
+import {
+  getDefaultCentralShareTransport,
+  saveLocalShares,
+  syncCloudShares,
+  type CloudSharesSyncMode,
+} from '../coworking/centralShareStore';
 import { ByollmTab } from '../byollm/ByollmTab';
 import {
   VOICE_SPEED_OPTIONS,
@@ -54,7 +64,7 @@ import {
   normalizeVoiceSpeed,
   type VoicePlaybackSpeed,
 } from '../mobile/mobileVoice';
-import type { AgentMode, DesktopSettings, ModelTier, SystemResourcesInfo, ThemeMode, UserAccount, VoiceOption, VoiceReplyPref } from '@imperal/ui-kit/work';
+import type { AgentMode, CloudAgency, CloudRole, CloudShareRecord, DesktopSettings, ModelTier, SystemResourcesInfo, ThemeMode, UserAccount, VoiceOption, VoiceReplyPref } from '@imperal/ui-kit/work';
 import { Button, Checkbox, Input, ListRow, SegmentedControl, Select, Slider } from '@imperal/ui-kit/controls';
 
 export type SettingsSection =
@@ -160,6 +170,45 @@ export function SettingsTab({
 
   // Host Machine Resources (RAM / CPU cores / OS)
   const [sysResources, setSysResources] = useState<SystemResourcesInfo | null>(null);
+
+  // Centralized Account Sharing (POST/GET /v1/shares with resource_type='account', resource_id=uid)
+  const [accountShareOpen, setAccountShareOpen] = useState(false);
+  const [accountShares, setAccountShares] = useState<CloudShareRecord[]>([]);
+  const [accountSharesSyncMode, setAccountSharesSyncMode] = useState<CloudSharesSyncMode | null>(null);
+  const [accountAgencies, setAccountAgencies] = useState<CloudAgency[]>([]);
+  const [accountRoles, setAccountRoles] = useState<CloudRole[]>([]);
+
+  const accountResourceId = (user?.imperal_id || user?.user_id || '').trim();
+  const loadAccountShares = useCallback(async () => {
+    if (isPreviewRuntime()) {
+      setAccountSharesSyncMode('cloud');
+      return;
+    }
+    const transport = getDefaultCentralShareTransport();
+    const [shareRes, agenciesRes, rolesRes] = await Promise.all([
+      syncCloudShares(transport),
+      transport.listAgencies().catch(() => [] as CloudAgency[]),
+      transport.listRoles().catch(() => [] as CloudRole[]),
+    ]);
+    setAccountSharesSyncMode(shareRes.mode);
+    setAccountShares(shareRes.shares);
+    setAccountAgencies(agenciesRes);
+    setAccountRoles(rolesRes);
+  }, []);
+
+  useEffect(() => {
+    if (section === 'account' || accountShareOpen) {
+      void loadAccountShares();
+    }
+  }, [section, accountShareOpen, loadAccountShares]);
+
+  const activeAccountSharesCount = accountShares.filter(
+    (s) =>
+      s.resource_type === 'account' &&
+      s.resource_id === accountResourceId &&
+      s.direction !== 'incoming' &&
+      !['revoked', 'declined', 'expired'].includes(String(s.status || ''))
+  ).length;
 
   // Voice preferences
   const [voices, setVoices] = useState<VoiceOption[]>([]);
@@ -648,6 +697,37 @@ export function SettingsTab({
                     {tx('settingsTab.webbee_desktop_shares_the_same')}
                   </p>
                 </div>
+
+                {accountResourceId && (
+                  <div className="surface border p-5" data-testid="settings-account-sharing-card">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 text-sm font-semibold text-body">
+                          <Users className="h-4 w-4 shrink-0" />
+                          <span>{tx('settingsTab.account_sharing_title')}</span>
+                          {activeAccountSharesCount > 0 && (
+                            <span className="badge badge-primary text-2xs py-0.5 font-mono">
+                              {activeAccountSharesCount}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted mt-1 leading-relaxed">
+                          {tx('settingsTab.account_sharing_desc')}
+                        </p>
+                      </div>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        data-testid="settings-share-account-btn"
+                        onClick={() => setAccountShareOpen(true)}
+                        className="shrink-0"
+                      >
+                        <Share2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>{tx('settingsTab.account_sharing_btn')}</span>
+                      </Button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="notice notice-danger p-5">
                   <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1799,6 +1879,49 @@ export function SettingsTab({
           </div>
         </div>
       </div>
+
+      <ShareModal
+        open={accountShareOpen}
+        target={
+          accountResourceId
+            ? {
+                resource_type: 'account',
+                resource_id: accountResourceId,
+                resource_label: user?.nickname || user?.email || accountResourceId,
+                subtitle: user?.email || undefined,
+              }
+            : null
+        }
+        shares={accountShares}
+        syncMode={accountSharesSyncMode}
+        agencies={accountAgencies}
+        roles={accountRoles}
+        onClose={() => setAccountShareOpen(false)}
+        onShareCreated={(created, mode) => {
+          setAccountSharesSyncMode(mode);
+          setAccountShares((prev) => {
+            const next = [created, ...prev.filter((s) => s.id !== created.id)];
+            if (!isPreviewRuntime()) saveLocalShares(next);
+            return next;
+          });
+        }}
+        onShareUpdated={(updated, mode) => {
+          setAccountSharesSyncMode(mode);
+          setAccountShares((prev) => {
+            const next = prev.map((s) => (s.id === updated.id ? updated : s));
+            if (!isPreviewRuntime()) saveLocalShares(next);
+            return next;
+          });
+        }}
+        onShareDeleted={(shareId, mode) => {
+          setAccountSharesSyncMode(mode);
+          setAccountShares((prev) => {
+            const next = prev.filter((s) => s.id !== shareId);
+            if (!isPreviewRuntime()) saveLocalShares(next);
+            return next;
+          });
+        }}
+      />
     </div>
   );
 }

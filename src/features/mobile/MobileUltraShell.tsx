@@ -21,6 +21,7 @@ import type { ResolvedLocale } from '../../lib/ui-helpers';
 import { UnifiedSecurityCenter } from '@imperal/ui-kit/work';
 import { CountBadge, IconButton, ListRow } from '@imperal/ui-kit/controls';
 import { UnifiedSessionsHubDesktop } from '../../components/UnifiedSessionsHubDesktop';
+import { requestOpenAgentChat } from '../../lib/openAgentRequest';
 import { useVerificationCenter } from '../verification/useVerificationCenter';
 import { MobileSheet } from './MobileSheet';
 import { MobileVoiceOverlay } from './MobileVoiceOverlay';
@@ -278,6 +279,10 @@ export const MobileUltraShell: React.FC<MobileUltraShellProps> = ({
             variant="sheet"
             refreshing={vc.refreshing}
             onRefresh={() => vc.refresh()}
+            onOpenAgentChat={(agent) => {
+              setActiveSheet(null);
+              if (agent?.id) requestOpenAgentChat(agent.id);
+            }}
             onOpenPendingControl={() => setActiveSheet('security')}
             pendingAttentionCount={securityBadge}
             pendingConfirmations={vc.pendingConfirmations}

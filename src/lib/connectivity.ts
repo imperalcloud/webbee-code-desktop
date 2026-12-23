@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react';
 import { gatewayFetch } from './bridge';
 import { api } from './api';
+import { isPreviewRuntime } from './ui-helpers';
 
 export type Connectivity = 'online' | 'reconnecting' | 'offline';
 
@@ -37,6 +38,11 @@ export function nextState(ok: boolean, failuresInRow: number, systemOnline: bool
 }
 
 async function beat() {
+  if (isPreviewRuntime()) {
+    failures = 0;
+    set('online');
+    return;
+  }
   const systemOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
   let ok = false;
   if (systemOnline) {

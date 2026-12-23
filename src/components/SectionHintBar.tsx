@@ -4,12 +4,12 @@ import { useI18n } from '../lib/ui-helpers';
 import type { NavSection } from '@imperal/ui-kit/work';
 import { IconButton } from '@imperal/ui-kit/controls';
 
-const DISMISSED_KEY = 'webbee_desktop_dismissed_hints_v1';
+const SHOWN_KEY = 'webbee_desktop_shown_hints_v1';
 
-function readDismissed(): Record<string, boolean> {
+function readShown(): Record<string, boolean> {
   if (typeof window === 'undefined') return {};
   try {
-    const raw = window.localStorage.getItem(DISMISSED_KEY);
+    const raw = window.localStorage.getItem(SHOWN_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {};
@@ -18,10 +18,10 @@ function readDismissed(): Record<string, boolean> {
   }
 }
 
-function writeDismissed(next: Record<string, boolean>): void {
+function writeShown(next: Record<string, boolean>): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(DISMISSED_KEY, JSON.stringify(next));
+    window.localStorage.setItem(SHOWN_KEY, JSON.stringify(next));
   } catch {
     // ignore storage errors
   }
@@ -67,31 +67,32 @@ export const SECTION_HINTS: Partial<Record<NavSection, SectionHintCopy>> = {
 };
 
 export function useSectionHints() {
-  const [dismissed, setDismissed] = useState<Record<string, boolean>>(() => readDismissed());
+  // Hints stay hidden by default so the workspace opens clean and quiet; the header "?" toggles them on demand.
+  const [shown, setShown] = useState<Record<string, boolean>>(() => readShown());
 
-  const isDismissed = (nav: NavSection) => Boolean(dismissed[nav]);
+  const isDismissed = (nav: NavSection) => !shown[nav];
 
   const dismiss = (nav: NavSection) => {
-    setDismissed((prev) => {
-      const next = { ...prev, [nav]: true };
-      writeDismissed(next);
+    setShown((prev) => {
+      if (!prev[nav]) return prev;
+      const next = { ...prev };
+      delete next[nav];
+      writeShown(next);
       return next;
     });
   };
 
   const restore = (nav: NavSection) => {
-    setDismissed((prev) => {
-      if (!prev[nav]) return prev;
-      const next = { ...prev };
-      delete next[nav];
-      writeDismissed(next);
+    setShown((prev) => {
+      const next = { ...prev, [nav]: true };
+      writeShown(next);
       return next;
     });
   };
 
   const toggle = (nav: NavSection) => {
-    if (dismissed[nav]) restore(nav);
-    else dismiss(nav);
+    if (shown[nav]) dismiss(nav);
+    else restore(nav);
   };
 
   return { isDismissed, dismiss, restore, toggle };

@@ -1,6 +1,7 @@
 import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
 import { DEFAULT_DESKTOP_SETTINGS } from '../../lib/imperalConfig';
 import { AgentReplyBox } from '../../components/AgentReplyBox';
+import { TwoStepGateControl } from '../../components/TwoStepGateControl';
 import { canReleaseOnThisDevice } from '../../lib/deviceRelease';
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
 import { useStickToBottom } from '@imperal/ui-kit/work';
@@ -13,7 +14,7 @@ function withFileNames(text: string, files?: AgentFileRef[]): string {
 }
 import { useExclusivePopover } from '@imperal/ui-kit/work';
 import { DEPLOY_AGENT_EVENT, takeDeployAgentRequest } from '../../lib/deployAgentRequest';
-import { SidebarSectionHeader, sidebarRowClass, sidebarSectionClass, useSectionOpen } from '@imperal/ui-kit/shell';
+import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '@imperal/ui-kit/shell';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   DFileUpload,
@@ -28,14 +29,15 @@ import {
   Globe,
   Send as SendIcon,
   FolderGit2,
-  Volume2,
-  VolumeX,
-  Trash2,
-  Pencil,
   Check,
   X,
   FolderOpen,
+  FolderCode,
+  Cloud,
+  PanelLeftClose,
   PanelLeftOpen,
+  PanelRightOpen,
+  PanelRightClose,
   Paperclip,
   Hash,
   Copy,
@@ -45,14 +47,9 @@ import {
   Clock,
   Folder,
   FolderPlus,
-  Pin,
   Share2,
   Users,
-  ShieldCheck,
-  Network,
   Download,
-  Laptop,
-  Cloud,
 } from 'lucide-react';
 import type { CloudAgency, CloudRole, CloudShareRecord, FilePlace, ShareRight } from '@imperal/ui-kit/work';
 import {
@@ -87,19 +84,20 @@ import {
 } from '../../lib/notifications';
 import { useI18n, formatIsoShort, formatIsoExact, formatMessageTime, isPreviewRuntime } from '../../lib/ui-helpers';
 import { ChatErrorLine } from '@imperal/ui-kit/work';
-import { StartNewDialog } from '../../components/StartNewDialog';
 import { ProjectHome } from './ProjectHome';
+import { WorkspaceBreadcrumb } from '../../components/WorkspaceBreadcrumb';
 import { KitButton } from '@imperal/ui-kit/shell';
 import { EmptyActions } from '@imperal/ui-kit/work';
 import { AddAgentToProjectDialog } from '../../components/AddAgentToProjectDialog';
+import { AttachedResourceRow } from '../../components/AttachedResourceRow';
 import { NewProjectDialog } from '../../components/NewProjectDialog';
 import { getProjectFolder, setProjectFolder } from '../../lib/projectFolders';
-import { HiveCell, type Resident } from '@imperal/ui-kit/work';
+import { type Resident } from '@imperal/ui-kit/work';
 import { accountTotals } from '../../lib/sessionTotals';
 
 /** steps the cloud asks for itself, not the agent's work: refreshing the code index */
 const isCloudBookkeeping = (tool: string) => /^intel_sync_(local|remote)$/.test(tool);
-import { agentDisplayName, agentStateWord, agentWhere, isPersonChat } from '@imperal/ui-kit/work';
+import { agentDisplayName, agentWhere, isPersonChat } from '@imperal/ui-kit/work';
 import { HiveHome } from '@imperal/ui-kit/work';
 import { useLiveCenterOptional } from '../verification/LiveCenter';
 import {
@@ -107,7 +105,12 @@ import {
   requestOpenAgent,
   takeOpenAgentChatRequest,
 } from '../../lib/openAgentRequest';
-import { LiveAgentCard } from '../../components/LiveAgentCard';
+import { RemoteAgentSteeringBar } from '../../components/RemoteAgentSteeringBar';
+import {
+  buildSyntheticAgentConversation,
+  findLiveRemoteAgent,
+  resolveObservedRemoteAgent,
+} from '../../lib/remoteAgentSteering';
 import {
   classifyAgentLocation,
   resolveAgentCategory,
@@ -120,7 +123,15 @@ import { CHAT_COLUMN } from '@imperal/ui-kit/work';
 import { AgentMessageCard } from '@imperal/ui-kit/work';
 import { ChatBubble } from '@imperal/ui-kit/work';
 import { CloudSyncBadge } from '@imperal/ui-kit/shell';
-import { ProjectRow } from '@imperal/ui-kit/shell';
+import { SidebarProjectRow } from '../../components/SidebarProjectRow';
+import { SidebarItemRow, type SidebarItemStatus } from '../../components/SidebarItemRow';
+import { AgentRightSidebar } from '../../components/AgentRightSidebar';
+import {
+  groupItemsByDateBucket,
+  matchesDateRangeFilter,
+  type DateBucketKey,
+  type DateRangeFilter,
+} from '../../lib/sidebarDateGroups';
 import { ChatLoadingPlaceholder } from '../../components/ChatLoadingPlaceholder';
 import { MessageMetaRow, readMessageMeta } from '@imperal/ui-kit/work';
 import { MessageKindChip, isFailedKind, messageKind } from '@imperal/ui-kit/work';
@@ -147,7 +158,6 @@ import {
   buildChannelGroups,
   classifyConversationChannel,
   messageOriginPhrase,
-  originHint,
   originPhrase,
 } from '../../lib/channelGroups';
 
@@ -156,7 +166,9 @@ function getChannelLabel(conv: Partial<ConversationSummary> & Record<string, unk
 }
 import { useOptionalDesktopShell } from '@imperal/ui-kit/shell';
 import {
+  cloudMessagesToTimeline,
   createLocalAgentSession,
+  findLocalAgentByConversationId,
   loadPersistedAgentSessions,
   savePersistedAgentSessions,
   type AgentSessionRuntimeState,
@@ -570,20 +582,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const pendingNotificationConvIdRef = useRef<string | null>(null);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [search, setSearch] = useState('');
+  const [dateFilter, setDateFilter] = useState<DateRangeFilter>('all');
   // the search sits folded as an icon by "Start new" (owner 12-16); it unfolds with its source filter
   const [searchOpen, setSearchOpen] = useState(false);
-  // clipped only while it slides; once open the source menu may hang over the list below
-  const [searchUnfolded, setSearchUnfolded] = useState(false);
   const searchFieldRef = useRef<HTMLInputElement>(null);
-  const searchActive = search.trim() !== '' || selectedRoomId !== 'all';
+  const searchActive = search.trim() !== '' || selectedRoomId !== 'all' || dateFilter !== 'all';
   const closeSearch = () => {
-    setSearchUnfolded(false);
     setSearchOpen(false);
     setSearch('');
+    setDateFilter('all');
     setSelectedRoomId('all');
     setSurfaceMenuOpen(false);
   };
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
+  const [chatHeaderScrolled, setChatHeaderScrolled] = useState(false);
+  const [chatRightSidebarOpen, setChatRightSidebarOpen] = useState(false);
+  const [renamingHeaderConv, setRenamingHeaderConv] = useState(false);
+  const [headerConvDraft, setHeaderConvDraft] = useState('');
 
   // Integrated Webbee Code local/remote isolated agent sessions (Desktop only when enableLocalCoding=true)
   const [agentSessions, setAgentSessionsRaw] = useState<AgentSessionRuntimeState[]>(() => {
@@ -674,12 +690,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [, setTurnCreditsUsed] = useState<number | null>(null);
 
   // Rename / edit / delete / projects / pin state
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editTitle, setEditTitle] = useState('');
-  const [deletingConvId, setDeletingConvId] = useState<string | null>(null);
   const [, setDeletingProjectId] = useState<string | null>(null);
-  const [deletingAgentId, setDeletingAgentId] = useState<string | null>(null);
-  const [assigningProjectConvId, setAssigningProjectConvId] = useState<string | null>(null);
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>((): Record<string, boolean> => {
     if (isPreviewRuntime()) {
       return { proj_preview_product: true, proj_preview_infra: true };
@@ -776,10 +787,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   );
   const [shareModalTarget, setShareModalTarget] = useState<ShareTarget | null>(null);
   const [addAgentProject, setAddAgentProject] = useState<{ id: string; name: string } | null>(null);
-  // the "Start new" choice window (chat or agent)
-  const [startNewOpen, setStartNewOpen] = useState(false);
   // the agent dragged onto a project: the add window opens with it already picked
   const [addAgentPreselect, setAddAgentPreselect] = useState<string | null>(null);
+  // ref to handleSendText so a folder-less local agent seamlessly routes through the single cloud turn pipeline
+  const sendCloudTextRef = useRef<((rawText: string) => Promise<void>) | null>(null);
 
   // Voice playback & reply preference state
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
@@ -1545,6 +1556,29 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   const handleConfirmDeployAgent = useCallback(() => {
     if (!enableLocalCoding) return;
+    // Universal Agent: without a local folder, create a lightweight cloud agent right inside the target project.
+    if (!deployModalFolder) {
+      const targetProj = deployChatProject;
+      const customTitle = deployModalTitle.trim();
+      setDeployChatProject(null);
+      setShowDeployAgentModal(false);
+      setDrawerOpen(false);
+      if (targetProj) {
+        setExpandedProjects((prev) => ({ ...prev, [targetProj.id]: true }));
+        setSelectedProjectId(targetProj.id);
+        setActiveAgentId(null);
+        void handleCreateNewChat(
+          customTitle || tx('conversationsView.chat', { name: targetProj.name }),
+          targetProj.id
+        );
+        return;
+      }
+      setActiveAgentId(null);
+      if (!lockedChatProjectId) setSelectedProjectId(null);
+      setSelectedConv(null);
+      setMessages([]);
+      return;
+    }
     const nextSession = createLocalAgentSession(
       agentSessionsRef.current.length + 1,
       { ...effectiveSettings, default_agent_mode: deployModalMode },
@@ -1555,13 +1589,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     // turn, when the cloud knows the agent (a grant before that is refused: "share only with your own agents")
     if (deployChatProject) {
       nextSession.joinProject = { id: deployChatProject.id, name: deployChatProject.name, right: 'work' };
+      setExpandedProjects((prev) => ({ ...prev, [deployChatProject.id]: true }));
       setDeployChatProject(null);
     }
     setAgentSessions((prev) => [nextSession, ...prev]);
     setActiveAgentId(nextSession.id);
     setShowDeployAgentModal(false);
     setDrawerOpen(false);
-  }, [enableLocalCoding, effectiveSettings, deployModalMode, deployModalFolder, deployModalTitle, deployChatProject]);
+  }, [enableLocalCoding, effectiveSettings, deployModalMode, deployModalFolder, deployModalTitle, deployChatProject, lockedChatProjectId]);
 
   const handleDeployNewAgent = useCallback(
     (projectOverride?: WorkspaceProject | null) => {
@@ -1569,10 +1604,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     },
     [handleOpenDeployModal]
   );
-
-  const handleDeployAgentInPickedFolder = useCallback(async () => {
-    handleOpenDeployModal();
-  }, [handleOpenDeployModal]);
 
   // a request from another screen (Agents room "New agent") opens the deploy agent modal
   useEffect(() => {
@@ -1613,6 +1644,30 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       }));
     },
     [pickProjectFromOs, updateAgentSession]
+  );
+
+  /** Detach the local folder and switch this universal agent back to lightweight cloud mode. */
+  const handleDetachFolderFromAgent = useCallback(
+    (sessionId: string) => {
+      const target = agentSessionsRef.current.find((s) => s.id === sessionId);
+      if (!target || target.running) return;
+      onSelectProject?.(null);
+      if (target.conversationId) {
+        const linked = conversationsRef.current.find((c) => c.id === target.conversationId);
+        if (linked) {
+          setActiveAgentId(null);
+          setSelectedConv(linked);
+          setDrawerOpen(false);
+          return;
+        }
+      }
+      updateAgentSession(sessionId, (s) => ({
+        ...s,
+        project: null,
+        updatedAt: new Date().toISOString(),
+      }));
+    },
+    [onSelectProject, updateAgentSession]
   );
 
   const handleAgentRemoveQueued = useCallback(
@@ -1763,19 +1818,29 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       const boundProject = session.project;
       const rootPath = boundProject?.path;
       if (!rootPath) {
+        // Universal Agent without a local folder: route seamlessly through the single cloud agent pipeline
+        // instead of blocking the user with a "select a folder" error or duplicating SSE logic.
         updateAgentSession(sessionId, (s) => ({
           ...s,
           running: false,
-          timeline: [
-            ...s.timeline,
-            {
-              id: `note_no_folder_${Date.now()}`,
-              kind: 'error',
-              text: tx('conversationsView.select_a_project_folder_for'),
-              timestamp: Date.now(),
-            },
-          ],
+          timeline: s.timeline.slice(0, -1),
         }));
+        const linkedConv = session.conversationId
+          ? conversationsRef.current.find((c) => c.id === session.conversationId) ?? null
+          : null;
+        if (session.joinProject?.id) {
+          setSelectedProjectId(session.joinProject.id);
+        }
+        setActiveAgentId(null);
+        if (linkedConv) {
+          setSelectedConv(linkedConv);
+        } else {
+          setSelectedConv(null);
+          setMessages([]);
+        }
+        if (sendCloudTextRef.current) {
+          void sendCloudTextRef.current(text);
+        }
         return;
       }
 
@@ -1788,6 +1853,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             model_tier: session.modelTier || null,
             marathon: session.marathon,
             slot_id: session.slotId,
+            conversation_id: session.conversationId || null,
             kernel_notes: effectiveSettings.show_kernel_notes,
             file_refs: files && files.length ? files : null,
             surface: opts?.surface || null,
@@ -1961,7 +2027,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       const previewList = buildPreviewConversations();
       setRooms([]);
       setConversations(previewList);
-      setSelectedConv((prev) => prev || previewList[0] || null);
+      const viewParam =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('view')?.toLowerCase()
+          : null;
+      const initialConv =
+        viewParam === 'remote'
+          ? previewList.find((c) => c.id === 'preview_terminal_1') || previewList[1] || previewList[0] || null
+          : previewList[0] || null;
+      setSelectedConv((prev) => prev || initialConv);
       setError(null);
       setLoadingList(false);
       return;
@@ -2358,8 +2432,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     };
   }, [applyNotificationTarget]);
 
-  // 1-click open of any live agent from OS tray, Activity Hub, or left Agents sidebar:
-  // opens matching local Desktop agent tab first, else its cloud conversation thread, else Agents Room selected.
+  const liveAgentsRef = useRef<RichLiveAgent[]>(live?.agents ?? []);
+  liveAgentsRef.current = live?.agents ?? [];
+
+  // 1-click open of any live agent from OS tray, Activity Hub, or left sidebar:
+  // NEVER auto-redirect to Agent Room — open matching local Desktop agent tab first,
+  // else open its cloud conversation (existing or synthetic) right here with the RemoteAgentSteeringBar.
   const openLiveAgentById = useCallback(
     (agentId: string) => {
       const id = (agentId || '').trim();
@@ -2392,11 +2470,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         setDrawerOpen(false);
         return;
       }
-      requestOpenAgent(id);
-      if (onNavigate) onNavigate('agents');
-      else shell?.setActiveNav?.('agents');
+      const liveAgent = findLiveRemoteAgent(id, liveAgentsRef.current);
+      const synthetic = buildSyntheticAgentConversation(id, liveAgent);
+      setActiveAgentId(null);
+      if (!lockedChatProjectId) setSelectedProjectId(null);
+      setSelectedConv(synthetic);
+      setDrawerOpen(false);
     },
-    [enableLocalCoding, onNavigate, onSelectProject, shell]
+    [enableLocalCoding, lockedChatProjectId, onSelectProject]
   );
 
   useEffect(() => {
@@ -2424,6 +2505,22 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       setMessages([]);
     }
   }, [selectedConv?.id, loadMessages]);
+
+  // Default prompt field autofocus whenever any chat (or fresh draft) opens
+  useEffect(() => {
+    if (activeAgentId || selectedProjectId && !selectedConv) return;
+    if (renamingHeaderConv || creatingProject || showDeployAgentModal || Boolean(shareModalTarget) || telegramModalOpen) return;
+    const raf = window.requestAnimationFrame(() => {
+      const el = composerTextareaRef.current;
+      if (!el || el.disabled) return;
+      const activeEl = document.activeElement;
+      if (activeEl && activeEl !== document.body && activeEl !== el && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+        return;
+      }
+      el.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [selectedConv?.id, activeAgentId, selectedProjectId, renamingHeaderConv, creatingProject, showDeployAgentModal, shareModalTarget, telegramModalOpen]);
 
   // the one start of a new chat (owner 12-14: every button one function): the sidebar button, ⌘N, the menus and an
   // empty list's button all come here - an empty draft that becomes a chat on the first message
@@ -2583,23 +2680,52 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   useExclusivePopover('chats-source-filter', surfaceMenuOpen, () => setSurfaceMenuOpen(false), surfaceMenuRef);
   const [projectsOpen, toggleProjects] = useSectionOpen('chats.projects');
   const [agentsOpen, toggleAgents] = useSectionOpen('chats.agents');
-  const [chatsOpen, toggleChats] = useSectionOpen('chats.loose');
+
+  // Canonical machine identity SSoT for local-vs-cloud agent split (used by ShareModal picker & left sidebar)
+  const localAgentIdsForCtx = useMemo(() => {
+    const ids: string[] = [];
+    for (const s of enableLocalCoding ? agentSessions : []) {
+      if (s.id) ids.push(s.id);
+      if (s.remoteSessionId) ids.push(s.remoteSessionId);
+      if (s.activeRunId) ids.push(s.activeRunId);
+      const cid = agentCloudId(s);
+      if (cid) ids.push(cid);
+    }
+    return ids;
+  }, [enableLocalCoding, agentSessions]);
+  const localMachineCtx = useLocalMachineContext(localAgentIdsForCtx);
 
   const availableShareAgents = useMemo<ShareAgentOption[]>(() => {
     const out: ShareAgentOption[] = [];
     const seen = new Set<string>();
     for (const sess of agentSessions) {
-      const id = agentCloudId(sess);
+      const id = agentCloudId(sess) || sess.id;
       if (!id || seen.has(id)) continue;
       seen.add(id);
       out.push({
         id,
         label: sess.title || sess.project?.name || id,
         detail: sess.project?.name || sess.kind,
+        where: sess.project ? 'local' : 'cloud',
+        project: sess.project?.name || undefined,
+      });
+    }
+    for (const g of live?.agents ?? []) {
+      if (!g.id || seen.has(g.id)) continue;
+      if (isPersonChat(g) && !g.tandem && !g.access) continue;
+      seen.add(g.id);
+      const loc = classifyAgentLocation(g, localMachineCtx);
+      out.push({
+        id: g.id,
+        label: g.name || g.title || agentDisplayName(g) || g.id,
+        detail: g.projectInfo?.name || g.project || loc.machineLabel || loc.category,
+        where: loc.isLocal ? 'local' : 'cloud',
+        task: (g.current_activity || g.step || g.task || g.summary || '').trim() || undefined,
+        project: g.projectInfo?.name || g.project || undefined,
       });
     }
     return out;
-  }, [agentSessions]);
+  }, [agentSessions, live?.agents, localMachineCtx]);
 
   const handleCloudShareCreated = useCallback(
     (created: CloudShareRecord, mode: CloudSharesSyncMode) => {
@@ -2794,7 +2920,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     setConversations((prev) =>
       prev.map((c) => (c.id === convId ? { ...c, project_id: projectId } : c))
     );
-    setAssigningProjectConvId(null);
     if (isPreviewRuntime()) return;
     try {
       if (isTauriEnvironment()) {
@@ -2812,10 +2937,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
   };
 
-  const handleRenameConversation = async (convId: string) => {
-    const nextTitle = editTitle.trim();
+  const handleRenameConversation = async (convId: string, nextTitleOverride?: string) => {
+    const nextTitle = (nextTitleOverride ?? '').trim();
     if (!nextTitle) {
-      setEditingId(null);
       return;
     }
     try {
@@ -2837,8 +2961,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setEditingId(null);
     }
   };
 
@@ -2872,8 +2994,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setDeletingConvId(null);
     }
   };
 
@@ -2965,13 +3085,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     [voicePref]
   );
 
-  const handleCycleVoicePref = async () => {
-    const order: UnifiedTtsReplyMode[] = ['off', 'when_spoken', 'always'];
-    const idx = order.indexOf(voicePref.reply_mode as UnifiedTtsReplyMode);
-    const nextMode = order[(idx + 1) % order.length];
-    await handleSetVoiceReplyMode(nextMode);
-  };
-
   const handleSendText = useCallback(
     async (
       rawText: string,
@@ -3019,13 +3132,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       setLastTurnChips([]);
       setTurnCreditsUsed(null);
 
-      const folderContext = activeProject
-        ? `[Active local folder: ${activeProject.name} (${activeProject.path})]\n`
-        : '';
       const fallbackAttachNames = readyAttachments.length > 0
         ? readyAttachments.map((a) => a.name).join(', ')
         : attachments?.map((a) => a.name).join(', ') ?? '';
-      const outboundText = `${folderContext}${text || (readyAttachments.length > 0 ? `[Attached: ${fallbackAttachNames}]` : '')}`.trim();
+      const outboundText = (text || (readyAttachments.length > 0 ? `[Attached: ${fallbackAttachNames}]` : '')).trim();
 
       const displayAttachments = readyAttachments.length > 0
         ? `\n\n📎 ${readyAttachments.map((a) => a.name).join(', ')}`
@@ -3033,8 +3143,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       const optimisticUserMsg: ConversationMessage = {
         id: `local_u_${Date.now()}`,
         role: 'user',
-        // with the folder note the server stores, so the bubble never changes when the stored copy replaces it
-        content: `${folderContext}${`${text}${displayAttachments}`.trim() || fallbackAttachNames}`,
+        content: `${text}${displayAttachments}`.trim() || fallbackAttachNames,
         created_at: new Date().toISOString(),
         surface: clientSurface,
       };
@@ -3338,6 +3447,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       t,
     ]
   );
+  sendCloudTextRef.current = handleSendText;
 
   // network spec 10c: waiting messages are sent by the app-wide outbox worker (App.tsx), whatever screen is open;
   // when one of this chat's messages went out, the chat reloads to show it and its answer
@@ -3436,8 +3546,42 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const currentChatProjectId = (selectedConv ? getConvProjectId(selectedConv) : null) || selectedProjectId || null;
   const handlePickFolder = async () => {
     const picked = await pickProjectFromOs();
+    if (!picked) return;
     // picked inside a project: that becomes the project's folder on this computer (asked once per device)
-    if (picked && currentChatProjectId) setProjectFolder(currentChatProjectId, picked);
+    if (currentChatProjectId) setProjectFolder(currentChatProjectId, picked);
+    if (!enableLocalCoding) return;
+    // Universal Agent progressive disclosure: attaching a local folder seamlessly upgrades this cloud agent
+    // into a full local agent with files, terminal, diff & modes while carrying over conversationId & history.
+    const existing = findLocalAgentByConversationId(agentSessionsRef.current, selectedConv?.id);
+    if (existing) {
+      updateAgentSession(existing.id, (s) => ({
+        ...s,
+        project: picked,
+        updatedAt: new Date().toISOString(),
+      }));
+      setActiveAgentId(existing.id);
+      setDrawerOpen(false);
+      return;
+    }
+    const upgraded = createLocalAgentSession(
+      agentSessionsRef.current.length + 1,
+      effectiveSettings,
+      picked,
+      selectedConv?.title?.trim() || picked.name,
+      {
+        conversationId: selectedConv?.id ?? null,
+        timeline: cloudMessagesToTimeline(messages),
+      }
+    );
+    if (currentChatProjectId) {
+      const projMeta = chatProjectsRef.current.find((p) => p.id === currentChatProjectId);
+      if (projMeta) {
+        upgraded.joinProject = { id: projMeta.id, name: projMeta.name, right: 'work' };
+      }
+    }
+    setAgentSessions((prev) => [upgraded, ...prev]);
+    setActiveAgentId(upgraded.id);
+    setDrawerOpen(false);
   };
 
   // inside a project its folder is the working folder (owner 12-18): chats and agents made there start in it
@@ -3509,21 +3653,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         kind: 'agent',
         state: st,
         line: st === 'wait' ? g.need || g.task : g.task,
-        // opens THIS agent: its own chat when it has one (an MCP session's conversation has the session's id), else
-        // the Agents room with it selected (owner 12-14: "when I press its cell I want to get into its chat")
-        onOpen: () => {
-          const tail = g.id.split('-').pop() || g.id;
-          const chat = conversations.find((c) => c.id === g.id || (tail.length >= 8 && c.id.endsWith(tail)));
-          if (chat) {
-            setActiveAgentId(null);
-            setSelectedConv(chat);
-            setDrawerOpen(false);
-            return;
-          }
-          requestOpenAgent(g.id);
-          if (onNavigate) onNavigate('agents');
-          else shell?.setActiveNav?.('agents');
-        },
+        // opens THIS agent directly in ConversationsView (never auto-redirect to Agent Room)
+        onOpen: () => openLiveAgentById(g.id),
       });
     }
     // whose conversation is open now: an agent's chat or a local agent - that agent; any other chat or the home - Webbee
@@ -3542,7 +3673,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     // who waits for you first, then who works, then the rest
     const order: Record<string, number> = { wait: 0, fail: 1, work: 2, idle: 3 };
     return [out[0], ...out.slice(1).sort((x, y) => order[x.state] - order[y.state])];
-  }, [sending, enableLocalCoding, agentSessions, live?.agents, locale, shell, onNavigate, conversations, activeAgentId, selectedConv]);
+  }, [sending, enableLocalCoding, agentSessions, live?.agents, locale, openLiveAgentById, activeAgentId, selectedConv]);
   const hiveUserName = useMemo(() => {
     const own = (shell?.user?.greet_name || '').trim();
     const nick = (shell?.user?.nickname || '').trim();
@@ -3660,6 +3791,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     );
   }, [enableLocalCoding, agentSessions, search]);
 
+  const linkedLocalConvIds = useMemo(
+    () => new Set(agentSessions.map((s) => (s.conversationId || '').trim()).filter(Boolean)),
+    [agentSessions]
+  );
+
   const visibleChannelConversations = useMemo(() => {
     if (selectedRoomId === 'agents') return [];
     const roomList =
@@ -3671,10 +3807,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               classifyConversationChannel(c as Partial<ConversationSummary> & Record<string, unknown>).id ===
               selectedRoomId
           );
+    const deduped = linkedLocalConvIds.size > 0
+      ? roomList.filter((c) => !linkedLocalConvIds.has(c.id))
+      : roomList;
     const q = search.trim().toLowerCase();
     const matched = !q
-      ? roomList
-      : roomList.filter(
+      ? deduped
+      : deduped.filter(
           (c) =>
             (c.title || '').toLowerCase().includes(q) ||
             (c.last_message_preview || '').toLowerCase().includes(q) ||
@@ -3688,7 +3827,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       if (pinDiff !== 0) return pinDiff;
       return (b.updated_at || '').localeCompare(a.updated_at || '');
     });
-  }, [conversations, effectiveRooms, selectedRoomId, search, locale, isConvPinned]);
+  }, [conversations, effectiveRooms, selectedRoomId, search, locale, isConvPinned, linkedLocalConvIds]);
 
   const validProjectIds = useMemo(() => new Set(chatProjects.map((p) => p.id)), [chatProjects]);
 
@@ -4239,14 +4378,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     });
   }, [sending, chatQueue, handleSendText]);
 
-
-  const voiceModeLabel =
-    voicePref.reply_mode === 'always'
-      ? t('chat.voice_always')
-      : voicePref.reply_mode === 'when_spoken'
-        ? t('chat.voice_only')
-        : t('chat.voice_off');
-
   const lastAssistantMsg = [...messages].reverse().find((m) => m.role !== 'user' && m.content?.trim());
   const lastUserOrAsstId = messages.length > 0 ? messages[messages.length - 1].id : null;
   const latestChips = useMemo(() => {
@@ -4415,14 +4546,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   ) => {
     const nested = Boolean(opts?.nested);
     const active = !activeAgent && selectedConv?.id === conv.id;
-    const isEditing = editingId === conv.id;
     const isPinned = isConvPinned(conv);
     const convProjectId = getConvProjectId(conv);
     const convProject = convProjectId
       ? chatProjects.find((p) => p.id === convProjectId) || null
       : null;
-    const isAssigningProject = assigningProjectConvId === conv.id;
-    const isConfirmingDelete = deletingConvId === conv.id;
     const isDragging = draggingConvId === conv.id;
     const shareSummary = computeShareSummaryForResource(
       'conversation',
@@ -4430,7 +4558,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       cloudShares,
       conv.share_summary
     );
-    // a person by name, never by address in the list (owner 12-14: others' emails showed in screenshots)
     const shareRecipientsText = shareSummary?.recipients
       ?.slice(0, 2)
       .map((r) => (r.label.includes('@') ? r.label.split('@')[0] : r.label))
@@ -4442,231 +4569,77 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     const chInfo = classifyConversationChannel(
       conv as Partial<ConversationSummary> & Record<string, unknown>
     );
+    const tooltip = [
+      originPhrase(chInfo.kind, chInfo.name),
+      conv.updated_at ? formatIsoShort(conv.updated_at) : '',
+      convProject && !nested && !selectedProjectId ? `${tx('conversationsView.project')} ${convProject.name}` : '',
+      shareSummary?.shared
+        ? `${tx('conversationsView.shared')}${shareRecipientsText ? `: ${shareRecipientsText}${shareExtraCount > 0 ? ` +${shareExtraCount}` : ''}` : ''}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
     return (
-      <div
+      <SidebarItemRow
         key={conv.id}
-        data-testid={`conversation-row-${conv.id}`}
-        data-nested={nested ? 'true' : 'false'}
-        draggable={false}
-        onDragStart={(e) => e.preventDefault()}
-        onPointerDown={(e) => {
-          if (isEditing) return;
-          startThreadPointerDrag(e, conv);
+        testId={`conversation-row-${conv.id}`}
+        nested={nested}
+        active={active}
+        dragging={isDragging}
+        title={conv.title}
+        tooltip={tooltip}
+        icon={SURFACE_ICON[chInfo.kind] || <MessageSquare className="h-3.5 w-3.5 text-muted shrink-0" />}
+        hoverTime={conv.updated_at ? formatIsoShort(conv.updated_at) : undefined}
+        pinned={isPinned}
+        onTogglePin={() => void handleTogglePinConversation(conv)}
+        shared={Boolean(shareSummary?.shared)}
+        sharedTestId={`conv-shared-badge-${conv.id}`}
+        onPointerDown={(e) => startThreadPointerDrag(e, conv)}
+        onSelect={() => {
+          if (Date.now() < suppressConvClickUntilRef.current) return;
+          setActiveAgentId(null);
+          setSelectedConv(conv);
+          setDrawerOpen(false);
         }}
-        // the kit's sidebar row (Vlad v4, owner 12-18): no frame, soft hover, a dark blue tint when chosen
-        className={`${sidebarRowClass(active || isDragging)} select-none ${isDragging ? 'opacity-55' : ''}`}
-      >
-        {isEditing ? (
-          <div className="flex items-center gap-1">
-            <Input
-              type="text"
-              value={editTitle}
-              onChange={(e) => setEditTitle(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void handleRenameConversation(conv.id);
-                if (e.key === 'Escape') setEditingId(null);
-              }}
-              autoFocus
-              size="sm" className="flex-1 min-w-0" />
-            <IconButton label={tx('conversationsView.save')} icon={<Check className="h-3.5 w-3.5" />} size="xs" className="text-primary" onClick={() => void handleRenameConversation(conv.id)} />
-          </div>
-        ) : (
-          <>
-            <div className="flex items-center justify-between gap-1 min-h-6">
-              <div className="flex items-center gap-1 flex-1 min-w-0">
-                {/* no six-dot handle (owner 12-18, Vlad v4): the whole row is dragged, as before */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (Date.now() < suppressConvClickUntilRef.current) return;
-                    setActiveAgentId(null);
-                    setSelectedConv(conv);
-                    setDrawerOpen(false);
-                  }}
-                  className="flex-1 min-w-0 text-left"
-                >
-                  {/* one line (owner 12-14): where it came from as its icon, the name, and when - the rest on hover */}
-                  <div
-                    className="flex items-center gap-1.5 min-w-0"
-                    title={[
-                      originPhrase(chInfo.kind, chInfo.name),
-                      conv.updated_at ? formatIsoShort(conv.updated_at) : '',
-                      convProject && !nested && !selectedProjectId ? `${tx('conversationsView.project')} ${convProject.name}` : '',
-                      shareSummary?.shared
-                        ? `${tx('conversationsView.shared')}${shareRecipientsText ? `: ${shareRecipientsText}${shareExtraCount > 0 ? ` +${shareExtraCount}` : ''}` : ''}`
-                        : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  >
-                    {isPinned && (
-                      <Pin className="h-3 w-3 text-primary shrink-0 fill-current" aria-label={tx('conversationsView.pinned')} />
-                    )}
-                    {SURFACE_ICON[chInfo.kind] || <MessageSquare className="h-3.5 w-3.5 text-muted shrink-0" />}
-                    <span className="flex-1 min-w-0 truncate">{conv.title}</span>
-                    {shareSummary?.shared && (
-                      <Users data-testid={`conv-shared-badge-${conv.id}`} className="h-3 w-3 text-primary shrink-0" aria-label={tx('conversationsView.shared_2')} />
-                    )}
-                    {conv.updated_at && (
-                      <span className="shrink-0 text-2xs text-subtle tabular-nums group-hover:hidden">{formatIsoShort(conv.updated_at)}</span>
-                    )}
-                  </div>
-                </button>
-              </div>
-              <div
-                data-no-thread-drag="true"
-                className={`${
- isAssigningProject || isConfirmingDelete
- ? 'flex'
- : 'hidden group-hover:flex group-focus-within:flex'
- } items-center gap-0.5 shrink-0`}
-              >
-                <IconButton
-                  data-testid={`conv-pin-btn-${conv.id}`}
-                  label={isPinned ? tx('conversationsView.unpin_thread') : tx('conversationsView.pin_thread')}
-                  icon={<Pin className={`h-3 w-3 ${isPinned ? 'fill-current' : ''}`} />}
-                  pressed={isPinned}
-                  size="xs"
-                  className={isPinned ? 'text-primary' : ''}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void handleTogglePinConversation(conv);
-                  }}
-                />
-                <IconButton
-                  data-testid={`conv-project-btn-${conv.id}`}
-                  label={tx('conversationsView.move_to_project')}
-                  icon={<Folder className="h-3 w-3" />}
-                  pressed={isAssigningProject}
-                  size="xs"
-                  className={isAssigningProject || convProject ? 'text-primary' : ''}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setDeletingConvId(null);
-                    setAssigningProjectConvId((prev) =>
-                      prev === conv.id ? null : conv.id
-                    );
-                  }}
-                />
-                <IconButton
-                  data-testid={`conv-share-btn-${conv.id}`}
-                  label={tx('conversationsView.share_chat')}
-                  title={tx('conversationsView.share_chat_history')}
-                  icon={<Share2 className="h-3 w-3" />}
-                  size="xs"
-                  className={shareSummary?.shared ? 'text-primary' : ''}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setAssigningProjectConvId(null);
-                    setDeletingConvId(null);
-                    setShareModalTarget({
-                      resource_type: 'conversation',
-                      resource_id: conv.id,
-                      resource_label: conv.title,
-                      subtitle: tx('conversationsView.chat_history'),
-                    });
-                  }}
-                />
-                <IconButton label={t('chat.rename')} icon={<Pencil className="h-3 w-3" />}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setAssigningProjectConvId(null);
-                    setDeletingConvId(null);
-                    setEditingId(conv.id);
-                    setEditTitle(conv.title);
-                  }}
-                  size="xs" />
-                <IconButton variant="ghost-danger" label={t('chat.delete')} icon={<Trash2 className="h-3 w-3" />}
-                  data-testid={`conv-delete-btn-${conv.id}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setAssigningProjectConvId(null);
-                    setDeletingConvId((prev) =>
-                      prev === conv.id ? null : conv.id
-                    );
-                  }}
-                  size="xs" />
-              </div>
-            </div>
-
-            {/* Inline Project Picker */}
-            {isAssigningProject && (
-              <div
-                data-testid={`conv-project-picker-${conv.id}`}
-                className="mt-1.5 pt-1.5 border-t divide-hairline flex flex-wrap items-center gap-1"
-              >
-                <Chip selected={!convProjectId} className="text-2xs" onClick={() => void handleAssignConversationProject(conv.id, null)}>
-                  {tx('conversationsView.no_project')}
-                </Chip>
-                {chatProjects.map((proj) => (
-                  <Chip
-                    key={proj.id}
-                    selected={convProjectId === proj.id}
-                    className="text-2xs max-w-[120px]"
-                    onClick={() => void handleAssignConversationProject(conv.id, proj.id)}
-                  >
-                    <span className="truncate">{proj.name}</span>
-                  </Chip>
-                ))}
-                <Button
-                  variant="link"
-                  size="xs"
-                  leading={<Plus className="h-2.5 w-2.5" />}
-                  onClick={() => {
-                    setAssigningProjectConvId(null);
-                    setCreatingProject(true);
-                  }}
-                >
-                  {tx('conversationsView.new')}
-                </Button>
-              </div>
-            )}
-
-            {/* Inline Non-Blocking Delete Confirmation */}
-            {isConfirmingDelete && (
-              <div
-                data-testid={`conv-delete-confirm-${conv.id}`}
-                className="mt-1.5 pt-1.5 border-t divide-danger flex items-center justify-between gap-1.5 text-xs"
-              >
-                <span className="text-danger font-medium truncate">
-                  {tx('conversationsView.delete_chat')}
-                </span>
-                <div className="flex items-center gap-1 shrink-0">
-                  <Button
-                    onClick={() => setDeletingConvId(null)}
-                    size="xs"
-                  >
-                    {tx('conversationsView.cancel')}
-                  </Button>
-                  <Button variant="danger"
-                    data-testid={`conv-delete-confirm-yes-${conv.id}`}
-                    onClick={() => void handleDeleteConversation(conv.id)}
-                    size="xs"
-                  >
-                    {tx('conversationsView.delete')}
-                  </Button>
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </div>
+        onRename={(nextTitle) => void handleRenameConversation(conv.id, nextTitle)}
+        onShare={() =>
+          setShareModalTarget({
+            resource_type: 'conversation',
+            resource_id: conv.id,
+            resource_label: conv.title,
+            subtitle: tx('conversationsView.chat_history'),
+          })
+        }
+        shareTestId={`conv-share-btn-${conv.id}`}
+        projects={chatProjects.map((p) => ({ id: p.id, name: p.name }))}
+        currentProjectId={convProjectId}
+        onAssignProject={(pid) => void handleAssignConversationProject(conv.id, pid)}
+        onCreateProject={() => setCreatingProject(true)}
+        onDelete={() => void handleDeleteConversation(conv.id)}
+        deleteLabel={t('chat.delete')}
+        deleteConfirmText={tx('conversationsView.delete_chat')}
+        deleteConfirmActionLabel={tx('conversationsView.delete')}
+        deleteTestId={`conv-delete-btn-${conv.id}`}
+      />
     );
   };
 
-  // Canonical machine identity SSoT for local-vs-cloud agent split in the left Agents sidebar
-  const localAgentIdsForCtx = useMemo(() => {
-    const ids: string[] = [];
-    for (const s of enableLocalCoding ? agentSessions : []) {
-      if (s.id) ids.push(s.id);
-      if (s.remoteSessionId) ids.push(s.remoteSessionId);
-      if (s.activeRunId) ids.push(s.activeRunId);
-      const cid = agentCloudId(s);
-      if (cid) ids.push(cid);
-    }
-    return ids;
-  }, [enableLocalCoding, agentSessions]);
-  const localMachineCtx = useLocalMachineContext(localAgentIdsForCtx);
+  // SSoT: when viewing an external / cloud / terminal / MCP agent (not a local Desktop tab),
+  // stay right here in ConversationsView and replace the regular prompt composer with RemoteAgentSteeringBar.
+  const observedRemoteAgent = useMemo(
+    () =>
+      activeAgent
+        ? null
+        : resolveObservedRemoteAgent(
+            selectedConv,
+            live?.agents ?? [],
+            localMachineCtx,
+            enableLocalCoding ? agentSessions : [],
+            live?.pendingConfirmations ?? []
+          ),
+    [activeAgent, selectedConv, live?.agents, live?.pendingConfirmations, localMachineCtx, enableLocalCoding, agentSessions]
+  );
 
   // one agent card, the same in the Agents section and inside a project's folder (owner 12-16: the agents in a
   // project keep their card - its look and what it can do - and stand apart from the chats around them)
@@ -4677,151 +4650,124 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     location: SessionLocationInfo;
     active?: boolean;
   };
-  const agentCardClass = (active: boolean, _inProject?: boolean) =>
-    // a flat row like every other row of the list; the open one wears the selected state (owner 12-16: calm, flat lists)
-    `group item-interactive border px-2.5 py-1.5 select-none ${active ? 'state-selected' : 'border-transparent'}`;
-  const agentStateInk = (state?: string) =>
-    state === 'work' ? 'text-[var(--imp-status-work-ink)]' : state === 'wait' ? 'text-[var(--imp-status-wait-ink)]' : 'text-subtle';
 
   const renderAgentCard = (sess: AgentSessionRuntimeState, opts: { inProject?: boolean } = {}) => {
     const inProject = Boolean(opts.inProject);
     const isActive = activeAgentId === sess.id;
-    const isConfirmingAgentClose = deletingAgentId === sess.id;
     const agentResourceId = agentCloudId(sess) || sess.id;
     const agentShareSummary = computeShareSummaryForResource('agent', agentResourceId, cloudShares);
-    // what this agent may touch: shares given TO it, by any of its ids (owner 12-13)
-    const agentIds = new Set([sess.remoteSessionId, sess.id, sess.activeRunId].filter(Boolean) as string[]);
-    const agentAccess = cloudShares.filter(
-      (sh) =>
-        sh.grantee_kind === 'agent' &&
-        agentIds.has(sh.grantee_id) &&
-        !['revoked', 'declined', 'expired'].includes(String(sh.status || ''))
-    );
-    const state = sess.pendingConfirm ? 'wait' : sess.running ? 'work' : 'idle';
+    const status: SidebarItemStatus = sess.pendingConfirm
+      ? 'wait'
+      : sess.running
+        ? 'work'
+        : 'idle';
+    const tooltip = [
+      sess.project
+        ? `${tx('sidebar.local_folder_badge')}: ${sess.project.name}`
+        : tx('sidebar.cloud_agent_badge'),
+      agentShareSummary?.shared
+        ? `${tx('conversationsView.shared')}: ${agentShareSummary.recipients.map((r) => r.label).join(', ')}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
     return (
-      <div
+      <SidebarItemRow
         key={sess.id}
-        data-testid={inProject ? `project-agent-item-${sess.id}` : `agent-session-item-${sess.id}`}
+        testId={inProject ? `project-agent-item-${sess.id}` : `agent-session-item-${sess.id}`}
+        nested={inProject}
+        active={isActive}
+        title={sess.title}
+        tooltip={tooltip}
+        icon={
+          sess.project ? (
+            <FolderCode className="h-3.5 w-3.5 text-primary shrink-0" />
+          ) : (
+            <Cloud className="h-3.5 w-3.5 text-primary shrink-0" />
+          )
+        }
+        hoverTime={sess.updatedAt ? formatIsoShort(sess.updatedAt) : undefined}
+        shared={Boolean(agentShareSummary?.shared)}
+        status={status}
         onPointerDown={(e) => startAgentPointerDrag(e, agentResourceId, sess.title)}
-        className={agentCardClass(isActive, inProject)}
-      >
-        <div className="flex items-center justify-between gap-1.5 min-h-6">
-          <button
-            type="button"
-            onClick={() => {
-              if (Date.now() < suppressConvClickUntilRef.current) return; // the end of a drag, not a click
-              setActiveAgentId(sess.id);
-              if (sess.project) onSelectProject?.(sess.project);
-              setDrawerOpen(false);
-            }}
-            title={[
-              sess.project ? `${tx('conversationsView.folder')} ${sess.project.name}` : tx('conversationsView.no_folder'),
-              sess.mode === 'autopilot' ? (tx('conversationsView.autopilot')) : sess.mode === 'plan' ? (tx('conversationsView.plan')) : tx('conversationsView.default_mode'),
-              agentShareSummary?.shared ? `${tx('conversationsView.shared')}: ${agentShareSummary.recipients.map((r) => r.label).join(', ')}` : '',
-              agentAccess.length ? `${tx('conversationsView.access')}: ${agentAccess.map((sh) => sh.resource_label || sh.resource_id).join(', ')}` : '',
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-            className="flex-1 min-w-0 text-left flex items-center gap-1.5"
-          >
-            {/* one line, the same grid as a chat row (owner 12-14: "everything aligned"); its state is its cell */}
-            <HiveCell resident={{ id: sess.id, name: sess.title, kind: 'agent', state }} size={16} />
-            <span className="flex-1 min-w-0 truncate text-xs font-medium text-body">{sess.title}</span>
-            {/* what it IS (quiet, not buttons); on hover the place goes to what you can DO (owner 12-14) */}
-            {!isConfirmingAgentClose && (inProject || agentShareSummary?.shared || agentAccess.length > 0) && (
-              <span className="shrink-0 inline-flex items-center gap-1.5 text-2xs text-subtle tabular-nums group-hover:hidden group-focus-within:hidden">
-                {inProject && <span className={agentStateInk(state)}>{agentStateWord(state, undefined)}</span>}
-                {!inProject && agentShareSummary?.shared && (
-                  <span className="inline-flex items-center gap-0.5" aria-label={tx('conversationsView.shared')}>
-                    <Users className="h-3 w-3" />
-                    {agentShareSummary.recipients.length}
-                  </span>
-                )}
-                {!inProject && agentAccess.length > 0 && (
-                  <span className="inline-flex items-center gap-0.5" aria-label={tx('conversationsView.access')}>
-                    <ShieldCheck className="h-3 w-3" />
-                    {agentAccess.length}
-                  </span>
-                )}
-              </span>
-            )}
-          </button>
-          <div className={`${isConfirmingAgentClose ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'} items-center gap-0.5 shrink-0`}>
-            <IconButton label={tx('conversationsView.share_agent')} icon={<Share2 className="h-3 w-3" />}
-              data-testid={`agent-share-btn-${sess.id}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                setDeletingAgentId(null);
-                setShareModalTarget({
-                  resource_type: 'agent',
-                  resource_id: agentResourceId,
-                  resource_label: sess.title,
-                  subtitle: sess.project?.name || (tx('conversationsView.webbee_code_agent')),
-                });
-              }}
-              size="xs" className="hover:text-primary shrink-0"
-              title={tx('conversationsView.share_agent_with_team')} />
-            <IconButton variant="ghost-danger" label={t('machine.close_tab')} icon={<Trash2 className="h-3 w-3" />}
-              data-testid={`agent-delete-btn-${sess.id}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                setDeletingAgentId((prev) => (prev === sess.id ? null : sess.id));
-              }}
-              size="xs" className="shrink-0" />
-          </div>
-        </div>
-        {isConfirmingAgentClose && (
-          <div
-            data-testid={`agent-delete-confirm-${sess.id}`}
-            className="mt-1.5 pt-1.5 border-t divide-danger flex items-center justify-between gap-1.5 text-xs"
-          >
-            <span className="text-danger font-medium truncate">{tx('conversationsView.close_agent')}</span>
-            <div className="flex items-center gap-1 shrink-0">
-              <Button
-                onClick={() => setDeletingAgentId(null)}
-                size="xs"
-              >
-                {tx('conversationsView.cancel')}
-              </Button>
-              <Button variant="danger"
-                data-testid={`agent-delete-confirm-yes-${sess.id}`}
-                onClick={() => {
-                  handleCloseAgentSession(sess.id);
-                  setDeletingAgentId(null);
-                }}
-                size="xs"
-              >
-                {tx('conversationsView.remove')}
-              </Button>
-            </div>
-          </div>
-        )}
-      </div>
+        onSelect={() => {
+          if (Date.now() < suppressConvClickUntilRef.current) return;
+          setActiveAgentId(sess.id);
+          if (sess.project) onSelectProject?.(sess.project);
+          setDrawerOpen(false);
+        }}
+        onRename={(nextTitle) =>
+          updateAgentSession(sess.id, (prev) => ({
+            ...prev,
+            title: nextTitle,
+            updatedAt: new Date().toISOString(),
+          }))
+        }
+        onShare={() =>
+          setShareModalTarget({
+            resource_type: 'agent',
+            resource_id: agentResourceId,
+            resource_label: sess.title,
+            subtitle: sess.project?.name || tx('conversationsView.webbee_code_agent'),
+          })
+        }
+        shareTestId={`agent-share-btn-${sess.id}`}
+        onDelete={() => handleCloseAgentSession(sess.id)}
+        deleteLabel={t('machine.close_tab')}
+        deleteConfirmText={tx('conversationsView.close_agent')}
+        deleteConfirmActionLabel={tx('conversationsView.remove')}
+        deleteTestId={`agent-delete-btn-${sess.id}`}
+      />
     );
   };
 
-  const renderOtherAgentCard = (o: OtherAgent, opts: { inProject?: boolean } = {}) => (
-    <LiveAgentCard
-      key={`other_${o.id}`}
-      testId={opts.inProject ? `project-agent-other-${o.id}` : `agent-other-${o.id}`}
-      agent={o.agent}
-      location={o.location}
-      compact
-      active={Boolean(o.active)}
-      onPointerDown={(e) => startAgentPointerDrag(e, o.id, o.name)}
-      onPrimaryClick={() => {
-        if (Date.now() < suppressConvClickUntilRef.current) return;
-        openLiveAgentById(o.id);
-      }}
-      onOpenChat={() => openLiveAgentById(o.id)}
-      onSelectAgent={() => {
-        requestOpenAgent(o.id);
-        if (onNavigate) onNavigate('agents');
-        else shell?.setActiveNav?.('agents');
-      }}
-      onAfterPoke={() => void live?.refresh?.()}
-    />
-  );
+  const renderOtherAgentCard = (o: OtherAgent, opts: { inProject?: boolean } = {}) => {
+    const isLocalMachine = Boolean(o.location.isLocal);
+    const status: SidebarItemStatus =
+      o.agent.state === 'work' || o.agent.state === 'wait' || o.agent.state === 'fail'
+        ? o.agent.state
+        : 'idle';
+    const updatedIso =
+      typeof o.agent.updatedAt === 'number' && Number.isFinite(o.agent.updatedAt)
+        ? new Date(o.agent.updatedAt > 1e12 ? o.agent.updatedAt : o.agent.updatedAt * 1000).toISOString()
+        : undefined;
+    const tip = [
+      isLocalMachine
+        ? tx('sidebar.local_folder_badge')
+        : tx('sidebar.cloud_agent_badge'),
+      o.agent.projectInfo?.name || o.agent.project || '',
+      o.agent.device?.name || o.agent.device?.host || '',
+      o.agent.step || o.agent.task || o.agent.summary || '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    return (
+      <SidebarItemRow
+        key={`other_${o.id}`}
+        testId={opts.inProject ? `project-agent-other-${o.id}` : `agent-other-${o.id}`}
+        nested={Boolean(opts.inProject)}
+        active={Boolean(o.active)}
+        title={o.name}
+        tooltip={tip}
+        icon={
+          isLocalMachine ? (
+            <FolderCode className="h-3.5 w-3.5 text-primary shrink-0" />
+          ) : (
+            <Cloud className="h-3.5 w-3.5 text-primary shrink-0" />
+          )
+        }
+        hoverTime={updatedIso ? formatIsoShort(updatedIso) : undefined}
+        status={status}
+        onPointerDown={(e) => startAgentPointerDrag(e, o.id, o.name)}
+        onSelect={() => {
+          if (Date.now() < suppressConvClickUntilRef.current) return;
+          openLiveAgentById(o.id);
+        }}
+      />
+    );
+  };
 
   // a project's agents for its folder: the ones on this computer as their full cards, the rest (local CLI/MCP, cloud, shared)
   // enriched from GET /v1/agents/live-sessions via LiveAgentCard
@@ -4939,16 +4885,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     };
   };
 
-  // a project chosen in the sidebar: the sidebar shows only that project and the centre its space, with what can be
-  // added to it (owner 12-16: "inside a project nothing else distracts; a cross brings back all chats and agents")
-  const projectMode = !lockedChatProjectId && Boolean(selectedProjectId) && chatProjects.some((p) => p.id === selectedProjectId);
+  // Opening a project's Dashboard shows ProjectHome on the right canvas without filtering or hiding the left sidebar.
   const closeProject = () => {
     setSelectedProjectId(null);
     setActiveAgentId(null);
     setSelectedConv(null);
   };
 
-  // a project chosen in the sidebar with no chat and no agent open: its co-working space fills the centre
+  // A project chosen in the sidebar with no chat and no agent open: its co-working dashboard fills the centre
   const projectHome =
     !lockedChatProjectId && !activeAgent && !selectedConv && selectedProjectId
       ? chatProjects.find((p) => p.id === selectedProjectId) || null
@@ -4993,6 +4937,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
  ? 'hidden'
  : drawerOpen
  ? 'fixed inset-y-0 left-0 z-40 flex w-[min(84vw,18.5rem)] max-w-full shadow-2xl imp-mobile-drawer'
+ : leftSidebarCollapsed
+ ? 'hidden'
  : 'hidden lg:flex relative'
  } shrink-0 flex-col border-r border-hair pane-panel min-h-0 overflow-x-hidden`}
         style={drawerOpen ? undefined : { width: historyWidth }}
@@ -5000,8 +4946,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       >
         <div className="h-14 px-3 border-b divide-hairline flex items-center justify-between gap-1.5 shrink-0">
           <div className="flex-1 min-w-0">
-            {/* one door to start anything (owner 12-16: "New chat" + "Agent" side by side confused people):
-                it opens a plain choice - a chat or an agent; with no agents on this computer it is the chat at once */}
+            {/* One universal entry: opens a lightweight cloud agent immediately; attaching a folder upgrades it to full local mode */}
             <span data-testid="conversations-start-new-btn" className="block">
               <KitButton
                 id="conversations-start-new-btn"
@@ -5009,7 +4954,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 icon="Plus"
                 variant="primary"
                 fullWidth
-                onPress={() => (enableLocalCoding ? setStartNewOpen(true) : startNewChat())}
+                onPress={startNewChat}
               />
             </span>
           </div>
@@ -5029,8 +4974,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   else {
                     setSearchOpen(true);
                     requestAnimationFrame(() => searchFieldRef.current?.focus());
-                    // with motion off no transition ends: unclip it anyway once the slide would be over
-                    window.setTimeout(() => setSearchUnfolded(true), 260);
                   }
                 }}
               />
@@ -5057,19 +5000,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           )}
         </div>
 
+        {(searchOpen || lockedChatProjectId) && (
         <div
           id="chat-search-panel"
-          className={`relative z-20 transition-all duration-200 ease-out motion-reduce:transition-none ${
-            searchOpen || lockedChatProjectId
-              ? searchUnfolded || lockedChatProjectId
-                ? 'max-h-20 opacity-100 overflow-visible'
-                : 'max-h-20 opacity-100 overflow-hidden'
-              : 'max-h-0 opacity-0 overflow-hidden'
-          }`}
-          onTransitionEnd={(e) => {
-            if (e.target === e.currentTarget && searchOpen) setSearchUnfolded(true);
-          }}
-          inert={!(searchOpen || lockedChatProjectId)}
+          className="relative z-20"
         >
         <div className="px-3 py-2 border-b divide-hairline flex flex-col gap-2">
           {/* one field: the search, and the source filter inside it on the right (owner 12-16) */}
@@ -5143,25 +5077,29 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               )}
             </div>
           </div>
+          {!lockedChatProjectId && (
+            <div className="flex items-center gap-1 flex-wrap" data-testid="sidebar-date-filter-bar">
+              {(['all', 'today', 'week', 'month'] as DateRangeFilter[]).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  data-testid={`sidebar-date-filter-${key}`}
+                  aria-pressed={dateFilter === key}
+                  onClick={() => setDateFilter(key)}
+                  className={`sidebar-date-pill ${dateFilter === key ? 'sidebar-date-pill-active' : ''}`}
+                >
+                  {tx(`sidebar.date_filter.${key}`)}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         </div>
+        )}
 
         <div className="flex-1 overflow-y-auto px-2 pb-2 flex flex-col">
           {/* Chat Projects (create, work in, group conversations) */}
           <div className={`${lockedChatProjectId ? 'hidden' : ''} ${sidebarSectionClass}`} data-testid="chat-projects-section">
-            {projectMode && (
-              <div className="pb-1.5" data-testid="project-mode-back">
-                <KitButton
-                  id="project-mode-back-btn"
-                  label={tx('conversationsView.all_chats_and_agents')}
-                  icon="ArrowLeft"
-                  variant="ghost"
-                  fullWidth
-                  onPress={closeProject}
-                />
-              </div>
-            )}
-            {!projectMode && (
             <SidebarSectionHeader
               icon={<Folder />}
               title={tx('conversationsView.projects')}
@@ -5187,8 +5125,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 onClick: () => setCreatingProject(true),
               }}
             />
-            )}
-            {(projectsOpen || projectMode) && (<>
+            {projectsOpen && (<>
             {/* a new project is made in its own window with its folder (NewProjectDialog, owner 12-18) */}
             {chatProjects.length === 0 && !creatingProject && (
               <EmptyActions
@@ -5206,14 +5143,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             )}
             {chatProjects.length > 0 && (
               <div className="flex flex-col gap-1" data-testid="chat-projects-tree">
-                {(projectMode ? chatProjects.filter((p) => p.id === selectedProjectId) : chatProjects).map((proj) => {
+                {chatProjects.map((proj) => {
                   const projectConvs = conversationsByProject[proj.id] || [];
                   const projAgents = agentsOfProject(proj.id);
-                  const isProjActive = selectedProjectId === proj.id;
-                  const isExpanded = projectMode ||
-                    (search.trim().length > 0
+                  const isProjActive = Boolean(projectHome && projectHome.id === proj.id);
+                  const isExpanded =
+                    search.trim().length > 0
                       ? projectConvs.length > 0 || Boolean(expandedProjects[proj.id])
-                      : expandedProjects[proj.id] ?? true);
+                      : expandedProjects[proj.id] ?? true;
                   const isDropTarget = dragTargetProjectId === proj.id;
                   const projShareSummary = computeShareSummaryForResource(
                     'project',
@@ -5233,8 +5170,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       // no box around a project (Vlad v4, owner 12-18): the row itself shows hover and choice
                       className={`rounded-lg transition-colors ${isDropTarget ? 'drop-target' : ''}`}
                     >
-                      {/* the one project row of the app (components/ProjectRow, the same in Coworking) */}
-                      <ProjectRow
+                      {/* Unified project row: single click only expands/collapses, Dashboard icon opens project space, double-click renames */}
+                      <SidebarProjectRow
                         id={proj.id}
                         name={proj.name}
                         active={isProjActive}
@@ -5248,56 +5185,42 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             : undefined
                         }
                         pendingCloud={proj.pending_cloud}
+                        cloudSynced={!proj.pending_cloud && projectsSyncMode === 'cloud'}
                         onToggle={() => setExpandedProjects((prev) => ({ ...prev, [proj.id]: !isExpanded }))}
-                        onSelect={() => {
+                        onOpenDashboard={() => {
                           setExpandedProjects((prev) => ({ ...prev, [proj.id]: true }));
-                          // choosing a project opens its space in the centre: the open chat or agent steps aside
-                          // (a second click on the chosen project with a chat open goes back to its space; with its
-                          // space already shown it closes the project)
-                          const showingHome = selectedProjectId === proj.id && !selectedConv && !activeAgent;
                           setActiveAgentId(null);
                           setSelectedConv(null);
-                          setSelectedProjectId(showingHome ? null : proj.id);
+                          setSelectedProjectId(proj.id);
                           if (selectedRoomId === 'agents') setSelectedRoomId('all');
                         }}
                         onNewChat={() => {
                           setExpandedProjects((prev) => ({ ...prev, [proj.id]: true }));
                           setSelectedProjectId(proj.id);
                           setActiveAgentId(null);
-                          // handleCreateNewChat already puts the chat into the project (no second assign)
                           void handleCreateNewChat(tx('conversationsView.chat', { name: proj.name }), proj.id);
                         }}
-                        // "+" makes a NEW agent in the project's folder (owner 12-18); an existing one is added from
-                        // the project's space ("Add an agent")
                         onNewAgent={enableLocalCoding ? () => handleDeployAgentInChatProject(proj) : () => setAddAgentProject(proj)}
                         onAddExisting={() => setAddAgentProject(proj)}
                         onShare={() => setShareModalTarget(projectShareTarget(proj))}
                         onRename={(name) => void handleRenameChatProject(proj.id, name)}
-                        onDelete={() => handleDeleteChatProject(proj.id)}
+                        onDelete={() => void handleDeleteChatProject(proj.id)}
                       />
 
-                      {/* Tree Branch: Nested Conversations inside this Project */}
+                      {/* Tree Branch: Unified Agents (local folder + cloud) inside this Project */}
                       {isExpanded && (
                         <div
                           data-testid={`chat-project-branch-${proj.id}`}
                           className="pl-6 pb-1 flex flex-col gap-0.5"
                         >
-                          {/* Vlad v4 (owner 12-18): the groups inside a project are quiet small-caps labels, a
-                              missing kind is left out, and making something new is the project's own "+" */}
-                          {(projAgents.local.length > 0 || projAgents.others.length > 0) && (
-                            <div data-testid={`chat-project-agents-${proj.id}`} className="flex flex-col gap-0.5">
-                              <div className="px-1.5 pt-2 pb-0.5 text-2xs font-medium uppercase tracking-widest text-subtle">{tx('conversationsView.agents')}</div>
+                          {(projAgents.local.length > 0 || projAgents.others.length > 0 || projectConvs.length > 0) && (
+                            <div data-testid={`chat-project-agents-${proj.id}`} className="flex flex-col gap-0.5 pt-1">
                               {projAgents.local.map((sess) => renderAgentCard(sess, { inProject: true }))}
                               {projAgents.others.map((o) => renderOtherAgentCard(o, { inProject: true }))}
-                            </div>
-                          )}
-                          {projectConvs.length > 0 && (
-                            <div data-testid={`chat-project-chats-${proj.id}`} className="flex flex-col gap-0.5">
-                              <div className="px-1.5 pt-2 pb-0.5 text-2xs font-medium uppercase tracking-widest text-subtle">{tx('conversationsView.chats')}</div>
                               {projectConvs.map((conv) => renderConversationRow(conv, { nested: true }))}
                             </div>
                           )}
-                          {isDropTarget && projectConvs.length === 0 && (
+                          {isDropTarget && projAgents.local.length === 0 && projAgents.others.length === 0 && projectConvs.length === 0 && (
                             <div className="px-2 py-1.5 text-2xs text-primary">
                               {tx('conversationsView.drop_the_chat_to_add')}
                             </div>
@@ -5312,142 +5235,118 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             </>)}
           </div>
 
-          {/* Isolated Webbee Code Local / Remote Agent Sessions */}
-          {/* the agents' own section only when there are agents: making one is the "Agent" button and "+ agent" in
-              "Who is with you now" (owner 12-14: three ways to start an agent were on screen at once) */}
+          {/* Single calm list of Recent conversations/agents — no local vs cloud subheaders, no second "+ New" */}
           {(() => {
-            // Canonical SSoT split: agents on THIS computer (Desktop tabs + local CLI/MCP) vs Cloud & other machines.
-            // An agent assigned to a project lives inside its project folder, never duplicated here.
-            const { local: unassignedLocal, localOthers, cloudOthers, any: anyAgents } = unassignedAgents();
-            const hasLocalAgents = unassignedLocal.length > 0 || localOthers.length > 0;
-            const total = unassignedLocal.length + localOthers.length + cloudOthers.length;
-            const titled = chatProjects.length > 0;
-            // inside a project the sidebar shows only the project (its agents are in its folder, never twice)
-            if (projectMode || !anyAgents || !(selectedRoomId === 'all' || agentsFilterOn)) return null;
+            const { local: unassignedLocal, localOthers, cloudOthers, any: anySpecialAgents } = unassignedAgents();
+            const showLocalGroup = selectedRoomId === 'all' || agentsFilterOn;
+            const localDesktop = showLocalGroup ? unassignedLocal : [];
+            const localCli = showLocalGroup ? localOthers : [];
+            const remoteCloudAgents = showLocalGroup ? cloudOthers : [];
+            type UnifiedSidebarItem =
+              | { kind: 'local'; key: string; sess: AgentSessionRuntimeState; ts: string | number; pinned: boolean }
+              | { kind: 'other'; key: string; other: OtherAgent; ts: string | number; pinned: boolean }
+              | { kind: 'conv'; key: string; conv: ConversationSummary; ts: string | number; pinned: boolean };
+            const unifiedItems: UnifiedSidebarItem[] = [
+              ...localDesktop.map((sess) => ({
+                kind: 'local' as const,
+                key: `local_${sess.id}`,
+                sess,
+                ts: sess.updatedAt || sess.createdAt,
+                pinned: false,
+              })),
+              ...localCli.map((other) => ({
+                kind: 'other' as const,
+                key: `other_l_${other.id}`,
+                other,
+                ts: other.agent.updatedAt
+                  ? other.agent.updatedAt > 1e12
+                    ? other.agent.updatedAt
+                    : other.agent.updatedAt * 1000
+                  : Date.now(),
+                pinned: false,
+              })),
+              ...remoteCloudAgents.map((other) => ({
+                kind: 'other' as const,
+                key: `other_c_${other.id}`,
+                other,
+                ts: other.agent.updatedAt
+                  ? other.agent.updatedAt > 1e12
+                    ? other.agent.updatedAt
+                    : other.agent.updatedAt * 1000
+                  : Date.now(),
+                pinned: false,
+              })),
+              ...filteredConversations.map((conv) => ({
+                kind: 'conv' as const,
+                key: `conv_${conv.id}`,
+                conv,
+                ts: conv.updated_at || '',
+                pinned: isConvPinned(conv),
+              })),
+            ].filter((item) => matchesDateRangeFilter(item.ts, dateFilter));
+            const dateGroups: Array<{ bucket: DateBucketKey; items: UnifiedSidebarItem[] }> =
+              groupItemsByDateBucket(unifiedItems, {
+                isPinned: (item) => item.pinned,
+                getTimestamp: (item) => item.ts,
+              });
+            const totalShown = unifiedItems.length;
+            const anyInAccount = anySpecialAgents || conversations.length > 0;
+            const isDropTargetUnassigned = dragTargetProjectId === '__unassigned__' || dragTargetProjectId === '__agents__';
             return (
-            <div
-              className={`${sidebarSectionClass} transition-colors ${dragTargetProjectId === '__agents__' ? DROP_ZONE_ON : ''}`}
-              data-testid="agent-sessions-rail-section"
-              // an agent dropped here leaves its project (owner 12-18)
-              data-thread-drop-target="__agents__"
-            >
-              <SidebarSectionHeader
-                icon={<Bot />}
-                // one plain word per section, no count and no "Unassigned" (Vlad v4, owner 12-18): what it holds
-                // is in the hint
-                title={tx('conversationsView.agents')}
-                hint={
-                  titled
-                    ? tx('conversationsView.agents_in_no_project_drag')
-                    : tx('conversationsView.all_your_agents_on_this')
-                }
-                open={agentsOpen}
-                onToggle={toggleAgents}
-                action={{
-                  label: tx('conversationsView.new_2'),
-                  title: tx('conversationsView.new_agent_in_a_folder'),
-                  onClick: () => void handleDeployAgentInPickedFolder(),
-                }}
-              />
-              {agentsOpen && (<>
-              {total === 0 && (
-                <div data-testid="unassigned-agents-empty" className="px-2.5 py-1.5 text-2xs text-subtle">
-                  {tx('conversationsView.every_agent_is_in_a')}
-                </div>
-              )}
-              {hasLocalAgents && (cloudOthers.length > 0 || localOthers.length > 0) && (
-                <div
-                  data-testid="sidebar-agents-group-local"
-                  className="px-1.5 pt-2 pb-0.5 text-2xs font-medium uppercase tracking-widest text-subtle flex items-center gap-1"
-                >
-                  <Laptop className="h-3 w-3 text-success shrink-0" />
-                  <span>{tx('liveAgents.on_this_computer')}</span>
-                </div>
-              )}
-              {!hasLocalAgents ? (cloudOthers.length > 0 || filteredAgentSessions.length > 0 ? null :
-                <Button
-                  onClick={() => void handleDeployAgentInPickedFolder()}
-                  className="text-sm mx-0.5 text-left"
-                >
-                  <div className="text-xs font-medium text-body flex items-center gap-1.5">
-                    <FolderOpen className="h-3.5 w-3.5 text-primary shrink-0" />
-                    <span>{tx('conversationsView.new_agent_in_a_folder_2')}</span>
-                  </div>
-                  <div className="text-2xs text-muted mt-0.5 leading-snug">
-                    {tx('conversationsView.choose_a_folder_webbee_works')}
-                  </div>
-                </Button>
-              ) : (
-                <>
-                  {unassignedLocal.map((sess) => renderAgentCard(sess))}
-                  {localOthers.map((o) => renderOtherAgentCard(o))}
-                </>
-              )}
-              {cloudOthers.length > 0 && (
-                <>
-                  <div
-                    data-testid="sidebar-agents-group-cloud"
-                    className="px-1.5 pt-2 pb-0.5 text-2xs font-medium uppercase tracking-widest text-subtle flex items-center gap-1"
-                  >
-                    <Cloud className="h-3 w-3 text-primary shrink-0" />
-                    <span>{tx('liveAgents.cloud_and_other_machines')}</span>
-                  </div>
-                  {cloudOthers.map((o) => renderOtherAgentCard(o))}
-                </>
-              )}
-              </>)}
-            </div>
+              <div
+                data-testid="agent-sessions-rail-section"
+                data-thread-drop-target="__unassigned__"
+                className={`${sidebarSectionClass} transition-colors ${isDropTargetUnassigned ? DROP_ZONE_ON : ''}`}
+              >
+                <SidebarSectionHeader
+                  icon={<MessageSquare />}
+                  title={tx('conversationsView.recent')}
+                  open={agentsOpen}
+                  onToggle={toggleAgents}
+                />
+                {agentsOpen && (<>
+                  {isDropTargetUnassigned && (
+                    <div className="px-2 py-1 rounded-lg border border-dashed border-primary/60 text-2xs text-primary text-center">
+                      {tx('conversationsView.drop_to_move_chat_out')}
+                    </div>
+                  )}
+                  {totalShown === 0 ? (
+                    loadingList ? (
+                      <div className="px-3 py-4 text-center text-xs text-subtle">…</div>
+                    ) : chatProjects.length > 0 && anyInAccount ? (
+                      <div data-testid="unassigned-agents-empty" className="px-3 py-3 text-center text-2xs text-subtle">
+                        {tx('conversationsView.every_agent_is_in_a')}
+                      </div>
+                    ) : (
+                      <EmptyActions
+                        testId="chats-empty"
+                        hint={tx('conversationsView.your_chats_from_every_device')}
+                        actions={[{ label: t('start.new'), icon: <Plus />, primary: true, onClick: startNewChat }]}
+                      />
+                    )
+                  ) : (
+                    <div className="flex flex-col gap-1">
+                      {dateGroups.map((group) => (
+                        <div key={group.bucket} className="flex flex-col gap-0.5">
+                          <div
+                            data-testid={`sidebar-date-bucket-${group.bucket}`}
+                            className="sidebar-date-bucket-header"
+                          >
+                            {tx(`sidebar.date_bucket.${group.bucket}`)}
+                          </div>
+                          {group.items.map((item) => {
+                            if (item.kind === 'local') return renderAgentCard(item.sess);
+                            if (item.kind === 'other') return renderOtherAgentCard(item.other);
+                            return renderConversationRow(item.conv, { nested: false });
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>)}
+              </div>
             );
           })()}
-
-          {/* Cloud & Channel Conversations (drop target to remove a thread from a project) */}
-          {selectedRoomId !== 'agents' && !projectMode && (
-            <div
-              data-testid="unassigned-conversations-dropzone"
-              data-thread-drop-target="__unassigned__"
-              className={`${sidebarSectionClass} transition-colors ${
- dragTargetProjectId === '__unassigned__'
- ? DROP_ZONE_ON
- : ''
- }`}
-            >
-              <SidebarSectionHeader
-                icon={<MessageSquare />}
-                // one plain word, no count (Vlad v4, owner 12-18); with projects the hint says these are the chats
-                // in no project
-                title={tx('conversationsView.chats')}
-                hint={chatProjects.length > 0 ? t('chat.unassigned_hint') : undefined}
-                open={chatsOpen}
-                onToggle={toggleChats}
-              />
-              {chatsOpen && (<>
-              {dragTargetProjectId === '__unassigned__' && (
-                <div className="px-2 py-1 rounded-lg border border-dashed border-primary/60 text-2xs text-primary text-center">
-                  {tx('conversationsView.drop_to_move_chat_out')}
-                </div>
-              )}
-              {filteredConversations.length === 0 ? (
-                loadingList ? (
-                  <div className="px-3 py-4 text-center text-xs text-subtle">…</div>
-                ) : chatProjects.length > 0 && conversations.length > 0 ? (
-                  <div className="px-3 py-3 text-center text-2xs text-subtle">
-                    {tx('conversationsView.all_chats_are_in_projects')}
-                  </div>
-                ) : (
-                  <EmptyActions
-                    testId="chats-empty"
-                    hint={tx('conversationsView.your_chats_from_every_device')}
-                    actions={[{ label: tx('conversationsView.new_chat'), icon: <Plus />, primary: true, onClick: startNewChat }]}
-                  />
-                )
-              ) : (
-                // one list, one flow: an agent's chat is a chat row like any other (its icon says it is an agent's),
-                // dragged into a project the same way (owner 12-16: no separate "Agents' chats" group)
-                filteredConversations.map((conv) => renderConversationRow(conv, { nested: false }))
-              )}
-              </>)}
-            </div>
-          )}
         </div>
         {!drawerOpen && (
           <SidebarResizeHandle
@@ -5481,6 +5380,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           onUpdateSession={(updater) => updateAgentSession(activeAgent.id, updater)}
           onUpdateSettings={effectiveUpdateSettings}
           onPickFolder={() => handlePickFolderForAgent(activeAgent.id)}
+          onDetachFolder={() => handleDetachFolderFromAgent(activeAgent.id)}
           onCreateNewAgent={() => handleDeployNewAgent()}
           onSendTask={(text, files) => handleAgentSendTask(activeAgent.id, text, files)}
           onRemoveQueued={(queueId) => handleAgentRemoveQueued(activeAgent.id, queueId)}
@@ -5491,6 +5391,43 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           onTierChange={(tier) => handleAgentTierChange(activeAgent.id, tier)}
           onMarathonToggle={() => handleAgentMarathonToggle(activeAgent.id)}
           onOpenDrawer={() => setDrawerOpen(true)}
+          leftSidebarCollapsed={leftSidebarCollapsed}
+          onToggleLeftSidebar={() => setLeftSidebarCollapsed((v) => !v)}
+          projectBreadcrumb={(() => {
+            const ids = [
+              activeAgent.remoteSessionId,
+              activeAgent.id,
+              activeAgent.activeRunId,
+              agentCloudId(activeAgent),
+            ].filter(Boolean) as string[];
+            const linkedConvProjectId = activeAgent.conversationId
+              ? convProjectMap[activeAgent.conversationId] ||
+                conversations.find((c) => c.id === activeAgent.conversationId)?.project_id ||
+                null
+              : null;
+            const ownerProj =
+              (activeAgent.joinProject
+                ? chatProjects.find((p) => p.id === activeAgent.joinProject?.id)
+                : null) ||
+              (linkedConvProjectId
+                ? chatProjects.find((p) => p.id === linkedConvProjectId)
+                : null) ||
+              chatProjects.find((p) =>
+                agentSharesOfProject(p.id).some((sh) => ids.includes(sh.grantee_id))
+              ) ||
+              null;
+            if (!ownerProj) return null;
+            return {
+              id: ownerProj.id,
+              name: ownerProj.name,
+              onOpenProject: () => {
+                setActiveAgentId(null);
+                setSelectedConv(null);
+                setSelectedProjectId(ownerProj.id);
+              },
+            };
+          })()}
+          onBackToHome={closeProject}
           speakingMsgId={speakingMsgId}
           onSpeakMessage={handleSpeakMessage}
           voiceReplyMode={(voicePref.reply_mode as UnifiedTtsReplyMode) || 'off'}
@@ -5516,6 +5453,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             onInvite={() => setShareModalTarget(projectShareTarget(projectHome))}
             onAddAgent={() => setAddAgentProject(projectHome)}
             onClose={closeProject}
+            onOpenDrawer={() => setDrawerOpen(true)}
+            leftSidebarCollapsed={leftSidebarCollapsed}
+            onToggleLeftSidebar={() => setLeftSidebarCollapsed((v) => !v)}
             addableChats={unassignedConversations}
             addableAgents={(() => {
               const u = unassignedAgents();
@@ -5600,9 +5540,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             <div className="text-xs text-muted">{t('chat.attach_drop_hint')}</div>
           </div>
         )}
-        {/* Compact Chat Sub-bar with Connected Sessions (hidden on mobile where MobileUltraShell provides a single ultra-minimal top row) */}
+        {/* Unified Dynamic Translucent Top Bar (1-to-1 with LocalAgentPane) */}
         {!hideMobileSubBar && (
-        <div className="min-h-14 px-4 py-2 border-b divide-hairline pane-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div
+          data-testid="chat-dynamic-topbar"
+          className={`relative z-20 min-h-14 px-3 sm:px-4 py-2 chat-dynamic-header ${chatHeaderScrolled ? 'chat-dynamic-header-scrolled' : ''} flex flex-wrap items-center justify-between gap-2 shrink-0`}
+        >
           <div className="flex items-center gap-2 min-w-0">
             <Button
               onClick={() => setDrawerOpen(true)}
@@ -5611,48 +5554,160 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             >
               <PanelLeftOpen className="h-4 w-4" />
             </Button>
-            <span className="text-xs font-semibold text-body truncate max-w-[160px] sm:max-w-[240px]">
-              {selectedConv?.title || t('chat.title')}
-            </span>
-            {/* when this chat was started, exactly, and from where (owner 12-12) */}
-            {selectedConv && (() => {
-              const ch = classifyConversationChannel(selectedConv as Partial<ConversationSummary> & Record<string, unknown>);
-              const where = originPhrase(ch.kind, ch.name);
-              const raw = selectedConv as unknown as Record<string, unknown>;
+            {!lockedChatProjectId && (Boolean(selectedConv) || leftSidebarCollapsed) && (
+              <Button
+                data-testid={leftSidebarCollapsed ? 'left-sidebar-expand-btn' : 'left-sidebar-collapse-btn'}
+                variant="ghost"
+                onClick={() => setLeftSidebarCollapsed((v) => !v)}
+                size="xs"
+                aria-pressed={!leftSidebarCollapsed}
+                className="hidden lg:inline-flex"
+                title={leftSidebarCollapsed ? tx('sidebar.expand_sidebar') : tx('sidebar.collapse_sidebar')}
+                aria-label={leftSidebarCollapsed ? tx('sidebar.expand_sidebar') : tx('sidebar.collapse_sidebar')}
+              >
+                {leftSidebarCollapsed ? (
+                  <PanelLeftOpen className="h-3.5 w-3.5" />
+                ) : (
+                  <PanelLeftClose className="h-3.5 w-3.5" />
+                )}
+              </Button>
+            )}
+            {(() => {
+              const ch = selectedConv
+                ? classifyConversationChannel(selectedConv as Partial<ConversationSummary> & Record<string, unknown>)
+                : null;
+              const where = ch ? originPhrase(ch.kind, ch.name) : '';
+              const raw = selectedConv as unknown as Record<string, unknown> | null;
               const created =
-                (typeof raw.created_at === 'string' && raw.created_at) ||
-                (messages.length > 0 && messageCacheRef.current.get(selectedConv.id) === messages ? messages[0]?.created_at : '') ||
+                (typeof raw?.created_at === 'string' && raw.created_at) ||
+                (selectedConv && messages.length > 0 && messageCacheRef.current.get(selectedConv.id) === messages
+                  ? messages[0]?.created_at
+                  : '') ||
                 '';
               const when = created ? formatIsoExact(created) : '';
-              if (!when && !where) return null;
+              const tooltip = [
+                when ? tx('conversationsView.created', { when }) : '',
+                where,
+              ]
+                .filter(Boolean)
+                .join(' · ');
+              const convProjectId = selectedConv
+                ? getConvProjectId(selectedConv) ||
+                  projectOfAgent(observedRemoteAgent?.sessionId || selectedConv.id)?.id ||
+                  null
+                : selectedProjectId || null;
+              const convProject = convProjectId
+                ? chatProjects.find((p) => p.id === convProjectId) || null
+                : null;
+              const ancestors = convProject
+                ? [
+                    {
+                      id: 'projects',
+                      label: tx('conversationsView.projects'),
+                      icon: <Folder className="h-3 w-3" />,
+                      onClick: closeProject,
+                    },
+                    {
+                      id: `project-${convProject.id}`,
+                      label: convProject.name,
+                      icon: <FolderOpen className="h-3 w-3" />,
+                      onClick: () => {
+                        setActiveAgentId(null);
+                        setSelectedConv(null);
+                        setSelectedProjectId(convProject.id);
+                      },
+                    },
+                  ]
+                : selectedConv
+                  ? [
+                      {
+                        id: 'recent',
+                        label: tx('conversationsView.recent'),
+                        icon: <MessageSquare className="h-3 w-3" />,
+                        onClick: closeProject,
+                      },
+                    ]
+                  : [];
+              const renameSlot =
+                selectedConv && renamingHeaderConv
+                  ? (() => {
+                      const commitHeaderRename = () => {
+                        const trimmed = headerConvDraft.trim();
+                        setRenamingHeaderConv(false);
+                        if (trimmed && trimmed !== selectedConv.title) {
+                          void handleRenameConversation(selectedConv.id, trimmed);
+                        }
+                      };
+                      return (
+                        <div className="sidebar-inline-rename flex items-center gap-1 px-1 py-0.5 min-w-0">
+                          <Input
+                            type="text"
+                            size="sm"
+                            value={headerConvDraft}
+                            onChange={(e) => setHeaderConvDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitHeaderRename();
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                setRenamingHeaderConv(false);
+                              }
+                            }}
+                            autoFocus
+                            className="w-52 sm:w-64"
+                          />
+                          <IconButton
+                            size="xs"
+                            label={tx('conversationsView.save')}
+                            icon={<Check className="h-3.5 w-3.5 text-primary" />}
+                            onClick={commitHeaderRename}
+                          />
+                          <IconButton
+                            size="xs"
+                            label={tx('conversationsView.cancel')}
+                            icon={<X className="h-3.5 w-3.5 text-muted" />}
+                            onClick={() => setRenamingHeaderConv(false)}
+                          />
+                        </div>
+                      );
+                    })()
+                  : undefined;
               return (
-                <span data-testid="chat-surface-badge" className="shrink-0 text-xs text-muted" title={originHint(ch.kind)}>
-                  {when ? (tx('conversationsView.created', { when })) : ''}
-                  {when && where ? ' · ' : ''}
-                  {where}
-                </span>
+                <WorkspaceBreadcrumb
+                  testId="chat-header-breadcrumb"
+                  ancestors={ancestors}
+                  currentLabel={selectedConv?.title || t('chat.title')}
+                  currentTitle={tooltip || undefined}
+                  onCurrentDoubleClick={
+                    selectedConv
+                      ? () => {
+                          setHeaderConvDraft(selectedConv.title || '');
+                          setRenamingHeaderConv(true);
+                        }
+                      : undefined
+                  }
+                  currentSlot={renameSlot}
+                />
               );
             })()}
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {/* an agent's chat: one way to see it among the others, on the canvas (owner 12-14) */}
-            {selectedConv &&
-              classifyConversationChannel(selectedConv as Partial<ConversationSummary> & Record<string, unknown>).kind === 'agents' && (
-                <Button
-                  data-testid="chat-open-in-agents-room"
-                  onClick={() => {
-                    requestOpenAgent(selectedConv.id);
-                    if (onNavigate) onNavigate('agents');
-                    else shell?.setActiveNav?.('agents');
-                  }}
-                  title={tx('conversationsView.show_this_agent_in_the')}
-                  size="xs"
-                >
-                  <Network className="h-3 w-3 text-primary" />
-                  <span>{tx('conversationsView.in_the_agents_room')}</span>
-                </Button>
-              )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {enableLocalCoding && !observedRemoteAgent && (
+              <Button
+                data-testid="cloud-agent-attach-folder-btn"
+                onClick={() => void handlePickFolder()}
+                size="xs"
+                title={t('chat.no_folder')}
+              >
+                <FolderOpen className="h-3 w-3 shrink-0" />
+                <span className="truncate max-w-[140px]">
+                  {t('chat.pick_folder')}
+                </span>
+              </Button>
+            )}
+
             {selectedConv && (() => {
               const headerShare = computeShareSummaryForResource(
                 'conversation',
@@ -5660,7 +5715,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 cloudShares,
                 selectedConv.share_summary
               );
-              // names, never addresses (owner 12-14)
               const names = headerShare?.recipients?.slice(0, 2).map((r) => (r.label.includes('@') ? r.label.split('@')[0] : r.label)).join(', ');
               return (
                 <Button
@@ -5688,8 +5742,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   ) : (
                     <Share2 className="h-3 w-3 shrink-0" />
                   )}
-                  <span className="truncate">
-                    {/* short words (owner 12-14), the full sentence is in the tooltip */}
+                  <span className="hidden sm:inline truncate">
                     {headerShare?.shared
                       ? `${tx('conversationsView.shared_3')}: ${names || headerShare.count}`
                       : tx('conversationsView.share')}
@@ -5697,35 +5750,27 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 </Button>
               );
             })()}
-            {enableLocalCoding && (
-              <Button
-                onClick={handlePickFolder}
-                size="xs"
-                title={activeProject?.path || t('chat.no_folder')}
-              >
-                <FolderOpen className="h-3 w-3 text-primary" />
-                <span className="truncate max-w-[120px]">
-                  {activeProject ? activeProject.name : t('chat.pick_folder')}
-                </span>
-              </Button>
-            )}
 
             <Button
-              onClick={handleCycleVoicePref}
-              // the mode in words stays (owner 12-14: it has several modes - off, always, when spoken)
               size="xs"
-              title={voiceModeLabel}
+              data-testid="chat-right-sidebar-toggle"
+              aria-pressed={chatRightSidebarOpen}
+              className={chatRightSidebarOpen ? 'state-selected' : ''}
+              onClick={() => setChatRightSidebarOpen((v) => !v)}
+              title={chatRightSidebarOpen ? tx('rightSidebar.close') : tx('rightSidebar.open')}
             >
-              {voicePref.reply_mode === 'off' ? (
-                <VolumeX className="h-3 w-3" />
+              {chatRightSidebarOpen ? (
+                <PanelRightClose className="h-3.5 w-3.5 shrink-0" />
               ) : (
-                <Volume2 className="h-3 w-3 text-primary" />
+                <PanelRightOpen className="h-3.5 w-3.5 shrink-0" />
               )}
-              <span className="hidden sm:inline">{voiceModeLabel}</span>
             </Button>
           </div>
         </div>
         )}
+
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
 
         {error && (
           <div className="mx-4 mt-2 shrink-0">
@@ -5739,7 +5784,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         )}
 
         {/* Message Feed Area — Panel Hub Bubbles & Chips */}
-        <div ref={feedScrollRef} className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 md:px-6 py-4">
+        <div
+          ref={feedScrollRef}
+          onScroll={(e) => setChatHeaderScrolled(e.currentTarget.scrollTop > 8)}
+          className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 md:px-6 py-4"
+        >
           {/* one calm reading column, at most 700 px, the same as the prompt under it (owner 12-18: the full width
               tired the eye) */}
           <div className={`${CHAT_COLUMN} min-h-full flex flex-col gap-1.5`}>
@@ -5747,6 +5796,30 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               <ChatLoadingPlaceholder />
             ) : messages.length === 0 && !sending && !loadingMessages ? (
               (() => {
+                // Canonical waiting-agent reply box for Main Dashboard & Project Dashboard:
+                // shows real question, who it waits on, real options/confirmations, plus custom reply.
+                const renderDashboardReplyBox = (sessionId: string) => {
+                  const matched = resolveObservedRemoteAgent(
+                    { id: sessionId, title: sessionId, room_id: '', room_name: '', surface: 'agent', updated_at: '', message_count: 0 },
+                    live?.agents ?? [],
+                    localMachineCtx,
+                    [],
+                    live?.pendingConfirmations ?? []
+                  );
+                  return (
+                    <AgentReplyBox
+                      sessionId={sessionId}
+                      question={matched?.question || matched?.need || undefined}
+                      options={matched?.options}
+                      pendingGate={matched?.pendingGate}
+                      waitingFor={matched?.waitingFor}
+                      onDecide={live?.decideConfirmation}
+                      busyGateId={live?.pendingGateId}
+                      canReleaseHere={canReleaseOnThisDevice()}
+                      onAfterReply={() => void live?.refresh?.()}
+                    />
+                  );
+                };
                 // inside a project its own start (owner 12-14: the project's empty chat showed every waiting thing of the
                 // person): its agents' questions only, no general greeting
                 const projId = lockedChatProjectId || selectedProjectId;
@@ -5756,7 +5829,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     <HiveHome
                       canReleaseHere={canReleaseOnThisDevice()}
                       userName={hiveUserName}
-                      renderReplyBox={(sessionId) => <AgentReplyBox sessionId={sessionId} />}
+                      renderReplyBox={renderDashboardReplyBox}
                       residents={residents}
                       gates={live?.pendingConfirmations ?? []}
                       busyGateId={live?.pendingGateId ?? null}
@@ -5778,7 +5851,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   <HiveHome
                     canReleaseHere={canReleaseOnThisDevice()}
                     userName={hiveUserName}
-                    renderReplyBox={(sessionId) => <AgentReplyBox sessionId={sessionId} />}
+                    renderReplyBox={renderDashboardReplyBox}
                     residents={projResidents}
                     gates={[]}
                     project={{ name: proj.name, agents: agentIds.size, people: memberShares.filter((sh) => sh.grantee_kind !== 'agent').length + 1 }}
@@ -6031,7 +6104,26 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           </div>
         </div>
 
-        {/* Unified Prompt Composer shared across Chats & Agents (Webbee Code) */}
+        {/* Remote / external agent: explicit observation & steering bar; otherwise Unified Prompt Composer */}
+        {observedRemoteAgent ? (
+          <RemoteAgentSteeringBar
+            agent={observedRemoteAgent}
+            onDecideConfirmation={live?.decideConfirmation}
+            busyGateId={live?.pendingGateId}
+            canReleaseHere={canReleaseOnThisDevice()}
+            onAfterSteer={() => {
+              void live?.refresh?.();
+              if (selectedConv?.id) {
+                window.setTimeout(() => void loadMessages(selectedConv.id), 900);
+              }
+            }}
+            onOpenAgentRoom={() => {
+              requestOpenAgent(observedRemoteAgent.sessionId);
+              if (onNavigate) onNavigate('agents');
+              else shell?.setActiveNav?.('agents');
+            }}
+          />
+        ) : (
         <UnifiedPromptComposer
           mode="chat"
           features={{
@@ -6140,7 +6232,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             <div className="flex flex-col gap-0.5">
               <Button variant="ghost" size="sm" fullWidth data-testid="composer-menu-telegram" className="justify-between text-left" onClick={() => void handleOpenTelegramModal()}>
                 <span className="flex items-center gap-2 min-w-0">
-                  <SendIcon className="h-3.5 w-3.5 text-primary shrink-0" />
+                  <SendIcon className="h-3.5 w-3.5 shrink-0" />
                   <span className="truncate">
                     {telegramLinked
                       ? (tx('conversationsView.telegram_connected'))
@@ -6153,16 +6245,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               </Button>
               {enableLocalCoding && (
                 <Button variant="ghost" size="sm" fullWidth className="justify-start text-left" onClick={() => void handlePickFolder()}>
-                  <FolderOpen className="h-3.5 w-3.5 text-primary shrink-0" />
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0" />
                   <span className="truncate">
-                    {activeProject
-                      ? `${tx('conversationsView.folder_2')}: ${activeProject.name}`
-                      : (tx('conversationsView.attach_workspace_folder'))}
+                    {tx('conversationsView.attach_workspace_folder')}
                   </span>
                 </Button>
               )}
               <Button variant="ghost" size="sm" fullWidth className="justify-start text-left" onClick={() => setAttachOpen((v) => !v)}>
-                <Paperclip className="h-3.5 w-3.5 text-primary shrink-0" />
+                <Paperclip className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">
                   {attachOpen
                     ? (tx('conversationsView.hide_file_dropzone'))
@@ -6171,7 +6261,58 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               </Button>
             </div>
           }
+          bottomBarLeft={
+            <TwoStepGateControl
+              onOpenFullSettings={() => {
+                if (onNavigate) onNavigate('settings');
+                else shell?.setActiveNav?.('settings');
+              }}
+            />
+          }
         />
+        )}
+        </div>
+
+        <AgentRightSidebar
+          open={chatRightSidebarOpen}
+          onClose={() => setChatRightSidebarOpen(false)}
+          title={selectedConv?.title || t('chat.title')}
+          running={sending}
+          activities={sending ? liveActivities : lastTurnActivities}
+          observedRemoteAgent={observedRemoteAgent}
+          sharedWith={
+            selectedConv
+              ? (computeShareSummaryForResource(
+                  'conversation',
+                  selectedConv.id,
+                  cloudShares,
+                  selectedConv.share_summary
+                )?.recipients ?? [])
+              : []
+          }
+          onPickFolder={enableLocalCoding && !observedRemoteAgent ? () => void handlePickFolder() : undefined}
+          onOpenShare={
+            selectedConv
+              ? () =>
+                  setShareModalTarget({
+                    resource_type: 'conversation',
+                    resource_id: selectedConv.id,
+                    resource_label: selectedConv.title,
+                    subtitle: tx('conversationsView.chat_history'),
+                  })
+              : undefined
+          }
+          onOpenAgentsRoom={
+            observedRemoteAgent
+              ? () => {
+                  requestOpenAgent(observedRemoteAgent.sessionId);
+                  if (onNavigate) onNavigate('agents');
+                  else shell?.setActiveNav?.('agents');
+                }
+              : undefined
+          }
+        />
+        </div>
       </div>
       )}
 
@@ -6310,26 +6451,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 {tx('conversationsView.project_folder')}
               </label>
               {deployModalFolder ? (
-                <div className="flex items-center justify-between gap-2 p-2.5 card-shape state-selected">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Folder className="h-4 w-4 text-primary shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-body truncate">{deployModalFolder.name}</div>
-                      <div className="text-2xs text-muted font-mono truncate" title={deployModalFolder.path}>
-                        {deployModalFolder.path}
-                      </div>
-                    </div>
-                  </div>
-                  <Button
-                    onClick={async () => {
-                      const p = await pickProjectFromOs();
-                      if (p) setDeployModalFolder(p);
-                    }}
-                    size="xs" className="shrink-0"
-                  >
-                    {tx('conversationsView.change_folder')}
-                  </Button>
-                </div>
+                <AttachedResourceRow
+                  size="md"
+                  testId="deploy-modal-folder-row"
+                  detachTestId="deploy-modal-detach-folder-btn"
+                  icon={<Folder className="h-4 w-4 shrink-0" />}
+                  label={deployModalFolder.name}
+                  sublabel={deployModalFolder.path}
+                  title={tx('conversationsView.change_folder')}
+                  onSelect={async () => {
+                    const p = await pickProjectFromOs();
+                    if (p) setDeployModalFolder(p);
+                  }}
+                  onDetach={() => setDeployModalFolder(null)}
+                  detachLabel={tx('rightSidebar.detach_folder')}
+                />
               ) : (
                 <Button
                   fullWidth
@@ -6370,7 +6506,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 {tx('conversationsView.cancel')}
               </Button>
               <Button variant="primary"
-                disabled={!deployModalFolder}
                 onClick={handleConfirmDeployAgent}
                 className="border text-sm transition-opacity"
               >
@@ -6389,14 +6524,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         folderError={folderPickError}
         onClose={() => setCreatingProject(false)}
         onCreate={(name, folder) => void handleCreateChatProject(name, folder)}
-      />
-
-      <StartNewDialog
-        open={startNewOpen}
-        canStartAgent={enableLocalCoding}
-        onClose={() => setStartNewOpen(false)}
-        onStartChat={() => startNewChat()}
-        onStartAgent={() => void handleDeployAgentInPickedFolder()}
       />
 
       {/* "Add an agent to this project": the simple window; exact rights open the Share window (one door) */}
