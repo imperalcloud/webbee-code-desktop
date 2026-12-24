@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useExclusivePopover } from '@imperal/ui-kit/work';
 
 export interface PortalPopoverProps {
   open: boolean;
@@ -15,8 +16,9 @@ export interface PortalPopoverProps {
 
 /**
  * Viewport-clamped popover rendered via React portal on the canonical popover layer (z-index: 60).
- * Escapes overflow-hidden / scrollable containers (sidebar rails, headers, composers) and stays
- * cleanly beneath modal dialogs (z-index: 70+).
+ * Escapes overflow-hidden / scrollable containers (sidebar rails, headers, composers), stays
+ * cleanly beneath modal dialogs (z-index: 70+), and participates in the global single-popover
+ * exclusivity registry (`useExclusivePopover`).
  */
 export const PortalPopover: React.FC<PortalPopoverProps> = ({
   open,
@@ -30,6 +32,16 @@ export const PortalPopover: React.FC<PortalPopoverProps> = ({
   children,
 }) => {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const popoverId = useId();
+  const handleExclusiveClose = useCallback(() => {
+    onOpenChange(false);
+  }, [onOpenChange]);
+  // Participate in global single-active-popover exclusivity across rail, composer & topbar.
+  // Outside clicks & Escape are handled below using both panelRef and anchorRef.
+  useExclusivePopover(`portal-${testId || popoverId}`, open, handleExclusiveClose, panelRef, {
+    outside: false,
+  });
+
   const [coords, setCoords] = useState<{ top: number; left: number; ready: boolean }>({
     top: -9999,
     left: -9999,

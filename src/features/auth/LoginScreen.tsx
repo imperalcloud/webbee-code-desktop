@@ -6,6 +6,7 @@ import { openExternalUrl } from '../../lib/bridge';
 import { ImperalLogo } from '@imperal/ui-kit/shell';
 import { UserAccount } from '@imperal/ui-kit/work';
 import { DevicePairingCard } from '../../components/DevicePairingCard';
+import { PortalDots } from '../../components/PortalLoader';
 import { HiveAtmosphere } from '@imperal/ui-kit';
 import { tx } from '../../lib/i18n';
 import { lastAccount } from '../../lib/lastAccount';
@@ -267,24 +268,26 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
   return (
     <div
       data-testid="login-screen"
-      className="relative flex min-h-[100dvh] w-screen flex-col items-center justify-center overflow-y-auto px-4 py-8"
+      data-theme="dark"
+      className="imp-portal-stage relative flex min-h-[100dvh] w-screen flex-col items-center justify-center overflow-y-auto px-4 py-8"
     >
-      {/* the same living hive as imperal.io, calm, with a veil in front: the card is what to do (owner 12-13) */}
+      {/* Canonical Lit Hive atmosphere (same living comb & neural packets as imperal.io) with a soft radial focus veil */}
       <HiveAtmosphere density="calm" />
-      <div className="pointer-events-none fixed inset-0 z-[15] bg-app/70" aria-hidden="true" />
+      <div className="imp-portal-veil pointer-events-none fixed inset-0 z-[15]" aria-hidden="true" />
       {/* Drag region for the frameless window */}
       <div data-tauri-drag-region className="fixed inset-x-0 top-0 h-10 z-10" aria-hidden="true" />
 
       <div
         data-suppress-global-glow="true"
-        className="relative z-20 w-full max-w-[392px] overflow-hidden rounded-2xl border border-white/15 pane-glass shadow-[0_24px_80px_rgba(0,0,0,0.6)]"
+        data-theme="dark"
+        className="imp-portal-card relative z-20 w-full max-w-[400px] overflow-hidden"
       >
-        <div className="h-[3px] w-full bg-primary" />
+        <div className="imp-portal-card-rim" aria-hidden="true" />
 
         <div className="px-7 py-8 sm:px-8">
           <div className="mb-6 flex flex-col items-center text-center">
-            <div className="mb-5 flex items-center justify-center text-body">
-              <ImperalLogo className="h-[56px] w-[56px]" title="Imperal" />
+            <div className="imp-portal-emblem mb-4">
+              <ImperalLogo className="relative h-[52px] w-[52px]" title="Imperal" />
             </div>
             <h1 className="text-xl font-semibold tracking-tight text-body" data-testid="login-title">
               {title}
@@ -354,7 +357,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
                 />
               ) : loading ? (
                 <div className="flex justify-center py-6">
-                  <RefreshCw className="h-5 w-5 animate-spin text-primary" />
+                  <PortalDots />
                 </div>
               ) : (
                 <Button
@@ -445,8 +448,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
         </div>
       </div>
 
-      {/* the maker, quietly at the very bottom (owner 12-18) */}
-      <p className="fixed inset-x-0 bottom-3 z-20 text-center text-2xs text-subtle opacity-60">© Imperal, Inc.</p>
+      {/* the maker, quietly at the very bottom */}
+      <p className="imp-portal-footnote fixed inset-x-0 bottom-3 z-20 text-center text-2xs">© Imperal, Inc.</p>
     </div>
   );
 };

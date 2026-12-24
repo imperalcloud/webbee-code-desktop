@@ -1,0 +1,687 @@
+/**
+ * Canonical state, ordering, collapse persistence, and status-priority logic for the
+ * Webbee Desktop 4-Zone Shell (Variant A) + Sidebar Vlad v4 (5 sections without Files).
+ *
+ * Sections (exact order, without Files per owner decision U2968):
+ *   1. chats       — unassigned Chats
+ *   2. agents      — unassigned Agents
+ *   3. projects    — Projects (each with up to 4 non-empty groups: agent, automation, chat, orchestra)
+ *   4. automations — unassigned Automations
+ *   5. orchestra   — unassigned Orchestra rooms/pipelines
+ *
+ * This module is pure TypeScript (no JSX, no CSS) so it works identically across
+ * tests, Tauri desktop runtime, and browser preview, and stays decoupled from the
+ * `@imperal/ui-kit` visual primitives being built by the ui-kit sister.
+ */
+
+import type { AgentMode, ModelTier } from '@imperal/ui-kit/work';
+
+export type WorkspaceSidebarSectionKey =
+  | 'chats'
+  | 'agents'
+  | 'projects'
+  | 'automations'
+  | 'orchestra';
+
+export type WorkspaceItemKind = 'agent' | 'automation' | 'chat' | 'orchestra';
+
+export const WORKSPACE_SIDEBAR_SECTIONS: readonly WorkspaceSidebarSectionKey[] = [
+  'chats',
+  'agents',
+  'projects',
+  'automations',
+  'orchestra',
+] as const;
+
+/** Order of sub-groups inside an expanded Project (Sidebar Vlad v4 without Files). */
+export const WORKSPACE_PROJECT_GROUP_ORDER: readonly WorkspaceItemKind[] = [
+  'agent',
+  'automation',
+  'chat',
+  'orchestra',
+] as const;
+
+export type WorkspaceProjectConnection = 'local' | 'cloud' | null;
+
+/** Left-of-icon status signal (error has strict priority over unseen). */
+export type WorkspaceItemSignal = 'error' | 'unseen' | null;
+
+export interface WorkspaceSidebarItem {
+  id: string;
+  kind: WorkspaceItemKind;
+  title: string;
+  projectId: string | null;
+  /** True when actively executing (renders the 3 green wave dots on the right). */
+  working: boolean;
+  /** Left-of-icon priority signal: 'error' beats 'unseen' and suppresses 'working'. */
+  signal: WorkspaceItemSignal;
+  /** Monotonic signature of the latest completed result/update, used to clear 'unseen' on open. */
+  resultSignature?: string;
+  /** Optional subtitle/source hint (e.g., folder name, schedule, member count). */
+  subtitle?: string;
+  /** Raw entity id in its backing store (conversation id, local agent id, automation id, room id). */
+  entityId: string;
+  /** Whether this item is backed by a local folder agent on this machine. */
+  isLocal?: boolean;
+  /** Optional updated timestamp (ms) for tie-breaking when no manual order exists. */
+  updatedAtMs?: number;
+}
+
+export interface WorkspaceProjectGroup {
+  kind: WorkspaceItemKind;
+  items: WorkspaceSidebarItem[];
+}
+
+export interface WorkspaceSidebarProject {
+  id: string;
+  name: string;
+  connection: WorkspaceProjectConnection;
+  /** Shared people count (independent of connection icon; 0 hides the access counter). */
+  memberCount: number;
+  /** Non-empty groups in strict WORKSPACE_PROJECT_GROUP_ORDER. */
+  groups: WorkspaceProjectGroup[];
+  /** True iff the project currently contains at least one Agent (gate for Orchestra creation). */
+  hasAgent: boolean;
+  /** Role of current user in this project (owner/editor/viewer). */
+  role?: 'owner' | 'editor' | 'viewer';
+  /** Whether project is shared with other members. */
+  shared?: boolean;
+}
+
+export interface WorkspaceSidebarModel {
+  chats: WorkspaceSidebarItem[];
+  agents: WorkspaceSidebarItem[];
+  projects: WorkspaceSidebarProject[];
+  automations: WorkspaceSidebarItem[];
+  orchestra: WorkspaceSidebarItem[];
+}
+
+export interface WorkspaceSelection {
+  kind: WorkspaceItemKind | 'project_board';
+  id: string;
+  projectId: string | null;
+}
+
+export type WorkspaceComposerMode = 'default' | 'plan' | 'autopilot' | 'no_asking';
+export type WorkspaceComposerModel = 'auto' | 'smart' | 'super' | 'ultra';
+
+export interface WorkspaceShellLayoutState {
+  leftSidebarCollapsed: boolean;
+  leftSidebarWidth: number;
+  rightSummaryOpen: boolean;
+}
+
+export interface WorkspaceSidebarPrefs {
+  /** Closed state for top-level sections. */
+  closedSections: Partial<Record<WorkspaceSidebarSectionKey, boolean>>;
+  /** Closed state for individual projects (keyed by projectId). */
+  closedProjects: Record<string, boolean>;
+  /** Closed state for project sub-groups (keyed by `${projectId}:${kind}`). */
+  closedGroups: Record<string, boolean>;
+  /** Manual DnD order per scope key (e.g. 'projects', 'global:chat', 'project:<id>:agent'). */
+  manualOrders: Record<string, string[]>;
+  /** Last seen result signature per item key (`${kind}:${id}`) to dismiss 'unseen' dot on open. */
+  seenSignatures: Record<string, string>;
+  /** Local project assignment maps for automations & orchestra rooms until server persists project_id. */
+  automationProjectMap: Record<string, string>;
+  orchestraProjectMap: Record<string, string>;
+  /** 4-zone shell layout preferences. */
+  layout: WorkspaceShellLayoutState;
+}
+
+export const WORKSPACE_SIDEBAR_PREFS_KEY = 'webbee_desktop_workspace_sidebar_v1';
+export const WORKSPACE_SIDEBAR_MIN_WIDTH = 240;
+export const WORKSPACE_SIDEBAR_MAX_WIDTH = 480;
+export const WORKSPACE_SIDEBAR_DEFAULT_WIDTH = 346;
+
+export function createDefaultWorkspaceSidebarPrefs(): WorkspaceSidebarPrefs {
+  return {
+    closedSections: {
+      chats: false,
+      agents: false,
+      projects: false,
+      automations: false,
+      orchestra: false,
+    },
+    closedProjects: {},
+    closedGroups: {},
+    manualOrders: {},
+    seenSignatures: {},
+    automationProjectMap: {},
+    orchestraProjectMap: {},
+    layout: {
+      leftSidebarCollapsed: false,
+      leftSidebarWidth: WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
+      rightSummaryOpen: false,
+    },
+  };
+}
+
+export function clampSidebarWidth(width: number): number {
+  if (!Number.isFinite(width)) return WORKSPACE_SIDEBAR_DEFAULT_WIDTH;
+  return Math.max(WORKSPACE_SIDEBAR_MIN_WIDTH, Math.min(WORKSPACE_SIDEBAR_MAX_WIDTH, Math.round(width)));
+}
+
+export function makeItemKey(kind: WorkspaceItemKind, id: string): string {
+  return `${kind}:${id}`;
+}
+
+export function makeProjectGroupKey(projectId: string, kind: WorkspaceItemKind): string {
+  return `${projectId}:${kind}`;
+}
+
+export function makeOrderScopeKey(
+  scope:
+    | { type: 'projects' }
+    | { type: 'global'; kind: WorkspaceItemKind }
+    | { type: 'project'; projectId: string; kind: WorkspaceItemKind }
+): string {
+  if (scope.type === 'projects') return 'projects';
+  if (scope.type === 'global') return `global:${scope.kind}`;
+  return `project:${scope.projectId}:${scope.kind}`;
+}
+
+/**
+ * Resolves the canonical status & signal priority per Sidebar Vlad v4 (§5) and
+ * Webbee UX Principles (§4.1):
+ *   1. `error` (stopped/failed) has highest priority — suppresses `unseen` and `working`,
+ *      and is NEVER cleared merely by opening the item.
+ *   2. `working` shows the 3 animated green wave dots on the right.
+ *   3. `unseen` shows the pulsing green dot left of the type icon when a new result
+ *      signature exists and has not been marked seen (and item is not currently active).
+ */
+export function resolveItemStatus(input: {
+  hasError?: boolean;
+  isWorking?: boolean;
+  hasUnseenResult?: boolean;
+  resultSignature?: string;
+  seenSignature?: string;
+  isSelected?: boolean;
+}): { working: boolean; signal: WorkspaceItemSignal } {
+  if (input.hasError) {
+    return { working: false, signal: 'error' };
+  }
+  const working = Boolean(input.isWorking);
+  if (input.isSelected) {
+    return { working, signal: null };
+  }
+  const sig = (input.resultSignature || '').trim();
+  const seen = (input.seenSignature || '').trim();
+  const unseenBySig = Boolean(sig && seen && sig !== seen);
+  const unseen = Boolean(input.hasUnseenResult) || unseenBySig;
+  if (unseen && !working) {
+    return { working: false, signal: 'unseen' };
+  }
+  return { working, signal: null };
+}
+
+/**
+ * Returns true if the given project may create/add an Orchestra pipeline.
+ * Per Sidebar-Spec.md §1: depends solely on having at least one Agent in the project,
+ * NOT on members, connection type, or group expansion state.
+ */
+export function canAddOrchestraToProject(project: Pick<WorkspaceSidebarProject, 'hasAgent'>): boolean {
+  return project.hasAgent;
+}
+
+/**
+ * Returns true if at least one project currently contains an Agent.
+ * When false, global Orchestra creation displays "Add an agent to a project first."
+ */
+export function canAddAnyOrchestra(projects: readonly Pick<WorkspaceSidebarProject, 'hasAgent'>[]): boolean {
+  return projects.some((p) => p.hasAgent);
+}
+
+/**
+ * Applies a persisted manual DnD order to a list of keyed items.
+ * Items present in `savedOrder` appear in that exact order; new/unseen items
+ * appear ahead of ordered items (preserving their relative input order) so newly
+ * created items are immediately visible at the top of their group.
+ */
+export function applyManualOrder<T extends { id: string }>(
+  items: readonly T[],
+  savedOrder?: readonly string[] | null
+): T[] {
+  if (!savedOrder || savedOrder.length === 0) {
+    return [...items];
+  }
+  const rank = new Map<string, number>();
+  savedOrder.forEach((id, idx) => {
+    if (!rank.has(id)) rank.set(id, idx);
+  });
+
+  const unordered: T[] = [];
+  const ordered: T[] = [];
+  for (const item of items) {
+    if (rank.has(item.id)) ordered.push(item);
+    else unordered.push(item);
+  }
+  ordered.sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
+  return [...unordered, ...ordered];
+}
+
+/**
+ * Reorders `currentIds` by moving `draggedId` immediately before or after `targetId`.
+ * Returns null if the move is a no-op or either ID is missing.
+ */
+export function reorderIds(
+  currentIds: readonly string[],
+  draggedId: string,
+  targetId: string,
+  position: 'before' | 'after'
+): string[] | null {
+  if (!draggedId || !targetId || draggedId === targetId) return null;
+  const fromIdx = currentIds.indexOf(draggedId);
+  const targetIdx = currentIds.indexOf(targetId);
+  if (fromIdx === -1 || targetIdx === -1) return null;
+
+  const without = currentIds.filter((id) => id !== draggedId);
+  const nextTargetIdx = without.indexOf(targetId);
+  if (nextTargetIdx === -1) return null;
+
+  const insertIdx = position === 'before' ? nextTargetIdx : nextTargetIdx + 1;
+  const next = [...without.slice(0, insertIdx), draggedId, ...without.slice(insertIdx)];
+
+  if (next.length === currentIds.length && next.every((id, i) => id === currentIds[i])) {
+    return null;
+  }
+  return next;
+}
+
+/**
+ * Maps Desktop's AgentMode + twoStepNoAsking flag into the 4 canonical Composer Island modes
+ * (Webbee-UX-Principles.md §3.4: Default, Plan, Autopilot, No Asking).
+ */
+export function toWorkspaceComposerMode(
+  agentMode: AgentMode | string | undefined,
+  noAskingActive?: boolean
+): WorkspaceComposerMode {
+  if (noAskingActive) return 'no_asking';
+  const norm = String(agentMode || '').trim().toLowerCase();
+  if (norm === 'plan') return 'plan';
+  if (norm === 'autopilot') return 'autopilot';
+  if (norm === 'no_asking' || norm === 'no-asking' || norm === 'auto') return 'no_asking';
+  return 'default';
+}
+
+/** Maps a canonical Composer Island mode back to Desktop's AgentMode + noAsking flag. */
+export function fromWorkspaceComposerMode(mode: WorkspaceComposerMode): {
+  agentMode: AgentMode;
+  noAsking: boolean;
+} {
+  switch (mode) {
+    case 'plan':
+      return { agentMode: 'plan', noAsking: false };
+    case 'autopilot':
+      return { agentMode: 'autopilot', noAsking: false };
+    case 'no_asking':
+      return { agentMode: 'autopilot', noAsking: true };
+    case 'default':
+    default:
+      return { agentMode: 'default', noAsking: false };
+  }
+}
+
+/** Maps Desktop's ModelTier ('' | 'webbeesmart' | 'supersmart' | 'ultrasmart') into Composer Island model selector. */
+export function toWorkspaceComposerModel(tier: ModelTier | string | undefined): WorkspaceComposerModel {
+  const norm = String(tier || '').trim().toLowerCase();
+  if (norm === 'webbeesmart' || norm === 'smart') return 'smart';
+  if (norm === 'supersmart' || norm === 'super') return 'super';
+  if (norm === 'ultrasmart' || norm === 'ultra') return 'ultra';
+  return 'auto';
+}
+
+/** Maps Composer Island model selector back to Desktop's ModelTier. */
+export function fromWorkspaceComposerModel(model: WorkspaceComposerModel): ModelTier {
+  switch (model) {
+    case 'smart':
+      return 'webbeesmart';
+    case 'super':
+      return 'supersmart';
+    case 'ultra':
+      return 'ultrasmart';
+    case 'auto':
+    default:
+      return '';
+  }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function sanitizeBoolMap(raw: unknown): Record<string, boolean> {
+  if (!isPlainRecord(raw)) return {};
+  const out: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (k.trim() && typeof v === 'boolean') out[k.trim()] = v;
+  }
+  return out;
+}
+
+function sanitizeStringMap(raw: unknown): Record<string, string> {
+  if (!isPlainRecord(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (k.trim() && typeof v === 'string' && v.trim()) out[k.trim()] = v.trim();
+  }
+  return out;
+}
+
+function sanitizeOrderMap(raw: unknown): Record<string, string[]> {
+  if (!isPlainRecord(raw)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!k.trim() || !Array.isArray(v)) continue;
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const entry of v) {
+      if (typeof entry === 'string' && entry.trim() && !seen.has(entry.trim())) {
+        seen.add(entry.trim());
+        ids.push(entry.trim());
+      }
+    }
+    if (ids.length > 0) out[k.trim()] = ids;
+  }
+  return out;
+}
+
+export function loadWorkspaceSidebarPrefs(): WorkspaceSidebarPrefs {
+  const defaults = createDefaultWorkspaceSidebarPrefs();
+  if (typeof window === 'undefined') return defaults;
+  try {
+    const raw = window.localStorage.getItem(WORKSPACE_SIDEBAR_PREFS_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    if (!isPlainRecord(parsed)) return defaults;
+
+    const closedSectionsRaw = sanitizeBoolMap(parsed.closedSections);
+    const closedSections: Partial<Record<WorkspaceSidebarSectionKey, boolean>> = {
+      ...defaults.closedSections,
+    };
+    for (const key of WORKSPACE_SIDEBAR_SECTIONS) {
+      if (typeof closedSectionsRaw[key] === 'boolean') {
+        closedSections[key] = closedSectionsRaw[key];
+      }
+    }
+
+    const layoutRaw = isPlainRecord(parsed.layout) ? parsed.layout : {};
+    return {
+      closedSections,
+      closedProjects: sanitizeBoolMap(parsed.closedProjects),
+      closedGroups: sanitizeBoolMap(parsed.closedGroups),
+      manualOrders: sanitizeOrderMap(parsed.manualOrders),
+      seenSignatures: sanitizeStringMap(parsed.seenSignatures),
+      automationProjectMap: sanitizeStringMap(parsed.automationProjectMap),
+      orchestraProjectMap: sanitizeStringMap(parsed.orchestraProjectMap),
+      layout: {
+        leftSidebarCollapsed: Boolean(layoutRaw.leftSidebarCollapsed),
+        leftSidebarWidth: clampSidebarWidth(
+          typeof layoutRaw.leftSidebarWidth === 'number'
+            ? layoutRaw.leftSidebarWidth
+            : WORKSPACE_SIDEBAR_DEFAULT_WIDTH
+        ),
+        rightSummaryOpen: Boolean(layoutRaw.rightSummaryOpen),
+      },
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveWorkspaceSidebarPrefs(prefs: WorkspaceSidebarPrefs): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(WORKSPACE_SIDEBAR_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+/** Pure immutable updater: mark an item's current result signature as seen (clears green unseen dot). */
+export function markItemSignatureSeen(
+  prefs: WorkspaceSidebarPrefs,
+  kind: WorkspaceItemKind,
+  id: string,
+  signature: string | undefined
+): WorkspaceSidebarPrefs {
+  const sig = (signature || '').trim();
+  if (!sig) return prefs;
+  const key = makeItemKey(kind, id);
+  if (prefs.seenSignatures[key] === sig) return prefs;
+  return {
+    ...prefs,
+    seenSignatures: {
+      ...prefs.seenSignatures,
+      [key]: sig,
+    },
+  };
+}
+
+/** Pure immutable updater: toggle top-level section expansion. */
+export function toggleSectionClosed(
+  prefs: WorkspaceSidebarPrefs,
+  section: WorkspaceSidebarSectionKey
+): WorkspaceSidebarPrefs {
+  return {
+    ...prefs,
+    closedSections: {
+      ...prefs.closedSections,
+      [section]: !prefs.closedSections[section],
+    },
+  };
+}
+
+/** Pure immutable updater: toggle project expansion. */
+export function toggleProjectClosed(
+  prefs: WorkspaceSidebarPrefs,
+  projectId: string
+): WorkspaceSidebarPrefs {
+  return {
+    ...prefs,
+    closedProjects: {
+      ...prefs.closedProjects,
+      [projectId]: !prefs.closedProjects[projectId],
+    },
+  };
+}
+
+/** Pure immutable updater: toggle project sub-group expansion (memorized by project + type). */
+export function toggleProjectGroupClosed(
+  prefs: WorkspaceSidebarPrefs,
+  projectId: string,
+  kind: WorkspaceItemKind
+): WorkspaceSidebarPrefs {
+  const key = makeProjectGroupKey(projectId, kind);
+  return {
+    ...prefs,
+    closedGroups: {
+      ...prefs.closedGroups,
+      [key]: !prefs.closedGroups[key],
+    },
+  };
+}
+
+/**
+ * Pure immutable updater: ensures a project and its target subgroup are expanded
+ * (used after dropping an item into a project so the user immediately sees where it landed).
+ */
+export function ensureProjectAndGroupOpen(
+  prefs: WorkspaceSidebarPrefs,
+  projectId: string,
+  kind?: WorkspaceItemKind
+): WorkspaceSidebarPrefs {
+  const projClosed = Boolean(prefs.closedProjects[projectId]);
+  const groupKey = kind ? makeProjectGroupKey(projectId, kind) : null;
+  const groupClosed = groupKey ? Boolean(prefs.closedGroups[groupKey]) : false;
+  const projectsSectionClosed = Boolean(prefs.closedSections.projects);
+  if (!projClosed && !groupClosed && !projectsSectionClosed) return prefs;
+
+  return {
+    ...prefs,
+    closedSections: projectsSectionClosed
+      ? { ...prefs.closedSections, projects: false }
+      : prefs.closedSections,
+    closedProjects: projClosed
+      ? { ...prefs.closedProjects, [projectId]: false }
+      : prefs.closedProjects,
+    closedGroups:
+      groupKey && groupClosed
+        ? { ...prefs.closedGroups, [groupKey]: false }
+        : prefs.closedGroups,
+  };
+}
+
+/**
+ * Inserts `movedId` into `targetIds` immediately before or after `targetId`.
+ * Works both for same-list reordering and cross-list moves (when `movedId` is not yet in `targetIds`).
+ */
+export function insertIdRelative(
+  targetIds: readonly string[],
+  movedId: string,
+  targetId: string,
+  position: 'before' | 'after'
+): string[] | null {
+  if (!movedId || !targetId || movedId === targetId) return null;
+  const without = targetIds.filter((id) => id !== movedId);
+  const idx = without.indexOf(targetId);
+  if (idx === -1) return null;
+  const insertAt = position === 'before' ? idx : idx + 1;
+  const next = [...without.slice(0, insertAt), movedId, ...without.slice(insertAt)];
+  if (next.length === targetIds.length && next.every((id, i) => id === targetIds[i])) {
+    return null;
+  }
+  return next;
+}
+
+export type WorkspaceDragPayload =
+  | { type: 'project'; id: string }
+  | { type: 'item'; kind: WorkspaceItemKind; id: string; sourceProjectId: string | null };
+
+export type WorkspaceDropTargetDescriptor =
+  | { type: 'project-row'; projectId: string; position: 'before' | 'after' | 'inside' }
+  | {
+      type: 'item-row';
+      kind: WorkspaceItemKind;
+      id: string;
+      projectId: string | null;
+      position: 'before' | 'after';
+    }
+  | { type: 'global-section'; kind: WorkspaceItemKind };
+
+export type WorkspaceDropPlan =
+  | { action: 'reorder-project'; draggedId: string; targetId: string; position: 'before' | 'after' }
+  | {
+      action: 'reorder-item';
+      kind: WorkspaceItemKind;
+      projectId: string | null;
+      draggedId: string;
+      targetId: string;
+      position: 'before' | 'after';
+    }
+  | {
+      action: 'move-item-to-project';
+      kind: WorkspaceItemKind;
+      draggedId: string;
+      targetProjectId: string | null;
+      anchorItemId?: string;
+      position?: 'before' | 'after';
+    };
+
+/**
+ * Pure, canonical DnD resolution for the Workspace Sidebar:
+ * - Project -> Project row (before/after): reorders projects.
+ * - Item -> Item row of same kind & same project: reorders within that scope.
+ * - Item -> Item row of same kind & different project (or global): moves item into target project + positions relative to target row.
+ * - Item -> Project row (different project): moves item inside that project.
+ * - Item (in a project) -> matching global section (Chats/Agents/Automations/Orchestra): moves item out of project into global section.
+ * Everything else returns null (disallowed drop, zero visual noise).
+ */
+export function resolveWorkspaceDropPlan(
+  drag: WorkspaceDragPayload | null,
+  target: WorkspaceDropTargetDescriptor
+): WorkspaceDropPlan | null {
+  if (!drag) return null;
+
+  if (drag.type === 'project') {
+    if (target.type !== 'project-row') return null;
+    if (target.projectId === drag.id) return null;
+    if (target.position === 'inside') return null;
+    return {
+      action: 'reorder-project',
+      draggedId: drag.id,
+      targetId: target.projectId,
+      position: target.position,
+    };
+  }
+
+  // drag.type === 'item'
+  if (target.type === 'project-row') {
+    if (drag.sourceProjectId === target.projectId) return null;
+    return {
+      action: 'move-item-to-project',
+      kind: drag.kind,
+      draggedId: drag.id,
+      targetProjectId: target.projectId,
+    };
+  }
+
+  if (target.type === 'global-section') {
+    if (target.kind !== drag.kind) return null;
+    if (drag.sourceProjectId === null) return null;
+    return {
+      action: 'move-item-to-project',
+      kind: drag.kind,
+      draggedId: drag.id,
+      targetProjectId: null,
+    };
+  }
+
+  // target.type === 'item-row'
+  if (target.kind !== drag.kind) {
+    // Dropping an item onto any row inside a different expanded project moves it into that project.
+    if (target.projectId && target.projectId !== drag.sourceProjectId) {
+      return {
+        action: 'move-item-to-project',
+        kind: drag.kind,
+        draggedId: drag.id,
+        targetProjectId: target.projectId,
+      };
+    }
+    return null;
+  }
+  if (target.id === drag.id) return null;
+  if (drag.sourceProjectId === target.projectId) {
+    return {
+      action: 'reorder-item',
+      kind: drag.kind,
+      projectId: target.projectId,
+      draggedId: drag.id,
+      targetId: target.id,
+      position: target.position,
+    };
+  }
+  return {
+    action: 'move-item-to-project',
+    kind: drag.kind,
+    draggedId: drag.id,
+    targetProjectId: target.projectId,
+    anchorItemId: target.id,
+    position: target.position,
+  };
+}
+
+/** Pure immutable updater: persist manual DnD order for a scope. */
+export function updateManualOrder(
+  prefs: WorkspaceSidebarPrefs,
+  scopeKey: string,
+  nextOrder: string[]
+): WorkspaceSidebarPrefs {
+  return {
+    ...prefs,
+    manualOrders: {
+      ...prefs.manualOrders,
+      [scopeKey]: nextOrder,
+    },
+  };
+}

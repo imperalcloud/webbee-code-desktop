@@ -16,6 +16,30 @@ import { useExclusivePopover } from '@imperal/ui-kit/work';
 import { DEPLOY_AGENT_EVENT, takeDeployAgentRequest } from '../../lib/deployAgentRequest';
 import { SidebarSectionHeader, sidebarSectionClass, useSectionOpen } from '@imperal/ui-kit/shell';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  WorkspaceSpentControl,
+  WorkspaceTopbar,
+  type WorkspaceAccessMember,
+  type WorkspaceBreadcrumbItem,
+} from '@imperal/ui-kit/workspace';
+import { computeChatSessionMetrics, toWorkspaceUsageMetrics } from '../../lib/sessionMetrics';
+import { DesktopWorkspaceSidebar } from '../../components/DesktopWorkspaceSidebar';
+import { DesktopComposerIsland } from '../../components/DesktopComposerIsland';
+import { useOptionalWorkspaceLayout } from '../../lib/workspaceLayoutContext';
+import {
+  ensureProjectAndGroupOpen,
+  fromWorkspaceComposerMode,
+  fromWorkspaceComposerModel,
+  markItemSignatureSeen,
+  toWorkspaceComposerMode,
+  toWorkspaceComposerModel,
+  type WorkspaceItemKind,
+  type WorkspaceSelection,
+  type WorkspaceSidebarItem,
+} from '../../lib/workspaceSidebarState';
+import { buildWorkspaceSidebarModel } from '../../lib/workspaceSidebarAdapter';
+import { fetchOrchestraRooms } from '../../lib/orchestraRooms';
 import {
   DFileUpload,
   type UIAction,
@@ -84,7 +108,16 @@ import {
 } from '../../lib/notifications';
 import { useI18n, formatIsoShort, formatIsoExact, formatMessageTime, isPreviewRuntime } from '../../lib/ui-helpers';
 import { ChatErrorLine } from '@imperal/ui-kit/work';
-import { ProjectHome } from './ProjectHome';
+import { ProjectHome, type ProjectHomeTab } from './ProjectHome';
+import { ProjectRoutineModal } from '../../components/ProjectRoutineModal';
+import { SocialShareCardModal } from '../../components/SocialShareCardModal';
+import {
+  deleteRoutineOnBackend,
+  parseRoutineDisplay,
+  toggleRoutinePauseOnBackend,
+  type CreateRoutineResult,
+  type RoutinePresetId,
+} from '../../lib/projectRoutines';
 import { WorkspaceBreadcrumb } from '../../components/WorkspaceBreadcrumb';
 import { KitButton } from '@imperal/ui-kit/shell';
 import { EmptyActions } from '@imperal/ui-kit/work';
@@ -203,7 +236,7 @@ import {
   sanitizeSpeakText,
 } from '../mobile/mobileVoice';
 import { getClientSurface } from '../mobile/platform';
-import type { AgentEventPayload, AgentMode, AgentTimelineItem, ChatAttachmentRef, ChatSendResponse, ConversationMessage, ConversationSummary, DesktopSettings, ModelTier, NavSection, RoomGroup, RoomsSnapshot, VoiceReplyPref, WorkspaceProject } from '@imperal/ui-kit/work';
+import type { AgentEventPayload, AgentMode, AgentTimelineItem, AutomationItem, ChatAttachmentRef, ChatSendResponse, ConversationMessage, ConversationSummary, DesktopSettings, ModelTier, NavSection, OrchestraRoom, RoomGroup, RoomsSnapshot, VoiceReplyPref, WorkspaceProject } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
 import {
   CHAT_FEED,
@@ -595,9 +628,81 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     setSurfaceMenuOpen(false);
   };
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const wsLayout = useOptionalWorkspaceLayout();
   const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
   const [chatHeaderScrolled, setChatHeaderScrolled] = useState(false);
   const [chatRightSidebarOpen, setChatRightSidebarOpen] = useState(false);
+  const effectiveLeftCollapsed = wsLayout ? wsLayout.sidebarCollapsed : leftSidebarCollapsed;
+  const toggleLeftSidebar = useCallback(() => {
+    if (wsLayout) wsLayout.toggleSidebar();
+    else setLeftSidebarCollapsed((v) => !v);
+  }, [wsLayout]);
+  const effectiveRightOpen = wsLayout ? !wsLayout.rightCollapsed : chatRightSidebarOpen;
+  const toggleRightSidebar = useCallback(() => {
+    if (wsLayout) wsLayout.toggleRight();
+    else setChatRightSidebarOpen((v) => !v);
+  }, [wsLayout]);
+  const closeRightSidebar = useCallback(() => {
+    if (wsLayout) wsLayout.setRightCollapsed(true);
+    else setChatRightSidebarOpen(false);
+  }, [wsLayout]);
+  const [sidebarAutomations, setSidebarAutomations] = useState<AutomationItem[]>(() =>
+    isPreviewRuntime()
+      ? [
+          {
+            id: 'preview_auto_hygiene',
+            name: 'Project hygiene check',
+            prompt:
+              '[Project: Product & UX] (Project hygiene check) — Audit stale chats, open loose ends, and prepare a concise weekly cleanup checklist.',
+            schedule: '0 9 * * 1',
+            status: 'active',
+            trigger_count: 6,
+            updated_at: new Date(Date.now() - 12 * 60_000).toISOString(),
+          } as unknown as AutomationItem,
+          {
+            id: 'preview_auto_reminders',
+            name: 'Team check-in & reminders',
+            prompt:
+              '[Project: Cloud Ops] (Team check-in & reminders) — Summarize active infra tasks and remind participants about upcoming deadlines.',
+            schedule: '30 9 * * 1-5',
+            status: 'active',
+            trigger_count: 14,
+            updated_at: new Date(Date.now() - 55 * 60_000).toISOString(),
+          } as unknown as AutomationItem,
+          {
+            id: 'preview_auto_billing',
+            name: 'Weekly billing anomaly check',
+            prompt: '(Weekly billing anomaly check) — Inspect workspace spend and flag unusual credit spikes.',
+            schedule: '0 10 * * 5',
+            status: 'paused',
+            trigger_count: 3,
+            updated_at: new Date(Date.now() - 4 * 3600_000).toISOString(),
+          } as unknown as AutomationItem,
+        ]
+      : []
+  );
+  const [projectHomeTab, setProjectHomeTab] = useState<ProjectHomeTab>('overview');
+  const [highlightedRoutineId, setHighlightedRoutineId] = useState<string | null>(null);
+  const [routineModalState, setRoutineModalState] = useState<{
+    open: boolean;
+    projectId: string | null;
+    presetId?: RoutinePresetId;
+  }>({ open: false, projectId: null });
+  const [sidebarOrchestraRooms, setSidebarOrchestraRooms] = useState<OrchestraRoom[]>(() =>
+    isPreviewRuntime()
+      ? [
+          {
+            id: 'preview_orch_release',
+            name: 'Desktop Release Squad',
+            goal: 'Coordinate desktop & UI kit checks',
+            members: [
+              { session: 'preview_agent_desktop', role: 'master' },
+              { session: 's_uikit', role: 'leads' },
+            ],
+          },
+        ]
+      : []
+  );
   const [renamingHeaderConv, setRenamingHeaderConv] = useState(false);
   const [headerConvDraft, setHeaderConvDraft] = useState('');
 
@@ -2541,6 +2646,53 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   useEffect(() => {
     if (newChatSignal > 0) startNewChat();
   }, [newChatSignal, startNewChat]);
+
+  const homeSignal = wsLayout?.homeSignal ?? 0;
+  useEffect(() => {
+    if (homeSignal > 0) startNewChat();
+  }, [homeSignal, startNewChat]);
+
+  // Load Automations & Orchestra rooms for the 5-section Sidebar Vlad v4 (Desktop 4-zone shell)
+  useEffect(() => {
+    if (!wsLayout || isPreviewRuntime()) return;
+    let cancelled = false;
+    const loadExtraSidebarFeeds = async () => {
+      try {
+        const raw = isTauriEnvironment()
+          ? await invokeCommand<unknown>('list_automations')
+          : await api.listAutomations();
+        if (!cancelled) {
+          if (Array.isArray(raw)) {
+            setSidebarAutomations(raw as AutomationItem[]);
+          } else if (raw && typeof raw === 'object') {
+            const obj = raw as Record<string, unknown>;
+            const list = Array.isArray(obj.automations)
+              ? obj.automations
+              : Array.isArray(obj.items)
+                ? obj.items
+                : Array.isArray(obj.data)
+                  ? obj.data
+                  : [];
+            setSidebarAutomations(list as AutomationItem[]);
+          }
+        }
+      } catch {
+        // non-fatal: Automations section stays quietly empty if service is unreachable
+      }
+      try {
+        const res = await fetchOrchestraRooms();
+        if (!cancelled && Array.isArray(res.rooms)) {
+          setSidebarOrchestraRooms(res.rooms);
+        }
+      } catch {
+        // non-fatal: Orchestra section stays quietly empty if gateway is unreachable
+      }
+    };
+    void loadExtraSidebarFeeds();
+    return () => {
+      cancelled = true;
+    };
+  }, [wsLayout]);
 
   useEffect(() => {
     if (openThreadsSignal > 0) {
@@ -4890,7 +5042,109 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     setSelectedProjectId(null);
     setActiveAgentId(null);
     setSelectedConv(null);
+    setProjectHomeTab('overview');
+    setHighlightedRoutineId(null);
   };
+
+  const routinesByProject = useMemo<Record<string, AutomationItem[]>>(() => {
+    const map: Record<string, AutomationItem[]> = {};
+    const validIds = new Set(chatProjects.map((p) => p.id));
+    const byLowerName = new Map<string, string>();
+    for (const p of chatProjects) {
+      const norm = p.name.trim().toLowerCase();
+      if (norm && !byLowerName.has(norm)) byLowerName.set(norm, p.id);
+    }
+    const assignedMap = wsLayout?.prefs.automationProjectMap ?? {};
+    for (const auto of sidebarAutomations) {
+      const id = String((auto as unknown as Record<string, unknown>).id || '').trim();
+      if (!id) continue;
+      const rec = auto as unknown as Record<string, unknown>;
+      const rawPid = typeof rec.project_id === 'string' ? rec.project_id.trim() : '';
+      const parsed = parseRoutineDisplay(auto);
+      const embeddedPid = parsed.embeddedProjectName
+        ? byLowerName.get(parsed.embeddedProjectName.trim().toLowerCase()) || ''
+        : '';
+      const candidate = assignedMap[id] || rawPid || embeddedPid;
+      if (candidate && validIds.has(candidate)) {
+        if (!map[candidate]) map[candidate] = [];
+        map[candidate].push(auto);
+      }
+    }
+    return map;
+  }, [chatProjects, sidebarAutomations, wsLayout?.prefs.automationProjectMap]);
+
+  const openRoutineCreator = useCallback((projectId?: string | null, presetId?: RoutinePresetId) => {
+    setRoutineModalState({
+      open: true,
+      projectId: projectId ?? null,
+      presetId,
+    });
+  }, []);
+
+  const handleRoutineCreated = useCallback(
+    (result: CreateRoutineResult) => {
+      const createdId = String((result.item as unknown as Record<string, unknown>).id || '').trim();
+      setSidebarAutomations((prev) => [
+        result.item,
+        ...prev.filter((a) => String((a as unknown as Record<string, unknown>).id || '') !== createdId),
+      ]);
+      if (wsLayout && createdId) {
+        wsLayout.setPrefs((prev) => {
+          const nextMap = { ...prev.automationProjectMap };
+          if (result.projectId) {
+            nextMap[createdId] = result.projectId;
+          } else {
+            delete nextMap[createdId];
+          }
+          const withMap = { ...prev, automationProjectMap: nextMap };
+          return result.projectId
+            ? ensureProjectAndGroupOpen(withMap, result.projectId, 'automation')
+            : withMap;
+        });
+      }
+      if (result.projectId) {
+        setActiveAgentId(null);
+        setSelectedConv(null);
+        setSelectedProjectId(result.projectId);
+        setProjectHomeTab('routines');
+        setHighlightedRoutineId(createdId || null);
+      }
+    },
+    [wsLayout]
+  );
+
+  const handleToggleRoutinePause = useCallback(
+    async (automationId: string, currentlyPaused: boolean) => {
+      const nextStatus = await toggleRoutinePauseOnBackend(automationId, currentlyPaused);
+      setSidebarAutomations((prev) =>
+        prev.map((a) =>
+          String((a as unknown as Record<string, unknown>).id || '') === automationId
+            ? ({ ...a, status: nextStatus, updated_at: new Date().toISOString() } as AutomationItem)
+            : a
+        )
+      );
+    },
+    []
+  );
+
+  const handleDeleteRoutine = useCallback(
+    async (automationId: string) => {
+      await deleteRoutineOnBackend(automationId);
+      setSidebarAutomations((prev) =>
+        prev.filter((a) => String((a as unknown as Record<string, unknown>).id || '') !== automationId)
+      );
+      if (wsLayout) {
+        wsLayout.setPrefs((prev) => {
+          if (!prev.automationProjectMap[automationId]) return prev;
+          const nextMap = { ...prev.automationProjectMap };
+          delete nextMap[automationId];
+          return { ...prev, automationProjectMap: nextMap };
+        });
+      }
+      setHighlightedRoutineId((prev) => (prev === automationId ? null : prev));
+    },
+    [wsLayout]
+  );
 
   // A project chosen in the sidebar with no chat and no agent open: its co-working dashboard fills the centre
   const projectHome =
@@ -4898,8 +5152,317 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       ? chatProjects.find((p) => p.id === selectedProjectId) || null
       : null;
 
+  // Canonical 5-section Sidebar Vlad v4 projection (Chats, Agents, Projects, Automations, Orchestra — no Files)
+  const workspaceSelection = useMemo<WorkspaceSelection | null>(() => {
+    if (activeAgent) {
+      const pid = projectOfAgent(agentCloudId(activeAgent) || activeAgent.id)?.id ?? null;
+      return { kind: 'agent', id: activeAgent.id, projectId: pid };
+    }
+    if (projectHome) {
+      return { kind: 'project_board', id: projectHome.id, projectId: projectHome.id };
+    }
+    if (selectedConv) {
+      const pid = getConvProjectId(selectedConv) || null;
+      return { kind: 'chat', id: selectedConv.id, projectId: pid };
+    }
+    return null;
+  }, [activeAgent, projectHome, selectedConv, projectOfAgent, getConvProjectId]);
+
+  const workspaceAgentProjectMap = useMemo<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    for (const s of enableLocalCoding ? agentSessions : []) {
+      const p = projectOfAgent(agentCloudId(s) || s.id);
+      if (p) {
+        map[s.id] = p.id;
+        const cid = agentCloudId(s);
+        if (cid) map[cid] = p.id;
+      }
+    }
+    for (const proj of chatProjects) {
+      for (const sh of agentSharesOfProject(proj.id)) {
+        if (sh.grantee_id) map[sh.grantee_id] = proj.id;
+      }
+    }
+    return map;
+  }, [enableLocalCoding, agentSessions, chatProjects, projectOfAgent, agentSharesOfProject]);
+
+  const workspaceProjectMemberCounts = useMemo<Record<string, number>>(() => {
+    const counts: Record<string, number> = {};
+    for (const proj of chatProjects) {
+      const shareSummary = computeShareSummaryForResource('project', proj.id, cloudShares);
+      const peopleShares = (shareSummary?.recipients ?? []).filter((r) => r.kind !== 'agent').length;
+      const declared = proj.shared ? Math.max(1, (proj.member_count || 1) - 1) : 0;
+      const total = Math.max(peopleShares, declared);
+      if (total > 0) counts[proj.id] = total;
+    }
+    return counts;
+  }, [chatProjects, cloudShares]);
+
+  const workspaceSidebarModel = useMemo(() => {
+    if (!wsLayout) return null;
+    const dedupedConvs = linkedLocalConvIds.size > 0
+      ? conversations.filter((c) => !linkedLocalConvIds.has(c.id))
+      : conversations;
+    const streamingIds = sending && selectedConv?.id ? new Set([selectedConv.id]) : undefined;
+    return buildWorkspaceSidebarModel({
+      projects: chatProjects,
+      conversations: dedupedConvs,
+      localAgents: enableLocalCoding ? agentSessions : [],
+      liveAgents: live?.agents ?? [],
+      automations: sidebarAutomations,
+      orchestraRooms: sidebarOrchestraRooms,
+      conversationProjectMap: convProjectMap,
+      agentProjectMap: workspaceAgentProjectMap,
+      projectMemberCounts: workspaceProjectMemberCounts,
+      streamingConversationIds: streamingIds,
+      selection: workspaceSelection,
+      prefs: wsLayout.prefs,
+    });
+  }, [
+    wsLayout,
+    chatProjects,
+    conversations,
+    linkedLocalConvIds,
+    enableLocalCoding,
+    agentSessions,
+    live?.agents,
+    sidebarAutomations,
+    sidebarOrchestraRooms,
+    convProjectMap,
+    workspaceAgentProjectMap,
+    workspaceProjectMemberCounts,
+    sending,
+    selectedConv?.id,
+    workspaceSelection,
+  ]);
+
+  const getWorkspaceProjectMembers = useCallback(
+    (projectId: string): WorkspaceAccessMember[] => {
+      const summary = computeShareSummaryForResource('project', projectId, cloudShares);
+      return (summary?.recipients ?? [])
+        .filter((r) => r.kind !== 'agent')
+        .map((r) => ({
+          id: r.id,
+          name: r.label,
+          role: r.right || undefined,
+          initials: r.label.slice(0, 2).toUpperCase(),
+        }));
+    },
+    [cloudShares]
+  );
+
+  const handleWorkspaceSelectItem = useCallback(
+    (item: WorkspaceSidebarItem) => {
+      if (wsLayout && item.resultSignature) {
+        wsLayout.setPrefs((prev) =>
+          markItemSignatureSeen(prev, item.kind, item.id, item.resultSignature)
+        );
+      }
+      const goNav = (nav: NavSection) =>
+        onNavigate ? onNavigate(nav) : shell?.setActiveNav?.(nav);
+      if (item.kind === 'chat') {
+        const targetId = item.entityId || item.id;
+        const found = conversationsRef.current.find((c) => c.id === targetId);
+        if (found) {
+          setActiveAgentId(null);
+          setSelectedConv(found);
+          setDrawerOpen(false);
+        }
+        goNav('conversation');
+        return;
+      }
+      if (item.kind === 'agent') {
+        openLiveAgentById(item.entityId || item.id);
+        goNav('conversation');
+        return;
+      }
+      if (item.kind === 'automation') {
+        if (item.projectId) {
+          setActiveAgentId(null);
+          setSelectedConv(null);
+          setSelectedProjectId(item.projectId);
+          setProjectHomeTab('routines');
+          setHighlightedRoutineId(item.entityId || item.id);
+          goNav('conversation');
+          return;
+        }
+        goNav('automations');
+        return;
+      }
+      if (item.kind === 'orchestra') {
+        goNav('agents');
+      }
+    },
+    [wsLayout, onNavigate, shell, openLiveAgentById]
+  );
+
+  const handleWorkspaceAssignItemToProject = useCallback(
+    (kind: WorkspaceItemKind, id: string, projectId: string | null) => {
+      if (kind === 'chat') {
+        void handleAssignConversationProject(id, projectId);
+        return;
+      }
+      if (kind === 'agent') {
+        if (projectId) {
+          const proj = chatProjectsRef.current.find((p) => p.id === projectId);
+          if (proj) {
+            setAddAgentPreselect(id);
+            setAddAgentProject(proj);
+          }
+        } else {
+          removeAgentFromProject(id);
+        }
+        return;
+      }
+      if (wsLayout && kind === 'automation') {
+        wsLayout.setPrefs((prev) => {
+          const next = { ...prev.automationProjectMap };
+          if (projectId) next[id] = projectId;
+          else delete next[id];
+          return { ...prev, automationProjectMap: next };
+        });
+        return;
+      }
+      if (wsLayout && kind === 'orchestra') {
+        wsLayout.setPrefs((prev) => {
+          const next = { ...prev.orchestraProjectMap };
+          if (projectId) next[id] = projectId;
+          else delete next[id];
+          return { ...prev, orchestraProjectMap: next };
+        });
+      }
+    },
+    [handleAssignConversationProject, removeAgentFromProject, wsLayout]
+  );
+
+  const [socialShareOpen, setSocialShareOpen] = useState(false);
+
+  const chatMetrics = useMemo(
+    () => computeChatSessionMetrics(messages, liveActivities.length),
+    [messages, liveActivities.length]
+  );
+  const chatUsageMetrics = useMemo(
+    () => toWorkspaceUsageMetrics(chatMetrics),
+    [chatMetrics]
+  );
+  const chatMetricLabels = useMemo(
+    () => ({
+      worked: tx('workspace.metrics.worked'),
+      steps: tx('workspace.metrics.steps'),
+      tokensIn: tx('workspace.metrics.tokens_in'),
+      cache: tx('workspace.metrics.cache'),
+      tokensOut: tx('workspace.metrics.tokens_out'),
+      credits: tx('workspace.metrics.credits'),
+    }),
+    [locale]
+  );
+
   return (
     <div className="flex h-full min-h-0 w-full pane-app overflow-hidden relative">
+      {/* Desktop 4-Zone Shell: Portal canonical Sidebar Vlad v4 (5 sections without Files) into Zone 2 */}
+      {wsLayout?.sidebarHostEl && !lockedChatProjectId && workspaceSidebarModel &&
+        createPortal(
+          <DesktopWorkspaceSidebar
+            model={workspaceSidebarModel}
+            selection={workspaceSelection}
+            prefs={wsLayout.prefs}
+            onUpdatePrefs={wsLayout.setPrefs}
+            onStartNew={() => {
+              if (onNavigate) onNavigate('conversation');
+              else shell?.setActiveNav?.('conversation');
+              startNewChat();
+            }}
+            onCreateChat={(projectId) => {
+              if (onNavigate) onNavigate('conversation');
+              else shell?.setActiveNav?.('conversation');
+              if (projectId) {
+                const proj = chatProjectsRef.current.find((p) => p.id === projectId);
+                setSelectedProjectId(projectId);
+                setActiveAgentId(null);
+                void handleCreateNewChat(
+                  proj ? tx('conversationsView.chat', { name: proj.name }) : undefined,
+                  projectId
+                );
+              } else {
+                startNewChat();
+              }
+            }}
+            onCreateAgent={(projectId) => {
+              if (onNavigate) onNavigate('conversation');
+              else shell?.setActiveNav?.('conversation');
+              if (projectId) {
+                const proj = chatProjectsRef.current.find((p) => p.id === projectId);
+                if (proj && enableLocalCoding) handleDeployAgentInChatProject(proj);
+                else if (proj) setAddAgentProject(proj);
+              } else {
+                handleDeployNewAgent();
+              }
+            }}
+            onCreateProject={() => setCreatingProject(true)}
+            onCreateAutomation={(projectId) => openRoutineCreator(projectId ?? null)}
+            onCreateOrchestra={() => {
+              if (onNavigate) onNavigate('agents');
+              else shell?.setActiveNav?.('agents');
+            }}
+            onSelectItem={handleWorkspaceSelectItem}
+            onOpenProjectBoard={(projectId) => {
+              if (onNavigate) onNavigate('conversation');
+              else shell?.setActiveNav?.('conversation');
+              setActiveAgentId(null);
+              setSelectedConv(null);
+              setSelectedProjectId(projectId);
+              setProjectHomeTab('overview');
+              setHighlightedRoutineId(null);
+              if (selectedRoomId === 'agents') setSelectedRoomId('all');
+            }}
+            onRenameProject={(projectId, nextName) => void handleRenameChatProject(projectId, nextName)}
+            onRenameItem={(item, nextTitle) => {
+              if (item.kind === 'chat') {
+                void handleRenameConversation(item.entityId || item.id, nextTitle);
+              } else if (item.kind === 'agent') {
+                updateAgentSession(item.entityId || item.id, (s) => ({
+                  ...s,
+                  title: nextTitle,
+                  updatedAt: new Date().toISOString(),
+                }));
+              }
+            }}
+            onDeleteProject={(projectId) => void handleDeleteChatProject(projectId)}
+            onDeleteItem={(item) => {
+              if (item.kind === 'chat') {
+                void handleDeleteConversation(item.entityId || item.id);
+              } else if (item.kind === 'agent') {
+                handleCloseAgentSession(item.entityId || item.id);
+              } else if (item.kind === 'automation') {
+                void handleDeleteRoutine(item.entityId || item.id);
+              }
+            }}
+            onShareProject={(projectId) => {
+              const proj = chatProjectsRef.current.find((p) => p.id === projectId);
+              if (proj) setShareModalTarget(projectShareTarget(proj));
+            }}
+            onShareItem={(item) => {
+              if (item.kind === 'chat') {
+                setShareModalTarget({
+                  resource_type: 'conversation',
+                  resource_id: item.entityId || item.id,
+                  resource_label: item.title,
+                  subtitle: tx('conversationsView.chat_history'),
+                });
+              } else if (item.kind === 'agent') {
+                setShareModalTarget({
+                  resource_type: 'agent',
+                  resource_id: item.entityId || item.id,
+                  resource_label: item.title,
+                  subtitle: tx('conversationsView.webbee_code_agent'),
+                });
+              }
+            }}
+            onAssignItemToProject={handleWorkspaceAssignItemToProject}
+            getProjectMembers={getWorkspaceProjectMembers}
+          />,
+          wsLayout.sidebarHostEl
+        )}
       {/* Floating ghost pill when dragging a conversation thread across sidebar projects */}
       {threadDragGhost && (
         <div
@@ -4929,7 +5492,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           onClick={() => setDrawerOpen(false)}
         />
       )}
-      {/* Left Conversation History Rail (always accessible on desktop, safe-area slide-over on mobile) */}
+      {/* Left Conversation History Rail (mobile/standalone fallback; Desktop mounts into WorkspaceShell Zone 2) */}
+      {!wsLayout && (
       <aside
         data-testid="conversations-sidebar-drawer"
         className={`${
@@ -5356,6 +5920,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           />
         )}
       </aside>
+      )}
 
       {/* Center Canvas: Isolated Local/Remote Agent Pane OR Panel Hub Cloud Chat */}
       {activeAgent ? (
@@ -5391,8 +5956,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           onTierChange={(tier) => handleAgentTierChange(activeAgent.id, tier)}
           onMarathonToggle={() => handleAgentMarathonToggle(activeAgent.id)}
           onOpenDrawer={() => setDrawerOpen(true)}
-          leftSidebarCollapsed={leftSidebarCollapsed}
-          onToggleLeftSidebar={() => setLeftSidebarCollapsed((v) => !v)}
+          leftSidebarCollapsed={effectiveLeftCollapsed}
+          onToggleLeftSidebar={toggleLeftSidebar}
           projectBreadcrumb={(() => {
             const ids = [
               activeAgent.remoteSessionId,
@@ -5441,6 +6006,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             key={projectHome.id}
             project={projectHome}
             chats={conversationsByProject[projectHome.id] || []}
+            routines={routinesByProject[projectHome.id] || []}
+            initialTab={projectHomeTab}
+            highlightedRoutineId={highlightedRoutineId}
             sharesVersion={cloudShares.length}
             onOpenChat={(id) => {
               const c = (conversationsByProject[projectHome.id] || []).find((x) => x.id === id);
@@ -5452,10 +6020,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             onNewChat={() => void handleCreateNewChat(tx('conversationsView.chat', { name: projectHome.name }), projectHome.id)}
             onInvite={() => setShareModalTarget(projectShareTarget(projectHome))}
             onAddAgent={() => setAddAgentProject(projectHome)}
+            onCreateRoutine={(presetId) => openRoutineCreator(projectHome.id, presetId)}
+            onToggleRoutinePause={handleToggleRoutinePause}
+            onDeleteRoutine={handleDeleteRoutine}
             onClose={closeProject}
             onOpenDrawer={() => setDrawerOpen(true)}
-            leftSidebarCollapsed={leftSidebarCollapsed}
-            onToggleLeftSidebar={() => setLeftSidebarCollapsed((v) => !v)}
+            leftSidebarCollapsed={effectiveLeftCollapsed}
+            onToggleLeftSidebar={toggleLeftSidebar}
             addableChats={unassignedConversations}
             addableAgents={(() => {
               const u = unassignedAgents();
@@ -5540,8 +6111,204 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             <div className="text-xs text-muted">{t('chat.attach_drop_hint')}</div>
           </div>
         )}
-        {/* Unified Dynamic Translucent Top Bar (1-to-1 with LocalAgentPane) */}
-        {!hideMobileSubBar && (
+        {/* Unified Dynamic Translucent Top Bar (WorkspaceTopbar in 4-zone shell, legacy fallback on mobile) */}
+        {!hideMobileSubBar && (wsLayout ? (
+          (() => {
+            const convProjectId = selectedConv
+              ? getConvProjectId(selectedConv) ||
+                projectOfAgent(observedRemoteAgent?.sessionId || selectedConv.id)?.id ||
+                null
+              : selectedProjectId || null;
+            const convProject = convProjectId
+              ? chatProjects.find((p) => p.id === convProjectId) || null
+              : null;
+            const wsBreadcrumbs: WorkspaceBreadcrumbItem[] = [];
+            if (convProject) {
+              wsBreadcrumbs.push({
+                id: 'projects',
+                label: tx('conversationsView.projects'),
+                icon: <Folder className="h-3.5 w-3.5" />,
+                onClick: closeProject,
+              });
+              wsBreadcrumbs.push({
+                id: `project-${convProject.id}`,
+                label: convProject.name,
+                icon: <FolderOpen className="h-3.5 w-3.5" />,
+                onClick: () => {
+                  setActiveAgentId(null);
+                  setSelectedConv(null);
+                  setSelectedProjectId(convProject.id);
+                },
+              });
+            } else if (selectedConv) {
+              wsBreadcrumbs.push({
+                id: 'chats',
+                label: tx('workspace.sidebar.section.chats'),
+                icon: <MessageSquare className="h-3.5 w-3.5" />,
+                onClick: closeProject,
+              });
+            }
+            if (!renamingHeaderConv) {
+              wsBreadcrumbs.push({
+                id: selectedConv?.id || 'home',
+                label: selectedConv?.title || t('chat.title'),
+                current: true,
+              });
+            }
+            const renameSlot =
+              selectedConv && renamingHeaderConv
+                ? (() => {
+                    const commitHeaderRename = () => {
+                      const trimmed = headerConvDraft.trim();
+                      setRenamingHeaderConv(false);
+                      if (trimmed && trimmed !== selectedConv.title) {
+                        void handleRenameConversation(selectedConv.id, trimmed);
+                      }
+                    };
+                    return (
+                      <div className="sidebar-inline-rename flex items-center gap-1 px-1 py-0.5 min-w-0">
+                        <Input
+                          type="text"
+                          size="sm"
+                          value={headerConvDraft}
+                          onChange={(e) => setHeaderConvDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              commitHeaderRename();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              setRenamingHeaderConv(false);
+                            }
+                          }}
+                          autoFocus
+                          className="w-52 sm:w-64"
+                        />
+                        <IconButton
+                          size="xs"
+                          label={tx('conversationsView.save')}
+                          icon={<Check className="h-3.5 w-3.5 text-primary" />}
+                          onClick={commitHeaderRename}
+                        />
+                        <IconButton
+                          size="xs"
+                          label={tx('conversationsView.cancel')}
+                          icon={<X className="h-3.5 w-3.5 text-muted" />}
+                          onClick={() => setRenamingHeaderConv(false)}
+                        />
+                      </div>
+                    );
+                  })()
+                : undefined;
+            const headerShare = selectedConv
+              ? computeShareSummaryForResource(
+                  'conversation',
+                  selectedConv.id,
+                  cloudShares,
+                  selectedConv.share_summary
+                )
+              : null;
+            const shareNames = headerShare?.recipients
+              ?.slice(0, 2)
+              .map((r) => (r.label.includes('@') ? r.label.split('@')[0] : r.label))
+              .join(', ');
+            return (
+              <WorkspaceTopbar
+                data-testid="chat-dynamic-topbar"
+                breadcrumbs={wsBreadcrumbs}
+                leftSlot={renameSlot}
+                sidebarCollapsed={effectiveLeftCollapsed}
+                onToggleSidebar={!lockedChatProjectId ? toggleLeftSidebar : undefined}
+                toggleSidebarLabel={
+                  effectiveLeftCollapsed
+                    ? tx('sidebar.expand_sidebar')
+                    : tx('sidebar.collapse_sidebar')
+                }
+                rightCollapsed={!effectiveRightOpen}
+                onToggleRight={toggleRightSidebar}
+                toggleRightLabel={
+                  effectiveRightOpen ? tx('rightSidebar.close') : tx('rightSidebar.open')
+                }
+                rightSlot={
+                  <>
+                    {(selectedConv || chatMetrics.hasData) && (
+                      <WorkspaceSpentControl
+                        data-testid="chat-topbar-spent"
+                        creditsShort={chatMetrics.creditsLabel}
+                        label={tx('workspace.metrics.spent')}
+                        metrics={chatUsageMetrics}
+                        metricLabels={chatMetricLabels}
+                        ariaLabel={`${chatMetrics.creditsLabel} ${tx('workspace.metrics.spent')}`}
+                        popoverAriaLabel={tx('workspace.metrics.details')}
+                        footer={
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            fullWidth
+                            data-testid="chat-spent-share-social"
+                            className="justify-start"
+                            onClick={() => setSocialShareOpen(true)}
+                          >
+                            <Share2 className="h-3.5 w-3.5 shrink-0" />
+                            <span>{tx('workspace.metrics.share_social')}</span>
+                          </Button>
+                        }
+                      />
+                    )}
+                    {enableLocalCoding && !observedRemoteAgent && (
+                      <Button
+                        data-testid="cloud-agent-attach-folder-btn"
+                        variant="ghost"
+                        onClick={() => void handlePickFolder()}
+                        size="xs"
+                        title={t('chat.no_folder')}
+                      >
+                        <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate ws-topbar-folder-label">
+                          {t('chat.pick_folder')}
+                        </span>
+                      </Button>
+                    )}
+                    {selectedConv && (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        data-testid="chat-header-share-btn"
+                        onClick={() =>
+                          setShareModalTarget({
+                            resource_type: 'conversation',
+                            resource_id: selectedConv.id,
+                            resource_label: selectedConv.title,
+                            subtitle: tx('conversationsView.chat_history'),
+                          })
+                        }
+                        className="ws-topbar-share-btn"
+                        title={
+                          headerShare?.recipients?.length
+                            ? `${tx('conversationsView.this_chat_is_shared_with')}: ${headerShare.recipients
+                                .map((r) => `${r.label}${r.right ? ` (${r.right})` : ''}`)
+                                .join(', ')}`
+                            : tx('conversationsView.give_people_or_agents_access')
+                        }
+                      >
+                        {headerShare?.shared ? (
+                          <Users className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                          <Share2 className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span className="hidden sm:inline truncate">
+                          {headerShare?.shared
+                            ? `${tx('conversationsView.shared_3')}: ${shareNames || headerShare.count}`
+                            : tx('conversationsView.share')}
+                        </span>
+                      </Button>
+                    )}
+                  </>
+                }
+              />
+            );
+          })()
+        ) : (
         <div
           data-testid="chat-dynamic-topbar"
           className={`relative z-20 min-h-14 px-3 sm:px-4 py-2 chat-dynamic-header ${chatHeaderScrolled ? 'chat-dynamic-header-scrolled' : ''} flex flex-wrap items-center justify-between gap-2 shrink-0`}
@@ -5754,12 +6521,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             <Button
               size="xs"
               data-testid="chat-right-sidebar-toggle"
-              aria-pressed={chatRightSidebarOpen}
-              className={chatRightSidebarOpen ? 'state-selected' : ''}
-              onClick={() => setChatRightSidebarOpen((v) => !v)}
-              title={chatRightSidebarOpen ? tx('rightSidebar.close') : tx('rightSidebar.open')}
+              aria-pressed={effectiveRightOpen}
+              className={effectiveRightOpen ? 'state-selected' : ''}
+              onClick={toggleRightSidebar}
+              title={effectiveRightOpen ? tx('rightSidebar.close') : tx('rightSidebar.open')}
             >
-              {chatRightSidebarOpen ? (
+              {effectiveRightOpen ? (
                 <PanelRightClose className="h-3.5 w-3.5 shrink-0" />
               ) : (
                 <PanelRightOpen className="h-3.5 w-3.5 shrink-0" />
@@ -5767,7 +6534,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             </Button>
           </div>
         </div>
-        )}
+        ))}
 
         <div className="flex-1 min-h-0 flex overflow-hidden">
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
@@ -5787,7 +6554,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         <div
           ref={feedScrollRef}
           onScroll={(e) => setChatHeaderScrolled(e.currentTarget.scrollTop > 8)}
-          className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 md:px-6 py-4"
+          className="ws-chat-feed-scroll flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 md:px-6 py-4"
         >
           {/* one calm reading column, at most 700 px, the same as the prompt under it (owner 12-18: the full width
               tired the eye) */}
@@ -6104,7 +6871,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           </div>
         </div>
 
-        {/* Remote / external agent: explicit observation & steering bar; otherwise Unified Prompt Composer */}
+        {/* Remote / external agent: explicit observation & steering bar; otherwise Floating Composer Island (Desktop) or Unified Prompt Composer (mobile) */}
         {observedRemoteAgent ? (
           <RemoteAgentSteeringBar
             agent={observedRemoteAgent}
@@ -6122,6 +6889,147 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               if (onNavigate) onNavigate('agents');
               else shell?.setActiveNav?.('agents');
             }}
+          />
+        ) : wsLayout ? (
+          <DesktopComposerIsland
+            testId="composer"
+            value={draftText}
+            onChange={setDraftText}
+            onSubmit={() => void submitDraft()}
+            textareaRef={composerTextareaRef}
+            running={sending}
+            onStop={() => void handleStopTurn()}
+            sendLabel={t('chat.send')}
+            stopLabel={t('chat.stop')}
+            placeholder={tx('conversationsView.ask_anything')}
+            composerMode={toWorkspaceComposerMode(effectiveSettings.default_agent_mode)}
+            onComposerModeChange={(nextMode) => {
+              const mapped = fromWorkspaceComposerMode(nextMode);
+              effectiveUpdateSettings({ default_agent_mode: mapped.agentMode });
+            }}
+            composerModel={toWorkspaceComposerModel(effectiveSettings.default_model_tier)}
+            onComposerModelChange={(nextModel) => {
+              effectiveUpdateSettings({
+                default_model_tier: fromWorkspaceComposerModel(nextModel),
+              });
+            }}
+            attachments={uploadedAttachments.map((att) => ({
+              id: att.file_id || att.client_id,
+              fileId: att.file_id || undefined,
+              name: att.name,
+              size: att.size,
+              mimeType: att.mime_type,
+              status: att.status,
+              progress: att.progress,
+              previewUrl: att.previewUrl,
+              error: att.error,
+            }))}
+            onRemoveAttachment={handleRemoveUploadedAttachment}
+            onRetryAttachment={(id) => void handleRetryAttachment(id)}
+            onAttachFiles={(files) => void handleUploadBrowserFiles(files)}
+            attachDisabled={sending}
+            attachTitle={t('chat.attach_file')}
+            removeAttachmentTitle={t('chat.attach_remove')}
+            queue={chatQueue.map((item) => ({
+              id: item.id,
+              text: item.text,
+            }))}
+            onRemoveQueued={(id) => setChatQueue((prev) => prev.filter((item) => item.id !== id))}
+            onClearQueue={() => setChatQueue([])}
+            voice={{
+              recording: chatVoice.recording,
+              transcribing: chatVoice.transcribing,
+              elapsedSec: chatVoice.elapsedSec,
+              bands: chatVoice.bands,
+              autoSend: chatVoice.autoSend,
+              onToggleRecord: () => void chatVoice.toggleRecord(),
+              onFinishAndSend: () => void chatVoice.finishAndSend(),
+              onCancelRecord: chatVoice.cancelRecord,
+              onToggleAutoSend: chatVoice.toggleAutoSend,
+              recordTitle: t('chat.voice_record'),
+              stopTitle: t('chat.voice_stop'),
+              transcribingTitle: t('chat.voice_transcribing'),
+            }}
+            preferences={{
+              sendShortcut: chatVoice.sendShortcut,
+              onChangeSendShortcut: chatVoice.setSendShortcut,
+              ttsMode: (voicePref.reply_mode as UnifiedTtsReplyMode) || 'off',
+              onChangeTtsMode: (nextMode) => void handleSetVoiceReplyMode(nextMode),
+              ttsSpeed: chatVoice.ttsSpeed,
+              onChangeTtsSpeed: (speed) => chatVoice.setTtsSpeed(speed as 1 | 1.2 | 1.5 | 2 | 2.5),
+            }}
+            onOpenLiveVoice={
+              onOpenLiveVoice
+                ? () => {
+                    mobileAudioPlayer.unlock();
+                    onOpenLiveVoice();
+                  }
+                : undefined
+            }
+            aboveSlot={
+              attachOpen ? (
+                <div className="mb-2.5 surface border p-2.5">
+                  <DFileUpload
+                    node={{
+                      id: 'desktop-chat-file-upload',
+                      type: 'file_upload',
+                      revision: uploadRevision,
+                      props: {
+                        accept: '*',
+                        multiple: true,
+                        max_size_mb: MAX_FILE_MB,
+                        max_files: 10,
+                        variant: 'compact',
+                        show_previews: true,
+                        title: t('chat.attach_drop_title'),
+                        hint: t('chat.attach_drop_hint'),
+                        statuses: uploadStatuses,
+                        param_name: 'files',
+                        on_upload: {
+                          action: 'upload',
+                          function: 'chat_upload_file',
+                          params: {},
+                        },
+                      },
+                    }}
+                    onAction={handleFileUploadAction}
+                  />
+                </div>
+              ) : null
+            }
+            settingsExtraSlot={
+              <div className="flex flex-col gap-0.5">
+                <Button variant="ghost" size="sm" fullWidth data-testid="composer-menu-telegram" className="justify-between text-left" onClick={() => void handleOpenTelegramModal()}>
+                  <span className="flex items-center gap-2 min-w-0">
+                    <SendIcon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      {telegramLinked
+                        ? (tx('conversationsView.telegram_connected'))
+                        : (tx('conversationsView.connect_telegram'))}
+                    </span>
+                  </span>
+                  {telegramLinked && (
+                    <span className="status-dot status-dot-work shrink-0" />
+                  )}
+                </Button>
+                {enableLocalCoding && (
+                  <Button variant="ghost" size="sm" fullWidth className="justify-start text-left" onClick={() => void handlePickFolder()}>
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      {tx('conversationsView.attach_workspace_folder')}
+                    </span>
+                  </Button>
+                )}
+                <Button variant="ghost" size="sm" fullWidth className="justify-start text-left" onClick={() => setAttachOpen((v) => !v)}>
+                  <Paperclip className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    {attachOpen
+                      ? (tx('conversationsView.hide_file_dropzone'))
+                      : (tx('conversationsView.open_file_dropzone'))}
+                  </span>
+                </Button>
+              </div>
+            }
           />
         ) : (
         <UnifiedPromptComposer
@@ -6274,10 +7182,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         </div>
 
         <AgentRightSidebar
-          open={chatRightSidebarOpen}
-          onClose={() => setChatRightSidebarOpen(false)}
+          open={effectiveRightOpen}
+          onClose={closeRightSidebar}
           title={selectedConv?.title || t('chat.title')}
           running={sending}
+          usageMetrics={chatMetrics.hasData ? chatUsageMetrics : undefined}
           activities={sending ? liveActivities : lastTurnActivities}
           observedRemoteAgent={observedRemoteAgent}
           sharedWith={
@@ -6584,6 +7493,26 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         onShareCreated={handleCloudShareCreated}
         onShareUpdated={handleCloudShareUpdated}
         onShareDeleted={handleCloudShareDeleted}
+      />
+      <ProjectRoutineModal
+        open={routineModalState.open}
+        projects={chatProjects.map((p) => ({ id: p.id, name: p.name }))}
+        initialProjectId={routineModalState.projectId}
+        initialPresetId={routineModalState.presetId}
+        onClose={() => setRoutineModalState({ open: false, projectId: null })}
+        onCreated={handleRoutineCreated}
+      />
+      <SocialShareCardModal
+        open={socialShareOpen}
+        onClose={() => setSocialShareOpen(false)}
+        kind="chat"
+        title={selectedConv?.title || tx('workspace.sidebar.new_chat')}
+        projectName={
+          selectedConv
+            ? chatProjects.find((p) => p.id === getConvProjectId(selectedConv))?.name ?? null
+            : null
+        }
+        metrics={chatMetrics}
       />
     </div>
   );

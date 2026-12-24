@@ -3,6 +3,7 @@
 @import "tailwindcss";
 @import "@imperal/design-tokens/index.css";
 @import "@imperal/ui-kit/styles.css" layer(uikit);
+@import "@imperal/ui-kit/workspace.css" layer(uikit);
 @source "../../node_modules/@imperal/ui-kit/dist";
 
 @layer base {
@@ -268,16 +269,114 @@
   }
 }
 
-/* PortalLoader - the entrance of the ecosystem: a beam runs around the hive ring, a glow breathes */
+/* PortalLoader & Canonical Lit Hive Entrance (shared aesthetic with imperal.io new frontend) */
 @keyframes portal-beam-run { to { stroke-dashoffset: -100; } }
 @keyframes portal-glow-breathe { 0%, 100% { opacity: 0.45; transform: scale(0.92); } 50% { opacity: 0.85; transform: scale(1.06); } }
 @keyframes portal-dot { 0%, 80%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+.portal-loader-ring { stroke: rgba(130, 155, 235, 0.22); }
 .portal-loader-beam { stroke-dasharray: 22 78; animation: portal-beam-run 2.4s linear infinite; filter: drop-shadow(0 0 6px rgb(96 165 250 / 0.7)); }
-.portal-loader-beam-2 { stroke-dasharray: 8 92; animation-duration: 3.6s; animation-direction: reverse; opacity: 0.7; }
-.portal-loader-glow { background: radial-gradient(circle, rgb(79 134 247 / 0.45), rgb(245 179 0 / 0.12) 55%, transparent 72%); filter: blur(18px); animation: portal-glow-breathe 3.2s ease-in-out infinite; }
+.portal-loader-beam-2 { stroke-dasharray: 8 92; animation-duration: 3.6s; animation-direction: reverse; opacity: 0.75; }
+.portal-loader-glow { background: radial-gradient(circle, rgb(79 134 247 / 0.42), rgb(227 162 58 / 0.16) 55%, transparent 72%); filter: blur(18px); animation: portal-glow-breathe 3.2s ease-in-out infinite; }
+.portal-loader-mark { color: #f4f4f6; filter: drop-shadow(0 0 22px rgba(96, 165, 250, 0.48)); }
 .portal-dots > span { width: 4px; height: 4px; border-radius: 9999px; background: var(--imp-color-primary); animation: portal-dot 1.2s ease-in-out infinite; }
-.portal-dots > span:nth-child(2) { animation-delay: 0.15s; }
+.portal-dots > span:nth-child(2) { animation-delay: 0.15s; background: #e3a23a; }
 .portal-dots > span:nth-child(3) { animation-delay: 0.3s; }
+
+/* Canonical Lit Hive Portal Stage (Loading / Welcome / Login) — always dark obsidian hive stage regardless of workspace theme */
+.imp-portal-stage {
+  color-scheme: dark;
+  background-color: #0a0a0f;
+  color: var(--imp-gray-50);
+  /* Explicitly bind canonical dark tokens from @imperal/design-tokens so light document theme never leaks into Lit Hive screens */
+  --imp-color-primary:               var(--imp-blue-600);
+  --imp-color-text-on-primary:       oklch(1 0 0);
+  --imp-color-primary-hover:         oklch(0.5212 0.2172 264.38);
+  --imp-color-text-on-primary-hover: oklch(1 0 0);
+  --imp-color-accent:                var(--imp-blue-400);
+  --imp-color-info:                  var(--imp-blue-300);
+  --imp-color-success:               var(--imp-green-400);
+  --imp-color-warning:               var(--imp-yellow-400);
+  --imp-color-danger:                var(--imp-red-400);
+  --imp-color-danger-soft-ink:       oklch(0.7337 0.1633 22.22);
+  --imp-color-focus-ring:            oklch(0.5619 0.2152 262.88);
+  --imp-color-surface-0:             var(--imp-gray-950);
+  --imp-color-surface-1:             var(--imp-gray-900);
+  --imp-color-surface-2:             var(--imp-gray-800);
+  --imp-color-surface-3:             var(--imp-gray-700);
+  --imp-color-surface-card:          oklch(0.19168 0.00199 286.21);
+  --imp-color-surface-input:         hsl(240 6% 5% / 1);
+  --imp-color-text:                  var(--imp-gray-50);
+  --imp-color-text-muted:            var(--imp-gray-400);
+  --imp-color-text-subtle:           oklch(0.64995 0.01472 285.983);
+  --imp-color-text-placeholder:      hsl(240 5% 50% / 1);
+  --imp-color-border-subtle:         oklch(0.32033 0.0141 285.577);
+  --imp-color-border:                var(--imp-gray-700);
+  --imp-color-border-strong:         oklch(0.45638 0.0145 285.811);
+  --imp-color-border-card:           oklch(0.2286 0.0096 285.62);
+  --imp-color-border-card-hover:     oklch(0.28833 0.01449 285.455);
+  --imp-card-bg:                     var(--imp-color-surface-card);
+  --imp-card-border-color:           rgba(130, 155, 235, 0.16);
+  --imp-color-border-input:          oklch(0.5101 0.0096 285.62);
+  --imp-color-border-input-hover:    oklch(0.5901 0.0096 285.62);
+}
+.imp-portal-veil {
+  background: radial-gradient(
+    520px 440px at 50% 50%,
+    rgba(10, 10, 15, 0.62) 0%,
+    rgba(10, 10, 15, 0.28) 58%,
+    rgba(10, 10, 15, 0.56) 100%
+  );
+}
+.imp-portal-card {
+  position: relative;
+  border-radius: 1.125rem;
+  background: color-mix(in oklab, #141620 86%, transparent);
+  backdrop-filter: blur(22px) saturate(1.25);
+  -webkit-backdrop-filter: blur(22px) saturate(1.25);
+  border: 1px solid rgba(130, 155, 235, 0.20);
+  box-shadow:
+    inset 0 1px 0 rgba(147, 197, 253, 0.14),
+    inset 0 0 0 1px rgba(96, 165, 250, 0.05),
+    0 28px 72px -24px rgba(0, 0, 0, 0.86);
+}
+.imp-portal-card-rim {
+  height: 1px;
+  width: 100%;
+  background: linear-gradient(
+    90deg,
+    transparent 6%,
+    rgba(96, 165, 250, 0.62) 36%,
+    rgba(227, 162, 58, 0.58) 64%,
+    transparent 94%
+  );
+}
+.imp-portal-emblem {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #f4f4f6;
+}
+.imp-portal-emblem::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(79, 134, 247, 0.28), rgba(227, 162, 58, 0.10) 58%, transparent 74%);
+  filter: blur(10px);
+  pointer-events: none;
+}
+.imp-portal-status {
+  color: rgba(244, 244, 246, 0.78);
+}
+.imp-portal-status-muted {
+  color: rgba(244, 244, 246, 0.60);
+}
+.imp-portal-footnote {
+  color: rgba(244, 244, 246, 0.42);
+}
 @media (prefers-reduced-motion: reduce) {
   .portal-loader-beam, .portal-loader-glow, .portal-dots > span { animation: none; }
 }
@@ -1276,4 +1375,438 @@
     animation: none;
     transition: none;
   }
+}
+
+/* 4-Zone Workspace Shell (Variant A) host & rail popover layout — strictly --imp-ws-* tokens */
+.ws-portal-host {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ws-rail-host {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.ws-rail-host > .imp-ws-rail {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+}
+
+.ws-rail-app-icon {
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  color: inherit !important;
+  opacity: 0.86;
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.ws-rail-app-icon svg,
+.ws-rail-app-fallback-svg {
+  width: 19px;
+  height: 19px;
+  display: block;
+}
+
+.ws-rail-app-img,
+.imp-ws-rail-apps .imp-ws-rail-btn img.ws-rail-app-img {
+  width: 19px;
+  height: 19px;
+  display: block;
+  object-fit: contain;
+  background: transparent;
+  border: 0;
+  pointer-events: none;
+  /* Monochrome dark/light adaptation that preserves visibility for currentColor (black), white-stroke (e.g. mail), and multi-tone SVGs (e.g. tasks) */
+  filter: grayscale(1) invert(0.62) brightness(1.45);
+  opacity: 0.86;
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+[data-theme="light"] .ws-rail-app-img,
+[data-theme="light"] .imp-ws-rail-apps .imp-ws-rail-btn img.ws-rail-app-img {
+  filter: grayscale(1) invert(0.35) brightness(0.62);
+  opacity: 0.88;
+}
+
+.imp-ws-rail-btn:hover .ws-rail-app-icon,
+.imp-ws-rail-btn.is-active .ws-rail-app-icon,
+.imp-ws-rail-btn:hover .ws-rail-app-img,
+.imp-ws-rail-btn.is-active .ws-rail-app-img {
+  opacity: 1;
+  transform: scale(1.04);
+}
+
+.ws-rail-popover {
+  position: fixed;
+  left: calc(var(--imp-ws-rail-w, 50px) + 8px);
+  z-index: 60;
+  width: min(390px, calc(100vw - var(--imp-ws-rail-w, 50px) - 20px));
+  max-height: min(640px, calc(100vh - 24px));
+  overflow-y: auto;
+  padding: 12px;
+  border-radius: var(--imp-ws-radius-lg, 12px);
+  background: var(--imp-ws-bg-elevated);
+  border: 1px solid var(--imp-ws-border-dialog, var(--imp-ws-divider));
+  box-shadow: var(--imp-ws-shadow-dialog);
+  color: var(--imp-ws-text-primary);
+}
+
+.ws-rail-popover--top {
+  top: 12px;
+}
+
+.ws-rail-popover--bottom {
+  bottom: 12px;
+}
+
+.ws-rail-popover--narrow,
+.ws-rail-popover--account {
+  width: min(260px, calc(100vw - var(--imp-ws-rail-w, 50px) - 20px));
+}
+
+.ws-rail-popover--notif {
+  width: min(360px, calc(100vw - var(--imp-ws-rail-w, 50px) - 20px));
+}
+
+.ws-rail-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--imp-ws-divider-subtle);
+}
+
+.ws-rail-notif-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: var(--imp-ws-radius-md, 8px);
+  background: transparent;
+  border: 0;
+  color: var(--imp-ws-text-item);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.ws-rail-notif-row:hover {
+  background: var(--imp-ws-bg-hover);
+  color: var(--imp-ws-text-primary);
+}
+
+.ws-rail-notif-row.is-unread {
+  background: var(--imp-ws-bg-selected);
+  color: var(--imp-ws-text-active);
+}
+
+.ws-main-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--imp-ws-bg-canvas);
+}
+
+/* Clearance for floating WorkspaceTopbar (54px) & floating WorkspaceComposerIsland inside 4-zone WorkspaceShell */
+.imp-ws-stage .ws-chat-feed-scroll {
+  padding-top: calc(var(--imp-ws-topbar-h, 54px) + 18px);
+  padding-bottom: 180px;
+}
+
+.imp-ws-stage .ws-project-home-body {
+  padding-top: calc(var(--imp-ws-topbar-h, 54px) + 12px);
+}
+
+.ws-project-home-tabs {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ws-project-home-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.ws-composer-queue {
+  border-radius: var(--imp-ws-radius-md, 8px);
+  background: var(--imp-ws-bg-hover);
+}
+
+.ws-composer-attachment {
+  max-width: 220px;
+  border-radius: var(--imp-ws-radius-sm, 6px);
+  background: var(--imp-ws-bg-hover);
+}
+
+.ws-composer-attachment-thumb {
+  border-radius: var(--imp-ws-radius-xs, 4px);
+}
+
+.ws-composer-voice-bar {
+  border-radius: var(--imp-ws-radius-md, 8px);
+  background: var(--imp-ws-bg-hover);
+}
+
+.ws-topbar-folder-label {
+  max-width: 140px;
+}
+
+.ws-topbar-share-btn {
+  max-width: 220px;
+}
+
+/* Responsive WorkspaceTopbar truncation & compact right controls (375px / 768px / 1440px) */
+/* z-index: 40 and overflow: visible are now provided canonically by @imperal/ui-kit/workspace.css */
+.imp-ws-stage .imp-ws-topbar {
+  max-width: 100%;
+}
+
+/* Routine modal & project routine cards (strictly token-driven via --imp-ws-* variables) */
+.ws-routine-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: var(--imp-ws-bg-scrim, rgba(0, 0, 0, 0.45));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.ws-routine-dialog {
+  width: min(620px, 100%);
+  max-height: min(88vh, 760px);
+  overflow: hidden;
+  border-radius: var(--imp-ws-radius-xl, 16px);
+  background: var(--imp-ws-bg-elevated);
+  border: 1px solid var(--imp-ws-border-dialog, var(--imp-ws-divider));
+  box-shadow: var(--imp-ws-shadow-dialog);
+  color: var(--imp-ws-text-primary);
+}
+
+.ws-routine-preset-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: var(--imp-ws-radius-md, 10px);
+  background: var(--imp-ws-bg-hover);
+  border: 1px solid transparent;
+  color: var(--imp-ws-text-item);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.ws-routine-preset-card:hover {
+  background: var(--imp-ws-bg-hover-deep);
+  color: var(--imp-ws-text-primary);
+}
+
+.ws-routine-preset-card.is-selected {
+  background: var(--imp-ws-bg-selected);
+  border-color: var(--imp-ws-accent-focus);
+  color: var(--imp-ws-text-active);
+}
+
+.ws-routine-card {
+  border-radius: var(--imp-ws-radius-lg, 12px);
+  background: var(--imp-ws-bg-hover);
+  padding: 12px 14px;
+  transition: background-color 120ms ease;
+}
+
+.ws-routine-card:hover {
+  background: var(--imp-ws-bg-hover-deep);
+}
+
+.ws-routine-card.is-highlighted {
+  outline: 1.5px solid var(--imp-ws-accent-focus);
+  background: var(--imp-ws-bg-selected);
+}
+
+.ws-routine-textarea {
+  min-height: 76px;
+  border-radius: var(--imp-ws-radius-md, 8px);
+  background: var(--imp-ws-bg-hover);
+  border: 1px solid var(--imp-ws-divider);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.ws-routine-textarea:focus {
+  outline: none;
+  border-color: var(--imp-ws-accent-focus);
+  background: var(--imp-ws-bg-canvas);
+}
+
+.ws-routine-time-input {
+  border-radius: var(--imp-ws-radius-sm, 6px);
+  background: var(--imp-ws-bg-hover);
+  border: 1px solid var(--imp-ws-divider);
+}
+
+.ws-routine-time-input:focus {
+  outline: none;
+  border-color: var(--imp-ws-accent-focus);
+}
+
+.imp-ws-stage .imp-ws-topbar-left {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.imp-ws-stage .imp-ws-topbar-right {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.imp-ws-stage .imp-ws-breadcrumbs {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  flex-wrap: nowrap;
+}
+
+.imp-ws-stage .imp-ws-crumb-btn,
+.imp-ws-stage .imp-ws-crumb-current {
+  min-width: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 980px) {
+  .ws-topbar-share-btn {
+    max-width: 150px;
+  }
+}
+
+@media (max-width: 640px) {
+  .imp-ws-stage .imp-ws-topbar {
+    padding: 0 10px;
+    gap: 6px;
+  }
+
+  .imp-ws-stage .imp-ws-topbar-left,
+  .imp-ws-stage .imp-ws-topbar-right {
+    gap: 4px;
+  }
+
+  .ws-topbar-folder-label {
+    display: none;
+  }
+}
+
+/* Social Share Card modal (1200x630 Canvas 2D preview + Dark/Light switcher) */
+.ws-social-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  background: var(--imp-ws-bg-scrim, rgba(0, 0, 0, 0.52));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.ws-social-dialog {
+  width: min(760px, 100%);
+  max-height: min(90vh, 780px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--imp-ws-radius-xl, 16px);
+  background: var(--imp-ws-bg-elevated);
+  border: 1px solid var(--imp-ws-border-dialog, var(--imp-ws-divider));
+  box-shadow: var(--imp-ws-shadow-dialog);
+  color: var(--imp-ws-text-primary);
+}
+
+.ws-social-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--imp-ws-divider-subtle);
+  flex: 0 0 auto;
+}
+
+.ws-social-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 20px;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.ws-social-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ws-social-preview-frame {
+  width: 100%;
+  aspect-ratio: 1200 / 630;
+  border-radius: var(--imp-ws-radius-lg, 14px);
+  overflow: hidden;
+  border: 1px solid var(--imp-ws-divider);
+  background: var(--imp-ws-bg-canvas);
+  box-shadow: var(--imp-ws-shadow-dialog);
+}
+
+.ws-social-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.ws-social-caption {
+  padding: 10px 12px;
+  border-radius: var(--imp-ws-radius-md, 10px);
+  background: var(--imp-ws-bg-hover);
+  border: 1px solid var(--imp-ws-divider-subtle);
+  color: var(--imp-ws-text-item);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ws-social-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--imp-ws-divider-subtle);
+  flex: 0 0 auto;
 }

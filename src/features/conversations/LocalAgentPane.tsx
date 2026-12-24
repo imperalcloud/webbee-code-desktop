@@ -1,11 +1,22 @@
 import { AgentToolsBanner } from '../../components/AgentToolsBanner';
 import { AgentRightSidebar } from '../../components/AgentRightSidebar';
 import { AttachedResourceRow } from '../../components/AttachedResourceRow';
+import { DesktopComposerIsland } from '../../components/DesktopComposerIsland';
 import { PortalPopover } from '../../components/PortalPopover';
 import { TwoStepGateControl } from '../../components/TwoStepGateControl';
 import { WorkspaceBreadcrumb } from '../../components/WorkspaceBreadcrumb';
 import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
 import { AgentAccessPanel } from '../../components/AgentAccessPanel';
+import { useOptionalWorkspaceLayout } from '../../lib/workspaceLayoutContext';
+import {
+  fromWorkspaceComposerMode,
+  fromWorkspaceComposerModel,
+  toWorkspaceComposerMode,
+  toWorkspaceComposerModel,
+} from '../../lib/workspaceSidebarState';
+import { WorkspaceSpentControl, WorkspaceTopbar } from '@imperal/ui-kit/workspace';
+import { SocialShareCardModal } from '../../components/SocialShareCardModal';
+import { computeAgentSessionMetrics, toWorkspaceUsageMetrics } from '../../lib/sessionMetrics';
 import { useStickToBottom } from '@imperal/ui-kit/work';
 import { agentCloudId } from './agentSessionsStore';
 import { useExclusivePopover } from '@imperal/ui-kit/work';
@@ -20,7 +31,6 @@ import {
   Check,
   ChevronDown,
   Cloud,
-  Compass,
   FileDiff,
   Folder,
   FolderCode,
@@ -35,20 +45,17 @@ import {
   RotateCcw,
   Share2,
   ShieldAlert,
-  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Terminal as TerminalIcon,
   Users,
   X,
-  Zap,
   Network,
   GitCommitHorizontal,
   MonitorSmartphone,
   Bot,
 } from 'lucide-react';
 import { AgentMessageCard } from '@imperal/ui-kit/work';
-import { TierLabel } from '../../components/TierLabel';
 import { ChatBubble } from '@imperal/ui-kit/work';
 import { AgentStopNotice } from '../../components/AgentStopNotice';
 import { ChatErrorLine } from '@imperal/ui-kit/work';
@@ -92,7 +99,7 @@ import {
   slashCommandDesc,
 } from '../code/codeCommands';
 import { TerminalTab } from '../terminal/TerminalTab';
-import { UnifiedPromptComposer, type UnifiedComposerAttachment, type UnifiedTtsReplyMode } from '@imperal/ui-kit/work';
+import { type UnifiedComposerAttachment, type UnifiedTtsReplyMode } from '@imperal/ui-kit/work';
 import { CHAT_COLUMN, type MessageUsageData } from '@imperal/ui-kit/work';
 import { createAttachmentPreviewUrl } from '@imperal/ui-kit/work';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
@@ -144,14 +151,6 @@ export interface LocalAgentPaneProps {
 
 const MODE_ORDER: AgentMode[] = ['default', 'plan', 'autopilot'];
 
-// a tier's hint on screen: localAgentPane.tier_hint.<value or auto>
-const TIER_OPTIONS: Array<{ value: ModelTier; label: string }> = [
-  { value: '', label: 'Auto' },
-  { value: 'webbeesmart', label: 'WebbeeSmart' },
-  { value: 'supersmart', label: 'SuperSmart' },
-  { value: 'ultrasmart', label: 'UltraSmart' },
-];
-
 /** Each agent keeps its own unsent text (owner 12-13: a line typed for one agent appeared in every other one). */
 const agentDrafts = new Map<string, string>();
 
@@ -189,6 +188,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   onOpenLiveVoice,
 }) => {
   const { t, locale } = useI18n();
+  const wsLayout = useOptionalWorkspaceLayout();
 
   const [prompt, setPromptState] = useState(() => agentDrafts.get(session.id) ?? '');
   const setPrompt = useCallback(
@@ -206,12 +206,19 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     Array<UnifiedComposerAttachment & { textContent?: string; rawFile?: File }>
   >([]);
   const [rightSidebarOpen, setRightSidebarOpen] = useState(false);
+  const effectiveRightOpen = wsLayout ? !wsLayout.rightCollapsed : rightSidebarOpen;
+  const toggleRightSidebar = useCallback(() => {
+    if (wsLayout) wsLayout.toggleRight();
+    else setRightSidebarOpen((v) => !v);
+  }, [wsLayout]);
+  const closeRightSidebar = useCallback(() => {
+    if (wsLayout) wsLayout.setRightCollapsed(true);
+    else setRightSidebarOpen(false);
+  }, [wsLayout]);
   const [renamingTitle, setRenamingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(session.title);
   const [folderPopoverOpen, setFolderPopoverOpen] = useState(false);
   const folderBtnRef = useRef<HTMLButtonElement | null>(null);
-  const [modeModelOpen, setModeModelOpen] = useState(false);
-  const modeModelBtnRef = useRef<HTMLButtonElement | null>(null);
   const roomsBtnRef = useRef<HTMLButtonElement | null>(null);
   const [accessPopoverOpen, setAccessPopoverOpen] = useState(false);
   const accessBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -278,7 +285,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   useEffect(() => {
     setGitDiffPanel(null);
     setRoomPopoverOpen(false);
-    setModeModelOpen(false);
     setAccessPopoverOpen(false);
     setFolderPopoverOpen(false);
     setRenamingTitle(false);
@@ -320,7 +326,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   }, [reloadOrchestraRooms]);
 
   const roomChip = formatOrchestraRoomChip(roomState, settings.language);
-  const activeTier = TIER_OPTIONS.find((opt) => opt.value === session.modelTier) ?? TIER_OPTIONS[0];
   const roomMembershipMap = useMemo(
     () => new Map(roomState.inRooms.map((entry) => [entry.room, entry])),
     [roomState.inRooms]
@@ -843,7 +848,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   );
 
   const handleAttachAgentFiles = useCallback(
-    async (files: FileList) => {
+    async (files: FileList | File[]) => {
       const incoming = Array.from(files).slice(0, 10);
       if (incoming.length === 0) return;
       const prepared = await Promise.all(
@@ -918,23 +923,34 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     }));
   }, [roomState.rooms, roomState.inRooms]);
 
-  const modeMeta: Record<AgentMode, { label: string; desc: string; icon: React.ReactNode }> = {
-    default: {
-      label: tx('agentMode.ask_first'),
-      desc: tx('agentMode.ask_first_desc'),
-      icon: <ShieldCheck className="h-3.5 w-3.5" />,
-    },
-    plan: {
-      label: tx('agentMode.plan_only'),
-      desc: tx('agentMode.plan_only_desc'),
-      icon: <Compass className="h-3.5 w-3.5" />,
-    },
-    autopilot: {
-      label: tx('agentMode.no_asking'),
-      desc: tx('agentMode.no_asking_desc'),
-      icon: <Zap className="h-3.5 w-3.5" />,
-    },
-  };
+  const [metricsNow, setMetricsNow] = useState(() => Date.now());
+  const [socialShareOpen, setSocialShareOpen] = useState(false);
+  useEffect(() => {
+    setMetricsNow(Date.now());
+    if (!session.running) return;
+    const id = window.setInterval(() => setMetricsNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [session.running, session.updatedAt]);
+
+  const agentMetrics = useMemo(
+    () => computeAgentSessionMetrics(session, metricsNow),
+    [session, metricsNow]
+  );
+  const agentUsageMetrics = useMemo(
+    () => toWorkspaceUsageMetrics(agentMetrics),
+    [agentMetrics]
+  );
+  const metricLabels = useMemo(
+    () => ({
+      worked: tx('workspace.metrics.worked'),
+      steps: tx('workspace.metrics.steps'),
+      tokensIn: tx('workspace.metrics.tokens_in'),
+      cache: tx('workspace.metrics.cache'),
+      tokensOut: tx('workspace.metrics.tokens_out'),
+      credits: tx('workspace.metrics.credits'),
+    }),
+    [locale]
+  );
 
   return (
     <div
@@ -944,368 +960,472 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       data-session-slot={session.slotId}
     >
       <div className="relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-      {/* Dynamic Translucent Session Header Bar (1-to-1 with ConversationsView) */}
-      <div
-        ref={headerRowRef}
-        className={`relative z-20 min-h-14 px-3 sm:px-4 py-2 chat-dynamic-header ${
-          headerScrolled ? 'chat-dynamic-header-scrolled' : ''
-        } flex flex-wrap items-center justify-between gap-2 shrink-0`}
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <Button
-            onClick={onOpenDrawer}
-            size="xs" className="lg:hidden"
-            aria-label={t('nav.conversation')}
-          >
-            <PanelLeftOpen className="h-4 w-4" />
-          </Button>
-          {onToggleLeftSidebar && (
-            <Button
-              size="xs"
-              variant="ghost"
-              data-testid="agent-left-sidebar-toggle"
-              aria-pressed={!leftSidebarCollapsed}
-              onClick={onToggleLeftSidebar}
-              className="hidden lg:inline-flex"
-              title={leftSidebarCollapsed ? tx('sidebar.expand_sidebar') : tx('sidebar.collapse_sidebar')}
-              aria-label={leftSidebarCollapsed ? tx('sidebar.expand_sidebar') : tx('sidebar.collapse_sidebar')}
-            >
-              {leftSidebarCollapsed ? (
-                <PanelLeftOpen className="h-3.5 w-3.5 shrink-0" />
-              ) : (
-                <PanelLeftClose className="h-3.5 w-3.5 shrink-0" />
-              )}
-            </Button>
-          )}
-
-          {(session.running || session.pendingConfirm) && (
-            <span
-              className={`status-dot shrink-0 ${
-                session.pendingConfirm ? 'status-dot-wait' : 'status-dot-work'
-              }`}
+      {/* Dynamic Translucent Session Header Bar (4-zone WorkspaceTopbar or legacy fallback) */}
+      {(() => {
+        const renameInputSlot = renamingTitle ? (
+          <div className="sidebar-inline-rename flex items-center gap-1 px-1 py-0.5 max-w-[280px]">
+            <Input
+              type="text"
+              size="sm"
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitTitleRename();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  cancelTitleRename();
+                }
+              }}
+              autoFocus
+              data-testid="agent-title-rename-input"
+              className="flex-1 min-w-0"
             />
-          )}
+            <IconButton
+              size="xs"
+              label={tx('conversationsView.save')}
+              icon={<Check className="h-3.5 w-3.5" />}
+              className="text-primary"
+              data-testid="agent-title-rename-save"
+              onClick={commitTitleRename}
+            />
+            <IconButton
+              size="xs"
+              label={tx('conversationsView.cancel')}
+              icon={<X className="h-3.5 w-3.5" />}
+              data-testid="agent-title-rename-cancel"
+              onClick={cancelTitleRename}
+            />
+          </div>
+        ) : undefined;
 
-          <WorkspaceBreadcrumb
-            testId="agent-header-breadcrumb"
-            ancestors={
-              projectBreadcrumb
-                ? [
-                    {
-                      id: 'projects',
-                      label: tx('conversationsView.projects'),
-                      icon: <Folder className="h-3 w-3" />,
-                      onClick: onBackToHome,
-                    },
-                    {
-                      id: `project-${projectBreadcrumb.id}`,
-                      label: projectBreadcrumb.name,
-                      icon: <FolderOpen className="h-3 w-3" />,
-                      onClick: projectBreadcrumb.onOpenProject,
-                    },
-                  ]
-                : [
-                    {
-                      id: 'recent',
-                      label: tx('conversationsView.recent'),
-                      icon: hasLocalFolder ? (
-                        <FolderCode className="h-3 w-3" />
-                      ) : (
-                        <Cloud className="h-3 w-3" />
-                      ),
-                      onClick: onBackToHome,
-                    },
-                  ]
-            }
-            currentLabel={session.title}
-            currentTitle={[session.title, session.project?.path, tx('sidebar.rename_inline')].filter(Boolean).join(' · ')}
-            onCurrentDoubleClick={() => {
-              setTitleDraft(session.title);
-              setRenamingTitle(true);
-            }}
-            currentSlot={
-              renamingTitle ? (
-                <div className="sidebar-inline-rename flex items-center gap-1 px-1 py-0.5 max-w-[280px]">
-                  <Input
-                    type="text"
-                    size="sm"
-                    value={titleDraft}
-                    onChange={(e) => setTitleDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        commitTitleRename();
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault();
-                        cancelTitleRename();
-                      }
+        const rightControls = (
+          <>
+            {connectedSessionsSlot}
+
+            <Button
+              ref={folderBtnRef}
+              size="xs"
+              data-testid="agent-pick-folder-btn"
+              aria-expanded={folderPopoverOpen}
+              className={folderPopoverOpen ? 'state-selected' : ''}
+              onClick={() => {
+                setFolderPopoverOpen((v) => !v);
+              }}
+              title={
+                session.project?.path ||
+                tx('localAgentPane.pick_isolated_working_folder_for')
+              }
+            >
+              {hasLocalFolder ? (
+                <FolderCode className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span className="hidden sm:inline truncate max-w-[140px]">
+                {session.project ? session.project.name : t('chat.pick_folder')}
+              </span>
+              <ChevronDown className="hidden sm:inline h-3 w-3 opacity-60 shrink-0" />
+            </Button>
+
+            <PortalPopover
+              open={folderPopoverOpen}
+              onOpenChange={(open) => {
+                setFolderPopoverOpen(open);
+              }}
+              anchorRef={folderBtnRef}
+              side="bottom"
+              align="end"
+              widthClass="imp-portal-popover-md"
+              label={tx('rightSidebar.workspace_heading')}
+              testId="agent-folder-popover"
+            >
+              {hasLocalFolder && session.project ? (
+                <div className="p-2 flex flex-col gap-2">
+                  <AttachedResourceRow
+                    size="md"
+                    testId="agent-folder-attached-row"
+                    icon={<FolderCode className="h-3.5 w-3.5 shrink-0" />}
+                    label={session.project.name}
+                    sublabel={session.project.path}
+                    title={tx('rightSidebar.change_folder')}
+                    onSelect={() => {
+                      setFolderPopoverOpen(false);
+                      void onPickFolder();
                     }}
-                    autoFocus
-                    data-testid="agent-title-rename-input"
-                    className="flex-1 min-w-0"
+                    onDetach={
+                      onDetachFolder
+                        ? () => {
+                            setFolderPopoverOpen(false);
+                            setTerminalOpen(false);
+                            setGitDiffPanel(null);
+                            onDetachFolder();
+                          }
+                        : undefined
+                    }
+                    detachDisabled={session.running}
+                    detachLabel={tx('rightSidebar.detach_folder')}
+                    detachTestId="agent-detach-folder-btn"
+                    confirmDetach={{
+                      title: tx('rightSidebar.detach_warning_title'),
+                      body: tx('rightSidebar.detach_warning_body'),
+                      confirmLabel: tx('rightSidebar.detach_confirm'),
+                      cancelLabel: tx('conversationsView.cancel'),
+                      confirmTestId: 'agent-detach-folder-confirm',
+                      confirmYesTestId: 'agent-detach-folder-confirm-yes',
+                    }}
                   />
-                  <IconButton
-                    size="xs"
-                    label={tx('conversationsView.save')}
-                    icon={<Check className="h-3.5 w-3.5" />}
-                    className="text-primary"
-                    data-testid="agent-title-rename-save"
-                    onClick={commitTitleRename}
-                  />
-                  <IconButton
-                    size="xs"
-                    label={tx('conversationsView.cancel')}
-                    icon={<X className="h-3.5 w-3.5" />}
-                    data-testid="agent-title-rename-cancel"
-                    onClick={cancelTitleRename}
-                  />
-                </div>
-              ) : undefined
-            }
-          />
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {connectedSessionsSlot}
-
-          <Button
-            ref={folderBtnRef}
-            size="xs"
-            data-testid="agent-pick-folder-btn"
-            aria-expanded={folderPopoverOpen}
-            className={folderPopoverOpen ? 'state-selected' : ''}
-            onClick={() => {
-              setFolderPopoverOpen((v) => !v);
-            }}
-            title={
-              session.project?.path ||
-              tx('localAgentPane.pick_isolated_working_folder_for')
-            }
-          >
-            {hasLocalFolder ? (
-              <FolderCode className="h-3.5 w-3.5 shrink-0" />
-            ) : (
-              <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-            )}
-            <span className="truncate max-w-[140px]">
-              {session.project ? session.project.name : t('chat.pick_folder')}
-            </span>
-            <ChevronDown className="h-3 w-3 opacity-60 shrink-0" />
-          </Button>
-
-          <PortalPopover
-            open={folderPopoverOpen}
-            onOpenChange={(open) => {
-              setFolderPopoverOpen(open);
-            }}
-            anchorRef={folderBtnRef}
-            side="bottom"
-            align="end"
-            widthClass="imp-portal-popover-md"
-            label={tx('rightSidebar.workspace_heading')}
-            testId="agent-folder-popover"
-          >
-            {hasLocalFolder && session.project ? (
-              <div className="p-2 flex flex-col gap-2">
-                <AttachedResourceRow
-                  size="md"
-                  testId="agent-folder-attached-row"
-                  icon={<FolderCode className="h-3.5 w-3.5 shrink-0" />}
-                  label={session.project.name}
-                  sublabel={session.project.path}
-                  title={tx('rightSidebar.change_folder')}
-                  onSelect={() => {
-                    setFolderPopoverOpen(false);
-                    void onPickFolder();
-                  }}
-                  onDetach={
-                    onDetachFolder
-                      ? () => {
-                          setFolderPopoverOpen(false);
-                          setTerminalOpen(false);
-                          setGitDiffPanel(null);
-                          onDetachFolder();
-                        }
-                      : undefined
-                  }
-                  detachDisabled={session.running}
-                  detachLabel={tx('rightSidebar.detach_folder')}
-                  detachTestId="agent-detach-folder-btn"
-                  confirmDetach={{
-                    title: tx('rightSidebar.detach_warning_title'),
-                    body: tx('rightSidebar.detach_warning_body'),
-                    confirmLabel: tx('rightSidebar.detach_confirm'),
-                    cancelLabel: tx('conversationsView.cancel'),
-                    confirmTestId: 'agent-detach-folder-confirm',
-                    confirmYesTestId: 'agent-detach-folder-confirm-yes',
-                  }}
-                />
-                <p className="px-1.5 text-2xs text-muted leading-relaxed">
-                  {tx('rightSidebar.local_folder_hint')}
-                </p>
-              </div>
-            ) : (
-              <div className="p-2 flex flex-col gap-2.5">
-                <div className="folder-guide-box p-2.5 flex flex-col gap-1">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-body">
-                    <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-                    <span>{tx('agentControl.attach_explain_title')}</span>
-                  </div>
-                  <p className="text-2xs text-muted leading-relaxed">
-                    {tx('agentControl.attach_explain_body')}
+                  <p className="px-1.5 text-2xs text-muted leading-relaxed">
+                    {tx('rightSidebar.local_folder_hint')}
                   </p>
                 </div>
-                <Button
-                  size="xs"
-                  variant="primary"
-                  className="w-full"
-                  data-testid="agent-attach-folder-confirm-btn"
+              ) : (
+                <div className="p-2 flex flex-col gap-2.5">
+                  <div className="folder-guide-box p-2.5 flex flex-col gap-1">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-body">
+                      <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                      <span>{tx('agentControl.attach_explain_title')}</span>
+                    </div>
+                    <p className="text-2xs text-muted leading-relaxed">
+                      {tx('agentControl.attach_explain_body')}
+                    </p>
+                  </div>
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    className="w-full"
+                    data-testid="agent-attach-folder-confirm-btn"
+                    onClick={() => {
+                      setFolderPopoverOpen(false);
+                      void onPickFolder();
+                    }}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                    <span>{tx('agentControl.choose_folder_btn')}</span>
+                  </Button>
+                </div>
+              )}
+            </PortalPopover>
+
+            {hasLocalFolder && (
+              <Button
+                ref={diffBtnRef}
+                size="xs"
+                data-testid="agent-diff-toggle-btn"
+                onClick={() => {
+                  if (gitDiffPanel) {
+                    setGitDiffPanel(null);
+                  } else {
+                    void handleLoadGitDiff();
+                  }
+                }}
+                loading={loadingDiff}
+                aria-pressed={Boolean(gitDiffPanel)}
+                className={gitDiffPanel ? 'state-selected' : ''}
+                title={tx('localAgentPane.what_the_agent_changed_files')}
+                leading={<FileDiff className="h-3 w-3" />}
+              >
+                <span className="hidden sm:inline">{tx('localAgentPane.changes')}</span>
+              </Button>
+            )}
+
+            <div ref={setMoreRoot} className="relative">
+              <KitMenu
+                open={moreOpen}
+                onOpenChange={setMoreOpen}
+                label={tx('localAgentPane.more_the_agents_room_terminal')}
+                align="end"
+                className="w-64"
+                trigger={(props) => (
+                  <IconButton
+                    {...props}
+                    variant="secondary"
+                    size="xs"
+                    data-testid="agent-more-btn"
+                    label={tx('localAgentPane.more_the_agents_room_terminal')}
+                    icon={<MoreHorizontal className="h-3.5 w-3.5" />}
+                    className={moreOpen || remoteOpen ? 'state-selected' : ''}
+                  />
+                )}
+                items={[
+                  ...(hasLocalFolder
+                    ? [{ label: tx('localAgentPane.terminal'), icon: <TerminalIcon className="h-3.5 w-3.5" />, shortcut: '⌘J', onSelect: () => setTerminalOpen((v) => !v) }]
+                    : []),
+                  ...(orchestraSessionId
+                    ? [{
+                        label: tx('localAgentPane.show_in_the_agents_room'),
+                        icon: <Network className="h-3.5 w-3.5" />,
+                        onSelect: () => { requestOpenAgent(orchestraSessionId); onOpenAgentsRoom?.(); },
+                      }]
+                    : []),
+                  {
+                    label: tx('localAgentPane.start_over'),
+                    icon: <RotateCcw className="h-3.5 w-3.5" />,
+                    onSelect: () => setConfirmingClear(true),
+                    disabled: session.running || session.timeline.length === 0,
+                  },
+                ]}
+              />
+              <PortalPopover
+                open={remoteOpen}
+                onOpenChange={setRemoteOpen}
+                anchorRef={moreRootRef}
+                side="bottom"
+                align="end"
+                widthClass="imp-portal-popover-wide"
+                label="Remote Control"
+                testId="agent-remote-control-popover"
+              >
+                <div className="p-1.5">
+                  <RemoteControlPanel
+                    sessionId={orchestraSessionId}
+                    sessionTitle={session.title || session.project?.name}
+                    onDone={() => setRemoteOpen(false)}
+                  />
+                </div>
+              </PortalPopover>
+            </div>
+
+            {confirmingClear && (
+              <div
+                data-testid="agent-clear-confirm"
+                className="notice notice-danger inline-flex items-center gap-1 px-2 py-0.5 text-xs"
+              >
+                <span className="text-danger font-medium hidden sm:inline">
+                  {tx('localAgentPane.clear')}
+                </span>
+                <Button variant="danger"
+                  data-testid="agent-clear-confirm-yes"
                   onClick={() => {
-                    setFolderPopoverOpen(false);
-                    void onPickFolder();
+                    onUpdateSession((prev) => ({
+                      ...prev,
+                      timeline: [],
+                      todos: [],
+                      usage: { tokens: 0, credits: 0 },
+                      updatedAt: new Date().toISOString(),
+                    }));
+                    setConfirmingClear(false);
                   }}
+                  size="xs" className="transition-opacity"
                 >
-                  <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-                  <span>{tx('agentControl.choose_folder_btn')}</span>
+                  {tx('localAgentPane.yes')}
+                </Button>
+                <Button
+                  data-testid="agent-clear-confirm-no"
+                  onClick={() => setConfirmingClear(false)}
+                  size="xs"
+                >
+                  {tx('localAgentPane.cancel')}
                 </Button>
               </div>
             )}
-          </PortalPopover>
+          </>
+        );
 
-          {hasLocalFolder && (
-            <Button
-              ref={diffBtnRef}
-              size="xs"
-              data-testid="agent-diff-toggle-btn"
-              onClick={() => {
-                if (gitDiffPanel) {
-                  setGitDiffPanel(null);
-                } else {
-                  void handleLoadGitDiff();
+        if (wsLayout) {
+          const breadcrumbs = projectBreadcrumb
+            ? [
+                {
+                  id: 'projects',
+                  label: tx('workspace.sidebar.section.projects'),
+                  onClick: onBackToHome,
+                },
+                {
+                  id: `project-${projectBreadcrumb.id}`,
+                  label: projectBreadcrumb.name,
+                  onClick: projectBreadcrumb.onOpenProject,
+                },
+                ...(!renamingTitle
+                  ? [{ id: `agent-${session.id}`, label: session.title, current: true }]
+                  : []),
+              ]
+            : [
+                {
+                  id: 'agents',
+                  label: tx('workspace.sidebar.section.agents'),
+                  onClick: onBackToHome,
+                },
+                ...(!renamingTitle
+                  ? [{ id: `agent-${session.id}`, label: session.title, current: true }]
+                  : []),
+              ];
+
+          return (
+            <div ref={headerRowRef} className="shrink-0">
+              <WorkspaceTopbar
+                data-testid="agent-workspace-topbar"
+                sidebarCollapsed={wsLayout.sidebarCollapsed}
+                onToggleSidebar={wsLayout.toggleSidebar}
+                toggleSidebarLabel={tx('workspace.topbar.toggle_sidebar')}
+                rightCollapsed={wsLayout.rightCollapsed}
+                onToggleRight={toggleRightSidebar}
+                toggleRightLabel={tx('workspace.topbar.toggle_summary')}
+                breadcrumbsAriaLabel={tx('workspace.topbar.breadcrumbs')}
+                breadcrumbs={breadcrumbs}
+                leftSlot={
+                  <>
+                    {(session.running || session.pendingConfirm) && (
+                      <span
+                        className={`status-dot shrink-0 ${
+                          session.pendingConfirm ? 'status-dot-wait' : 'status-dot-work'
+                        }`}
+                      />
+                    )}
+                    {renameInputSlot}
+                  </>
                 }
-              }}
-              loading={loadingDiff}
-              aria-pressed={Boolean(gitDiffPanel)}
-              className={gitDiffPanel ? 'state-selected' : ''}
-              title={tx('localAgentPane.what_the_agent_changed_files')}
-              leading={<FileDiff className="h-3 w-3" />}
-            >
-              <span className="hidden sm:inline">{tx('localAgentPane.changes')}</span>
-            </Button>
-          )}
+                rightSlot={
+                  <>
+                    <WorkspaceSpentControl
+                      data-testid="agent-topbar-spent"
+                      creditsShort={agentMetrics.creditsLabel}
+                      label={tx('workspace.metrics.spent')}
+                      metrics={agentUsageMetrics}
+                      metricLabels={metricLabels}
+                      ariaLabel={`${agentMetrics.creditsLabel} ${tx('workspace.metrics.spent')}`}
+                      popoverAriaLabel={tx('workspace.metrics.details')}
+                      footer={
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          fullWidth
+                          data-testid="agent-spent-share-social"
+                          className="justify-start"
+                          onClick={() => setSocialShareOpen(true)}
+                        >
+                          <Share2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>{tx('workspace.metrics.share_social')}</span>
+                        </Button>
+                      }
+                    />
+                    {rightControls}
+                    {session.todos.length > 0 && (
+                      <button
+                        type="button"
+                        data-testid="agent-right-sidebar-plan-badge"
+                        onClick={toggleRightSidebar}
+                        className={`plan-step-badge cursor-pointer ${hasActiveTodo ? 'plan-step-badge-active' : ''}`}
+                        title={tx('rightSidebar.title')}
+                      >
+                        {completedTodos}/{session.todos.length}
+                      </button>
+                    )}
+                  </>
+                }
+              />
+            </div>
+          );
+        }
 
-          <div ref={setMoreRoot} className="relative">
-            <KitMenu
-              open={moreOpen}
-              onOpenChange={setMoreOpen}
-              label={tx('localAgentPane.more_the_agents_room_terminal')}
-              align="end"
-              className="w-64"
-              trigger={(props) => (
-                <IconButton
-                  {...props}
-                  variant="secondary"
+        return (
+          <div
+            ref={headerRowRef}
+            className={`relative z-20 min-h-14 px-3 sm:px-4 py-2 chat-dynamic-header ${
+              headerScrolled ? 'chat-dynamic-header-scrolled' : ''
+            } flex flex-wrap items-center justify-between gap-2 shrink-0`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Button
+                onClick={onOpenDrawer}
+                size="xs" className="lg:hidden"
+                aria-label={t('nav.conversation')}
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+              </Button>
+              {onToggleLeftSidebar && (
+                <Button
                   size="xs"
-                  data-testid="agent-more-btn"
-                  label={tx('localAgentPane.more_the_agents_room_terminal')}
-                  icon={<MoreHorizontal className="h-3.5 w-3.5" />}
-                  className={moreOpen || remoteOpen ? 'state-selected' : ''}
+                  variant="ghost"
+                  data-testid="agent-left-sidebar-toggle"
+                  aria-pressed={!leftSidebarCollapsed}
+                  onClick={onToggleLeftSidebar}
+                  className="hidden lg:inline-flex"
+                  title={leftSidebarCollapsed ? tx('sidebar.expand_sidebar') : tx('sidebar.collapse_sidebar')}
+                  aria-label={leftSidebarCollapsed ? tx('sidebar.expand_sidebar') : tx('sidebar.collapse_sidebar')}
+                >
+                  {leftSidebarCollapsed ? (
+                    <PanelLeftOpen className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <PanelLeftClose className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                </Button>
+              )}
+
+              {(session.running || session.pendingConfirm) && (
+                <span
+                  className={`status-dot shrink-0 ${
+                    session.pendingConfirm ? 'status-dot-wait' : 'status-dot-work'
+                  }`}
                 />
               )}
-              items={[
-                ...(hasLocalFolder
-                  ? [{ label: tx('localAgentPane.terminal'), icon: <TerminalIcon className="h-3.5 w-3.5" />, shortcut: '⌘J', onSelect: () => setTerminalOpen((v) => !v) }]
-                  : []),
-                ...(orchestraSessionId
-                  ? [{
-                      label: tx('localAgentPane.show_in_the_agents_room'),
-                      icon: <Network className="h-3.5 w-3.5" />,
-                      onSelect: () => { requestOpenAgent(orchestraSessionId); onOpenAgentsRoom?.(); },
-                    }]
-                  : []),
-                {
-                  label: tx('localAgentPane.start_over'),
-                  icon: <RotateCcw className="h-3.5 w-3.5" />,
-                  onSelect: () => setConfirmingClear(true),
-                  disabled: session.running || session.timeline.length === 0,
-                },
-              ]}
-            />
-            <PortalPopover
-              open={remoteOpen}
-              onOpenChange={setRemoteOpen}
-              anchorRef={moreRootRef}
-              side="bottom"
-              align="end"
-              widthClass="imp-portal-popover-wide"
-              label="Remote Control"
-              testId="agent-remote-control-popover"
-            >
-              <div className="p-1.5">
-                <RemoteControlPanel
-                  sessionId={orchestraSessionId}
-                  sessionTitle={session.title || session.project?.name}
-                  onDone={() => setRemoteOpen(false)}
-                />
-              </div>
-            </PortalPopover>
-          </div>
 
-          <Button
-            size="xs"
-            data-testid="agent-right-sidebar-toggle"
-            aria-pressed={rightSidebarOpen}
-            className={rightSidebarOpen ? 'state-selected' : ''}
-            onClick={() => setRightSidebarOpen((v) => !v)}
-            title={rightSidebarOpen ? tx('rightSidebar.close') : tx('rightSidebar.open')}
-          >
-            {rightSidebarOpen ? (
-              <PanelRightClose className="h-3.5 w-3.5 shrink-0" />
-            ) : (
-              <PanelRightOpen className="h-3.5 w-3.5 shrink-0" />
-            )}
-            {session.todos.length > 0 && (
-              <span className={`plan-step-badge ${hasActiveTodo ? 'plan-step-badge-active' : ''}`}>
-                {completedTodos}/{session.todos.length}
-              </span>
-            )}
-          </Button>
-
-          {confirmingClear && (
-            <div
-              data-testid="agent-clear-confirm"
-              className="notice notice-danger inline-flex items-center gap-1 px-2 py-0.5 text-xs"
-            >
-              <span className="text-danger font-medium hidden sm:inline">
-                {tx('localAgentPane.clear')}
-              </span>
-              <Button variant="danger"
-                data-testid="agent-clear-confirm-yes"
-                onClick={() => {
-                  onUpdateSession((prev) => ({
-                    ...prev,
-                    timeline: [],
-                    todos: [],
-                    usage: { tokens: 0, credits: 0 },
-                    updatedAt: new Date().toISOString(),
-                  }));
-                  setConfirmingClear(false);
+              <WorkspaceBreadcrumb
+                testId="agent-header-breadcrumb"
+                ancestors={
+                  projectBreadcrumb
+                    ? [
+                        {
+                          id: 'projects',
+                          label: tx('conversationsView.projects'),
+                          icon: <Folder className="h-3 w-3" />,
+                          onClick: onBackToHome,
+                        },
+                        {
+                          id: `project-${projectBreadcrumb.id}`,
+                          label: projectBreadcrumb.name,
+                          icon: <FolderOpen className="h-3 w-3" />,
+                          onClick: projectBreadcrumb.onOpenProject,
+                        },
+                      ]
+                    : [
+                        {
+                          id: 'recent',
+                          label: tx('conversationsView.recent'),
+                          icon: hasLocalFolder ? (
+                            <FolderCode className="h-3 w-3" />
+                          ) : (
+                            <Cloud className="h-3 w-3" />
+                          ),
+                          onClick: onBackToHome,
+                        },
+                      ]
+                }
+                currentLabel={session.title}
+                currentTitle={[session.title, session.project?.path, tx('sidebar.rename_inline')].filter(Boolean).join(' · ')}
+                onCurrentDoubleClick={() => {
+                  setTitleDraft(session.title);
+                  setRenamingTitle(true);
                 }}
-                size="xs" className="transition-opacity"
-              >
-                {tx('localAgentPane.yes')}
-              </Button>
+                currentSlot={renameInputSlot}
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {rightControls}
               <Button
-                data-testid="agent-clear-confirm-no"
-                onClick={() => setConfirmingClear(false)}
                 size="xs"
+                data-testid="agent-right-sidebar-toggle"
+                aria-pressed={effectiveRightOpen}
+                className={effectiveRightOpen ? 'state-selected' : ''}
+                onClick={toggleRightSidebar}
+                title={effectiveRightOpen ? tx('rightSidebar.close') : tx('rightSidebar.open')}
               >
-                {tx('localAgentPane.cancel')}
+                {effectiveRightOpen ? (
+                  <PanelRightClose className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <PanelRightOpen className="h-3.5 w-3.5 shrink-0" />
+                )}
+                {session.todos.length > 0 && (
+                  <span className={`plan-step-badge ${hasActiveTodo ? 'plan-step-badge-active' : ''}`}>
+                    {completedTodos}/{session.todos.length}
+                  </span>
+                )}
               </Button>
             </div>
-          )}
-        </div>
-      </div>
+          </div>
+        );
+      })()}
 
       {/* Collapsible Enhanced Git Diff Panel (unstaged / staged / untracked + color-coded unified diff) */}
       <AgentToolsBanner />
@@ -1457,7 +1577,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           const next = e.currentTarget.scrollTop > 8;
           setHeaderScrolled((prev) => (prev === next ? prev : next));
         }}
-        className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4 select-text"
+        className="ws-chat-feed-scroll flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4 select-text"
       >
         {/* the agent's chat is the same as every chat (owner 12-18: "it must be one and the same"): one 700 px column */}
         <div className={`${CHAT_COLUMN} flex flex-col gap-3`}>
@@ -1816,27 +1936,35 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         </div>
       )}
 
-      {/* Unified Prompt Composer shared across Chats & Agents (Webbee Code options in bottomBar) */}
-      <UnifiedPromptComposer
-        mode="agent"
-        features={{
-          voice: true,
-          liveVoice: Boolean(onOpenLiveVoice),
-          attachments: true,
-          queueWhileRunning: true,
-          settingsPopover: true,
-        }}
+      {/* Floating Composer Island (Variant A) — shared across Chats & Agents */}
+      <DesktopComposerIsland
+        testId="agent-composer"
         value={prompt}
         onChange={setPrompt}
         onSubmit={() => void handleSubmit()}
         textareaRef={textareaRef}
         running={session.running}
         onStop={() => void onStop()}
-        testIdPrefix="agent-composer"
-        fieldTestId="agent-composer-field"
-        queueTestId="agent-message-queue"
         sendLabel={t('chat.send')}
         stopLabel={`${t('chat.stop')} (${isMacPlatform ? '⌘D' : 'Ctrl+D'})`}
+        placeholder={
+          session.running
+            ? tx('localAgentPane.type_a_follow_up_arrow')
+            : tx('conversationsView.ask_anything')
+        }
+        composerMode={hasLocalFolder ? toWorkspaceComposerMode(session.mode) : undefined}
+        onComposerModeChange={
+          hasLocalFolder
+            ? (nextMode) => {
+                const mapped = fromWorkspaceComposerMode(nextMode);
+                void onModeChange(mapped.agentMode);
+              }
+            : undefined
+        }
+        composerModel={toWorkspaceComposerModel(session.modelTier)}
+        onComposerModelChange={(nextModel) => {
+          void onTierChange(fromWorkspaceComposerModel(nextModel));
+        }}
         attachments={agentAttachments}
         onRemoveAttachment={(id) =>
           setAgentAttachments((prev) => prev.filter((item) => item.id !== id))
@@ -1945,11 +2073,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             </Button>
           </div>
         }
-        placeholder={
-          session.running
-            ? tx('localAgentPane.type_a_follow_up_arrow')
-            : tx('conversationsView.ask_anything')
-        }
         onKeyDown={(e) => {
           if (e.key === 'Tab' && !e.shiftKey && slashSuggestions.length > 0) {
             e.preventDefault();
@@ -1983,376 +2106,279 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             </div>
           ) : null
         }
-        bottomBarLeft={
+        leftExtras={
           hasLocalFolder ? (
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0 agent-composer-toolbar-enter">
-            {/* Single calm control for Approval Mode (2-step ledger) + Model Tier */}
-            <Button
-              ref={modeModelBtnRef}
-              size="xs"
-              data-testid="agent-mode-model-btn"
-              aria-expanded={modeModelOpen}
-              aria-keyshortcuts="Control+B Meta+B Shift+Tab"
-              className={modeModelOpen ? 'state-selected' : ''}
-              onClick={() => {
-                setRoomPopoverOpen(false);
-                setAccessPopoverOpen(false);
-                setModeModelOpen((v) => !v);
-              }}
-              title={`${modeMeta[session.mode].label} · ${activeTier.label}`}
-            >
-              <span className="shrink-0">{modeMeta[session.mode].icon}</span>
-              <span className="truncate max-w-[110px]">{modeMeta[session.mode].label}</span>
-              <span className="text-subtle">·</span>
-              <TierLabel tier={activeTier.value} label={activeTier.label} />
-              <ChevronDown className="h-3 w-3 opacity-65 shrink-0" />
-            </Button>
-
-            <PortalPopover
-              open={modeModelOpen}
-              onOpenChange={setModeModelOpen}
-              anchorRef={modeModelBtnRef}
-              side="top"
-              align="start"
-              widthClass="imp-portal-popover-wide"
-              label={tx('localAgentPane.agent_settings')}
-              testId="agent-mode-model-popover"
-            >
-              <div className="p-2 flex flex-col gap-2.5">
-                {hasLocalFolder && (
-                  <div className="flex flex-col gap-1">
-                    <div className="px-1.5 text-2xs font-semibold uppercase tracking-wider text-muted flex items-center justify-between gap-2">
-                      <span>{tx('agentControl.mode_section')}</span>
-                      <span className="font-mono text-subtle">Shift+Tab</span>
-                    </div>
-                    <div className="flex flex-col gap-1">
-                      {MODE_ORDER.map((m) => {
-                        const selected = session.mode === m;
-                        return (
-                          <button
-                            key={m}
-                            type="button"
-                            data-testid={`agent-mode-option-${m}`}
-                            className={`composer-mode-card ${selected ? 'composer-mode-card-active' : ''}`}
-                            onClick={() => {
-                              void onModeChange(m);
-                            }}
-                          >
-                            <span className={`mt-0.5 shrink-0 ${selected ? 'text-primary' : 'text-muted'}`}>
-                              {modeMeta[m].icon}
-                            </span>
-                            <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-                              <span className="text-xs font-medium text-body flex items-center justify-between gap-2">
-                                <span>{modeMeta[m].label}</span>
-                                {selected && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
-                              </span>
-                              <span className="text-2xs text-muted leading-snug">
-                                {modeMeta[m].desc}
-                              </span>
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0 agent-composer-toolbar-enter">
+              {/* Visible dedicated Rooms & Roles trigger */}
+              <Button
+                ref={roomsBtnRef}
+                size="xs"
+                variant="ghost"
+                data-testid="agent-tandem-control-btn"
+                aria-expanded={roomPopoverOpen}
+                className={roomPopoverOpen || roomState.inRooms.length > 0 ? 'state-selected' : ''}
+                onClick={() => {
+                  setAccessPopoverOpen(false);
+                  const nextOpen = !roomPopoverOpen;
+                  setRoomPopoverOpen(nextOpen);
+                  if (nextOpen) void reloadOrchestraRooms();
+                }}
+                title={tx('localAgentPane.the_agent_works_with_others')}
+              >
+                <Users className="h-3 w-3 shrink-0" />
+                <span>{tx('agentControl.rooms_btn')}</span>
+                {roomState.inRooms.length > 0 && (
+                  <span className="truncate max-w-[100px] text-muted">· {roomChip.text}</span>
                 )}
+                <ChevronDown className="h-3 w-3 opacity-65 shrink-0" />
+              </Button>
 
-                {hasLocalFolder && <div className="composer-section-divider" />}
-
-                <div data-testid="agent-tier-popover" aria-label={t('machine.model_tier')} className="flex flex-col gap-0.5">
-                  <div className="px-1.5 pb-1 text-2xs font-semibold uppercase tracking-wider text-muted flex items-center justify-between gap-2">
-                    <span>{tx('agentControl.model_section')}</span>
-                    <span className="font-mono text-subtle">{isMacPlatform ? '⌘B' : 'Ctrl+B'}</span>
-                  </div>
-                  {TIER_OPTIONS.map((opt) => {
-                    const selected = session.modelTier === opt.value;
-                    return (
-                      <ListRow
-                        key={opt.value || 'auto'}
-                        size="sm"
-                        selected={selected}
-                        title={<TierLabel tier={opt.value} label={opt.label} className="block truncate" />}
-                        description={tx(`localAgentPane.tier_hint.${opt.value || 'auto'}`)}
-                        meta={selected ? <Check className="h-3.5 w-3.5 text-primary" /> : undefined}
-                        onClick={() => void onTierChange(opt.value)}
+              <PortalPopover
+                open={roomPopoverOpen}
+                onOpenChange={setRoomPopoverOpen}
+                anchorRef={roomsBtnRef}
+                side="top"
+                align="start"
+                widthClass="imp-portal-popover-wide"
+                label={tx('localAgentPane.rooms')}
+                testId="agent-tandem-popover"
+              >
+                <div className="p-2 flex flex-col gap-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-body truncate">{tx('localAgentPane.rooms')}</span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Button
+                        onClick={() => {
+                          setRoomCreateMode((v) => !v);
+                          setRoomError(null);
+                        }}
+                        size="xs"
+                      >
+                        <Plus className="h-2.5 w-2.5" />
+                        <span>{roomStrings.newRoomBtn}</span>
+                      </Button>
+                      <IconButton
+                        label={roomStrings.refreshBtn}
+                        icon={<RefreshCw className={`h-3 w-3 ${roomLoading ? 'animate-spin' : ''}`} />}
+                        onClick={() => void reloadOrchestraRooms()}
+                        disabled={roomLoading}
+                        size="xs"
                       />
-                    );
-                  })}
-                </div>
-              </div>
-            </PortalPopover>
+                    </div>
+                  </div>
 
-            {/* Cloud agent without local folder gets the global 2-step gate toggle right in prompt field */}
-            {!hasLocalFolder && <TwoStepGateControl />}
+                  {roomError && (
+                    <div className="notice notice-danger px-2.5 py-1.5 text-xs text-danger">
+                      {roomError}
+                    </div>
+                  )}
 
-            {/* Visible dedicated Rooms & Roles trigger */}
-            <Button
-              ref={roomsBtnRef}
-              size="xs"
-              data-testid="agent-tandem-control-btn"
-              aria-expanded={roomPopoverOpen}
-              className={roomPopoverOpen || roomState.inRooms.length > 0 ? 'state-selected' : ''}
-              onClick={() => {
-                setModeModelOpen(false);
-                setAccessPopoverOpen(false);
-                const nextOpen = !roomPopoverOpen;
-                setRoomPopoverOpen(nextOpen);
-                if (nextOpen) void reloadOrchestraRooms();
-              }}
-              title={tx('localAgentPane.the_agent_works_with_others')}
-            >
-              <Users className="h-3 w-3 shrink-0" />
-              <span>{tx('agentControl.rooms_btn')}</span>
-              {roomState.inRooms.length > 0 && (
-                <span className="truncate max-w-[100px] text-muted">· {roomChip.text}</span>
-              )}
-              <ChevronDown className="h-3 w-3 opacity-65 shrink-0" />
-            </Button>
-
-            <PortalPopover
-              open={roomPopoverOpen}
-              onOpenChange={setRoomPopoverOpen}
-              anchorRef={roomsBtnRef}
-              side="top"
-              align="start"
-              widthClass="imp-portal-popover-wide"
-              label={tx('localAgentPane.rooms')}
-              testId="agent-tandem-popover"
-            >
-              <div className="p-2 flex flex-col gap-2.5 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-body truncate">{tx('localAgentPane.rooms')}</span>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <Button
-                      onClick={() => {
-                        setRoomCreateMode((v) => !v);
-                        setRoomError(null);
-                      }}
-                      size="xs"
+                  {roomCreateMode && (
+                    <form
+                      onSubmit={(e) => void handleCreateOrchestraRoom(e)}
+                      className="surface border p-2.5 flex flex-col gap-2"
                     >
-                      <Plus className="h-2.5 w-2.5" />
-                      <span>{roomStrings.newRoomBtn}</span>
-                    </Button>
-                    <IconButton
-                      label={roomStrings.refreshBtn}
-                      icon={<RefreshCw className={`h-3 w-3 ${roomLoading ? 'animate-spin' : ''}`} />}
-                      onClick={() => void reloadOrchestraRooms()}
-                      disabled={roomLoading}
-                      size="xs"
-                    />
-                  </div>
-                </div>
+                      <Input
+                        type="text"
+                        value={newRoomName}
+                        onChange={(e) => setNewRoomName(e.target.value)}
+                        placeholder={roomStrings.nameLabel}
+                        size="sm"
+                        className="w-full"
+                        autoFocus
+                      />
+                      <Input
+                        type="text"
+                        value={newRoomGoal}
+                        onChange={(e) => setNewRoomGoal(e.target.value)}
+                        placeholder={roomStrings.goalLabel}
+                        size="sm"
+                        className="w-full"
+                      />
+                      <div className="flex items-center justify-end gap-1.5">
+                        <Button variant="ghost" size="xs" onClick={() => setRoomCreateMode(false)}>
+                          {tx('localAgentPane.cancel')}
+                        </Button>
+                        <Button variant="primary" type="submit" disabled={roomBusy === 'open'} size="xs" className="border">
+                          {roomStrings.createBtn}
+                        </Button>
+                      </div>
+                    </form>
+                  )}
 
-                {roomError && (
-                  <div className="notice notice-danger px-2.5 py-1.5 text-xs text-danger">
-                    {roomError}
-                  </div>
-                )}
-
-                {roomCreateMode && (
-                  <form
-                    onSubmit={(e) => void handleCreateOrchestraRoom(e)}
-                    className="surface border p-2.5 flex flex-col gap-2"
-                  >
-                    <Input
-                      type="text"
-                      value={newRoomName}
-                      onChange={(e) => setNewRoomName(e.target.value)}
-                      placeholder={roomStrings.nameLabel}
-                      size="sm"
-                      className="w-full"
-                      autoFocus
-                    />
-                    <Input
-                      type="text"
-                      value={newRoomGoal}
-                      onChange={(e) => setNewRoomGoal(e.target.value)}
-                      placeholder={roomStrings.goalLabel}
-                      size="sm"
-                      className="w-full"
-                    />
-                    <div className="flex items-center justify-end gap-1.5">
-                      <Button variant="ghost" size="xs" onClick={() => setRoomCreateMode(false)}>
-                        {tx('localAgentPane.cancel')}
-                      </Button>
-                      <Button variant="primary" type="submit" disabled={roomBusy === 'open'} size="xs" className="border">
-                        {roomStrings.createBtn}
-                      </Button>
-                    </div>
-                  </form>
-                )}
-
-                <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto">
-                  {roomLoading && roomState.rooms.length === 0 ? (
-                    <div className="py-4 text-center text-xs text-muted">
-                      {tx('localAgentPane.loading_rooms')}
-                    </div>
-                  ) : roomState.rooms.length === 0 ? (
-                    <div className="py-4 text-center text-xs text-muted">
-                      {roomStrings.emptyRooms}
-                    </div>
-                  ) : (
-                    roomState.rooms.map((room) => {
-                      const membership = roomMembershipMap.get(room.id);
-                      const currentRole: OrchestraRole =
-                        ((membership?.role &&
-                        (ORCHESTRA_ROLES as readonly string[]).includes(membership.role)
-                          ? membership.role
-                          : undefined) as OrchestraRole | undefined) ||
-                        selectedRoomRoles[room.id] ||
-                        'leads';
-                      const isRoomBusy =
-                        roomBusy === `join:${room.id}` || roomBusy === `leave:${room.id}`;
-                      return (
-                        <div
-                          key={room.id}
-                          className={`card-shape p-2 flex flex-col gap-1.5 ${
-                            membership ? 'state-selected' : 'surface-raised'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="font-semibold text-body truncate text-xs">
-                                {room.name || room.id}
-                              </div>
-                              {room.goal && (
-                                <div className="text-2xs text-muted truncate">
-                                  {room.goal}
+                  <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto">
+                    {roomLoading && roomState.rooms.length === 0 ? (
+                      <div className="py-4 text-center text-xs text-muted">
+                        {tx('localAgentPane.loading_rooms')}
+                      </div>
+                    ) : roomState.rooms.length === 0 ? (
+                      <div className="py-4 text-center text-xs text-muted">
+                        {roomStrings.emptyRooms}
+                      </div>
+                    ) : (
+                      roomState.rooms.map((room) => {
+                        const membership = roomMembershipMap.get(room.id);
+                        const currentRole: OrchestraRole =
+                          ((membership?.role &&
+                          (ORCHESTRA_ROLES as readonly string[]).includes(membership.role)
+                            ? membership.role
+                            : undefined) as OrchestraRole | undefined) ||
+                          selectedRoomRoles[room.id] ||
+                          'leads';
+                        const isRoomBusy =
+                          roomBusy === `join:${room.id}` || roomBusy === `leave:${room.id}`;
+                        return (
+                          <div
+                            key={room.id}
+                            className={`card-shape p-2 flex flex-col gap-1.5 ${
+                              membership ? 'state-selected' : 'surface-raised'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="font-semibold text-body truncate text-xs">
+                                  {room.name || room.id}
                                 </div>
+                                {room.goal && (
+                                  <div className="text-2xs text-muted truncate">
+                                    {room.goal}
+                                  </div>
+                                )}
+                              </div>
+                              <span className="text-2xs font-mono text-subtle shrink-0">
+                                {room.members?.length ?? 0}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <Select
+                                size="sm"
+                                className="flex-1 min-w-0"
+                                disabled={isRoomBusy}
+                                aria-label={tx('localAgentPane.room_role')}
+                                value={currentRole}
+                                options={ORCHESTRA_ROLES.map((r) => ({
+                                  value: r,
+                                  label: orchestraRoleLabel(r, settings.language),
+                                }))}
+                                onValueChange={(v) => {
+                                  const r = v as OrchestraRole;
+                                  setSelectedRoomRoles((prev) => ({ ...prev, [room.id]: r }));
+                                  if (membership) void handleJoinOrchestraRoom(room, r);
+                                }}
+                              />
+                              {membership ? (
+                                <Button
+                                  variant="danger"
+                                  disabled={isRoomBusy}
+                                  onClick={() => void handleLeaveOrchestraRoom(room.id)}
+                                  size="xs"
+                                  className="shrink-0"
+                                >
+                                  <LogOut className="h-3 w-3" />
+                                  <span>{roomStrings.leaveBtn}</span>
+                                </Button>
+                              ) : (
+                                <Button
+                                  variant="primary"
+                                  disabled={isRoomBusy}
+                                  onClick={() => void handleJoinOrchestraRoom(room)}
+                                  size="xs"
+                                  className="border shrink-0"
+                                >
+                                  <Check className="h-3 w-3" />
+                                  <span>{roomStrings.joinBtn}</span>
+                                </Button>
                               )}
                             </div>
-                            <span className="text-2xs font-mono text-subtle shrink-0">
-                              {room.members?.length ?? 0}
-                            </span>
                           </div>
-                          <div className="flex items-center gap-1.5">
-                            <Select
-                              size="sm"
-                              className="flex-1 min-w-0"
-                              disabled={isRoomBusy}
-                              aria-label={tx('localAgentPane.room_role')}
-                              value={currentRole}
-                              options={ORCHESTRA_ROLES.map((r) => ({
-                                value: r,
-                                label: orchestraRoleLabel(r, settings.language),
-                              }))}
-                              onValueChange={(v) => {
-                                const r = v as OrchestraRole;
-                                setSelectedRoomRoles((prev) => ({ ...prev, [room.id]: r }));
-                                if (membership) void handleJoinOrchestraRoom(room, r);
-                              }}
-                            />
-                            {membership ? (
-                              <Button
-                                variant="danger"
-                                disabled={isRoomBusy}
-                                onClick={() => void handleLeaveOrchestraRoom(room.id)}
-                                size="xs"
-                                className="shrink-0"
-                              >
-                                <LogOut className="h-3 w-3" />
-                                <span>{roomStrings.leaveBtn}</span>
-                              </Button>
-                            ) : (
-                              <Button
-                                variant="primary"
-                                disabled={isRoomBusy}
-                                onClick={() => void handleJoinOrchestraRoom(room)}
-                                size="xs"
-                                className="border shrink-0"
-                              >
-                                <Check className="h-3 w-3" />
-                                <span>{roomStrings.joinBtn}</span>
-                              </Button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            </PortalPopover>
-
-            {/* Visible dedicated Access & Share trigger */}
-            <Button
-              ref={accessBtnRef}
-              size="xs"
-              data-testid="agent-access-control-btn"
-              aria-expanded={accessPopoverOpen}
-              className={accessPopoverOpen || sharedCount > 0 ? 'state-selected' : ''}
-              onClick={() => {
-                setModeModelOpen(false);
-                setRoomPopoverOpen(false);
-                setAccessPopoverOpen((v) => !v);
-              }}
-              title={tx('localAgentPane.who_may_work_with_it')}
-            >
-              <Share2 className="h-3 w-3 shrink-0" />
-              <span>{tx('agentControl.access_btn')}</span>
-              {sharedCount > 0 && (
-                <span className="plan-step-badge plan-step-badge-active">{sharedCount}</span>
-              )}
-            </Button>
-
-            <PortalPopover
-              open={accessPopoverOpen}
-              onOpenChange={setAccessPopoverOpen}
-              anchorRef={accessBtnRef}
-              side="top"
-              align="start"
-              widthClass="imp-portal-popover-wide"
-              label={tx('localAgentPane.tab_access')}
-              testId="agent-access-popover"
-            >
-              <div className="p-2 flex flex-col gap-2.5 max-h-[55vh] overflow-y-auto text-xs">
-                <div className="flex flex-col gap-1">
-                  <div className="text-2xs font-semibold uppercase tracking-wider text-muted">
-                    {tx('localAgentPane.already_work_with_it', { sharedWithCount: sharedWith.length })}
+                        );
+                      })
+                    )}
                   </div>
-                  {sharedWith.length === 0 ? (
-                    <div className="card-shape border-dashed divide-hairline px-2.5 py-2 text-muted">
-                      {tx('localAgentPane.only_you_so_far')}
-                    </div>
-                  ) : (
-                    sharedWith.map((r) => {
-                      const rw = r.right ? txOr(`access.right.${String(r.right)}`, String(r.right)) : undefined;
-                      return (
-                        <div key={`${r.kind}:${r.id}`} className="surface-raised flex items-center gap-2 px-2 py-1" title={r.id}>
-                          {r.kind === 'agent' ? (
-                            <Bot className="h-3.5 w-3.5 shrink-0" />
-                          ) : (
-                            <Users className="h-3.5 w-3.5 shrink-0" />
-                          )}
-                          <span className="flex-1 min-w-0 truncate text-body">{r.label}</span>
-                          {rw && <span className="text-2xs text-subtle shrink-0">{rw}</span>}
-                        </div>
-                      );
-                    })
-                  )}
                 </div>
-                {onShareAgent && (
-                  <Button
-                    variant="primary"
-                    data-testid="agent-share-open"
-                    onClick={() => {
-                      setAccessPopoverOpen(false);
-                      onShareAgent();
-                    }}
-                    size="xs"
-                    className="border w-full"
-                  >
-                    <Share2 className="h-3 w-3" />
-                    <span>{tx('localAgentPane.give_access_to_someone_else')}</span>
-                  </Button>
+              </PortalPopover>
+
+              {/* Visible dedicated Access & Share trigger */}
+              <Button
+                ref={accessBtnRef}
+                size="xs"
+                variant="ghost"
+                data-testid="agent-access-control-btn"
+                aria-expanded={accessPopoverOpen}
+                className={accessPopoverOpen || sharedCount > 0 ? 'state-selected' : ''}
+                onClick={() => {
+                  setRoomPopoverOpen(false);
+                  setAccessPopoverOpen((v) => !v);
+                }}
+                title={tx('localAgentPane.who_may_work_with_it')}
+              >
+                <Share2 className="h-3 w-3 shrink-0" />
+                <span>{tx('agentControl.access_btn')}</span>
+                {sharedCount > 0 && (
+                  <span className="plan-step-badge plan-step-badge-active">{sharedCount}</span>
                 )}
-                <div className="pt-2 border-t divide-hairline">
-                  <AgentAccessPanel agentId={orchestraSessionId} agentIds={agentIdList} />
+              </Button>
+
+              <PortalPopover
+                open={accessPopoverOpen}
+                onOpenChange={setAccessPopoverOpen}
+                anchorRef={accessBtnRef}
+                side="top"
+                align="start"
+                widthClass="imp-portal-popover-wide"
+                label={tx('localAgentPane.tab_access')}
+                testId="agent-access-popover"
+              >
+                <div className="p-2 flex flex-col gap-2.5 max-h-[55vh] overflow-y-auto text-xs">
+                  <div className="flex flex-col gap-1">
+                    <div className="text-2xs font-semibold uppercase tracking-wider text-muted">
+                      {tx('localAgentPane.already_work_with_it', { sharedWithCount: sharedWith.length })}
+                    </div>
+                    {sharedWith.length === 0 ? (
+                      <div className="card-shape border-dashed divide-hairline px-2.5 py-2 text-muted">
+                        {tx('localAgentPane.only_you_so_far')}
+                      </div>
+                    ) : (
+                      sharedWith.map((r) => {
+                        const rw = r.right ? txOr(`access.right.${String(r.right)}`, String(r.right)) : undefined;
+                        return (
+                          <div key={`${r.kind}:${r.id}`} className="surface-raised flex items-center gap-2 px-2 py-1" title={r.id}>
+                            {r.kind === 'agent' ? (
+                              <Bot className="h-3.5 w-3.5 shrink-0" />
+                            ) : (
+                              <Users className="h-3.5 w-3.5 shrink-0" />
+                            )}
+                            <span className="flex-1 min-w-0 truncate text-body">{r.label}</span>
+                            {rw && <span className="text-2xs text-subtle shrink-0">{rw}</span>}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                  {onShareAgent && (
+                    <Button
+                      variant="primary"
+                      data-testid="agent-share-open"
+                      onClick={() => {
+                        setAccessPopoverOpen(false);
+                        onShareAgent();
+                      }}
+                      size="xs"
+                      className="border w-full"
+                    >
+                      <Share2 className="h-3 w-3" />
+                      <span>{tx('localAgentPane.give_access_to_someone_else')}</span>
+                    </Button>
+                  )}
+                  <div className="pt-2 border-t divide-hairline">
+                    <AgentAccessPanel agentId={orchestraSessionId} agentIds={agentIdList} />
+                  </div>
                 </div>
-              </div>
-            </PortalPopover>
-          </div>
-          ) : undefined
+              </PortalPopover>
+            </div>
+          ) : (
+            <TwoStepGateControl />
+          )
         }
       />
 
@@ -2377,10 +2403,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
       {/* Collapsible Right Inspector Sidebar (closed by default; houses Execution Plan, Workspace, Rooms & Access) */}
       <AgentRightSidebar
-        open={rightSidebarOpen}
-        onClose={() => setRightSidebarOpen(false)}
+        open={effectiveRightOpen}
+        onClose={closeRightSidebar}
         title={session.title}
         todos={session.todos}
+        usageMetrics={agentUsageMetrics}
         project={session.project}
         running={session.running}
         inRooms={rightSidebarRooms}
@@ -2411,6 +2438,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               }
             : undefined
         }
+      />
+      <SocialShareCardModal
+        open={socialShareOpen}
+        onClose={() => setSocialShareOpen(false)}
+        kind="agent"
+        title={session.title}
+        projectName={projectBreadcrumb?.name ?? null}
+        metrics={agentMetrics}
       />
     </div>
   );

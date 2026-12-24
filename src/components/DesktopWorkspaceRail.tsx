@@ -1,0 +1,1351 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Blocks,
+  Bot,
+  CheckSquare,
+  CreditCard,
+  FileText,
+  GitBranch,
+  Globe,
+  Laptop,
+  LogOut,
+  Mail,
+  Moon,
+  RefreshCw,
+  Settings,
+  Shield,
+  Sun,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import {
+  WorkspaceActivityPulseIcon,
+  WorkspaceBellIcon,
+  WorkspaceHomeIcon,
+  WorkspaceMarketplaceIcon,
+  WorkspaceRail,
+  WorkspaceRailAvatar,
+  WorkspaceRailButton,
+  WorkspaceRailByoButton,
+  WorkspaceRailCredits,
+  WorkspaceRailPopover,
+  WorkspaceSettingsIcon,
+  WorkspaceShieldIcon,
+} from '@imperal/ui-kit/workspace';
+import {
+  reconcileInstalledExtensions,
+  useAppIconSvg,
+  useDesktopShell,
+  type BellNotification,
+  type BellTarget,
+} from '@imperal/ui-kit/shell';
+import {
+  UnifiedSecurityCenter,
+  buildCloudByollmModelsPayload,
+  isOwnKeyActive,
+  normalizeCloudByollmConfig,
+  type ByollmQuickChanges,
+  type ByollmQuickTestResult,
+  type ByollmSlotKey,
+  type CloudByollmConfig,
+  type CloudByollmModelItem,
+  type InstalledExtensionItem,
+  type SessionsHubBackgroundTask,
+  type SessionsHubConnectedSession,
+  type SessionsHubTab,
+} from '@imperal/ui-kit/work';
+import { Button, IconButton } from '@imperal/ui-kit/controls';
+import { api, ApiRequestError } from '../lib/api';
+import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from '../lib/bridge';
+import { useConnectivity } from '../lib/connectivity';
+import { fetchInstalledExtensions } from '../lib/installedApps';
+import { useLocalWork } from '../lib/localJobs';
+import { localRunningCount } from './LocalTasksPanel';
+import { isPreviewRuntime, useI18n } from '../lib/ui-helpers';
+import { useAppUpdater } from '../lib/updater';
+import { useLiveCenter } from '../features/verification/LiveCenter';
+import { SIGN_IN_NOTIFICATION_KIND } from '../features/verification/useVerificationCenter';
+import { WEBBEE_NOTIFICATION_CLICK_EVENT, type NotificationClickTarget } from '../lib/notifications';
+import { desktopBellSource } from '../lib/bellSource';
+import { requestOpenAgentsTarget } from '../lib/agentsNavigation';
+import { requestOpenAgentChat } from '../lib/openAgentRequest';
+import { UnifiedSessionsHubDesktop } from './UnifiedSessionsHubDesktop';
+import { buildTrayAgentsPayload, useLocalMachineContext } from '../lib/liveAgents';
+import { useLocalAgentSessionIds } from '../features/conversations/agentSessionsStore';
+import { ByollmQuickControlDesktop } from './ByollmQuickControlDesktop';
+import { IncomingSharesPanel } from './IncomingSharesPanel';
+import { useAppVersionCheck } from './AppVersionChip';
+import { securitySettingsUrl } from '../lib/panelLinks';
+import { lookupDeviceCode } from '../features/verification/deviceLookup';
+import { canReleaseOnThisDevice } from '../lib/deviceRelease';
+import { currentLocale, tx } from '../lib/i18n';
+import { useWorkspaceLayout } from '../lib/workspaceLayoutContext';
+import { resolvePinned } from '../lib/pinnedApps';
+
+type RailPopoverKind = 'activity' | 'notifications' | 'security' | 'byollm' | 'account' | null;
+
+const PREVIEW_CLOUD_BYOLLM: CloudByollmConfig = normalizeCloudByollmConfig({
+  enabled: false,
+  fallback_mode: 'platform',
+  providers: {
+    openrouter: {
+      has_key: true,
+      key_hint: 'sk-or-v1-...9f4a',
+      auth_mode: 'oauth',
+      base_url: 'https://openrouter.ai/api/v1',
+      models_count: 214,
+    },
+  },
+  models: {
+    main_model: {
+      provider: 'openrouter',
+      model: 'anthropic/claude-sonnet-4',
+      reasoning_effort: 'auto',
+      verified: true,
+    },
+    fast_model: {
+      provider: 'openrouter',
+      model: 'google/gemini-2.5-flash',
+      reasoning_effort: 'off',
+      verified: true,
+    },
+    reasoning_model: {
+      provider: 'openrouter',
+      model: 'openai/o3-mini',
+      reasoning_effort: 'high',
+      verified: true,
+    },
+    answer_checker: {
+      mode: 'platform',
+      provider: '',
+      model: '',
+      reasoning_effort: 'auto',
+      verified_structured_output: true,
+    },
+  },
+});
+
+const PREVIEW_SLOT_MODELS: CloudByollmModelItem[] = [
+  {
+    id: 'anthropic/claude-sonnet-4',
+    name: 'Claude Sonnet 4',
+    provider: 'openrouter',
+    context_length: 200000,
+    capabilities: { tools: true, structured_output: true, reasoning: true, vision: true },
+    pricing_per_1m: { prompt: 3, completion: 15 },
+    eligible_slots: ['main_model', 'reasoning_model', 'answer_checker'],
+    verified: true,
+  },
+  {
+    id: 'google/gemini-2.5-flash',
+    name: 'Gemini 2.5 Flash',
+    provider: 'openrouter',
+    context_length: 1000000,
+    capabilities: { tools: true, structured_output: true, reasoning: false, vision: true },
+    pricing_per_1m: { prompt: 0.15, completion: 0.6 },
+    eligible_slots: ['main_model', 'fast_model', 'answer_checker'],
+    verified: true,
+  },
+];
+
+const PREVIEW_CONNECTED_SESSIONS: SessionsHubConnectedSession[] = [
+  {
+    id: 'sess-term-1',
+    slot_id: 'main',
+    repo_key: 'webbee-code-desktop',
+    title: 'Webbee Code CLI · main',
+    kind: 'terminal',
+    status: 'running',
+    surface: 'terminal',
+    terminal_online: true,
+  },
+];
+
+const PREVIEW_BACKGROUND_TASKS: SessionsHubBackgroundTask[] = [
+  {
+    id: 'task-preview-1',
+    title: 'Workspace shell & tokens check',
+    status: 'running',
+    kind: 'marathon',
+    progress: 78,
+    detail: 'Verifying dark & light surfaces across Desktop',
+  },
+];
+
+function formatCompactBalance(balance: number | null | undefined): string {
+  if (typeof balance !== 'number' || !Number.isFinite(balance)) return '0';
+  const abs = Math.abs(balance);
+  if (abs >= 1_000_000) return `${(balance / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (abs >= 10_000) return `${Math.round(balance / 1_000)}k`;
+  if (abs >= 1_000) return `${(balance / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(Math.round(balance));
+}
+
+function extractByollmError(err: unknown, fallback: string): { message: string; hint: string | null } {
+  if (err instanceof ApiRequestError) {
+    return { message: err.detail || fallback, hint: err.hint?.trim() || null };
+  }
+  if (err instanceof Error && err.message.trim()) {
+    return { message: err.message.trim(), hint: null };
+  }
+  return { message: fallback, hint: null };
+}
+
+function userInitials(nickname?: string | null, email?: string | null): string {
+  const raw = (nickname || email || 'U').trim();
+  const parts = raw.split(/[\s._@-]+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return raw.slice(0, 2).toUpperCase() || 'U';
+}
+
+function RailAppVectorFallback({ appId }: { appId: string }) {
+  const id = appId.toLowerCase();
+  if (id.includes('note') || id.includes('doc') || id.includes('thought')) {
+    return <FileText className="ws-rail-app-fallback-svg" aria-hidden="true" />;
+  }
+  if (id.includes('task')) {
+    return <CheckSquare className="ws-rail-app-fallback-svg" aria-hidden="true" />;
+  }
+  if (id.includes('mail')) {
+    return <Mail className="ws-rail-app-fallback-svg" aria-hidden="true" />;
+  }
+  if (id.includes('git')) {
+    return <GitBranch className="ws-rail-app-fallback-svg" aria-hidden="true" />;
+  }
+  if (id.includes('auto') || id.includes('bot') || id.includes('gemini')) {
+    return <Bot className="ws-rail-app-fallback-svg" aria-hidden="true" />;
+  }
+  if (id.includes('stripe') || id.includes('plaid') || id.includes('bill')) {
+    return <CreditCard className="ws-rail-app-fallback-svg" aria-hidden="true" />;
+  }
+  if (id.includes('admin') || id.includes('sharelock')) {
+    return <Shield className="ws-rail-app-fallback-svg" aria-hidden="true" />;
+  }
+  if (id.includes('web') || id.includes('wordpress') || id.includes('google') || id.includes('bing')) {
+    return <Globe className="ws-rail-app-fallback-svg" aria-hidden="true" />;
+  }
+  return <Blocks className="ws-rail-app-fallback-svg" aria-hidden="true" />;
+}
+
+/**
+ * Renders the real marketplace app icon in the monochrome left rail:
+ * 1. Sanitized inline SVG (via Rust gateway proxy in Tauri or CORS-enabled gateway)
+ * 2. Direct <img> tag in browser runtimes (bypasses fetch CORS cleanly, themed via CSS filter)
+ * 3. Crisp vector Lucide glyph if offline / 404 — never falls back to initials letters.
+ */
+function RailAppIcon({ appId, name }: { appId: string; name: string }) {
+  const icon = useAppIconSvg(appId);
+  const [imgFailed, setImgFailed] = useState(false);
+  const iconUrl = useMemo(() => api.getMarketplaceAppIconUrl(appId), [appId]);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [appId]);
+
+  if (icon.status === 'svg') {
+    return (
+      <span
+        role="img"
+        aria-label={name}
+        className="ws-rail-app-icon"
+        dangerouslySetInnerHTML={{ __html: icon.svg }}
+      />
+    );
+  }
+
+  if (iconUrl && !imgFailed && (!isTauriEnvironment() || icon.status === 'missing')) {
+    return (
+      <img
+        src={iconUrl}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        loading="lazy"
+        className="ws-rail-app-img"
+        onError={() => setImgFailed(true)}
+      />
+    );
+  }
+
+  if (icon.status === 'loading') {
+    return <span className="ws-rail-app-icon" aria-hidden="true" />;
+  }
+
+  return (
+    <span className="ws-rail-app-icon" aria-hidden="true">
+      <RailAppVectorFallback appId={appId} />
+    </span>
+  );
+}
+
+/**
+ * Zone 1: Canonical 50px Left Icon Rail (Variant A) for Webbee Desktop.
+ * Uses strictly `@imperal/ui-kit/workspace` primitives with zero local look classes,
+ * while preserving live Activity, Notifications, Security Center, BYOLLM, Credits,
+ * installed apps, account menu, updater status, and native OS tray sync.
+ */
+export const DesktopWorkspaceRail: React.FC = () => {
+  const { t, locale } = useI18n();
+  const {
+    user,
+    wallet,
+    refreshWallet,
+    resolvedTheme,
+    activeNav,
+    setActiveNav,
+    activeExtAppId,
+    openExtApp,
+    agentStatus,
+    settings,
+    openBilling,
+    openSettingsSection,
+    onToggleTheme,
+    onLogout,
+    cloudByollm,
+    setCloudByollm,
+    onPatchSettings,
+    apps,
+  } = useDesktopShell();
+  const { triggerHome } = useWorkspaceLayout();
+  const versionCheck = useAppVersionCheck();
+  const connectivity = useConnectivity();
+  const verification = useLiveCenter();
+  const {
+    updateStatus,
+    isReady: isUpdateReady,
+    restarting: isRestartingToUpdate,
+    restartToUpdate,
+  } = useAppUpdater();
+
+  const [openPopover, setOpenPopover] = useState<RailPopoverKind>(null);
+  const [hubTab, setHubTab] = useState<SessionsHubTab>('agents');
+  const [remoteSignal, setRemoteSignal] = useState(0);
+  const [activeTasks, setActiveTasks] = useState<SessionsHubBackgroundTask[]>(() =>
+    isPreviewRuntime() ? PREVIEW_BACKGROUND_TASKS : []
+  );
+  const [connectedSessions, setConnectedSessions] = useState<SessionsHubConnectedSession[]>(() =>
+    isPreviewRuntime() ? PREVIEW_CONNECTED_SESSIONS : []
+  );
+  const [tasksLoading, setTasksLoading] = useState(false);
+
+  const [bellItems, setBellItems] = useState<BellNotification[]>([]);
+  const [bellUnseen, setBellUnseen] = useState(0);
+  const [bellLoading, setBellLoading] = useState(false);
+
+  const [byollmBusy, setByollmBusy] = useState(false);
+  const [byollmError, setByollmError] = useState<string | null>(null);
+  const [byollmErrorHint, setByollmErrorHint] = useState<string | null>(null);
+  const [previewByollm, setPreviewByollm] = useState<CloudByollmConfig>(PREVIEW_CLOUD_BYOLLM);
+
+  const [platformConn, setPlatformConn] = useState<{
+    state: 'connecting' | 'connected' | 'degraded' | 'offline';
+    latencyMs: number | null;
+    lastCheckedAt: number | null;
+    detail: string | null;
+  }>(() => ({
+    state: isPreviewRuntime() ? 'connected' : 'connecting',
+    latencyMs: isPreviewRuntime() ? 24 : null,
+    lastCheckedAt: isPreviewRuntime() ? Date.now() : null,
+    detail: null,
+  }));
+
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  const effectiveCloudByollm = useMemo(() => {
+    if (isPreviewRuntime()) {
+      const hasReal = Object.values(cloudByollm?.providers || {}).some((p) => p?.has_key);
+      return hasReal && cloudByollm ? cloudByollm : previewByollm;
+    }
+    return cloudByollm;
+  }, [cloudByollm, previewByollm]);
+
+  const probePlatformConnection = useCallback(async () => {
+    if (isPreviewRuntime()) {
+      setPlatformConn({ state: 'connected', latencyMs: 24, lastCheckedAt: Date.now(), detail: null });
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setPlatformConn({
+        state: 'offline',
+        latencyMs: null,
+        lastCheckedAt: Date.now(),
+        detail: tx('desktopHeaderBar.network_offline'),
+      });
+      return;
+    }
+    const started = performance.now();
+    try {
+      await api.getMe({ silent: true });
+      const latencyMs = Math.max(1, Math.round(performance.now() - started));
+      setPlatformConn({
+        state: latencyMs > 3500 ? 'degraded' : 'connected',
+        latencyMs,
+        lastCheckedAt: Date.now(),
+        detail: null,
+      });
+    } catch (err: unknown) {
+      const status = err instanceof ApiRequestError ? err.status : 0;
+      const msg =
+        err instanceof ApiRequestError
+          ? err.detail
+          : err instanceof Error
+            ? err.message
+            : 'Connection error';
+      setPlatformConn({
+        state: status >= 500 || status === 429 ? 'degraded' : 'offline',
+        latencyMs: null,
+        lastCheckedAt: Date.now(),
+        detail: status > 0 ? `HTTP ${status}: ${msg}` : msg,
+      });
+    }
+  }, [locale]);
+
+  const loadBackgroundActivity = useCallback(async () => {
+    if (isPreviewRuntime()) {
+      setActiveTasks(PREVIEW_BACKGROUND_TASKS);
+      setConnectedSessions(PREVIEW_CONNECTED_SESSIONS);
+      return;
+    }
+    setTasksLoading(true);
+    try {
+      const [tasksRes, sessionsRes] = await Promise.allSettled([
+        api.getActiveTasks({ silent: true }),
+        api.getActiveSessions({ silent: true }),
+      ]);
+      if (tasksRes.status === 'fulfilled') setActiveTasks(tasksRes.value);
+      if (sessionsRes.status === 'fulfilled') setConnectedSessions(sessionsRes.value);
+    } finally {
+      setTasksLoading(false);
+    }
+  }, []);
+
+  const refreshBell = useCallback(async () => {
+    if (!desktopBellSource.enabled) return;
+    setBellLoading(true);
+    try {
+      const res = await desktopBellSource.list(25);
+      const list = Array.isArray(res?.items) ? res.items : [];
+      const unseen = typeof res?.unseen === 'number' ? res.unseen : 0;
+      setBellItems(list);
+      setBellUnseen(unseen);
+      desktopBellSource.onUnseenChange?.(unseen);
+    } catch {
+      // keep previous notifications on transient error
+    } finally {
+      setBellLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isPreviewRuntime()) return;
+    void probePlatformConnection();
+    void loadBackgroundActivity();
+    void refreshBell();
+    const timer = window.setInterval(() => {
+      void probePlatformConnection();
+      void loadBackgroundActivity();
+    }, 30_000);
+    const unsubBell = desktopBellSource.subscribe?.(() => {
+      void refreshBell();
+    });
+    const onOnline = () => void probePlatformConnection();
+    const onFocus = () => void probePlatformConnection();
+    window.addEventListener('online', onOnline);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(timer);
+      unsubBell?.();
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [probePlatformConnection, loadBackgroundActivity, refreshBell, settings.gateway_url]);
+
+  // Preserve OS tray & notification click event wiring
+  useEffect(() => {
+    if (isPreviewRuntime()) return;
+    let unlistenSecurity: (() => void) | undefined;
+    let unlistenSessions: (() => void) | undefined;
+    let unlistenTasks: (() => void) | undefined;
+    let unlistenRemote: (() => void) | undefined;
+    let unlistenByollm: (() => void) | undefined;
+
+    void listenEvent<void>('tray-open-security', () => {
+      setOpenPopover('security');
+      void verification.refresh();
+    }).then((fn) => {
+      unlistenSecurity = fn;
+    });
+
+    const openSecurityFromNotification = (ev: Event) => {
+      const kind = (ev as CustomEvent<NotificationClickTarget>).detail?.kind;
+      if (kind !== SIGN_IN_NOTIFICATION_KIND) return;
+      setOpenPopover('security');
+      void verification.refresh();
+    };
+    window.addEventListener(WEBBEE_NOTIFICATION_CLICK_EVENT, openSecurityFromNotification);
+
+    void listenEvent<void>('tray-open-remote', () => {
+      setHubTab('agents');
+      setOpenPopover('activity');
+      setRemoteSignal((n) => n + 1);
+    }).then((fn) => {
+      unlistenRemote = fn;
+    });
+    void listenEvent<void>('tray-open-tasks', () => {
+      setHubTab('tasks');
+      setOpenPopover('activity');
+      void loadBackgroundActivity();
+    }).then((fn) => {
+      unlistenTasks = fn;
+    });
+    void listenEvent<void>('tray-open-sessions', () => {
+      setHubTab('agents');
+      setOpenPopover('activity');
+      void probePlatformConnection();
+      void loadBackgroundActivity();
+      void verification.refresh();
+    }).then((fn) => {
+      unlistenSessions = fn;
+    });
+    void listenEvent<void>('tray-open-byollm-popover', () => {
+      setOpenPopover('byollm');
+    }).then((fn) => {
+      unlistenByollm = fn;
+    });
+
+    return () => {
+      window.removeEventListener(WEBBEE_NOTIFICATION_CLICK_EVENT, openSecurityFromNotification);
+      unlistenSecurity?.();
+      unlistenSessions?.();
+      unlistenTasks?.();
+      unlistenRemote?.();
+      unlistenByollm?.();
+    };
+  }, [probePlatformConnection, loadBackgroundActivity, verification.refresh]);
+
+  const activeSessionsCount = useMemo(() => {
+    const runningTasks = activeTasks.filter((task) => {
+      const st = task.status.toLowerCase();
+      return st === 'running' || st === 'active' || st === 'working' || st === 'pending' || st === 'queued';
+    }).length;
+    const activeAgents = verification.agents.filter((a) => a.state === 'work' || a.state === 'wait').length;
+    return runningTasks + activeAgents + (agentStatus.running ? 1 : 0);
+  }, [activeTasks, verification.agents, agentStatus.running]);
+
+  const localWork = useLocalWork(!isPreviewRuntime());
+  const localSessionIds = useLocalAgentSessionIds();
+  const localMachineCtx = useLocalMachineContext(localSessionIds);
+
+  useEffect(() => {
+    if (isPreviewRuntime()) return;
+    const cloudRunning = activeTasks.filter((task) =>
+      ['running', 'active', 'working', 'pending', 'queued'].includes(task.status.toLowerCase())
+    ).length;
+    invokeCommand('tray_set_tasks_state', {
+      running: localRunningCount(localWork) + cloudRunning,
+      held: localWork.held.length,
+    }).catch(() => {});
+  }, [localWork, activeTasks]);
+
+  useEffect(() => {
+    if (isPreviewRuntime() || !isTauriEnvironment()) return;
+    if (!user) {
+      invokeCommand('tray_set_agents_state', { agents: [], signed_out: true }).catch(() => {});
+      return;
+    }
+    if (verification.loading && verification.agents.length === 0) return;
+    const payload = buildTrayAgentsPayload(verification.agents, localMachineCtx);
+    invokeCommand('tray_set_agents_state', { agents: payload, signed_out: false }).catch(() => {});
+  }, [user, verification.loading, verification.agents, localMachineCtx]);
+
+  const incomingSharesCount = verification.incomingShares.length;
+  const securityPendingCount =
+    verification.pendingConfirmations.length + incomingSharesCount + verification.signInRequests.length;
+
+  const securityLevel = useMemo(() => {
+    if (verification.loading && verification.confirmations.length === 0 && incomingSharesCount === 0) return null;
+    const pending = verification.pendingConfirmations;
+    const keyRequests = verification.sessions.filter((s) => Boolean(s.device_key?.pending_id)).length;
+    const signIns = verification.signInRequests.length;
+    const urgent =
+      keyRequests +
+      signIns +
+      pending.filter((c) => c.requires_panel_release || c.human_only || (typeof c.level === 'number' && c.level >= 3))
+        .length;
+    if (urgent > 0) return { level: 'urgent', count: urgent };
+    if (pending.length > 0 || incomingSharesCount > 0) {
+      return { level: 'attention', count: pending.length + incomingSharesCount };
+    }
+    return { level: 'ok', count: 0 };
+  }, [
+    verification.loading,
+    verification.confirmations.length,
+    verification.pendingConfirmations,
+    verification.sessions,
+    verification.signInRequests,
+    incomingSharesCount,
+  ]);
+
+  useEffect(() => {
+    if (!securityLevel || !isTauriEnvironment()) return;
+    invokeCommand('tray_set_security_state', { level: securityLevel.level, count: securityLevel.count }).catch(
+      () => {}
+    );
+  }, [securityLevel?.level, securityLevel?.count]);
+
+  const goToSettingsTab = useCallback(
+    (tab: 'account' | 'ai' | 'devices' | 'appearance' | 'voice' | 'machine' | 'connection' | 'servers') => {
+      setOpenPopover(null);
+      if (openSettingsSection) openSettingsSection(tab);
+      else setActiveNav('settings');
+    },
+    [openSettingsSection, setActiveNav]
+  );
+
+  const applyByollmConfig = useCallback(
+    (next: CloudByollmConfig) => {
+      const normalized = normalizeCloudByollmConfig(next);
+      if (isPreviewRuntime()) setPreviewByollm(normalized);
+      setCloudByollm?.(normalized);
+      if (isTauriEnvironment()) {
+        void invokeCommand('tray_refresh_byollm').catch(() => {});
+      }
+    },
+    [setCloudByollm]
+  );
+
+  const connectedCloudProviders = Object.entries(effectiveCloudByollm?.providers || {}).filter(
+    ([id, p]) => Boolean(p?.has_key || (id === 'openai_compatible' && p?.base_url))
+  );
+
+  const handleLoadSlotModels = useCallback(
+    async (slot: ByollmSlotKey, opts?: { refresh?: boolean }): Promise<CloudByollmModelItem[]> => {
+      if (isPreviewRuntime()) {
+        return PREVIEW_SLOT_MODELS.filter((m) => !m.eligible_slots || m.eligible_slots.includes(slot));
+      }
+      const res = await api.listMyLlmModels({ slot, refresh: opts?.refresh });
+      return Array.isArray(res.models) ? res.models : [];
+    },
+    []
+  );
+
+  const handleSaveQuickChanges = useCallback(
+    async (changes: ByollmQuickChanges): Promise<boolean> => {
+      if (byollmBusy) return false;
+      setByollmError(null);
+      setByollmErrorHint(null);
+      const baseConfig = normalizeCloudByollmConfig(effectiveCloudByollm);
+      const nextModels = {
+        ...baseConfig.models,
+        main_model: { ...baseConfig.models.main_model },
+        fast_model: { ...baseConfig.models.fast_model },
+        reasoning_model: { ...baseConfig.models.reasoning_model },
+        answer_checker: { ...baseConfig.models.answer_checker },
+      };
+      const slotKeys = Object.keys(changes.slots) as ByollmSlotKey[];
+      for (const slot of slotKeys) {
+        const next = changes.slots[slot];
+        if (!next) continue;
+        if (slot === 'answer_checker') {
+          nextModels.answer_checker =
+            next.checkerMode === 'platform' || (!next.provider && !next.model)
+              ? { ...nextModels.answer_checker, mode: 'platform', provider: '', model: '' }
+              : {
+                  ...nextModels.answer_checker,
+                  mode: 'custom',
+                  provider: next.provider,
+                  model: next.model,
+                  reasoning_effort: next.reasoningEffort ?? 'auto',
+                };
+        } else {
+          nextModels[slot] = {
+            provider: next.provider,
+            model: next.model,
+            reasoning_effort: next.reasoningEffort ?? 'auto',
+          };
+        }
+      }
+      if (changes.enabled) {
+        if (connectedCloudProviders.length === 0) {
+          goToSettingsTab('ai');
+          return false;
+        }
+        if (!nextModels.main_model.provider || !nextModels.main_model.model) {
+          setByollmError(tx('desktopHeaderBar.choose_a_main_model_first'));
+          return false;
+        }
+      }
+      if (isPreviewRuntime()) {
+        applyByollmConfig({
+          ...baseConfig,
+          ...(changes.enabled !== undefined ? { enabled: changes.enabled } : {}),
+          ...(changes.fallback ? { fallback_mode: changes.fallback } : {}),
+          models: nextModels,
+        });
+        return true;
+      }
+      const payload: Parameters<typeof api.updateMyLlmConfig>[0] = {};
+      if (changes.enabled !== undefined) payload.enabled = changes.enabled;
+      if (changes.fallback) payload.fallback_mode = changes.fallback;
+      if (slotKeys.length > 0) {
+        const modelsPayload = buildCloudByollmModelsPayload(nextModels);
+        for (const slot of slotKeys) {
+          const next = changes.slots[slot];
+          if (next && next.reasoningEffort === undefined && modelsPayload[slot]) {
+            const slotObj = { ...(modelsPayload[slot] as unknown as Record<string, unknown>) };
+            delete slotObj.reasoning_effort;
+            (modelsPayload as Record<string, unknown>)[slot] = slotObj;
+          }
+        }
+        payload.models = modelsPayload;
+      }
+      setByollmBusy(true);
+      try {
+        const updated = await api.updateMyLlmConfig(payload);
+        applyByollmConfig(updated);
+        return true;
+      } catch (e: unknown) {
+        const parsed = extractByollmError(e, tx('desktopHeaderBar.could_not_save_the_ai_settings'));
+        setByollmError(parsed.message);
+        setByollmErrorHint(parsed.hint);
+        return false;
+      } finally {
+        setByollmBusy(false);
+      }
+    },
+    [byollmBusy, connectedCloudProviders.length, effectiveCloudByollm, goToSettingsTab, applyByollmConfig]
+  );
+
+  const handleTestSlot = useCallback(
+    async (slot: ByollmSlotKey, provider: string, model: string): Promise<ByollmQuickTestResult> => {
+      if (isPreviewRuntime()) {
+        return { ok: true, latencyMs: 280, provider, model, detail: 'Tools & schema verified' };
+      }
+      try {
+        const res = await api.testMyLlm({
+          provider,
+          model,
+          slot,
+          check_structured_output: slot === 'answer_checker',
+        });
+        return {
+          ok: Boolean(res.ok),
+          latencyMs: res.latency_ms ?? null,
+          detail: res.message ?? null,
+          hint: res.hint ?? null,
+          provider: res.provider || provider,
+          model: res.model || model,
+        };
+      } catch (e: unknown) {
+        const parsed = extractByollmError(e, tx('desktopHeaderBar.live_probe_failed'));
+        return { ok: false, detail: parsed.message, hint: parsed.hint, provider, model };
+      }
+    },
+    []
+  );
+
+  const handleOpenNotificationTarget = useCallback(
+    (
+      target?: (BellTarget & {
+        kind?: string;
+        agent_id?: string;
+        session_id?: string;
+        room_id?: string;
+      }) | null
+    ) => {
+      setOpenPopover(null);
+      if (!target) return;
+      if (target.url) {
+        void openExternalUrl(target.url);
+        return;
+      }
+      if (target.app_id === 'billing') {
+        openBilling?.();
+        return;
+      }
+      if (target.app_id) {
+        if (openExtApp) openExtApp(target.app_id);
+        else setActiveNav('apps');
+        return;
+      }
+      if (typeof target.rule_id === 'number' || target.kind === 'automation') {
+        setActiveNav('automations');
+        return;
+      }
+      if (target.kind === SIGN_IN_NOTIFICATION_KIND) {
+        setOpenPopover('security');
+        void verification.refresh();
+        return;
+      }
+      if (target.agent_id || target.session_id) {
+        setActiveNav('conversation');
+        requestOpenAgentChat(target.agent_id || target.session_id || '');
+        return;
+      }
+      if (target.room_id) {
+        setActiveNav('agents');
+        requestOpenAgentsTarget({ kind: 'room', id: target.room_id });
+      }
+    },
+    [openBilling, openExtApp, setActiveNav, verification]
+  );
+
+  const [installedExtensions, setInstalledExtensions] = useState<InstalledExtensionItem[]>(() =>
+    isPreviewRuntime()
+      ? [
+          {
+            app_id: 'notes',
+            name: 'Notes',
+            description: 'Quick notes and scratchpad',
+            enabled: true,
+            is_installed: true,
+            installed: true,
+          },
+          {
+            app_id: 'tasks',
+            name: 'Tasks',
+            description: 'Personal and team task tracker',
+            enabled: true,
+            is_installed: true,
+            installed: true,
+          },
+          {
+            app_id: 'mail',
+            name: 'Mail',
+            description: 'Unified inbox & triage',
+            enabled: true,
+            is_installed: true,
+            installed: true,
+          },
+          {
+            app_id: 'github-connector-extension',
+            name: 'GitHub',
+            description: 'Issues, PRs and repository sync',
+            enabled: true,
+            is_installed: true,
+            installed: true,
+          },
+        ]
+      : []
+  );
+
+  useEffect(() => {
+    if (isPreviewRuntime()) return;
+    let cancelled = false;
+    const load = () => {
+      void fetchInstalledExtensions().then((list) => {
+        if (!cancelled) setInstalledExtensions(list);
+      });
+    };
+    load();
+    window.addEventListener('focus', load);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', load);
+    };
+  }, [apps.length]);
+
+  const railApps = useMemo(() => {
+    const reconciled = reconcileInstalledExtensions(installedExtensions, apps || []).filter(
+      (a) => a.enabled !== false && a.app_id !== 'billing'
+    );
+    const byId = new Map(reconciled.map((a) => [a.app_id, a]));
+    const pinnedIds = resolvePinned(user.pinned_apps ?? [], byId.keys());
+    const pinnedSet = new Set(pinnedIds);
+    const ordered = [
+      ...pinnedIds.map((id) => byId.get(id)).filter((a): a is NonNullable<typeof a> => Boolean(a)),
+      ...reconciled.filter((a) => !pinnedSet.has(a.app_id)),
+    ];
+    return ordered.slice(0, 12);
+  }, [installedExtensions, apps, user.pinned_apps]);
+
+  const balance = wallet?.balance ?? user.balance_tokens ?? user.balance ?? 0;
+  const isByollmActive = isOwnKeyActive(effectiveCloudByollm);
+  const isOffline = connectivity === 'offline' || platformConn.state === 'offline';
+  const activityTooltip = isOffline
+    ? `${tx('connectionBadge.no_connection')} · ${tx('workspace.rail.activity')}`
+    : activeSessionsCount > 0
+      ? tx('desktopHeaderBar.working_now_agents_and_tasks', { activeSessionsCount })
+      : tx('workspace.rail.activity');
+
+  return (
+    <div ref={rootRef} className="ws-rail-host" data-testid="desktop-workspace-rail">
+      <WorkspaceRail
+        ariaLabel={tx('workspace.rail.aria')}
+        top={
+          <>
+            <WorkspaceRailButton
+              data-testid="rail-home-btn"
+              icon={<WorkspaceHomeIcon />}
+              label={tx('workspace.rail.home')}
+              tooltip={tx('workspace.rail.home')}
+              active={activeNav === 'conversation' && openPopover === null}
+              onClick={() => {
+                setOpenPopover(null);
+                setActiveNav('conversation');
+                triggerHome();
+              }}
+            />
+            <WorkspaceRailButton
+              data-testid="desktop-platform-status-btn"
+              icon={<WorkspaceActivityPulseIcon active={activeSessionsCount > 0} />}
+              label={tx('workspace.rail.activity')}
+              tooltip={activityTooltip}
+              active={openPopover === 'activity'}
+              badgeCount={activeSessionsCount > 0 ? activeSessionsCount : undefined}
+              badgeVariant="activity"
+              onClick={() => {
+                const next = openPopover === 'activity' ? null : 'activity';
+                setOpenPopover(next);
+                if (next === 'activity') {
+                  void probePlatformConnection();
+                  void loadBackgroundActivity();
+                  void verification.refresh();
+                }
+              }}
+            />
+            <WorkspaceRailButton
+              data-testid="rail-notifications-btn"
+              icon={<WorkspaceBellIcon />}
+              label={tx('workspace.rail.notifications')}
+              tooltip={tx('workspace.rail.notifications')}
+              active={openPopover === 'notifications'}
+              badgeCount={bellUnseen > 0 ? bellUnseen : undefined}
+              badgeVariant="notifications"
+              bellRattle={bellUnseen > 0}
+              onClick={() => {
+                const next = openPopover === 'notifications' ? null : 'notifications';
+                setOpenPopover(next);
+                if (next === 'notifications') {
+                  void refreshBell().then(() => {
+                    if (bellUnseen > 0) {
+                      void desktopBellSource.markSeen().then(() => {
+                        setBellUnseen(0);
+                        desktopBellSource.onUnseenChange?.(0);
+                      });
+                    }
+                  });
+                }
+              }}
+            />
+            <WorkspaceRailButton
+              data-testid="desktop-security-btn"
+              icon={<WorkspaceShieldIcon />}
+              label={tx('workspace.rail.security')}
+              tooltip={
+                securityPendingCount > 0
+                  ? tx('desktopHeaderBar.security_center_awaiting_decision', { securityPendingCount })
+                  : tx('workspace.rail.security')
+              }
+              active={openPopover === 'security' || activeNav === 'verify'}
+              badgeCount={securityPendingCount > 0 ? securityPendingCount : undefined}
+              badgeVariant="notifications"
+              onClick={() => {
+                const next = openPopover === 'security' ? null : 'security';
+                setOpenPopover(next);
+                if (next === 'security') void verification.refresh();
+              }}
+            />
+            <WorkspaceRailButton
+              data-testid="rail-marketplace-btn"
+              icon={<WorkspaceMarketplaceIcon />}
+              label={tx('workspace.rail.marketplace')}
+              tooltip={tx('workspace.rail.marketplace')}
+              active={activeNav === 'apps'}
+              onClick={() => {
+                setOpenPopover(null);
+                setActiveNav('apps');
+              }}
+            />
+          </>
+        }
+        apps={
+          railApps.length > 0 ? (
+            <>
+              {railApps.map((app) => {
+                const appName = app.name || app.app_id;
+                return (
+                  <WorkspaceRailButton
+                    key={app.app_id}
+                    data-testid={`rail-app-${app.app_id}`}
+                    icon={<RailAppIcon appId={app.app_id} name={appName} />}
+                    label={appName}
+                    tooltip={appName}
+                    active={activeNav === 'ext_app' && activeExtAppId === app.app_id}
+                    onClick={() => {
+                      setOpenPopover(null);
+                      if (openExtApp) openExtApp(app.app_id);
+                      else setActiveNav('apps');
+                    }}
+                  />
+                );
+              })}
+            </>
+          ) : null
+        }
+        bottom={
+          <>
+            <WorkspaceRailCredits
+              data-testid="desktop-credits-balance-btn"
+              amount={formatCompactBalance(balance)}
+              label={tx('workspace.rail.credits')}
+              tooltip={`${tx('desktopHeaderBar.balance')}: ${Number(balance).toLocaleString()} ${tx('desktopHeaderBar.credits')}`}
+              active={activeNav === 'billing'}
+              onClick={() => {
+                setOpenPopover(null);
+                void refreshWallet?.();
+                openBilling?.();
+              }}
+            />
+            <WorkspaceRailByoButton
+              data-testid="header-byollm-btn"
+              tooltip={
+                isByollmActive
+                  ? tx('workspace.rail.byollm_active')
+                  : tx('desktopHeaderBar.imperal_ai_answers_the_best')
+              }
+              active={openPopover === 'byollm'}
+              onClick={() => setOpenPopover((m) => (m === 'byollm' ? null : 'byollm'))}
+            />
+            <WorkspaceRailButton
+              data-testid="rail-settings-btn"
+              icon={<WorkspaceSettingsIcon />}
+              label={tx('header.tray_settings')}
+              tooltip={tx('header.tray_settings')}
+              active={activeNav === 'settings'}
+              onClick={() => {
+                setOpenPopover(null);
+                if (activeNav === 'settings') {
+                  setActiveNav('conversation');
+                } else {
+                  goToSettingsTab('account');
+                }
+              }}
+            />
+            <WorkspaceRailAvatar
+              data-testid="desktop-tray-account-btn"
+              initials={userInitials(user.nickname, user.email)}
+              label={t('header.tray_account')}
+              tooltip={`${user.nickname || user.email} (${user.plan || 'pro'})`}
+              active={openPopover === 'account'}
+              onClick={() => {
+                const next = openPopover === 'account' ? null : 'account';
+                setOpenPopover(next);
+                if (next === 'account') void refreshWallet?.();
+              }}
+            />
+          </>
+        }
+      />
+
+      {/* Rail Popovers (Activity, Notifications, Security Center, BYOLLM, Account) */}
+      {openPopover === 'activity' && (
+        <WorkspaceRailPopover
+          open
+          floating
+          position="top"
+          size="md"
+          anchorRef={rootRef}
+          exclusiveName="ws-rail-activity"
+          onClose={() => setOpenPopover(null)}
+          ariaLabel={tx('workspace.rail.activity')}
+          data-testid="desktop-sessions-hub-popover"
+        >
+          <UnifiedSessionsHubDesktop
+            agents={verification.agents}
+            rooms={verification.rooms}
+            localSessionIds={localSessionIds}
+            connectedSessions={connectedSessions}
+            backgroundTasks={activeTasks}
+            initialTab={hubTab}
+            openRemoteSignal={remoteSignal}
+            onManageServers={() => goToSettingsTab('servers')}
+            connection={{
+              state: platformConn.state,
+              gatewayUrl: settings.gateway_url,
+              latencyMs: platformConn.latencyMs,
+              detail: platformConn.detail,
+            }}
+            variant="popover"
+            refreshing={tasksLoading || verification.refreshing}
+            onRefresh={async () => {
+              await Promise.all([probePlatformConnection(), loadBackgroundActivity(), verification.refresh()]);
+            }}
+            onOpenAgentChat={(agent) => {
+              setOpenPopover(null);
+              setActiveNav('conversation');
+              if (agent?.id) requestOpenAgentChat(agent.id);
+            }}
+            onSelectAgent={(agent) => {
+              setOpenPopover(null);
+              setActiveNav('agents');
+              if (agent?.id) requestOpenAgentsTarget({ kind: 'agent', id: agent.id });
+            }}
+            onAttachConnectedSession={() => {
+              setOpenPopover(null);
+              setActiveNav('conversation');
+            }}
+            onOpenAgentsRoom={(roomId) => {
+              setOpenPopover(null);
+              setActiveNav('agents');
+              if (roomId) requestOpenAgentsTarget({ kind: 'room', id: roomId });
+            }}
+            pendingAttentionCount={securityPendingCount}
+            pendingConfirmations={verification.pendingConfirmations}
+            pendingGateId={verification.pendingGateId}
+            onDecideConfirmation={verification.decideConfirmation}
+            onOpenPendingControl={() => {
+              setOpenPopover(null);
+              setActiveNav('verify');
+            }}
+          />
+        </WorkspaceRailPopover>
+      )}
+
+      {openPopover === 'notifications' && (
+        <WorkspaceRailPopover
+          open
+          floating
+          position="top"
+          size="md"
+          anchorRef={rootRef}
+          exclusiveName="ws-rail-notifications"
+          onClose={() => setOpenPopover(null)}
+          title={tx('workspace.rail.notifications')}
+          ariaLabel={tx('workspace.rail.notifications')}
+          data-testid="desktop-notifications-popover"
+          headerActions={
+            <>
+              <IconButton
+                size="xs"
+                label={
+                  settings.notifications_sound !== false
+                    ? tx('workspace.rail.mute_sound')
+                    : tx('workspace.rail.unmute_sound')
+                }
+                icon={
+                  settings.notifications_sound !== false ? (
+                    <Volume2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <VolumeX className="h-3.5 w-3.5" />
+                  )
+                }
+                onClick={() => onPatchSettings({ notifications_sound: settings.notifications_sound === false })}
+              />
+              <IconButton
+                size="xs"
+                label={t('chat.refresh')}
+                icon={<RefreshCw className={`h-3.5 w-3.5 ${bellLoading ? 'animate-spin' : ''}`} />}
+                onClick={() => void refreshBell()}
+              />
+            </>
+          }
+        >
+          {bellItems.length === 0 ? (
+            <p className="text-xs text-muted py-4 text-center">{tx('workspace.rail.notifications_empty')}</p>
+          ) : (
+            <div className="flex flex-col gap-1">
+              {bellItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="ws-rail-notif-row text-left"
+                  onClick={() => handleOpenNotificationTarget(item.target)}
+                >
+                  <div className="text-xs font-medium text-body truncate">{item.title}</div>
+                  {item.body && <div className="text-2xs text-muted truncate">{item.body}</div>}
+                </button>
+              ))}
+            </div>
+          )}
+        </WorkspaceRailPopover>
+      )}
+
+      {openPopover === 'security' && (
+        <WorkspaceRailPopover
+          open
+          floating
+          position="top"
+          size="md"
+          anchorRef={rootRef}
+          exclusiveName="ws-rail-security"
+          onClose={() => setOpenPopover(null)}
+          ariaLabel={tx('workspace.rail.security')}
+          data-testid="desktop-security-popover"
+        >
+          {verification.incomingShares.length > 0 && (
+            <IncomingSharesPanel
+              shares={verification.incomingShares}
+              busyShareId={verification.pendingShareId}
+              compact
+              onAccept={verification.acceptIncomingShare}
+              onDecline={verification.declineIncomingShare}
+            />
+          )}
+          <UnifiedSecurityCenter
+            onLookupDeviceCode={lookupDeviceCode}
+            canReleaseHere={canReleaseOnThisDevice()}
+            confirmations={verification.confirmations}
+            sessions={verification.sessions}
+            locale={currentLocale()}
+            variant="popover"
+            panelUrl={settings.panel_url}
+            pendingGateId={verification.pendingGateId}
+            pendingSessionId={verification.pendingSessionId}
+            revokingOthers={verification.revokingOthers}
+            approvingDevice={verification.approvingDevice}
+            denyingDevice={verification.denyingDevice}
+            refreshing={verification.refreshing}
+            errors={verification.snapshot.errors}
+            onRefresh={verification.refresh}
+            onDecideConfirmation={verification.decideConfirmation}
+            onApproveDeviceCode={verification.approveDeviceCode}
+            onDenyDeviceCode={verification.denyDeviceCode}
+            onRevokeSession={verification.revokeSession}
+            onRevokeOtherSessions={verification.revokeOtherSessions}
+            onOpenExternalUrl={(url) => void openExternalUrl(url)}
+            onApproveDeviceKey={verification.approvePendingDeviceKey}
+            onDenyDeviceKey={verification.denyPendingDeviceKey}
+            approveDeviceKeyHref={securitySettingsUrl(settings.panel_url)}
+            signInRequests={verification.signInRequests}
+            onApproveSignInRequest={verification.approveSignInRequest}
+            onDenySignInRequest={verification.denySignInRequest}
+            onOpenDevicesSettings={() => goToSettingsTab('devices')}
+          />
+        </WorkspaceRailPopover>
+      )}
+
+      {openPopover === 'byollm' && (
+        <WorkspaceRailPopover
+          open
+          floating
+          position="bottom"
+          size="md"
+          anchorRef={rootRef}
+          exclusiveName="ws-rail-byollm"
+          onClose={() => setOpenPopover(null)}
+          ariaLabel={tx('workspace.rail.byollm_active')}
+          data-testid="header-byollm-popover"
+        >
+          <ByollmQuickControlDesktop
+            config={effectiveCloudByollm}
+            variant="popover"
+            busy={byollmBusy}
+            error={byollmError}
+            errorHint={byollmErrorHint}
+            onSaveChanges={handleSaveQuickChanges}
+            onLoadSlotModels={handleLoadSlotModels}
+            onTestSlot={handleTestSlot}
+            onOpenFullSettings={() => goToSettingsTab('ai')}
+            onProviderUpdated={applyByollmConfig}
+          />
+        </WorkspaceRailPopover>
+      )}
+
+      {openPopover === 'account' && (
+        <WorkspaceRailPopover
+          open
+          floating
+          position="bottom"
+          size="sm"
+          anchorRef={rootRef}
+          exclusiveName="ws-rail-account"
+          onClose={() => setOpenPopover(null)}
+          ariaLabel={user.nickname || user.email}
+          data-testid="desktop-account-popover"
+        >
+          <div className="pb-2 border-b divide-hairline text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-body truncate">{user.nickname || user.email}</span>
+              <span className="badge badge-primary font-mono uppercase shrink-0">{user.plan || 'pro'}</span>
+            </div>
+            <div className="text-2xs text-muted truncate mt-0.5">{user.email}</div>
+            <div className="mt-1.5 pt-1.5 border-t divide-hairline flex items-center justify-between text-xs">
+              <span className="text-muted">{t('app.tokens_balance')}</span>
+              <span className="font-mono font-semibold text-body">{Number(balance).toLocaleString()}</span>
+            </div>
+          </div>
+
+          {isUpdateReady && (
+            <Button
+              variant="primary"
+              size="xs"
+              fullWidth
+              data-testid="desktop-restart-update-btn"
+              disabled={isRestartingToUpdate}
+              onClick={() => void restartToUpdate()}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isRestartingToUpdate ? 'animate-spin' : ''}`} />
+              <span>
+                {isRestartingToUpdate
+                  ? t('header.restarting_to_update')
+                  : `${t('header.restart_to_update')} ${updateStatus.available_version ? `v${updateStatus.available_version}` : ''}`.trim()}
+              </span>
+            </Button>
+          )}
+
+          <div className="flex flex-col gap-0.5">
+            <Button variant="ghost" size="xs" fullWidth className="justify-start" onClick={() => goToSettingsTab('account')}>
+              <Settings className="h-3.5 w-3.5" />
+              <span>{t('header.tray_settings')}</span>
+            </Button>
+            <Button variant="ghost" size="xs" fullWidth className="justify-start" onClick={() => goToSettingsTab('devices')}>
+              <Laptop className="h-3.5 w-3.5" />
+              <span>{t('settings.nav_devices')}</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              fullWidth
+              className="justify-start"
+              onClick={() => {
+                setOpenPopover(null);
+                openBilling?.();
+              }}
+            >
+              <CreditCard className="h-3.5 w-3.5" />
+              <span>{t('header.tray_billing')}</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              fullWidth
+              className="justify-start"
+              onClick={() => onToggleTheme()}
+            >
+              {resolvedTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              <span>{resolvedTheme === 'dark' ? t('app.theme_toggle_light') : t('app.theme_toggle_dark')}</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              fullWidth
+              className="justify-between"
+              disabled={versionCheck.busy}
+              onClick={() => void versionCheck.onClick()}
+            >
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${versionCheck.busy ? 'animate-spin' : ''}`} />
+                <span className="truncate">{versionCheck.buttonLabel}</span>
+              </span>
+              <span className="text-2xs font-mono text-muted shrink-0">v{versionCheck.version}</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              fullWidth
+              className="justify-start text-danger"
+              onClick={() => {
+                setOpenPopover(null);
+                onLogout();
+              }}
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>{t('header.tray_signout')}</span>
+            </Button>
+          </div>
+        </WorkspaceRailPopover>
+      )}
+    </div>
+  );
+};

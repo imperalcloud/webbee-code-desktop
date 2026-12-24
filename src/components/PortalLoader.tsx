@@ -21,14 +21,14 @@ export const PortalLoader: React.FC<{ size?: number }> = ({ size = 168 }) => {
           <linearGradient id="portal-beam" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#ffffff" />
             <stop offset="45%" stopColor="#60a5fa" />
-            <stop offset="100%" stopColor="#f5b300" />
+            <stop offset="100%" stopColor="#e3a23a" />
           </linearGradient>
         </defs>
-        <polygon points={pts} fill="none" stroke="rgba(214,226,245,0.12)" strokeWidth="1.2" />
+        <polygon className="portal-loader-ring" points={pts} fill="none" strokeWidth="1.2" />
         <polygon className="portal-loader-beam" points={pts} fill="none" stroke="url(#portal-beam)" strokeWidth="2.2" strokeLinecap="round" pathLength={100} />
         <polygon className="portal-loader-beam portal-loader-beam-2" points={pts} fill="none" stroke="url(#portal-beam)" strokeWidth="1.4" strokeLinecap="round" pathLength={100} />
       </svg>
-      <ImperalLogo className="relative h-[72px] w-[72px] text-white drop-shadow-[0_0_22px_rgba(96,165,250,0.5)]" title="Imperal" />
+      <ImperalLogo className="portal-loader-mark relative h-[72px] w-[72px]" title="Imperal" />
     </div>
   );
 };

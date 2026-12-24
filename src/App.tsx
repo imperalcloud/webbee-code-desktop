@@ -10,12 +10,17 @@ import {
   Terminal as TerminalIcon,
 } from 'lucide-react';
 import {
-  DWorkspaceShell,
+  WorkspaceShell,
+} from '@imperal/ui-kit/workspace';
+import { DesktopWorkspaceRail } from './components/DesktopWorkspaceRail';
+import { DesktopMainSurfaceSlot } from './components/DesktopShellSlots';
+import {
+  WorkspaceLayoutProvider,
+  useWorkspaceLayout,
+} from './lib/workspaceLayoutContext';
+import {
   ImperalUIProvider,
   type AppIconRenderProps,
-  type UIAction,
-  type WorkspaceViewDef,
-  type WorkspaceViewId,
 } from '@imperal/ui-kit';
 import { Button, SegmentedControl } from '@imperal/ui-kit/controls';
 import { LoginScreen } from './features/auth/LoginScreen';
@@ -178,33 +183,6 @@ function mapMacosViewToNav(view: MacosNavView): NavSection {
   return view === 'conversations' ? 'conversation' : view;
 }
 
-function mapNavToWorkspaceView(nav: NavSection): WorkspaceViewId {
-  switch (nav) {
-    case 'agents':
-      return 'canvas';
-    case 'ops':
-      return 'timeline';
-    case 'dev':
-    case 'machine':
-      return 'files';
-    default:
-      return 'talk';
-  }
-}
-
-function mapWorkspaceViewToNav(view: string): NavSection {
-  switch (view) {
-    case 'canvas':
-      return 'agents';
-    case 'timeline':
-      return 'ops';
-    case 'files':
-      return 'dev';
-    default:
-      return 'conversation';
-  }
-}
-
 function isLoopbackPreviewAllowed(): boolean {
   if (typeof window === 'undefined' || isTauriEnvironment()) return false;
   return isLoopbackHost(window.location.hostname || '');
@@ -250,98 +228,56 @@ function MarketplaceAppIcon({ appId, displayName, className }: AppIconRenderProp
   );
 }
 
-interface ShellWorkspaceProps {
-  activeNav: NavSection;
-  setActiveNav: (nav: NavSection) => void;
-  enabledModules: DesktopEnabledModules;
-  onToggleTheme: () => void;
-  triggerNewChat: () => void;
-  openBilling: () => void;
-  openWizard: () => void;
-}
-
-function DesktopWorkspaceFrame({
-  activeNav,
-  setActiveNav,
-  enabledModules,
-  onToggleTheme,
-  triggerNewChat,
-  openBilling,
-  openWizard,
-}: ShellWorkspaceProps) {
-  const workspaceViews: WorkspaceViewDef[] = useMemo(() => [], []);
-
-  const handleShellAction = useCallback(
-    (action: UIAction) => {
-      const fn = action.function;
-      const params = action.params || {};
-
-      if (fn === 'switch_workspace_view' && typeof params.view === 'string') {
-        const next = mapWorkspaceViewToNav(params.view);
-        setActiveNav(isNavSectionEnabled(next, enabledModules) ? next : 'conversation');
-        return;
-      }
-      if (fn === 'new_conversation') {
-        setActiveNav('conversation');
-        triggerNewChat();
-        return;
-      }
-      if (fn === 'open_billing') {
-        openBilling();
-        return;
-      }
-      if (fn === 'open_wizard') {
-        openWizard();
-        return;
-      }
-      if (fn === 'toggle_theme') {
-        onToggleTheme();
-        return;
-      }
-      if (action.action === 'navigate' && typeof params.nav === 'string') {
-        const next = normalizeNavSection(params.nav);
-        setActiveNav(isNavSectionEnabled(next, enabledModules) ? next : 'conversation');
-      }
-    },
-    [setActiveNav, enabledModules, triggerNewChat, openBilling, openWizard, onToggleTheme]
-  );
+function DesktopWorkspaceFrame() {
+  const {
+    sidebarCollapsed,
+    setSidebarCollapsed,
+    sidebarWidth,
+    setSidebarWidth,
+    rightCollapsed,
+    setRightCollapsed,
+    setSidebarHostEl,
+    setRightHostEl,
+  } = useWorkspaceLayout();
 
   return (
     <div
-      className="desktop-window-frame pane-app text-body"
+      className="desktop-window-frame text-body"
       data-shell-compact="true"
     >
-      <DWorkspaceShell
-        node={{
-          id: 'webbee-desktop-shell',
-          type: 'workspace_shell',
-          props: {
-            active_view: mapNavToWorkspaceView(activeNav),
-            views: workspaceViews,
-            header: {
-              id: 'desktop-header-bar',
-              type: 'desktop.header_bar',
-              props: {},
-            },
-            left_rail: {
-              id: 'desktop-nav-rail',
-              type: 'desktop.nav_rail',
-              props: {},
-            },
-            center: {
-              id: 'desktop-main-surface',
-              type: 'desktop.main_surface',
-              props: {},
-            },
-            on_view_change: {
-              action: 'navigate',
-              function: 'switch_workspace_view',
-              params: {},
-            },
-          },
-        }}
-        onAction={handleShellAction}
-      />
+      <WorkspaceShell
+        data-testid="workspace-shell"
+        rail={<DesktopWorkspaceRail />}
+        sidebar={
+          <div
+            ref={setSidebarHostEl}
+            className="ws-portal-host"
+            data-testid="ws-sidebar-portal-host"
+          />
+        }
+        rightDrawer={
+          <div
+            ref={setRightHostEl}
+            className="ws-portal-host"
+            data-testid="ws-right-portal-host"
+          />
+        }
+        sidebarCollapsed={sidebarCollapsed}
+        onSidebarCollapsedChange={setSidebarCollapsed}
+        sidebarWidth={sidebarWidth}
+        defaultSidebarWidth={346}
+        minSidebarWidth={240}
+        maxSidebarWidth={480}
+        onSidebarWidthChange={setSidebarWidth}
+        rightCollapsed={rightCollapsed}
+        onRightCollapsedChange={setRightCollapsed}
+        resizeLabel={translate('en', 'workspace.sidebar.resize')}
+      >
+        <DesktopMainSurfaceSlot
+          node={{ id: 'desktop-main-surface', type: 'desktop.main_surface', props: {} }}
+          onAction={() => {}}
+        />
+      </WorkspaceShell>
     </div>
   );
 }
@@ -1379,24 +1315,24 @@ export function App() {
     return streamBrowserLiveVoiceTurn(assistantId, api, hooks);
   }, [activeSessionId]);
 
-  // Loading Splash
+  // Loading Splash — canonical Lit Hive entrance (identical visual language across Desktop, Panel, Mobile)
   if (authChecking || updateGate.phase !== 'open') {
     return (
       <I18nProvider language={settings.language}>
-        <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
-          {/* under the window's top strip, as under the header inside the app (owner 12-17) */}
-          <div style={{ '--desktop-header-bottom': '2.75rem' } as React.CSSProperties}>
-            <GlobalLoadingBar active />
-          </div>
-          {/* the same portal as the sign-in (owner 12-13): the living hive from the UI kit, the mark in its light */}
-          <div data-testid="app-loading-splash" className="relative h-screen w-screen flex flex-col text-body overflow-hidden">
+        <ImperalUIProvider theme="dark" locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
+          {/* the same living Lit Hive portal as imperal.io and sign-in: zero extra bars or patches */}
+          <div
+            data-testid="app-loading-splash"
+            data-theme="dark"
+            className="imp-portal-stage relative h-screen w-screen flex flex-col overflow-hidden"
+          >
             <HiveAtmosphere density="rich" />
             <div data-macos-titlebar data-tauri-drag-region className="relative z-10 h-11 w-full shrink-0" />
             <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-5 pb-11 px-4 text-center">
               <PortalLoader />
-              {/* nothing more to read than the one thing happening (owner 12-18): the maker sits quietly below */}
+              {/* nothing more to read than the one thing happening: the maker sits quietly below */}
               {updateGate.phase === 'downloading' || updateGate.phase === 'installing' ? (
-                <div data-testid="launch-update" className="text-xs text-white/80 flex items-center gap-2.5">
+                <div data-testid="launch-update" className="imp-portal-status text-xs flex items-center gap-2.5">
                   <span>
                     {updateGate.phase === 'downloading'
                       ? L('app.portal.updating', { version: updateGate.version ?? '', pct: updateGate.pct ?? 0 })
@@ -1406,7 +1342,7 @@ export function App() {
                 </div>
               ) : keychainWaiting ? (
                 <div data-testid="keychain-waiting" className="flex max-w-[440px] flex-col items-center gap-2">
-                  <span className="text-xs leading-relaxed text-white/80">
+                  <span className="imp-portal-status text-xs leading-relaxed">
                     {L('app.portal.keychain_waiting')}
                   </span>
                   <Button
@@ -1416,19 +1352,19 @@ export function App() {
                       setKeychainWaiting(false);
                       setAuthChecking(false);
                     }}
-                    className="text-white/60"
+                    className="imp-portal-status-muted"
                   >
                     {L('app.portal.sign_in_again_instead')}
                   </Button>
                 </div>
               ) : (
-                <div className="text-xs text-white/70 flex items-center gap-2.5">
+                <div className="imp-portal-status text-xs flex items-center gap-2.5">
                   <span>{L('app.portal.connecting_your_account')}</span>
                   <PortalDots />
                 </div>
               )}
             </div>
-            <p className="absolute inset-x-0 bottom-3 z-10 text-center text-2xs text-white/40">© Imperal, Inc.</p>
+            <p className="imp-portal-footnote absolute inset-x-0 bottom-3 z-10 text-center text-2xs">© Imperal, Inc.</p>
           </div>
         </ImperalUIProvider>
       </I18nProvider>
@@ -1495,14 +1431,11 @@ export function App() {
     );
   }
 
-  // Authentication Screen
+  // Authentication Screen — canonical Lit Hive dark stage matching imperal.io
   if (!user) {
     return (
       <I18nProvider language={settings.language}>
-        <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
-          <div style={{ '--desktop-header-bottom': '2.5rem' } as React.CSSProperties}>
-            <GlobalLoadingBar />
-          </div>
+        <ImperalUIProvider theme="dark" locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
           <LoginScreen
             notice={loginNotice}
             onSuccess={(account) => {
@@ -1675,15 +1608,9 @@ export function App() {
               />
             </MobileUltraShell>
           ) : (
-            <DesktopWorkspaceFrame
-              activeNav={activeNav}
-              setActiveNav={setActiveNav}
-              enabledModules={enabledModules}
-              onToggleTheme={handleToggleTheme}
-              triggerNewChat={triggerNewChat}
-              openBilling={openBilling}
-              openWizard={openWizard}
-            />
+            <WorkspaceLayoutProvider>
+              <DesktopWorkspaceFrame />
+            </WorkspaceLayoutProvider>
           )}
           {(showFirstRunWizard || wizardOpen) && (
             <OnboardingWizard

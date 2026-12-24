@@ -1,0 +1,439 @@
+import { describe, expect, it } from 'vitest';
+import type { AutomationItem, ConversationInfo, OrchestraRoom } from '@imperal/ui-kit/work';
+import type { AgentSessionRuntimeState } from '../../features/conversations/agentSessionsStore';
+import type { ChatProject } from '../../features/conversations/chatProjectsStore';
+import type { RichLiveAgent } from '../liveAgents';
+import {
+  WORKSPACE_PROJECT_GROUP_ORDER,
+  WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
+  WORKSPACE_SIDEBAR_SECTIONS,
+  applyManualOrder,
+  canAddAnyOrchestra,
+  canAddOrchestraToProject,
+  clampSidebarWidth,
+  createDefaultWorkspaceSidebarPrefs,
+  ensureProjectAndGroupOpen,
+  fromWorkspaceComposerMode,
+  fromWorkspaceComposerModel,
+  insertIdRelative,
+  makeOrderScopeKey,
+  markItemSignatureSeen,
+  reorderIds,
+  resolveItemStatus,
+  resolveWorkspaceDropPlan,
+  toWorkspaceComposerMode,
+  toWorkspaceComposerModel,
+  toggleProjectClosed,
+  toggleProjectGroupClosed,
+  toggleSectionClosed,
+  updateManualOrder,
+} from '../workspaceSidebarState';
+import {
+  buildWorkspaceBreadcrumbs,
+  buildWorkspaceSidebarModel,
+  listAssignableExistingItems,
+  searchWorkspaceItems,
+} from '../workspaceSidebarAdapter';
+
+function makeProject(partial: Partial<ChatProject> & { id: string; name: string }): ChatProject {
+  return {
+    createdAt: '2026-12-20T10:00:00Z',
+    role: 'owner',
+    shared: false,
+    member_count: 1,
+    ...partial,
+  };
+}
+
+function makeConv(partial: Partial<ConversationInfo> & { id: string; title: string }): ConversationInfo {
+  return {
+    room_id: '',
+    room_name: '',
+    surface: 'desktop',
+    updated_at: '2026-12-23T10:00:00Z',
+    message_count: 2,
+    project_id: null,
+    ...partial,
+  } as ConversationInfo;
+}
+
+function makeLocalAgent(
+  partial: Partial<AgentSessionRuntimeState> & { id: string; title: string }
+): AgentSessionRuntimeState {
+  return {
+    slotId: 'abc123',
+    kind: 'local',
+    project: null,
+    mode: 'default',
+    modelTier: '',
+    marathon: true,
+    timeline: [],
+    todos: [],
+    usage: { tokens: 0, credits: 0 },
+    activeRunId: null,
+    conversationId: null,
+    createdAt: '2026-12-23T10:00:00Z',
+    ...partial,
+  } as AgentSessionRuntimeState;
+}
+
+describe('workspaceSidebarState & workspaceSidebarAdapter (Sidebar Vlad v4 without Files)', () => {
+  it('enforces the canonical 5 sections and 4 project sub-groups without Files', () => {
+    expect(WORKSPACE_SIDEBAR_SECTIONS).toEqual([
+      'chats',
+      'agents',
+      'projects',
+      'automations',
+      'orchestra',
+    ]);
+    expect(WORKSPACE_PROJECT_GROUP_ORDER).toEqual([
+      'agent',
+      'automation',
+      'chat',
+      'orchestra',
+    ]);
+  });
+
+  it('enforces status priority: error > working > unseen and preserves error when selected', () => {
+    expect(
+      resolveItemStatus({
+        hasError: true,
+        isWorking: true,
+        hasUnseenResult: true,
+        isSelected: true,
+      })
+    ).toEqual({ working: false, signal: 'error' });
+
+    expect(
+      resolveItemStatus({
+        hasError: false,
+        isWorking: true,
+        hasUnseenResult: true,
+        isSelected: false,
+      })
+    ).toEqual({ working: true, signal: null });
+
+    expect(
+      resolveItemStatus({
+        hasError: false,
+        isWorking: false,
+        resultSignature: 'sig-2',
+        seenSignature: 'sig-1',
+        isSelected: false,
+      })
+    ).toEqual({ working: false, signal: 'unseen' });
+
+    expect(
+      resolveItemStatus({
+        hasError: false,
+        isWorking: false,
+        resultSignature: 'sig-2',
+        seenSignature: 'sig-1',
+        isSelected: true,
+      })
+    ).toEqual({ working: false, signal: null });
+  });
+
+  it('builds 5-section model without duplicating project items, enforces Orchestra hasAgent gate and connection/access rules', () => {
+    const projects: ChatProject[] = [
+      makeProject({ id: 'p_local', name: 'TRD Builders', shared: false, member_count: 1 }),
+      makeProject({ id: 'p_cloud', name: 'Studio North', shared: true, member_count: 3 }),
+      makeProject({ id: 'p_empty', name: 'KS Renovation', shared: true, member_count: 2 }),
+    ];
+
+    const localAgents: AgentSessionRuntimeState[] = [
+      makeLocalAgent({
+        id: 'ag_local',
+        title: 'trdbuilders.com',
+        project: { path: '/tmp/trd', name: 'trdbuilders.com', type: 'local' } as never,
+        activeRunId: 'run-1',
+        conversationId: 'conv_owned_by_agent',
+      }),
+    ];
+
+    const liveAgents: RichLiveAgent[] = [
+      {
+        id: 'ag_cloud',
+        state: 'idle',
+        session_id: 'ag_cloud',
+        label: 'Cloud Researcher',
+        locality: 'cloud',
+        busy: false,
+      } as RichLiveAgent,
+      {
+        id: 'ag_loose',
+        state: 'idle',
+        session_id: 'ag_loose',
+        label: 'Loose Agent',
+        locality: 'cloud',
+        busy: false,
+      } as RichLiveAgent,
+    ];
+
+    const conversations: ConversationInfo[] = [
+      makeConv({ id: 'conv_owned_by_agent', title: 'Should not duplicate' }),
+      makeConv({ id: 'c_proj', title: 'Estimate discussion', project_id: 'p_empty' }),
+      makeConv({ id: 'c_loose', title: 'Loose Idea', project_id: null }),
+    ];
+
+    const automations = [
+      { id: 'auto_1', name: 'Morning Digest', last_status: 'ok' } as unknown as AutomationItem,
+      { id: 'auto_2', name: 'Site Audit', last_status: 'failed' } as unknown as AutomationItem,
+    ];
+
+    const orchestraRooms = [
+      { room: 'orch_1', name: 'Meeting Protocol', status: 'error' } as unknown as OrchestraRoom,
+    ];
+
+    const prefs = {
+      ...createDefaultWorkspaceSidebarPrefs(),
+      automationProjectMap: { auto_2: 'p_local' },
+      orchestraProjectMap: { orch_1: 'p_local' },
+    };
+
+    const model = buildWorkspaceSidebarModel({
+      projects,
+      conversations,
+      localAgents,
+      liveAgents,
+      automations,
+      orchestraRooms,
+      agentProjectMap: {
+        ag_local: 'p_local',
+        ag_cloud: 'p_cloud',
+      },
+      prefs,
+    });
+
+    // Global sections hold only unassigned items (and agent-owned conversation is not duplicated)
+    expect(model.chats.map((c) => c.id)).toEqual(['c_loose']);
+    expect(model.agents.map((a) => a.id)).toEqual(['ag_loose']);
+    expect(model.automations.map((a) => a.id)).toEqual(['auto_1']);
+    expect(model.orchestra).toEqual([]);
+
+    const trd = model.projects.find((p) => p.id === 'p_local')!;
+    const studio = model.projects.find((p) => p.id === 'p_cloud')!;
+    const ks = model.projects.find((p) => p.id === 'p_empty')!;
+
+    expect(trd.connection).toBe('local');
+    expect(trd.memberCount).toBe(0);
+    expect(trd.hasAgent).toBe(true);
+    expect(canAddOrchestraToProject(trd)).toBe(true);
+    expect(trd.groups.map((g) => g.kind)).toEqual(['agent', 'automation', 'orchestra']);
+    expect(trd.groups[0].items[0].working).toBe(true);
+    expect(trd.groups[1].items[0].signal).toBe('error');
+    expect(trd.groups[2].items[0].signal).toBe('error');
+
+    expect(studio.connection).toBe('cloud');
+    expect(studio.memberCount).toBe(3);
+    expect(canAddOrchestraToProject(studio)).toBe(true);
+
+    expect(ks.connection).toBeNull();
+    expect(ks.memberCount).toBe(2);
+    expect(ks.hasAgent).toBe(false);
+    expect(canAddOrchestraToProject(ks)).toBe(false);
+    expect(ks.groups.map((g) => g.kind)).toEqual(['chat']);
+
+    expect(canAddAnyOrchestra(model.projects)).toBe(true);
+    expect(canAddAnyOrchestra([ks])).toBe(false);
+
+    // Search & Add Existing & Breadcrumbs
+    expect(searchWorkspaceItems('audit', model).map((h) => h.id)).toEqual(['auto_2']);
+    expect(
+      listAssignableExistingItems('p_local', model)
+        .map((x) => `${x.id}@${x.sourceLabel}`)
+    ).toContain('c_loose@Chats');
+    expect(
+      listAssignableExistingItems('p_local', model).some((x) => x.currentProjectId === 'p_local')
+    ).toBe(false);
+
+    expect(
+      buildWorkspaceBreadcrumbs({ kind: 'project_board', id: 'p_cloud', projectId: 'p_cloud' }, model).map(
+        (b) => b.label
+      )
+    ).toEqual(['Home', 'Studio North']);
+    expect(
+      buildWorkspaceBreadcrumbs({ kind: 'chat', id: 'c_proj', projectId: 'p_empty' }, model).map(
+        (b) => b.label
+      )
+    ).toEqual(['KS Renovation', 'Estimate discussion']);
+    expect(
+      buildWorkspaceBreadcrumbs({ kind: 'chat', id: 'c_loose', projectId: null }, model).map(
+        (b) => b.label
+      )
+    ).toEqual(['Loose Idea']);
+  });
+
+  it('reorders items manually within scope and preserves new items at the top', () => {
+    const scopeKey = makeOrderScopeKey({ type: 'projects' });
+    expect(scopeKey).toBe('projects');
+
+    const moved = reorderIds(['a', 'b', 'c'], 'c', 'a', 'before');
+    expect(moved).toEqual(['c', 'a', 'b']);
+    expect(reorderIds(['a', 'b', 'c'], 'a', 'b', 'before')).toBeNull();
+
+    const applied = applyManualOrder(
+      [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'new_item' }],
+      moved
+    );
+    expect(applied.map((x) => x.id)).toEqual(['new_item', 'c', 'a', 'b']);
+
+    let prefs = createDefaultWorkspaceSidebarPrefs();
+    prefs = updateManualOrder(prefs, scopeKey, moved!);
+    expect(prefs.manualOrders[scopeKey]).toEqual(['c', 'a', 'b']);
+  });
+
+  it('round-trips composer modes, model tiers, sidebar width clamping (240..480, default 346), and immutable pref updaters', () => {
+    expect(WORKSPACE_SIDEBAR_DEFAULT_WIDTH).toBe(346);
+    expect(toWorkspaceComposerMode('default', false)).toBe('default');
+    expect(toWorkspaceComposerMode('plan', false)).toBe('plan');
+    expect(toWorkspaceComposerMode('autopilot', false)).toBe('autopilot');
+    expect(toWorkspaceComposerMode('autopilot', true)).toBe('no_asking');
+
+    expect(fromWorkspaceComposerMode('plan')).toEqual({ agentMode: 'plan', noAsking: false });
+    expect(fromWorkspaceComposerMode('no_asking')).toEqual({ agentMode: 'autopilot', noAsking: true });
+
+    expect(toWorkspaceComposerModel('')).toBe('auto');
+    expect(toWorkspaceComposerModel('webbeesmart')).toBe('smart');
+    expect(toWorkspaceComposerModel('supersmart')).toBe('super');
+    expect(toWorkspaceComposerModel('ultrasmart')).toBe('ultra');
+    expect(fromWorkspaceComposerModel('auto')).toBe('');
+    expect(fromWorkspaceComposerModel('smart')).toBe('webbeesmart');
+    expect(fromWorkspaceComposerModel('super')).toBe('supersmart');
+    expect(fromWorkspaceComposerModel('ultra')).toBe('ultrasmart');
+
+    expect(clampSidebarWidth(100)).toBe(240);
+    expect(clampSidebarWidth(900)).toBe(480);
+    expect(clampSidebarWidth(346.4)).toBe(346);
+
+    let prefs = createDefaultWorkspaceSidebarPrefs();
+    prefs = toggleSectionClosed(prefs, 'chats');
+    expect(prefs.closedSections.chats).toBe(true);
+    prefs = toggleProjectClosed(prefs, 'proj_1');
+    expect(prefs.closedProjects.proj_1).toBe(true);
+    prefs = toggleProjectGroupClosed(prefs, 'proj_1', 'agent');
+    expect(prefs.closedGroups['proj_1:agent']).toBe(true);
+    prefs = markItemSignatureSeen(prefs, 'agent', 'ag_1', 'sig-9');
+    expect(prefs.seenSignatures['agent:ag_1']).toBe('sig-9');
+  });
+
+  it('plans intuitive drag-and-drop across chats, projects, and global sections without invalid drops', () => {
+    // 1. Project reordering
+    expect(
+      resolveWorkspaceDropPlan(
+        { type: 'project', id: 'p2' },
+        { type: 'project-row', projectId: 'p1', position: 'before' }
+      )
+    ).toEqual({ action: 'reorder-project', draggedId: 'p2', targetId: 'p1', position: 'before' });
+    // Dropping a project inside another project or onto itself is disallowed
+    expect(
+      resolveWorkspaceDropPlan(
+        { type: 'project', id: 'p2' },
+        { type: 'project-row', projectId: 'p1', position: 'inside' }
+      )
+    ).toBeNull();
+    expect(
+      resolveWorkspaceDropPlan(
+        { type: 'project', id: 'p1' },
+        { type: 'project-row', projectId: 'p1', position: 'after' }
+      )
+    ).toBeNull();
+
+    // 2. Global chat -> project row (drop inside project)
+    expect(
+      resolveWorkspaceDropPlan(
+        { type: 'item', kind: 'chat', id: 'c_loose', sourceProjectId: null },
+        { type: 'project-row', projectId: 'p1', position: 'inside' }
+      )
+    ).toEqual({
+      action: 'move-item-to-project',
+      kind: 'chat',
+      draggedId: 'c_loose',
+      targetProjectId: 'p1',
+    });
+
+    // 3. Project chat -> same project row is a no-op
+    expect(
+      resolveWorkspaceDropPlan(
+        { type: 'item', kind: 'chat', id: 'c_p1', sourceProjectId: 'p1' },
+        { type: 'project-row', projectId: 'p1', position: 'inside' }
+      )
+    ).toBeNull();
+
+    // 4. Same-scope chat reorder
+    expect(
+      resolveWorkspaceDropPlan(
+        { type: 'item', kind: 'chat', id: 'c2', sourceProjectId: 'p1' },
+        { type: 'item-row', kind: 'chat', id: 'c1', projectId: 'p1', position: 'before' }
+      )
+    ).toEqual({
+      action: 'reorder-item',
+      kind: 'chat',
+      projectId: 'p1',
+      draggedId: 'c2',
+      targetId: 'c1',
+      position: 'before',
+    });
+
+    // 5. Cross-project chat drop onto another chat row -> moves & positions relative to anchor
+    expect(
+      resolveWorkspaceDropPlan(
+        { type: 'item', kind: 'chat', id: 'c_loose', sourceProjectId: null },
+        { type: 'item-row', kind: 'chat', id: 'c_p1', projectId: 'p1', position: 'after' }
+      )
+    ).toEqual({
+      action: 'move-item-to-project',
+      kind: 'chat',
+      draggedId: 'c_loose',
+      targetProjectId: 'p1',
+      anchorItemId: 'c_p1',
+      position: 'after',
+    });
+
+    // 6. Mismatched item kind drop onto another kind row inside different project -> moves to that project cleanly
+    expect(
+      resolveWorkspaceDropPlan(
+        { type: 'item', kind: 'chat', id: 'c_loose', sourceProjectId: null },
+        { type: 'item-row', kind: 'agent', id: 'ag_1', projectId: 'p1', position: 'before' }
+      )
+    ).toEqual({
+      action: 'move-item-to-project',
+      kind: 'chat',
+      draggedId: 'c_loose',
+      targetProjectId: 'p1',
+    });
+
+    // 7. Project chat -> global Chats section (unassign from project)
+    expect(
+      resolveWorkspaceDropPlan(
+        { type: 'item', kind: 'chat', id: 'c_p1', sourceProjectId: 'p1' },
+        { type: 'global-section', kind: 'chat' }
+      )
+    ).toEqual({
+      action: 'move-item-to-project',
+      kind: 'chat',
+      draggedId: 'c_p1',
+      targetProjectId: null,
+    });
+    // Dropping a chat onto global Agents section is disallowed
+    expect(
+      resolveWorkspaceDropPlan(
+        { type: 'item', kind: 'chat', id: 'c_p1', sourceProjectId: 'p1' },
+        { type: 'global-section', kind: 'agent' }
+      )
+    ).toBeNull();
+
+    // 8. insertIdRelative & ensureProjectAndGroupOpen helpers
+    expect(insertIdRelative(['a', 'b'], 'c', 'a', 'after')).toEqual(['a', 'c', 'b']);
+    expect(insertIdRelative(['a', 'b'], 'c', 'a', 'before')).toEqual(['c', 'a', 'b']);
+
+    let prefs = createDefaultWorkspaceSidebarPrefs();
+    prefs = toggleSectionClosed(prefs, 'projects');
+    prefs = toggleProjectClosed(prefs, 'p1');
+    prefs = toggleProjectGroupClosed(prefs, 'p1', 'chat');
+    const opened = ensureProjectAndGroupOpen(prefs, 'p1', 'chat');
+    expect(opened.closedSections.projects).toBe(false);
+    expect(opened.closedProjects.p1).toBe(false);
+    expect(opened.closedGroups['p1:chat']).toBe(false);
+  });
+});
