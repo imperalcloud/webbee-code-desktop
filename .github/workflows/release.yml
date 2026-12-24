@@ -184,11 +184,52 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Import Apple Developer ID certificate (if configured)
+        id: apple_cert
+        if: ${{ secrets.APPLE_SIGNING_CERTIFICATE_BASE64 != '' }}
+        env:
+          APPLE_SIGNING_CERTIFICATE_BASE64: ${{ secrets.APPLE_SIGNING_CERTIFICATE_BASE64 }}
+          APPLE_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_SIGNING_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="${RUNNER_TEMP}/app-signing.keychain-db"
+          KEYCHAIN_PASS=$(openssl rand -base64 32)
+          CERT_PATH="${RUNNER_TEMP}/dev-id.p12"
+
+          printf '%s' "${APPLE_SIGNING_CERTIFICATE_BASE64}" | base64 --decode > "${CERT_PATH}"
+          security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+          security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security import "${CERT_PATH}" -P "${APPLE_SIGNING_CERTIFICATE_PASSWORD}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security list-keychains -d user -s "${KEYCHAIN_PATH}" $(security list-keychains -d user | tr -d '"')
+          rm -f "${CERT_PATH}"
+
+          IDENTITY="${APPLE_SIGNING_IDENTITY}"
+          if [ -z "${IDENTITY}" ]; then
+            IDENTITY=$(security find-identity -v -p codesigning "${KEYCHAIN_PATH}" | awk -F'"' '/Developer ID Application:/ {print $2; exit}')
+          fi
+          if [ -z "${IDENTITY}" ]; then
+            echo "::error::Developer ID Application identity not found in imported certificate."
+            exit 1
+          fi
+          echo "Using signing identity: ${IDENTITY}"
+          echo "keychain=${KEYCHAIN_PATH}" >> "$GITHUB_OUTPUT"
+          echo "identity=${IDENTITY}" >> "$GITHUB_OUTPUT"
+
       - name: Build macOS .app bundle
         run: pnpm tauri build --bundles app --target ${{ matrix.target }}
 
-      - name: Sign .app, package .app.tar.gz and .dmg installer
+      - name: Sign, notarize & package .app.tar.gz and .dmg installer
+        env:
+          SIGNING_IDENTITY: ${{ steps.apple_cert.outputs.identity }}
+          SIGNING_KEYCHAIN: ${{ steps.apple_cert.outputs.keychain }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: |
+          set -euo pipefail
           mkdir -p dist-release
           BUNDLE_DIR="src-tauri/target/${{ matrix.target }}/release/bundle/macos"
           APP_PATH="${BUNDLE_DIR}/Webbee Desktop.app"
@@ -196,9 +237,43 @@ jobs:
             echo "::error::Expected macOS app bundle not found at ${APP_PATH}"
             exit 1
           fi
-          codesign --force --deep --sign - "${APP_PATH}"
+
+          API_KEY_FILE=""
+          if [ -n "${APPLE_API_KEY_BASE64}" ] && [ -n "${APPLE_API_KEY_ID}" ] && [ -n "${APPLE_API_ISSUER_ID}" ]; then
+            API_KEY_FILE="${RUNNER_TEMP}/AuthKey_${APPLE_API_KEY_ID}.p8"
+            printf '%s' "${APPLE_API_KEY_BASE64}" | base64 --decode > "${API_KEY_FILE}"
+            chmod 600 "${API_KEY_FILE}"
+          fi
+
+          if [ -n "${SIGNING_IDENTITY}" ]; then
+            echo "Signing .app with Developer ID (Hardened Runtime + timestamp)..."
+            codesign --force --deep --options runtime --timestamp \
+              --keychain "${SIGNING_KEYCHAIN}" \
+              --sign "${SIGNING_IDENTITY}" \
+              "${APP_PATH}"
+            codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+
+            if [ -n "${API_KEY_FILE}" ]; then
+              echo "Notarizing .app bundle..."
+              APP_ZIP="${RUNNER_TEMP}/Webbee-Desktop-${{ matrix.platform_key }}.zip"
+              ditto -c -k --keepParent "${APP_PATH}" "${APP_ZIP}"
+              xcrun notarytool submit "${APP_ZIP}" \
+                --key "${API_KEY_FILE}" \
+                --key-id "${APPLE_API_KEY_ID}" \
+                --issuer "${APPLE_API_ISSUER_ID}" \
+                --wait
+              rm -f "${APP_ZIP}"
+              xcrun stapler staple "${APP_PATH}"
+              xcrun stapler validate "${APP_PATH}"
+            fi
+          else
+            echo "::warning::APPLE_SIGNING_CERTIFICATE_BASE64 not set — falling back to ad-hoc codesign."
+            codesign --force --deep --sign - "${APP_PATH}"
+          fi
+
           tar -C "${BUNDLE_DIR}" -czf "dist-release/Webbee-Desktop-${{ matrix.platform_key }}.app.tar.gz" "Webbee Desktop.app"
 
+          DMG_PATH="dist-release/Webbee-Desktop-${{ matrix.platform_key }}.dmg"
           DMG_STAGE="dist-release/dmg-stage-${{ matrix.platform_key }}"
           rm -rf "${DMG_STAGE}"
           mkdir -p "${DMG_STAGE}"
@@ -208,10 +283,39 @@ jobs:
             -volname "Webbee Desktop" \
             -srcfolder "${DMG_STAGE}" \
             -ov -format UDZO \
-            "dist-release/Webbee-Desktop-${{ matrix.platform_key }}.dmg"
+            "${DMG_PATH}"
           rm -rf "${DMG_STAGE}"
 
+          if [ -n "${SIGNING_IDENTITY}" ]; then
+            echo "Signing .dmg with Developer ID..."
+            codesign --force --timestamp \
+              --keychain "${SIGNING_KEYCHAIN}" \
+              --sign "${SIGNING_IDENTITY}" \
+              "${DMG_PATH}"
+            codesign --verify --verbose=2 "${DMG_PATH}"
+
+            if [ -n "${API_KEY_FILE}" ]; then
+              echo "Notarizing & stapling .dmg..."
+              xcrun notarytool submit "${DMG_PATH}" \
+                --key "${API_KEY_FILE}" \
+                --key-id "${APPLE_API_KEY_ID}" \
+                --issuer "${APPLE_API_ISSUER_ID}" \
+                --wait
+              xcrun stapler staple "${DMG_PATH}"
+              xcrun stapler validate "${DMG_PATH}"
+              spctl --assess -vv --type open --context context:primary-signature "${DMG_PATH}" || true
+            fi
+          fi
+
           ls -lh dist-release/
+
+      - name: Clean up Apple signing keychain & API key
+        if: always()
+        run: |
+          if [ -n "${{ steps.apple_cert.outputs.keychain }}" ]; then
+            security delete-keychain "${{ steps.apple_cert.outputs.keychain }}" || true
+          fi
+          rm -f "${RUNNER_TEMP}"/AuthKey_*.p8 "${RUNNER_TEMP}/dev-id.p12" || true
 
       - uses: actions/upload-artifact@v4
         with:

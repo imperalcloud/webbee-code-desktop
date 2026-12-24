@@ -414,15 +414,15 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					7587F70CC428DF0A13B5DB5F = {
-						DevelopmentTeam = 936AM43HV2;
+						DevelopmentTeam = LU466GBQ98;
 						ProvisioningStyle = Automatic;
 					};
 					96BFE11BEE83E9BA8F7CBD01 = {
-						DevelopmentTeam = 936AM43HV2;
+						DevelopmentTeam = LU466GBQ98;
 						ProvisioningStyle = Automatic;
 					};
 					D792E1FF041452FCAC9F96A7 = {
-						DevelopmentTeam = 936AM43HV2;
+						DevelopmentTeam = LU466GBQ98;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -546,7 +546,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = 936AM43HV2;
+				DEVELOPMENT_TEAM = LU466GBQ98;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = WebbeeIsland/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
@@ -569,7 +569,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = 936AM43HV2;
+				DEVELOPMENT_TEAM = LU466GBQ98;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = WebbeeWatch/Info.plist;
 				PRODUCT_BUNDLE_IDENTIFIER = io.imperal.webbee.watchkitapp;
@@ -594,7 +594,7 @@
 				CODE_SIGN_ENTITLEMENTS = "webbee-code-desktop_iOS/webbee-code-desktop_iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = 936AM43HV2;
+				DEVELOPMENT_TEAM = LU466GBQ98;
 				ENABLE_BITCODE = NO;
 				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -623,7 +623,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = 936AM43HV2;
+				DEVELOPMENT_TEAM = LU466GBQ98;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = WebbeeWatch/Info.plist;
 				PRODUCT_BUNDLE_IDENTIFIER = io.imperal.webbee.watchkitapp;
@@ -704,7 +704,7 @@
 				CODE_SIGN_ENTITLEMENTS = "webbee-code-desktop_iOS/webbee-code-desktop_iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = 936AM43HV2;
+				DEVELOPMENT_TEAM = LU466GBQ98;
 				ENABLE_BITCODE = NO;
 				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -733,7 +733,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = 936AM43HV2;
+				DEVELOPMENT_TEAM = LU466GBQ98;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = WebbeeIsland/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
