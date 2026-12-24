@@ -5,14 +5,19 @@
  * plus Search, Add-Existing, and Breadcrumb projections for the 4-zone Workspace Shell.
  */
 
-import type {
-  AutomationItem,
-  ConversationInfo,
-  OrchestraRoom,
+import {
+  isPersonChat,
+  type AutomationItem,
+  type CloudShareRecord,
+  type ConversationInfo,
+  type OrchestraRoom,
 } from '@imperal/ui-kit/work';
-import type { AgentSessionRuntimeState } from '../features/conversations/agentSessionsStore';
+import {
+  agentCloudId,
+  type AgentSessionRuntimeState,
+} from '../features/conversations/agentSessionsStore';
 import type { ChatProject } from '../features/conversations/chatProjectsStore';
-import type { RichLiveAgent } from './liveAgents';
+import { resolveAgentCategory, type RichLiveAgent } from './liveAgents';
 import { parseRoutineDisplay } from './projectRoutines';
 import {
   WORKSPACE_PROJECT_GROUP_ORDER,
@@ -38,6 +43,7 @@ export interface WorkspaceSidebarAdapterInput {
   liveAgents?: readonly RichLiveAgent[];
   automations?: readonly AutomationItem[];
   orchestraRooms?: readonly OrchestraRoom[];
+  shares?: readonly CloudShareRecord[];
   conversationProjectMap?: Readonly<Record<string, string>>;
   agentProjectMap?: Readonly<Record<string, string>>;
   projectMemberCounts?: Readonly<Record<string, number>>;
@@ -120,11 +126,11 @@ function resolveStatusForItem(
   input: WorkspaceSidebarAdapterInput,
   kind: WorkspaceItemKind,
   id: string,
-  opts: { hasError?: boolean; isWorking?: boolean; resultSignature?: string }
+  opts: { hasError?: boolean; isWorking?: boolean; hasUnseenResult?: boolean; resultSignature?: string }
 ): { working: boolean; signal: WorkspaceItemSignal } {
   const key = makeItemKey(kind, id);
   const hasError = Boolean(opts.hasError || input.errorItemKeys?.has(key));
-  const hasUnseenResult = Boolean(input.unseenItemKeys?.has(key));
+  const hasUnseenResult = Boolean(opts.hasUnseenResult || input.unseenItemKeys?.has(key));
   const seenSignature = input.prefs.seenSignatures[key];
   return resolveItemStatus({
     hasError,
@@ -195,14 +201,80 @@ function inferProjectMemberCount(
   return 0;
 }
 
+function isNonAgentSharedEntry(live: RichLiveAgent, validProjectIds: ReadonlySet<string>): boolean {
+  const isShared = live.category === 'shared' || live.access?.kind === 'shared';
+  if (!isShared) return false;
+  const rtype = (
+    live.resource_type ||
+    (typeof live.limits?.resource_type === 'string' ? live.limits.resource_type : '') ||
+    (typeof live.access?.limits?.resource_type === 'string' ? live.access.limits.resource_type : '') ||
+    live.surface ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
+  if (rtype === 'project' || rtype === 'conversation' || rtype === 'account' || rtype === 'file') {
+    return true;
+  }
+  const sid = readStr(live, 'session_id', 'conversation_id', 'id');
+  if (sid && validProjectIds.has(sid)) return true;
+  return false;
+}
+
+function resolveIncomingAgentShare(
+  live: RichLiveAgent,
+  id: string,
+  shares: readonly CloudShareRecord[] | undefined
+): CloudShareRecord | undefined {
+  if (!shares?.length) return undefined;
+  const shareId = (live.share_id || '').trim();
+  return shares.find(
+    (s) =>
+      s.direction === 'incoming' &&
+      !['revoked', 'declined', 'expired'].includes(String(s.status || '')) &&
+      ((shareId && s.id === shareId) || (s.resource_type === 'agent' && s.resource_id === id))
+  );
+}
+
+function looksLikeGatewayFallbackTitle(title: string): boolean {
+  return /^(agent|project|conversation|account|file):[A-Za-z0-9_-]{6,}$/i.test(title.trim());
+}
+
 export function buildWorkspaceSidebarModel(
   input: WorkspaceSidebarAdapterInput
 ): WorkspaceSidebarModel {
   const validProjectIds = new Set(input.projects.map((p) => p.id));
+  const syntheticProjects = new Map<string, ChatProject>();
   const itemsByProject = new Map<string, Record<WorkspaceItemKind, WorkspaceSidebarItem[]>>();
   for (const p of input.projects) {
     itemsByProject.set(p.id, { agent: [], automation: [], chat: [], orchestra: [] });
   }
+
+  /**
+   * Partial project view (#13): when a user receives a share for an individual chat or agent
+   * that belongs to a project they are not a full member of, create a lightweight read-only
+   * project container so they see the project and ONLY the items shared with them.
+   */
+  const ensurePartialProject = (
+    rawProjectId: string | null | undefined,
+    hintName?: string | null
+  ): string | null => {
+    const pid = String(rawProjectId || '').trim();
+    if (!pid) return null;
+    if (validProjectIds.has(pid)) return pid;
+    if (!syntheticProjects.has(pid)) {
+      const fallbackName = (hintName || '').trim() || `Shared project · ${pid.slice(-6)}`;
+      syntheticProjects.set(pid, {
+        id: pid,
+        name: fallbackName,
+        role: 'viewer',
+        shared: true,
+        createdAt: new Date(0).toISOString(),
+      });
+      itemsByProject.set(pid, { agent: [], automation: [], chat: [], orchestra: [] });
+    }
+    return pid;
+  };
 
   const globalChats: WorkspaceSidebarItem[] = [];
   const globalAgents: WorkspaceSidebarItem[] = [];
@@ -225,26 +297,56 @@ export function buildWorkspaceSidebarModel(
 
   // 1. Agents (local desktop agents + deduplicated live remote/cloud/terminal/MCP agents)
   const seenAgentIds = new Set<string>();
+  const seenAgentTails = new Set<string>();
   const agentConversationIds = new Set<string>();
 
+  const rememberAgentId = (rawId: string | null | undefined) => {
+    const trimmed = (rawId || '').trim();
+    if (!trimmed) return;
+    seenAgentIds.add(trimmed);
+    const tail = trimmed.split('-').pop() || '';
+    if (tail.length >= 8 && tail !== trimmed) seenAgentTails.add(tail);
+  };
+
+  const isKnownAgentId = (rawId: string | null | undefined): boolean => {
+    const trimmed = (rawId || '').trim();
+    if (!trimmed) return false;
+    if (seenAgentIds.has(trimmed)) return true;
+    const tail = trimmed.split('-').pop() || '';
+    if (tail.length >= 8 && tail !== trimmed && seenAgentTails.has(tail)) return true;
+    return false;
+  };
+
   for (const agent of input.localAgents) {
-    seenAgentIds.add(agent.id);
-    if (agent.conversationId) agentConversationIds.add(agent.conversationId);
+    const cloudId = agentCloudId(agent);
+    rememberAgentId(agent.id);
+    rememberAgentId(agent.remoteSessionId);
+    rememberAgentId(agent.activeRunId);
+    rememberAgentId(cloudId);
+    if (agent.conversationId) {
+      agentConversationIds.add(agent.conversationId);
+      rememberAgentId(agent.conversationId);
+    }
 
     const projectId = normalizeProjectId(
       input.agentProjectMap?.[agent.id] ||
+        (cloudId ? input.agentProjectMap?.[cloudId] : undefined) ||
+        (agent.remoteSessionId ? input.agentProjectMap?.[agent.remoteSessionId] : undefined) ||
+        (agent.activeRunId ? input.agentProjectMap?.[agent.activeRunId] : undefined) ||
         (agent.conversationId ? input.conversationProjectMap?.[agent.conversationId] : undefined) ||
         readStr(agent, 'projectId', 'project_id'),
       validProjectIds
     );
     const isLocal = Boolean(agent.project?.path || agent.kind === 'local');
-    const isWorking = Boolean(agent.activeRunId);
+    const isWorking = Boolean(agent.running);
     const hasError = Boolean(readStr(agent, 'lastError', 'error'));
+    const hasWaiting = Boolean(agent.pendingConfirm);
     const updatedAtMs = parseTimestampMs(readStr(agent, 'updatedAt', 'createdAt'));
     const sig = updatedAtMs ? String(updatedAtMs) : String(agent.timeline?.length || 0);
     const status = resolveStatusForItem(input, 'agent', agent.id, {
       hasError,
       isWorking,
+      hasUnseenResult: hasWaiting,
       resultSignature: sig,
     });
 
@@ -259,47 +361,81 @@ export function buildWorkspaceSidebarModel(
       subtitle: agent.project?.name || undefined,
       entityId: agent.id,
       isLocal,
+      waitingQuestion: hasWaiting,
       updatedAtMs,
     });
   }
 
   for (const live of input.liveAgents || []) {
     const id = readStr(live, 'session_id', 'conversation_id', 'id');
-    if (!id || seenAgentIds.has(id)) continue;
+    if (!id || isKnownAgentId(id)) continue;
     const convId = readStr(live, 'conversation_id');
-    if (convId && agentConversationIds.has(convId)) continue;
+    if (convId && (agentConversationIds.has(convId) || isKnownAgentId(convId))) continue;
+    // Gateway /v1/agents/live-sessions includes incoming shares of all resource types (project/conversation/account/file):
+    // only real agents belong in the Agents section; shared projects/conversations render in their own sections.
+    if (isNonAgentSharedEntry(live, validProjectIds)) continue;
+    // Personal 1-on-1 Webbee chats (web/telegram/ios) belong in Chats, never duplicated as Agents.
+    const cat = resolveAgentCategory(live);
+    if (cat === 'cloud' && isPersonChat(live) && !live.tandem && !live.access) continue;
 
-    seenAgentIds.add(id);
+    rememberAgentId(id);
     if (convId) agentConversationIds.add(convId);
 
-    const projectId = detectLiveAgentProjectId(
-      live,
-      input.projects,
-      input.agentProjectMap,
-      validProjectIds
-    );
-    const isWorking = Boolean(live.busy || live.activity_state === 'working');
+    const incomingShare = resolveIncomingAgentShare(live, id, input.shares);
+    const rawLivePid = readStr(live, 'project_id');
+    const projectId =
+      detectLiveAgentProjectId(
+        live,
+        input.projects,
+        input.agentProjectMap,
+        validProjectIds
+      ) ||
+      (rawLivePid ? ensurePartialProject(rawLivePid, readStr(live.projectInfo, 'name') || undefined) : null);
+    const isWorking = Boolean(live.busy || live.activity_state === 'working' || live.state === 'work');
     const rawStatus = readStr(live, 'status').toLowerCase();
-    const hasError = rawStatus === 'error' || rawStatus === 'failed' || rawStatus === 'stopped';
+    const hasError =
+      live.state === 'fail' ||
+      rawStatus === 'error' ||
+      rawStatus === 'failed' ||
+      rawStatus === 'stopped';
+    const hasWaiting = Boolean(
+      live.state === 'wait' ||
+        live.need?.trim() ||
+        (live as unknown as Record<string, unknown>).pending_consent
+    );
     const updatedAtMs = parseTimestampMs(readStr(live, 'updated_at', 'last_active_at'));
-    const sig = updatedAtMs ? String(updatedAtMs) : readStr(live, 'step', 'summary');
+    const sig = updatedAtMs ? String(updatedAtMs) : readStr(live, 'step', 'summary', 'need');
     const status = resolveStatusForItem(input, 'agent', id, {
       hasError,
       isWorking,
+      hasUnseenResult: hasWaiting,
       resultSignature: sig,
     });
+
+    const rawTitle = readStr(live, 'label', 'title', 'name');
+    const resolvedTitle =
+      (incomingShare?.resource_label && (!rawTitle || looksLikeGatewayFallbackTitle(rawTitle))
+        ? incomingShare.resource_label.trim()
+        : rawTitle) ||
+      incomingShare?.resource_label?.trim() ||
+      id;
+    const ownerHint =
+      live.owner_label ||
+      incomingShare?.granted_by_label ||
+      undefined;
 
     pushItem({
       id,
       kind: 'agent',
-      title: readStr(live, 'label', 'title', 'name') || id,
+      title: resolvedTitle,
       projectId,
       working: status.working,
       signal: status.signal,
       resultSignature: sig || undefined,
-      subtitle: live.location_label || live.projectInfo?.name || undefined,
+      subtitle: live.location_label || live.projectInfo?.name || ownerHint || undefined,
       entityId: id,
       isLocal: Boolean(live.is_local_device && live.locality === 'local'),
+      waitingQuestion: hasWaiting,
       updatedAtMs,
     });
   }
@@ -307,10 +443,15 @@ export function buildWorkspaceSidebarModel(
   // 2. Chats (conversations not already represented by an Agent row)
   for (const conv of input.conversations) {
     if (!conv.id || agentConversationIds.has(conv.id)) continue;
-    const projectId = normalizeProjectId(
-      input.conversationProjectMap?.[conv.id] || readStr(conv, 'project_id'),
-      validProjectIds
-    );
+    const rawConvProjectId = input.conversationProjectMap?.[conv.id] || readStr(conv, 'project_id');
+    const isIncomingSharedConv =
+      conv.share_summary?.direction === 'incoming' ||
+      Boolean(readStr(conv, 'owner_id', 'via', 'share_id'));
+    const projectId =
+      normalizeProjectId(rawConvProjectId, validProjectIds) ||
+      (isIncomingSharedConv && rawConvProjectId
+        ? ensurePartialProject(rawConvProjectId, readStr(conv, 'project_name') || undefined)
+        : null);
     const isWorking = Boolean(input.streamingConversationIds?.has(conv.id));
     const hasError = readBool(conv, 'has_error', 'failed');
     const updatedAtMs = parseTimestampMs(readStr(conv, 'updated_at', 'last_message_at'));
@@ -413,8 +554,12 @@ export function buildWorkspaceSidebarModel(
   }
 
   // 5. Projects with non-empty sub-groups in strict WORKSPACE_PROJECT_GROUP_ORDER
+  const allProjects =
+    syntheticProjects.size > 0
+      ? [...input.projects, ...Array.from(syntheticProjects.values())]
+      : input.projects;
   const orderedProjectsRaw = applyManualOrder(
-    input.projects,
+    allProjects,
     input.prefs.manualOrders[makeOrderScopeKey({ type: 'projects' })]
   );
 

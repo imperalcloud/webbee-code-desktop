@@ -49,6 +49,14 @@ pub struct ConversationSummary {
     #[serde(default)]
     pub project_id: Option<String>,
     #[serde(default)]
+    pub owner_id: Option<String>,
+    #[serde(default)]
+    pub my_role: Option<String>,
+    #[serde(default)]
+    pub via: Option<String>,
+    #[serde(default)]
+    pub share_id: Option<String>,
+    #[serde(default)]
     pub share_summary: Option<ConversationShareSummary>,
 }
 
@@ -171,6 +179,10 @@ fn parse_conversation(v: &Value) -> Option<ConversationSummary> {
         .or_else(|| v.get("is_pinned"))
         .and_then(|x| x.as_bool());
     let project_id = first_non_empty_str(v, &["project_id", "folder_id"]);
+    let owner_id = first_non_empty_str(v, &["owner_id", "granted_by"]);
+    let my_role = first_non_empty_str(v, &["my_role", "right", "role"]);
+    let via = first_non_empty_str(v, &["via"]);
+    let share_id = first_non_empty_str(v, &["share_id"]);
     let share_summary = parse_conversation_share_summary(v);
 
     Some(ConversationSummary {
@@ -187,6 +199,10 @@ fn parse_conversation(v: &Value) -> Option<ConversationSummary> {
         preview,
         pinned,
         project_id,
+        owner_id,
+        my_role,
+        via,
+        share_id,
         share_summary,
     })
 }
@@ -378,7 +394,46 @@ pub async fn list_rooms_and_conversations(
         .cloned()
         .unwrap_or_default();
 
-    let parsed: Vec<ConversationSummary> = arr.iter().filter_map(parse_conversation).collect();
+    let mut parsed: Vec<ConversationSummary> = arr.iter().filter_map(parse_conversation).collect();
+
+    // Also include incoming shared conversations (individual chats, shared-project chats, and
+    // account-scoped shares) from GET /v1/conversations/shared (gateway aab2116).
+    let shared_url = format!("{}/v1/conversations/shared", gw);
+    if let Ok(shared_resp) = crate::gateway::send_authed_infallible(&gw, || {
+        client.get(&shared_url).header("Accept", "application/json")
+    })
+    .await
+    {
+        if shared_resp.status().is_success() {
+            if let Ok(shared_raw) = shared_resp.json::<Value>().await {
+                let shared_arr = shared_raw
+                    .as_array()
+                    .or_else(|| shared_raw.get("conversations").and_then(|v| v.as_array()))
+                    .or_else(|| shared_raw.get("items").and_then(|v| v.as_array()))
+                    .or_else(|| shared_raw.get("data").and_then(|v| v.as_array()))
+                    .cloned()
+                    .unwrap_or_default();
+                let mut seen_ids: std::collections::HashSet<String> =
+                    parsed.iter().map(|c| c.id.clone()).collect();
+                for item in &shared_arr {
+                    if let Some(mut conv) = parse_conversation(item) {
+                        if conv.share_summary.is_none() {
+                            conv.share_summary = Some(ConversationShareSummary {
+                                shared: true,
+                                count: 1,
+                                direction: Some("incoming".to_string()),
+                                recipients: Vec::new(),
+                            });
+                        }
+                        if seen_ids.insert(conv.id.clone()) {
+                            parsed.push(conv);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Ok(group_conversations_into_rooms(parsed))
 }
 
@@ -387,17 +442,22 @@ pub async fn get_conversation_messages(
     conversation_id: String,
     gateway_url: Option<String>,
     limit: Option<u32>,
+    owner_id: Option<String>,
 ) -> Result<Vec<ConversationMessage>, String> {
     let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let lim = limit.unwrap_or(80).clamp(1, 250);
-    let url = format!(
-        "{}/v1/conversations/{}/messages?limit={}",
-        gw, conversation_id, lim
-    );
+    let url = format!("{}/v1/conversations/{}/messages", gw, conversation_id);
+    let mut query_params: Vec<(&str, String)> = vec![("limit", lim.to_string())];
+    if let Some(oid) = owner_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        query_params.push(("owner_id", oid));
+    }
 
     let resp = crate::gateway::send_authed_infallible(&gw, || {
-        client.get(&url).header("Accept", "application/json")
+        client
+            .get(&url)
+            .query(&query_params)
+            .header("Accept", "application/json")
     })
     .await
     .map_err(|e| format!("Failed to fetch conversation messages: {}", e))?;
@@ -438,13 +498,27 @@ pub async fn get_conversation_messages(
                 .and_then(|v| v.as_str())
                 .unwrap_or("assistant")
                 .to_string();
-            let content = m
+            let content = match m
                 .get("content")
                 .or_else(|| m.get("text"))
                 .or_else(|| m.get("body"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
+            {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Array(blocks)) => blocks
+                    .iter()
+                    .filter_map(|b| match b {
+                        Value::String(s) => Some(s.as_str()),
+                        Value::Object(obj) => obj
+                            .get("text")
+                            .or_else(|| obj.get("content"))
+                            .and_then(|v| v.as_str()),
+                        _ => None,
+                    })
+                    .filter(|s| !s.trim().is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
+                _ => String::new(),
+            };
             ConversationMessage {
                 id,
                 role,
@@ -627,6 +701,7 @@ pub fn build_desktop_chat_send_payload(
     conversation_id: Option<&str>,
     ext_id: Option<&str>,
     attachments: Option<Value>,
+    owner_id: Option<&str>,
 ) -> Value {
     let mut body = json!({
         "text": text,
@@ -639,19 +714,28 @@ pub fn build_desktop_chat_send_payload(
         {
             obj.insert("conversation_id".to_string(), Value::String(cid.to_string()));
         }
-        if let Some(eid) = ext_id.map(str::trim).filter(|s| is_valid_ext_id(s)) {
-            obj.insert("ext_id".to_string(), Value::String(eid.to_string()));
+        let clean_owner = owner_id
+            .map(str::trim)
+            .filter(|s| is_valid_conversation_id(s));
+        if let Some(oid) = clean_owner {
+            obj.insert("owner_id".to_string(), Value::String(oid.to_string()));
         }
-        if let Some(att) = attachments {
-            if let Some(arr) = att.as_array() {
-                let valid_items: Vec<Value> = arr
-                    .iter()
-                    .filter(|v| v.is_object())
-                    .take(20)
-                    .cloned()
-                    .collect();
-                if !valid_items.is_empty() {
-                    obj.insert("attachments".to_string(), Value::Array(valid_items));
+        // Gateway forbids ext_id and attachments when acting as a shared member (owner_id set).
+        if clean_owner.is_none() {
+            if let Some(eid) = ext_id.map(str::trim).filter(|s| is_valid_ext_id(s)) {
+                obj.insert("ext_id".to_string(), Value::String(eid.to_string()));
+            }
+            if let Some(att) = attachments {
+                if let Some(arr) = att.as_array() {
+                    let valid_items: Vec<Value> = arr
+                        .iter()
+                        .filter(|v| v.is_object())
+                        .take(20)
+                        .cloned()
+                        .collect();
+                    if !valid_items.is_empty() {
+                        obj.insert("attachments".to_string(), Value::Array(valid_items));
+                    }
                 }
             }
         }
@@ -690,6 +774,7 @@ pub async fn chat_send_message(
     voice_mode: Option<String>,
     gateway_url: Option<String>,
     idempotency_key: Option<String>,
+    owner_id: Option<String>,
 ) -> Result<ChatSendResponse, String> {
     // one key for every try of this one message (network spec 10c): the gateway runs a repeated key only once
     let idem = idempotency_key
@@ -708,6 +793,7 @@ pub async fn chat_send_message(
         conversation_id.as_deref(),
         ext_id.as_deref(),
         attachments,
+        owner_id.as_deref(),
     );
 
     let mut active_body = body;
@@ -787,10 +873,13 @@ pub async fn chat_send_message(
 
     let err_msg = payload
         .get("detail")
-        .and_then(|v| v.as_str())
-        .or_else(|| payload.get("error").and_then(|v| v.as_str()))
-        .or_else(|| payload.get("message").and_then(|v| v.as_str()))
-        .map(String::from)
+        .and_then(|v| {
+            v.as_str()
+                .map(String::from)
+                .or_else(|| v.get("message").and_then(|m| m.as_str()).map(String::from))
+        })
+        .or_else(|| payload.get("error").and_then(|v| v.as_str()).map(String::from))
+        .or_else(|| payload.get("message").and_then(|v| v.as_str()).map(String::from))
         .unwrap_or_else(|| format!("Gateway HTTP {}", status));
 
     Ok(ChatSendResponse {
@@ -2223,13 +2312,23 @@ pub fn parse_cloud_share(v: &Value) -> Option<CloudShareRecord> {
         .unwrap_or_else(|| "conversation".to_string());
     let resource_id = first_non_empty_str(v, &["resource_id", "target_id"])?;
     let resource_label = first_non_empty_str(v, &["resource_label", "resource_name", "title"]);
-    let grantee_kind = first_non_empty_str(v, &["grantee_kind", "recipient_kind", "kind"])
+    let grantee_kind = first_non_empty_str(v, &["grantee_kind", "grantee_type", "recipient_kind", "kind"])
         .map(|k| if k.eq_ignore_ascii_case("agent") { "agent".to_string() } else { "user".to_string() })
         .unwrap_or_else(|| "user".to_string());
-    let grantee_id = first_non_empty_str(v, &["grantee_id", "recipient_id", "email", "user_id"])?;
+    let grantee_id = first_non_empty_str(
+        v,
+        &["grantee_id", "invite_email", "recipient_id", "email", "user_id"],
+    )?;
     let grantee_label = first_non_empty_str(
         v,
-        &["grantee_label", "recipient_label", "display_name", "name", "email"],
+        &[
+            "grantee_label",
+            "recipient_label",
+            "invite_email",
+            "display_name",
+            "name",
+            "email",
+        ],
     )
     .or_else(|| Some(grantee_id.clone()));
     let right = first_non_empty_str(v, &["right", "role", "access"])
@@ -3679,6 +3778,10 @@ mod tests {
                 pinned: None,
                 project_id: None,
                 share_summary: None,
+                owner_id: None,
+                my_role: None,
+                via: None,
+                share_id: None,
             },
             ConversationSummary {
                 id: "c2".into(),
@@ -3695,6 +3798,10 @@ mod tests {
                 pinned: None,
                 project_id: None,
                 share_summary: None,
+                owner_id: None,
+                my_role: None,
+                via: None,
+                share_id: None,
             },
             ConversationSummary {
                 id: "c3".into(),
@@ -3711,6 +3818,10 @@ mod tests {
                 pinned: None,
                 project_id: None,
                 share_summary: None,
+                owner_id: None,
+                my_role: None,
+                via: None,
+                share_id: None,
             },
             ConversationSummary {
                 id: "c4".into(),
@@ -3727,6 +3838,10 @@ mod tests {
                 pinned: None,
                 project_id: None,
                 share_summary: None,
+                owner_id: None,
+                my_role: None,
+                via: None,
+                share_id: None,
             },
             ConversationSummary {
                 id: "c5".into(),
@@ -3743,6 +3858,10 @@ mod tests {
                 pinned: None,
                 project_id: None,
                 share_summary: None,
+                owner_id: None,
+                my_role: None,
+                via: None,
+                share_id: None,
             },
         ];
         let rooms = group_conversations_into_rooms(convs);
@@ -3809,6 +3928,7 @@ mod tests {
             Some("conv_42"),
             None,
             None,
+            None,
         );
         assert_eq!(payload.get("surface").and_then(|v| v.as_str()), Some("desktop"));
         assert_eq!(
@@ -3816,6 +3936,19 @@ mod tests {
             Some("conv_42")
         );
         assert_eq!(payload.get("text").and_then(|v| v.as_str()), Some("Привет"));
+        assert!(payload.get("owner_id").is_none());
+
+        let shared_payload = build_desktop_chat_send_payload(
+            "Привет в расшаренный чат",
+            Some("conv_shared_1"),
+            None,
+            None,
+            Some("imp_u_owner_42"),
+        );
+        assert_eq!(
+            shared_payload.get("owner_id").and_then(|v| v.as_str()),
+            Some("imp_u_owner_42")
+        );
 
         assert!(is_valid_sse_after("0-0"));
         assert!(is_valid_sse_after("1764556000123-0"));
@@ -3879,6 +4012,7 @@ mod tests {
         let send_res = chat_send_message(
             "где я сейчас с тобой разговариваю?".to_string(),
             Some(conv.id.clone()),
+            None,
             None,
             None,
             None,
@@ -3980,6 +4114,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .await
         .expect("POST /v1/chat/send for /live check failed");
@@ -4051,7 +4186,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
         if live_final_text.is_empty() {
-            if let Ok(msgs) = get_conversation_messages(live_conv.id.clone(), None, Some(20)).await {
+            if let Ok(msgs) = get_conversation_messages(live_conv.id.clone(), None, Some(20), None).await {
                 if let Some(asst_msg) = msgs
                     .iter()
                     .rev()
@@ -4117,6 +4252,7 @@ mod tests {
         let missing_res = chat_send_message(
             "test missing conv".to_string(),
             Some("conv_does_not_exist_99999999".to_string()),
+            None,
             None,
             None,
             None,

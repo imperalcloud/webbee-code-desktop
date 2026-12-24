@@ -1531,14 +1531,59 @@
   background: var(--imp-ws-bg-canvas);
 }
 
-/* Clearance for floating WorkspaceTopbar (54px) & floating WorkspaceComposerIsland inside 4-zone WorkspaceShell */
+/* Align floating WorkspaceTopbar vertically with Sidebar's "Start new" button (top 14px, height 36px, center 32px) */
+.imp-ws-stage {
+  --imp-ws-topbar-h: 64px;
+}
+
+.imp-ws-stage .imp-ws-topbar {
+  height: var(--imp-ws-topbar-h, 64px);
+  padding-top: 14px;
+  padding-bottom: 14px;
+  align-items: center;
+}
+
+/* Clearance for floating WorkspaceTopbar (64px) & floating WorkspaceComposerIsland inside 4-zone WorkspaceShell */
 .imp-ws-stage .ws-chat-feed-scroll {
-  padding-top: calc(var(--imp-ws-topbar-h, 54px) + 18px);
+  padding-top: calc(var(--imp-ws-topbar-h, 64px) + 14px);
   padding-bottom: 180px;
 }
 
 .imp-ws-stage .ws-project-home-body {
-  padding-top: calc(var(--imp-ws-topbar-h, 54px) + 12px);
+  padding-top: calc(var(--imp-ws-topbar-h, 64px) + 10px);
+}
+
+/* Editable current title in WorkspaceTopbar (double-click to rename) */
+.ws-topbar-editable-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--imp-ws-text-primary);
+  border-radius: var(--imp-ws-radius-sm, 6px);
+  padding: 2px 6px;
+  cursor: text;
+  transition: background-color 120ms ease;
+}
+
+.ws-topbar-editable-title:hover {
+  background: var(--imp-ws-bg-hover);
+}
+
+/* Prevent horizontal overflow in Notifications & Security rail popovers */
+.ws-popover-scroll-body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ws-popover-scroll-body * {
+  max-width: 100%;
 }
 
 .ws-project-home-tabs {
@@ -1687,7 +1732,7 @@
 }
 
 .imp-ws-stage .imp-ws-breadcrumbs {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   flex-wrap: nowrap;
@@ -1809,4 +1854,196 @@
   padding: 12px 20px 16px;
   border-top: 1px solid var(--imp-ws-divider-subtle);
   flex: 0 0 auto;
+}
+
+/* Named look classes replacing inline arbitrary/radius classes (styleGuard SSoT) */
+.ws-rail-svg-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.incoming-share-icon {
+  border-radius: var(--imp-ws-radius-sm, 6px);
+}
+
+/* Modern floating Remote Agent Observation & Steering Island (strictly --imp-ws-* token-driven) */
+.ws-remote-island-wrap {
+  flex: 0 0 auto;
+  padding: 6px 12px 14px;
+}
+
+@media (min-width: 640px) {
+  .ws-remote-island-wrap {
+    padding: 8px 16px 16px;
+  }
+}
+
+@media (min-width: 768px) {
+  .ws-remote-island-wrap {
+    padding: 8px 24px 18px;
+  }
+}
+
+.ws-remote-island {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--imp-ws-radius-xl, 16px);
+  background: var(--imp-ws-bg-elevated);
+  border: 1px solid var(--imp-ws-divider);
+  box-shadow: var(--imp-ws-shadow-dialog);
+  color: var(--imp-ws-text-primary);
+}
+
+.ws-remote-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ws-remote-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.ws-remote-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--imp-ws-radius-md, 8px);
+  background: var(--imp-ws-bg-hover);
+  color: var(--imp-ws-text-primary);
+  flex-shrink: 0;
+}
+
+.ws-remote-state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: var(--imp-ws-bg-hover);
+  color: var(--imp-ws-text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ws-remote-state-pill.is-work {
+  color: var(--imp-ws-text-active);
+  background: var(--imp-ws-bg-selected);
+}
+
+.ws-remote-state-pill.is-wait {
+  color: var(--imp-ws-text-primary);
+  background: var(--imp-ws-bg-hover-deep);
+}
+
+.ws-remote-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ws-remote-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: var(--imp-ws-radius-sm, 6px);
+  background: var(--imp-ws-bg-hover);
+  color: var(--imp-ws-text-muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.ws-remote-activity-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: var(--imp-ws-radius-md, 10px);
+  background: var(--imp-ws-bg-hover);
+  color: var(--imp-ws-text-item);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.ws-remote-question-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--imp-ws-radius-lg, 12px);
+  background: var(--imp-ws-bg-selected);
+  border: 1px solid var(--imp-ws-accent-focus);
+  color: var(--imp-ws-text-primary);
+}
+
+.ws-remote-input-shell {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--imp-ws-radius-lg, 12px);
+  background: var(--imp-ws-bg-canvas);
+  border: 1px solid var(--imp-ws-divider-subtle);
+  transition: border-color 140ms ease;
+}
+
+.ws-remote-input-shell:focus-within {
+  border-color: var(--imp-ws-accent-focus);
+}
+
+.ws-remote-textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 28px;
+  max-height: 120px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--imp-ws-text-primary);
+  font-size: 13px;
+  line-height: 1.4;
+  resize: none;
+  outline: none;
+}
+
+.ws-remote-textarea::placeholder {
+  color: var(--imp-ws-text-muted);
+}
+
+.ws-remote-readonly-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--imp-ws-radius-md, 10px);
+  background: var(--imp-ws-bg-hover);
+  color: var(--imp-ws-text-muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.incoming-share-kind {
+  border-radius: var(--imp-ws-radius-xs, 4px);
+}
+
+.ws-remote-steps-only {
+  max-width: 85%;
 }

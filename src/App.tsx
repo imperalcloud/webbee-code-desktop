@@ -40,12 +40,11 @@ import {
   DEFAULT_ENABLED_MODULES,
   OnboardingWizard,
 } from './features/onboarding/OnboardingWizard';
-import { DesktopShellProvider, type DesktopWalletSummary } from '@imperal/ui-kit/shell';
+import { DesktopShellProvider, useDesktopShell, type DesktopWalletSummary } from '@imperal/ui-kit/shell';
 import { registerDesktopShellComponents } from './components/DesktopShellSlots';
 import { OrchestraRoomFooter } from './components/OrchestraRoomFooter';
 import { AppIcon } from '@imperal/ui-kit/shell';
 import { togglePinned } from './lib/pinnedApps';
-import { GlobalLoadingBar } from './components/GlobalLoadingBar';
 import { TierChangeNotice } from './components/TierChangeNotice';
 import { listServerConnections, queueServerTrayAction } from './lib/serverConnections';
 import { startJobReporter } from './lib/localJobs';
@@ -229,6 +228,7 @@ function MarketplaceAppIcon({ appId, displayName, className }: AppIconRenderProp
 }
 
 function DesktopWorkspaceFrame() {
+  const { activeNav } = useDesktopShell();
   const {
     sidebarCollapsed,
     setSidebarCollapsed,
@@ -239,11 +239,15 @@ function DesktopWorkspaceFrame() {
     setSidebarHostEl,
     setRightHostEl,
   } = useWorkspaceLayout();
+  const isWorkspaceNav = activeNav === 'conversation';
+  const effectiveSidebarCollapsed = !isWorkspaceNav || sidebarCollapsed;
+  const effectiveRightCollapsed = !isWorkspaceNav || rightCollapsed;
 
   return (
     <div
       className="desktop-window-frame text-body"
       data-shell-compact="true"
+      data-active-nav={activeNav}
     >
       <WorkspaceShell
         data-testid="workspace-shell"
@@ -262,15 +266,19 @@ function DesktopWorkspaceFrame() {
             data-testid="ws-right-portal-host"
           />
         }
-        sidebarCollapsed={sidebarCollapsed}
-        onSidebarCollapsedChange={setSidebarCollapsed}
+        sidebarCollapsed={effectiveSidebarCollapsed}
+        onSidebarCollapsedChange={(next) => {
+          if (isWorkspaceNav) setSidebarCollapsed(next);
+        }}
         sidebarWidth={sidebarWidth}
         defaultSidebarWidth={346}
         minSidebarWidth={240}
         maxSidebarWidth={480}
         onSidebarWidthChange={setSidebarWidth}
-        rightCollapsed={rightCollapsed}
-        onRightCollapsedChange={setRightCollapsed}
+        rightCollapsed={effectiveRightCollapsed}
+        onRightCollapsedChange={(next) => {
+          if (isWorkspaceNav) setRightCollapsed(next);
+        }}
         resizeLabel={translate('en', 'workspace.sidebar.resize')}
       >
         <DesktopMainSurfaceSlot
@@ -1478,7 +1486,6 @@ export function App() {
   return (
     <I18nProvider language={settings.language}>
       <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
-        <GlobalLoadingBar />
         <TierChangeNotice tier={tierNotice.tier} stamp={tierNotice.stamp} />
         {/* closing hides, quitting asks what runs first (owner 12-13) */}
         <QuitGuard />

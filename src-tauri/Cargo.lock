@@ -5674,7 +5674,7 @@ dependencies = [
 
 [[package]]
 name = "webbee-code-desktop"
-version = "0.2.30"
+version = "0.2.31"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",

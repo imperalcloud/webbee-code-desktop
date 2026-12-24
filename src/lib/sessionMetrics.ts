@@ -118,9 +118,80 @@ export function toWorkspaceUsageMetrics(snapshot: SessionMetricsSnapshot): {
   };
 }
 
+export interface SessionUsageFallback {
+  credits?: number;
+  tokens?: number;
+  tokensIn?: number;
+  cache?: number;
+  tokensOut?: number;
+  steps?: number;
+  workedMs?: number;
+}
+
+function numVal(v: unknown): number | undefined {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && v.trim()) {
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+  }
+  return undefined;
+}
+
+function readNestedUsageFields(m: ConversationMessage): {
+  credits?: number;
+  llmTokens?: number;
+  freshIn?: number;
+  cacheWrite?: number;
+  cacheRead?: number;
+  out?: number;
+} {
+  const rec = m as unknown as Record<string, unknown>;
+  const raw = m.raw && typeof m.raw === 'object' ? (m.raw as Record<string, unknown>) : {};
+  const meta = m.metadata && typeof m.metadata === 'object' ? (m.metadata as Record<string, unknown>) : {};
+  const rawMeta = raw.metadata && typeof raw.metadata === 'object' ? (raw.metadata as Record<string, unknown>) : {};
+  const rawUsage = raw.usage && typeof raw.usage === 'object' ? (raw.usage as Record<string, unknown>) : {};
+  const metaUsage = meta.usage && typeof meta.usage === 'object' ? (meta.usage as Record<string, unknown>) : {};
+  const rawMetaUsage =
+    rawMeta.usage && typeof rawMeta.usage === 'object' ? (rawMeta.usage as Record<string, unknown>) : {};
+  const sources = [raw, rawMeta, rawUsage, rawMetaUsage, meta, metaUsage, rec];
+
+  const pick = (...keys: string[]): number | undefined => {
+    for (const src of sources) {
+      for (const k of keys) {
+        const n = numVal(src[k]);
+        if (n !== undefined) return n;
+      }
+    }
+    return undefined;
+  };
+
+  let credits = pick('credits', 'tokens_charged', 'credits_used', 'cost_credits', 'total_credits', 'billed_credits');
+  if (credits === undefined) {
+    const parts = [
+      pick('turn_credits'),
+      pick('function_credits'),
+      pick('kernel_credits'),
+      pick('service_credits'),
+    ].filter((x): x is number => x !== undefined && x > 0);
+    if (parts.length > 0) {
+      credits = parts.reduce((acc, v) => acc + v, 0);
+    }
+  }
+
+  return {
+    credits,
+    llmTokens: pick('llm_tokens', 'total_tokens', 'tokens', 'tokens_used'),
+    freshIn: pick('fresh_in', 'input_tokens', 'prompt_tokens', 'tokens_in'),
+    cacheWrite: pick('cache_write', 'cache_creation_input_tokens', 'cache_write_tokens'),
+    cacheRead: pick('cache_read', 'cache_read_input_tokens', 'cached_tokens', 'cache_tokens'),
+    out: pick('out', 'output_tokens', 'completion_tokens', 'tokens_out'),
+  };
+}
+
 export function computeChatSessionMetrics(
   messages: ConversationMessage[],
-  liveStepsCount = 0
+  liveStepsCount = 0,
+  fallback?: SessionUsageFallback | null
 ): SessionMetricsSnapshot {
   let steps = Math.max(0, liveStepsCount);
   let tokensIn = 0;
@@ -136,7 +207,7 @@ export function computeChatSessionMetrics(
       kind: m.role === 'user' ? 'user' : 'assistant',
       timestamp: m.created_at,
     });
-    if (m.role !== 'assistant') continue;
+    if (m.role === 'user') continue;
 
     const persistedSteps = extractPersistedMessageSteps(m);
     if (persistedSteps.length > 0) {
@@ -154,22 +225,72 @@ export function computeChatSessionMetrics(
     }
 
     const meta = readMessageMeta(m.raw ?? (m as unknown as Record<string, unknown>), m.id);
+    const nested = readNestedUsageFields(m);
+
     if (meta.split) {
       tokensIn += Math.max(0, (meta.split.fresh_in ?? 0) + (meta.split.cache_write ?? 0));
       cache += Math.max(0, meta.split.cache_read ?? 0);
       tokensOut += Math.max(0, meta.split.out ?? 0);
+    } else if (
+      nested.freshIn !== undefined ||
+      nested.cacheWrite !== undefined ||
+      nested.cacheRead !== undefined ||
+      nested.out !== undefined
+    ) {
+      tokensIn += Math.max(0, (nested.freshIn ?? 0) + (nested.cacheWrite ?? 0));
+      cache += Math.max(0, nested.cacheRead ?? 0);
+      tokensOut += Math.max(0, nested.out ?? 0);
     }
-    if (typeof meta.llmTokens === 'number' && Number.isFinite(meta.llmTokens)) {
-      totalTokens += Math.max(0, meta.llmTokens);
+
+    const msgTokens =
+      typeof meta.llmTokens === 'number' && Number.isFinite(meta.llmTokens) && meta.llmTokens > 0
+        ? meta.llmTokens
+        : nested.llmTokens;
+    if (typeof msgTokens === 'number' && Number.isFinite(msgTokens)) {
+      totalTokens += Math.max(0, msgTokens);
     }
-    if (typeof meta.credits === 'number' && Number.isFinite(meta.credits)) {
-      credits += Math.max(0, meta.credits);
+
+    const msgCredits =
+      typeof meta.credits === 'number' && Number.isFinite(meta.credits) && meta.credits > 0
+        ? meta.credits
+        : nested.credits;
+    if (typeof msgCredits === 'number' && Number.isFinite(msgCredits)) {
+      credits += Math.max(0, msgCredits);
+    }
+  }
+
+  if (fallback) {
+    if (typeof fallback.tokensIn === 'number' && Number.isFinite(fallback.tokensIn)) {
+      tokensIn = Math.max(tokensIn, Math.max(0, fallback.tokensIn));
+    }
+    if (typeof fallback.cache === 'number' && Number.isFinite(fallback.cache)) {
+      cache = Math.max(cache, Math.max(0, fallback.cache));
+    }
+    if (typeof fallback.tokensOut === 'number' && Number.isFinite(fallback.tokensOut)) {
+      tokensOut = Math.max(tokensOut, Math.max(0, fallback.tokensOut));
+    }
+    if (typeof fallback.tokens === 'number' && Number.isFinite(fallback.tokens)) {
+      totalTokens = Math.max(totalTokens, Math.max(0, fallback.tokens));
+    }
+    if (typeof fallback.credits === 'number' && Number.isFinite(fallback.credits)) {
+      credits = Math.max(credits, Math.max(0, fallback.credits));
+    }
+    if (typeof fallback.steps === 'number' && Number.isFinite(fallback.steps)) {
+      steps = Math.max(steps, Math.max(0, fallback.steps));
     }
   }
 
   const splitSum = tokensIn + cache + tokensOut;
   totalTokens = Math.max(totalTokens, splitSum);
-  const workedMs = feedWorkMs(timelineForDuration);
+  // When gateway reports aggregate llm_tokens without a fresh/cache/out split, surface it in tokensIn
+  // rather than showing 0 across every token row while credits > 0.
+  if (totalTokens > 0 && splitSum === 0) {
+    tokensIn = totalTokens;
+  }
+  const workedMs = Math.max(
+    feedWorkMs(timelineForDuration),
+    typeof fallback?.workedMs === 'number' && Number.isFinite(fallback.workedMs) ? Math.max(0, fallback.workedMs) : 0
+  );
 
   return {
     workedMs,

@@ -147,6 +147,7 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Sidebar Vlad v4 witho
         title: 'trdbuilders.com',
         project: { path: '/tmp/trd', name: 'trdbuilders.com', type: 'local' } as never,
         activeRunId: 'run-1',
+        running: true,
         conversationId: 'conv_owned_by_agent',
       }),
     ];
@@ -435,5 +436,47 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Sidebar Vlad v4 witho
     expect(opened.closedSections.projects).toBe(false);
     expect(opened.closedProjects.p1).toBe(false);
     expect(opened.closedGroups['p1:chat']).toBe(false);
+  });
+
+  it('creates partial read-only project view for individually shared chats and agents (#13)', () => {
+    const model = buildWorkspaceSidebarModel({
+      projects: [],
+      conversations: [
+        makeConv({
+          id: 'c_shared_only',
+          title: 'Shared Client Thread',
+          project_id: 'proj_client_99',
+          share_summary: { shared: true, count: 1, direction: 'incoming', recipients: [] },
+        }),
+      ],
+      localAgents: [],
+      liveAgents: [
+        {
+          id: 'ag_shared_only',
+          session_id: 'ag_shared_only',
+          state: 'work',
+          label: 'wPanel Agent',
+          locality: 'cloud',
+          busy: true,
+          project_id: 'proj_wpanel_77',
+          projectInfo: { name: 'wPanel' },
+        } as unknown as RichLiveAgent,
+      ],
+      automations: [],
+      orchestraRooms: [],
+      prefs: createDefaultWorkspaceSidebarPrefs(),
+    });
+
+    expect(model.chats).toEqual([]);
+    expect(model.agents).toEqual([]);
+    const clientProj = model.projects.find((p) => p.id === 'proj_client_99');
+    const wpanelProj = model.projects.find((p) => p.id === 'proj_wpanel_77');
+    expect(clientProj).toBeDefined();
+    expect(clientProj?.groups.map((g) => g.kind)).toEqual(['chat']);
+    expect(clientProj?.groups[0].items.map((i) => i.id)).toEqual(['c_shared_only']);
+    expect(wpanelProj).toBeDefined();
+    expect(wpanelProj?.name).toBe('wPanel');
+    expect(wpanelProj?.groups.map((g) => g.kind)).toEqual(['agent']);
+    expect(wpanelProj?.groups[0].items[0]).toMatchObject({ id: 'ag_shared_only', working: true });
   });
 });

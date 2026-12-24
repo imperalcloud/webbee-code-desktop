@@ -99,6 +99,28 @@ export interface RichLiveAgent extends OrchestraAgentSession {
   access?: LiveAgentAccess;
   can_poke?: boolean;
   limits?: Record<string, unknown>;
+  /** Share record id and target resource_type for incoming shared entries returned by /v1/agents/live-sessions. */
+  share_id?: string;
+  resource_type?: string;
+  /** Owner user id / label when observing a shared agent/conversation from another account. */
+  owner_id?: string;
+  owner_label?: string;
+  /** Cloud project id when the agent is assigned to a chat project. */
+  project_id?: string;
+  /** Structured pending consent / question payload from /v1/agents/live-sessions. */
+  pending_consent?: Record<string, unknown> | null;
+  question?: string;
+  options?: string[];
+  /** Live token/credit/step usage reported by gateway for cloud & remote sessions. */
+  usage?: {
+    credits?: number;
+    tokens?: number;
+    tokens_in?: number;
+    cache?: number;
+    tokens_out?: number;
+    steps?: number;
+    worked_ms?: number;
+  };
 }
 
 export interface LocalMachineContext {

@@ -63,6 +63,8 @@ export interface WorkspaceSidebarItem {
   entityId: string;
   /** Whether this item is backed by a local folder agent on this machine. */
   isLocal?: boolean;
+  /** True when the agent is explicitly waiting for a user decision or question reply. */
+  waitingQuestion?: boolean;
   /** Optional updated timestamp (ms) for tie-breaking when no manual order exists. */
   updatedAtMs?: number;
 }

@@ -1,6 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { AlertCircle, Eye, EyeOff, RefreshCw, ShieldCheck } from 'lucide-react';
-import { api, DEFAULT_PANEL_URL, DeviceAuthResponse } from '../../lib/api';
+import {
+  api,
+  AuthTokenResponse,
+  DEFAULT_PANEL_URL,
+  DeviceAuthResponse,
+  isLoginApprovalRequired,
+  LoginApprovalRequiredResponse,
+} from '../../lib/api';
 import { isAuthRejectionError } from '../../lib/authBootstrap';
 import { openExternalUrl } from '../../lib/bridge';
 import { ImperalLogo } from '@imperal/ui-kit/shell';
@@ -45,7 +52,7 @@ export function signInErrorText(err: unknown): string {
  *  "sign in with password" stays one quiet link for when no other device is at hand.
  * A known account skips step 1: the request is on its way the moment the screen opens.
  */
-type Step = 'email' | 'device' | 'password';
+type Step = 'email' | 'device' | 'password' | 'approval';
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) => {
   const [email, setEmail] = useState(() => lastAccount());
@@ -55,6 +62,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [deviceFlow, setDeviceFlow] = useState<DeviceAuthResponse | null>(null);
+  const [approvalChallenge, setApprovalChallenge] = useState<LoginApprovalRequiredResponse | null>(null);
 
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelledRef = useRef(false);
@@ -70,6 +78,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
     cancelledRef.current = true;
     clearPollTimer();
     setDeviceFlow(null);
+    setApprovalChallenge(null);
     setLoading(false);
   };
 
@@ -211,20 +220,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
     void startDeviceFlow(account);
   };
 
-  const handlePasswordLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    stopDeviceFlow();
-    cancelledRef.current = false;
-    setLoading(true);
-    setError(null);
-
+  const completeAuthWithTokens = async (tokens: AuthTokenResponse, fallbackEmail?: string) => {
+    if (!tokens?.access_token) {
+      throw new Error('missing access token');
+    }
+    const cleanEmail = fallbackEmail?.trim() || undefined;
     try {
-      const tokens = await api.loginPassword(email.trim(), password);
       await api.saveCredentialsLocally(
         tokens.access_token,
         tokens.refresh_token,
         tokens.expires_in,
-        email.trim()
+        cleanEmail
       );
       const me = await api.getMe();
       const userId =
@@ -232,24 +238,99 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
         (me as unknown as { imperal_id?: string }).imperal_id ||
         me.id ||
         '';
+      if (!me || !me.email || !userId) throw new Error('profile not confirmed');
       await api.saveCredentialsLocally(
         tokens.access_token,
         tokens.refresh_token,
         tokens.expires_in,
-        email.trim(),
+        me.email,
         userId
       );
-      setPassword('');
       onSuccess(me);
-    } catch (err: unknown) {
+    } catch (err) {
       // Zero-Trust (imperal-auth-v2): clear credentials ONLY on confirmed 401/AuthTerminal,
-      // never on transient network/5xx errors on getMe() after password login.
+      // never on transient network/5xx errors after login.
       if (isAuthRejectionError(err)) {
         await api.clearStoredCredentials().catch(() => {});
       }
+      throw err;
+    }
+  };
+
+  const startApprovalPolling = (challenge: LoginApprovalRequiredResponse, accountEmail: string) => {
+    clearPollTimer();
+    cancelledRef.current = false;
+    setApprovalChallenge(challenge);
+    setStep('approval');
+    setLoading(true);
+    setError(null);
+
+    const intervalSec = Math.max(challenge.interval || 3, 2);
+    const poll = async () => {
+      if (cancelledRef.current) return;
+      try {
+        const res = await api.pollLoginApproval(challenge.approval_token);
+        if (cancelledRef.current) return;
+
+        if (res.status === 'approved' && res.tokens) {
+          try {
+            await completeAuthWithTokens(res.tokens, accountEmail);
+          } catch (err) {
+            setApprovalChallenge(null);
+            setError(signInErrorText(err));
+            setLoading(false);
+          }
+          return;
+        }
+
+        if (res.pending || res.status === 'pending') {
+          const nextDelay =
+            res.error === 'slow_down' ? (intervalSec + 5) * 1000 : intervalSec * 1000;
+          pollTimerRef.current = setTimeout(poll, nextDelay);
+          return;
+        }
+
+        if (res.status === 'denied') {
+          setError(tx('loginScreen.sign_in_was_declined_on'));
+        } else if (res.status === 'expired') {
+          setError(tx('loginScreen.approval_expired'));
+        } else {
+          setError(signInErrorText(new Error(res.error || 'approval failed')));
+        }
+        setApprovalChallenge(null);
+        setLoading(false);
+      } catch (err: unknown) {
+        if (!cancelledRef.current) {
+          setError(signInErrorText(err));
+          setApprovalChallenge(null);
+          setLoading(false);
+        }
+      }
+    };
+
+    pollTimerRef.current = setTimeout(poll, intervalSec * 1000);
+  };
+
+  const handlePasswordLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    stopDeviceFlow();
+    cancelledRef.current = false;
+    setLoading(true);
+    setError(null);
+
+    const accountEmail = email.trim();
+    try {
+      const result = await api.loginPassword(accountEmail, password);
+      setPassword('');
+      if (isLoginApprovalRequired(result)) {
+        startApprovalPolling(result, accountEmail);
+        return;
+      }
+      await completeAuthWithTokens(result, accountEmail);
+      setLoading(false);
+    } catch (err: unknown) {
       setPassword('');
       setError(signInErrorText(err));
-    } finally {
       setLoading(false);
     }
   };
@@ -257,7 +338,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
   const forgotPasswordUrl = `${DEFAULT_PANEL_URL}/forgot-password`;
 
   const title =
-    step === 'device'
+    step === 'device' || step === 'approval'
       ? tx('loginScreen.confirm_title')
       : step === 'password'
         ? tx('loginScreen.password_title')
@@ -433,9 +514,55 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
             </form>
           )}
 
+          {step === 'approval' && (
+            <div className="space-y-4" data-testid="login-approval-step">
+              {approvalChallenge ? (
+                <>
+                  <p className="text-center text-xs leading-relaxed text-muted">
+                    {tx('loginScreen.approval_hint')}
+                  </p>
+                  {approvalChallenge.user_code && (
+                    <div className="surface border p-4 text-center">
+                      <div className="text-2xs uppercase tracking-wider text-muted">
+                        {tx('loginScreen.approval_code_label')}
+                      </div>
+                      <div
+                        data-testid="login-approval-code"
+                        className="mt-1.5 font-mono text-2xl font-bold tracking-widest text-body select-all"
+                      >
+                        {approvalChallenge.user_code}
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex flex-col items-center gap-2 py-2">
+                    <PortalDots />
+                    <span className="text-xs text-muted">{tx('loginScreen.approval_waiting')}</span>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    onClick={() => goTo('password')}
+                    data-testid="login-approval-cancel-btn"
+                    className="text-sm w-full"
+                  >
+                    {tx('loginScreen.approval_cancel')}
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  variant="primary"
+                  onClick={() => goTo('password')}
+                  data-testid="login-approval-retry-btn"
+                  className="text-sm w-full"
+                >
+                  {tx('loginScreen.approval_cancel')}
+                </Button>
+              )}
+            </div>
+          )}
+
           {/* the other way in: one quiet link, never a choice to make first */}
           <div className="mt-5 flex justify-center border-t divide-hairline pt-4">
-            {step === 'password' ? (
+            {step === 'password' || step === 'approval' ? (
               <Button variant="ghost" size="xs" className="text-muted" onClick={() => goTo(email.trim() ? 'device' : 'email')}>
                 {tx('loginScreen.use_other_device')}
               </Button>

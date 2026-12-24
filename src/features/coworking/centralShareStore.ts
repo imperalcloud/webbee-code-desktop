@@ -143,20 +143,23 @@ export function normalizeShareRight(raw: unknown): ShareRight {
 export function normalizeShareRecord(raw: unknown): CloudShareRecord | null {
   if (!raw || typeof raw !== 'object') return null;
   const item = raw as Record<string, unknown>;
-  const id = typeof item.id === 'string' && item.id.trim()
-    ? item.id.trim()
-    : typeof item.share_id === 'string' && item.share_id.trim()
-      ? item.share_id.trim()
-      : '';
-  const resourceId = typeof item.resource_id === 'string' ? item.resource_id.trim() : '';
-  const granteeId = typeof item.grantee_id === 'string' ? item.grantee_id.trim() : '';
-  if (!id || !resourceId || !granteeId) return null;
-
-  const resourceType = normalizeShareResourceType(item.resource_type);
-  if (!resourceType) return null;
-
   const strOpt = (v: unknown): string | null =>
     typeof v === 'string' && v.trim() ? v.trim() : null;
+
+  const id = strOpt(item.id) ?? strOpt(item.share_id) ?? '';
+  const resourceId = strOpt(item.resource_id) ?? strOpt(item.target_id) ?? '';
+  // Outgoing pending user invitations from gateway may carry `invite_email` before `grantee_id` is resolved.
+  const granteeId =
+    strOpt(item.grantee_id) ??
+    strOpt(item.invite_email) ??
+    strOpt(item.recipient_id) ??
+    strOpt(item.email) ??
+    strOpt(item.user_id) ??
+    '';
+  if (!id || !resourceId || !granteeId) return null;
+
+  const resourceType = normalizeShareResourceType(item.resource_type ?? item.scope ?? item.target_type);
+  if (!resourceType) return null;
 
   const constraints =
     item.constraints && typeof item.constraints === 'object' && !Array.isArray(item.constraints)
@@ -164,23 +167,29 @@ export function normalizeShareRecord(raw: unknown): CloudShareRecord | null {
       : null;
 
   const nowIso = new Date().toISOString();
-  const createdAt = strOpt(item.created_at) ?? nowIso;
-  const updatedAt = strOpt(item.updated_at) ?? createdAt;
+  const createdAt = strOpt(item.created_at) ?? strOpt(item.createdAt) ?? nowIso;
+  const updatedAt = strOpt(item.updated_at) ?? strOpt(item.updatedAt) ?? createdAt;
 
   return {
     id,
     resource_type: resourceType,
     resource_id: resourceId,
-    resource_label: strOpt(item.resource_label),
-    grantee_kind: normalizeShareGranteeKind(item.grantee_kind),
+    resource_label: strOpt(item.resource_label) ?? strOpt(item.resource_name) ?? strOpt(item.title),
+    grantee_kind: normalizeShareGranteeKind(item.grantee_kind ?? item.grantee_type ?? item.recipient_kind),
     grantee_id: granteeId,
-    grantee_label: strOpt(item.grantee_label) ?? granteeId,
-    right: normalizeShareRight(item.right),
+    grantee_label:
+      strOpt(item.grantee_label) ??
+      strOpt(item.recipient_label) ??
+      strOpt(item.invite_email) ??
+      strOpt(item.display_name) ??
+      strOpt(item.email) ??
+      granteeId,
+    right: normalizeShareRight(item.right ?? item.role ?? item.access),
     constraints,
-    expires_at: strOpt(item.expires_at),
-    granted_by: strOpt(item.granted_by),
-    granted_by_label: strOpt(item.granted_by_label),
-    responsible_user: strOpt(item.responsible_user),
+    expires_at: strOpt(item.expires_at) ?? strOpt(item.expiration_date),
+    granted_by: strOpt(item.granted_by) ?? strOpt(item.owner_id) ?? strOpt(item.issuer_id),
+    granted_by_label: strOpt(item.granted_by_label) ?? strOpt(item.owner_label) ?? strOpt(item.issuer_label),
+    responsible_user: strOpt(item.responsible_user) ?? strOpt(item.responsible_id),
     direction: strOpt(item.direction) ?? 'outgoing',
     status: strOpt(item.status) ?? 'active',
     created_at: createdAt,
@@ -386,7 +395,7 @@ export function computeShareSummaryForResource(
 
   for (const s of shares) {
     if (s.resource_type !== resourceType || s.resource_id !== resourceId) continue;
-    if (s.status === 'revoked' || s.status === 'expired') continue;
+    if (s.status === 'revoked' || s.status === 'expired' || s.status === 'declined') continue;
     const isIncoming = s.direction === 'incoming';
     if (isIncoming) hasIncoming = true;
     else hasOutgoing = true;

@@ -9,7 +9,9 @@ import {
 } from 'lucide-react';
 import {
   WorkspaceAddToProjectModal,
+  WorkspaceCloudIcon,
   WorkspaceItemRow,
+  WorkspaceMonitorIcon,
   WorkspaceProjectAccessPopover,
   WorkspaceProjectRow,
   WorkspaceSearchModal,
@@ -376,11 +378,28 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         ? dropIndicator.position
         : null;
 
+    const rowIcon =
+      item.kind === 'agent'
+        ? item.isLocal
+          ? <WorkspaceMonitorIcon size={14} />
+          : <WorkspaceCloudIcon size={14} />
+        : undefined;
+    const rowTypeTooltip =
+      item.kind === 'agent'
+        ? `${itemTypeTooltip('agent')} · ${
+            item.isLocal ? tx('workspace.sidebar.env_local') : tx('workspace.sidebar.env_cloud')
+          }${item.waitingQuestion ? ` · ${tx('unifiedSessionsHub.needs_you')}` : ''}`
+        : itemTypeTooltip(item.kind);
+    const rowUnseenTooltip = item.waitingQuestion
+      ? tx('unifiedSessionsHub.needs_you')
+      : tx('workspace.sidebar.unseen');
+
     return (
       <WorkspaceItemRow
         key={itemKey}
         id={item.id}
         kind={item.kind}
+        icon={rowIcon}
         name={item.title}
         active={isActive}
         status={mapItemStatus(item)}
@@ -406,10 +425,10 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
           }
         }}
         onCancelRename={() => setEditingKey(null)}
-        typeTooltip={itemTypeTooltip(item.kind)}
+        typeTooltip={rowTypeTooltip}
         settingsLabel={tx('workspace.sidebar.settings')}
         workingLabel={tx('workspace.sidebar.working')}
-        unseenTooltip={tx('workspace.sidebar.unseen')}
+        unseenTooltip={rowUnseenTooltip}
         errorTooltip={tx('workspace.sidebar.error')}
         renameLabel={tx('workspace.sidebar.rename')}
         draggable

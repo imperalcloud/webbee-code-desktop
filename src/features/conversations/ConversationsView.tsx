@@ -74,6 +74,7 @@ import {
   Share2,
   Users,
   Download,
+  Eye,
 } from 'lucide-react';
 import type { CloudAgency, CloudRole, CloudShareRecord, FilePlace, ShareRight } from '@imperal/ui-kit/work';
 import {
@@ -113,6 +114,7 @@ import { ProjectRoutineModal } from '../../components/ProjectRoutineModal';
 import { SocialShareCardModal } from '../../components/SocialShareCardModal';
 import {
   deleteRoutineOnBackend,
+  extractAutomationsList,
   parseRoutineDisplay,
   toggleRoutinePauseOnBackend,
   type CreateRoutineResult,
@@ -144,6 +146,7 @@ import {
   findLiveRemoteAgent,
   resolveObservedRemoteAgent,
 } from '../../lib/remoteAgentSteering';
+import { cleanRemoteAgentMessage } from '../../lib/remoteAgentMessages';
 import {
   classifyAgentLocation,
   resolveAgentCategory,
@@ -792,7 +795,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [openStepsMsgId, setOpenStepsMsgId] = useState<string | null>(null);
   const [turnActivitiesByMsgId, setTurnActivitiesByMsgId] = useState<Record<string, ActivityGroupEntry[]>>({});
   const [lastTurnChips, setLastTurnChips] = useState<NextStepChip[]>([]);
-  const [, setTurnCreditsUsed] = useState<number | null>(null);
+  const [turnCreditsUsed, setTurnCreditsUsed] = useState<number | null>(null);
 
   // Rename / edit / delete / projects / pin state
   const [, setDeletingProjectId] = useState<string | null>(null);
@@ -2220,7 +2223,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   }, [locale]);
 
   const loadMessages = useCallback(
-    async (convId: string): Promise<ConversationMessage[]> => {
+    async (
+      convId: string,
+      opts?: { ownerId?: string | null; silent?: boolean }
+    ): Promise<ConversationMessage[]> => {
       if (isPreviewRuntime()) {
         const now = Date.now();
         const previewMsgs: ConversationMessage[] = [
@@ -2294,7 +2300,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       const carry = carryIntoNewChatRef.current;
       const carried = !sameChat && !cached && carry && Date.now() - carry.at < 15_000 ? carry.messages : null;
       if (!sameChat) carryIntoNewChatRef.current = null;
-      if (sameChat) {
+      if (sameChat || opts?.silent) {
         setLoadingMessages(false);
       } else if (carried) {
         setMessages(carried);
@@ -2306,11 +2312,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         setMessages([]);
         setLoadingMessages(true);
       }
-      setError(null);
+      if (!opts?.silent) setError(null);
       try {
+        const cleanOwnerId =
+          typeof opts?.ownerId === 'string' && opts.ownerId.trim()
+            ? opts.ownerId.trim()
+            : undefined;
         const list = await invokeCommand<ConversationMessage[]>('get_conversation_messages', {
           conversation_id: convId,
           limit: 100,
+          ...(cleanOwnerId ? { owner_id: cleanOwnerId } : {}),
         });
         // an answer with no words and no files is the placeholder the server makes when a message is sent: it is never
         // shown - the live turn stands for it, and the answer appears in that one place (owner 12-18: an empty answer
@@ -2424,7 +2435,18 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     keep(
       listenEvent('hub_events_reconnect', () => {
         const convId = latestConvIdRef.current;
-        if (convId) void loadMessages(convId);
+        if (convId) {
+          const conv = conversationsRef.current.find((c) => c.id === convId);
+          const convOwner =
+            ((conv as unknown as { owner_id?: string } | undefined)?.owner_id || '').trim() ||
+            (() => {
+              const liveMatch = findLiveRemoteAgent(convId, liveAgentsRef.current);
+              return (liveMatch?.owner_id || liveMatch?.access?.owner_id || '').trim();
+            })() ||
+            undefined;
+          void loadMessages(convId, { ownerId: convOwner, silent: true });
+        }
+        window.dispatchEvent(new CustomEvent('webbee:shares-changed', { detail: { reason: 'reconnect' } }));
       })
     );
     // the stream itself runs for the signed-in account (App); the chat only listens
@@ -2604,8 +2626,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   }, [openLiveAgentById]);
 
   useEffect(() => {
+    setTurnCreditsUsed(null);
     if (selectedConv?.id) {
-      loadMessages(selectedConv.id);
+      const convOwner =
+        ((selectedConv as unknown as { owner_id?: string }).owner_id || '').trim() ||
+        (() => {
+          const liveMatch = findLiveRemoteAgent(selectedConv.id, liveAgentsRef.current);
+          return (liveMatch?.owner_id || liveMatch?.access?.owner_id || '').trim();
+        })() ||
+        undefined;
+      void loadMessages(selectedConv.id, { ownerId: convOwner });
     } else {
       setMessages([]);
     }
@@ -2652,6 +2682,23 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     if (homeSignal > 0) startNewChat();
   }, [homeSignal, startNewChat]);
 
+  const chatsSignal = wsLayout?.chatsSignal ?? 0;
+  useEffect(() => {
+    if (chatsSignal <= 0) return;
+    if (!selectedConv && !activeAgentId) {
+      const first = conversationsRef.current[0];
+      if (first) {
+        setSelectedProjectId(null);
+        setSelectedConv(first);
+      }
+    }
+  }, [chatsSignal]);
+
+  const setWsIsAtHome = wsLayout?.setIsAtHome;
+  useEffect(() => {
+    setWsIsAtHome?.(!selectedConv && !activeAgentId && !selectedProjectId);
+  }, [setWsIsAtHome, selectedConv, activeAgentId, selectedProjectId]);
+
   // Load Automations & Orchestra rooms for the 5-section Sidebar Vlad v4 (Desktop 4-zone shell)
   useEffect(() => {
     if (!wsLayout || isPreviewRuntime()) return;
@@ -2662,19 +2709,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           ? await invokeCommand<unknown>('list_automations')
           : await api.listAutomations();
         if (!cancelled) {
-          if (Array.isArray(raw)) {
-            setSidebarAutomations(raw as AutomationItem[]);
-          } else if (raw && typeof raw === 'object') {
-            const obj = raw as Record<string, unknown>;
-            const list = Array.isArray(obj.automations)
-              ? obj.automations
-              : Array.isArray(obj.items)
-                ? obj.items
-                : Array.isArray(obj.data)
-                  ? obj.data
-                  : [];
-            setSidebarAutomations(list as AutomationItem[]);
-          }
+          setSidebarAutomations(extractAutomationsList(raw));
         }
       } catch {
         // non-fatal: Automations section stays quietly empty if service is unreachable
@@ -2969,9 +3004,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       void syncSharesFromCloud();
       void loadConversations();
     };
+    const onSharesChanged = () => {
+      void syncProjectsFromCloud();
+      void syncSharesFromCloud();
+      void loadConversations();
+    };
     window.addEventListener('focus', onFocus);
+    window.addEventListener('webbee:shares-changed', onSharesChanged);
     return () => {
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('webbee:shares-changed', onSharesChanged);
     };
   }, [syncProjectsFromCloud, syncSharesFromCloud, loadConversations]);
 
@@ -3315,18 +3357,31 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         sendConvId = conv.id;
 
         const sendAttachments = readyAttachments.length > 0 ? readyAttachments.slice(0, 20) : undefined;
+        const convOwnerId =
+          ((conv as unknown as { owner_id?: string }).owner_id || '').trim() ||
+          cloudShares.find(
+            (s) =>
+              s.direction === 'incoming' &&
+              !['revoked', 'declined', 'expired'].includes(String(s.status || '')) &&
+              ((s.resource_type === 'conversation' && s.resource_id === conv.id) ||
+                (conv.project_id && s.resource_type === 'project' && s.resource_id === conv.project_id)) &&
+              Boolean(s.granted_by)
+          )?.granted_by ||
+          undefined;
         const sendRes = isTauriEnvironment()
           ? await invokeCommand<ChatSendResponse>('chat_send_message', {
               text: outboundText,
               conversation_id: conv.id,
-              attachments: sendAttachments,
+              attachments: convOwnerId ? undefined : sendAttachments,
+              ...(convOwnerId ? { owner_id: convOwnerId } : {}),
               // one key per message for every retry (network spec 10c): the gateway runs it once
               idempotency_key: sendKey,
             })
           : await api.sendChatMessage({
               text: outboundText,
               conversation_id: conv.id,
-              attachments: sendAttachments,
+              attachments: convOwnerId ? undefined : sendAttachments,
+              ...(convOwnerId ? { owner_id: convOwnerId } : {}),
             });
 
         if (!sendRes.ok || !sendRes.assistant_message_id) {
@@ -4788,10 +4843,66 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             live?.agents ?? [],
             localMachineCtx,
             enableLocalCoding ? agentSessions : [],
-            live?.pendingConfirmations ?? []
+            live?.pendingConfirmations ?? [],
+            cloudShares
           ),
-    [activeAgent, selectedConv, live?.agents, live?.pendingConfirmations, localMachineCtx, enableLocalCoding, agentSessions]
+    [activeAgent, selectedConv, live?.agents, live?.pendingConfirmations, localMachineCtx, enableLocalCoding, agentSessions, cloudShares]
   );
+
+  // Incoming shared chat with view-only right: gateway rejects POST /v1/chat/send with 404.
+  const isSharedViewOnlyConv = useMemo(() => {
+    if (!selectedConv?.id || observedRemoteAgent) return false;
+    const rawConv = selectedConv as unknown as { owner_id?: string; my_role?: string };
+    const role = String(rawConv.my_role || '').trim().toLowerCase();
+    if (role === 'view' || role === 'viewer' || role === 'read') return true;
+    if (role === 'work' || role === 'decide' || role === 'manage' || role === 'owner') return false;
+    const convPid = getConvProjectId(selectedConv);
+    const matchingIncoming = cloudShares.filter(
+      (s) =>
+        s.direction === 'incoming' &&
+        !['revoked', 'declined', 'expired'].includes(String(s.status || '')) &&
+        ((s.resource_type === 'conversation' && s.resource_id === selectedConv.id) ||
+          (convPid && s.resource_type === 'project' && s.resource_id === convPid))
+    );
+    if (matchingIncoming.length === 0) return false;
+    return !matchingIncoming.some((s) => s.right === 'work' || s.right === 'decide' || s.right === 'manage');
+  }, [selectedConv, observedRemoteAgent, cloudShares, getConvProjectId]);
+
+  // Live streaming/polling for observed remote / CLI / cloud agents (#12):
+  // keeps messages, steps, and questions updating automatically without manual reload.
+  useEffect(() => {
+    if (!observedRemoteAgent || !selectedConv?.id || isPreviewRuntime()) return;
+    const convId = selectedConv.id;
+    const ownerId = observedRemoteAgent.ownerId;
+    const isActive = observedRemoteAgent.state === 'work' || observedRemoteAgent.state === 'wait';
+    const intervalMs = isActive ? 2500 : observedRemoteAgent.isLive ? 7000 : 0;
+    if (!intervalMs) return;
+    const timer = window.setInterval(() => {
+      if (latestConvIdRef.current !== convId) return;
+      void loadMessages(convId, { ownerId, silent: true });
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [
+    observedRemoteAgent?.sessionId,
+    observedRemoteAgent?.state,
+    observedRemoteAgent?.isLive,
+    observedRemoteAgent?.ownerId,
+    selectedConv?.id,
+    loadMessages,
+  ]);
+
+  useEffect(() => {
+    if (!observedRemoteAgent || !selectedConv?.id || isPreviewRuntime()) return;
+    if (!observedRemoteAgent.step && !observedRemoteAgent.task && !observedRemoteAgent.question) return;
+    void loadMessages(selectedConv.id, { ownerId: observedRemoteAgent.ownerId, silent: true });
+  }, [
+    observedRemoteAgent?.sessionId,
+    observedRemoteAgent?.state,
+    observedRemoteAgent?.step,
+    observedRemoteAgent?.question,
+    selectedConv?.id,
+    loadMessages,
+  ]);
 
   // one agent card, the same in the Agents section and inside a project's folder (owner 12-16: the agents in a
   // project keep their card - its look and what it can do - and stand apart from the chats around them)
@@ -5209,6 +5320,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       conversations: dedupedConvs,
       localAgents: enableLocalCoding ? agentSessions : [],
       liveAgents: live?.agents ?? [],
+      shares: cloudShares,
       automations: sidebarAutomations,
       orchestraRooms: sidebarOrchestraRooms,
       conversationProjectMap: convProjectMap,
@@ -5226,6 +5338,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     enableLocalCoding,
     agentSessions,
     live?.agents,
+    cloudShares,
     sidebarAutomations,
     sidebarOrchestraRooms,
     convProjectMap,
@@ -5338,8 +5451,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [socialShareOpen, setSocialShareOpen] = useState(false);
 
   const chatMetrics = useMemo(
-    () => computeChatSessionMetrics(messages, liveActivities.length),
-    [messages, liveActivities.length]
+    () =>
+      computeChatSessionMetrics(messages, liveActivities.length, {
+        credits:
+          Math.max(
+            typeof turnCreditsUsed === 'number' ? turnCreditsUsed : 0,
+            typeof observedRemoteAgent?.usage?.credits === 'number' ? observedRemoteAgent.usage.credits : 0
+          ) || undefined,
+        tokens: observedRemoteAgent?.usage?.tokens,
+        tokensIn: observedRemoteAgent?.usage?.tokens_in,
+        cache: observedRemoteAgent?.usage?.cache,
+        tokensOut: observedRemoteAgent?.usage?.tokens_out,
+        steps: observedRemoteAgent?.usage?.steps,
+        workedMs: observedRemoteAgent?.usage?.worked_ms,
+      }),
+    [messages, liveActivities.length, turnCreditsUsed, observedRemoteAgent?.usage]
   );
   const chatUsageMetrics = useMemo(
     () => toWorkspaceUsageMetrics(chatMetrics),
@@ -6134,11 +6260,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 id: `project-${convProject.id}`,
                 label: convProject.name,
                 icon: <FolderOpen className="h-3.5 w-3.5" />,
-                onClick: () => {
-                  setActiveAgentId(null);
-                  setSelectedConv(null);
-                  setSelectedProjectId(convProject.id);
-                },
+                current: !selectedConv,
+                onClick: selectedConv
+                  ? () => {
+                      setActiveAgentId(null);
+                      setSelectedConv(null);
+                      setSelectedProjectId(convProject.id);
+                    }
+                  : undefined,
               });
             } else if (selectedConv) {
               wsBreadcrumbs.push({
@@ -6148,15 +6277,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 onClick: closeProject,
               });
             }
-            if (!renamingHeaderConv) {
+            if (!selectedConv && !convProject) {
               wsBreadcrumbs.push({
-                id: selectedConv?.id || 'home',
-                label: selectedConv?.title || t('chat.title'),
+                id: 'home',
+                label: tx('workspace.rail.home'),
                 current: true,
               });
             }
-            const renameSlot =
-              selectedConv && renamingHeaderConv
+            const topbarTitleSlot = selectedConv
+              ? renamingHeaderConv
                 ? (() => {
                     const commitHeaderRename = () => {
                       const trimmed = headerConvDraft.trim();
@@ -6166,40 +6295,78 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       }
                     };
                     return (
-                      <div className="sidebar-inline-rename flex items-center gap-1 px-1 py-0.5 min-w-0">
-                        <Input
-                          type="text"
-                          size="sm"
-                          value={headerConvDraft}
-                          onChange={(e) => setHeaderConvDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              commitHeaderRename();
-                            } else if (e.key === 'Escape') {
-                              e.preventDefault();
-                              setRenamingHeaderConv(false);
-                            }
-                          }}
-                          autoFocus
-                          className="w-52 sm:w-64"
-                        />
-                        <IconButton
-                          size="xs"
-                          label={tx('conversationsView.save')}
-                          icon={<Check className="h-3.5 w-3.5 text-primary" />}
-                          onClick={commitHeaderRename}
-                        />
-                        <IconButton
-                          size="xs"
-                          label={tx('conversationsView.cancel')}
-                          icon={<X className="h-3.5 w-3.5 text-muted" />}
-                          onClick={() => setRenamingHeaderConv(false)}
-                        />
+                      <div className="inline-flex items-center gap-1.5 min-w-0">
+                        {wsBreadcrumbs.length > 0 && (
+                          <span className="imp-ws-crumb-sep" aria-hidden="true">›</span>
+                        )}
+                        <div className="sidebar-inline-rename flex items-center gap-1 px-1 py-0.5 min-w-0">
+                          <Input
+                            type="text"
+                            size="sm"
+                            data-testid="chat-header-rename-input"
+                            value={headerConvDraft}
+                            onChange={(e) => setHeaderConvDraft(e.target.value)}
+                            onBlur={commitHeaderRename}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitHeaderRename();
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                setRenamingHeaderConv(false);
+                              }
+                            }}
+                            autoFocus
+                            className="w-52 sm:w-64"
+                          />
+                          <IconButton
+                            size="xs"
+                            label={tx('conversationsView.save')}
+                            icon={<Check className="h-3.5 w-3.5 text-primary" />}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={commitHeaderRename}
+                          />
+                          <IconButton
+                            size="xs"
+                            label={tx('conversationsView.cancel')}
+                            icon={<X className="h-3.5 w-3.5 text-muted" />}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => setRenamingHeaderConv(false)}
+                          />
+                        </div>
                       </div>
                     );
                   })()
-                : undefined;
+                : (
+                    <div className="inline-flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+                      {wsBreadcrumbs.length > 0 && (
+                        <span className="imp-ws-crumb-sep" aria-hidden="true">›</span>
+                      )}
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        data-testid="chat-topbar-title"
+                        className="ws-topbar-editable-title"
+                        title={selectedConv.title || tx('workspace.sidebar.section.chats')}
+                        onDoubleClick={() => {
+                          setHeaderConvDraft(selectedConv.title || '');
+                          setRenamingHeaderConv(true);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'F2') {
+                            e.preventDefault();
+                            setHeaderConvDraft(selectedConv.title || '');
+                            setRenamingHeaderConv(true);
+                          }
+                        }}
+                      >
+                        <span className="truncate">
+                          {selectedConv.title || tx('workspace.sidebar.section.chats')}
+                        </span>
+                      </span>
+                    </div>
+                  )
+              : undefined;
             const headerShare = selectedConv
               ? computeShareSummaryForResource(
                   'conversation',
@@ -6216,7 +6383,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               <WorkspaceTopbar
                 data-testid="chat-dynamic-topbar"
                 breadcrumbs={wsBreadcrumbs}
-                leftSlot={renameSlot}
+                leftSlot={topbarTitleSlot}
                 sidebarCollapsed={effectiveLeftCollapsed}
                 onToggleSidebar={!lockedChatProjectId ? toggleLeftSidebar : undefined}
                 toggleSidebarLabel={
@@ -6571,7 +6738,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     live?.agents ?? [],
                     localMachineCtx,
                     [],
-                    live?.pendingConfirmations ?? []
+                    live?.pendingConfirmations ?? [],
+                    cloudShares
                   );
                   return (
                     <AgentReplyBox
@@ -6634,6 +6802,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   const node = ((): React.ReactNode => {
                   const isUser = m.role === 'user';
                   const isAssistant = !isUser;
+                  const remoteClean =
+                    isAssistant && observedRemoteAgent
+                      ? cleanRemoteAgentMessage(m, true)
+                      : !isUser
+                        ? cleanRemoteAgentMessage(m, false)
+                        : null;
+                  const displayContent = remoteClean ? remoteClean.cleanText : (m.content || '');
                   const pos = groupPosition(messages, idx, (x) => x.role);
                   const showAvatar = isAssistant && showsAvatar(pos);
                   const radius = bubbleRadius(isUser ? 'user' : 'assistant', pos);
@@ -6643,30 +6818,45 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   const isLastMessage = m.id === lastUserOrAsstId && isAssistant && !sending;
                   // what Webbee did for this answer: her own words before it (shown as hers, owner 12-18: "for people it is
                   // all just Webbee"), and the steps -- folded into one quiet "N steps" in the line under the answer
-                  const msgSteps: ActivityGroupEntry[] = !isAssistant
+                  const baseSteps: ActivityGroupEntry[] = !isAssistant
                     ? []
                     : turnActivitiesByMsgId[m.id] ||
                       (() => {
                         const persisted = extractPersistedMessageSteps(m);
                         return persisted.length > 0 ? persisted : isLastMessage ? lastTurnActivities : [];
                       })();
+                  const msgSteps: ActivityGroupEntry[] =
+                    remoteClean && remoteClean.steps.length > 0
+                      ? [...baseSteps, ...remoteClean.steps]
+                      : baseSteps;
                   // her words while she worked are among the steps, never a paragraph above the answer (owner 12-18)
                   const workSteps = turnSteps(msgSteps);
                   const stepsOpen = openStepsMsgId === m.id;
 
+                  // technical-only tool-call transcript entries from observed CLI/MCP agents render as compact
+                  // collapsible activity steps instead of raw JSON/code chat bubbles (#11)
+                  if (remoteClean?.technicalOnly) {
+                    if (workSteps.length === 0) return null;
+                    return (
+                      <div key={m.id || `msg_${idx}`} className="mt-1.5 pl-9 ws-remote-steps-only" data-testid={`remote-tech-steps-${m.id}`}>
+                        <AgentActivityGroup entries={workSteps} running={false} defaultOpen={false} variant="terminal" compact />
+                      </div>
+                    );
+                  }
+
                   // never an empty answer on screen (the server's placeholder while she works)
                   if (
                     isAssistant &&
-                    !(m.content || '').trim() &&
+                    !displayContent.trim() &&
                     !(Array.isArray(m.attachments) && m.attachments.length > 0) &&
                     !isFailedKind(messageKind(m.raw ?? (m as unknown as Record<string, unknown>)))
                   ) {
                     return null;
                   }
-                  if (isAgentMessage(m.content, m.surface)) {
+                  if (isAgentMessage(displayContent, m.surface)) {
                     return (
                       <div key={m.id || `msg_${idx}`} className="flex justify-start mt-2">
-                        <AgentMessageCard content={m.content || ''} time={time} />
+                        <AgentMessageCard content={displayContent} time={time} />
                       </div>
                     );
                   }
@@ -6675,12 +6865,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     <ChatBubble
                       key={m.id || `msg_${idx}`}
                       role={isUser ? 'user' : 'assistant'}
-                      content={m.content || ''}
+                      content={displayContent}
                       radiusClass={radius}
                       showAvatar={showAvatar}
                       gapClass={gap}
                       speaking={speakingMsgId === m.id}
-                      onSpeak={() => void handleSpeakMessage(m.id, m.content || '')}
+                      onSpeak={() => void handleSpeakMessage(m.id, displayContent)}
                       speakLabel={t('chat.voice_speak')}
                       // copy / read aloud stay in sight under every answer, never only on hover (owner 12-18: the same
                       // everywhere, in old chats and in agents)
@@ -6881,7 +7071,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             onAfterSteer={() => {
               void live?.refresh?.();
               if (selectedConv?.id) {
-                window.setTimeout(() => void loadMessages(selectedConv.id), 900);
+                window.setTimeout(
+                  () =>
+                    void loadMessages(selectedConv.id, {
+                      ownerId: observedRemoteAgent.ownerId,
+                      silent: true,
+                    }),
+                  900
+                );
               }
             }}
             onOpenAgentRoom={() => {
@@ -6890,6 +7087,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               else shell?.setActiveNav?.('agents');
             }}
           />
+        ) : isSharedViewOnlyConv ? (
+          <div
+            data-testid="shared-view-only-bar"
+            className="shrink-0 px-3 sm:px-4 md:px-6 pb-3 pt-1"
+          >
+            <div className={`${CHAT_COLUMN} surface border px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-muted`}>
+              <Eye className="h-4 w-4 shrink-0 text-subtle" />
+              <span className="leading-snug">{tx('remoteSteering.shared_view_only_chat')}</span>
+            </div>
+          </div>
         ) : wsLayout ? (
           <DesktopComposerIsland
             testId="composer"

@@ -1236,9 +1236,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   label: projectBreadcrumb.name,
                   onClick: projectBreadcrumb.onOpenProject,
                 },
-                ...(!renamingTitle
-                  ? [{ id: `agent-${session.id}`, label: session.title, current: true }]
-                  : []),
               ]
             : [
                 {
@@ -1246,10 +1243,38 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   label: tx('workspace.sidebar.section.agents'),
                   onClick: onBackToHome,
                 },
-                ...(!renamingTitle
-                  ? [{ id: `agent-${session.id}`, label: session.title, current: true }]
-                  : []),
               ];
+
+          const editableAgentTitleSlot = renamingTitle ? (
+            <div className="inline-flex items-center gap-1.5 min-w-0">
+              <span className="imp-ws-crumb-sep" aria-hidden="true">›</span>
+              {renameInputSlot}
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+              <span className="imp-ws-crumb-sep" aria-hidden="true">›</span>
+              <span
+                role="button"
+                tabIndex={0}
+                data-testid="agent-topbar-title"
+                className="ws-topbar-editable-title"
+                title={session.title}
+                onDoubleClick={() => {
+                  setTitleDraft(session.title);
+                  setRenamingTitle(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'F2') {
+                    e.preventDefault();
+                    setTitleDraft(session.title);
+                    setRenamingTitle(true);
+                  }
+                }}
+              >
+                <span className="truncate">{session.title}</span>
+              </span>
+            </div>
+          );
 
           return (
             <div ref={headerRowRef} className="shrink-0">
@@ -1272,7 +1297,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                         }`}
                       />
                     )}
-                    {renameInputSlot}
+                    {editableAgentTitleSlot}
                   </>
                 }
                 rightSlot={

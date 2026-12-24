@@ -10,6 +10,7 @@ import {
   Laptop,
   LogOut,
   Mail,
+  MessageSquare,
   Moon,
   RefreshCw,
   Settings,
@@ -191,6 +192,46 @@ function extractByollmError(err: unknown, fallback: string): { message: string; 
   return { message: fallback, hint: null };
 }
 
+const DISMISSED_NOTIFS_KEY = 'webbee_desktop_dismissed_notifs_v1';
+
+function loadDismissedNotifKeys(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_NOTIFS_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.filter((v): v is string => typeof v === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveDismissedNotifKeys(keys: Set<string>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const trimmed = Array.from(keys).slice(-200);
+    window.localStorage.setItem(DISMISSED_NOTIFS_KEY, JSON.stringify(trimmed));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function getBellItemKey(item: BellNotification): string {
+  const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : '';
+  if (id) return `id:${id}`;
+  const text = (item.title || item.message || '').trim();
+  const ts = (item.timestamp || '').trim();
+  return `ts:${ts}|${text.slice(0, 80)}`;
+}
+
+function getBellItemDisplay(item: BellNotification): { title: string; body: string } | null {
+  const title = (item.title || item.message || '').trim();
+  if (!title) return null;
+  const rawBody = (item.body || '').trim();
+  const body = rawBody && rawBody !== title ? rawBody : '';
+  return { title, body };
+}
+
 function userInitials(nickname?: string | null, email?: string | null): string {
   const raw = (nickname || email || 'U').trim();
   const parts = raw.split(/[\s._@-]+/).filter(Boolean);
@@ -305,8 +346,9 @@ export const DesktopWorkspaceRail: React.FC = () => {
     setCloudByollm,
     onPatchSettings,
     apps,
+    startLauncherOpen,
   } = useDesktopShell();
-  const { triggerHome } = useWorkspaceLayout();
+  const { triggerHome, triggerChats, isAtHome, setSidebarCollapsed } = useWorkspaceLayout();
   const versionCheck = useAppVersionCheck();
   const connectivity = useConnectivity();
   const verification = useLiveCenter();
@@ -331,6 +373,9 @@ export const DesktopWorkspaceRail: React.FC = () => {
   const [bellItems, setBellItems] = useState<BellNotification[]>([]);
   const [bellUnseen, setBellUnseen] = useState(0);
   const [bellLoading, setBellLoading] = useState(false);
+  const [dismissedNotifKeys, setDismissedNotifKeys] = useState<Set<string>>(loadDismissedNotifKeys);
+  const [showEarlierNotifs, setShowEarlierNotifs] = useState(false);
+  const viewedInOpenRef = useRef<string[]>([]);
 
   const [byollmBusy, setByollmBusy] = useState(false);
   const [byollmError, setByollmError] = useState<string | null>(null);
@@ -419,22 +464,102 @@ export const DesktopWorkspaceRail: React.FC = () => {
     }
   }, []);
 
-  const refreshBell = useCallback(async () => {
-    if (!desktopBellSource.enabled) return;
+  const refreshBell = useCallback(async (): Promise<{ items: BellNotification[]; unseen: number }> => {
+    if (!desktopBellSource.enabled) return { items: [], unseen: 0 };
     setBellLoading(true);
     try {
       const res = await desktopBellSource.list(25);
-      const list = Array.isArray(res?.items) ? res.items : [];
+      const rawList = Array.isArray(res?.items) ? res.items : [];
+      const seenKeys = new Set<string>();
+      const list = rawList.filter((item) => {
+        if (!getBellItemDisplay(item)) return false;
+        const key = getBellItemKey(item);
+        if (seenKeys.has(key)) return false;
+        seenKeys.add(key);
+        return true;
+      });
       const unseen = typeof res?.unseen === 'number' ? res.unseen : 0;
       setBellItems(list);
       setBellUnseen(unseen);
       desktopBellSource.onUnseenChange?.(unseen);
+      return { items: list, unseen };
     } catch {
-      // keep previous notifications on transient error
+      return { items: [], unseen: 0 };
     } finally {
       setBellLoading(false);
     }
   }, []);
+
+  const acknowledgeViewedNotifications = useCallback(() => {
+    const keys = viewedInOpenRef.current;
+    if (keys.length === 0) return;
+    viewedInOpenRef.current = [];
+    setDismissedNotifKeys((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      for (const k of keys) {
+        if (!next.has(k)) {
+          next.add(k);
+          changed = true;
+        }
+      }
+      if (!changed) return prev;
+      saveDismissedNotifKeys(next);
+      return next;
+    });
+  }, []);
+
+  const closeNotificationsPopover = useCallback(() => {
+    acknowledgeViewedNotifications();
+    setShowEarlierNotifs(false);
+    setOpenPopover((cur) => (cur === 'notifications' ? null : cur));
+  }, [acknowledgeViewedNotifications]);
+
+  const activeBellItems = useMemo(
+    () => bellItems.filter((item) => !dismissedNotifKeys.has(getBellItemKey(item))),
+    [bellItems, dismissedNotifKeys]
+  );
+
+  const earlierBellItems = useMemo(
+    () => bellItems.filter((item) => dismissedNotifKeys.has(getBellItemKey(item))),
+    [bellItems, dismissedNotifKeys]
+  );
+
+  const prevPopoverRef = useRef<RailPopoverKind>(null);
+  useEffect(() => {
+    if (prevPopoverRef.current === 'notifications' && openPopover !== 'notifications') {
+      acknowledgeViewedNotifications();
+      setShowEarlierNotifs(false);
+    }
+    prevPopoverRef.current = openPopover;
+  }, [openPopover, acknowledgeViewedNotifications]);
+
+  useEffect(() => {
+    if (openPopover !== 'notifications') return;
+    for (const item of activeBellItems) {
+      const key = getBellItemKey(item);
+      if (!viewedInOpenRef.current.includes(key)) {
+        viewedInOpenRef.current.push(key);
+      }
+    }
+  }, [openPopover, activeBellItems]);
+
+  const handleClearAllNotifications = useCallback(() => {
+    setDismissedNotifKeys((prev) => {
+      const next = new Set(prev);
+      for (const item of bellItems) {
+        next.add(getBellItemKey(item));
+      }
+      saveDismissedNotifKeys(next);
+      return next;
+    });
+    viewedInOpenRef.current = [];
+    if (bellUnseen > 0) {
+      setBellUnseen(0);
+      desktopBellSource.onUnseenChange?.(0);
+      void desktopBellSource.markSeen().catch(() => {});
+    }
+  }, [bellItems, bellUnseen]);
 
   useEffect(() => {
     if (isPreviewRuntime()) return;
@@ -831,6 +956,7 @@ export const DesktopWorkspaceRail: React.FC = () => {
 
   useEffect(() => {
     if (isPreviewRuntime()) return;
+    if (startLauncherOpen) return;
     let cancelled = false;
     const load = () => {
       void fetchInstalledExtensions().then((list) => {
@@ -843,20 +969,19 @@ export const DesktopWorkspaceRail: React.FC = () => {
       cancelled = true;
       window.removeEventListener('focus', load);
     };
-  }, [apps.length]);
+  }, [apps.length, startLauncherOpen]);
 
   const railApps = useMemo(() => {
     const reconciled = reconcileInstalledExtensions(installedExtensions, apps || []).filter(
       (a) => a.enabled !== false && a.app_id !== 'billing'
     );
     const byId = new Map(reconciled.map((a) => [a.app_id, a]));
+    // Only user-pinned apps (pinned via Ctrl+K / Start launcher) appear in the narrow left rail (#5).
     const pinnedIds = resolvePinned(user.pinned_apps ?? [], byId.keys());
-    const pinnedSet = new Set(pinnedIds);
-    const ordered = [
-      ...pinnedIds.map((id) => byId.get(id)).filter((a): a is NonNullable<typeof a> => Boolean(a)),
-      ...reconciled.filter((a) => !pinnedSet.has(a.app_id)),
-    ];
-    return ordered.slice(0, 12);
+    return pinnedIds
+      .map((id) => byId.get(id))
+      .filter((a): a is NonNullable<typeof a> => Boolean(a))
+      .slice(0, 12);
   }, [installedExtensions, apps, user.pinned_apps]);
 
   const balance = wallet?.balance ?? user.balance_tokens ?? user.balance ?? 0;
@@ -879,11 +1004,24 @@ export const DesktopWorkspaceRail: React.FC = () => {
               icon={<WorkspaceHomeIcon />}
               label={tx('workspace.rail.home')}
               tooltip={tx('workspace.rail.home')}
-              active={activeNav === 'conversation' && openPopover === null}
+              active={activeNav === 'conversation' && isAtHome && openPopover === null}
               onClick={() => {
                 setOpenPopover(null);
                 setActiveNav('conversation');
                 triggerHome();
+              }}
+            />
+            <WorkspaceRailButton
+              data-testid="rail-chats-btn"
+              icon={<MessageSquare className="ws-rail-svg-icon" strokeWidth={1.8} />}
+              label={tx('workspace.sidebar.section.chats')}
+              tooltip={tx('workspace.sidebar.section.chats')}
+              active={activeNav === 'conversation' && !isAtHome && openPopover === null}
+              onClick={() => {
+                setOpenPopover(null);
+                setActiveNav('conversation');
+                setSidebarCollapsed(false);
+                triggerChats();
               }}
             />
             <WorkspaceRailButton
@@ -914,18 +1052,20 @@ export const DesktopWorkspaceRail: React.FC = () => {
               badgeVariant="notifications"
               bellRattle={bellUnseen > 0}
               onClick={() => {
-                const next = openPopover === 'notifications' ? null : 'notifications';
-                setOpenPopover(next);
-                if (next === 'notifications') {
-                  void refreshBell().then(() => {
-                    if (bellUnseen > 0) {
-                      void desktopBellSource.markSeen().then(() => {
-                        setBellUnseen(0);
-                        desktopBellSource.onUnseenChange?.(0);
-                      });
-                    }
-                  });
+                if (openPopover === 'notifications') {
+                  closeNotificationsPopover();
+                  return;
                 }
+                setShowEarlierNotifs(false);
+                setOpenPopover('notifications');
+                void refreshBell().then(({ unseen }) => {
+                  if (unseen > 0 || bellUnseen > 0) {
+                    void desktopBellSource.markSeen().then(() => {
+                      setBellUnseen(0);
+                      desktopBellSource.onUnseenChange?.(0);
+                    });
+                  }
+                });
               }}
             />
             <WorkspaceRailButton
@@ -1110,12 +1250,22 @@ export const DesktopWorkspaceRail: React.FC = () => {
           size="md"
           anchorRef={rootRef}
           exclusiveName="ws-rail-notifications"
-          onClose={() => setOpenPopover(null)}
+          onClose={closeNotificationsPopover}
           title={tx('workspace.rail.notifications')}
           ariaLabel={tx('workspace.rail.notifications')}
           data-testid="desktop-notifications-popover"
           headerActions={
             <>
+              {activeBellItems.length > 0 && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  data-testid="notifications-clear-all-btn"
+                  onClick={handleClearAllNotifications}
+                >
+                  {tx('workspace.rail.notifications_clear')}
+                </Button>
+              )}
               <IconButton
                 size="xs"
                 label={
@@ -1141,23 +1291,90 @@ export const DesktopWorkspaceRail: React.FC = () => {
             </>
           }
         >
-          {bellItems.length === 0 ? (
-            <p className="text-xs text-muted py-4 text-center">{tx('workspace.rail.notifications_empty')}</p>
-          ) : (
-            <div className="flex flex-col gap-1">
-              {bellItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="ws-rail-notif-row text-left"
-                  onClick={() => handleOpenNotificationTarget(item.target)}
+          <div className="ws-popover-scroll-body flex flex-col gap-1.5">
+            {activeBellItems.length === 0 ? (
+              <p className="text-xs text-muted py-4 text-center">{tx('workspace.rail.notifications_empty')}</p>
+            ) : (
+              <div className="flex flex-col gap-1">
+                {activeBellItems.map((item) => {
+                  const key = getBellItemKey(item);
+                  const displayTitle = (item.title || item.message || '').trim();
+                  const displayBody =
+                    item.body && item.body.trim() !== displayTitle ? item.body.trim() : '';
+                  const isUnread = item.seen === false;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      data-testid="ws-rail-notif-item"
+                      className={`ws-rail-notif-row text-left ${isUnread ? 'is-unread' : ''}`}
+                      onClick={() => {
+                        setDismissedNotifKeys((prev) => {
+                          if (prev.has(key)) return prev;
+                          const next = new Set(prev);
+                          next.add(key);
+                          saveDismissedNotifKeys(next);
+                          return next;
+                        });
+                        handleOpenNotificationTarget(item.target);
+                      }}
+                    >
+                      <div className="text-xs font-medium text-body leading-snug break-words">
+                        {displayTitle}
+                      </div>
+                      {displayBody && (
+                        <div className="text-2xs text-muted leading-snug break-words line-clamp-3">
+                          {displayBody}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {earlierBellItems.length > 0 && (
+              <div className="pt-1 border-t divide-hairline flex flex-col gap-1">
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  fullWidth
+                  data-testid="notifications-toggle-earlier-btn"
+                  onClick={() => setShowEarlierNotifs((v) => !v)}
                 >
-                  <div className="text-xs font-medium text-body truncate">{item.title}</div>
-                  {item.body && <div className="text-2xs text-muted truncate">{item.body}</div>}
-                </button>
-              ))}
-            </div>
-          )}
+                  {showEarlierNotifs
+                    ? tx('workspace.rail.notifications_hide_earlier')
+                    : tx('workspace.rail.notifications_show_earlier', { count: earlierBellItems.length })}
+                </Button>
+                {showEarlierNotifs && (
+                  <div className="flex flex-col gap-1 opacity-80">
+                    {earlierBellItems.map((item) => {
+                      const key = getBellItemKey(item);
+                      const displayTitle = (item.title || item.message || '').trim();
+                      const displayBody =
+                        item.body && item.body.trim() !== displayTitle ? item.body.trim() : '';
+                      return (
+                        <button
+                          key={`earlier:${key}`}
+                          type="button"
+                          className="ws-rail-notif-row text-left"
+                          onClick={() => handleOpenNotificationTarget(item.target)}
+                        >
+                          <div className="text-xs font-medium text-body leading-snug break-words">
+                            {displayTitle}
+                          </div>
+                          {displayBody && (
+                            <div className="text-2xs text-muted leading-snug break-words line-clamp-2">
+                              {displayBody}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </WorkspaceRailPopover>
       )}
 
@@ -1173,45 +1390,47 @@ export const DesktopWorkspaceRail: React.FC = () => {
           ariaLabel={tx('workspace.rail.security')}
           data-testid="desktop-security-popover"
         >
-          {verification.incomingShares.length > 0 && (
-            <IncomingSharesPanel
-              shares={verification.incomingShares}
-              busyShareId={verification.pendingShareId}
-              compact
-              onAccept={verification.acceptIncomingShare}
-              onDecline={verification.declineIncomingShare}
+          <div className="ws-popover-scroll-body">
+            {verification.incomingShares.length > 0 && (
+              <IncomingSharesPanel
+                shares={verification.incomingShares}
+                busyShareId={verification.pendingShareId}
+                compact
+                onAccept={verification.acceptIncomingShare}
+                onDecline={verification.declineIncomingShare}
+              />
+            )}
+            <UnifiedSecurityCenter
+              onLookupDeviceCode={lookupDeviceCode}
+              canReleaseHere={canReleaseOnThisDevice()}
+              confirmations={verification.confirmations}
+              sessions={verification.sessions}
+              locale={currentLocale()}
+              variant="popover"
+              panelUrl={settings.panel_url}
+              pendingGateId={verification.pendingGateId}
+              pendingSessionId={verification.pendingSessionId}
+              revokingOthers={verification.revokingOthers}
+              approvingDevice={verification.approvingDevice}
+              denyingDevice={verification.denyingDevice}
+              refreshing={verification.refreshing}
+              errors={verification.snapshot.errors}
+              onRefresh={verification.refresh}
+              onDecideConfirmation={verification.decideConfirmation}
+              onApproveDeviceCode={verification.approveDeviceCode}
+              onDenyDeviceCode={verification.denyDeviceCode}
+              onRevokeSession={verification.revokeSession}
+              onRevokeOtherSessions={verification.revokeOtherSessions}
+              onOpenExternalUrl={(url) => void openExternalUrl(url)}
+              onApproveDeviceKey={verification.approvePendingDeviceKey}
+              onDenyDeviceKey={verification.denyPendingDeviceKey}
+              approveDeviceKeyHref={securitySettingsUrl(settings.panel_url)}
+              signInRequests={verification.signInRequests}
+              onApproveSignInRequest={verification.approveSignInRequest}
+              onDenySignInRequest={verification.denySignInRequest}
+              onOpenDevicesSettings={() => goToSettingsTab('devices')}
             />
-          )}
-          <UnifiedSecurityCenter
-            onLookupDeviceCode={lookupDeviceCode}
-            canReleaseHere={canReleaseOnThisDevice()}
-            confirmations={verification.confirmations}
-            sessions={verification.sessions}
-            locale={currentLocale()}
-            variant="popover"
-            panelUrl={settings.panel_url}
-            pendingGateId={verification.pendingGateId}
-            pendingSessionId={verification.pendingSessionId}
-            revokingOthers={verification.revokingOthers}
-            approvingDevice={verification.approvingDevice}
-            denyingDevice={verification.denyingDevice}
-            refreshing={verification.refreshing}
-            errors={verification.snapshot.errors}
-            onRefresh={verification.refresh}
-            onDecideConfirmation={verification.decideConfirmation}
-            onApproveDeviceCode={verification.approveDeviceCode}
-            onDenyDeviceCode={verification.denyDeviceCode}
-            onRevokeSession={verification.revokeSession}
-            onRevokeOtherSessions={verification.revokeOtherSessions}
-            onOpenExternalUrl={(url) => void openExternalUrl(url)}
-            onApproveDeviceKey={verification.approvePendingDeviceKey}
-            onDenyDeviceKey={verification.denyPendingDeviceKey}
-            approveDeviceKeyHref={securitySettingsUrl(settings.panel_url)}
-            signInRequests={verification.signInRequests}
-            onApproveSignInRequest={verification.approveSignInRequest}
-            onDenySignInRequest={verification.denySignInRequest}
-            onOpenDevicesSettings={() => goToSettingsTab('devices')}
-          />
+          </div>
         </WorkspaceRailPopover>
       )}
 

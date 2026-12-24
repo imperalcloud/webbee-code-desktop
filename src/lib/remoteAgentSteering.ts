@@ -4,7 +4,7 @@
  * user is observing (and can steer via POST /v1/agents/{id}/poke) rather than
  * a regular 1-on-1 Webbee chat.
  */
-import type { ConfirmationGate, ConversationSummary } from '@imperal/ui-kit/work';
+import type { CloudShareRecord, ConfirmationGate, ConversationSummary } from '@imperal/ui-kit/work';
 import { agentDisplayName, agentWhere, gateOptions, isPersonChat } from '@imperal/ui-kit/work';
 import { classifyConversationChannel } from './channelGroups';
 import {
@@ -24,6 +24,16 @@ export interface ObservedRemoteAgent {
   category: LiveAgentCategory;
   location: SessionLocationInfo;
   whereLabel: string;
+  /** Project / repo name where the agent is working, if known. */
+  projectName?: string;
+  /** Machine / host name where the agent runs, if known. */
+  machineName?: string;
+  /** Client tool / surface (e.g. Claude Code, Cursor, Webbee CLI, Cloud). */
+  clientName?: string;
+  /** Working directory path on the agent's machine, if known. */
+  cwd?: string;
+  /** Orchestra / tandem room name, if part of a room. */
+  roomName?: string;
   task: string;
   step: string;
   need: string;
@@ -38,6 +48,36 @@ export interface ObservedRemoteAgent {
   canReply: boolean;
   canPoke: boolean;
   isLive: boolean;
+  /** True when observing an agent shared from another account (gateway forbids cross-account poke/steer). */
+  isSharedFromOther?: boolean;
+  /** Access right granted on this shared agent (view / work / decide / manage). */
+  shareRight?: string;
+  /** Owner user id / human-readable label for shared remote agents/conversations (passed as ?owner_id= when reading messages). */
+  ownerId?: string;
+  ownerLabel?: string;
+  /** Last activity epoch ms, if reported. */
+  updatedAtMs?: number;
+  /** Progress percentage or done/all counters, if reported. */
+  progress?: number;
+  done?: number;
+  all?: number;
+  /** Live usage metrics reported by gateway for this remote/cloud session. */
+  usage?: RichLiveAgent['usage'];
+}
+
+export function isNonAgentSharedLiveEntry(agent: RichLiveAgent): boolean {
+  const isShared = agent.category === 'shared' || agent.access?.kind === 'shared';
+  if (!isShared) return false;
+  const rtype = (
+    agent.resource_type ||
+    (typeof agent.limits?.resource_type === 'string' ? agent.limits.resource_type : '') ||
+    (typeof agent.access?.limits?.resource_type === 'string' ? agent.access.limits.resource_type : '') ||
+    agent.surface ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
+  return rtype === 'project' || rtype === 'conversation' || rtype === 'account' || rtype === 'file';
 }
 
 function idMatches(candidate: string | null | undefined, target: string, tail: string): boolean {
@@ -115,6 +155,8 @@ export function findLiveRemoteAgent(
   const tail = trimmed.split('-').pop() || trimmed;
   for (const agent of liveAgents) {
     if (!idMatches(agent.id, trimmed, tail)) continue;
+    // Never hijack shared projects / shared ordinary conversations as remote agents
+    if (isNonAgentSharedLiveEntry(agent)) continue;
     const category = resolveAgentCategory(agent);
     if (category === 'cloud' && isPersonChat(agent) && !agent.tandem && !agent.access) {
       continue;
@@ -160,7 +202,8 @@ export function buildSyntheticAgentConversation(
     surface,
     updated_at: new Date(updatedMs).toISOString(),
     message_count: 0,
-  };
+    ...(liveAgent?.owner_id ? { owner_id: liveAgent.owner_id } : {}),
+  } as ConversationSummary;
 }
 
 /**
@@ -172,7 +215,8 @@ export function resolveObservedRemoteAgent(
   liveAgents: readonly RichLiveAgent[],
   localCtx: LocalMachineContext,
   localDesktopSessions: readonly AgentSessionRuntimeState[] = [],
-  pendingConfirmations: readonly ConfirmationGate[] = []
+  pendingConfirmations: readonly ConfirmationGate[] = [],
+  shares: readonly CloudShareRecord[] = []
 ): ObservedRemoteAgent | null {
   if (!selectedConv?.id) return null;
   const convId = selectedConv.id.trim();
@@ -200,15 +244,19 @@ export function resolveObservedRemoteAgent(
       matchedLive.state === 'work' || matchedLive.state === 'wait' || matchedLive.state === 'fail'
         ? matchedLive.state
         : 'idle';
-    const rawConsent = (matchedLive as unknown as Record<string, unknown>).pending_consent as
+    const rawConsent = (matchedLive.pending_consent ??
+      (matchedLive as unknown as Record<string, unknown>).pending_consent) as
       | Record<string, unknown>
       | null
       | undefined;
     const pendingGate = matchPendingGateForAgent(matchedLive.id, pendingConfirmations, rawConsent);
     const consentInfo = extractConsentStrings(rawConsent);
     const gateOpts = pendingGate ? gateOptions(pendingGate) : [];
-    const options = gateOpts.length > 0 ? gateOpts : consentInfo.options;
+    const liveOpts = Array.isArray(matchedLive.options) ? matchedLive.options.filter(Boolean) : [];
+    const options =
+      gateOpts.length > 0 ? gateOpts : liveOpts.length > 0 ? liveOpts : consentInfo.options;
     const needText = (matchedLive.need || '').trim();
+    const liveQuestion = (matchedLive.question || '').trim();
     const gateQuestion = pendingGate
       ? String(
           pendingGate.summary ||
@@ -218,25 +266,79 @@ export function resolveObservedRemoteAgent(
             ''
         ).trim()
       : '';
-    const question = gateQuestion || needText || consentInfo.question;
+    const question = gateQuestion || liveQuestion || needText || consentInfo.question;
     const waitingFor: ObservedRemoteAgent['waitingFor'] = pendingGate
       ? 'you'
       : state === 'wait' || Boolean(question)
         ? 'other_or_reply'
         : null;
+    const incomingShare = shares.find(
+      (s) =>
+        s.direction === 'incoming' &&
+        !['revoked', 'declined', 'expired'].includes(String(s.status || '')) &&
+        ((matchedLive.share_id && s.id === matchedLive.share_id) ||
+          (s.resource_type === 'agent' && s.resource_id === matchedLive.id))
+    );
+    const convOwnerId = (selectedConv as unknown as { owner_id?: string }).owner_id;
+    const ownerId =
+      (matchedLive.owner_id || matchedLive.access?.owner_id || incomingShare?.granted_by || convOwnerId || '').trim() ||
+      undefined;
+    const ownerLabel =
+      (matchedLive.owner_label || incomingShare?.granted_by_label || '').trim() || undefined;
+    const isSharedFromOther = Boolean(
+      matchedLive.category === 'shared' ||
+        matchedLive.access?.kind === 'shared' ||
+        incomingShare ||
+        ownerId
+    );
+    const shareRight = (matchedLive.access?.right || incomingShare?.right || '').trim() || undefined;
+    const rawName = (
+      matchedLive.name ||
+      matchedLive.title ||
+      agentDisplayName(matchedLive) ||
+      selectedConv.title ||
+      matchedLive.id
+    ).trim();
+    const isFallbackLabel = /^(agent|project|conversation):[A-Za-z0-9_-]{6,}$/i.test(rawName);
+    const resolvedName =
+      (incomingShare?.resource_label && isFallbackLabel
+        ? incomingShare.resource_label.trim()
+        : rawName) ||
+      incomingShare?.resource_label?.trim() ||
+      matchedLive.id;
+    const projectName = (matchedLive.projectInfo?.name || matchedLive.project || '').trim() || undefined;
+    const machineName =
+      (matchedLive.device?.name || matchedLive.device?.host || location.machineLabel || '').trim() || undefined;
+    const clientName = (matchedLive.device?.client || '').trim() || undefined;
+    const cwd = (matchedLive.projectInfo?.cwd || matchedLive.device?.cwd || '').trim() || undefined;
+    const roomName = (matchedLive.tandem?.room_name || matchedLive.roomName || '').trim() || undefined;
+    const updatedRaw = matchedLive.moved_at ?? matchedLive.updatedAt;
+    const updatedAtMs =
+      typeof updatedRaw === 'number' && Number.isFinite(updatedRaw) && updatedRaw > 0
+        ? updatedRaw > 1e12
+          ? updatedRaw
+          : updatedRaw * 1000
+        : undefined;
+    // Gateway forbids cross-account /poke (403); honor explicit actions.can_reply / can_poke.
+    const canReply = isSharedFromOther
+      ? matchedLive.actions?.can_reply === true
+      : matchedLive.actions?.can_reply !== false;
+    const canPoke = isSharedFromOther
+      ? matchedLive.actions?.can_poke === true
+      : matchedLive.actions?.can_poke ?? matchedLive.can_poke ?? state !== 'work';
+
     return {
       sessionId: matchedLive.id,
-      name: (
-        matchedLive.name ||
-        matchedLive.title ||
-        agentDisplayName(matchedLive) ||
-        selectedConv.title ||
-        matchedLive.id
-      ).trim(),
+      name: resolvedName,
       state: pendingGate ? 'wait' : state,
       category: location.category,
       location,
       whereLabel,
+      ...(projectName ? { projectName } : {}),
+      ...(machineName ? { machineName } : {}),
+      ...(clientName ? { clientName } : {}),
+      ...(cwd ? { cwd } : {}),
+      ...(roomName ? { roomName } : {}),
       task: (matchedLive.task || '').trim(),
       step: (matchedLive.current_activity || matchedLive.step || matchedLive.summary || '').trim(),
       need: needText,
@@ -244,9 +346,18 @@ export function resolveObservedRemoteAgent(
       options,
       pendingGate,
       waitingFor,
-      canReply: matchedLive.actions?.can_reply !== false,
-      canPoke: matchedLive.actions?.can_poke ?? matchedLive.can_poke ?? state !== 'work',
+      canReply,
+      canPoke,
       isLive: true,
+      ...(isSharedFromOther ? { isSharedFromOther: true } : {}),
+      ...(shareRight ? { shareRight } : {}),
+      ...(ownerId ? { ownerId } : {}),
+      ...(ownerLabel ? { ownerLabel } : {}),
+      ...(updatedAtMs ? { updatedAtMs } : {}),
+      ...(typeof matchedLive.progress === 'number' ? { progress: matchedLive.progress } : {}),
+      ...(typeof matchedLive.done === 'number' ? { done: matchedLive.done } : {}),
+      ...(typeof matchedLive.all === 'number' ? { all: matchedLive.all } : {}),
+      ...(matchedLive.usage ? { usage: matchedLive.usage } : {}),
     };
   }
 
@@ -267,6 +378,7 @@ export function resolveObservedRemoteAgent(
     const question = pendingGate
       ? String(pendingGate.summary || pendingGate.action || '').trim()
       : '';
+    const convOwnerId = ((selectedConv as unknown as { owner_id?: string }).owner_id || '').trim() || undefined;
     return {
       sessionId: convId,
       name: (selectedConv.title || convId).trim(),
@@ -284,6 +396,7 @@ export function resolveObservedRemoteAgent(
       canReply: true,
       canPoke: true,
       isLive: false,
+      ...(convOwnerId ? { ownerId: convOwnerId } : {}),
     };
   }
 

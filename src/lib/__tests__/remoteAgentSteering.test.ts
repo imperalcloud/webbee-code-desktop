@@ -147,4 +147,100 @@ describe('remoteAgentSteering SSoT', () => {
     expect(synthetic.surface).toBe('mcp');
     expect(synthetic.updated_at).toContain('2025-12-22');
   });
+
+  it('handles cross-account shared agents, preserves ownerId/ownerLabel/right and forbids cross-account poke unless explicitly allowed', () => {
+    const sharedAgent: RichLiveAgent = {
+      id: 'ag_dmitrii_wpanel_9988',
+      name: 'agent:ag_dmitrii_wpanel_9988',
+      state: 'work',
+      category: 'shared',
+      surface: 'mcp',
+      projectInfo: { name: 'wPanel', cwd: '/srv/wpanel' },
+      device: { name: 'wpanel-node-1', client: 'Claude Code' },
+      owner_id: 'imp_u_dmitrii',
+      owner_label: 'dmitrii@example.com',
+      share_id: 'sh_wpanel_1',
+      access: { kind: 'shared', owner_id: 'imp_u_dmitrii', right: 'view' },
+      task: 'Deploying wPanel hotfix',
+      current_activity: 'Running smoke checks on nginx',
+      usage: { credits: 420, tokens: 12800, steps: 9 },
+    };
+    const shares = [
+      {
+        id: 'sh_wpanel_1',
+        resource_type: 'agent' as const,
+        resource_id: 'ag_dmitrii_wpanel_9988',
+        resource_label: 'Dmitrii wPanel Agent',
+        grantee_kind: 'user' as const,
+        grantee_id: 'imp_u_me',
+        right: 'view' as const,
+        status: 'active' as const,
+        direction: 'incoming' as const,
+        granted_by: 'imp_u_dmitrii',
+        granted_by_label: 'dmitrii@example.com',
+      },
+    ];
+    const conv = makeConv({
+      id: 'ag_dmitrii_wpanel_9988',
+      title: 'agent:ag_dmitrii_wpanel_9988',
+      surface: 'mcp',
+    });
+    const observed = resolveObservedRemoteAgent(conv, [sharedAgent], makeLocalCtx(), [], [], shares);
+
+    expect(observed).not.toBeNull();
+    expect(observed?.name).toBe('Dmitrii wPanel Agent');
+    expect(observed?.isSharedFromOther).toBe(true);
+    expect(observed?.ownerId).toBe('imp_u_dmitrii');
+    expect(observed?.ownerLabel).toBe('dmitrii@example.com');
+    expect(observed?.shareRight).toBe('view');
+    expect(observed?.projectName).toBe('wPanel');
+    expect(observed?.machineName).toBe('wpanel-node-1');
+    expect(observed?.clientName).toBe('Claude Code');
+    expect(observed?.cwd).toBe('/srv/wpanel');
+    expect(observed?.usage?.credits).toBe(420);
+    expect(observed?.canReply).toBe(false);
+    expect(observed?.canPoke).toBe(false);
+  });
+
+  it('ignores non-agent shared entries (project/conversation) in live sessions and matches pending confirmation gates with real options', () => {
+    const projectShareLive: RichLiveAgent = {
+      id: 'proj_shared_1234',
+      name: 'Client Project',
+      state: 'idle',
+      category: 'shared',
+      resource_type: 'project',
+      access: { kind: 'shared', owner_id: 'imp_u_other', right: 'work' },
+    };
+    expect(findLiveRemoteAgent('proj_shared_1234', [projectShareLive])).toBeNull();
+
+    const waitingAgent: RichLiveAgent = {
+      id: 'cli-u1-deadbeef9999',
+      name: 'Release Agent',
+      state: 'wait',
+      category: 'terminal',
+      surface: 'terminal',
+      task: 'Deploying release',
+    };
+    const gate = {
+      confirmation_id: 'conf_123',
+      action: 'deploy.release',
+      user_id: 'imp_u_me',
+      status: 'pending',
+      requires_panel_release: false,
+      human_only: false,
+      summary: 'Deploy v0.2.31 to production?',
+      params: {
+        session_id: 'cli-u1-deadbeef9999',
+        options: ['Deploy now', 'Hold'],
+      },
+    };
+    const conv = makeConv({ id: 'cli-u1-deadbeef9999', surface: 'terminal' });
+    const observed = resolveObservedRemoteAgent(conv, [waitingAgent], makeLocalCtx(), [], [gate]);
+
+    expect(observed?.state).toBe('wait');
+    expect(observed?.waitingFor).toBe('you');
+    expect(observed?.pendingGate?.confirmation_id).toBe('conf_123');
+    expect(observed?.question).toBe('Deploy v0.2.31 to production?');
+    expect(observed?.options).toEqual(['Deploy now', 'Hold']);
+  });
 });

@@ -27,6 +27,12 @@ export interface WorkspaceLayoutContextValue {
   /** Trigger to return to Home (clears active chat/agent/project selection in ConversationsView). */
   homeSignal: number;
   triggerHome: () => void;
+  /** Trigger to focus Chats view from the left rail Chats button. */
+  chatsSignal: number;
+  triggerChats: () => void;
+  /** True while ConversationsView is displaying the Home hub (no active chat/agent/project). */
+  isAtHome: boolean;
+  setIsAtHome: (atHome: boolean) => void;
 }
 
 const WorkspaceLayoutContext = createContext<WorkspaceLayoutContextValue | null>(null);
@@ -43,6 +49,8 @@ export const WorkspaceLayoutProvider: React.FC<{ children: React.ReactNode }> = 
   const [sidebarHostEl, setSidebarHostEl] = useState<HTMLDivElement | null>(null);
   const [rightHostEl, setRightHostEl] = useState<HTMLDivElement | null>(null);
   const [homeSignal, setHomeSignal] = useState(0);
+  const [chatsSignal, setChatsSignal] = useState(0);
+  const [isAtHome, setIsAtHome] = useState(true);
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(readIsCompactViewport);
   const [compactSidebarOpen, setCompactSidebarOpen] = useState<boolean>(false);
 
@@ -119,6 +127,10 @@ export const WorkspaceLayoutProvider: React.FC<{ children: React.ReactNode }> = 
     setHomeSignal((n) => n + 1);
   }, []);
 
+  const triggerChats = useCallback(() => {
+    setChatsSignal((n) => n + 1);
+  }, []);
+
   const value = useMemo<WorkspaceLayoutContextValue>(
     () => ({
       prefs,
@@ -137,6 +149,10 @@ export const WorkspaceLayoutProvider: React.FC<{ children: React.ReactNode }> = 
       setRightHostEl,
       homeSignal,
       triggerHome,
+      chatsSignal,
+      triggerChats,
+      isAtHome,
+      setIsAtHome,
     }),
     [
       prefs,
@@ -152,6 +168,9 @@ export const WorkspaceLayoutProvider: React.FC<{ children: React.ReactNode }> = 
       rightHostEl,
       homeSignal,
       triggerHome,
+      chatsSignal,
+      triggerChats,
+      isAtHome,
     ]
   );
 

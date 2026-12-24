@@ -584,6 +584,9 @@ export function useVerificationCenter(
         if (mountedRef.current) {
           setIncomingShares((prev) => prev.filter((s) => s.id !== shareId));
         }
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('webbee:shares-changed', { detail: { shareId, action } }));
+        }
         void refresh();
         return { ok: true };
       } finally {

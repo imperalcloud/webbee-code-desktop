@@ -327,6 +327,168 @@ pub fn should_disable_webkit_dmabuf(
     has_nvidia
 }
 
+/// Extract the filesystem socket path from an `AT_SPI_BUS_ADDRESS` value like
+/// `unix:path=/root/.cache/at-spi/bus_0` or `unix:path=/run/user/1000/at-spi/bus_0,guid=...`.
+pub fn parse_at_spi_unix_socket_path(addr: &str) -> Option<&str> {
+    let rest = addr.trim().strip_prefix("unix:")?;
+    for part in rest.split(',') {
+        if let Some(path) = part.trim().strip_prefix("path=") {
+            let clean = path.trim();
+            if !clean.is_empty() {
+                return Some(clean);
+            }
+        }
+    }
+    None
+}
+
+/// Decide whether to set `NO_AT_BRIDGE=1` on Linux so GTK/atk-bridge does not emit
+/// `dbind-WARNING: Couldn't connect to accessibility bus: Failed to connect to socket /root/.cache/at-spi/bus_0: Permission denied`.
+/// Respects explicit user overrides (`NO_AT_BRIDGE`, `WEBBEE_ENABLE_A11Y=1`, `ACCESSIBILITY_ENABLED=1`)
+/// and keeps accessibility enabled whenever a reachable user AT-SPI socket exists.
+pub fn should_disable_linux_at_bridge(
+    existing_no_at_bridge: Option<&str>,
+    enable_a11y_override: Option<&str>,
+    accessibility_enabled: Option<&str>,
+    has_reachable_a11y_socket: bool,
+) -> bool {
+    if existing_no_at_bridge.is_some() {
+        return false;
+    }
+    if matches!(enable_a11y_override, Some("1" | "true" | "TRUE" | "yes")) {
+        return false;
+    }
+    if matches!(accessibility_enabled, Some("1" | "true" | "TRUE" | "yes")) {
+        return false;
+    }
+    !has_reachable_a11y_socket
+}
+
+/// Returns true when a path points under `/root` while running as a non-root user.
+pub fn is_root_owned_path_for_non_root(path: &str, is_root_user: bool) -> bool {
+    if is_root_user {
+        return false;
+    }
+    let trimmed = path.trim();
+    trimmed == "/root" || trimmed.starts_with("/root/")
+}
+
+/// Preferred fallback UTF-8 locales tried in order when the inherited `LANG`/`LC_*`
+/// environment is not supported by the host C library (eliminates `Gtk-WARNING: Locale
+/// not supported by C library. Using the fallback 'C' locale.` in both the main process
+/// and spawned WebKitGTK child processes).
+pub const LINUX_FALLBACK_LOCALES: [&str; 4] = ["C.UTF-8", "en_US.UTF-8", "POSIX", "C"];
+
+#[cfg(target_os = "linux")]
+fn sanitize_linux_locale() {
+    use std::ffi::CString;
+
+    let current_ok = unsafe {
+        let empty = b"\0";
+        !libc::setlocale(libc::LC_ALL, empty.as_ptr() as *const libc::c_char).is_null()
+    };
+    if current_ok {
+        return;
+    }
+
+    for candidate in LINUX_FALLBACK_LOCALES {
+        let Ok(cstr) = CString::new(candidate) else {
+            continue;
+        };
+        let ok = unsafe { !libc::setlocale(libc::LC_ALL, cstr.as_ptr()).is_null() };
+        if ok {
+            // Propagate the supported locale to GTK and every spawned WebKitGTK worker process
+            // (`WebKitWebProcess`, `WebKitNetworkProcess`). Remove invalid `LC_*` overrides so
+            // child processes do not re-trigger `Locale not supported by C library`.
+            for key in [
+                "LC_ALL",
+                "LC_CTYPE",
+                "LC_NUMERIC",
+                "LC_TIME",
+                "LC_COLLATE",
+                "LC_MONETARY",
+                "LC_MESSAGES",
+                "LC_PAPER",
+                "LC_NAME",
+                "LC_ADDRESS",
+                "LC_TELEPHONE",
+                "LC_MEASUREMENT",
+                "LC_IDENTIFICATION",
+            ] {
+                std::env::remove_var(key);
+            }
+            std::env::set_var("LANG", candidate);
+            std::env::set_var("LC_ALL", candidate);
+            break;
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn can_connect_unix_socket(path: &std::path::Path) -> bool {
+    std::os::unix::net::UnixStream::connect(path).is_ok()
+}
+
+#[cfg(target_os = "linux")]
+fn sanitize_linux_accessibility_bus() {
+    let is_root = unsafe { libc::geteuid() == 0 };
+
+    // If `XDG_CACHE_HOME` was leaked from a root/sudo session (`/root/.cache`), clear it so
+    // GTK/AT-SPI/WebKit never attempt to open sockets or cache files inside `/root`.
+    if let Ok(cache_home) = std::env::var("XDG_CACHE_HOME") {
+        if is_root_owned_path_for_non_root(&cache_home, is_root) {
+            std::env::remove_var("XDG_CACHE_HOME");
+        }
+    }
+
+    let mut reachable_socket = false;
+
+    if let Ok(addr) = std::env::var("AT_SPI_BUS_ADDRESS") {
+        if let Some(sock_path) = parse_at_spi_unix_socket_path(&addr) {
+            let p = std::path::Path::new(sock_path);
+            if !is_root_owned_path_for_non_root(sock_path, is_root) && can_connect_unix_socket(p) {
+                reachable_socket = true;
+            } else {
+                // Broken or inaccessible AT-SPI socket (e.g. `/root/.cache/at-spi/bus_0`):
+                // remove it so dbind does not try to connect and spam Permission denied.
+                std::env::remove_var("AT_SPI_BUS_ADDRESS");
+            }
+        }
+    }
+
+    if !reachable_socket {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
+            if !runtime_dir.trim().is_empty()
+                && !is_root_owned_path_for_non_root(&runtime_dir, is_root)
+            {
+                candidates.push(PathBuf::from(&runtime_dir).join("at-spi/bus_0"));
+                candidates.push(PathBuf::from(&runtime_dir).join("at-spi/bus"));
+            }
+        }
+        if let Some(cache_dir) = dirs::cache_dir() {
+            let cache_str = cache_dir.to_string_lossy();
+            if !is_root_owned_path_for_non_root(&cache_str, is_root) {
+                candidates.push(cache_dir.join("at-spi/bus_0"));
+                candidates.push(cache_dir.join("at-spi/bus"));
+            }
+        }
+        reachable_socket = candidates.iter().any(|p| can_connect_unix_socket(p));
+    }
+
+    let existing_no_at_bridge = std::env::var("NO_AT_BRIDGE").ok();
+    let enable_a11y = std::env::var("WEBBEE_ENABLE_A11Y").ok();
+    let a11y_enabled = std::env::var("ACCESSIBILITY_ENABLED").ok();
+    if should_disable_linux_at_bridge(
+        existing_no_at_bridge.as_deref(),
+        enable_a11y.as_deref(),
+        a11y_enabled.as_deref(),
+        reachable_socket,
+    ) {
+        std::env::set_var("NO_AT_BRIDGE", "1");
+    }
+}
+
 /// Webbee's face for the Linux desktop shell (owner 12-13: KDE showed the Wayland "W" in the window frame and
 /// notifications came without the avatar). The shell finds a window's icon through a .desktop entry named like the
 /// window's app id; the installers name theirs differently and an AppImage has none. So at every start the app puts
@@ -385,6 +547,13 @@ pub fn ensure_linux_desktop_identity() {
 pub fn apply_linux_runtime_optimizations() {
     #[cfg(target_os = "linux")]
     {
+        // 0. Sanitize inherited locale & AT-SPI accessibility bus before GTK initializes
+        //    so neither the main process nor WebKitGTK worker processes emit
+        //    `Gtk-WARNING: Locale not supported by C library` or
+        //    `dbind-WARNING: Couldn't connect to accessibility bus: /root/.cache/at-spi/bus_0: Permission denied`.
+        sanitize_linux_locale();
+        sanitize_linux_accessibility_bus();
+
         // 1. Raise RLIMIT_NOFILE soft limit (e.g., 1024 -> up to 65536) so WebKitGTK,
         //    PTYs, and local MCP stdio/SSE bridges never hit the default 1024 FD ceiling.
         unsafe {
@@ -1082,5 +1251,33 @@ mod tests {
             Some("cli-pop-12345678")
         );
         assert_eq!(extract_public_device_id_from_json(r#"{"device_id":"bad"}"#), None);
+    }
+
+    #[test]
+    fn test_linux_at_spi_and_root_path_sanitization() {
+        assert_eq!(
+            parse_at_spi_unix_socket_path("unix:path=/root/.cache/at-spi/bus_0"),
+            Some("/root/.cache/at-spi/bus_0")
+        );
+        assert_eq!(
+            parse_at_spi_unix_socket_path("unix:path=/run/user/1000/at-spi/bus_0,guid=abc123"),
+            Some("/run/user/1000/at-spi/bus_0")
+        );
+        assert_eq!(parse_at_spi_unix_socket_path("tcp:host=127.0.0.1"), None);
+
+        assert!(is_root_owned_path_for_non_root("/root/.cache/at-spi/bus_0", false));
+        assert!(is_root_owned_path_for_non_root("/root", false));
+        assert!(!is_root_owned_path_for_non_root("/root/.cache/at-spi/bus_0", true));
+        assert!(!is_root_owned_path_for_non_root("/home/lex/.cache/at-spi/bus_0", false));
+
+        // Unreachable socket + no overrides -> disable at-bridge
+        assert!(should_disable_linux_at_bridge(None, None, None, false));
+        // Reachable user socket -> keep accessibility enabled
+        assert!(!should_disable_linux_at_bridge(None, None, None, true));
+        // Respect explicit user overrides
+        assert!(!should_disable_linux_at_bridge(Some("0"), None, None, false));
+        assert!(!should_disable_linux_at_bridge(None, Some("1"), None, false));
+        assert!(!should_disable_linux_at_bridge(None, None, Some("1"), false));
+        assert!(!LINUX_FALLBACK_LOCALES.is_empty());
     }
 }

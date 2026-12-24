@@ -1,16 +1,24 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   Check,
-  Eye,
+  Clock,
+  Cloud,
+  FolderGit2,
   HelpCircle,
+  Laptop,
   Loader2,
+  Lock,
   Send,
+  Server,
   ShieldCheck,
+  Terminal,
+  UserRound,
   Users,
   X,
   Zap,
 } from 'lucide-react';
-import { Button, Input } from '@imperal/ui-kit/controls';
+import { Button } from '@imperal/ui-kit/controls';
 import {
   CHAT_COLUMN,
   needsDeviceRelease,
@@ -48,6 +56,12 @@ function stateDotClass(state: ObservedRemoteAgent['state']): string {
   return 'status-dot-idle';
 }
 
+function statePillClass(state: ObservedRemoteAgent['state']): string {
+  if (state === 'work') return 'ws-remote-state-pill is-work';
+  if (state === 'wait') return 'ws-remote-state-pill is-wait';
+  return 'ws-remote-state-pill';
+}
+
 function stateWord(state: ObservedRemoteAgent['state']): string {
   if (state === 'work') return tx('unifiedSessionsHub.working');
   if (state === 'wait') return tx('unifiedSessionsHub.needs_you');
@@ -55,13 +69,35 @@ function stateWord(state: ObservedRemoteAgent['state']): string {
   return tx('liveAgents.idle');
 }
 
+function formatRelativeActivity(tsMs?: number): string {
+  if (!tsMs || !Number.isFinite(tsMs)) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - tsMs) / 1000));
+  if (diffSec < 45) return tx('remoteSteering.just_now');
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  return `${Math.floor(hrs / 24)}d`;
+}
+
+function formatCompactCount(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(Math.round(n));
+}
+
+function shortenPath(raw: string): string {
+  const parts = raw.replace(/\/+$/, '').split('/').filter(Boolean);
+  if (parts.length <= 2) return raw;
+  return `…/${parts.slice(-2).join('/')}`;
+}
+
 /**
- * Replaces the regular chat prompt composer whenever the user is viewing a
- * remote / cloud / terminal / MCP agent that runs outside this Desktop tab.
- * Makes it unmistakable that the user is observing an agent running elsewhere,
- * clearly shows what the agent is asking for (and who it is waiting on),
- * renders real confirmation/option actions without fabricating Yes/No,
- * and allows injecting custom steering instructions on the fly.
+ * Modern floating observation & steering island that replaces the regular chat composer
+ * whenever the user watches an external / cloud / CLI / MCP / shared agent.
+ * Shows clear agent identity, exact location (machine/cloud/project/owner/right),
+ * a crisp 1-line live status, explicit decision/question card with real options,
+ * and an auto-growing steering input that adapts cleanly across 375px / 768px / 1440px.
  */
 export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
   agent,
@@ -75,10 +111,18 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
   const [sending, setSending] = useState(false);
   const [waking, setWaking] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const locationText = agent.whereLabel
-    ? `${categoryLabel(agent.category)} · ${agent.whereLabel}`
-    : categoryLabel(agent.category);
+  useEffect(() => {
+    setNote(null);
+  }, [agent.sessionId]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  }, [text]);
 
   const gate = agent.pendingGate;
   const isGateBusy = Boolean(gate && busyGateId === gate.confirmation_id);
@@ -86,6 +130,28 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
   const isPersonOnlyGate = Boolean(gate && needsDeviceRelease(gate));
   const questionText = (agent.question || agent.need || '').trim();
   const realOptions = agent.options || [];
+
+  const runtimeLabel = agent.location.isLocal
+    ? agent.machineName || tx('remoteSteering.local_machine')
+    : agent.category === 'cloud'
+      ? agent.machineName || tx('remoteSteering.cloud_runtime')
+      : agent.machineName || agent.whereLabel || tx('remoteSteering.remote_machine');
+
+  const liveActivityLine = (
+    agent.step ||
+    agent.task ||
+    tx('remoteSteering.watching_hint')
+  ).trim();
+
+  const progressText =
+    typeof agent.done === 'number' && typeof agent.all === 'number' && agent.all > 0
+      ? `${agent.done}/${agent.all}`
+      : typeof agent.progress === 'number' && agent.progress > 0
+        ? `${Math.round(agent.progress)}%`
+        : '';
+
+  const relTime = formatRelativeActivity(agent.updatedAtMs);
+  const ownerDisplay = agent.ownerLabel || (agent.isSharedFromOther ? agent.ownerId : undefined);
 
   const handleDecideGate = async (decision: GateDecision, answer?: string) => {
     if (!gate || !onDecideConfirmation || isBusy) return;
@@ -180,32 +246,50 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
   return (
     <div
       data-testid="remote-agent-steering-bar"
-      className="shrink-0 border-t divide-hairline pane-panel px-3 sm:px-4 md:px-6 py-3"
+      className="ws-remote-island-wrap"
     >
-      <div className={`${CHAT_COLUMN} flex flex-col gap-2.5`}>
-        {/* Explicit observation header: unmistakable that you are watching an external agent */}
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="flex items-start gap-2 min-w-0 flex-1">
-            <span className="icon-tile shrink-0 mt-0.5 text-muted">
-              <Eye className="h-3.5 w-3.5" />
+      <div className={`${CHAT_COLUMN} ws-remote-island`}>
+        {/* Row 1: Agent identity + live state pill + quick actions */}
+        <div className="ws-remote-head">
+          <div className="ws-remote-identity">
+            <span className="ws-remote-avatar" aria-hidden="true">
+              {categoryIcon(agent.category, 'h-4 w-4')}
             </span>
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                <span className="text-xs font-semibold text-body">
-                  {tx('remoteSteering.watching_title')}
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span
+                  data-testid="remote-steering-agent-name"
+                  className="text-xs font-semibold text-body truncate"
+                  title={agent.name}
+                >
+                  {agent.name}
                 </span>
-                <span className="inline-flex items-center gap-1 text-2xs text-muted">
-                  <span>{categoryIcon(agent.category, 'h-3 w-3 shrink-0')}</span>
-                  <span className="truncate">{locationText}</span>
-                </span>
-                <span className="inline-flex items-center gap-1 text-2xs text-subtle">
+                <span
+                  data-testid="remote-steering-state"
+                  className={statePillClass(agent.state)}
+                >
                   <span className={`status-dot shrink-0 ${stateDotClass(agent.state)}`} />
                   <span>{stateWord(agent.state)}</span>
                 </span>
               </div>
-              <p className="text-2xs text-muted leading-snug mt-0.5">
-                {tx('remoteSteering.watching_hint')}
-              </p>
+              <div className="flex items-center gap-1.5 text-2xs text-muted min-w-0">
+                <span className="truncate">{categoryLabel(agent.category)}</span>
+                {agent.clientName && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="truncate">{agent.clientName}</span>
+                  </>
+                )}
+                {relTime && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-0.5 shrink-0">
+                      <Clock className="h-2.5 w-2.5" />
+                      {relTime}
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
@@ -244,18 +328,92 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
           </div>
         </div>
 
-        {/* Highlighted decision / waiting card: shows WHO the agent waits on + WHAT it asks + REAL options */}
+        {/* Row 2: Exact location & ownership chips (machine/cloud, project, cwd, room, owner/right, progress/usage) */}
+        <div className="ws-remote-meta-row" data-testid="remote-steering-meta">
+          <span className="ws-remote-meta-chip" title={runtimeLabel}>
+            {agent.location.isLocal ? (
+              <Laptop className="h-3 w-3 shrink-0" />
+            ) : agent.category === 'cloud' ? (
+              <Cloud className="h-3 w-3 shrink-0" />
+            ) : (
+              <Server className="h-3 w-3 shrink-0" />
+            )}
+            <span className="truncate">{runtimeLabel}</span>
+          </span>
+
+          {agent.projectName && (
+            <span
+              className="ws-remote-meta-chip"
+              title={agent.cwd ? `${agent.projectName} · ${agent.cwd}` : agent.projectName}
+            >
+              <FolderGit2 className="h-3 w-3 shrink-0" />
+              <span className="truncate">{agent.projectName}</span>
+            </span>
+          )}
+
+          {agent.cwd && !agent.projectName && (
+            <span className="ws-remote-meta-chip font-mono" title={agent.cwd}>
+              <Terminal className="h-3 w-3 shrink-0" />
+              <span className="truncate">{shortenPath(agent.cwd)}</span>
+            </span>
+          )}
+
+          {agent.roomName && (
+            <span className="ws-remote-meta-chip" title={agent.roomName}>
+              <Users className="h-3 w-3 shrink-0" />
+              <span className="truncate">{agent.roomName}</span>
+            </span>
+          )}
+
+          {ownerDisplay && (
+            <span className="ws-remote-meta-chip" title={ownerDisplay}>
+              <UserRound className="h-3 w-3 shrink-0" />
+              <span className="truncate">
+                {tx('remoteSteering.shared_by', { owner: ownerDisplay })}
+                {agent.shareRight ? ` · ${agent.shareRight}` : ''}
+              </span>
+            </span>
+          )}
+
+          {progressText && (
+            <span className="ws-remote-meta-chip font-mono">
+              <span>{progressText}</span>
+            </span>
+          )}
+
+          {typeof agent.usage?.credits === 'number' && agent.usage.credits > 0 && (
+            <span className="ws-remote-meta-chip font-mono">
+              <span>{formatCompactCount(agent.usage.credits)} cr</span>
+            </span>
+          )}
+        </div>
+
+        {/* Row 3: Crisp 1-line live status of what the agent is doing right now */}
+        <div
+          data-testid="remote-steering-activity"
+          className="ws-remote-activity-line"
+          title={liveActivityLine}
+        >
+          {agent.state === 'work' ? (
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+          ) : (
+            <Activity className="h-3.5 w-3.5 shrink-0 text-muted" />
+          )}
+          <span className="truncate flex-1 min-w-0">{liveActivityLine}</span>
+        </div>
+
+        {/* Row 4: Highlighted decision / question card with WHO it waits on + real options or Allow/Deny */}
         {(questionText || agent.waitingFor) && (
           <div
             data-testid="remote-steering-need"
-            className="agent-question-card px-3 py-2.5 flex flex-col gap-2"
+            className="ws-remote-question-card"
           >
-            <div className="flex items-center justify-between gap-2 text-2xs font-medium text-muted">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-2xs font-medium text-muted">
               <span className="inline-flex items-center gap-1.5">
                 {agent.waitingFor === 'you' ? (
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-primary" />
                 ) : (
-                  <HelpCircle className="h-3.5 w-3.5 shrink-0" />
+                  <HelpCircle className="h-3.5 w-3.5 shrink-0 text-primary" />
                 )}
                 <span>
                   {agent.waitingFor === 'you'
@@ -273,25 +431,32 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
             )}
 
             {gate && onDecideConfirmation && realOptions.length === 0 && (
-              <div className="flex flex-wrap gap-1.5" data-testid="remote-steering-gate-actions">
-                <Button
-                  size="xs"
-                  variant="primary"
-                  disabled={isBusy || (isPersonOnlyGate && !canReleaseHere)}
-                  onClick={() => void handleDecideGate('approve')}
-                  leading={<Check className="h-3 w-3" />}
-                >
-                  {tx('chat.confirm_allow')}
-                </Button>
-                <Button
-                  size="xs"
-                  variant="ghost-danger"
-                  disabled={isBusy}
-                  onClick={() => void handleDecideGate('reject')}
-                  leading={<X className="h-3 w-3" />}
-                >
-                  {tx('chat.confirm_deny')}
-                </Button>
+              <div className="flex flex-col gap-1.5">
+                <div className="flex flex-wrap gap-1.5" data-testid="remote-steering-gate-actions">
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    disabled={isBusy || (isPersonOnlyGate && !canReleaseHere)}
+                    onClick={() => void handleDecideGate('approve')}
+                    leading={<Check className="h-3 w-3" />}
+                  >
+                    {tx('chat.confirm_allow')}
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost-danger"
+                    disabled={isBusy}
+                    onClick={() => void handleDecideGate('reject')}
+                    leading={<X className="h-3 w-3" />}
+                  >
+                    {tx('chat.confirm_deny')}
+                  </Button>
+                </div>
+                {isPersonOnlyGate && !canReleaseHere && (
+                  <p className="text-2xs text-muted">
+                    {tx('remoteSteering.device_release_hint')}
+                  </p>
+                )}
               </div>
             )}
 
@@ -317,12 +482,12 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
           </div>
         )}
 
-        {/* Steering input field */}
+        {/* Row 5: Steering / answer input shell (or clean view-only notice for read-only shared agents) */}
         {agent.canReply ? (
-          <div className="flex items-center gap-2 min-w-0">
-            <Input
-              type="text"
-              size="sm"
+          <div className="ws-remote-input-shell">
+            <textarea
+              ref={textareaRef}
+              rows={1}
               data-testid="remote-steering-input"
               value={text}
               onChange={(e) => setText(e.target.value)}
@@ -333,11 +498,16 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
                 }
               }}
               placeholder={
-                agent.waitingFor === 'you'
+                agent.waitingFor === 'you' || Boolean(questionText)
                   ? tx('remoteSteering.placeholder_answer')
                   : tx('remoteSteering.placeholder')
               }
-              className="flex-1 min-w-0"
+              aria-label={
+                agent.waitingFor === 'you' || Boolean(questionText)
+                  ? tx('remoteSteering.placeholder_answer')
+                  : tx('remoteSteering.placeholder')
+              }
+              className="ws-remote-textarea"
             />
             <Button
               variant="primary"
@@ -345,7 +515,7 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
               data-testid="remote-steering-send-btn"
               disabled={isBusy || !text.trim()}
               onClick={() => void handleSendSteer(text)}
-              className="border shrink-0"
+              className="shrink-0"
               leading={
                 isBusy ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -354,12 +524,17 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
                 )
               }
             >
-              {tx('remoteSteering.send_btn')}
+              <span className="hidden sm:inline">{tx('remoteSteering.send_btn')}</span>
             </Button>
           </div>
         ) : (
-          <div className="text-2xs text-subtle">
-            {tx('agentReplyBox.this_agent_does_not_take')}
+          <div className="ws-remote-readonly-note" data-testid="remote-steering-readonly">
+            <Lock className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {agent.isSharedFromOther
+                ? tx('remoteSteering.view_only_hint')
+                : tx('agentReplyBox.this_agent_does_not_take')}
+            </span>
           </div>
         )}
 

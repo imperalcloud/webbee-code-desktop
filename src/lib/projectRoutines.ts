@@ -186,10 +186,66 @@ function summarizeFallbackTitle(text: string): string {
   return `${line.slice(0, 53).trimEnd()}…`;
 }
 
+export function extractAutomationsList(raw: unknown): AutomationItem[] {
+  const rawArr = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object'
+      ? (() => {
+          const obj = raw as Record<string, unknown>;
+          if (Array.isArray(obj.automations)) return obj.automations;
+          if (Array.isArray(obj.rules)) return obj.rules;
+          if (Array.isArray(obj.items)) return obj.items;
+          if (Array.isArray(obj.data)) return obj.data;
+          if (obj.result && typeof obj.result === 'object') {
+            const inner = obj.result as Record<string, unknown>;
+            if (Array.isArray(inner.automations)) return inner.automations;
+            if (Array.isArray(inner.rules)) return inner.rules;
+            if (Array.isArray(inner.items)) return inner.items;
+          }
+          return [];
+        })()
+      : [];
+
+  return rawArr
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+    .map((rec) => {
+      const rawId = rec.id ?? rec.rule_id ?? rec.automation_id;
+      const id = rawId !== undefined && rawId !== null ? String(rawId).trim() : '';
+      const rawPrompt =
+        typeof rec.prompt === 'string' && rec.prompt.trim()
+          ? rec.prompt.trim()
+          : typeof rec.action_description === 'string' && rec.action_description.trim()
+            ? rec.action_description.trim()
+            : typeof rec.description === 'string' && rec.description.trim()
+              ? rec.description.trim()
+              : '';
+      const status =
+        typeof rec.status === 'string' && rec.status.trim()
+          ? rec.status.trim()
+          : rec.enabled === false || rec.paused === true
+            ? 'paused'
+            : 'active';
+      return {
+        ...rec,
+        id,
+        prompt: rawPrompt,
+        status,
+      } as unknown as AutomationItem;
+    })
+    .filter((item) => Boolean(item.id));
+}
+
 export function parseRoutineDisplay(auto: AutomationItem | Record<string, unknown>): ParsedRoutineDisplay {
   const rec = auto as Record<string, unknown>;
   const rawName = typeof rec.name === 'string' ? rec.name.trim() : typeof rec.title === 'string' ? rec.title.trim() : '';
-  const rawPrompt = typeof rec.prompt === 'string' ? rec.prompt.trim() : '';
+  const rawPrompt =
+    typeof rec.prompt === 'string' && rec.prompt.trim()
+      ? rec.prompt.trim()
+      : typeof rec.action_description === 'string' && rec.action_description.trim()
+        ? rec.action_description.trim()
+        : typeof rec.description === 'string' && rec.description.trim()
+          ? rec.description.trim()
+          : '';
   const scheduleRaw =
     typeof rec.schedule === 'string'
       ? rec.schedule.trim()

@@ -589,6 +589,110 @@ export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] 
     const machine_id = asString(obj.machine_id) ?? device?.machine_id;
     const can_poke =
       actions?.can_poke ?? (typeof obj.can_poke === 'boolean' ? obj.can_poke : undefined);
+    const rawProjObj =
+      obj.project && typeof obj.project === 'object' && !Array.isArray(obj.project)
+        ? asRecord(obj.project)
+        : null;
+    const project_id =
+      asString(obj.project_id) ??
+      asString(rawProjObj?.id) ??
+      asString(rawProjObj?.project_id);
+    const share_id = asString(obj.share_id);
+    const resource_type =
+      asString(obj.resource_type) ??
+      (topLimits && typeof topLimits.resource_type === 'string' && topLimits.resource_type.trim()
+        ? topLimits.resource_type.trim()
+        : undefined);
+    const owner_id = asString(obj.owner_id) ?? access?.owner_id;
+    const owner_label =
+      asString(obj.owner_label) ??
+      asString(obj.owner_email) ??
+      asString(obj.granted_by_label);
+    const pending_consent =
+      obj.pending_consent && typeof obj.pending_consent === 'object' && !Array.isArray(obj.pending_consent)
+        ? (obj.pending_consent as Record<string, unknown>)
+        : undefined;
+    const question =
+      asString(obj.question) ??
+      asString(pending_consent?.question) ??
+      asString(pending_consent?.prompt);
+    const rawOpts = Array.isArray(obj.options)
+      ? obj.options
+      : Array.isArray(pending_consent?.options)
+        ? pending_consent.options
+        : [];
+    const options = rawOpts
+      .map((entry) => {
+        if (typeof entry === 'string') return entry.trim();
+        if (entry && typeof entry === 'object') {
+          const o = entry as Record<string, unknown>;
+          return String(o.label || o.title || o.value || '').trim();
+        }
+        return '';
+      })
+      .filter(Boolean);
+    const usageObj =
+      obj.usage && typeof obj.usage === 'object' && !Array.isArray(obj.usage)
+        ? (obj.usage as Record<string, unknown>)
+        : null;
+    const usageCredits =
+      asNumber(usageObj?.credits) ??
+      asNumber(usageObj?.tokens_charged) ??
+      asNumber(obj.credits) ??
+      asNumber(obj.credits_used) ??
+      asNumber(obj.tokens_charged);
+    const usageTokens =
+      asNumber(usageObj?.tokens) ??
+      asNumber(usageObj?.total_tokens) ??
+      asNumber(usageObj?.llm_tokens) ??
+      asNumber(obj.total_tokens) ??
+      asNumber(obj.llm_tokens) ??
+      asNumber(obj.tokens);
+    const usageTokensIn =
+      asNumber(usageObj?.tokens_in) ??
+      asNumber(usageObj?.input_tokens) ??
+      asNumber(usageObj?.fresh_in) ??
+      asNumber(obj.tokens_in) ??
+      asNumber(obj.input_tokens);
+    const usageCache =
+      asNumber(usageObj?.cache) ??
+      asNumber(usageObj?.cache_read) ??
+      asNumber(usageObj?.cached_tokens) ??
+      asNumber(obj.cache_read);
+    const usageTokensOut =
+      asNumber(usageObj?.tokens_out) ??
+      asNumber(usageObj?.output_tokens) ??
+      asNumber(usageObj?.out) ??
+      asNumber(obj.tokens_out) ??
+      asNumber(obj.output_tokens);
+    const usageSteps =
+      asNumber(usageObj?.steps) ??
+      asNumber(obj.steps) ??
+      (typeof obj.step === 'number' ? obj.step : undefined);
+    const usageWorkedMs =
+      asNumber(usageObj?.worked_ms) ??
+      asNumber(usageObj?.duration_ms) ??
+      asNumber(obj.worked_ms) ??
+      asNumber(obj.duration_ms);
+    const hasUsage =
+      usageCredits !== undefined ||
+      usageTokens !== undefined ||
+      usageTokensIn !== undefined ||
+      usageCache !== undefined ||
+      usageTokensOut !== undefined ||
+      usageSteps !== undefined ||
+      usageWorkedMs !== undefined;
+    const usage = hasUsage
+      ? {
+          ...(usageCredits !== undefined ? { credits: usageCredits } : {}),
+          ...(usageTokens !== undefined ? { tokens: usageTokens } : {}),
+          ...(usageTokensIn !== undefined ? { tokens_in: usageTokensIn } : {}),
+          ...(usageCache !== undefined ? { cache: usageCache } : {}),
+          ...(usageTokensOut !== undefined ? { tokens_out: usageTokensOut } : {}),
+          ...(usageSteps !== undefined ? { steps: usageSteps } : {}),
+          ...(usageWorkedMs !== undefined ? { worked_ms: usageWorkedMs } : {}),
+        }
+      : undefined;
 
     out.push({
       id,
@@ -634,6 +738,15 @@ export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] 
       ...(access ? { access } : {}),
       ...(can_poke !== undefined ? { can_poke } : {}),
       ...(topLimits ? { limits: topLimits } : {}),
+      ...(project_id ? { project_id } : {}),
+      ...(share_id ? { share_id } : {}),
+      ...(resource_type ? { resource_type } : {}),
+      ...(owner_id ? { owner_id } : {}),
+      ...(owner_label ? { owner_label } : {}),
+      ...(pending_consent ? { pending_consent } : {}),
+      ...(question ? { question } : {}),
+      ...(options.length > 0 ? { options } : {}),
+      ...(usage ? { usage } : {}),
     });
   }
   return out;
@@ -706,6 +819,15 @@ export function mergeAgentSessions(
       access: live.access ?? existing.access,
       can_poke: live.can_poke ?? existing.can_poke,
       limits: live.limits ?? existing.limits,
+      project_id: live.project_id ?? existing.project_id,
+      share_id: live.share_id ?? existing.share_id,
+      resource_type: live.resource_type ?? existing.resource_type,
+      owner_id: live.owner_id ?? existing.owner_id,
+      owner_label: live.owner_label ?? existing.owner_label,
+      pending_consent: live.pending_consent ?? existing.pending_consent,
+      question: live.question ?? existing.question,
+      options: live.options?.length ? live.options : existing.options,
+      usage: live.usage ?? existing.usage,
     });
   }
 

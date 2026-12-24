@@ -88,28 +88,28 @@ export const IncomingSharesPanel: React.FC<IncomingSharesPanelProps> = ({
             <div
               key={share.id}
               data-testid={`incoming-share-card-${share.id}`}
-              className="incoming-share-card p-2.5 flex flex-col gap-2 text-xs"
+              className="incoming-share-card p-2.5 flex flex-col gap-2 text-xs min-w-0 max-w-full overflow-hidden"
             >
               <div className="flex items-start gap-2 min-w-0">
-                <span className="h-7 w-7 surface border flex items-center justify-center shrink-0 text-body">
+                <span className="h-7 w-7 surface border flex items-center justify-center shrink-0 text-body incoming-share-icon">
                   {resourceIcon(share.resource_type)}
                 </span>
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 overflow-hidden">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-semibold text-body truncate">
+                    <span className="font-semibold text-body truncate min-w-0 flex-1">
                       {share.resource_label || share.resource_id}
                     </span>
-                    <span className="text-2xs px-1.5 py-0.5 surface border text-muted shrink-0">
+                    <span className="text-2xs px-1.5 py-0.5 surface border text-muted shrink-0 incoming-share-kind">
                       {resourceKindLabel(share.resource_type)}
                     </span>
                   </div>
-                  <div className="text-2xs text-muted mt-0.5 leading-snug">
+                  <div className="text-2xs text-muted mt-0.5 leading-snug break-words">
                     {tx('securityShares.invited_by', { who: from, right: rightLabel })}
                   </div>
                 </div>
               </div>
 
-              {err && <div className="text-2xs text-danger">{err}</div>}
+              {err && <div className="text-2xs text-danger break-words">{err}</div>}
 
               <div className="flex items-center gap-1.5">
                 <Button

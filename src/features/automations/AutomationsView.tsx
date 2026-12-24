@@ -7,19 +7,14 @@ import type { AutomationItem } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
 import { Button } from '@imperal/ui-kit/controls';
 
+import { extractAutomationsList } from '../../lib/projectRoutines';
+
 interface AutomationsViewProps {
   onOpenConversation?: () => void;
 }
 
 function parseAutomationsPayload(raw: unknown): AutomationItem[] {
-  if (Array.isArray(raw)) return raw as AutomationItem[];
-  if (raw && typeof raw === 'object') {
-    const obj = raw as Record<string, unknown>;
-    if (Array.isArray(obj.automations)) return obj.automations as AutomationItem[];
-    if (Array.isArray(obj.items)) return obj.items as AutomationItem[];
-    if (Array.isArray(obj.data)) return obj.data as AutomationItem[];
-  }
-  return [];
+  return extractAutomationsList(raw);
 }
 
 export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversation }) => {

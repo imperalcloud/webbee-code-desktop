@@ -127,6 +127,32 @@ export interface AuthTokenResponse {
   access_expires_at?: number;
 }
 
+export interface LoginApprovalRequiredResponse {
+  approval_required: true;
+  approval_token: string;
+  user_code?: string;
+  request_id?: string;
+  expires_in: number;
+  interval: number;
+  active_sessions?: number;
+  message?: string;
+}
+
+export type LoginPasswordResult = AuthTokenResponse | LoginApprovalRequiredResponse;
+
+export interface LoginApprovalPollResult {
+  status: 'pending' | 'approved' | 'denied' | 'expired' | 'error';
+  pending: boolean;
+  tokens?: AuthTokenResponse;
+  error?: string;
+}
+
+export function isLoginApprovalRequired(
+  res: LoginPasswordResult | null | undefined
+): res is LoginApprovalRequiredResponse {
+  return Boolean(res && 'approval_required' in res && res.approval_required === true);
+}
+
 export interface AuthSessionItem {
   session_id: string;
   device_name?: string;
@@ -339,19 +365,103 @@ class ApiClient {
     return { verifier, challenge };
   }
 
-  async loginWithPassword(email: string, password: string): Promise<AuthTokenResponse> {
+  async loginWithPassword(email: string, password: string): Promise<LoginPasswordResult> {
     // 2026-12-12: the app names itself (kind, OS, computer, version), as in pairing by code, so the gateway mints a
     // desktop / ios token that stays out of the money gate and lists the sign-in in the Security Center.
     const client = await pairingClientInfo();
-    return this.request<AuthTokenResponse>('/v1/auth/login', {
+    const data = await this.request<Record<string, unknown>>('/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password, ...client }),
     });
+    const isApproval =
+      data?.approval_required === true ||
+      String(data?.status || '').toLowerCase() === 'approval_required';
+    if (isApproval && typeof data?.approval_token === 'string' && data.approval_token.trim()) {
+      return {
+        approval_required: true,
+        approval_token: data.approval_token.trim(),
+        user_code: typeof data.user_code === 'string' && data.user_code.trim() ? data.user_code.trim() : undefined,
+        request_id: typeof data.request_id === 'string' && data.request_id.trim() ? data.request_id.trim() : undefined,
+        expires_in: typeof data.expires_in === 'number' && data.expires_in > 0 ? data.expires_in : 300,
+        interval: typeof data.interval === 'number' && data.interval >= 2 ? data.interval : 3,
+        active_sessions: typeof data.active_sessions === 'number' ? data.active_sessions : undefined,
+        message: typeof data.message === 'string' && data.message.trim() ? data.message.trim() : undefined,
+      };
+    }
+    return data as unknown as AuthTokenResponse;
   }
 
   // Alias for compatibility
-  async loginPassword(email: string, password: string): Promise<AuthTokenResponse> {
+  async loginPassword(email: string, password: string): Promise<LoginPasswordResult> {
     return this.loginWithPassword(email, password);
+  }
+
+  /** Polls Zero-Trust 1A+2A login approval (`POST /v1/auth/login/poll`). */
+  async pollLoginApproval(approvalToken: string): Promise<LoginApprovalPollResult> {
+    const cleanToken = approvalToken.trim();
+    if (!cleanToken) {
+      return { status: 'error', pending: false, error: 'Missing approval_token' };
+    }
+    const url = `${this.baseUrl}/v1/auth/login/poll`;
+    const response = await gatewayFetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ approval_token: cleanToken }),
+    });
+
+    if (response.status === 403) {
+      return { status: 'denied', pending: false, error: 'access_denied' };
+    }
+    if (response.status === 404 || response.status === 410) {
+      return { status: 'expired', pending: false, error: 'expired_token' };
+    }
+
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (response.ok) {
+      const accessToken =
+        (typeof data.access_token === 'string' && data.access_token.trim()) ||
+        (typeof data.token === 'string' && data.token.trim()) ||
+        '';
+      if (accessToken) {
+        return {
+          status: 'approved',
+          pending: false,
+          tokens: {
+            ...(data as unknown as AuthTokenResponse),
+            access_token: accessToken,
+            refresh_token: typeof data.refresh_token === 'string' ? data.refresh_token : '',
+          },
+        };
+      }
+      const st = String(data.status || 'pending').toLowerCase();
+      if (st === 'denied' || st === 'access_denied') {
+        return { status: 'denied', pending: false, error: 'access_denied' };
+      }
+      if (st === 'expired' || st === 'expired_token') {
+        return { status: 'expired', pending: false, error: 'expired_token' };
+      }
+      return { status: 'pending', pending: true };
+    }
+
+    const detailObj = data.detail && typeof data.detail === 'object' ? (data.detail as Record<string, unknown>) : null;
+    const errCode = String(
+      data.error ||
+        detailObj?.error ||
+        detailObj?.error_code ||
+        detailObj?.code ||
+        (typeof data.detail === 'string' ? data.detail : '') ||
+        ''
+    ).trim();
+    if (errCode === 'authorization_pending' || errCode === 'slow_down') {
+      return { status: 'pending', pending: true, error: errCode };
+    }
+    if (errCode === 'access_denied' || errCode === 'denied') {
+      return { status: 'denied', pending: false, error: 'access_denied' };
+    }
+    if (errCode === 'expired_token' || errCode === 'expired') {
+      return { status: 'expired', pending: false, error: 'expired_token' };
+    }
+    return { status: 'error', pending: false, error: errCode || `HTTP ${response.status}` };
   }
 
   async startDeviceFlow(account?: string): Promise<DeviceAuthResponse> {
@@ -618,6 +728,7 @@ class ApiClient {
   async sendChatMessage(params: {
     text: string;
     conversation_id?: string;
+    owner_id?: string;
     ext_id?: string;
     attachments?: unknown[];
     voice_mode?: 'off' | 'live';
@@ -642,16 +753,23 @@ class ApiClient {
     if (cid && /^[A-Za-z0-9_-]{1,128}$/.test(cid)) {
       body.conversation_id = cid;
     }
-    const eid = typeof params.ext_id === 'string' ? params.ext_id.trim() : '';
-    if (eid && /^[A-Za-z0-9_.-]{1,128}$/.test(eid)) {
-      body.ext_id = eid;
+    const oid = typeof params.owner_id === 'string' ? params.owner_id.trim() : '';
+    const hasOwner = Boolean(oid && /^[A-Za-z0-9_-]{1,128}$/.test(oid));
+    if (hasOwner) {
+      body.owner_id = oid;
     }
-    if (Array.isArray(params.attachments) && params.attachments.length > 0) {
-      const validAtt = params.attachments
-        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
-        .slice(0, 20);
-      if (validAtt.length > 0) {
-        body.attachments = validAtt;
+    if (!hasOwner) {
+      const eid = typeof params.ext_id === 'string' ? params.ext_id.trim() : '';
+      if (eid && /^[A-Za-z0-9_.-]{1,128}$/.test(eid)) {
+        body.ext_id = eid;
+      }
+      if (Array.isArray(params.attachments) && params.attachments.length > 0) {
+        const validAtt = params.attachments
+          .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
+          .slice(0, 20);
+        if (validAtt.length > 0) {
+          body.attachments = validAtt;
+        }
       }
     }
     if (params.voice_mode === 'live' || params.voice_mode === 'off') {
