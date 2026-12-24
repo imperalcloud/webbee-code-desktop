@@ -56,7 +56,7 @@ import {
   type SessionsHubTab,
 } from '@imperal/ui-kit/work';
 import { Button, IconButton } from '@imperal/ui-kit/controls';
-import { api, ApiRequestError } from '../lib/api';
+import { api, ApiRequestError, isAdminUser } from '../lib/api';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from '../lib/bridge';
 import { useConnectivity } from '../lib/connectivity';
 import { fetchInstalledExtensions } from '../lib/installedApps';
@@ -445,6 +445,8 @@ export const DesktopWorkspaceRail: React.FC = () => {
     }
   }, [locale]);
 
+  const canPollActiveTasks = isAdminUser(user);
+
   const loadBackgroundActivity = useCallback(async () => {
     if (isPreviewRuntime()) {
       setActiveTasks(PREVIEW_BACKGROUND_TASKS);
@@ -454,7 +456,7 @@ export const DesktopWorkspaceRail: React.FC = () => {
     setTasksLoading(true);
     try {
       const [tasksRes, sessionsRes] = await Promise.allSettled([
-        api.getActiveTasks({ silent: true }),
+        canPollActiveTasks ? api.getActiveTasks({ silent: true }) : Promise.resolve([]),
         api.getActiveSessions({ silent: true }),
       ]);
       if (tasksRes.status === 'fulfilled') setActiveTasks(tasksRes.value);
@@ -462,7 +464,7 @@ export const DesktopWorkspaceRail: React.FC = () => {
     } finally {
       setTasksLoading(false);
     }
-  }, []);
+  }, [canPollActiveTasks]);
 
   const refreshBell = useCallback(async (): Promise<{ items: BellNotification[]; unseen: number }> => {
     if (!desktopBellSource.enabled) return { items: [], unseen: 0 };

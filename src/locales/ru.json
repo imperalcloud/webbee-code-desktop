@@ -854,6 +854,7 @@
   "conversationsView.retry": "Повторить",
   "conversationsView.save": "Сохранить",
   "conversationsView.select_a_project_folder_for": "Необязательно: выберите локальную папку для работы с кодом, файлами, терминалом и diff — или оставьте пустым для лёгкого облачного агента.",
+  "conversationsView.agent_sync_required_for_share": "Отправьте хотя бы одно сообщение агенту, чтобы синхронизировать его с облаком перед шарингом",
   "conversationsView.share": "Поделиться",
   "conversationsView.share_agent": "Поделиться агентом",
   "conversationsView.share_agent_with_team": "Поделиться агентом с командой",

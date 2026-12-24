@@ -793,6 +793,7 @@
   "conversationsView.retry": "Retry",
   "conversationsView.save": "Save",
   "conversationsView.select_a_project_folder_for": "Optional: choose a local folder for code, files, terminal and diff — or leave empty to start a lightweight cloud agent.",
+  "conversationsView.agent_sync_required_for_share": "Send at least one message to sync this agent with the cloud before sharing",
   "conversationsView.share": "Share",
   "conversationsView.share_agent": "Share agent",
   "conversationsView.share_agent_with_team": "Share agent with team",

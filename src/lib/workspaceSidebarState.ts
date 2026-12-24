@@ -61,6 +61,8 @@ export interface WorkspaceSidebarItem {
   subtitle?: string;
   /** Raw entity id in its backing store (conversation id, local agent id, automation id, room id). */
   entityId: string;
+  /** Cloud identifier for agents (null when a local agent has not synced with the cloud yet and cannot be shared). */
+  cloudId?: string | null;
   /** Whether this item is backed by a local folder agent on this machine. */
   isLocal?: boolean;
   /** True when the agent is explicitly waiting for a user decision or question reply. */

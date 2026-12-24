@@ -24,7 +24,7 @@ import {
   Sun,
   WifiOff,
 } from 'lucide-react';
-import { api, ApiRequestError } from '../lib/api';
+import { api, ApiRequestError, isAdminUser } from '../lib/api';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from '../lib/bridge';
 import { useConnectivity } from '../lib/connectivity';
 import { useLocalWork } from '../lib/localJobs';
@@ -354,6 +354,8 @@ export const DesktopHeaderBar: React.FC = () => {
   // the one live feed (features/verification/LiveCenter), shared with the home
   const verification = useLiveCenter();
 
+  const canPollActiveTasks = isAdminUser(user);
+
   const loadBackgroundActivity = useCallback(async () => {
     if (isPreviewRuntime()) {
       setActiveTasks(PREVIEW_BACKGROUND_TASKS);
@@ -363,7 +365,7 @@ export const DesktopHeaderBar: React.FC = () => {
     setTasksLoading(true);
     try {
       const [tasksRes, sessionsRes] = await Promise.allSettled([
-        api.getActiveTasks({ silent: true }),
+        canPollActiveTasks ? api.getActiveTasks({ silent: true }) : Promise.resolve([]),
         api.getActiveSessions({ silent: true }),
       ]);
       if (tasksRes.status === 'fulfilled') {
@@ -375,7 +377,7 @@ export const DesktopHeaderBar: React.FC = () => {
     } finally {
       setTasksLoading(false);
     }
-  }, []);
+  }, [canPollActiveTasks]);
 
   useEffect(() => {
     if (isPreviewRuntime()) return;

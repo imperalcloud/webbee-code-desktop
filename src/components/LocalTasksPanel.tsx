@@ -278,12 +278,22 @@ export const LocalTasksPanel: React.FC<{
   };
 
   const stopCloud = async (id: string) => {
+    if (!api.canCallAdminRoutes() || api.isAdminRouteLatched('tasks/active')) {
+      setCloudCancelMissing(true);
+      setNotes([tx('localTasksPanel.the_cloud_did_not_take')]);
+      return;
+    }
     try {
       await api.gateway(`/v1/tasks/${encodeURIComponent(id)}/cancel`, { method: 'POST', silent: true });
       setNotes([tx('localTasksPanel.stop_sent')]);
     } catch (err) {
       const status = (err as { status?: number })?.status;
-      if (status === 404 || status === 405) setCloudCancelMissing(true);
+      if (status === 403) {
+        api.latchAdminRouteForbidden('tasks/active');
+        setCloudCancelMissing(true);
+      } else if (status === 404 || status === 405) {
+        setCloudCancelMissing(true);
+      }
       setNotes([tx('localTasksPanel.the_cloud_did_not_take')]);
     }
   };

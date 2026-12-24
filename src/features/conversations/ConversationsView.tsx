@@ -5,7 +5,7 @@ import { TwoStepGateControl } from '../../components/TwoStepGateControl';
 import { canReleaseOnThisDevice } from '../../lib/deviceRelease';
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
 import { useStickToBottom } from '@imperal/ui-kit/work';
-import { agentCloudId, sameAnswerIndex, sameTextIndex, turnAnswerIndex, type AgentFileRef, type QueuedMessageItem } from './agentSessionsStore';
+import { agentCloudId, isLocalOnlyAgentId, sameAnswerIndex, sameTextIndex, turnAnswerIndex, type AgentFileRef, type QueuedMessageItem } from './agentSessionsStore';
 
 /** the person's own line shows the names of the files that went with it */
 function withFileNames(text: string, files?: AgentFileRef[]): string {
@@ -97,7 +97,7 @@ import {
 } from '../coworking/ShareModal';
 import { invokeCommand, listenEvent, isTauriEnvironment, openExternalUrl } from '../../lib/bridge';
 import { applyUsageCharged } from '../../lib/usageCharged';
-import { api, type SpendSummary } from '../../lib/api';
+import { api, isAdminUser, type SpendSummary } from '../../lib/api';
 import { desktopFeedSource } from '../../lib/bellSource';
 import type { BellTarget } from '@imperal/ui-kit/shell';
 import { createBusSignedUrl, deleteBusFile, uploadFileToBus, uploadLocalPathToBus } from '../../lib/files';
@@ -2845,6 +2845,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
   }, [loadConversations]);
 
+  const isAdminAccount = isAdminUser(shell?.user);
+
   const syncSharesFromCloud = useCallback(async () => {
     if (isPreviewRuntime()) {
       setSharesSyncMode('cloud');
@@ -2853,14 +2855,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     const transport = getDefaultCentralShareTransport();
     const [shareRes, agenciesRes, rolesRes] = await Promise.all([
       syncCloudShares(transport),
-      transport.listAgencies().catch(() => [] as CloudAgency[]),
-      transport.listRoles().catch(() => [] as CloudRole[]),
+      isAdminAccount ? transport.listAgencies().catch(() => [] as CloudAgency[]) : Promise.resolve([] as CloudAgency[]),
+      isAdminAccount ? transport.listRoles().catch(() => [] as CloudRole[]) : Promise.resolve([] as CloudRole[]),
     ]);
     setSharesSyncMode(shareRes.mode);
     setCloudShares(shareRes.shares);
     setShareAgencies(agenciesRes);
     setShareRoles(rolesRes);
-  }, []);
+  }, [isAdminAccount]);
 
   const [surfaceMenuOpen, setSurfaceMenuOpen] = useState(false);
   const surfaceMenuRef = useRef<HTMLDivElement>(null);
@@ -2886,7 +2888,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     const out: ShareAgentOption[] = [];
     const seen = new Set<string>();
     for (const sess of agentSessions) {
-      const id = agentCloudId(sess) || sess.id;
+      // Only include agents registered in the cloud; local-only sess.id would trigger 403 not_your_agent on POST /v1/shares.
+      const id = agentCloudId(sess);
       if (!id || seen.has(id)) continue;
       seen.add(id);
       out.push({
@@ -4917,8 +4920,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const renderAgentCard = (sess: AgentSessionRuntimeState, opts: { inProject?: boolean } = {}) => {
     const inProject = Boolean(opts.inProject);
     const isActive = activeAgentId === sess.id;
-    const agentResourceId = agentCloudId(sess) || sess.id;
-    const agentShareSummary = computeShareSummaryForResource('agent', agentResourceId, cloudShares);
+    const cloudId = agentCloudId(sess);
+    const agentResourceId = cloudId || sess.id;
+    const agentShareSummary = cloudId
+      ? computeShareSummaryForResource('agent', cloudId, cloudShares)
+      : null;
     const status: SidebarItemStatus = sess.pendingConfirm
       ? 'wait'
       : sess.running
@@ -4967,13 +4973,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             updatedAt: new Date().toISOString(),
           }))
         }
-        onShare={() =>
-          setShareModalTarget({
-            resource_type: 'agent',
-            resource_id: agentResourceId,
-            resource_label: sess.title,
-            subtitle: sess.project?.name || tx('conversationsView.webbee_code_agent'),
-          })
+        onShare={
+          cloudId
+            ? () =>
+                setShareModalTarget({
+                  resource_type: 'agent',
+                  resource_id: cloudId,
+                  resource_label: sess.title,
+                  subtitle: sess.project?.name || tx('conversationsView.webbee_code_agent'),
+                })
+            : undefined
+        }
+        shareDisabledReason={
+          !cloudId ? tx('conversationsView.agent_sync_required_for_share') : undefined
         }
         shareTestId={`agent-share-btn-${sess.id}`}
         onDelete={() => handleCloseAgentSession(sess.id)}
@@ -5576,9 +5588,22 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   subtitle: tx('conversationsView.chat_history'),
                 });
               } else if (item.kind === 'agent') {
+                const rawId = item.entityId || item.id;
+                const localSess = agentSessionsRef.current.find((s) => s.id === rawId);
+                const resolvedCloudId = localSess
+                  ? agentCloudId(localSess)
+                  : item.cloudId !== undefined
+                    ? item.cloudId
+                    : isLocalOnlyAgentId(rawId)
+                      ? null
+                      : rawId;
+                if (!resolvedCloudId) {
+                  setError(tx('conversationsView.agent_sync_required_for_share'));
+                  return;
+                }
                 setShareModalTarget({
                   resource_type: 'agent',
-                  resource_id: item.entityId || item.id,
+                  resource_id: resolvedCloudId,
                   resource_label: item.title,
                   subtitle: tx('conversationsView.webbee_code_agent'),
                 });
@@ -6056,16 +6081,33 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           session={activeAgent}
           onOpenAgentsRoom={() => (onNavigate ? onNavigate('agents') : shell?.setActiveNav?.('agents'))}
           // "Who may work with it" opens the one share window, the same as the agent row's share button
-          onShareAgent={() =>
-            setShareModalTarget({
-              resource_type: 'agent',
-              resource_id: agentCloudId(activeAgent) || activeAgent.id,
-              resource_label: activeAgent.title,
-              subtitle: activeAgent.project?.name || (tx('conversationsView.webbee_code_agent')),
-            })
+          onShareAgent={
+            agentCloudId(activeAgent)
+              ? () => {
+                  const cid = agentCloudId(activeAgent);
+                  if (!cid) return;
+                  setShareModalTarget({
+                    resource_type: 'agent',
+                    resource_id: cid,
+                    resource_label: activeAgent.title,
+                    subtitle: activeAgent.project?.name || tx('conversationsView.webbee_code_agent'),
+                  });
+                }
+              : undefined
           }
-          sharedCount={computeShareSummaryForResource('agent', agentCloudId(activeAgent) || activeAgent.id, cloudShares)?.count ?? 0}
-          sharedWith={computeShareSummaryForResource('agent', agentCloudId(activeAgent) || activeAgent.id, cloudShares)?.recipients ?? []}
+          shareDisabledReason={
+            !agentCloudId(activeAgent) ? tx('conversationsView.agent_sync_required_for_share') : undefined
+          }
+          sharedCount={
+            agentCloudId(activeAgent)
+              ? (computeShareSummaryForResource('agent', agentCloudId(activeAgent)!, cloudShares)?.count ?? 0)
+              : 0
+          }
+          sharedWith={
+            agentCloudId(activeAgent)
+              ? (computeShareSummaryForResource('agent', agentCloudId(activeAgent)!, cloudShares)?.recipients ?? [])
+              : []
+          }
           settings={effectiveSettings}
           resolvedTheme={effectiveTheme}
           onUpdateSession={(updater) => updateAgentSession(activeAgent.id, updater)}
@@ -7165,6 +7207,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               ttsSpeed: chatVoice.ttsSpeed,
               onChangeTtsSpeed: (speed) => chatVoice.setTtsSpeed(speed as 1 | 1.2 | 1.5 | 2 | 2.5),
             }}
+            settingsModeBadge={tx('unifiedPromptComposer.chat')}
             onOpenLiveVoice={
               onOpenLiveVoice
                 ? () => {

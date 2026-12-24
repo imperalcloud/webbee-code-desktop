@@ -379,6 +379,15 @@ export function agentCloudId(s: { remoteSessionId?: string | null; activeRunId?:
   return (s.remoteSessionId && s.remoteSessionId.trim()) || (s.activeRunId && s.activeRunId.trim()) || null;
 }
 
+/**
+ * True when an identifier is a local-only Desktop agent tab id (`agent_<timestamp>_<rand>`)
+ * that has never been registered on the cloud gateway and would trigger `403 not_your_agent` on POST /v1/shares.
+ */
+export function isLocalOnlyAgentId(id: string | null | undefined): boolean {
+  const trimmed = (id || '').trim();
+  return /^agent_\d+_[a-z0-9]+$/i.test(trimmed);
+}
+
 
 /** Where this turn's answer bubble is: the last assistant item after the person's last message, or -1. */
 /**

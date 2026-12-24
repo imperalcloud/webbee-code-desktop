@@ -34,7 +34,7 @@ import {
 import { invokeCommand } from '../../lib/bridge';
 import { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL, isValidGatewayUrl } from '../../lib/imperalConfig';
 import { HISTORY_WIDTH, UI_SCALE } from '../../lib/uiLayout';
-import { api, type AuthSessionItem } from '../../lib/api';
+import { api, isAdminUser, type AuthSessionItem } from '../../lib/api';
 import {
   notifyWebbeeAttention,
   playWebbeeNotificationSound,
@@ -179,6 +179,7 @@ export function SettingsTab({
   const [accountRoles, setAccountRoles] = useState<CloudRole[]>([]);
 
   const accountResourceId = (user?.imperal_id || user?.user_id || '').trim();
+  const isAdminAccount = isAdminUser(user);
   const loadAccountShares = useCallback(async () => {
     if (isPreviewRuntime()) {
       setAccountSharesSyncMode('cloud');
@@ -187,14 +188,14 @@ export function SettingsTab({
     const transport = getDefaultCentralShareTransport();
     const [shareRes, agenciesRes, rolesRes] = await Promise.all([
       syncCloudShares(transport),
-      transport.listAgencies().catch(() => [] as CloudAgency[]),
-      transport.listRoles().catch(() => [] as CloudRole[]),
+      isAdminAccount ? transport.listAgencies().catch(() => [] as CloudAgency[]) : Promise.resolve([] as CloudAgency[]),
+      isAdminAccount ? transport.listRoles().catch(() => [] as CloudRole[]) : Promise.resolve([] as CloudRole[]),
     ]);
     setAccountSharesSyncMode(shareRes.mode);
     setAccountShares(shareRes.shares);
     setAccountAgencies(agenciesRes);
     setAccountRoles(rolesRes);
-  }, []);
+  }, [isAdminAccount]);
 
   useEffect(() => {
     if (section === 'account' || accountShareOpen) {

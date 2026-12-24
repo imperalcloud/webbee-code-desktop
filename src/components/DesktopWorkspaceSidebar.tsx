@@ -1023,21 +1023,28 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                 <Pencil className="h-3.5 w-3.5 shrink-0" />
                 <span>{tx('workspace.sidebar.rename')}</span>
               </Button>
-              {onShareItem && (item.kind === 'chat' || item.kind === 'agent') && (
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  fullWidth
-                  className="justify-start"
-                  onClick={() => {
-                    setSettingsMenu(null);
-                    onShareItem(item);
-                  }}
-                >
-                  <Share2 className="h-3.5 w-3.5 shrink-0" />
-                  <span>{tx('conversationsView.share')}</span>
-                </Button>
-              )}
+              {onShareItem && (item.kind === 'chat' || item.kind === 'agent') && (() => {
+                const shareDisabled = item.kind === 'agent' && item.cloudId === null;
+                const disabledHint = shareDisabled ? tx('conversationsView.agent_sync_required_for_share') : undefined;
+                return (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    fullWidth
+                    disabled={shareDisabled}
+                    title={disabledHint}
+                    className="justify-start"
+                    onClick={() => {
+                      if (shareDisabled) return;
+                      setSettingsMenu(null);
+                      onShareItem(item);
+                    }}
+                  >
+                    <Share2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>{tx('conversationsView.share')}</span>
+                  </Button>
+                );
+              })()}
               {model.projects.length > 0 && (
                 <div className="pt-1 mt-1 border-t divide-hairline flex flex-col gap-0.5">
                   <div className="px-2 py-0.5 text-2xs font-medium text-muted">

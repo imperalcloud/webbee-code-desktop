@@ -126,6 +126,8 @@ export interface LocalAgentPaneProps {
   onStop: () => Promise<void>;
   /** opens the one share window for this agent (POST /v1/shares) */
   onShareAgent?: () => void;
+  /** Tooltip/hint shown when this agent cannot be shared yet (e.g., local-only without a cloud id). */
+  shareDisabledReason?: string;
   /** opens the Agents room (the agent is selected there by requestOpenAgent) */
   onOpenAgentsRoom?: () => void;
   /** how many real shares this agent has (the cloud's /v1/shares) */
@@ -168,6 +170,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   onClearQueue,
   onStop,
   onShareAgent,
+  shareDisabledReason,
   onOpenAgentsRoom,
   sharedCount = 0,
   sharedWith = [],
@@ -2020,6 +2023,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           ttsSpeed: agentVoice.ttsSpeed,
           onChangeTtsSpeed: agentVoice.setTtsSpeed,
         }}
+        settingsModeBadge={tx('unifiedPromptComposer.agent')}
         onOpenLiveVoice={
           onOpenLiveVoice
             ? () => {
@@ -2380,11 +2384,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       })
                     )}
                   </div>
-                  {onShareAgent && (
+                  {(onShareAgent || shareDisabledReason) && (
                     <Button
                       variant="primary"
                       data-testid="agent-share-open"
+                      disabled={!onShareAgent}
+                      title={!onShareAgent ? shareDisabledReason : undefined}
                       onClick={() => {
+                        if (!onShareAgent) return;
                         setAccessPopoverOpen(false);
                         onShareAgent();
                       }}
@@ -2394,6 +2401,9 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       <Share2 className="h-3 w-3" />
                       <span>{tx('localAgentPane.give_access_to_someone_else')}</span>
                     </Button>
+                  )}
+                  {!onShareAgent && shareDisabledReason && (
+                    <p className="text-2xs text-muted leading-snug">{shareDisabledReason}</p>
                   )}
                   <div className="pt-2 border-t divide-hairline">
                     <AgentAccessPanel agentId={orchestraSessionId} agentIds={agentIdList} />

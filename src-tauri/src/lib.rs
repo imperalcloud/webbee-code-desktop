@@ -333,3 +333,6 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running webbee mobile");
 }
+
+#[cfg(test)]
+mod gateway_contracts_test;

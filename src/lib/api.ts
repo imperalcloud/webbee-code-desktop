@@ -286,8 +286,56 @@ export function greetNameOf(attrs: Record<string, unknown> | undefined): string 
   return typeof attrs?.display_name === 'string' ? attrs.display_name.trim() : '';
 }
 
+export type AdminOnlyRouteKey = 'tasks/active' | 'agencies' | 'roles';
+
+/** True only when the loaded user profile explicitly carries `role === 'admin'`. */
+export function isAdminUser(user?: { role?: string } | UserAccount | null): boolean {
+  const role = (user as { role?: unknown } | null | undefined)?.role;
+  return typeof role === 'string' && role.trim().toLowerCase() === 'admin';
+}
+
 class ApiClient {
   private baseUrl: string = DEFAULT_GATEWAY_URL;
+  private forbiddenAdminRoutes: Set<AdminOnlyRouteKey> = new Set();
+  private lastAuthUserId: string | null = null;
+  private lastAuthRole: string | null = null;
+
+  /**
+   * Clears per-session 403 latches for admin-only endpoints (/v1/tasks/active, /v1/agencies, /v1/roles).
+   * Called on logout, auth termination, or account switch so a new admin session can fetch normally.
+   * When called with the same userId that `getMe()` just confirmed and no explicit role override,
+   * preserves the already-known `lastAuthRole` instead of reopening pre-profile requests.
+   */
+  resetSessionAccessState(nextUserId: string | null = null, nextRole?: string | null): void {
+    const normalizedUid = nextUserId ? nextUserId.trim() || null : null;
+    const normalizedRole =
+      typeof nextRole === 'string' && nextRole.trim() ? nextRole.trim().toLowerCase() : null;
+    if (normalizedUid === null || normalizedUid !== this.lastAuthUserId) {
+      this.forbiddenAdminRoutes.clear();
+      this.lastAuthUserId = normalizedUid;
+      this.lastAuthRole = normalizedRole;
+      return;
+    }
+    if (normalizedRole !== null) {
+      this.lastAuthRole = normalizedRole;
+    }
+  }
+
+  isAdminRouteLatched(route: AdminOnlyRouteKey): boolean {
+    return this.forbiddenAdminRoutes.has(route);
+  }
+
+  latchAdminRouteForbidden(route: AdminOnlyRouteKey): void {
+    this.forbiddenAdminRoutes.add(route);
+  }
+
+  /**
+   * Returns false once /v1/auth/me has confirmed the current user is not an admin.
+   * Before /v1/auth/me completes (`lastAuthRole === null`), callers must still gate on `isAdminUser(user)`.
+   */
+  canCallAdminRoutes(): boolean {
+    return this.lastAuthRole === null || this.lastAuthRole === 'admin';
+  }
 
   setBaseUrl(url: string) {
     const trimmed = url.trim().replace(/\/+$/, '');
@@ -464,6 +512,151 @@ class ApiClient {
     return { status: 'error', pending: false, error: errCode || `HTTP ${response.status}` };
   }
 
+  /**
+   * Sends a Zero-Trust email recovery verification code for a pending login approval
+   * (`POST /v1/auth/login/recovery/send`).
+   */
+  async sendLoginRecoveryCode(
+    approvalToken: string,
+    deviceId?: string | null
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    email_masked?: string;
+    expires_in?: number;
+    cooldown?: number;
+    retry_after?: number;
+    attempts_remaining?: number;
+    message?: string;
+    code?: string;
+  }> {
+    const cleanToken = approvalToken.trim();
+    if (!cleanToken) {
+      return { ok: false, status: 400, code: 'invalid_token', message: 'Missing approval_token' };
+    }
+    const body: Record<string, unknown> = { approval_token: cleanToken };
+    const cleanDevice = typeof deviceId === 'string' ? deviceId.trim().slice(0, 128) : '';
+    if (cleanDevice) body.device_id = cleanDevice;
+
+    const response = await gatewayFetch(`${this.baseUrl}/v1/auth/login/recovery/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    const detail = data.detail && typeof data.detail === 'object' ? (data.detail as Record<string, unknown>) : null;
+    if (response.ok) {
+      return {
+        ok: true,
+        status: response.status,
+        email_masked: typeof data.email_masked === 'string' ? data.email_masked : undefined,
+        expires_in: typeof data.expires_in === 'number' ? data.expires_in : undefined,
+        cooldown: typeof data.cooldown === 'number' ? data.cooldown : undefined,
+        attempts_remaining: typeof data.attempts_remaining === 'number' ? data.attempts_remaining : undefined,
+        message: typeof data.message === 'string' ? data.message : undefined,
+      };
+    }
+    return {
+      ok: false,
+      status: response.status,
+      code: String(data.code || detail?.code || data.error || detail?.error || `http_${response.status}`),
+      retry_after:
+        typeof data.retry_after === 'number'
+          ? data.retry_after
+          : typeof detail?.retry_after === 'number'
+            ? detail.retry_after
+            : undefined,
+      message:
+        typeof data.message === 'string'
+          ? data.message
+          : typeof detail?.message === 'string'
+            ? detail.message
+            : typeof data.detail === 'string'
+              ? data.detail
+              : undefined,
+    };
+  }
+
+  /**
+   * Verifies a Zero-Trust email recovery code and issues tokens (`POST /v1/auth/login/recovery/verify`).
+   */
+  async verifyLoginRecoveryCode(
+    approvalToken: string,
+    code: string,
+    opts?: { deviceId?: string | null; revokeIntegrations?: boolean }
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    tokens?: AuthTokenResponse;
+    recovered?: boolean;
+    sessions_revoked?: number;
+    attempts_remaining?: number;
+    code?: string;
+    message?: string;
+  }> {
+    const cleanToken = approvalToken.trim();
+    const cleanCode = code.trim();
+    if (!cleanToken) {
+      return { ok: false, status: 400, code: 'invalid_token', message: 'Missing approval_token' };
+    }
+    if (!cleanCode) {
+      return { ok: false, status: 400, code: 'invalid_code', message: 'Missing recovery code' };
+    }
+    const body: Record<string, unknown> = {
+      approval_token: cleanToken,
+      code: cleanCode,
+      revoke_integrations: Boolean(opts?.revokeIntegrations ?? false),
+    };
+    const cleanDevice = typeof opts?.deviceId === 'string' ? opts.deviceId.trim().slice(0, 128) : '';
+    if (cleanDevice) body.device_id = cleanDevice;
+
+    const response = await gatewayFetch(`${this.baseUrl}/v1/auth/login/recovery/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    const detail = data.detail && typeof data.detail === 'object' ? (data.detail as Record<string, unknown>) : null;
+    if (response.ok) {
+      const accessToken =
+        (typeof data.access_token === 'string' && data.access_token.trim()) ||
+        (typeof data.token === 'string' && data.token.trim()) ||
+        '';
+      return {
+        ok: Boolean(accessToken),
+        status: response.status,
+        tokens: accessToken
+          ? {
+              ...(data as unknown as AuthTokenResponse),
+              access_token: accessToken,
+              refresh_token: typeof data.refresh_token === 'string' ? data.refresh_token : '',
+            }
+          : undefined,
+        recovered: data.recovered === true,
+        sessions_revoked: typeof data.sessions_revoked === 'number' ? data.sessions_revoked : undefined,
+      };
+    }
+    return {
+      ok: false,
+      status: response.status,
+      code: String(data.code || detail?.code || data.error || detail?.error || `http_${response.status}`),
+      attempts_remaining:
+        typeof data.attempts_remaining === 'number'
+          ? data.attempts_remaining
+          : typeof detail?.attempts_remaining === 'number'
+            ? detail.attempts_remaining
+            : undefined,
+      message:
+        typeof data.message === 'string'
+          ? data.message
+          : typeof detail?.message === 'string'
+            ? detail.message
+            : typeof data.detail === 'string'
+              ? data.detail
+              : undefined,
+    };
+  }
+
   async startDeviceFlow(account?: string): Promise<DeviceAuthResponse> {
     const { verifier, challenge } = await this.generatePkce();
     // device pairing step 1: the app says what it is, so its session reads "Webbee Desktop" (not "Terminal")
@@ -563,13 +756,16 @@ class ApiClient {
     });
   }
 
-  async getMe(opts?: { silent?: boolean }): Promise<UserAccount> {
+  async getMe(opts?: { silent?: boolean }): Promise<UserAccount & { role?: string }> {
     const me = await this.request<{
       id?: string;
       user_id?: string;
       imperal_id?: string;
       email: string;
       nickname?: string;
+      role?: string;
+      roles?: string[];
+      is_admin?: boolean;
       plan?: string;
       plan_status?: string;
       plan_renews?: string;
@@ -579,6 +775,20 @@ class ApiClient {
     }>('/v1/auth/me', { silent: opts?.silent });
 
     const uid = me.user_id || me.imperal_id || me.id || '';
+    const normalizedRole =
+      typeof me.role === 'string' && me.role.trim()
+        ? me.role.trim().toLowerCase()
+        : Array.isArray(me.roles) &&
+            me.roles.some((r) => typeof r === 'string' && r.trim().toLowerCase() === 'admin')
+          ? 'admin'
+          : me.is_admin === true
+            ? 'admin'
+            : undefined;
+
+    if (uid && uid !== this.lastAuthUserId) {
+      this.resetSessionAccessState(uid);
+    }
+    this.lastAuthRole = normalizedRole ?? 'user';
 
     return {
       signed_in: true,
@@ -587,6 +797,7 @@ class ApiClient {
       id: uid,
       email: me.email || '',
       nickname: me.nickname || me.email?.split('@')[0] || 'User',
+      ...(normalizedRole ? { role: normalizedRole } : {}),
       plan: me.plan || 'free',
       plan_status: me.plan_status || 'active',
       plan_renews: me.plan_renews,
@@ -1253,7 +1464,8 @@ class ApiClient {
       }
     }
 
-    const url = `${this.baseUrl}/v1/agent/sessions/${encodeURIComponent(sessionId)}/message`;
+    const steerIid = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const url = `${this.baseUrl}/v1/agent/sessions/${encodeURIComponent(sessionId)}/inject`;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream, application/json',
@@ -1264,7 +1476,7 @@ class ApiClient {
       const response = await gatewayFetch(url, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ message, stream: true }),
+        body: JSON.stringify({ text: message, steer_iid: steerIid }),
         signal,
       });
 
@@ -1567,7 +1779,6 @@ class ApiClient {
     }
     const payload: Record<string, unknown> = {
       function: fnOrAction,
-      action: fnOrAction,
       params,
     };
     if (resolvedUserId) {
@@ -1636,8 +1847,12 @@ class ApiClient {
   }
 
   async setVoiceReplyPref(replyMode: string, _voice?: string): Promise<{ reply_mode: string; voice?: string }> {
-    // Gateway VALID_MODES = ("on", "off") — anything else is silently coerced to "off".
-    const gatewayMode = replyMode.trim().toLowerCase() === 'off' ? 'off' : 'on';
+    // Gateway PUT /v1/voice/reply-pref accepts on | off | always | when_spoken ("on" aliases "always").
+    const normalized = replyMode.trim().toLowerCase();
+    const gatewayMode =
+      normalized === 'off' || normalized === 'on' || normalized === 'always' || normalized === 'when_spoken'
+        ? normalized
+        : 'off';
     return this.request('/v1/voice/reply-pref', {
       method: 'PUT',
       body: JSON.stringify({ mode: gatewayMode }),
@@ -2040,13 +2255,20 @@ class ApiClient {
         .filter((x): x is NonNullable<typeof x> => x !== null);
     };
 
+    if (this.isAdminRouteLatched('tasks/active') || !this.canCallAdminRoutes()) {
+      return [];
+    }
+
     try {
       const raw = await this.request<unknown>('/v1/tasks/active', {
         method: 'GET',
         silent: opts?.silent,
       });
       return parseTasks(raw);
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 403) {
+        this.latchAdminRouteForbidden('tasks/active');
+      }
       return [];
     }
   }
@@ -2306,11 +2528,13 @@ class ApiClient {
   }
 
   async clearStoredCredentials(): Promise<void> {
+    this.resetSessionAccessState(null);
     const { invokeCommand } = await import('./bridge');
     await invokeCommand('clear_credentials');
   }
 
   async logout(): Promise<void> {
+    this.resetSessionAccessState(null);
     await this.clearStoredCredentials();
   }
 
@@ -2678,31 +2902,53 @@ class ApiClient {
   }
 
   async listAgencies(opts?: { silent?: boolean }): Promise<Array<Record<string, unknown>>> {
-    const body = await this.request<unknown>('/v1/agencies', {
-      method: 'GET',
-      silent: opts?.silent,
-    });
-    if (Array.isArray(body)) return body as Array<Record<string, unknown>>;
-    if (body && typeof body === 'object') {
-      const obj = body as Record<string, unknown>;
-      if (Array.isArray(obj.agencies)) return obj.agencies as Array<Record<string, unknown>>;
-      if (Array.isArray(obj.items)) return obj.items as Array<Record<string, unknown>>;
+    if (this.isAdminRouteLatched('agencies') || !this.canCallAdminRoutes()) {
+      return [];
     }
-    return [];
+    try {
+      const body = await this.request<unknown>('/v1/agencies', {
+        method: 'GET',
+        silent: opts?.silent,
+      });
+      if (Array.isArray(body)) return body as Array<Record<string, unknown>>;
+      if (body && typeof body === 'object') {
+        const obj = body as Record<string, unknown>;
+        if (Array.isArray(obj.agencies)) return obj.agencies as Array<Record<string, unknown>>;
+        if (Array.isArray(obj.items)) return obj.items as Array<Record<string, unknown>>;
+      }
+      return [];
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 403) {
+        this.latchAdminRouteForbidden('agencies');
+        return [];
+      }
+      throw err;
+    }
   }
 
   async listRoles(opts?: { silent?: boolean }): Promise<Array<Record<string, unknown>>> {
-    const body = await this.request<unknown>('/v1/roles', {
-      method: 'GET',
-      silent: opts?.silent,
-    });
-    if (Array.isArray(body)) return body as Array<Record<string, unknown>>;
-    if (body && typeof body === 'object') {
-      const obj = body as Record<string, unknown>;
-      if (Array.isArray(obj.roles)) return obj.roles as Array<Record<string, unknown>>;
-      if (Array.isArray(obj.items)) return obj.items as Array<Record<string, unknown>>;
+    if (this.isAdminRouteLatched('roles') || !this.canCallAdminRoutes()) {
+      return [];
     }
-    return [];
+    try {
+      const body = await this.request<unknown>('/v1/roles', {
+        method: 'GET',
+        silent: opts?.silent,
+      });
+      if (Array.isArray(body)) return body as Array<Record<string, unknown>>;
+      if (body && typeof body === 'object') {
+        const obj = body as Record<string, unknown>;
+        if (Array.isArray(obj.roles)) return obj.roles as Array<Record<string, unknown>>;
+        if (Array.isArray(obj.items)) return obj.items as Array<Record<string, unknown>>;
+      }
+      return [];
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 403) {
+        this.latchAdminRouteForbidden('roles');
+        return [];
+      }
+      throw err;
+    }
   }
 }
 

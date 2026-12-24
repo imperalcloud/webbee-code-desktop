@@ -1611,11 +1611,6 @@
   border-radius: var(--imp-ws-radius-xs, 4px);
 }
 
-.ws-composer-voice-bar {
-  border-radius: var(--imp-ws-radius-md, 8px);
-  background: var(--imp-ws-bg-hover);
-}
-
 .ws-topbar-folder-label {
   max-width: 140px;
 }

@@ -6,7 +6,7 @@ import { IdChip } from '@imperal/ui-kit/work';
 import { createCloudShare } from '../features/coworking/centralShareStore';
 import type { CloudShareRecord, ShareRight } from '@imperal/ui-kit/work';
 import type { CloudSharesSyncMode } from '../features/coworking/centralShareStore';
-import { agentCloudId, loadPersistedAgentSessions } from '../features/conversations/agentSessionsStore';
+import { agentCloudId, isLocalOnlyAgentId, loadPersistedAgentSessions } from '../features/conversations/agentSessionsStore';
 import { useLiveCenterOptional } from '../features/verification/LiveCenter';
 import { tx } from '../lib/i18n';
 import { useI18n } from '../lib/ui-helpers';
@@ -151,6 +151,10 @@ export const AddAgentToProjectDialog: React.FC<{
     if (!agent || busy) return;
     if (joinLater?.(agent.id, right)) {
       onClose();
+      return;
+    }
+    if (isLocalOnlyAgentId(agent.id)) {
+      setError(tx('conversationsView.agent_sync_required_for_share'));
       return;
     }
     setBusy(true);

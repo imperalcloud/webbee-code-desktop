@@ -34,6 +34,7 @@ import {
 import { useI18n } from '../../lib/ui-helpers';
 import { api } from '../../lib/api';
 import { tx } from '../../lib/i18n';
+import { isLocalOnlyAgentId } from '../conversations/agentSessionsStore';
 import { Button, Checkbox, Chip, IconButton, Input, ListRow, SegmentedControl, Select } from '@imperal/ui-kit/controls';
 
 export interface ShareAgentOption {
@@ -243,13 +244,24 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     return resolvedGranteeId;
   })();
 
+  const isTargetUnsyncedLocalAgent =
+    target.resource_type === 'agent' && isLocalOnlyAgentId(target.resource_id);
+  const isGranteeUnsyncedLocalAgent =
+    granteeKind === 'agent' && isLocalOnlyAgentId(resolvedGranteeId);
+
   const canSubmit =
     !busy &&
+    !isTargetUnsyncedLocalAgent &&
+    !isGranteeUnsyncedLocalAgent &&
     resolvedGranteeId.length > 0 &&
     (!isAccountTarget || accountScopes.length > 0) &&
     (granteeKind === 'agent' || resolvedGranteeId.includes('@') || resolvedGranteeId.startsWith('imp_'));
 
   const handleCreate = async () => {
+    if (isTargetUnsyncedLocalAgent || isGranteeUnsyncedLocalAgent) {
+      setError(tx('conversationsView.agent_sync_required_for_share'));
+      return;
+    }
     if (!canSubmit) return;
     setError(null);
     // one live access per person or agent per resource (owner 12-13, zero-trust: the gateway refuses it too) -

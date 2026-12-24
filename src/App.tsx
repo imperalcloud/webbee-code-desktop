@@ -659,6 +659,7 @@ export function App() {
   useEffect(() => {
     let off: (() => void) | undefined;
     void listenEvent<{ reason?: string }>('session-auth-terminal', () => {
+      api.resetSessionAccessState(null);
       setUser(null);
       setWallet(null);
       setLoginNotice('Your sign-in has ended. Please sign in again.');
@@ -1447,6 +1448,9 @@ export function App() {
           <LoginScreen
             notice={loginNotice}
             onSuccess={(account) => {
+              const nextUid = account.user_id || account.imperal_id || account.id || null;
+              const nextRole = (account as { role?: string }).role ?? null;
+              api.resetSessionAccessState(nextUid, nextRole);
               setLoginNotice(null);
               setUser(account);
               // the app first, then Touch ID for linking this Mac (once per fresh sign-in, owner 12-18)

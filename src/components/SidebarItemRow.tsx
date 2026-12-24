@@ -50,6 +50,8 @@ export interface SidebarItemRowProps {
   onRename?: (nextTitle: string) => void;
   /** Share action (primary quick button on hover or inside popover) */
   onShare?: () => void;
+  /** Tooltip shown on a disabled Share button when sharing is temporarily unavailable (e.g., unsynced local agent). */
+  shareDisabledReason?: string;
   shareTestId?: string;
   /** Project assignment options inside the Settings popover */
   projects?: SidebarItemProjectOption[];
@@ -90,6 +92,7 @@ export const SidebarItemRow: React.FC<SidebarItemRowProps> = ({
   onPointerDown,
   onRename,
   onShare,
+  shareDisabledReason,
   shareTestId,
   projects,
   currentProjectId = null,
@@ -136,12 +139,13 @@ export const SidebarItemRow: React.FC<SidebarItemRowProps> = ({
 
   // Single primary quick action on the right: Pin (when not pinned, since pinned lives on the left) or Share.
   // Never duplicated inside the settings popover (each action has strictly one place).
+  const hasShareAction = Boolean(onShare || shareDisabledReason);
   const showQuickPin = Boolean(onTogglePin && !pinned);
-  const showQuickShare = Boolean(!showQuickPin && onShare && !shared);
+  const showQuickShare = Boolean(!showQuickPin && hasShareAction && !shared);
 
   const hasPopoverActions = Boolean(
     onRename ||
-      (onShare && !showQuickShare) ||
+      (hasShareAction && !showQuickShare) ||
       (onAssignProject && projects) ||
       onDelete
   );
@@ -328,12 +332,13 @@ export const SidebarItemRow: React.FC<SidebarItemRowProps> = ({
                   <button
                     type="button"
                     data-testid={shareTestId}
-                    className="sidebar-icon-btn"
-                    title={tx('conversationsView.share')}
-                    aria-label={tx('conversationsView.share')}
+                    disabled={!onShare}
+                    className={`sidebar-icon-btn ${!onShare ? 'opacity-45 cursor-not-allowed' : ''}`}
+                    title={onShare ? tx('conversationsView.share') : shareDisabledReason || tx('conversationsView.share')}
+                    aria-label={onShare ? tx('conversationsView.share') : shareDisabledReason || tx('conversationsView.share')}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onShare?.();
+                      if (onShare) onShare();
                     }}
                   >
                     <Share2 className="h-3 w-3" />
@@ -446,12 +451,15 @@ export const SidebarItemRow: React.FC<SidebarItemRowProps> = ({
                   </>
                 )}
 
-                {onShare && !showQuickShare && (
+                {hasShareAction && !showQuickShare && (
                   <button
                     type="button"
                     data-testid={shareTestId}
-                    className="popover-menu-item"
+                    disabled={!onShare}
+                    title={!onShare ? shareDisabledReason : undefined}
+                    className={`popover-menu-item ${!onShare ? 'opacity-50 cursor-not-allowed' : ''}`}
                     onClick={() => {
+                      if (!onShare) return;
                       setMenuOpen(false);
                       onShare();
                     }}

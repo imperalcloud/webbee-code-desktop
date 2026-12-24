@@ -1473,6 +1473,7 @@ fn persist() {
 /// Clear local credentials ONLY (without calling `/v1/auth/logout` on the server) and notify the UI.
 /// Called when `POST /v1/auth/refresh` returns a confirmed `AuthTerminal` revocation error.
 pub(crate) async fn clear_credentials_local_only(reason: &str) {
+    crate::rooms::reset_admin_route_latches();
     {
         let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
         s.creds = None;
@@ -1526,6 +1527,7 @@ pub async fn get_session_summary() -> Result<SessionSummary, String> {
 
 #[tauri::command]
 pub async fn save_credentials(creds: StoredCredentials) -> Result<(), String> {
+    crate::rooms::reset_admin_route_latches();
     {
         let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
         s.creds = Some(creds);
@@ -1567,6 +1569,7 @@ async fn revoke_on_server(creds: &StoredCredentials) {
 
 #[tauri::command]
 pub async fn clear_credentials() -> Result<(), String> {
+    crate::rooms::reset_admin_route_latches();
     if let Ok(held) = get_credentials().await {
         if has_token(&held) {
             revoke_on_server(&held).await;

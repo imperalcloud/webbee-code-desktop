@@ -1372,8 +1372,8 @@ pub async fn agent_start_session_stream(
                 return;
             }
         };
-        let url = format!("{}/v1/agent/sessions/{}/message", gw, sid);
-        let body = json!({ "message": message, "stream": true });
+        let url = format!("{}/v1/agent/sessions/{}/inject", gw, sid);
+        let body = json!({ "text": message, "steer_iid": stid });
         let resp_res = crate::gateway::send_authed_raw(&gw, || {
             Ok(client
                 .post(&url)
@@ -2680,8 +2680,41 @@ pub async fn delete_share(
     })
 }
 
+fn forbidden_admin_routes() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static ROUTES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    ROUTES.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+pub(crate) fn is_admin_route_latched(route: &str) -> bool {
+    forbidden_admin_routes()
+        .lock()
+        .map(|s| s.contains(route))
+        .unwrap_or(false)
+}
+
+pub(crate) fn latch_admin_route_forbidden(route: &str) {
+    if let Ok(mut s) = forbidden_admin_routes().lock() {
+        s.insert(route.to_string());
+    }
+}
+
+pub(crate) fn reset_admin_route_latches() {
+    if let Ok(mut s) = forbidden_admin_routes().lock() {
+        s.clear();
+    }
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn list_agencies(gateway_url: Option<String>) -> Result<AgenciesListResult, String> {
+    if is_admin_route_latched("agencies") {
+        return Ok(AgenciesListResult {
+            ok: true,
+            status: 200,
+            agencies: Vec::new(),
+            error: None,
+        });
+    }
     let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/agencies", gw);
@@ -2694,6 +2727,15 @@ pub async fn list_agencies(gateway_url: Option<String>) -> Result<AgenciesListRe
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!([]));
+    if status == 403 {
+        latch_admin_route_forbidden("agencies");
+        return Ok(AgenciesListResult {
+            ok: true,
+            status: 403,
+            agencies: Vec::new(),
+            error: None,
+        });
+    }
     if !(200..300).contains(&status) {
         return Ok(AgenciesListResult {
             ok: false,
@@ -2737,6 +2779,14 @@ pub async fn list_agencies(gateway_url: Option<String>) -> Result<AgenciesListRe
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn list_roles(gateway_url: Option<String>) -> Result<RolesListResult, String> {
+    if is_admin_route_latched("roles") {
+        return Ok(RolesListResult {
+            ok: true,
+            status: 200,
+            roles: Vec::new(),
+            error: None,
+        });
+    }
     let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/roles", gw);
@@ -2749,6 +2799,15 @@ pub async fn list_roles(gateway_url: Option<String>) -> Result<RolesListResult, 
 
     let status = resp.status().as_u16();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!([]));
+    if status == 403 {
+        latch_admin_route_forbidden("roles");
+        return Ok(RolesListResult {
+            ok: true,
+            status: 403,
+            roles: Vec::new(),
+            error: None,
+        });
+    }
     if !(200..300).contains(&status) {
         return Ok(RolesListResult {
             ok: false,
@@ -3338,7 +3397,6 @@ pub async fn call_extension_action(
     let body = json!({
         "user_id": user_id,
         "function": function,
-        "action": function,
         "params": params.unwrap_or_else(|| json!({})),
     });
     let resp = crate::gateway::send_authed_raw(&gw, || Ok(client.post(&url).json(&body)))

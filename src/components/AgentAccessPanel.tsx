@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { BadgeCheck, Folder, KeyRound, Loader2, MessageSquare, ShieldAlert, ShieldCheck, Unplug, User } from 'lucide-react';
 import { DangerButton } from './DangerButton';
 import { ShareStatusBadge } from './ShareStatusBadge';
-import { api } from '../lib/api';
 import { deleteCloudShare, syncCloudShares } from '../features/coworking/centralShareStore';
 import type { CloudShareRecord } from '@imperal/ui-kit/work';
 import { currentLocale, tx, txOr } from '../lib/i18n';
@@ -59,17 +58,11 @@ export function rightWord(right: string): string {
 
 export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[] }> = ({ agentId, agentIds }) => {
   const { shares, reload } = useAgentShares(agentIds && agentIds.length ? agentIds : [agentId]);
-  const [passport, setPassport] = useState<{ state: 'loading' | 'ok' | 'none'; p?: Passport }>({ state: 'loading' });
+  // Gateway does not expose /v1/agents/{id}/passport; avoid firing a guaranteed 404 on every mount.
+  const [passport] = useState<{ state: 'loading' | 'ok' | 'none'; p?: Passport }>({ state: 'none' });
   const [note, setNote] = useState<string | null>(null);
 
   const load = reload;
-
-  useEffect(() => {
-    api
-      .gateway<Passport>(`/v1/agents/${encodeURIComponent(agentId)}/passport`, { method: 'GET', silent: true })
-      .then((p) => setPassport({ state: 'ok', p }))
-      .catch(() => setPassport({ state: 'none' }));
-  }, [agentId]);
 
   const p = passport.p;
   const icon = (t: string) => (t === 'project' ? <Folder className="h-3 w-3" /> : t === 'conversation' ? <MessageSquare className="h-3 w-3" /> : <User className="h-3 w-3" />);
