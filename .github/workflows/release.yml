@@ -186,13 +186,16 @@ jobs:
 
       - name: Import Apple Developer ID certificate (if configured)
         id: apple_cert
-        if: ${{ secrets.APPLE_SIGNING_CERTIFICATE_BASE64 != '' }}
         env:
           APPLE_SIGNING_CERTIFICATE_BASE64: ${{ secrets.APPLE_SIGNING_CERTIFICATE_BASE64 }}
           APPLE_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_SIGNING_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           set -euo pipefail
+          if [ -z "${APPLE_SIGNING_CERTIFICATE_BASE64:-}" ]; then
+            echo "APPLE_SIGNING_CERTIFICATE_BASE64 is not set — skipping Developer ID certificate import."
+            exit 0
+          fi
           KEYCHAIN_PATH="${RUNNER_TEMP}/app-signing.keychain-db"
           KEYCHAIN_PASS=$(openssl rand -base64 32)
           CERT_PATH="${RUNNER_TEMP}/dev-id.p12"
@@ -248,6 +251,7 @@ jobs:
           if [ -n "${SIGNING_IDENTITY}" ]; then
             echo "Signing .app with Developer ID (Hardened Runtime + timestamp)..."
             codesign --force --deep --options runtime --timestamp \
+              --entitlements src-tauri/entitlements.plist \
               --keychain "${SIGNING_KEYCHAIN}" \
               --sign "${SIGNING_IDENTITY}" \
               "${APP_PATH}"
