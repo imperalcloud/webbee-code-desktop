@@ -30,6 +30,7 @@ const MENU_OPEN_SESSIONS: &str = "tray-open-sessions";
 const MENU_AGENT_PREFIX: &str = "tray-agent:";
 const MENU_AGENTS_HEADER_LOCAL: &str = "tray-agents-hdr-local";
 const MENU_AGENTS_HEADER_CLOUD: &str = "tray-agents-hdr-cloud";
+const MENU_AGENTS_HEADER_SHARED: &str = "tray-agents-hdr-shared";
 const MENU_OPEN_MAIN: &str = "tray-open-main";
 const MENU_OPEN_SETTINGS: &str = "tray-open-settings";
 const MENU_OPEN_SERVERS: &str = "tray-open-servers";
@@ -76,7 +77,7 @@ pub fn server_line(s: &TrayServer) -> String {
     }
 }
 
-/// One live agent as the native OS system tray shows it (split cleanly into Local vs Cloud/Other machines).
+/// One live agent as the native OS system tray shows it (split cleanly into Local / Cloud & Other Devices / Shared Agents).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TrayAgent {
     pub id: String,
@@ -87,6 +88,12 @@ pub struct TrayAgent {
     pub state: String,
     #[serde(default)]
     pub is_local: bool,
+    #[serde(default)]
+    pub is_shared: bool,
+    #[serde(default)]
+    pub owner_label: Option<String>,
+    #[serde(default)]
+    pub right: Option<String>,
     #[serde(default)]
     pub machine_label: Option<String>,
     #[serde(default)]
@@ -124,7 +131,14 @@ pub fn agent_line(a: &TrayAgent) -> String {
         format!("{} [{}] {}", dot, tag, name)
     };
     let mut extras: Vec<String> = Vec::new();
-    if !a.is_local {
+    if a.is_shared {
+        if let Some(owner) = a.owner_label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            extras.push(format!("by {}", truncate_menu_text(owner, 18)));
+        }
+        if let Some(r) = a.right.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            extras.push(truncate_menu_text(r, 12));
+        }
+    } else if !a.is_local {
         if let Some(m) = a.machine_label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             extras.push(format!("@{}", truncate_menu_text(m, 18)));
         }
@@ -143,7 +157,7 @@ pub fn agent_line(a: &TrayAgent) -> String {
     }
 }
 
-/// Submenu headline for live agents in the OS tray: highlights waiting/working counts and local vs cloud split.
+/// Submenu headline for live agents in the OS tray: highlights waiting/working counts and 3-group split.
 pub fn agents_menu_text(known: bool, agents: &[TrayAgent]) -> String {
     if !known {
         return "Activity - agents & rooms…".to_string();
@@ -151,18 +165,25 @@ pub fn agents_menu_text(known: bool, agents: &[TrayAgent]) -> String {
     if agents.is_empty() {
         return "Agents & Activity — quiet".to_string();
     }
-    let local_n = agents.iter().filter(|a| a.is_local).count();
-    let cloud_n = agents.len().saturating_sub(local_n);
+    let local_n = agents.iter().filter(|a| a.is_local && !a.is_shared).count();
+    let shared_n = agents.iter().filter(|a| a.is_shared).count();
+    let cloud_n = agents.len().saturating_sub(local_n + shared_n);
     let waiting = agents
         .iter()
         .filter(|a| a.state == "wait" || a.state == "fail")
         .count();
     let working = agents.iter().filter(|a| a.state == "work").count();
-    let split = match (local_n, cloud_n) {
-        (l, 0) => format!("{} local", l),
-        (0, c) => format!("{} cloud", c),
-        (l, c) => format!("{} local · {} cloud", l, c),
-    };
+    let mut parts: Vec<String> = Vec::new();
+    if local_n > 0 {
+        parts.push(format!("{} local", local_n));
+    }
+    if cloud_n > 0 {
+        parts.push(format!("{} cloud", cloud_n));
+    }
+    if shared_n > 0 {
+        parts.push(format!("{} shared", shared_n));
+    }
+    let split = parts.join(" · ");
     if waiting > 0 {
         format!("🟡 Agents ({}) — {} need you", split, waiting)
     } else if working > 0 {
@@ -842,8 +863,10 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
         .and_then(|st| st.agents.lock().ok().map(|g| g.clone()))
         .unwrap_or_else(|| (false, Vec::new()));
     let mut agents_builder = SubmenuBuilder::new(app, agents_menu_text(agents_known, &agent_rows));
-    let local_agents: Vec<&TrayAgent> = agent_rows.iter().filter(|a| a.is_local).collect();
-    let cloud_agents: Vec<&TrayAgent> = agent_rows.iter().filter(|a| !a.is_local).collect();
+    let local_agents: Vec<&TrayAgent> = agent_rows.iter().filter(|a| a.is_local && !a.is_shared).collect();
+    let cloud_agents: Vec<&TrayAgent> = agent_rows.iter().filter(|a| !a.is_local && !a.is_shared).collect();
+    let shared_agents: Vec<&TrayAgent> = agent_rows.iter().filter(|a| a.is_shared).collect();
+    let mut has_prev_group = false;
     if !local_agents.is_empty() {
         let hdr = MenuItem::with_id(
             app,
@@ -863,15 +886,16 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
             )?;
             agents_builder = agents_builder.item(&item);
         }
+        has_prev_group = true;
     }
     if !cloud_agents.is_empty() {
-        if !local_agents.is_empty() {
+        if has_prev_group {
             agents_builder = agents_builder.separator();
         }
         let hdr = MenuItem::with_id(
             app,
             MENU_AGENTS_HEADER_CLOUD,
-            format!("Cloud & other machines ({})", cloud_agents.len()),
+            format!("Cloud & other devices ({})", cloud_agents.len()),
             false,
             None::<&str>,
         )?;
@@ -886,8 +910,33 @@ fn build_tray_menu(app: &AppHandle, snap: &TrayByollmSnapshot) -> tauri::Result<
             )?;
             agents_builder = agents_builder.item(&item);
         }
+        has_prev_group = true;
     }
-    if !local_agents.is_empty() || !cloud_agents.is_empty() {
+    if !shared_agents.is_empty() {
+        if has_prev_group {
+            agents_builder = agents_builder.separator();
+        }
+        let hdr = MenuItem::with_id(
+            app,
+            MENU_AGENTS_HEADER_SHARED,
+            format!("Shared agents ({})", shared_agents.len()),
+            false,
+            None::<&str>,
+        )?;
+        agents_builder = agents_builder.item(&hdr);
+        for row in shared_agents.iter().take(15) {
+            let item = MenuItem::with_id(
+                app,
+                format!("{}{}", MENU_AGENT_PREFIX, row.id),
+                agent_line(row),
+                true,
+                None::<&str>,
+            )?;
+            agents_builder = agents_builder.item(&item);
+        }
+        has_prev_group = true;
+    }
+    if has_prev_group {
         agents_builder = agents_builder.separator();
     }
     let open_hub_item = MenuItem::with_id(
@@ -1719,6 +1768,9 @@ mod agents_menu_tests {
             category: category.into(),
             state: state.into(),
             is_local,
+            is_shared: category == "shared",
+            owner_label: if category == "shared" { Some("alice@example.com".into()) } else { None },
+            right: if category == "shared" { Some("editor".into()) } else { None },
             machine_label: Some("MacBook-Pro".into()),
             project: Some("webbee-desktop".into()),
             task: Some("Testing".into()),
@@ -1727,7 +1779,7 @@ mod agents_menu_tests {
     }
 
     #[test]
-    fn agents_menu_headline_splits_local_and_cloud_and_highlights_attention() {
+    fn agents_menu_headline_splits_local_cloud_and_shared_and_highlights_attention() {
         assert_eq!(agents_menu_text(false, &[]), "Activity - agents & rooms…");
         assert_eq!(agents_menu_text(true, &[]), "Agents & Activity — quiet");
 
@@ -1737,12 +1789,16 @@ mod agents_menu_tests {
         let mixed = vec![
             sample("1", "mcp", "work", true),
             sample("2", "cloud", "wait", false),
+            sample("3", "shared", "idle", false),
         ];
-        assert_eq!(agents_menu_text(true, &mixed), "🟡 Agents (1 local · 1 cloud) — 1 need you");
+        assert_eq!(
+            agents_menu_text(true, &mixed),
+            "🟡 Agents (1 local · 1 cloud · 1 shared) — 1 need you"
+        );
     }
 
     #[test]
-    fn agent_line_shows_machine_label_only_for_non_local_agents() {
+    fn agent_line_shows_machine_label_only_for_non_local_and_owner_for_shared() {
         let local = sample("1", "mcp", "work", true);
         let local_txt = agent_line(&local);
         assert!(local_txt.starts_with("🟢 [MCP] Agent 1"));
@@ -1753,5 +1809,11 @@ mod agents_menu_tests {
         let remote_txt = agent_line(&remote);
         assert!(remote_txt.starts_with("🟡 [CLI] Agent 2"));
         assert!(remote_txt.contains("@MacBook-Pro"));
+
+        let shared = sample("3", "shared", "work", false);
+        let shared_txt = agent_line(&shared);
+        assert!(shared_txt.starts_with("🟢 [Shared] Agent 3"));
+        assert!(shared_txt.contains("by alice@example.com"));
+        assert!(!shared_txt.contains("@MacBook-Pro"));
     }
 }

@@ -17,6 +17,7 @@ import {
   type RichLiveAgent,
   type SessionLocationInfo,
 } from './liveAgents';
+import { hasAccessCapability } from './accessContract';
 import { agentCloudId, type AgentSessionRuntimeState } from '../features/conversations/agentSessionsStore';
 
 export interface ObservedRemoteAgent {
@@ -26,6 +27,8 @@ export interface ObservedRemoteAgent {
   category: LiveAgentCategory;
   location: SessionLocationInfo;
   whereLabel: string;
+  /** Canonical project_id where the agent is working, if known (forwarded to POST /v1/agents/{id}/poke). */
+  projectId?: string;
   /** Project / repo name where the agent is working, if known. */
   projectName?: string;
   /** Machine / host name where the agent runs, if known. */
@@ -306,6 +309,7 @@ export function resolveObservedRemoteAgent(
         : rawName) ||
       incomingShare?.resource_label?.trim() ||
       matchedLive.id;
+    const projectId = (matchedLive.project_id || '').trim() || undefined;
     const projectName = (matchedLive.projectInfo?.name || matchedLive.project || '').trim() || undefined;
     const machineName =
       (matchedLive.device?.name || matchedLive.device?.host || location.machineLabel || '').trim() || undefined;
@@ -319,12 +323,20 @@ export function resolveObservedRemoteAgent(
           ? updatedRaw
           : updatedRaw * 1000
         : undefined;
-    // Gateway forbids cross-account /poke (403); honor explicit actions.can_reply / can_poke.
+    // Honor canonical Coworking v2 access.capabilities (steer/poke) first, falling back to explicit actions.
+    const hasCanonicalAccess = Boolean(matchedLive.access);
+    const accessCanSteer =
+      hasAccessCapability(matchedLive.access, 'steer') ||
+      hasAccessCapability(matchedLive.access, 'poke');
     const canReply = isSharedFromOther
-      ? matchedLive.actions?.can_reply === true
+      ? hasCanonicalAccess
+        ? accessCanSteer
+        : matchedLive.actions?.can_reply === true
       : matchedLive.actions?.can_reply !== false;
     const canPoke = isSharedFromOther
-      ? matchedLive.actions?.can_poke === true
+      ? hasCanonicalAccess
+        ? accessCanSteer
+        : matchedLive.actions?.can_poke === true
       : matchedLive.actions?.can_poke ?? matchedLive.can_poke ?? state !== 'work';
 
     return {
@@ -334,6 +346,7 @@ export function resolveObservedRemoteAgent(
       category: location.category,
       location,
       whereLabel,
+      ...(projectId ? { projectId } : {}),
       ...(projectName ? { projectName } : {}),
       ...(machineName ? { machineName } : {}),
       ...(clientName ? { clientName } : {}),

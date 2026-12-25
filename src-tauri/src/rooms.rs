@@ -51,11 +51,17 @@ pub struct ConversationSummary {
     #[serde(default)]
     pub owner_id: Option<String>,
     #[serde(default)]
+    pub owner_label: Option<String>,
+    #[serde(default)]
     pub my_role: Option<String>,
+    #[serde(default)]
+    pub my_right: Option<String>,
     #[serde(default)]
     pub via: Option<String>,
     #[serde(default)]
     pub share_id: Option<String>,
+    #[serde(default)]
+    pub access: Option<Value>,
     #[serde(default)]
     pub share_summary: Option<ConversationShareSummary>,
 }
@@ -184,10 +190,25 @@ fn parse_conversation(v: &Value) -> Option<ConversationSummary> {
         .or_else(|| v.get("is_pinned"))
         .and_then(|x| x.as_bool());
     let project_id = first_non_empty_str(v, &["project_id", "folder_id"]);
-    let owner_id = first_non_empty_str(v, &["owner_id", "granted_by"]);
-    let my_role = first_non_empty_str(v, &["my_role", "right", "role"]);
-    let via = first_non_empty_str(v, &["via"]);
-    let share_id = first_non_empty_str(v, &["share_id"]);
+    let access = v.get("access").filter(|x| x.is_object()).cloned();
+    let owner_id = first_non_empty_str(v, &["owner_id", "granted_by"]).or_else(|| {
+        access.as_ref().and_then(|a| first_non_empty_str(a, &["owner_id"]))
+    });
+    let owner_label = first_non_empty_str(v, &["owner_label", "granted_by_label"]).or_else(|| {
+        access.as_ref().and_then(|a| first_non_empty_str(a, &["owner_label"]))
+    });
+    let my_role = first_non_empty_str(v, &["my_role", "role", "right"]).or_else(|| {
+        access.as_ref().and_then(|a| first_non_empty_str(a, &["role", "right"]))
+    });
+    let my_right = first_non_empty_str(v, &["my_right", "right"]).or_else(|| {
+        access.as_ref().and_then(|a| first_non_empty_str(a, &["right"]))
+    });
+    let via = first_non_empty_str(v, &["via"]).or_else(|| {
+        access.as_ref().and_then(|a| first_non_empty_str(a, &["via"]))
+    });
+    let share_id = first_non_empty_str(v, &["share_id"]).or_else(|| {
+        access.as_ref().and_then(|a| first_non_empty_str(a, &["share_id"]))
+    });
     let share_summary = parse_conversation_share_summary(v);
 
     Some(ConversationSummary {
@@ -205,9 +226,12 @@ fn parse_conversation(v: &Value) -> Option<ConversationSummary> {
         pinned,
         project_id,
         owner_id,
+        owner_label,
         my_role,
+        my_right,
         via,
         share_id,
+        access,
         share_summary,
     })
 }
@@ -2443,6 +2467,7 @@ pub async fn create_share(
     right: String,
     constraints: Option<Value>,
     expires_at: Option<String>,
+    owner_id: Option<String>,
     gateway_url: Option<String>,
 ) -> Result<ShareMutationResult, String> {
     let rid = resource_id.trim().to_string();
@@ -2483,6 +2508,9 @@ pub async fn create_share(
     }
     if let Some(exp) = expires_at.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
         body_map.insert("expires_at".to_string(), Value::String(exp));
+    }
+    if let Some(oid) = owner_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        body_map.insert("owner_id".to_string(), Value::String(oid));
     }
     let body = Value::Object(body_map);
 
@@ -3802,9 +3830,12 @@ mod tests {
                 project_id: None,
                 share_summary: None,
                 owner_id: None,
+                owner_label: None,
                 my_role: None,
+                my_right: None,
                 via: None,
                 share_id: None,
+                access: None,
             },
             ConversationSummary {
                 id: "c2".into(),
@@ -3822,9 +3853,12 @@ mod tests {
                 project_id: None,
                 share_summary: None,
                 owner_id: None,
+                owner_label: None,
                 my_role: None,
+                my_right: None,
                 via: None,
                 share_id: None,
+                access: None,
             },
             ConversationSummary {
                 id: "c3".into(),
@@ -3842,9 +3876,12 @@ mod tests {
                 project_id: None,
                 share_summary: None,
                 owner_id: None,
+                owner_label: None,
                 my_role: None,
+                my_right: None,
                 via: None,
                 share_id: None,
+                access: None,
             },
             ConversationSummary {
                 id: "c4".into(),
@@ -3862,9 +3899,12 @@ mod tests {
                 project_id: None,
                 share_summary: None,
                 owner_id: None,
+                owner_label: None,
                 my_role: None,
+                my_right: None,
                 via: None,
                 share_id: None,
+                access: None,
             },
             ConversationSummary {
                 id: "c5".into(),
@@ -3882,9 +3922,12 @@ mod tests {
                 project_id: None,
                 share_summary: None,
                 owner_id: None,
+                owner_label: None,
                 my_role: None,
+                my_right: None,
                 via: None,
                 share_id: None,
+                access: None,
             },
         ];
         let rooms = group_conversations_into_rooms(convs);

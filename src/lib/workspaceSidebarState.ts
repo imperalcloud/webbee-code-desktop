@@ -16,6 +16,8 @@
 
 import type { AgentMode, ModelTier } from '@imperal/ui-kit/work';
 import type { ChatProjectRole } from '../features/conversations/chatProjectsStore';
+import type { ResourceAccess } from './accessContract';
+import type { LiveAgentGroup } from './liveAgents';
 
 export type WorkspaceSidebarSectionKey =
   | 'chats'
@@ -66,6 +68,16 @@ export interface WorkspaceSidebarItem {
   cloudId?: string | null;
   /** Whether this item is backed by a local folder agent on this machine. */
   isLocal?: boolean;
+  /** Canonical 3-group classification for agents (local / cloud / shared). */
+  agentGroup?: LiveAgentGroup;
+  /** True when this item is an incoming shared resource (`access.kind === 'shared_in'`). */
+  isShared?: boolean;
+  /** Human-readable owner label for shared_in items. */
+  ownerLabel?: string;
+  /** Human-readable role badge for shared_in items (e.g. viewer/editor/decider/manager). */
+  roleBadge?: string;
+  /** Canonical server-side access object (Coworking & Sharing v2). */
+  access?: ResourceAccess;
   /** True when the agent is explicitly waiting for a user decision or question reply. */
   waitingQuestion?: boolean;
   /** Optional updated timestamp (ms) for tie-breaking when no manual order exists. */
@@ -91,6 +103,16 @@ export interface WorkspaceSidebarProject {
   role?: ChatProjectRole;
   /** Whether project is shared with other members. */
   shared?: boolean;
+  /** True when this project is shared INTO the user's account (`access.kind === 'shared_in'`). */
+  isSharedIn?: boolean;
+  /** Owner id for shared projects. */
+  ownerId?: string | null;
+  /** Owner display label for shared_in projects. */
+  ownerLabel?: string;
+  /** Share id if incoming shared project. */
+  shareId?: string | null;
+  /** Canonical server-side access object (Coworking & Sharing v2). */
+  access?: ResourceAccess;
 }
 
 export interface WorkspaceSidebarModel {

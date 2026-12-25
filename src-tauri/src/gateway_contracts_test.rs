@@ -159,6 +159,9 @@ fn infer_rust_http_method(lines: &[&str], idx: usize) -> Option<&'static str> {
     if window.contains("is_auth_refresh_exempt") || window.contains("starts_with(") {
         return None;
     }
+    if window.contains("post_gateway_json(") {
+        return Some("POST");
+    }
     let has_get = window.contains(".get(");
     let has_post = window.contains(".post(");
     let has_put = window.contains(".put(");
@@ -333,6 +336,8 @@ fn snapshot_contains_required_canonical_gateway_routes() {
         ("/v1/conversations", "GET"),
         ("/v1/conversations/shared", "GET"),
         ("/v1/chat/projects/{param}/members", "GET"),
+        ("/v1/agent/sessions", "POST"),
+        ("/v1/agent/sessions/register", "POST"),
         ("/v1/agent/sessions/{param}/inject", "POST"),
         ("/v1/agent/sessions/{param}/label", "PATCH"),
         ("/v1/agent/sessions/{param}/pending-steer", "GET"),
@@ -340,6 +345,13 @@ fn snapshot_contains_required_canonical_gateway_routes() {
         ("/v1/agents/{param}/poke", "POST"),
         ("/v1/shares", "GET"),
         ("/v1/shares", "POST"),
+        ("/v1/shared-with-me", "GET"),
+        ("/v1/presence/heartbeat", "POST"),
+        ("/v1/presence/{param}/{param}", "GET"),
+        ("/v1/projects/{param}/sources", "GET"),
+        ("/v1/projects/{param}/sources", "POST"),
+        ("/v1/projects/{param}/sources/{param}/files", "GET"),
+        ("/v1/projects/{param}/sources/{param}/files/signed-url", "POST"),
         ("/healthz", "GET"),
         ("/readyz", "GET"),
     ] {

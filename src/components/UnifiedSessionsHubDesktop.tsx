@@ -161,11 +161,15 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
   }, [classifiedAgents, stateFilter, categoryFilter]);
 
   const localGroup = useMemo(
-    () => filteredClassified.filter((item) => item.location.isLocal),
+    () => filteredClassified.filter((item) => item.location.group === 'local'),
     [filteredClassified]
   );
   const cloudGroup = useMemo(
-    () => filteredClassified.filter((item) => !item.location.isLocal),
+    () => filteredClassified.filter((item) => item.location.group === 'cloud'),
+    [filteredClassified]
+  );
+  const sharedGroup = useMemo(
+    () => filteredClassified.filter((item) => item.location.group === 'shared'),
     [filteredClassified]
   );
 
@@ -452,8 +456,11 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
             </div>
           )}
 
-          {/* Grouped Live Agents: strictly separated into On This Computer vs Cloud & Other Machines */}
-          {localGroup.length === 0 && cloudGroup.length === 0 && visibleConnectedSessions.length === 0 ? (
+          {/* Grouped Live Agents: strictly separated into Local / Cloud & Other Machines / Shared Agents */}
+          {localGroup.length === 0 &&
+          cloudGroup.length === 0 &&
+          sharedGroup.length === 0 &&
+          visibleConnectedSessions.length === 0 ? (
             <div className="hub-empty-box px-3 py-5 text-center flex flex-col items-center gap-1.5">
               <Sparkles className="h-5 w-5 text-primary/80" />
               <div className="font-medium text-body">
@@ -514,6 +521,35 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
                     <span className="font-mono tabular-nums">{cloudGroup.length}</span>
                   </div>
                   {cloudGroup.map(({ agent, location }) => (
+                    <LiveAgentCard
+                      key={agent.id}
+                      agent={agent}
+                      location={location}
+                      remoteRoute={routeFor(agent.id)}
+                      compact={!isSheet}
+                      onPrimaryClick={onOpenAgentChat}
+                      onOpenChat={onOpenAgentChat}
+                      onSelectAgent={onSelectAgent}
+                      onAfterPoke={() => void onRefresh?.()}
+                      pendingConfirmations={pendingConfirmations}
+                      pendingGateId={pendingGateId}
+                      canReleaseHere={canReleaseHere}
+                      onDecideConfirmation={onDecideConfirmation}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {sharedGroup.length > 0 && (
+                <div data-testid="sessions-hub-group-shared" className="flex flex-col gap-1.5 min-w-0">
+                  <div className="px-0.5 text-2xs font-semibold uppercase tracking-wider text-subtle flex items-center justify-between gap-1">
+                    <span className="inline-flex items-center gap-1">
+                      <Users className="h-3 w-3 shrink-0" />
+                      <span>{tx('liveAgents.shared_agents')}</span>
+                    </span>
+                    <span className="font-mono tabular-nums">{sharedGroup.length}</span>
+                  </div>
+                  {sharedGroup.map(({ agent, location }) => (
                     <LiveAgentCard
                       key={agent.id}
                       agent={agent}

@@ -198,7 +198,7 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
         onAfterSteer?.(body);
         return;
       }
-      const ok = await sendToAgent(agent.sessionId, body);
+      const ok = await sendToAgent(agent.sessionId, body, agent.ownerId, agent.projectId);
       if (ok) {
         setText('');
         setNote({ ok: true, text: tx('remoteSteering.sent') });
@@ -229,7 +229,7 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
         setNote({ ok: true, text: tx('liveAgents.wake_sent') });
         return;
       }
-      const ok = await pokeAgent(agent.sessionId, '', 'wake');
+      const ok = await pokeAgent(agent.sessionId, '', 'wake', agent.ownerId, agent.projectId);
       setNote(
         ok
           ? { ok: true, text: tx('liveAgents.wake_sent') }

@@ -1,29 +1,75 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Eye, Loader2, Plus, Search, SlidersHorizontal, Wrench, X } from 'lucide-react';
 import { HiveCell, type Resident } from '@imperal/ui-kit/work';
-import { agentDisplayName, agentStateWord, agentWhatLine, agentWhere, isPersonChat } from '@imperal/ui-kit/work';
+import { agentDisplayName, agentStateWord, agentWhatLine } from '@imperal/ui-kit/work';
 import { IdChip } from '@imperal/ui-kit/work';
 import { createCloudShare } from '../features/coworking/centralShareStore';
 import type { CloudShareRecord, ShareRight } from '@imperal/ui-kit/work';
 import type { CloudSharesSyncMode } from '../features/coworking/centralShareStore';
-import { agentCloudId, isLocalOnlyAgentId, loadPersistedAgentSessions } from '../features/conversations/agentSessionsStore';
+import {
+  agentCloudId,
+  isLocalOnlyAgentId,
+  loadPersistedAgentSessions,
+  type AgentSessionRuntimeState,
+} from '../features/conversations/agentSessionsStore';
 import { useLiveCenterOptional } from '../features/verification/LiveCenter';
+import {
+  classifyAgentLocation,
+  isPersonalWebbeeChat,
+  useLocalMachineContext,
+  type LocalMachineContext,
+  type RichLiveAgent,
+} from '../lib/liveAgents';
 import { tx } from '../lib/i18n';
 import { useI18n } from '../lib/ui-helpers';
 import { Button, IconButton, Input, ListRow, RadioGroup } from '@imperal/ui-kit/controls';
 
-/** Every agent of the person, one list for every screen: this computer's agents and the cloud's (MCP ones apart).
- * Who counts as an agent and how it is named comes from the one directory (lib/agentDirectory). */
-export function useAllAgents(): AgentChoice[] {
+export interface UseAllAgentsOptions {
+  /** Live React state of Desktop local agent sessions (avoids stale localStorage reads). */
+  localAgents?: readonly AgentSessionRuntimeState[];
+  /** Live gateway agent sessions from LiveCenter / parent state. */
+  liveAgents?: readonly RichLiveAgent[];
+  /** Canonical machine context for deterministic Local vs Cloud/Other-Machine vs Shared classification. */
+  localMachineCtx?: LocalMachineContext;
+}
+
+/** Every own agent of the person, one list for every screen: this computer's agents and the cloud/other-machine ones.
+ * Uses React state when provided + unified `classifyAgentLocation` SSoT so local CLI/MCP agents stay under Local
+ * and incoming shared agents are never offered as "your own agent" to re-share. */
+export function useAllAgents(opts?: UseAllAgentsOptions): AgentChoice[] {
   const live = useLiveCenterOptional();
   // the words follow the language on screen
   const { locale } = useI18n();
+  const localSessions = opts?.localAgents ?? loadPersistedAgentSessions();
+  const liveList = (opts?.liveAgents ?? live?.agents ?? []) as readonly RichLiveAgent[];
+  const localIdsForFallback = useMemo(() => {
+    const ids: string[] = [];
+    for (const s of localSessions) {
+      if (s.id) ids.push(s.id);
+      if (s.remoteSessionId) ids.push(s.remoteSessionId);
+      if (s.activeRunId) ids.push(s.activeRunId);
+      const cid = agentCloudId(s);
+      if (cid) ids.push(cid);
+    }
+    return ids;
+  }, [localSessions]);
+  const fallbackMachineCtx = useLocalMachineContext(localIdsForFallback);
+  const machineCtx = opts?.localMachineCtx ?? fallbackMachineCtx;
+
   return useMemo(() => {
     const out: AgentChoice[] = [];
     const seen = new Set<string>();
-    for (const a of loadPersistedAgentSessions()) {
-      const id = agentCloudId(a) || a.id;
-      seen.add(id);
+    const remember = (raw?: string | null) => {
+      const t = (raw || '').trim();
+      if (t) seen.add(t);
+    };
+    for (const a of localSessions) {
+      const cloudId = agentCloudId(a);
+      const id = cloudId || a.id;
+      remember(a.id);
+      remember(a.remoteSessionId);
+      remember(a.activeRunId);
+      remember(cloudId);
       const st = a.pendingConfirm ? 'wait' : a.running ? 'work' : 'idle';
       out.push({
         id,
@@ -34,26 +80,39 @@ export function useAllAgents(): AgentChoice[] {
         stateWord: agentStateWord(st, undefined),
       });
     }
-    const cloud: AgentChoice[] = [];
-    for (const g of live?.agents ?? []) {
-      if (seen.has(g.id) || isPersonChat(g)) continue;
-      seen.add(g.id);
+    const remote: AgentChoice[] = [];
+    for (const g of liveList) {
+      const gid = (g.id || '').trim();
+      if (!gid || seen.has(gid) || isPersonalWebbeeChat(g)) continue;
+      const loc = classifyAgentLocation(g, machineCtx);
+      // Only your own agents can be invited into a project (shared_in agents belong to another owner).
+      if (loc.isShared) continue;
+      seen.add(gid);
       const st = g.state === 'work' || g.state === 'wait' || g.state === 'fail' ? g.state : 'idle';
-      cloud.push({
-        id: g.id,
-        name: agentDisplayName(g),
-        where: agentWhere(g),
+      const where: AgentChoice['where'] = loc.isLocal ? 'local' : loc.category === 'mcp' ? 'mcp' : 'cloud';
+      const choice: AgentChoice = {
+        id: gid,
+        name: (g.name || g.title || agentDisplayName(g) || gid).trim(),
+        where,
         state: st,
-        line: agentWhatLine(g),
+        line:
+          [
+            loc.isLocal ? tx('addAgentToProjectDialog.on_this_computer') : loc.machineLabel ? `@${loc.machineLabel}` : '',
+            agentWhatLine(g),
+          ]
+            .filter(Boolean)
+            .join(' · ') || undefined,
         stateWord: agentStateWord(st, g.moved_at || g.updatedAt),
         movedAt: g.moved_at || g.updatedAt || 0,
-      });
+      };
+      if (where === 'local') out.push(choice);
+      else remote.push(choice);
     }
     // the ones at work and the freshest first
     const rank: Record<string, number> = { wait: 0, work: 1, fail: 2, idle: 3 };
-    cloud.sort((x, y) => rank[x.state] - rank[y.state] || (y.movedAt || 0) - (x.movedAt || 0));
-    return [...out, ...cloud];
-  }, [live?.agents, locale]);
+    remote.sort((x, y) => rank[x.state] - rank[y.state] || (y.movedAt || 0) - (x.movedAt || 0));
+    return [...out, ...remote];
+  }, [localSessions, liveList, machineCtx, locale]);
 }
 
 export interface AgentChoice {
@@ -76,8 +135,14 @@ export interface AgentChoice {
  */
 export const AddAgentToProjectDialog: React.FC<{
   open: boolean;
-  project: { id: string; name: string } | null;
+  project: { id: string; name: string; owner_id?: string | null } | null;
   alreadyIn: Set<string>;
+  /** Live React state of Desktop local agents (so newly created/registered agents appear immediately). */
+  localAgents?: readonly AgentSessionRuntimeState[];
+  /** Live gateway agents from LiveCenter. */
+  liveAgents?: readonly RichLiveAgent[];
+  /** Canonical local machine context for Local vs Cloud vs Shared classification. */
+  localMachineCtx?: LocalMachineContext;
   /** the agent already picked when the window opens (an agent dragged onto the project) */
   preselect?: string | null;
   onClose: () => void;
@@ -92,8 +157,22 @@ export const AddAgentToProjectDialog: React.FC<{
   /** the OTHER project an agent is in, or null (owner 12-18: one agent, one project at most - such an agent is
    *  shown with its project's name and cannot be picked) */
   projectOf?: (agentId: string) => { id: string; name: string } | null;
-}> = ({ open, project, alreadyIn, preselect = null, onClose, onAdded, onAdvanced, onNewAgent, joinLater, projectOf }) => {
-  const agents = useAllAgents();
+}> = ({
+  open,
+  project,
+  alreadyIn,
+  localAgents,
+  liveAgents,
+  localMachineCtx,
+  preselect = null,
+  onClose,
+  onAdded,
+  onAdvanced,
+  onNewAgent,
+  joinLater,
+  projectOf,
+}) => {
+  const agents = useAllAgents({ localAgents, liveAgents, localMachineCtx });
   const [picked, setPicked] = useState<string | null>(null);
   const [showOld, setShowOld] = useState(false);
   const [query, setQuery] = useState('');
@@ -168,6 +247,7 @@ export const AddAgentToProjectDialog: React.FC<{
         grantee_id: agent.id,
         grantee_label: agent.name,
         right,
+        ...(project.owner_id ? { owner_id: project.owner_id } : {}),
       });
       if (res.mode === 'error') {
         setError(res.error || (tx('addAgentToProjectDialog.the_cloud_did_not_take')));

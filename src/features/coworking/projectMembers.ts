@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
+import { parseResourceAccess, type AccessRight, type ResourceAccess } from '../../lib/accessContract';
 import { isPreviewRuntime } from '../../lib/ui-helpers';
 import { txOr } from '../../lib/i18n';
 
@@ -12,17 +13,25 @@ export function roleLabel(role: string): string {
 export interface ProjectMember {
   share_id: string | null;
   kind: 'user' | 'agent';
+  id?: string | null;
   label: string;
   role: string;
+  right?: AccessRight | string;
   status: 'active' | 'pending' | string;
   is_you: boolean;
+  /** Live presence from Coworking & Sharing v2 (`online: bool`, `surfaces: string[]`). */
+  online?: boolean;
+  surfaces?: string[];
 }
 
 /** Canonical project roster snapshot returned by GET /v1/chat/projects/{id}/members. */
 export interface ProjectMembersRoster {
   members: ProjectMember[];
   myRole: string;
+  myRight?: AccessRight;
   ownerId: string;
+  ownerLabel: string;
+  access?: ResourceAccess;
   error: string | null;
 }
 
@@ -32,17 +41,55 @@ export async function fetchProjectMembers(
 ): Promise<ProjectMembersRoster> {
   const id = projectId.trim();
   if (!id || isPreviewRuntime()) {
-    return { members: [], myRole: '', ownerId: '', error: null };
+    return { members: [], myRole: '', ownerId: '', ownerLabel: '', error: null };
   }
   try {
-    const r = await api.gateway<{ my_role?: string; owner_id?: string; members?: ProjectMember[] }>(
+    const r = await api.gateway<{
+      my_role?: string;
+      my_right?: string;
+      owner_id?: string;
+      owner_label?: string;
+      access?: unknown;
+      members?: Array<Record<string, unknown>>;
+    }>(
       `/v1/chat/projects/${encodeURIComponent(id)}/members`,
       { method: 'GET', silent: true }
     );
+    const access = parseResourceAccess(r);
+    const rawMembers = Array.isArray(r?.members) ? r.members : [];
+    const members: ProjectMember[] = rawMembers.map((raw) => {
+      const surfaces = Array.isArray(raw.surfaces)
+        ? raw.surfaces
+            .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+            .map((s) => s.trim())
+        : undefined;
+      return {
+        share_id: typeof raw.share_id === 'string' ? raw.share_id : null,
+        kind: raw.kind === 'agent' ? 'agent' : 'user',
+        id:
+          typeof raw.id === 'string'
+            ? raw.id
+            : typeof raw.user_id === 'string'
+              ? raw.user_id
+              : typeof raw.agent_id === 'string'
+                ? raw.agent_id
+                : null,
+        label: String(raw.label || raw.display_name || raw.email || ''),
+        role: String(raw.role || ''),
+        right: typeof raw.right === 'string' ? raw.right : undefined,
+        status: String(raw.status || 'active'),
+        is_you: Boolean(raw.is_you),
+        ...(typeof raw.online === 'boolean' ? { online: raw.online } : {}),
+        ...(surfaces && surfaces.length > 0 ? { surfaces } : {}),
+      };
+    });
     return {
-      members: Array.isArray(r?.members) ? r.members : [],
-      myRole: String(r?.my_role || ''),
-      ownerId: String(r?.owner_id || ''),
+      members,
+      myRole: String(r?.my_role || access?.role || ''),
+      myRight: access?.right,
+      ownerId: String(r?.owner_id || access?.owner_id || ''),
+      ownerLabel: String(r?.owner_label || access?.owner_label || ''),
+      access,
       error: null,
     };
   } catch (e) {
@@ -50,6 +97,7 @@ export async function fetchProjectMembers(
       members: [],
       myRole: '',
       ownerId: '',
+      ownerLabel: '',
       error: e instanceof Error ? e.message : String(e),
     };
   }
@@ -61,17 +109,28 @@ export async function fetchProjectMembers(
  * invitations only for the owner and managers. `refresh` changes when a share is added, so the list follows.
  */
 export function useProjectMembers(projectId: string, refresh: unknown) {
-  const [state, setState] = useState<{ members: ProjectMember[]; myRole: string; error: string | null } | null>(null);
+  const [state, setState] = useState<ProjectMembersRoster | null>(null);
+  const [sseTick, setSseTick] = useState(0);
+  useEffect(() => {
+    if (isPreviewRuntime() || typeof window === 'undefined') return;
+    const onUpdate = () => setSseTick((n) => n + 1);
+    window.addEventListener('webbee:presence-updated', onUpdate);
+    window.addEventListener('webbee:shares-changed', onUpdate);
+    return () => {
+      window.removeEventListener('webbee:presence-updated', onUpdate);
+      window.removeEventListener('webbee:shares-changed', onUpdate);
+    };
+  }, []);
   useEffect(() => {
     if (isPreviewRuntime()) return;
     let on = true;
     void fetchProjectMembers(projectId).then((res) => {
-      if (on) setState({ members: res.members, myRole: res.myRole, error: res.error });
+      if (on) setState(res);
     });
     return () => {
       on = false;
     };
-  }, [projectId, refresh]);
+  }, [projectId, refresh, sseTick]);
   return state;
 }
 
@@ -85,7 +144,19 @@ export function useProjectsMembersMap(
   refresh: unknown
 ): Record<string, ProjectMembersRoster> {
   const [map, setMap] = useState<Record<string, ProjectMembersRoster>>({});
+  const [sseTick, setSseTick] = useState(0);
   const key = [...new Set(projectIds.map((id) => id.trim()).filter(Boolean))].sort().join('|');
+
+  useEffect(() => {
+    if (isPreviewRuntime() || typeof window === 'undefined') return;
+    const onUpdate = () => setSseTick((n) => n + 1);
+    window.addEventListener('webbee:presence-updated', onUpdate);
+    window.addEventListener('webbee:shares-changed', onUpdate);
+    return () => {
+      window.removeEventListener('webbee:presence-updated', onUpdate);
+      window.removeEventListener('webbee:shares-changed', onUpdate);
+    };
+  }, []);
 
   useEffect(() => {
     if (isPreviewRuntime() || !key) {
@@ -109,7 +180,7 @@ export function useProjectsMembersMap(
     return () => {
       alive = false;
     };
-  }, [key, refresh]);
+  }, [key, refresh, sseTick]);
 
   return map;
 }

@@ -7,6 +7,7 @@ import {
   Pencil,
   Share2,
   Trash2,
+  Users,
 } from 'lucide-react';
 import {
   WorkspaceAddToProjectModal,
@@ -57,6 +58,8 @@ import {
   listAssignableExistingItems,
   searchWorkspaceItems,
 } from '../lib/workspaceSidebarAdapter';
+import { hasAccessCapability } from '../lib/accessContract';
+import { roleLabel as projectRoleLabel } from '../features/coworking/projectMembers';
 import { tx } from '../lib/i18n';
 
 export interface DesktopWorkspaceSidebarProps {
@@ -379,28 +382,60 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         ? dropIndicator.position
         : null;
 
+    const canRenameItem = hasAccessCapability(item.access, 'rename', true);
+    const canShareItem =
+      Boolean(onShareItem) &&
+      (item.kind === 'chat' || item.kind === 'agent') &&
+      hasAccessCapability(item.access, 'manage_shares', true);
+    const canMoveItem = !item.isShared && hasAccessCapability(item.access, 'write', true);
+    const canDeleteItem = hasAccessCapability(item.access, 'delete', true);
+    const hasAnyItemSetting =
+      canRenameItem || canShareItem || (canMoveItem && model.projects.length > 0) || canDeleteItem;
+
+    const sharedTooltipSuffix = item.isShared
+      ? [
+          tx('liveAgents.category.shared'),
+          item.ownerLabel || '',
+          item.roleBadge ? projectRoleLabel(item.roleBadge) : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : '';
+
     const rowIcon =
       item.kind === 'agent' ? (
         <span
           className="relative inline-flex h-4 w-4 items-center justify-center"
           data-testid={`workspace-agent-badge-${item.id}`}
-          data-agent-env={item.isLocal ? 'local' : 'cloud'}
+          data-agent-env={item.isShared ? 'shared' : item.isLocal ? 'local' : 'cloud'}
         >
           <Bot size={14} className="shrink-0" />
           <span
             className="ws-agent-env-badge absolute -bottom-0.5 -right-1 flex h-2.5 w-2.5 items-center justify-center"
             aria-hidden="true"
           >
-            {item.isLocal ? <WorkspaceMonitorIcon size={8} /> : <WorkspaceCloudIcon size={8} />}
+            {item.isShared ? (
+              <Users size={8} />
+            ) : item.isLocal ? (
+              <WorkspaceMonitorIcon size={8} />
+            ) : (
+              <WorkspaceCloudIcon size={8} />
+            )}
           </span>
         </span>
       ) : undefined;
     const rowTypeTooltip =
       item.kind === 'agent'
         ? `${itemTypeTooltip('agent')} · ${
-            item.isLocal ? tx('workspace.sidebar.env_local') : tx('workspace.sidebar.env_cloud')
+            item.isShared
+              ? sharedTooltipSuffix
+              : item.isLocal
+                ? tx('workspace.sidebar.env_local')
+                : tx('workspace.sidebar.env_cloud')
           }${item.waitingQuestion ? ` · ${tx('unifiedSessionsHub.needs_you')}` : ''}`
-        : itemTypeTooltip(item.kind);
+        : sharedTooltipSuffix
+          ? `${itemTypeTooltip(item.kind)} · ${sharedTooltipSuffix}`
+          : itemTypeTooltip(item.kind);
     const rowUnseenTooltip = item.waitingQuestion
       ? tx('unifiedSessionsHub.needs_you')
       : tx('workspace.sidebar.unseen');
@@ -416,20 +451,25 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         status={mapItemStatus(item)}
         working={item.working}
         onSelect={() => onSelectItem(item)}
-        onOpenSettings={(e) => {
-          e.stopPropagation();
-          const anchorEl = e.currentTarget;
-          setConfirmDeleteKey(null);
-          setSettingsMenu((prev) =>
-            prev?.kind === 'item' && prev.item.kind === item.kind && prev.item.id === item.id
-              ? null
-              : { kind: 'item', item, anchorEl }
-          );
-        }}
-        editing={editingKey === itemKey}
-        onStartRename={() => setEditingKey(itemKey)}
+        onOpenSettings={
+          hasAnyItemSetting
+            ? (e) => {
+                e.stopPropagation();
+                const anchorEl = e.currentTarget;
+                setConfirmDeleteKey(null);
+                setSettingsMenu((prev) =>
+                  prev?.kind === 'item' && prev.item.kind === item.kind && prev.item.id === item.id
+                    ? null
+                    : { kind: 'item', item, anchorEl }
+                );
+              }
+            : undefined
+        }
+        editing={canRenameItem && editingKey === itemKey}
+        onStartRename={canRenameItem ? () => setEditingKey(itemKey) : undefined}
         onCommitRename={(nextName) => {
           setEditingKey(null);
+          if (!canRenameItem) return;
           const trimmed = nextName.trim();
           if (trimmed && trimmed !== item.title) {
             onRenameItem(item, trimmed);
@@ -442,7 +482,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         unseenTooltip={rowUnseenTooltip}
         errorTooltip={tx('workspace.sidebar.error')}
         renameLabel={tx('workspace.sidebar.rename')}
-        draggable
+        draggable={canMoveItem}
         dragging={isDragging}
         dropPosition={rowDropPos}
         onDragStart={(e) => {
@@ -595,6 +635,29 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                       ? dropIndicator.position
                       : null;
 
+                  const canRenameProj = hasAccessCapability(proj.access, 'rename', true);
+                  const canAddToProj =
+                    hasAccessCapability(proj.access, 'write', true) ||
+                    hasAccessCapability(proj.access, 'invite_agent', true);
+                  const effectiveAccessCount =
+                    proj.memberCount > 0 ? proj.memberCount : proj.isSharedIn ? 2 : undefined;
+                  const projSharedMeta = proj.isSharedIn
+                    ? [
+                        tx('liveAgents.category.shared'),
+                        proj.ownerLabel || '',
+                        proj.role && proj.role !== 'owner' ? projectRoleLabel(proj.role) : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : '';
+                  const projAccessTooltip = projSharedMeta
+                    ? proj.memberCount > 0
+                      ? `${projSharedMeta} · ${tx('workspace.sidebar.access_shared', { count: proj.memberCount })}`
+                      : projSharedMeta
+                    : proj.memberCount > 0
+                      ? tx('workspace.sidebar.access_shared', { count: proj.memberCount })
+                      : undefined;
+
                   return (
                     <WorkspaceProjectRow
                       key={proj.id}
@@ -610,14 +673,10 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                             ? tx('workspace.sidebar.env_cloud')
                             : undefined
                       }
-                      accessCount={proj.memberCount > 0 ? proj.memberCount : undefined}
-                      accessTooltip={
-                        proj.memberCount > 0
-                          ? tx('workspace.sidebar.access_shared', { count: proj.memberCount })
-                          : undefined
-                      }
+                      accessCount={effectiveAccessCount}
+                      accessTooltip={projAccessTooltip}
                       onOpenAccess={
-                        proj.memberCount > 0
+                        effectiveAccessCount
                           ? (e) => {
                               e.stopPropagation();
                               setAccessProjectId(proj.id);
@@ -639,14 +698,19 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                             : { kind: 'project', project: proj, anchorEl }
                         );
                       }}
-                      onAdd={(e) => {
-                        e.stopPropagation();
-                        setAddToProjectId(proj.id);
-                      }}
-                      editing={editingKey === projKey}
-                      onStartRename={() => setEditingKey(projKey)}
+                      onAdd={
+                        canAddToProj
+                          ? (e) => {
+                              e.stopPropagation();
+                              setAddToProjectId(proj.id);
+                            }
+                          : undefined
+                      }
+                      editing={canRenameProj && editingKey === projKey}
+                      onStartRename={canRenameProj ? () => setEditingKey(projKey) : undefined}
                       onCommitRename={(nextName) => {
                         setEditingKey(null);
+                        if (!canRenameProj) return;
                         const trimmed = nextName.trim();
                         if (trimmed && trimmed !== proj.name) {
                           onRenameProject(proj.id, trimmed);
@@ -898,7 +962,9 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         emptyLabel={tx('workspace.sidebar.project_access_empty')}
         closeLabel={tx('localAgentPane.close')}
         footer={
-          accessProject && onShareProject ? (
+          accessProject &&
+          onShareProject &&
+          hasAccessCapability(accessProject.access, 'manage_shares', true) ? (
             <Button
               size="xs"
               variant="primary"
@@ -932,15 +998,30 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         testId="ws-sidebar-settings-popover"
       >
         <div className="p-1.5 flex flex-col gap-0.5">
-        {settingsMenu?.kind === 'project' && (
+        {settingsMenu?.kind === 'project' && (() => {
+          const proj = settingsMenu.project;
+          const canRename = hasAccessCapability(proj.access, 'rename', true);
+          const canManageShares = hasAccessCapability(proj.access, 'manage_shares', true);
+          const canDelete = hasAccessCapability(proj.access, 'delete', true);
+          return (
           <>
+            {proj.isSharedIn && (
+              <div className="px-2 py-1 text-2xs text-muted border-b divide-hairline mb-0.5 flex flex-wrap items-center gap-1">
+                <Users className="h-3 w-3 shrink-0" />
+                <span className="font-medium text-body">{tx('liveAgents.category.shared')}</span>
+                {proj.ownerLabel && <span className="truncate">· {proj.ownerLabel}</span>}
+                {proj.role && proj.role !== 'owner' && (
+                  <span className="text-subtle">· {projectRoleLabel(proj.role)}</span>
+                )}
+              </div>
+            )}
             <Button
               variant="ghost"
               size="xs"
               fullWidth
               className="justify-start"
               onClick={() => {
-                const pid = settingsMenu.project.id;
+                const pid = proj.id;
                 setSettingsMenu(null);
                 onOpenProjectBoard(pid);
               }}
@@ -948,28 +1029,30 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
               <LayoutDashboard className="h-3.5 w-3.5 shrink-0" />
               <span>{tx('workspace.sidebar.board')}</span>
             </Button>
-            <Button
-              variant="ghost"
-              size="xs"
-              fullWidth
-              className="justify-start"
-              onClick={() => {
-                const pid = settingsMenu.project.id;
-                setSettingsMenu(null);
-                setEditingKey(`project:${pid}`);
-              }}
-            >
-              <Pencil className="h-3.5 w-3.5 shrink-0" />
-              <span>{tx('workspace.sidebar.rename')}</span>
-            </Button>
-            {onShareProject && (
+            {canRename && (
               <Button
                 variant="ghost"
                 size="xs"
                 fullWidth
                 className="justify-start"
                 onClick={() => {
-                  const pid = settingsMenu.project.id;
+                  const pid = proj.id;
+                  setSettingsMenu(null);
+                  setEditingKey(`project:${pid}`);
+                }}
+              >
+                <Pencil className="h-3.5 w-3.5 shrink-0" />
+                <span>{tx('workspace.sidebar.rename')}</span>
+              </Button>
+            )}
+            {onShareProject && canManageShares && (
+              <Button
+                variant="ghost"
+                size="xs"
+                fullWidth
+                className="justify-start"
+                onClick={() => {
+                  const pid = proj.id;
                   setSettingsMenu(null);
                   onShareProject(pid);
                 }}
@@ -978,14 +1061,14 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                 <span>{tx('conversationsView.share')}</span>
               </Button>
             )}
-            {confirmDeleteKey === `project:${settingsMenu.project.id}` ? (
+            {canDelete && (confirmDeleteKey === `project:${proj.id}` ? (
               <div className="flex items-center gap-1 pt-1">
                 <Button
                   variant="danger"
                   size="xs"
                   fullWidth
                   onClick={() => {
-                    const pid = settingsMenu.project.id;
+                    const pid = proj.id;
                     setSettingsMenu(null);
                     setConfirmDeleteKey(null);
                     onDeleteProject(pid);
@@ -1007,34 +1090,60 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                 size="xs"
                 fullWidth
                 className="justify-start text-danger"
-                onClick={() => setConfirmDeleteKey(`project:${settingsMenu.project.id}`)}
+                onClick={() => setConfirmDeleteKey(`project:${proj.id}`)}
               >
                 <Trash2 className="h-3.5 w-3.5 shrink-0" />
                 <span>{tx('auto.delete')}</span>
               </Button>
-            )}
+            ))}
           </>
-        )}
+          );
+        })()}
 
         {settingsMenu?.kind === 'item' && (() => {
           const item = settingsMenu.item;
           const itemKey = makeItemKey(item.kind, item.id);
+          const canRename = hasAccessCapability(item.access, 'rename', true);
+          const canManageShares = hasAccessCapability(item.access, 'manage_shares', true);
+          const canMove = !item.isShared && hasAccessCapability(item.access, 'write', true);
+          const canDelete = hasAccessCapability(item.access, 'delete', true);
+          const movableProjects = canMove
+            ? model.projects.filter(
+                (p) =>
+                  p.id !== item.projectId &&
+                  (item.kind === 'agent'
+                    ? hasAccessCapability(p.access, 'invite_agent', true)
+                    : hasAccessCapability(p.access, 'write', true))
+              )
+            : [];
           return (
             <>
-              <Button
-                variant="ghost"
-                size="xs"
-                fullWidth
-                className="justify-start"
-                onClick={() => {
-                  setSettingsMenu(null);
-                  setEditingKey(itemKey);
-                }}
-              >
-                <Pencil className="h-3.5 w-3.5 shrink-0" />
-                <span>{tx('workspace.sidebar.rename')}</span>
-              </Button>
-              {onShareItem && (item.kind === 'chat' || item.kind === 'agent') && (() => {
+              {item.isShared && (
+                <div className="px-2 py-1 text-2xs text-muted border-b divide-hairline mb-0.5 flex flex-wrap items-center gap-1">
+                  <Users className="h-3 w-3 shrink-0" />
+                  <span className="font-medium text-body">{tx('liveAgents.category.shared')}</span>
+                  {item.ownerLabel && <span className="truncate">· {item.ownerLabel}</span>}
+                  {item.roleBadge && (
+                    <span className="text-subtle">· {projectRoleLabel(item.roleBadge)}</span>
+                  )}
+                </div>
+              )}
+              {canRename && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  fullWidth
+                  className="justify-start"
+                  onClick={() => {
+                    setSettingsMenu(null);
+                    setEditingKey(itemKey);
+                  }}
+                >
+                  <Pencil className="h-3.5 w-3.5 shrink-0" />
+                  <span>{tx('workspace.sidebar.rename')}</span>
+                </Button>
+              )}
+              {onShareItem && canManageShares && (item.kind === 'chat' || item.kind === 'agent') && (() => {
                 const shareDisabled = item.kind === 'agent' && item.cloudId === null;
                 const disabledHint = shareDisabled ? tx('conversationsView.agent_sync_required_for_share') : undefined;
                 return (
@@ -1056,7 +1165,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                   </Button>
                 );
               })()}
-              {model.projects.length > 0 && (
+              {canMove && (item.projectId || movableProjects.length > 0) && (
                 <div className="pt-1 mt-1 border-t divide-hairline flex flex-col gap-0.5">
                   <div className="px-2 py-0.5 text-2xs font-medium text-muted">
                     {tx('workspace.sidebar.move_to_project')}
@@ -1076,27 +1185,25 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                       <span className="truncate">{tx('workspace.sidebar.remove_from_project')}</span>
                     </Button>
                   )}
-                  {model.projects
-                    .filter((p) => p.id !== item.projectId)
-                    .map((p) => (
-                      <Button
-                        key={p.id}
-                        variant="ghost"
-                        size="xs"
-                        fullWidth
-                        className="justify-start"
-                        onClick={() => {
-                          setSettingsMenu(null);
-                          onAssignItemToProject(item.kind, item.id, p.id);
-                        }}
-                      >
-                        <Folder className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate">{p.name}</span>
-                      </Button>
-                    ))}
+                  {movableProjects.map((p) => (
+                    <Button
+                      key={p.id}
+                      variant="ghost"
+                      size="xs"
+                      fullWidth
+                      className="justify-start"
+                      onClick={() => {
+                        setSettingsMenu(null);
+                        onAssignItemToProject(item.kind, item.id, p.id);
+                      }}
+                    >
+                      <Folder className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{p.name}</span>
+                    </Button>
+                  ))}
                 </div>
               )}
-              {confirmDeleteKey === itemKey ? (
+              {canDelete && (confirmDeleteKey === itemKey ? (
                 <div className="flex items-center gap-1 pt-1 mt-1 border-t divide-hairline">
                   <Button
                     variant="danger"
@@ -1129,7 +1236,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                   <Trash2 className="h-3.5 w-3.5 shrink-0" />
                   <span>{tx('auto.delete')}</span>
                 </Button>
-              )}
+              ))}
             </>
           );
         })()}

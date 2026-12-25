@@ -57,6 +57,8 @@ export interface CreateShareInput {
   right: ShareRight;
   constraints?: Record<string, unknown> | null;
   expires_at?: string | null;
+  /** Owner id of a shared project when a participant invites their own agent into it (Coworking v2). */
+  owner_id?: string | null;
 }
 
 export interface UpdateShareInput {
@@ -455,6 +457,7 @@ export function getDefaultCentralShareTransport(): CentralShareTransport {
           right: input.right,
           constraints: input.constraints ?? undefined,
           expires_at: input.expires_at ?? undefined,
+          owner_id: input.owner_id ?? undefined,
         }),
       updateShare: (shareId, patch) =>
         invokeCommand<ShareMutationApiResult>('update_share', {

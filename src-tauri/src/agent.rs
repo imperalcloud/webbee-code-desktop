@@ -84,6 +84,38 @@ pub struct StartTurnRequest {
     pub surface: Option<String>,
     #[serde(default)]
     pub label: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct RegisterAgentSessionRequest {
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub workspace_root: Option<String>,
+    #[serde(default)]
+    pub slot_id: Option<String>,
+    #[serde(default)]
+    pub surface: Option<String>,
+    #[serde(default)]
+    pub gateway_url: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct RegisterAgentSessionResponse {
+    pub session_id: String,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    pub registered: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -116,6 +148,10 @@ pub struct AttachSessionRequest {
     pub last_id: Option<String>,
     #[serde(default)]
     pub task_id: Option<String>,
+    #[serde(default)]
+    pub owner_id: Option<String>,
+    #[serde(default)]
+    pub observe: Option<bool>,
 }
 
 struct ActiveRun {
@@ -1312,6 +1348,227 @@ fn emit_agent_frame(app: &AppHandle, mut payload: Value, session_id: &str) {
     let _ = app.emit("agent:frame", &payload);
 }
 
+fn insert_device_meta(
+    obj: &mut serde_json::Map<String, Value>,
+    cwd: Option<&str>,
+    repo_key: Option<&str>,
+) {
+    // Canonical StartRequest top-level device identity fields (OpenAPI POST /v1/agent/sessions).
+    let dev_id = crate::keychain::device_id();
+    if !dev_id.trim().is_empty() {
+        obj.insert("device_id".to_string(), Value::String(dev_id));
+    }
+    if let Some(mid) = crate::desktop::local_machine_id().filter(|s| !s.trim().is_empty()) {
+        obj.insert("machine_id".to_string(), Value::String(mid));
+    }
+    if let Some(host) = crate::desktop::local_hostname().filter(|s| !s.trim().is_empty()) {
+        obj.insert("host".to_string(), Value::String(host));
+    }
+    // Extended device/workspace metadata belongs inside `coding_context` (additionalProperties: true),
+    // never as unknown top-level keys on StartRequest.
+    let mut extra = serde_json::Map::new();
+    if let Some(dname) = crate::desktop::cached_device_name().filter(|s| !s.trim().is_empty()) {
+        extra.insert("device_name".to_string(), Value::String(dname));
+    }
+    extra.insert(
+        "device_kind".to_string(),
+        Value::String(crate::gateway::runtime_surface().to_string()),
+    );
+    if let Some(dir) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
+        extra.insert("cwd".to_string(), Value::String(dir.to_string()));
+        extra.insert("workspace_root".to_string(), Value::String(dir.to_string()));
+    }
+    if let Some(rk) = repo_key.map(str::trim).filter(|s| !s.is_empty()) {
+        extra.insert("repo_key".to_string(), Value::String(rk.to_string()));
+    }
+    if !extra.is_empty() {
+        let ctx_val = obj
+            .entry("coding_context".to_string())
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        if let Some(ctx_obj) = ctx_val.as_object_mut() {
+            for (k, v) in extra {
+                ctx_obj.entry(k).or_insert(v);
+            }
+        }
+    }
+}
+
+fn encode_url_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_' | b'.' | b'~') {
+            out.push(*b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+pub(crate) fn build_agent_stream_url(
+    gateway_url: &str,
+    session_id: &str,
+    owner_id: Option<&str>,
+    observe: bool,
+) -> String {
+    let base = format!(
+        "{}/v1/agent/sessions/{}/stream",
+        gateway_url.trim_end_matches('/'),
+        encode_url_component(session_id)
+    );
+    let mut params: Vec<String> = Vec::new();
+    if let Some(oid) = owner_id.map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(format!("owner_id={}", encode_url_component(oid)));
+    }
+    if observe {
+        params.push("observe=true".to_string());
+    }
+    if params.is_empty() {
+        base
+    } else {
+        format!("{}?{}", base, params.join("&"))
+    }
+}
+
+/// Register a local Desktop agent session on the gateway BEFORE its first turn
+/// (`POST /v1/agent/sessions/register`, `RegisterSessionRequest`) so it immediately gets a
+/// canonical cloud `session_id`, binds its `project_id`, `label`, and machine locality metadata,
+/// and can be shared or invited to projects right away without starting a workflow turn.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn register_agent_session(
+    req: Option<RegisterAgentSessionRequest>,
+    request: Option<RegisterAgentSessionRequest>,
+) -> Result<RegisterAgentSessionResponse, String> {
+    let req = req
+        .or(request)
+        .ok_or_else(|| "Missing register agent session request payload".to_string())?;
+    let settings = settings_store::load_settings_sync();
+    let gateway_url = req
+        .gateway_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&settings.gateway_url)
+        .trim_end_matches('/')
+        .to_string();
+
+    crate::gateway::ensure_signed_in(&gateway_url)
+        .await
+        .map_err(|_| "Not signed in to Imperal Cloud. Please sign in first.".to_string())?;
+
+    let raw_ws = req.workspace_root.as_deref().unwrap_or("").trim();
+    let (ws_str, repo_key) = if raw_ws.is_empty() {
+        (String::new(), String::new())
+    } else {
+        let p = Path::new(raw_ws).to_path_buf();
+        let canonical = fs::canonicalize(&p).unwrap_or(p);
+        let ws = canonical.to_string_lossy().to_string();
+        let repo_root = workspace::find_repo_root(&canonical);
+        let rk = workspace::compute_repo_key(&repo_root);
+        (ws, rk)
+    };
+
+    let reg_surface = req
+        .surface
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| crate::gateway::runtime_surface());
+
+    let client = crate::gateway::http_client_with_timeout(15)?;
+
+    let mut body = json!({
+        "surface": reg_surface,
+        "device_kind": crate::gateway::runtime_surface(),
+    });
+    if let Some(obj) = body.as_object_mut() {
+        if let Some(pid) = req.project_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            obj.insert("project_id".to_string(), Value::String(pid.to_string()));
+        }
+        if let Some(lbl) = req.label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            obj.insert("label".to_string(), Value::String(lbl.to_string()));
+        }
+        if let Some(slot) = req.slot_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let clean_slot: String = slot
+                .to_ascii_lowercase()
+                .chars()
+                .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                .take(8)
+                .collect();
+            if !clean_slot.is_empty() {
+                obj.insert("slot".to_string(), Value::String(clean_slot));
+            }
+        }
+        let dev_id = crate::keychain::device_id();
+        if !dev_id.trim().is_empty() {
+            obj.insert("device_id".to_string(), Value::String(dev_id));
+        }
+        if let Some(mid) = crate::desktop::local_machine_id().filter(|s| !s.trim().is_empty()) {
+            obj.insert("machine_id".to_string(), Value::String(mid));
+        }
+        if let Some(host) = crate::desktop::local_hostname().filter(|s| !s.trim().is_empty()) {
+            obj.insert("host".to_string(), Value::String(host));
+        }
+        if let Some(dname) = crate::desktop::cached_device_name().filter(|s| !s.trim().is_empty()) {
+            obj.insert("device_name".to_string(), Value::String(dname));
+        }
+        if !ws_str.is_empty() {
+            obj.insert("cwd".to_string(), Value::String(ws_str));
+        }
+        if !repo_key.is_empty() {
+            obj.insert("repo_key".to_string(), Value::String(repo_key));
+        }
+    }
+
+    let url = format!("{}/v1/agent/sessions/register", gateway_url);
+    let (status, resp_val) = post_gateway_json(&client, &gateway_url, &url, &body).await?;
+    if !(200..300).contains(&status) {
+        return Err(start_refusal_text(status, &resp_val));
+    }
+
+    let session_id = resp_val
+        .get("session_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Gateway register response missing session_id".to_string())?
+        .to_string();
+    let requested_label = req
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let label = resp_val
+        .get("label")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or(requested_label);
+    if let Some(ref lbl) = label {
+        remember_session_label(&session_id, lbl);
+    }
+    let project_id = resp_val
+        .get("project_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| req.project_id.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from));
+    let registered = resp_val
+        .get("registered")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+
+    Ok(RegisterAgentSessionResponse {
+        session_id,
+        project_id,
+        label,
+        registered,
+    })
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn start_agent_turn(
     app: AppHandle,
@@ -1430,6 +1687,31 @@ pub async fn start_agent_turn(
     });
 
     if let Some(obj) = body.as_object_mut() {
+        if let Some(sid) = req
+            .session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            obj.insert("session_id".to_string(), Value::String(sid.to_string()));
+        }
+        if let Some(pid) = req
+            .project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            obj.insert("project_id".to_string(), Value::String(pid.to_string()));
+        }
+        if let Some(lbl) = req
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            obj.insert("label".to_string(), Value::String(lbl.to_string()));
+        }
+        insert_device_meta(obj, Some(&ws_str), Some(&repo_key));
         if let Some(cid) = req
             .conversation_id
             .as_deref()
@@ -1525,6 +1807,8 @@ pub async fn start_agent_turn(
             ws_clone,
             mode_clone,
             marathon,
+            None,
+            false,
         )
         .await;
 
@@ -1591,6 +1875,8 @@ async fn run_sse_loop(
     workspace_root: String,
     mode: Arc<std::sync::RwLock<String>>,
     marathon: bool,
+    owner_id: Option<String>,
+    observe: bool,
 ) {
     let mut client = client;
     let mut last_id = initial_last_id;
@@ -1602,7 +1888,7 @@ async fn run_sse_loop(
     let io_lock = Arc::new(RwLock::new(()));
     let mut child_tasks = AbortTasksOnDrop::new();
     let mut backoff_ms = 1000u64;
-    let stream_url = format!("{}/v1/agent/sessions/{}/stream", gateway_url, session_id);
+    let stream_url = build_agent_stream_url(&gateway_url, &session_id, owner_id.as_deref(), observe);
 
     emit_agent_frame(
         &app,
@@ -2205,6 +2491,13 @@ pub async fn attach_agent_session(
     let ws_clone = ws_str.clone();
     let mode_cell = Arc::new(std::sync::RwLock::new(mode));
     let mode_clone = Arc::clone(&mode_cell);
+    let owner_id_clone = req
+        .owner_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let observe = req.observe.unwrap_or(false);
 
     let handle = tokio::spawn(async move {
         // the folder's runner stays the same for the whole turn: a new set is taken in only between turns (the
@@ -2220,6 +2513,8 @@ pub async fn attach_agent_session(
             ws_clone,
             mode_clone,
             marathon,
+            owner_id_clone,
+            observe,
         )
         .await;
 

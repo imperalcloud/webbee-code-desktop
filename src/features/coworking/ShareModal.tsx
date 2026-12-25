@@ -35,6 +35,7 @@ import { useI18n } from '../../lib/ui-helpers';
 import { api } from '../../lib/api';
 import { tx } from '../../lib/i18n';
 import { isLocalOnlyAgentId } from '../conversations/agentSessionsStore';
+import { hasAccessCapability, type AccessRight, type ResourceAccess } from '../../lib/accessContract';
 import { Button, Checkbox, Chip, IconButton, Input, ListRow, SegmentedControl, Select } from '@imperal/ui-kit/controls';
 
 export interface ShareAgentOption {
@@ -62,6 +63,10 @@ export interface ShareTarget {
   grantee?: ShareGranteeKind;
   /** the project a chat or an agent is in (owner 12-18: seen at once - one agent, one project at most) */
   inProject?: string | null;
+  /** Canonical owner user_id when inviting own agent into a shared project (Coworking v2). */
+  owner_id?: string | null;
+  /** Canonical server-side `access` object used to gate manage_shares / invite_agent actions. */
+  access?: Partial<ResourceAccess> | null;
 }
 
 export interface ShareModalProps {
@@ -151,10 +156,27 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     }
   }, [isAccountTarget, right]);
 
-  const lockedKind = target?.grantee;
+  const canManageShares = hasAccessCapability(target?.access, 'manage_shares', true);
+  const canInviteAgent = hasAccessCapability(target?.access, 'invite_agent', true);
+  const canCreateAnyShare = canManageShares || (target?.resource_type === 'project' && canInviteAgent);
+  const lockedKind: ShareGranteeKind | undefined =
+    target?.grantee ?? (!canManageShares && canInviteAgent && target?.resource_type === 'project' ? 'agent' : undefined);
   useEffect(() => {
     setGranteeKind(lockedKind ?? 'user');
   }, [lockedKind, target?.resource_id]);
+
+  // Participants with work/decide inviting their own agent into a shared project cannot grant rights above their own.
+  const RIGHT_RANK: Record<AccessRight, number> = { view: 1, work: 2, decide: 3, manage: 4, owner: 5 };
+  const callerMaxRank =
+    target?.access?.right && target.access.right in RIGHT_RANK
+      ? RIGHT_RANK[target.access.right]
+      : RIGHT_RANK.owner;
+  useEffect(() => {
+    if (RIGHT_RANK[right] > callerMaxRank) {
+      const capped: ShareRight = callerMaxRank >= RIGHT_RANK.work ? 'work' : 'view';
+      setRight(capped);
+    }
+  }, [callerMaxRank, right]);
 
   const resourceShares = useMemo(() => {
     if (!target) return [];
@@ -169,7 +191,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
   if (!open || !target) return null;
 
-  const rightsMeta: Array<{
+  const allRightsMeta: Array<{
     id: ShareRight;
     label: string;
     desc: string;
@@ -204,6 +226,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           },
         ]),
   ];
+  const rightsMeta = allRightsMeta.filter((r) => RIGHT_RANK[r.id] <= callerMaxRank);
 
   const resourceTypeIcon = () => {
     switch (target.resource_type) {
@@ -251,6 +274,8 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
   const canSubmit =
     !busy &&
+    canCreateAnyShare &&
+    (granteeKind === 'agent' ? canManageShares || canInviteAgent : canManageShares) &&
     !isTargetUnsyncedLocalAgent &&
     !isGranteeUnsyncedLocalAgent &&
     resolvedGranteeId.length > 0 &&
@@ -298,6 +323,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       constraints.budget_tokens_month = Number.isFinite(parsedBudget) && parsedBudget > 0 ? parsedBudget : 0;
     }
 
+    const targetOwnerId = (target.owner_id || target.access?.owner_id || '').trim() || undefined;
     const res = await createCloudShare({
       resource_type: target.resource_type,
       resource_id: target.resource_id,
@@ -308,6 +334,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       right,
       constraints: Object.keys(constraints).length > 0 ? constraints : null,
       expires_at: computeExpiryIso(expiryPreset),
+      ...(targetOwnerId ? { owner_id: targetOwnerId } : {}),
     });
 
     setBusy(false);
@@ -456,7 +483,14 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           </div>
         )}
 
+        {!canCreateAnyShare && (
+          <div className="notice px-3 py-2 text-xs text-muted" data-testid="share-modal-readonly-notice">
+            {tx('remoteSteering.shared_view_only')}
+          </div>
+        )}
+
         {/* Grantee Kind Toggle (Human vs Agent) */}
+        {canCreateAnyShare && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-subtle">
@@ -685,8 +719,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             );
           })()}
         </div>
+        )}
 
         {/* Granular 4-Rights Grid */}
+        {canCreateAnyShare && (
         <div className="flex flex-col gap-2">
           <span className="text-xs font-semibold uppercase tracking-wider text-subtle">
             {tx('shareModal.what_they_can_do')}
@@ -706,9 +742,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             ))}
           </div>
         </div>
+        )}
 
         {/* Account-level canonical scopes & monthly budget (denied by default per gateway contract) */}
-        {isAccountTarget && (
+        {canCreateAnyShare && isAccountTarget && (
           <div className="surface border p-3 flex flex-col gap-2.5" data-testid="share-account-scopes-section">
             <div className="flex flex-col gap-1">
               <span className="text-xs font-semibold text-body">
@@ -754,6 +791,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           </div>
         )}
 
+        {canCreateAnyShare && (
         <Button
           variant="ghost"
           size="xs"
@@ -765,9 +803,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         >
           {showMore ? tx('shareModal.fewer_options') : tx('shareModal.more_options')}
         </Button>
+        )}
 
         {/* Granular Constraints (Expiry, Agency/Role for Account, Delegation) */}
-        {showMore && (
+        {canCreateAnyShare && showMore && (
         <div className="surface border p-3 flex flex-col gap-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-body">
@@ -912,7 +951,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                     )}
                     <Select
                       aria-label={tx('shareModal.change_right')}
-                      disabled={updatingId === s.id || s.direction === 'incoming'}
+                      disabled={!canManageShares || updatingId === s.id || s.direction === 'incoming'}
                       value={s.right}
                       onChange={(e) => void handleChangeRight(s, e.target.value as ShareRight)}
                       size="sm" className="font-medium"
@@ -922,14 +961,16 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                       <option value="decide">{t('coworking.right_decide')}</option>
                       {!isAccountTarget && <option value="manage">{t('coworking.right_manage')}</option>}
                     </Select>
-                    <DangerButton
-                      testId={`share-revoke-btn-${s.id}`}
-                      disabled={updatingId === s.id}
-                      onConfirm={() => void handleRevoke(s.id)}
-                      title={tx('shareModal.revoke_access')}
-                      question={tx('shareModal.revoke_access_for', { p: s.grantee_label || s.grantee_id })}
-                      confirmLabel={tx('shareModal.yes_revoke')}
-                    />
+                    {canManageShares && s.direction !== 'incoming' && (
+                      <DangerButton
+                        testId={`share-revoke-btn-${s.id}`}
+                        disabled={updatingId === s.id}
+                        onConfirm={() => void handleRevoke(s.id)}
+                        title={tx('shareModal.revoke_access')}
+                        question={tx('shareModal.revoke_access_for', { p: s.grantee_label || s.grantee_id })}
+                        confirmLabel={tx('shareModal.yes_revoke')}
+                      />
+                    )}
                   </div>
                 </div>
               ))}

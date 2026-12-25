@@ -136,6 +136,41 @@ pub(crate) fn agent_label_updated_of(frame: &Value) -> Option<Value> {
     Some(out)
 }
 
+/// Canonical coworking/sharing realtime event from `GET /v1/events/stream` (Coworking & Sharing v2):
+/// `scope="collab"` with action in:
+/// - `share.created`, `share.accepted`, `share.declined`, `share.updated`, `share.revoked`
+/// - `presence.updated`
+/// Also accepts flat `type="share.*"` / `type="presence.updated"` / `type="collab.*"` frames.
+pub(crate) fn collab_event_of(frame: &Value) -> Option<(String, Value)> {
+    let scope = frame.get("scope").and_then(Value::as_str).unwrap_or("");
+    let action_raw = frame
+        .get("action")
+        .or_else(|| frame.get("type"))
+        .and_then(Value::as_str)?
+        .trim();
+    if action_raw.is_empty() {
+        return None;
+    }
+    let normalized = action_raw.strip_prefix("collab.").unwrap_or(action_raw);
+    let canonical = match normalized {
+        "share.created" | "share.accepted" | "share.declined" | "share.updated" | "share.revoked"
+        | "presence.updated" => normalized.to_string(),
+        "created" | "accepted" | "declined" | "updated" | "revoked" if scope == "collab" => {
+            format!("share.{}", normalized)
+        }
+        _ => return None,
+    };
+    if scope != "collab" && !scope.is_empty() && !action_raw.starts_with("collab.") {
+        return None;
+    }
+    let data = frame
+        .get("data")
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or_else(|| frame.clone());
+    Some((canonical, data))
+}
+
 async fn read_once(app: &AppHandle) -> Result<(), String> {
     let client = build_sse_http_client()?;
     let mut resp = crate::gateway::send_authed(|gw| {
@@ -172,6 +207,11 @@ async fn read_once(app: &AppHandle) -> Result<(), String> {
                             let _ = app.emit("hub_agent_poke", poke);
                         } else if let Some(label_ev) = agent_label_updated_of(&frame) {
                             let _ = app.emit("hub_agent_label_updated", label_ev);
+                        } else if let Some((action, data)) = collab_event_of(&frame) {
+                            let _ = app.emit(
+                                "hub_collab_event",
+                                serde_json::json!({ "action": action, "data": data }),
+                            );
                         }
                     }
                 }
@@ -221,9 +261,38 @@ pub async fn hub_events_stop() -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        agent_label_updated_of, agent_poke_of, device_key_pending_of, notifications_of,
-        sign_in_request_of, usage_charged_of,
+        agent_label_updated_of, agent_poke_of, collab_event_of, device_key_pending_of,
+        notifications_of, sign_in_request_of, usage_charged_of,
     };
+
+    #[test]
+    fn collab_events_pass_share_and_presence_actions() {
+        for action in [
+            "share.created",
+            "share.accepted",
+            "share.declined",
+            "share.updated",
+            "share.revoked",
+            "presence.updated",
+        ] {
+            let frame = json!({
+                "scope": "collab",
+                "action": action,
+                "data": {"share_id": "shr_1", "project_id": "proj_1", "online": true}
+            });
+            let (got_action, got_data) =
+                collab_event_of(&frame).unwrap_or_else(|| panic!("expected {}", action));
+            assert_eq!(got_action, action);
+            assert_eq!(got_data.get("project_id").and_then(|v| v.as_str()), Some("proj_1"));
+        }
+        let flat = json!({"type": "presence.updated", "user_id": "u1", "online": true, "surfaces": ["desktop"]});
+        let (flat_action, flat_data) = collab_event_of(&flat).expect("flat presence.updated");
+        assert_eq!(flat_action, "presence.updated");
+        assert_eq!(flat_data.get("user_id").and_then(|v| v.as_str()), Some("u1"));
+
+        assert!(collab_event_of(&json!({"scope": "hub", "action": "share.created", "data": {}})).is_none());
+        assert!(collab_event_of(&json!({"scope": "collab", "action": "unknown", "data": {}})).is_none());
+    }
 
     #[test]
     fn agent_label_updated_passes_canonical_and_flat_forms() {

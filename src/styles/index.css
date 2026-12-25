@@ -704,6 +704,10 @@
 .live-cap-140 { max-width: 140px; }
 .live-cap-200 { max-width: 200px; }
 .live-cap-260 { max-width: 260px; }
+.member-online-dot {
+  border-radius: 9999px;
+  box-shadow: 0 0 0 2px var(--color-panel);
+}
 
 .hub-icon-badge {
   border-radius: var(--imp-radius-md);

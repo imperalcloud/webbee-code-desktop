@@ -342,8 +342,8 @@ describe('Gateway API contracts — canonical snapshot integrity (v2: REST + SSE
     expect(snapshot.enums.voice_reply_mode).toEqual(['off', 'always', 'when_spoken']);
     expect(snapshot.enums.voice_reply_pref_put_mode).toEqual(['on', 'off', 'always', 'when_spoken']);
     expect(snapshot.enums.agent_activity_state).toEqual(['working', 'waiting', 'idle']);
-    expect(snapshot.enums.project_member_role).toEqual(['owner', 'manager', 'editor', 'viewer']);
-    expect(snapshot.enums.share_right).toEqual(['view', 'work', 'manage']);
+    expect(snapshot.enums.project_member_role).toEqual(['owner', 'manager', 'decider', 'editor', 'viewer']);
+    expect(snapshot.enums.share_right).toEqual(['view', 'work', 'decide', 'manage']);
     expect(snapshot.enums.share_resource_type).toEqual(['project', 'conversation', 'agent', 'account']);
     expect(snapshot.enums.share_grantee_kind).toEqual(['user', 'agent', 'agency', 'role', 'link']);
     expect(snapshot.enums.confirmation_decision).toEqual(['approve', 'deny', 'modify']);
@@ -408,6 +408,12 @@ describe('Gateway API contracts — canonical snapshot integrity (v2: REST + SSE
         'device_key_pending',
         'agents.poke',
         'agents.label_updated',
+        'presence.updated',
+        'share.created',
+        'share.accepted',
+        'share.declined',
+        'share.updated',
+        'share.revoked',
       ]),
     );
 
@@ -443,6 +449,16 @@ describe('Gateway API contracts — canonical snapshot integrity (v2: REST + SSE
       ['/v1/shares/{param}/accept', 'POST'],
       ['/v1/shares/{param}/decline', 'POST'],
       ['/v1/shares/{param}/link', 'POST'],
+      ['/v1/shared-with-me', 'GET'],
+      ['/v1/presence/heartbeat', 'POST'],
+      ['/v1/presence/{param}/{param}', 'GET'],
+      ['/v1/projects/{param}/sources', 'GET'],
+      ['/v1/projects/{param}/sources', 'POST'],
+      ['/v1/projects/{param}/sources/{param}/files', 'GET'],
+      ['/v1/projects/{param}/sources/{param}/files', 'PUT'],
+      ['/v1/projects/{param}/sources/{param}/files', 'PATCH'],
+      ['/v1/projects/{param}/sources/{param}/files', 'DELETE'],
+      ['/v1/projects/{param}/sources/{param}/files/signed-url', 'POST'],
       ['/v1/conversations', 'GET'],
       ['/v1/conversations', 'POST'],
       ['/v1/conversations/shared', 'GET'],
@@ -452,6 +468,7 @@ describe('Gateway API contracts — canonical snapshot integrity (v2: REST + SSE
       ['/v1/chat/projects', 'POST'],
       ['/v1/chat/projects/{param}/members', 'GET'],
       ['/v1/agent/sessions', 'POST'],
+      ['/v1/agent/sessions/register', 'POST'],
       ['/v1/agent/sessions/{param}/inject', 'POST'],
       ['/v1/agent/sessions/{param}/drop', 'POST'],
       ['/v1/agent/sessions/{param}/label', 'PATCH'],
@@ -784,6 +801,37 @@ describe('Gateway API contracts — runtime payload & response schema validation
     );
     expect(labelBody).toEqual({ label: 'Backend Worker' });
 
+    gatewayFetchMock.mockResolvedValueOnce(
+      makeJsonResponse(200, {
+        ok: true,
+        session_id: 'coding-imp_u_1-preturn',
+        project_id: 'proj_1',
+        label: 'Local Desktop Agent',
+        registered: true,
+      }),
+    );
+    const regRes = await api.registerAgentSession({
+      project_id: 'proj_1',
+      label: 'Local Desktop Agent',
+      surface: 'desktop',
+      machine_id: 'mac-uuid-1',
+      host: 'val-mac.local',
+      cwd: '/Users/val-mac/repo',
+    });
+    expect(regRes).toEqual({
+      ok: true,
+      session_id: 'coding-imp_u_1-preturn',
+      project_id: 'proj_1',
+      label: 'Local Desktop Agent',
+      registered: true,
+    });
+    assertRequestMatchesSnapshot(
+      snapshot,
+      gatewayFetchMock.mock.calls[6],
+      'POST',
+      '/v1/agent/sessions/register',
+    );
+
     gatewayFetchMock.mockResolvedValueOnce(makeJsonResponse(201, { share: { id: 'sh_1' } }));
     const shareOk = await api.createShare({
       resource_type: 'agent',
@@ -793,7 +841,7 @@ describe('Gateway API contracts — runtime payload & response schema validation
       right: 'work',
     });
     expect(shareOk.ok).toBe(true);
-    assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[6], 'POST', '/v1/shares');
+    assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[7], 'POST', '/v1/shares');
 
     // Verify explicit 409 agent_not_synced contract from gateway Sharing update
     gatewayFetchMock.mockResolvedValueOnce(

@@ -2,11 +2,11 @@
   "schemaVersion": 2,
   "source": "imperal-auth-gateway OpenAPI + FastAPI route_registry + AST response/SSE/WS contracts",
   "stats": {
-    "normalizedRoutes": 439,
-    "openapiPaths": 435,
-    "registryEntries": 518,
+    "normalizedRoutes": 442,
+    "openapiPaths": 438,
+    "registryEntries": 521,
     "doorTypes": {
-      "rest": 433,
+      "rest": 436,
       "sse": 5,
       "websocket": 1
     },
@@ -32,12 +32,14 @@
     "project_member_role": [
       "owner",
       "manager",
+      "decider",
       "editor",
       "viewer"
     ],
     "share_right": [
       "view",
       "work",
+      "decide",
       "manage"
     ],
     "share_resource_type": [
@@ -1313,14 +1315,18 @@
         "POST": {
           "requestBody": {
             "required": [
-              "task",
               "user_id"
             ],
             "properties": [
               "attachments",
               "coding_context",
+              "device_id",
               "goal",
+              "host",
+              "machine_id",
               "marathon",
+              "project_id",
+              "register_only",
               "slot",
               "start_now",
               "steer_iid",
@@ -1364,6 +1370,50 @@
         "GET": {
           "responseCodes": [
             "200"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
+    "/v1/agent/sessions/register": {
+      "path": "/v1/agent/sessions/register",
+      "doorType": "rest",
+      "methods": [
+        "POST"
+      ],
+      "deps": [],
+      "operations": {
+        "POST": {
+          "requestBody": {
+            "required": [],
+            "properties": [
+              "coding_context",
+              "cwd",
+              "device_id",
+              "device_kind",
+              "device_name",
+              "goal",
+              "host",
+              "label",
+              "machine_id",
+              "project_id",
+              "repo_key",
+              "session_id",
+              "slot",
+              "surface"
+            ],
+            "additionalProperties": false,
+            "strict": false
+          },
+          "responseCodes": [
+            "200",
+            "422"
           ],
           "responseSchema": {
             "properties": [],
@@ -2159,6 +2209,8 @@
             "properties": [
               "from_session",
               "iid",
+              "owner_id",
+              "project_id",
               "reason",
               "text"
             ],
@@ -7569,6 +7621,12 @@
             "notifications",
             "agents.poke",
             "agents.label_updated",
+            "presence.updated",
+            "share.created",
+            "share.accepted",
+            "share.declined",
+            "share.updated",
+            "share.revoked",
             "state_changed"
           ],
           "frameKeys": [
@@ -14086,6 +14144,69 @@
         }
       }
     },
+    "/v1/presence/heartbeat": {
+      "path": "/v1/presence/heartbeat",
+      "doorType": "rest",
+      "methods": [
+        "POST"
+      ],
+      "deps": [],
+      "operations": {
+        "POST": {
+          "requestBody": {
+            "required": [
+              "resource_id",
+              "resource_type"
+            ],
+            "properties": [
+              "device_id",
+              "owner_id",
+              "resource_id",
+              "resource_type",
+              "session_id",
+              "status",
+              "surface"
+            ],
+            "additionalProperties": false,
+            "strict": true
+          },
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
+    "/v1/presence/{param}/{param}": {
+      "path": "/v1/presence/{resource_type}/{resource_id}",
+      "doorType": "rest",
+      "methods": [
+        "GET"
+      ],
+      "deps": [],
+      "operations": {
+        "GET": {
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
     "/v1/projects/{param}/sources": {
       "path": "/v1/projects/{project_id}/sources",
       "doorType": "rest",
@@ -14865,6 +14986,7 @@
               "grantee_id",
               "grantee_kind",
               "grantee_label",
+              "owner_id",
               "resource_id",
               "resource_label",
               "resource_type",

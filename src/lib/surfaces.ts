@@ -233,7 +233,13 @@ export function classifyGatewayAgentCategory(input: {
   }
 
   const accessKind = (input.accessKind || '').trim().toLowerCase();
-  if (input.isShared || accessKind === 'shared' || accessKind === 'delegated' || accessKind === 'team') {
+  if (
+    input.isShared ||
+    accessKind === 'shared_in' ||
+    accessKind === 'shared' ||
+    accessKind === 'delegated' ||
+    accessKind === 'team'
+  ) {
     return 'shared';
   }
 

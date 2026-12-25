@@ -447,6 +447,7 @@ export function useVerificationCenter(
     let offPoke: (() => void) | null = null;
     let offLabel: (() => void) | null = null;
     let offNotif: (() => void) | null = null;
+    let offCollab: (() => void) | null = null;
     let gone = false;
     void listenEvent('hub_device_key', () => void refresh()).then((u) => {
       if (gone) u();
@@ -464,12 +465,25 @@ export function useVerificationCenter(
       if (gone) u();
       else offNotif = u;
     });
+    void listenEvent<{ action?: string; data?: Record<string, unknown> }>('hub_collab_event', (ev) => {
+      const action = String(ev?.action || '').trim();
+      void refresh();
+      if (action === 'presence.updated') {
+        window.dispatchEvent(new CustomEvent('webbee:presence-updated', { detail: ev?.data ?? {} }));
+      } else if (action.startsWith('share.')) {
+        window.dispatchEvent(new CustomEvent('webbee:shares-changed', { detail: { action, data: ev?.data ?? {} } }));
+      }
+    }).then((u) => {
+      if (gone) u();
+      else offCollab = u;
+    });
     return () => {
       gone = true;
       offKey?.();
       offPoke?.();
       offLabel?.();
       offNotif?.();
+      offCollab?.();
     };
   }, [enabled, isSignedIn, previewMode, refresh]);
 

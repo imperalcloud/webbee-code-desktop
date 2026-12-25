@@ -20,7 +20,9 @@ import { Button, Input } from '@imperal/ui-kit/controls';
 export async function pokeAgent(
   sessionId: string,
   text = '',
-  reason: 'user_poke' | 'agent_message' | 'steer_inject' | 'wake' = 'user_poke'
+  reason: 'user_poke' | 'agent_message' | 'steer_inject' | 'wake' = 'user_poke',
+  ownerId?: string | null,
+  projectId?: string | null
 ): Promise<boolean> {
   const sid = sessionId.trim();
   if (!sid) return false;
@@ -28,6 +30,10 @@ export async function pokeAgent(
   const trimmed = text.trim();
   const payload: Record<string, string> = { reason, iid };
   if (trimmed) payload.text = trimmed;
+  const cleanOwner = typeof ownerId === 'string' ? ownerId.trim() : '';
+  if (cleanOwner) payload.owner_id = cleanOwner;
+  const cleanProject = typeof projectId === 'string' ? projectId.trim() : '';
+  if (cleanProject) payload.project_id = cleanProject;
   try {
     const res = await api.gateway<{ ok?: boolean }>(`/v1/agents/${encodeURIComponent(sid)}/poke`, {
       method: 'POST',
@@ -41,7 +47,7 @@ export async function pokeAgent(
       const legacy = await api.gateway<{ ok?: boolean }>(`/v1/agent/sessions/${encodeURIComponent(sid)}/inject`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: trimmed, steer_iid: iid }),
+        body: JSON.stringify({ text: trimmed, steer_iid: iid, ...(cleanOwner ? { owner_id: cleanOwner } : {}) }),
       });
       return Boolean(legacy?.ok);
     }
@@ -49,12 +55,21 @@ export async function pokeAgent(
   }
 }
 
-export async function sendToAgent(sessionId: string, text: string): Promise<boolean> {
-  return pokeAgent(sessionId, text, 'user_poke');
+export async function sendToAgent(
+  sessionId: string,
+  text: string,
+  ownerId?: string | null,
+  projectId?: string | null
+): Promise<boolean> {
+  return pokeAgent(sessionId, text, 'user_poke', ownerId, projectId);
 }
 
 export interface AgentReplyBoxProps {
   sessionId: string;
+  /** Optional owner user_id when poking/steering a shared agent (Coworking & Sharing v2). */
+  ownerId?: string | null;
+  /** Optional project_id for project-scoped shared agent authorization (Coworking & Sharing v2). */
+  projectId?: string | null;
   /** Real question / summary the agent is waiting on (from ConfirmationGate, pending_consent, or need). */
   question?: string;
   /** Real answer choices provided by the agent/gate (never fabricated). */
@@ -76,11 +91,17 @@ export interface AgentReplyBoxProps {
   }>;
   busyGateId?: string | null;
   canReleaseHere?: boolean;
+  /** Capability gate from canonical `access.capabilities` (`poke`/`steer`/`run`). Defaults to true for own agents. */
+  canPoke?: boolean;
+  /** Optional explanation shown instead of the reply input when `canPoke === false` (e.g. view-only share). */
+  readOnlyReason?: string;
   onAfterReply?: () => void;
 }
 
 export const AgentReplyBox: React.FC<AgentReplyBoxProps> = ({
   sessionId,
+  ownerId,
+  projectId,
   question,
   options,
   pendingGate,
@@ -88,6 +109,8 @@ export const AgentReplyBox: React.FC<AgentReplyBoxProps> = ({
   onDecide,
   busyGateId,
   canReleaseHere = false,
+  canPoke = true,
+  readOnlyReason,
   onAfterReply,
 }) => {
   const [text, setText] = useState('');
@@ -144,6 +167,7 @@ export const AgentReplyBox: React.FC<AgentReplyBoxProps> = ({
   };
 
   const send = async (raw: string) => {
+    if (!canPoke) return;
     const body = raw.trim();
     if (!body || isBusy) return;
     if (pendingGate && onDecide && gateOpts.length > 0) {
@@ -153,7 +177,7 @@ export const AgentReplyBox: React.FC<AgentReplyBoxProps> = ({
     setBusy(true);
     setNote(null);
     try {
-      const ok = await sendToAgent(sessionId, body);
+      const ok = await sendToAgent(sessionId, body, ownerId, projectId);
       setNote(
         ok
           ? { ok: true, text: tx('agentReplyBox.sent_to_the_agent') }
@@ -245,30 +269,39 @@ export const AgentReplyBox: React.FC<AgentReplyBoxProps> = ({
         </div>
       )}
 
-      <div className="flex items-center gap-1.5 min-w-0">
-        <Input
-          type="text"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void send(text);
-          }}
-          placeholder={tx('agentReplyBox.your_answer_to_the_agent')}
-          size="sm"
-          className="flex-1 min-w-0"
-        />
-        <Button
-          variant="primary"
-          disabled={isBusy || !text.trim()}
-          onClick={() => void send(text)}
-          title={tx('agentReplyBox.send_to_the_agent')}
-          size="xs"
-          className="border shrink-0"
+      {canPoke ? (
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Input
+            type="text"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void send(text);
+            }}
+            placeholder={tx('agentReplyBox.your_answer_to_the_agent')}
+            size="sm"
+            className="flex-1 min-w-0"
+          />
+          <Button
+            variant="primary"
+            disabled={isBusy || !text.trim()}
+            onClick={() => void send(text)}
+            title={tx('agentReplyBox.send_to_the_agent')}
+            size="xs"
+            className="border shrink-0"
+          >
+            {isBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+            {tx('agentReplyBox.answer')}
+          </Button>
+        </div>
+      ) : (
+        <div
+          data-testid="agent-reply-readonly"
+          className="text-2xs text-muted px-2 py-1.5 surface border"
         >
-          {isBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
-          {tx('agentReplyBox.answer')}
-        </Button>
-      </div>
+          {readOnlyReason || tx('agentReplyBox.this_agent_does_not_take')}
+        </div>
+      )}
       {note && <div className={`text-2xs ${note.ok ? 'text-success' : 'text-danger'}`}>{note.text}</div>}
     </div>
   );

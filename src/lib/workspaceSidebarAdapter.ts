@@ -16,7 +16,15 @@ import {
   type AgentSessionRuntimeState,
 } from '../features/conversations/agentSessionsStore';
 import type { ChatProject } from '../features/conversations/chatProjectsStore';
-import { isPersonalWebbeeChat, isSharedLiveAgent, type RichLiveAgent } from './liveAgents';
+import {
+  buildLocalMachineContext,
+  classifyAgentLocation,
+  isPersonalWebbeeChat,
+  isSharedLiveAgent,
+  type LocalMachineContext,
+  type RichLiveAgent,
+} from './liveAgents';
+import { isAccessSharedIn, normalizeResourceAccess } from './accessContract';
 import { parseRoutineDisplay } from './projectRoutines';
 import {
   WORKSPACE_PROJECT_GROUP_ORDER,
@@ -51,6 +59,8 @@ export interface WorkspaceSidebarAdapterInput {
   unseenItemKeys?: ReadonlySet<string>;
   selection?: WorkspaceSelection | null;
   prefs: WorkspaceSidebarPrefs;
+  /** Local machine identity SSoT so live agents classify deterministically into local / cloud / shared. */
+  localMachineContext?: LocalMachineContext | null;
 }
 
 export interface WorkspaceSearchHit {
@@ -347,6 +357,9 @@ export function buildWorkspaceSidebarModel(
     return false;
   };
 
+  const localMachineCtx: LocalMachineContext =
+    input.localMachineContext ?? buildLocalMachineContext(null, input.localAgents.map((a) => a.id));
+
   for (const agent of input.localAgents) {
     const cloudId = agentCloudId(agent);
     const matchedLive = findMatchingLiveAgent([
@@ -417,6 +430,8 @@ export function buildWorkspaceSidebarModel(
       entityId: agent.id,
       cloudId: cloudId ?? null,
       isLocal,
+      agentGroup: isLocal ? 'local' : 'cloud',
+      isShared: false,
       waitingQuestion: hasWaiting,
       updatedAtMs,
     });
@@ -495,8 +510,25 @@ export function buildWorkspaceSidebarModel(
       id;
     const ownerHint =
       live.owner_label ||
+      live.access?.owner_label ||
       incomingShare?.granted_by_label ||
       undefined;
+    const loc = classifyAgentLocation(live, localMachineCtx);
+    const normAccess = normalizeResourceAccess(
+      {
+        access: live.access,
+        owner_id: live.owner_id ?? incomingShare?.granted_by,
+        owner_label: ownerHint,
+        share_id: live.share_id ?? incomingShare?.id,
+        right: live.access?.right ?? incomingShare?.right,
+        role: live.access?.role,
+        direction: loc.isShared ? 'incoming' : undefined,
+        shared: loc.isShared,
+      },
+      loc.isShared ? 'shared_in' : 'own'
+    );
+    const isSharedIn = loc.isShared || isAccessSharedIn(normAccess);
+    const roleBadge = isSharedIn ? normAccess.role : undefined;
 
     pushItem({
       id,
@@ -509,7 +541,12 @@ export function buildWorkspaceSidebarModel(
       subtitle: live.location_label || live.projectInfo?.name || ownerHint || undefined,
       entityId: id,
       cloudId: id,
-      isLocal: Boolean(live.is_local_device && live.locality === 'local'),
+      isLocal: loc.isLocal,
+      agentGroup: isSharedIn ? 'shared' : loc.group,
+      isShared: isSharedIn,
+      ownerLabel: isSharedIn ? (normAccess.owner_label || ownerHint || undefined) : undefined,
+      roleBadge,
+      access: normAccess,
       waitingQuestion: hasWaiting,
       updatedAtMs,
     });
@@ -537,6 +574,23 @@ export function buildWorkspaceSidebarModel(
       resultSignature: sig,
     });
 
+    const convRec = asRec(conv);
+    const convAccess = normalizeResourceAccess(
+      {
+        access: convRec.access,
+        owner_id: readStr(conv, 'owner_id') || undefined,
+        owner_label: readStr(conv, 'owner_label') || undefined,
+        my_role: readStr(conv, 'my_role', 'role') || undefined,
+        my_right: readStr(conv, 'my_right', 'right') || undefined,
+        share_id: readStr(conv, 'share_id') || undefined,
+        via: readStr(conv, 'via') || undefined,
+        direction: conv.share_summary?.direction ?? (isIncomingSharedConv ? 'incoming' : undefined),
+        shared: conv.share_summary?.shared ?? isIncomingSharedConv,
+      },
+      isIncomingSharedConv ? 'shared_in' : 'own'
+    );
+    const convIsSharedIn = isIncomingSharedConv || isAccessSharedIn(convAccess);
+
     pushItem({
       id: conv.id,
       kind: 'chat',
@@ -546,6 +600,10 @@ export function buildWorkspaceSidebarModel(
       signal: status.signal,
       resultSignature: sig || undefined,
       entityId: conv.id,
+      isShared: convIsSharedIn,
+      ownerLabel: convIsSharedIn ? convAccess.owner_label || undefined : undefined,
+      roleBadge: convIsSharedIn ? convAccess.role : undefined,
+      access: convAccess,
       updatedAtMs,
     });
   }
@@ -651,6 +709,24 @@ export function buildWorkspaceSidebarModel(
       });
     }
     const projectAgents = buckets.agent;
+    const projRec = asRec(proj);
+    const projAccess = normalizeResourceAccess(
+      {
+        access: projRec.access,
+        owner_id: proj.owner_id ?? undefined,
+        owner_label: readStr(proj, 'owner_label') || undefined,
+        my_role: readStr(proj, 'my_role') || proj.role,
+        my_right: readStr(proj, 'my_right') || undefined,
+        share_id: readStr(proj, 'share_id') || undefined,
+        direction: readStr(proj, 'direction') || undefined,
+        shared: proj.shared,
+      },
+      proj.role && proj.role !== 'owner' ? 'shared_in' : proj.shared ? 'shared_out' : 'own'
+    );
+    const isSharedIn =
+      isAccessSharedIn(projAccess) ||
+      readStr(proj, 'direction') === 'incoming' ||
+      Boolean(proj.role && proj.role !== 'owner');
     return {
       id: proj.id,
       name: proj.name,
@@ -658,8 +734,13 @@ export function buildWorkspaceSidebarModel(
       memberCount: inferProjectMemberCount(proj, input.projectMemberCounts),
       groups,
       hasAgent: projectAgents.length > 0,
-      role: proj.role,
-      shared: proj.shared,
+      role: proj.role ?? projAccess.role,
+      shared: Boolean(proj.shared || isSharedIn),
+      isSharedIn,
+      ownerId: proj.owner_id ?? (projAccess.owner_id || null),
+      ownerLabel: readStr(proj, 'owner_label') || projAccess.owner_label || undefined,
+      shareId: readStr(proj, 'share_id') || projAccess.share_id || null,
+      access: projAccess,
     };
   });
 

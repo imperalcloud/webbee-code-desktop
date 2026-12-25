@@ -17,6 +17,14 @@
 
 import { api } from '../../lib/api';
 import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
+import {
+  normalizeAccessRight,
+  normalizeAccessRole,
+  parseResourceAccess,
+  rightToAccessRole,
+  type AccessRight,
+  type ResourceAccess,
+} from '../../lib/accessContract';
 
 export type ChatProjectRole = 'owner' | 'manager' | 'decider' | 'editor' | 'viewer';
 
@@ -28,9 +36,17 @@ export interface ChatProject {
   color?: string | null;
   archived?: boolean;
   owner_id?: string | null;
+  owner_label?: string | null;
   role?: ChatProjectRole;
+  my_role?: ChatProjectRole;
+  my_right?: AccessRight;
+  share_id?: string | null;
+  direction?: 'own' | 'incoming' | 'outgoing' | 'shared_in' | 'shared_out' | string;
+  via?: string | null;
   shared?: boolean;
   member_count?: number;
+  /** Canonical server-side access object (Coworking & Sharing v2). */
+  access?: ResourceAccess;
   created_at?: string;
   updated_at?: string;
   /** Backwards-compatible alias kept synced with `created_at`. */
@@ -117,20 +133,42 @@ export function normalizeChatProject(raw: unknown): ChatProject | null {
       ? item.updated_at.trim()
       : createdRaw;
 
-  const roleRaw =
-    typeof item.my_role === 'string' && item.my_role.trim()
-      ? item.my_role.trim().toLowerCase()
-      : typeof item.role === 'string'
-        ? item.role.trim().toLowerCase()
-        : '';
+  const parsedAccess = parseResourceAccess(item);
   const role: ChatProjectRole =
-    roleRaw === 'owner' ||
-    roleRaw === 'manager' ||
-    roleRaw === 'decider' ||
-    roleRaw === 'editor' ||
-    roleRaw === 'viewer'
-      ? roleRaw
-      : 'owner';
+    parsedAccess?.role ??
+    normalizeAccessRole(item.my_role) ??
+    normalizeAccessRole(item.role) ??
+    (normalizeAccessRight(item.my_right) ? rightToAccessRole(normalizeAccessRight(item.my_right)!) : undefined) ??
+    'owner';
+  const myRight: AccessRight | undefined =
+    parsedAccess?.right ?? normalizeAccessRight(item.my_right ?? item.right);
+
+  const ownerId =
+    parsedAccess?.owner_id ||
+    (typeof item.owner_id === 'string' && item.owner_id.trim() ? item.owner_id.trim() : null);
+  const ownerLabel =
+    parsedAccess?.owner_label ||
+    (typeof item.owner_label === 'string' && item.owner_label.trim() ? item.owner_label.trim() : null) ||
+    (typeof item.granted_by_label === 'string' && item.granted_by_label.trim()
+      ? item.granted_by_label.trim()
+      : null);
+  const shareId =
+    parsedAccess?.share_id ??
+    (typeof item.share_id === 'string' && item.share_id.trim() ? item.share_id.trim() : null);
+  const rawDirection =
+    typeof item.direction === 'string' && item.direction.trim()
+      ? item.direction.trim().toLowerCase()
+      : parsedAccess?.kind === 'shared_in'
+        ? 'incoming'
+        : parsedAccess?.kind === 'shared_out'
+          ? 'outgoing'
+          : undefined;
+  const isShared =
+    typeof item.shared === 'boolean'
+      ? item.shared
+      : parsedAccess
+        ? parsedAccess.kind !== 'own'
+        : rawDirection === 'incoming' || rawDirection === 'outgoing' || role !== 'owner';
 
   const project: ChatProject = {
     id,
@@ -139,11 +177,14 @@ export function normalizeChatProject(raw: unknown): ChatProject | null {
     created_at: createdRaw,
     updated_at: updatedRaw,
     role,
-    shared: typeof item.shared === 'boolean' ? item.shared : false,
+    my_role: role,
+    ...(myRight ? { my_right: myRight } : {}),
+    shared: isShared,
     member_count:
       typeof item.member_count === 'number' && Number.isFinite(item.member_count)
         ? Math.max(1, Math.floor(item.member_count))
         : 1,
+    ...(parsedAccess ? { access: parsedAccess } : {}),
   };
 
   if (item.pending_cloud === true) project.pending_cloud = true;
@@ -157,8 +198,13 @@ export function normalizeChatProject(raw: unknown): ChatProject | null {
   else if (item.color === null) project.color = null;
 
   if (typeof item.archived === 'boolean') project.archived = item.archived;
-  if (typeof item.owner_id === 'string') project.owner_id = item.owner_id;
+  if (ownerId !== null) project.owner_id = ownerId;
   else if (item.owner_id === null) project.owner_id = null;
+  if (ownerLabel !== null) project.owner_label = ownerLabel;
+  if (shareId !== null) project.share_id = shareId;
+  if (rawDirection) project.direction = rawDirection;
+  if (typeof item.via === 'string' && item.via.trim()) project.via = item.via.trim();
+  else if (parsedAccess?.via) project.via = parsedAccess.via;
 
   return project;
 }

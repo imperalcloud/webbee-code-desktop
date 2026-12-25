@@ -78,7 +78,11 @@ export async function removeProject(projectId: string, setProjects: SetProjects)
 }
 
 /** What the share window opens with when people or agents are invited into a project - one text everywhere */
-export function projectShareTarget(project: Pick<ChatProject, 'id' | 'name'>, grantee?: 'user' | 'agent'): ShareTarget {
+export function projectShareTarget(
+  project: Pick<ChatProject, 'id' | 'name' | 'owner_id' | 'access'>,
+  grantee?: 'user' | 'agent'
+): ShareTarget {
+  const ownerId = (project.owner_id || project.access?.owner_id || '').trim() || null;
   return {
     resource_type: 'project',
     resource_id: project.id,
@@ -90,5 +94,7 @@ export function projectShareTarget(project: Pick<ChatProject, 'id' | 'name'>, gr
           ? tx('projectActions.the_person_gets_the_project')
           : tx('projectActions.invite_people_and_agents_to'),
     ...(grantee ? { grantee } : {}),
+    ...(ownerId ? { owner_id: ownerId } : {}),
+    ...(project.access ? { access: project.access } : {}),
   };
 }

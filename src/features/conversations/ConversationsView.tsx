@@ -1685,6 +1685,56 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     [handleOpenDeployModal]
   );
 
+  // Coworking & Sharing v2: pre-register a newly created local agent session on the gateway
+  // BEFORE its first turn so `agentCloudId` is populated immediately and Share / AddAgentToProjectDialog see it right away.
+  const registerLocalAgentInCloud = useCallback(
+    (session: AgentSessionRuntimeState, projectId?: string | null) => {
+      if (isPreviewRuntime()) return;
+      const cleanPid = (projectId || session.joinProject?.id || '').trim() || null;
+      const cleanLabel = (session.title || session.project?.name || '').trim() || null;
+      const workspaceRoot = (session.project?.path || '').trim() || null;
+      const regPromise = isTauriEnvironment()
+        ? invokeCommand<{
+            session_id?: string;
+            project_id?: string | null;
+            label?: string | null;
+            registered?: boolean;
+          }>('register_agent_session', {
+            request: {
+              project_id: cleanPid,
+              label: cleanLabel,
+              surface: clientSurface,
+              cwd: workspaceRoot,
+              workspace_root: workspaceRoot,
+              slot_id: session.slotId || null,
+            },
+          })
+        : api.registerAgentSession({
+            project_id: cleanPid,
+            label: cleanLabel,
+            surface: clientSurface,
+            cwd: workspaceRoot,
+          });
+      void regPromise
+        .then((res) => {
+          const sid = String(res?.session_id || '').trim();
+          if (!sid) return;
+          updateAgentSession(session.id, (s) => {
+            if (agentCloudId(s)) return s;
+            return {
+              ...s,
+              activeRunId: sid,
+              updatedAt: new Date().toISOString(),
+            };
+          });
+        })
+        .catch(() => {
+          // Non-fatal: if gateway does not yet support register_only on POST /v1/agent/sessions, first turn still assigns session_id.
+        });
+    },
+    [clientSurface, updateAgentSession]
+  );
+
   const handleConfirmDeployAgent = useCallback(() => {
     if (!enableLocalCoding) return;
     // Universal Agent: without a local folder, create a lightweight cloud agent right inside the target project.
@@ -1716,18 +1766,60 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       deployModalFolder,
       deployModalTitle.trim() || undefined
     );
-    // made from a project's "+": it is in that project at once (owner 12-18); the cloud's grant follows at its first
-    // turn, when the cloud knows the agent (a grant before that is refused: "share only with your own agents")
-    if (deployChatProject) {
-      nextSession.joinProject = { id: deployChatProject.id, name: deployChatProject.name, right: 'work' };
-      setExpandedProjects((prev) => ({ ...prev, [deployChatProject.id]: true }));
+    const targetProjectId = deployChatProject?.id ?? null;
+    const targetProjectForReg = deployChatProject;
+    if (targetProjectForReg) {
+      nextSession.joinProject = { id: targetProjectForReg.id, name: targetProjectForReg.name, right: 'work' };
+      setExpandedProjects((prev) => ({ ...prev, [targetProjectForReg.id]: true }));
       setDeployChatProject(null);
     }
     setAgentSessions((prev) => [nextSession, ...prev]);
     setActiveAgentId(nextSession.id);
     setShowDeployAgentModal(false);
     setDrawerOpen(false);
-  }, [enableLocalCoding, effectiveSettings, deployModalMode, deployModalFolder, deployModalTitle, deployChatProject, lockedChatProjectId]);
+
+    // Coworking & Sharing v2: register local agent session on the gateway BEFORE its 1st turn
+    // (`POST /v1/agent/sessions` with `register_only: true`) so it gets a canonical `session_id` immediately and
+    // can be shared or invited to projects right away without waiting for the first prompt.
+    if (!isPreviewRuntime()) {
+      const registerReq = {
+        project_id: targetProjectForReg?.id ?? null,
+        label: nextSession.title?.trim() || null,
+        workspace_root: deployModalFolder?.path ?? null,
+        slot_id: nextSession.slotId || null,
+      };
+      const regPromise = isTauriEnvironment()
+        ? invokeCommand<{ session_id?: string; label?: string }>('register_agent_session', {
+            request: registerReq,
+          })
+        : api.registerAgentSession({
+            project_id: registerReq.project_id,
+            label: registerReq.label,
+            cwd: registerReq.workspace_root,
+          });
+      void regPromise
+        .then((reg) => {
+          const cloudSid = typeof reg?.session_id === 'string' ? reg.session_id.trim() : '';
+          if (!cloudSid) return;
+          setAgentSessions((prev) =>
+            prev.map((s) =>
+              s.id === nextSession.id && !agentCloudId(s)
+                ? {
+                    ...s,
+                    remoteSessionId: cloudSid,
+                    activeRunId: s.activeRunId || cloudSid,
+                    updatedAt: new Date().toISOString(),
+                  }
+                : s
+            )
+          );
+        })
+        .catch(() => {
+          // Non-fatal: falls back to registration on 1st turn if gateway is temporarily offline or older.
+        });
+    }
+    registerLocalAgentInCloud(nextSession, targetProjectId);
+  }, [enableLocalCoding, effectiveSettings, deployModalMode, deployModalFolder, deployModalTitle, deployChatProject, lockedChatProjectId, registerLocalAgentInCloud]);
 
   const handleDeployNewAgent = useCallback(
     (projectOverride?: WorkspaceProject | null) => {
@@ -1976,6 +2068,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       }
 
       try {
+        const preRegisteredSessionId = agentCloudId(session);
+        const targetAgentProjectId =
+          session.joinProject?.id ||
+          projectOfAgentRef.current(preRegisteredSessionId || session.id)?.id ||
+          null;
         const res = await invokeCommand<{ run_id: string; session_id?: string }>('start_agent_turn', {
           request: {
             workspace_root: rootPath,
@@ -1984,6 +2081,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             model_tier: session.modelTier || null,
             marathon: session.marathon,
             slot_id: session.slotId,
+            session_id: preRegisteredSessionId || null,
+            project_id: targetAgentProjectId,
             conversation_id: session.conversationId || null,
             kernel_notes: effectiveSettings.show_kernel_notes,
             file_refs: files && files.length ? files : null,
@@ -2966,8 +3065,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     for (const g of live?.agents ?? []) {
       if (!g.id || seen.has(g.id)) continue;
       if (isPersonalWebbeeChat(g)) continue;
-      seen.add(g.id);
       const loc = classifyAgentLocation(g, localMachineCtx);
+      // Incoming shared agents belong to another owner and cannot be re-shared as your own agent.
+      if (loc.isShared) continue;
+      seen.add(g.id);
       out.push({
         id: g.id,
         label: g.name || g.title || agentDisplayName(g) || g.id,
@@ -3001,6 +3102,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       const cloudId = agentCloudId(sess);
       if (!join || !cloudId || joiningRef.current.has(sess.id)) continue;
       joiningRef.current.add(sess.id);
+      const joinProj = chatProjectsRef.current.find((p) => p.id === join.id);
+      const joinOwnerId = joinProj?.owner_id && joinProj.role && joinProj.role !== 'owner' ? joinProj.owner_id : undefined;
       void createCloudShare({
         resource_type: 'project',
         resource_id: join.id,
@@ -3009,6 +3112,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         grantee_id: cloudId,
         grantee_label: sess.title,
         right: join.right,
+        ...(joinOwnerId ? { owner_id: joinOwnerId } : {}),
       }).then((res) => {
         joiningRef.current.delete(sess.id);
         if (res.mode === 'error') setError(res.error || tx('addAgentToProjectDialog.the_cloud_did_not_take'));
@@ -3855,6 +3959,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     setAgentSessions((prev) => [upgraded, ...prev]);
     setActiveAgentId(upgraded.id);
     setDrawerOpen(false);
+    registerLocalAgentInCloud(upgraded, currentChatProjectId || null);
   };
 
   // inside a project its folder is the working folder (owner 12-18): chats and agents made there start in it
@@ -5108,43 +5213,69 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   };
 
   // a project's agents for its folder: the ones on this computer as their full cards, the rest (local CLI/MCP, cloud, shared)
-  // enriched from GET /v1/agents/live-sessions via LiveAgentCard
+  // enriched from GET /v1/agents/live-sessions via LiveAgentCard — including live sessions bound by `project_id`
+  // (critical for incoming shared projects where the recipient does not own the project's agent shares).
   const agentsOfProject = (projectId: string): { local: AgentSessionRuntimeState[]; others: OtherAgent[] } => {
     const shares = agentSharesOfProject(projectId);
     // an agent of this computer put here before the cloud knew it (joinProject) is in the project already
     const joining = (a: AgentSessionRuntimeState) => a.joinProject?.id === projectId;
-    if (!shares.length && !(enableLocalCoding && agentSessions.some(joining))) return { local: [], others: [] };
-    const granted = new Set(shares.map((sh) => sh.grantee_id));
+    const liveInProject = (live?.agents ?? []).filter(
+      (g) => !isPersonalWebbeeChat(g) && g.project_id === projectId
+    );
+    if (!shares.length && !liveInProject.length && !(enableLocalCoding && agentSessions.some(joining))) {
+      return { local: [], others: [] };
+    }
+    const granted = new Set<string>([
+      ...shares.map((sh) => sh.grantee_id),
+      ...liveInProject.map((g) => g.id),
+    ]);
     const idsOf = (a: AgentSessionRuntimeState) => [a.remoteSessionId, a.id, a.activeRunId, agentCloudId(a)].filter(Boolean) as string[];
     const local = enableLocalCoding ? agentSessions.filter((a) => joining(a) || idsOf(a).some((id) => granted.has(id))) : [];
     const localIds = new Set(local.flatMap(idsOf));
     const openId = activeAgentId || selectedConv?.id || '';
     const openTail = openId ? openId.split('-').pop() || openId : '';
     const liveById = new Map((live?.agents ?? []).map((g) => [g.id, g]));
-    const others: OtherAgent[] = shares
-      .filter((sh) => !localIds.has(sh.grantee_id))
-      .map((sh) => {
-        const liveAgent = liveById.get(sh.grantee_id);
-        const fallbackName = (sh.grantee_label || sh.grantee_id).replace(/@.*/, '');
-        const agentRecord: RichLiveAgent = liveAgent || {
-          id: sh.grantee_id,
-          name: fallbackName,
-          state: 'idle',
-          category: sh.grantee_id.startsWith('mcp-') ? 'mcp' : 'cloud',
-          surface: sh.grantee_id.startsWith('mcp-') ? 'mcp' : 'cloud',
-        };
-        const location = classifyAgentLocation(agentRecord, localMachineCtx);
-        const active = Boolean(
-          openId && (sh.grantee_id === openId || (openTail.length >= 8 && sh.grantee_id.endsWith(openTail)))
-        );
-        return {
-          id: sh.grantee_id,
-          name: agentRecord.name || agentRecord.title || fallbackName,
-          agent: agentRecord,
-          location,
-          active,
-        };
+    const seenOtherIds = new Set<string>();
+    const others: OtherAgent[] = [];
+    for (const sh of shares) {
+      if (localIds.has(sh.grantee_id) || seenOtherIds.has(sh.grantee_id)) continue;
+      seenOtherIds.add(sh.grantee_id);
+      const liveAgent = liveById.get(sh.grantee_id);
+      const fallbackName = (sh.grantee_label || sh.grantee_id).replace(/@.*/, '');
+      const agentRecord: RichLiveAgent = liveAgent || {
+        id: sh.grantee_id,
+        name: fallbackName,
+        state: 'idle',
+        category: sh.grantee_id.startsWith('mcp-') ? 'mcp' : 'cloud',
+        surface: sh.grantee_id.startsWith('mcp-') ? 'mcp' : 'cloud',
+      };
+      const location = classifyAgentLocation(agentRecord, localMachineCtx);
+      const active = Boolean(
+        openId && (sh.grantee_id === openId || (openTail.length >= 8 && sh.grantee_id.endsWith(openTail)))
+      );
+      others.push({
+        id: sh.grantee_id,
+        name: agentRecord.name || agentRecord.title || fallbackName,
+        agent: agentRecord,
+        location,
+        active,
       });
+    }
+    for (const g of liveInProject) {
+      if (!g.id || localIds.has(g.id) || seenOtherIds.has(g.id)) continue;
+      seenOtherIds.add(g.id);
+      const location = classifyAgentLocation(g, localMachineCtx);
+      const active = Boolean(
+        openId && (g.id === openId || (openTail.length >= 8 && g.id.endsWith(openTail)))
+      );
+      others.push({
+        id: g.id,
+        name: g.name || g.title || agentDisplayName(g) || g.id,
+        agent: g,
+        location,
+        active,
+      });
+    }
     return { local, others };
   };
 
@@ -5414,6 +5545,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       streamingConversationIds: streamingIds,
       selection: workspaceSelection,
       prefs: wsLayout.prefs,
+      localMachineContext: localMachineCtx,
     });
   }, [
     wsLayout,
@@ -5432,6 +5564,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     sending,
     selectedConv?.id,
     workspaceSelection,
+    localMachineCtx,
   ]);
 
   const getWorkspaceProjectMembers = useCallback(
@@ -6279,6 +6412,41 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             project={projectHome}
             chats={conversationsByProject[projectHome.id] || []}
             routines={routinesByProject[projectHome.id] || []}
+            projectAgents={(() => {
+              const pa = agentsOfProject(projectHome.id);
+              return [
+                ...pa.local.map((s) => ({
+                  id: agentCloudId(s) || s.id,
+                  name: s.title,
+                  state: (s.pendingConfirm ? 'wait' : s.running ? 'work' : 'idle') as 'work' | 'wait' | 'fail' | 'idle',
+                  isLocal: true,
+                  isShared: false,
+                  surface: 'desktop',
+                })),
+                ...pa.others.map((o) => ({
+                  id: o.id,
+                  name: o.name,
+                  state: (o.agent.state === 'work' || o.agent.state === 'wait' || o.agent.state === 'fail' ? o.agent.state : 'idle') as 'work' | 'wait' | 'fail' | 'idle',
+                  ownerLabel: o.location.isShared ? (o.agent.owner_label || o.agent.access?.owner_label || null) : null,
+                  role: o.agent.access?.role || null,
+                  isShared: o.location.isShared,
+                  isLocal: o.location.isLocal,
+                  surface: o.agent.surface || o.location.category,
+                })),
+              ];
+            })()}
+            onOpenAgent={(agentId) => {
+              const localMatch = agentSessions.find(
+                (s) => s.id === agentId || s.remoteSessionId === agentId || s.activeRunId === agentId || agentCloudId(s) === agentId
+              );
+              if (localMatch) {
+                setActiveAgentId(localMatch.id);
+                if (localMatch.project) onSelectProject?.(localMatch.project);
+                setDrawerOpen(false);
+                return;
+              }
+              void openLiveAgentById(agentId);
+            }}
             initialTab={projectHomeTab}
             highlightedRoutineId={highlightedRoutineId}
             sharesVersion={cloudShares.length}
@@ -6890,6 +7058,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   return (
                     <AgentReplyBox
                       sessionId={sessionId}
+                      ownerId={matched?.ownerId}
+                      projectId={matched?.projectId}
+                      canPoke={matched ? matched.canPoke || matched.canReply : true}
                       question={matched?.question || matched?.need || undefined}
                       options={matched?.options}
                       pendingGate={matched?.pendingGate}
@@ -7793,6 +7964,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       <AddAgentToProjectDialog
         open={Boolean(addAgentProject)}
         project={addAgentProject}
+        localAgents={enableLocalCoding ? agentSessions : []}
+        liveAgents={live?.agents ?? []}
+        localMachineCtx={localMachineCtx}
         alreadyIn={
           new Set(
             addAgentProject

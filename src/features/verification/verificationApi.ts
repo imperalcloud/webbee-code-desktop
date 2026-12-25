@@ -473,14 +473,21 @@ function parseLiveAgentAccess(obj: Record<string, unknown>): LiveAgentAccess | u
     Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((s) => s.trim()) : undefined;
   const scopes = strList(raw.scopes);
   const restrictions = strList(raw.restrictions);
+  const capabilities = strList(raw.capabilities) as LiveAgentAccess['capabilities'];
   const limits =
     raw.limits && typeof raw.limits === 'object' && !Array.isArray(raw.limits)
       ? (raw.limits as Record<string, unknown>)
       : undefined;
+  const shareId = raw.share_id === null ? null : asString(raw.share_id);
   const out: LiveAgentAccess = {
     ...(asString(raw.kind) ? { kind: asString(raw.kind) } : {}),
     ...(asString(raw.owner_id) ? { owner_id: asString(raw.owner_id) } : {}),
+    ...(asString(raw.owner_label) ? { owner_label: asString(raw.owner_label) } : {}),
     ...(asString(raw.right) ? { right: asString(raw.right) } : {}),
+    ...(asString(raw.role) ? { role: asString(raw.role) } : {}),
+    ...(shareId !== undefined ? { share_id: shareId } : {}),
+    ...(asString(raw.via) ? { via: asString(raw.via) } : {}),
+    ...(capabilities && capabilities.length > 0 ? { capabilities } : {}),
     ...(scopes && scopes.length > 0 ? { scopes } : {}),
     ...(restrictions && restrictions.length > 0 ? { restrictions } : {}),
     ...(limits && Object.keys(limits).length > 0 ? { limits } : {}),
@@ -605,7 +612,7 @@ export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] 
       asString(obj.project_id) ??
       asString(rawProjObj?.id) ??
       asString(rawProjObj?.project_id);
-    const share_id = asString(obj.share_id);
+    const share_id = asString(obj.share_id) ?? (typeof access?.share_id === 'string' ? access.share_id : undefined);
     const resource_type =
       asString(obj.resource_type) ??
       (topLimits && typeof topLimits.resource_type === 'string' && topLimits.resource_type.trim()
@@ -614,6 +621,7 @@ export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] 
     const owner_id = asString(obj.owner_id) ?? access?.owner_id;
     const owner_label =
       asString(obj.owner_label) ??
+      access?.owner_label ??
       asString(obj.owner_email) ??
       asString(obj.granted_by_label);
     const pending_consent =

@@ -194,6 +194,7 @@ pub fn run() {
             rooms::get_orchestra_rooms,
             rooms::get_orchestra_session_rooms,
             rooms::act_orchestra_room,
+            agent::register_agent_session,
             agent::start_agent_turn,
             agent::attach_agent_session,
             agent::start_idle_poller,

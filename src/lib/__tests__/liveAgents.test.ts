@@ -75,19 +75,26 @@ describe('liveAgents — canonical categories & local-vs-cloud SSoT', () => {
     expect(loc.category).toBe('mcp');
   });
 
-  it('never marks another computer or true cloud/shared session as local, and attaches machineLabel only for other machines', () => {
+  it('never marks another computer or true cloud/shared session as local, classifies 3 groups cleanly, and keeps same-machine CLI/MCP with another device_id local', () => {
     const foreignDesktop: RichLiveAgent = {
       id: 'desk-win',
       state: 'work',
       category: 'desktop',
       device: { id: 'wdv2-win-other', name: 'Windows-Workstation', host: 'win-box' },
     };
-    const foreignCliSameHostname: RichLiveAgent = {
-      id: 'mcp-other-mac',
+    const sameMachineDifferentCliDevice: RichLiveAgent = {
+      id: 'mcp-same-mac-alt-profile',
       state: 'wait',
       category: 'mcp',
-      // foreign CLI PoP device_id overrides even a matching hostname
-      device: { id: 'cli-pop-foreign', host: 'Val-MacBook-Pro.local', name: 'Office-Mac' },
+      // CLI/MCP session on THIS machine with matching host/machine_id must stay local even if device_id differs
+      device: { id: 'cli-pop-alt-profile', host: 'Val-MacBook-Pro.local', name: 'Val-MacBook-Pro' },
+    };
+    const foreignDesktopSameHostname: RichLiveAgent = {
+      id: 'desk-other-mac',
+      state: 'wait',
+      category: 'desktop',
+      // A different wdv2-* Desktop installation ID is guaranteed to be another Desktop machine
+      device: { id: 'wdv2-other-mac', host: 'Val-MacBook-Pro.local', name: 'Office-Mac' },
     };
     const cloudSession: RichLiveAgent = {
       id: 'cloud-1',
@@ -99,26 +106,39 @@ describe('liveAgents — canonical categories & local-vs-cloud SSoT', () => {
       id: 'shared-1',
       state: 'idle',
       category: 'shared',
-      access: { kind: 'shared', right: 'view' },
+      owner_label: 'Alice',
+      access: { kind: 'shared_in', right: 'view', role: 'viewer', owner_label: 'Alice' },
     };
 
     const foreignDesktopLoc = classifyAgentLocation(foreignDesktop, THIS_MAC_CTX);
     expect(foreignDesktopLoc.isLocal).toBe(false);
+    expect(foreignDesktopLoc.isShared).toBe(false);
+    expect(foreignDesktopLoc.group).toBe('cloud');
     expect(foreignDesktopLoc.isOtherMachine).toBe(true);
     expect(foreignDesktopLoc.machineLabel).toBe('Windows-Workstation');
 
-    const foreignCliLoc = classifyAgentLocation(foreignCliSameHostname, THIS_MAC_CTX);
-    expect(foreignCliLoc.isLocal).toBe(false);
-    expect(foreignCliLoc.isOtherMachine).toBe(true);
-    expect(foreignCliLoc.machineLabel).toBe('Office-Mac');
+    const sameMachineCliLoc = classifyAgentLocation(sameMachineDifferentCliDevice, THIS_MAC_CTX);
+    expect(sameMachineCliLoc.isLocal).toBe(true);
+    expect(sameMachineCliLoc.isShared).toBe(false);
+    expect(sameMachineCliLoc.group).toBe('local');
+
+    const foreignDeskSameHostLoc = classifyAgentLocation(foreignDesktopSameHostname, THIS_MAC_CTX);
+    expect(foreignDeskSameHostLoc.isLocal).toBe(false);
+    expect(foreignDeskSameHostLoc.group).toBe('cloud');
+    expect(foreignDeskSameHostLoc.isOtherMachine).toBe(true);
+    expect(foreignDeskSameHostLoc.machineLabel).toBe('Office-Mac');
 
     const cloudLoc = classifyAgentLocation(cloudSession, THIS_MAC_CTX);
     expect(cloudLoc.isLocal).toBe(false);
+    expect(cloudLoc.isShared).toBe(false);
+    expect(cloudLoc.group).toBe('cloud');
     expect(cloudLoc.isOtherMachine).toBe(false);
     expect(cloudLoc.machineLabel).toBeNull();
 
     const sharedLoc = classifyAgentLocation(sharedSession, THIS_MAC_CTX);
     expect(sharedLoc.isLocal).toBe(false);
+    expect(sharedLoc.isShared).toBe(true);
+    expect(sharedLoc.group).toBe('shared');
     expect(sharedLoc.isOtherMachine).toBe(false);
     expect(sharedLoc.category).toBe('shared');
   });

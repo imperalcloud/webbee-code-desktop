@@ -27,6 +27,7 @@ import {
   type RichLiveAgent,
   type SessionLocationInfo,
 } from '../lib/liveAgents';
+import { hasAccessCapability, type ResourceAccess } from '../lib/accessContract';
 import { tx } from '../lib/i18n';
 
 export function categoryIcon(category: LiveAgentCategory, className = 'h-3 w-3 shrink-0') {
@@ -160,8 +161,21 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
       ? formatAgentAccessSummary(agent)
       : null;
 
-  const canReply = agent.actions?.can_reply !== false;
-  const canPoke = agent.actions?.can_poke ?? agent.can_poke ?? agent.state !== 'work';
+  const sharedOwnerId = location.isShared ? (agent.owner_id || agent.access?.owner_id || null) : null;
+  const agentProjectId = (agent.project_id || '').trim() || null;
+  const sharedOwnerLabel = location.isShared
+    ? (agent.owner_label || agent.access?.owner_label || '').trim() || null
+    : null;
+  const sharedRoleLabel = location.isShared
+    ? (agent.access?.role || agent.access?.right || '').trim() || null
+    : null;
+  const accessForCaps = agent.access as Partial<ResourceAccess> | undefined;
+  const canReply =
+    agent.actions?.can_reply !== false &&
+    hasAccessCapability(accessForCaps, 'steer', true);
+  const canPoke =
+    (agent.actions?.can_poke ?? agent.can_poke ?? agent.state !== 'work') &&
+    hasAccessCapability(accessForCaps, 'poke', true);
   const canOpenChat = Boolean(onOpenChat && agent.actions?.can_open_chat !== false);
 
   const progressPct =
@@ -177,7 +191,7 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
     setPoking(true);
     setPokeNote(null);
     try {
-      const ok = await pokeAgent(agent.id, '', 'wake');
+      const ok = await pokeAgent(agent.id, '', 'wake', sharedOwnerId, agentProjectId);
       setPokeNote(
         ok
           ? { ok: true, text: tx('liveAgents.wake_sent') }
@@ -195,7 +209,9 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
     <div
       data-testid={testId || `live-agent-card-${agent.id}`}
       data-agent-category={location.category}
+      data-agent-group={location.group}
       data-agent-local={location.isLocal ? 'true' : 'false'}
+      data-agent-shared={location.isShared ? 'true' : 'false'}
       onPointerDown={onPointerDown}
       className="flex flex-col gap-1 min-w-0"
     >
@@ -272,7 +288,17 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
             <span>{categoryLabel(location.category)}</span>
           </span>
 
-          {location.isLocal ? (
+          {location.isShared ? (
+            <span
+              className="inline-flex items-center gap-1 live-chip-room px-1.5 py-0.5 font-medium"
+              data-testid={`live-agent-shared-badge-${agent.id}`}
+            >
+              <Users className="h-2.5 w-2.5 shrink-0" />
+              <span className="truncate live-cap-140">
+                {[sharedOwnerLabel, sharedRoleLabel].filter(Boolean).join(' · ') || categoryLabel('shared')}
+              </span>
+            </span>
+          ) : location.isLocal ? (
             <span className="inline-flex items-center gap-1 live-chip-local px-1.5 py-0.5">
               <Laptop className="h-2.5 w-2.5 shrink-0" />
               <span className="truncate live-cap-120">
@@ -426,6 +452,9 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
             return (
               <AgentReplyBox
                 sessionId={agent.id}
+                ownerId={sharedOwnerId}
+                projectId={agentProjectId}
+                canPoke={canReply || canPoke}
                 question={agent.need || undefined}
                 pendingGate={matchedGate}
                 waitingFor={waitingFor}

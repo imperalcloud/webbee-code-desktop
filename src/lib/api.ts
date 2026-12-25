@@ -1362,6 +1362,81 @@ class ApiClient {
     };
   }
 
+  /**
+   * Register a local/desktop agent session on the gateway BEFORE its first turn
+   * (`POST /v1/agent/sessions` with `register_only: true`, Coworking & Sharing v2)
+   * so `POST /v1/shares` immediately accepts it without 403/409 and without starting a turn.
+   */
+  async registerAgentSession(input: {
+    session_id?: string | null;
+    project_id?: string | null;
+    label?: string | null;
+    surface?: string | null;
+    slot?: string | null;
+    device_id?: string | null;
+    machine_id?: string | null;
+    host?: string | null;
+    device_name?: string | null;
+    device_kind?: string | null;
+    cwd?: string | null;
+    repo_key?: string | null;
+    goal?: string | null;
+  }): Promise<{
+    ok: boolean;
+    session_id: string | null;
+    project_id?: string | null;
+    label?: string | null;
+    registered: boolean;
+  }> {
+    try {
+      // Strictly canonical RegisterSessionRequest keys (OpenAPI POST /v1/agent/sessions/register).
+      const payload: Record<string, unknown> = {
+        surface: input.surface || getClientSurface(),
+      };
+      for (const k of [
+        'session_id',
+        'project_id',
+        'label',
+        'slot',
+        'device_id',
+        'machine_id',
+        'host',
+        'device_name',
+        'device_kind',
+        'cwd',
+        'repo_key',
+        'goal',
+      ] as const) {
+        const v = input[k];
+        if (typeof v === 'string' && v.trim()) payload[k] = v.trim();
+      }
+      const res = await this.request<{
+        session_id?: string;
+        project_id?: string | null;
+        label?: string | null;
+        registered?: boolean;
+      }>('/v1/agent/sessions/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        silent: true,
+      });
+      const sid = typeof res?.session_id === 'string' && res.session_id.trim() ? res.session_id.trim() : null;
+      const requestedLabel = typeof input.label === 'string' && input.label.trim() ? input.label.trim() : null;
+      const resolvedLabel =
+        (typeof res?.label === 'string' && res.label.trim() ? res.label.trim() : null) || requestedLabel;
+      return {
+        ok: Boolean(sid),
+        session_id: sid,
+        project_id: typeof res?.project_id === 'string' ? res.project_id : null,
+        label: resolvedLabel,
+        registered: Boolean(res?.registered ?? sid),
+      };
+    } catch {
+      return { ok: false, session_id: null, registered: false };
+    }
+  }
+
   /** Takes back a message the running agent has not picked up yet (POST /v1/agent/sessions/{id}/drop). */
   async dropAgentMessage(sessionId: string, steerIid: string): Promise<boolean> {
     const res = await this.request<{ ok?: boolean }>(`/v1/agent/sessions/${encodeURIComponent(sessionId)}/drop`, {
@@ -2819,6 +2894,7 @@ class ApiClient {
     right: string;
     constraints?: Record<string, unknown> | null;
     expires_at?: string | null;
+    owner_id?: string | null;
   }): Promise<{
     ok: boolean;
     status: number;
