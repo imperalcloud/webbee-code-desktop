@@ -15,6 +15,7 @@
  */
 
 import type { AgentMode, ModelTier } from '@imperal/ui-kit/work';
+import type { ChatProjectRole } from '../features/conversations/chatProjectsStore';
 
 export type WorkspaceSidebarSectionKey =
   | 'chats'
@@ -86,8 +87,8 @@ export interface WorkspaceSidebarProject {
   groups: WorkspaceProjectGroup[];
   /** True iff the project currently contains at least one Agent (gate for Orchestra creation). */
   hasAgent: boolean;
-  /** Role of current user in this project (owner/editor/viewer). */
-  role?: 'owner' | 'editor' | 'viewer';
+  /** Role of current user in this project (canonical gateway ROLE_OF + owner). */
+  role?: ChatProjectRole;
   /** Whether project is shared with other members. */
   shared?: boolean;
 }

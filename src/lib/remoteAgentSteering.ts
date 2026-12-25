@@ -5,10 +5,12 @@
  * a regular 1-on-1 Webbee chat.
  */
 import type { CloudShareRecord, ConfirmationGate, ConversationSummary } from '@imperal/ui-kit/work';
-import { agentDisplayName, agentWhere, gateOptions, isPersonChat } from '@imperal/ui-kit/work';
+import { agentDisplayName, agentWhere, gateOptions } from '@imperal/ui-kit/work';
 import { classifyConversationChannel } from './channelGroups';
 import {
   classifyAgentLocation,
+  isPersonalWebbeeChat,
+  isSharedLiveAgent,
   resolveAgentCategory,
   type LiveAgentCategory,
   type LocalMachineContext,
@@ -157,8 +159,7 @@ export function findLiveRemoteAgent(
     if (!idMatches(agent.id, trimmed, tail)) continue;
     // Never hijack shared projects / shared ordinary conversations as remote agents
     if (isNonAgentSharedLiveEntry(agent)) continue;
-    const category = resolveAgentCategory(agent);
-    if (category === 'cloud' && isPersonChat(agent) && !agent.tandem && !agent.access) {
+    if (isPersonalWebbeeChat(agent)) {
       continue;
     }
     return agent;
@@ -280,18 +281,17 @@ export function resolveObservedRemoteAgent(
           (s.resource_type === 'agent' && s.resource_id === matchedLive.id))
     );
     const convOwnerId = (selectedConv as unknown as { owner_id?: string }).owner_id;
-    const ownerId =
-      (matchedLive.owner_id || matchedLive.access?.owner_id || incomingShare?.granted_by || convOwnerId || '').trim() ||
-      undefined;
-    const ownerLabel =
-      (matchedLive.owner_label || incomingShare?.granted_by_label || '').trim() || undefined;
-    const isSharedFromOther = Boolean(
-      matchedLive.category === 'shared' ||
-        matchedLive.access?.kind === 'shared' ||
-        incomingShare ||
-        ownerId
-    );
-    const shareRight = (matchedLive.access?.right || incomingShare?.right || '').trim() || undefined;
+    const isSharedFromOther = Boolean(isSharedLiveAgent(matchedLive) || incomingShare);
+    const ownerId = isSharedFromOther
+      ? (matchedLive.owner_id || matchedLive.access?.owner_id || incomingShare?.granted_by || convOwnerId || '').trim() ||
+        undefined
+      : undefined;
+    const ownerLabel = isSharedFromOther
+      ? (matchedLive.owner_label || incomingShare?.granted_by_label || '').trim() || undefined
+      : undefined;
+    const shareRight = isSharedFromOther
+      ? (matchedLive.access?.right || incomingShare?.right || '').trim() || undefined
+      : undefined;
     const rawName = (
       matchedLive.name ||
       matchedLive.title ||

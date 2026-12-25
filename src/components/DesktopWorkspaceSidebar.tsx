@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bot,
   Folder,
   FolderMinus,
   LayoutDashboard,
@@ -379,11 +380,21 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         : null;
 
     const rowIcon =
-      item.kind === 'agent'
-        ? item.isLocal
-          ? <WorkspaceMonitorIcon size={14} />
-          : <WorkspaceCloudIcon size={14} />
-        : undefined;
+      item.kind === 'agent' ? (
+        <span
+          className="relative inline-flex h-4 w-4 items-center justify-center"
+          data-testid={`workspace-agent-badge-${item.id}`}
+          data-agent-env={item.isLocal ? 'local' : 'cloud'}
+        >
+          <Bot size={14} className="shrink-0" />
+          <span
+            className="ws-agent-env-badge absolute -bottom-0.5 -right-1 flex h-2.5 w-2.5 items-center justify-center"
+            aria-hidden="true"
+          >
+            {item.isLocal ? <WorkspaceMonitorIcon size={8} /> : <WorkspaceCloudIcon size={8} />}
+          </span>
+        </span>
+      ) : undefined;
     const rowTypeTooltip =
       item.kind === 'agent'
         ? `${itemTypeTooltip('agent')} · ${

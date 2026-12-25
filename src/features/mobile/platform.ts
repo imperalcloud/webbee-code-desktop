@@ -1,15 +1,9 @@
 import { useEffect, useState } from 'react';
+import type { GatewayChatSurface } from '../../lib/surfaces';
+
+export type { GatewayChatSurface } from '../../lib/surfaces';
 
 export type WebbeePlatform = 'ios' | 'android' | 'macos' | 'linux' | 'windows' | 'web';
-
-/**
- * Canonical Imperal Gateway chat surface tag for `POST /v1/chat/send` and `POST /v1/conversations`.
- *   - iOS (iPhone / iPad): `ios` (with automatic HTTP 400 fallback to `ios-phone` on older gateways)
- *   - Android: `android-phone`
- *   - Desktop: `desktop`
- *   - Web: `web-panel`
- */
-export type GatewayChatSurface = 'ios' | 'ios-phone' | 'android-phone' | 'desktop' | 'web-panel';
 
 export interface PlatformCapabilities {
   platform: WebbeePlatform;

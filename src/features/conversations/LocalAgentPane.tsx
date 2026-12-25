@@ -274,10 +274,17 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         title: trimmed,
         updatedAt: new Date().toISOString(),
       }));
+      const cloudSid = agentCloudId(session);
+      if (cloudSid) {
+        void invokeCommand('set_agent_session_label', {
+          session_id: cloudSid,
+          label: trimmed,
+        }).catch(() => {});
+      }
     } else {
       setTitleDraft(session.title);
     }
-  }, [titleDraft, session.title, onUpdateSession]);
+  }, [titleDraft, session, onUpdateSession]);
 
   const cancelTitleRename = useCallback(() => {
     setTitleDraft(session.title);
@@ -713,6 +720,13 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               title: slashCmd.name,
               updatedAt: new Date().toISOString(),
             }));
+            const cloudSid = agentCloudId(session);
+            if (cloudSid) {
+              void invokeCommand('set_agent_session_label', {
+                session_id: cloudSid,
+                label: slashCmd.name,
+              }).catch(() => {});
+            }
             appendNote(
               tx('localAgentPane.session_renamed_to', { name: slashCmd.name })
             );

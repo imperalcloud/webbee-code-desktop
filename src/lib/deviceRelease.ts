@@ -69,6 +69,49 @@ export async function linkThisMacAfterSignIn(account: string): Promise<void> {
 
 let registeredFor = '';
 
+const DEVICE_NAME_MAX_LEN = 100;
+const DEFAULT_DEVICE_NAME = 'Webbee Desktop';
+
+export interface DeviceKeyRegisterBody {
+  public_key: string;
+  key_kind: 'keychain' | 'secure_enclave';
+  challenge: string;
+  proof: string;
+  device_name: string;
+}
+
+/**
+ * Normalize `device_name` to match gateway `RegisterIn` (`^[^\x00-\x1f\x7f]{1,100}$`).
+ */
+export function normalizeDeviceKeyName(raw?: string | null): string {
+  const cleaned = (raw ?? '').replace(/[\x00-\x1f\x7f]/g, '').trim();
+  if (!cleaned) return DEFAULT_DEVICE_NAME;
+  return cleaned.slice(0, DEVICE_NAME_MAX_LEN);
+}
+
+/**
+ * Build the strict 5-field payload for `POST /v1/auth/sessions/current/device-key`.
+ * Gateway `RegisterIn` uses `ConfigDict(extra="forbid")` and rejects any extra fields
+ * (such as hybrid PQ metadata) or a missing `device_name` with HTTP 422.
+ */
+export function buildDeviceKeyRegisterBody(params: {
+  public_key: string;
+  key_kind: string;
+  challenge: string;
+  proof: string;
+  device_name?: string | null;
+}): DeviceKeyRegisterBody {
+  const key_kind: 'keychain' | 'secure_enclave' =
+    params.key_kind === 'secure_enclave' ? 'secure_enclave' : 'keychain';
+  return {
+    public_key: params.public_key,
+    key_kind,
+    challenge: params.challenge,
+    proof: params.proof,
+    device_name: normalizeDeviceKeyName(params.device_name),
+  };
+}
+
 /**
  * Link this Mac for approvals, once per account (security review 12-13: a bare sign-in must not attach a key):
  * the gateway gives a one-time challenge, the person confirms with Touch ID, the key signs the challenge and its
@@ -104,23 +147,19 @@ export async function registerDeviceKey(account: string): Promise<boolean> {
       lang: currentLocale(),
     });
     const info = await invokeCommand<{ device_name?: string | null }>('get_desktop_info').catch(() => null);
+    const body = buildDeviceKeyRegisterBody({
+      public_key: proof.public_key,
+      key_kind: proof.key_kind,
+      challenge: ch.challenge,
+      proof: proof.proof,
+      device_name: info?.device_name,
+    });
     const linked = await api.gateway<{ status?: string; needs_approval?: boolean; pending_id?: string }>(
       '/v1/auth/sessions/current/device-key',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          public_key: proof.public_key,
-          key_kind: proof.key_kind,
-          challenge: ch.challenge,
-          proof: proof.proof,
-          ...(proof.alg ? { alg: proof.alg } : {}),
-          ...(proof.p256_pk_b64 ? { p256_pk_b64: proof.p256_pk_b64 } : {}),
-          ...(proof.mldsa65_pk_b64 ? { mldsa65_pk_b64: proof.mldsa65_pk_b64 } : {}),
-          ...(proof.sig_p256_b64 ? { sig_p256_b64: proof.sig_p256_b64 } : {}),
-          ...(proof.sig_mldsa65_b64 ? { sig_mldsa65_b64: proof.sig_mldsa65_b64 } : {}),
-          device_name: info?.device_name || undefined,
-        }),
+        body: JSON.stringify(body),
         silent: true,
       }
     );

@@ -243,4 +243,58 @@ describe('remoteAgentSteering SSoT', () => {
     expect(observed?.question).toBe('Deploy v0.2.31 to production?');
     expect(observed?.options).toEqual(['Deploy now', 'Hold']);
   });
+
+  it('never turns the user’s own regular project chat with access.kind="own" into a shared view-only Cloud Agent', () => {
+    const conv = makeConv({
+      id: 'conv_proj_chat_1',
+      title: 'Imperal Cloud chat',
+      surface: 'desktop',
+    });
+    const ownChatLive: RichLiveAgent = {
+      id: 'conv_proj_chat_1',
+      name: 'Webbee',
+      state: 'work',
+      category: 'cloud',
+      surface: 'desktop',
+      owner_id: 'imp_u_tE-J9c_NxX',
+      access: {
+        kind: 'own',
+        owner_id: 'imp_u_tE-J9c_NxX',
+        right: 'owner',
+      },
+      actions: {
+        can_reply: true,
+        can_poke: false,
+      },
+    };
+    expect(findLiveRemoteAgent('conv_proj_chat_1', [ownChatLive])).toBeNull();
+    expect(resolveObservedRemoteAgent(conv, [ownChatLive], makeLocalCtx(), [])).toBeNull();
+  });
+
+  it('never marks the user’s own live terminal/cloud agent with access.kind="own" as shared view-only', () => {
+    const conv = makeConv({
+      id: 'coding-imp_u_tE-J9c_NxX-abcd1234',
+      title: 'My Own Worker',
+      surface: 'terminal',
+    });
+    const ownAgent: RichLiveAgent = {
+      id: 'coding-imp_u_tE-J9c_NxX-abcd1234',
+      name: 'My Own Worker',
+      state: 'work',
+      category: 'terminal',
+      surface: 'terminal',
+      owner_id: 'imp_u_tE-J9c_NxX',
+      access: {
+        kind: 'own',
+        owner_id: 'imp_u_tE-J9c_NxX',
+        right: 'owner',
+      },
+    };
+    const observed = resolveObservedRemoteAgent(conv, [ownAgent], makeLocalCtx(), []);
+    expect(observed).not.toBeNull();
+    expect(observed?.isSharedFromOther).toBeUndefined();
+    expect(observed?.ownerId).toBeUndefined();
+    expect(observed?.shareRight).toBeUndefined();
+    expect(observed?.canReply).toBe(true);
+  });
 });

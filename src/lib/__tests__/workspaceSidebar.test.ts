@@ -479,4 +479,45 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Sidebar Vlad v4 witho
     expect(wpanelProj?.groups.map((g) => g.kind)).toEqual(['agent']);
     expect(wpanelProj?.groups[0].items[0]).toMatchObject({ id: 'ag_shared_only', working: true });
   });
+
+  it('keeps the user’s own regular project chat in Chats instead of duplicating it as a Cloud Agent when gateway sends access.kind="own"', () => {
+    const model = buildWorkspaceSidebarModel({
+      projects: [makeProject({ id: 'proj_imp', name: 'Imperal Cloud' })],
+      conversations: [
+        makeConv({
+          id: 'conv_own_proj_chat',
+          title: 'Imperal Cloud chat',
+          project_id: 'proj_imp',
+          surface: 'desktop',
+        }),
+      ],
+      localAgents: [],
+      liveAgents: [
+        {
+          id: 'conv_own_proj_chat',
+          session_id: 'conv_own_proj_chat',
+          name: 'Webbee',
+          state: 'work',
+          category: 'cloud',
+          surface: 'desktop',
+          project_id: 'proj_imp',
+          owner_id: 'imp_u_tE-J9c_NxX',
+          access: {
+            kind: 'own',
+            owner_id: 'imp_u_tE-J9c_NxX',
+            right: 'owner',
+          },
+        } as unknown as RichLiveAgent,
+      ],
+      automations: [],
+      orchestraRooms: [],
+      prefs: createDefaultWorkspaceSidebarPrefs(),
+    });
+
+    expect(model.agents).toEqual([]);
+    const imp = model.projects.find((p) => p.id === 'proj_imp');
+    expect(imp).toBeDefined();
+    expect(imp?.groups.map((g) => g.kind)).toEqual(['chat']);
+    expect(imp?.groups[0].items.map((i) => i.id)).toEqual(['conv_own_proj_chat']);
+  });
 });

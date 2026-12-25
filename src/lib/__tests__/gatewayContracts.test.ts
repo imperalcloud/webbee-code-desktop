@@ -20,17 +20,33 @@ interface SnapshotBodySchema {
   required: string[];
   properties: string[];
   additionalProperties: boolean;
+  strict?: boolean;
+}
+
+interface SnapshotResponseSchema {
+  properties: string[];
+  required?: string[];
+  astReturnKeys?: string[];
+  schemaName?: string;
 }
 
 interface SnapshotOperation {
+  doorType?: 'rest' | 'sse' | 'websocket';
   deps?: string[];
   requestBody?: SnapshotBodySchema;
+  responseSchema?: SnapshotResponseSchema;
   multipart?: boolean;
   responseCodes?: string[];
+  protocol?: string;
+  ticketSubprotocolPrefix?: string;
+  clientEvents?: string[];
+  serverEvents?: string[];
+  frameKeys?: string[];
 }
 
 interface SnapshotRoute {
   path: string;
+  doorType?: 'rest' | 'sse' | 'websocket';
   methods: string[];
   deps: string[];
   operations: Record<string, SnapshotOperation>;
@@ -43,7 +59,15 @@ interface GatewayContractSnapshot {
     normalizedRoutes: number;
     openapiPaths: number;
     registryEntries: number;
+    doorTypes: {
+      rest: number;
+      sse: number;
+      websocket: number;
+    };
+    operationsWithResponseSchema: number;
   };
+  enums: Record<string, string[]>;
+  busEvents: string[];
   routes: Record<string, SnapshotRoute>;
 }
 
@@ -301,16 +325,101 @@ function scanAllGatewayCallSites(): DiscoveredCallSite[] {
   return results;
 }
 
-describe('Gateway API contracts — canonical snapshot integrity', () => {
+describe('Gateway API contracts — canonical snapshot integrity (v2: REST + SSE + WS + responseSchema + enums)', () => {
   const snapshot = loadSnapshot();
 
-  it('contains a valid canonical snapshot with >= 400 gateway routes', () => {
-    expect(snapshot.schemaVersion).toBe(1);
+  it('contains a valid canonical v2 snapshot with >= 400 gateway routes, all door types, response schemas, and enums', () => {
+    expect(snapshot.schemaVersion).toBe(2);
     expect(Object.keys(snapshot.routes).length).toBeGreaterThanOrEqual(400);
     expect(snapshot.stats.normalizedRoutes).toBe(Object.keys(snapshot.routes).length);
+    expect(snapshot.stats.doorTypes.rest).toBeGreaterThanOrEqual(400);
+    expect(snapshot.stats.doorTypes.sse).toBeGreaterThanOrEqual(5);
+    expect(snapshot.stats.doorTypes.websocket).toBeGreaterThanOrEqual(1);
+    expect(snapshot.stats.operationsWithResponseSchema).toBeGreaterThanOrEqual(250);
+    expect(snapshot.busEvents.length).toBeGreaterThanOrEqual(10);
+
+    // Every canonical enum must be present and exact
+    expect(snapshot.enums.voice_reply_mode).toEqual(['off', 'always', 'when_spoken']);
+    expect(snapshot.enums.voice_reply_pref_put_mode).toEqual(['on', 'off', 'always', 'when_spoken']);
+    expect(snapshot.enums.agent_activity_state).toEqual(['working', 'waiting', 'idle']);
+    expect(snapshot.enums.project_member_role).toEqual(['owner', 'manager', 'editor', 'viewer']);
+    expect(snapshot.enums.share_right).toEqual(['view', 'work', 'manage']);
+    expect(snapshot.enums.share_resource_type).toEqual(['project', 'conversation', 'agent', 'account']);
+    expect(snapshot.enums.share_grantee_kind).toEqual(['user', 'agent', 'agency', 'role', 'link']);
+    expect(snapshot.enums.confirmation_decision).toEqual(['approve', 'deny', 'modify']);
+    expect(snapshot.enums.chat_surface).toEqual([
+      'web-panel',
+      'desktop',
+      'ios',
+      'ios-phone',
+      'ios-ipad',
+      'ios-watch',
+      'watch',
+      'android',
+      'android-phone',
+    ]);
+    expect(snapshot.enums.activity_surface).toEqual([
+      'web-panel',
+      'terminal',
+      'telegram',
+      'discord',
+      'api',
+      'background',
+      'desktop',
+      'ios',
+      'ios-phone',
+      'ios-ipad',
+      'ios-watch',
+      'android',
+      'android-phone',
+    ]);
+    expect(snapshot.enums.control_surface).toEqual(['web-panel', 'telegram', 'desktop', 'ios', 'watch']);
+    expect(snapshot.enums.agent_category).toEqual(['mcp', 'terminal', 'desktop', 'cloud', 'shared']);
   });
 
-  it('includes core auth, Zero-Trust recovery, sharing, chat, voice, and health contracts', () => {
+  it('includes every SSE and WebSocket door with canonical protocols and event contracts', () => {
+    const wsVoice = snapshot.routes['/v1/voice/live'];
+    expect(wsVoice).toBeDefined();
+    expect(wsVoice.doorType).toBe('websocket');
+    expect(wsVoice.operations.WEBSOCKET?.protocol).toBe('imperal.voice.v1');
+    expect(wsVoice.operations.WEBSOCKET?.ticketSubprotocolPrefix).toBe('imperal.ticket.');
+    expect(wsVoice.operations.WEBSOCKET?.clientEvents).toEqual(
+      expect.arrayContaining(['auth', 'hello', 'barge_in', 'utterance_end', 'text', 'bye']),
+    );
+    expect(wsVoice.operations.WEBSOCKET?.serverEvents).toEqual(
+      expect.arrayContaining(['ready', 'stt_partial', 'stt_final', 'turn_start', 'phase', 'text_delta', 'tts_start', 'turn_done', 'error']),
+    );
+
+    const sseChat = snapshot.routes['/v1/chat/turn/{param}/stream'];
+    expect(sseChat).toBeDefined();
+    expect(sseChat.doorType).toBe('sse');
+    expect(sseChat.operations.GET?.serverEvents).toEqual(
+      expect.arrayContaining(['status', 'guide', 'thinking', 'tool', 'plan', 'activity', 'token', 'done', 'error']),
+    );
+
+    const sseHub = snapshot.routes['/v1/events/stream'];
+    expect(sseHub).toBeDefined();
+    expect(sseHub.doorType).toBe('sse');
+    expect(sseHub.operations.GET?.serverEvents).toEqual(
+      expect.arrayContaining([
+        'connected',
+        'usage_charged',
+        'sign_in_request',
+        'device_key_pending',
+        'agents.poke',
+        'agents.label_updated',
+      ]),
+    );
+
+    const sseAgent = snapshot.routes['/v1/agent/sessions/{param}/stream'];
+    expect(sseAgent).toBeDefined();
+    expect(sseAgent.doorType).toBe('sse');
+    expect(sseAgent.operations.GET?.serverEvents).toEqual(
+      expect.arrayContaining(['tool_request', 'confirm_request', 'status', 'token', 'final', 'superseded', 'error']),
+    );
+  });
+
+  it('includes core auth, Zero-Trust recovery, sharing, chat, voice, agent, and health contracts with response schemas', () => {
     const requiredRoutes: Array<[string, string]> = [
       ['/healthz', 'GET'],
       ['/readyz', 'GET'],
@@ -321,23 +430,34 @@ describe('Gateway API contracts — canonical snapshot integrity', () => {
       ['/v1/auth/login/recovery/verify', 'POST'],
       ['/v1/auth/refresh', 'POST'],
       ['/v1/auth/sessions', 'GET'],
+      ['/v1/auth/sessions/current/device-key', 'GET'],
+      ['/v1/auth/sessions/current/device-key', 'POST'],
       ['/v1/me/settings', 'GET'],
       ['/v1/me/settings', 'PATCH'],
       ['/v1/voice/reply-pref', 'GET'],
       ['/v1/voice/reply-pref', 'PUT'],
       ['/v1/voice/live', 'WEBSOCKET'],
+      ['/v1/voice/live/ticket', 'POST'],
       ['/v1/shares', 'GET'],
       ['/v1/shares', 'POST'],
       ['/v1/shares/{param}/accept', 'POST'],
       ['/v1/shares/{param}/decline', 'POST'],
       ['/v1/shares/{param}/link', 'POST'],
+      ['/v1/conversations', 'GET'],
+      ['/v1/conversations', 'POST'],
+      ['/v1/conversations/shared', 'GET'],
       ['/v1/chat/send', 'POST'],
       ['/v1/chat/stop', 'POST'],
       ['/v1/chat/projects', 'GET'],
       ['/v1/chat/projects', 'POST'],
+      ['/v1/chat/projects/{param}/members', 'GET'],
       ['/v1/agent/sessions', 'POST'],
       ['/v1/agent/sessions/{param}/inject', 'POST'],
       ['/v1/agent/sessions/{param}/drop', 'POST'],
+      ['/v1/agent/sessions/{param}/label', 'PATCH'],
+      ['/v1/agent/sessions/{param}/pending-steer', 'GET'],
+      ['/v1/agents/live-sessions', 'GET'],
+      ['/v1/agents/{param}/poke', 'POST'],
       ['/v1/confirmations/{param}/decide', 'POST'],
       ['/v1/confirmations/{param}/confirm', 'POST'],
       ['/v1/confirmations/{param}/reject', 'POST'],
@@ -347,6 +467,27 @@ describe('Gateway API contracts — canonical snapshot integrity', () => {
       const entry = snapshot.routes[routePath];
       expect(entry, `Missing canonical route ${routePath}`).toBeDefined();
       expect(entry.methods, `Route ${routePath} missing method ${method}`).toContain(method);
+    }
+
+    // Verify key REST routes carry responseSchema keys in snapshot v2
+    const routesExpectingResponseKeys: Array<[string, string, string[]]> = [
+      ['/v1/auth/me', 'GET', ['imperal_id', 'email', 'role']],
+      ['/v1/auth/sessions', 'GET', ['sessions']],
+      ['/v1/conversations', 'GET', ['conversations', 'owner_id', 'my_role']],
+      ['/v1/conversations/shared', 'GET', ['conversations']],
+      ['/v1/chat/send', 'POST', ['ok', 'assistant_message_id', 'message_id']],
+      ['/v1/shares', 'GET', ['shares']],
+      ['/v1/shares/{param}/link', 'POST', ['url']],
+      ['/v1/voice/stt', 'POST', ['text']],
+      ['/v1/agents/live-sessions', 'GET', ['sessions']],
+    ];
+    for (const [routePath, method, expectedKeys] of routesExpectingResponseKeys) {
+      const rs = snapshot.routes[routePath]?.operations?.[method]?.responseSchema;
+      expect(rs, `Missing responseSchema for ${method} ${routePath}`).toBeDefined();
+      const known = new Set([...(rs?.properties ?? []), ...(rs?.astReturnKeys ?? [])]);
+      for (const k of expectedKeys) {
+        expect(known.has(k), `${method} ${routePath} responseSchema missing canonical key "${k}" (known: ${[...known].join(', ')})`).toBe(true);
+      }
     }
   });
 });
@@ -620,6 +761,29 @@ describe('Gateway API contracts — runtime payload & response schema validation
     await api.injectAgentMessage('sess_42', 'status update please', 'steer_iid_1');
     assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[4], 'POST', '/v1/agent/sessions/{param}/inject');
 
+    gatewayFetchMock.mockResolvedValueOnce(
+      makeJsonResponse(200, {
+        ok: true,
+        session_id: 'coding-imp_u_1-abc',
+        label: 'Backend Worker',
+        vault_synced: true,
+      }),
+    );
+    const labelRes = await api.setAgentSessionLabel('coding-imp_u_1-abc', '  Backend\n\tWorker  ');
+    expect(labelRes).toEqual({
+      ok: true,
+      session_id: 'coding-imp_u_1-abc',
+      label: 'Backend Worker',
+      vault_synced: true,
+    });
+    const labelBody = assertRequestMatchesSnapshot(
+      snapshot,
+      gatewayFetchMock.mock.calls[5],
+      'PATCH',
+      '/v1/agent/sessions/{param}/label',
+    );
+    expect(labelBody).toEqual({ label: 'Backend Worker' });
+
     gatewayFetchMock.mockResolvedValueOnce(makeJsonResponse(201, { share: { id: 'sh_1' } }));
     const shareOk = await api.createShare({
       resource_type: 'agent',
@@ -629,7 +793,7 @@ describe('Gateway API contracts — runtime payload & response schema validation
       right: 'work',
     });
     expect(shareOk.ok).toBe(true);
-    assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[5], 'POST', '/v1/shares');
+    assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[6], 'POST', '/v1/shares');
 
     // Verify explicit 409 agent_not_synced contract from gateway Sharing update
     gatewayFetchMock.mockResolvedValueOnce(

@@ -82,6 +82,8 @@ pub struct StartTurnRequest {
     pub steer_iid: Option<String>,
     #[serde(default)]
     pub surface: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -148,6 +150,72 @@ fn run_endpoint(
 fn idle_pollers() -> &'static Mutex<HashMap<String, JoinHandle<()>>> {
     static POLLERS: OnceLock<Mutex<HashMap<String, JoinHandle<()>>>> = OnceLock::new();
     POLLERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn session_labels() -> &'static Mutex<HashMap<String, String>> {
+    static LABELS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    LABELS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn remember_session_label(session_id: &str, label: &str) {
+    let sid = session_id.trim();
+    let clean = label.trim();
+    if sid.is_empty() || clean.is_empty() {
+        return;
+    }
+    if let Ok(mut map) = session_labels().lock() {
+        map.insert(sid.to_string(), clean.chars().take(64).collect());
+    }
+}
+
+pub fn current_session_label(session_id: &str) -> Option<String> {
+    let sid = session_id.trim();
+    if sid.is_empty() {
+        return None;
+    }
+    session_labels()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(sid).cloned())
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn encode_query_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            _ => {
+                out.push_str(&format!("%{:02X}", b));
+            }
+        }
+    }
+    out
+}
+
+pub fn build_pending_steer_url(
+    gateway_url: &str,
+    session_id: &str,
+    ack: u8,
+    reader: &str,
+    caps: &str,
+    label: Option<&str>,
+) -> String {
+    let mut url = format!(
+        "{}/v1/agent/sessions/{}/pending-steer?ack={}&reader={}&caps={}",
+        gateway_url.trim_end_matches('/'),
+        session_id,
+        ack,
+        encode_query_component(reader),
+        encode_query_component(caps),
+    );
+    if let Some(lbl) = label.map(str::trim).filter(|s| !s.is_empty()) {
+        url.push_str("&label=");
+        url.push_str(&encode_query_component(lbl));
+    }
+    url
 }
 
 fn pending_confirms() -> &'static Mutex<HashMap<String, oneshot::Sender<ConfirmResponsePayload>>> {
@@ -432,12 +500,14 @@ async fn poll_inbox_once(
     gateway_url: &str,
     session_id: &str,
 ) -> Result<(bool, Option<Value>, Option<u16>), String> {
-    let url = format!(
-        "{}/v1/agent/sessions/{}/pending-steer?ack=1&reader={}&caps={}",
-        gateway_url.trim_end_matches('/'),
+    let label = current_session_label(session_id);
+    let url = build_pending_steer_url(
+        gateway_url,
         session_id,
-        late_reader(),
-        LATE_FINAL_CAP
+        1,
+        &late_reader(),
+        LATE_FINAL_CAP,
+        label.as_deref(),
     );
     let resp = match crate::gateway::send_authed_infallible(gateway_url, || {
         client.get(&url).header("Accept", "application/json")
@@ -456,6 +526,26 @@ async fn poll_inbox_once(
         return Err(format!("pending-steer HTTP {}", status));
     }
     let got = resp.json::<Value>().await.unwrap_or_else(|_| json!({}));
+    // Authoritative label convergence from gateway `pending-steer` (anti-clobber after remote rename)
+    if let Some(remote_label) = got
+        .get("label")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if label.as_deref() != Some(remote_label) {
+            remember_session_label(session_id, remote_label);
+            emit_agent_frame(
+                app,
+                json!({
+                    "session_id": session_id,
+                    "type": "label_updated",
+                    "label": remote_label,
+                }),
+                session_id,
+            );
+        }
+    }
     let items = got
         .get("items")
         .and_then(|v| v.as_array())
@@ -1329,7 +1419,7 @@ pub async fn start_agent_turn(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("desktop");
+        .unwrap_or_else(|| crate::gateway::runtime_surface());
     let mut body = json!({
         "user_id": imperal_id,
         "task": composed_task,
@@ -1391,6 +1481,9 @@ pub async fn start_agent_turn(
         .and_then(|v| v.as_str())
         .ok_or_else(|| "Gateway response missing session_id".to_string())?
         .to_string();
+    if let Some(lbl) = req.label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        remember_session_label(&session_id, lbl);
+    }
     let start_id = resp_val
         .get("last_id")
         .and_then(|v| v.as_str())
@@ -2322,6 +2415,66 @@ pub async fn set_agent_tier(
     let url = format!("{}/v1/agent/sessions/{}/tier", gw, sid);
     let (status, _) = post_gateway_json(&client, &gw, &url, &json!({ "tier": tier })).await?;
     Ok((200..300).contains(&status))
+}
+
+/// Syncs a coding/agent session's canonical display label via the authoritative gateway route
+/// `PATCH /v1/agent/sessions/{session_id}/label` (`{"label": "<1..64 chars>"}`) so every
+/// surface (Mac, Linux, Mobile, Web) converges immediately with anti-clobber protection.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_agent_session_label(
+    session_id: Option<String>,
+    run_id: Option<String>,
+    label: String,
+) -> Result<bool, String> {
+    let sid = session_id.or(run_id).unwrap_or_default();
+    let sid = sid.trim().to_string();
+    if sid.is_empty() {
+        return Ok(false);
+    }
+    // Mirror gateway `sanitize_label`: strip control chars, collapse whitespace, enforce 64-char ceiling.
+    let collapsed: String = label
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let clean: String = collapsed.chars().take(64).collect();
+    if clean.is_empty() {
+        return Ok(false);
+    }
+    remember_session_label(&sid, &clean);
+    let settings = settings_store::load_settings_sync();
+    let (gw, _) = run_endpoint(&sid, &settings.gateway_url);
+    if crate::gateway::ensure_signed_in(&gw).await.is_err() {
+        return Ok(false);
+    }
+    let client = crate::gateway::http_client_with_timeout(10)?;
+    let url = format!("{}/v1/agent/sessions/{}/label", gw, sid);
+    let body = json!({ "label": clean });
+    let resp = crate::gateway::send_authed_infallible(&gw, || {
+        client
+            .patch(&url)
+            .header("Accept", "application/json")
+            .json(&body)
+    })
+    .await;
+    if let Ok(r) = resp {
+        if r.status().is_success() {
+            if let Ok(v) = r.json::<Value>().await {
+                if let Some(server_label) = v
+                    .get("label")
+                    .and_then(|x| x.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    remember_session_label(&sid, server_label);
+                }
+            }
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

@@ -99,6 +99,43 @@ pub(crate) fn agent_poke_of(frame: &Value) -> Option<Value> {
     Some(out)
 }
 
+/// Canonical remote rename notification from `GET /v1/events/stream` (`PATCH /v1/agent/sessions/{session_id}/label`):
+/// emitted as `scope="agents", action="label_updated", data={"session_id", "label", "vault_synced"}`.
+pub(crate) fn agent_label_updated_of(frame: &Value) -> Option<Value> {
+    let scope = frame.get("scope").and_then(Value::as_str);
+    let action = frame.get("action").and_then(Value::as_str);
+    let kind = frame.get("type").and_then(Value::as_str);
+    let is_label = (scope == Some("agents") && action == Some("label_updated"))
+        || action == Some("agents.label_updated")
+        || kind == Some("agents.label_updated");
+    if !is_label {
+        return None;
+    }
+    let data = frame
+        .get("data")
+        .filter(|v| v.is_object())
+        .unwrap_or(frame);
+    let session_id = data
+        .get("session_id")
+        .or_else(|| frame.get("id"))
+        .or_else(|| frame.get("session_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let label = data
+        .get("label")
+        .or_else(|| frame.get("label"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let mut out = data.clone();
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("session_id".to_string(), Value::String(session_id.to_string()));
+        obj.insert("label".to_string(), Value::String(label.to_string()));
+    }
+    Some(out)
+}
+
 async fn read_once(app: &AppHandle) -> Result<(), String> {
     let client = build_sse_http_client()?;
     let mut resp = crate::gateway::send_authed(|gw| {
@@ -133,6 +170,8 @@ async fn read_once(app: &AppHandle) -> Result<(), String> {
                             let _ = app.emit("hub_notifications", serde_json::json!({ "action": action, "data": data }));
                         } else if let Some(poke) = agent_poke_of(&frame) {
                             let _ = app.emit("hub_agent_poke", poke);
+                        } else if let Some(label_ev) = agent_label_updated_of(&frame) {
+                            let _ = app.emit("hub_agent_label_updated", label_ev);
                         }
                     }
                 }
@@ -181,7 +220,35 @@ pub async fn hub_events_stop() -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{agent_poke_of, device_key_pending_of, notifications_of, sign_in_request_of, usage_charged_of};
+    use super::{
+        agent_label_updated_of, agent_poke_of, device_key_pending_of, notifications_of,
+        sign_in_request_of, usage_charged_of,
+    };
+
+    #[test]
+    fn agent_label_updated_passes_canonical_and_flat_forms() {
+        let scoped = json!({
+            "scope": "agents",
+            "action": "label_updated",
+            "id": "coding-u1-abc",
+            "data": {"session_id": "coding-u1-abc", "label": "Frontend Sister", "vault_synced": true}
+        });
+        let got = agent_label_updated_of(&scoped).expect("canonical scope=agents action=label_updated");
+        assert_eq!(got.get("session_id").and_then(|v| v.as_str()), Some("coding-u1-abc"));
+        assert_eq!(got.get("label").and_then(|v| v.as_str()), Some("Frontend Sister"));
+
+        let flat = json!({
+            "type": "agents.label_updated",
+            "id": "mcp-u1-xyz",
+            "label": "Design Tokens"
+        });
+        let got2 = agent_label_updated_of(&flat).expect("flat type=agents.label_updated");
+        assert_eq!(got2.get("session_id").and_then(|v| v.as_str()), Some("mcp-u1-xyz"));
+        assert_eq!(got2.get("label").and_then(|v| v.as_str()), Some("Design Tokens"));
+
+        assert!(agent_label_updated_of(&json!({"scope": "agents", "action": "label_updated", "data": {"session_id": "s1", "label": "   "}})).is_none());
+        assert!(agent_label_updated_of(&json!({"scope": "agents", "action": "poke", "data": {"session_id": "s1", "label": "X"}})).is_none());
+    }
 
     #[test]
     fn agent_poke_passes_canonical_and_flat_forms_with_normalized_session_id() {

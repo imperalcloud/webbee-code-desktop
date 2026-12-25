@@ -18,7 +18,7 @@
 import { api } from '../../lib/api';
 import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
 
-export type ChatProjectRole = 'owner' | 'editor' | 'viewer';
+export type ChatProjectRole = 'owner' | 'manager' | 'decider' | 'editor' | 'viewer';
 
 export interface ChatProject {
   id: string;
@@ -117,9 +117,20 @@ export function normalizeChatProject(raw: unknown): ChatProject | null {
       ? item.updated_at.trim()
       : createdRaw;
 
-  const roleRaw = typeof item.role === 'string' ? item.role.trim().toLowerCase() : '';
+  const roleRaw =
+    typeof item.my_role === 'string' && item.my_role.trim()
+      ? item.my_role.trim().toLowerCase()
+      : typeof item.role === 'string'
+        ? item.role.trim().toLowerCase()
+        : '';
   const role: ChatProjectRole =
-    roleRaw === 'editor' || roleRaw === 'viewer' ? roleRaw : 'owner';
+    roleRaw === 'owner' ||
+    roleRaw === 'manager' ||
+    roleRaw === 'decider' ||
+    roleRaw === 'editor' ||
+    roleRaw === 'viewer'
+      ? roleRaw
+      : 'owner';
 
   const project: ChatProject = {
     id,

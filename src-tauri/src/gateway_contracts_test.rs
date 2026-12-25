@@ -236,6 +236,78 @@ fn load_snapshot_routes() -> BTreeMap<String, (BTreeSet<String>, BTreeSet<String
 
 #[test]
 fn snapshot_contains_required_canonical_gateway_routes() {
+    let root: Value =
+        serde_json::from_str(SNAPSHOT_JSON).expect("gateway-contracts.snapshot.json must be valid JSON");
+    assert_eq!(
+        root.get("schemaVersion").and_then(|v| v.as_u64()),
+        Some(2),
+        "Expected gateway-contracts.snapshot.json schemaVersion == 2"
+    );
+    let door_types = root
+        .pointer("/stats/doorTypes")
+        .and_then(|v| v.as_object())
+        .expect("snapshot v2 must contain stats.doorTypes");
+    assert!(door_types.get("rest").and_then(|v| v.as_u64()).unwrap_or(0) >= 400);
+    assert!(door_types.get("sse").and_then(|v| v.as_u64()).unwrap_or(0) >= 5);
+    assert!(door_types.get("websocket").and_then(|v| v.as_u64()).unwrap_or(0) >= 1);
+    assert!(
+        root.pointer("/stats/operationsWithResponseSchema")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+            >= 250,
+        "Expected >= 250 operations with responseSchema in snapshot v2"
+    );
+    assert!(
+        root.get("enums").and_then(|v| v.as_object()).map(|o| o.len()).unwrap_or(0) >= 12,
+        "Expected >= 12 canonical enums in snapshot v2 (including surface & agent category allowlists)"
+    );
+    let chat_surfaces: Vec<&str> = root
+        .pointer("/enums/chat_surface")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default();
+    let rt_surface = crate::gateway::runtime_surface();
+    assert!(
+        chat_surfaces.contains(&rt_surface),
+        "Rust runtime_surface() '{}' must exist in snapshot enums.chat_surface ({:?})",
+        rt_surface,
+        chat_surfaces
+    );
+    let hub_events: Vec<&str> = root
+        .pointer("/routes/~1v1~1events~1stream/operations/GET/serverEvents")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default();
+    assert!(
+        hub_events.contains(&"agents.label_updated"),
+        "Snapshot /v1/events/stream must include canonical event agents.label_updated"
+    );
+    assert!(
+        root.get("busEvents").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0) >= 10,
+        "Expected >= 10 canonical busEvents in snapshot v2"
+    );
+
+    // Verify canonical SSE & WebSocket door types in snapshot v2
+    for (door_path, expected_door) in [
+        ("/v1/voice/live", "websocket"),
+        ("/v1/events/stream", "sse"),
+        ("/v1/chat/turn/{param}/stream", "sse"),
+        ("/v1/agent/sessions/{param}/stream", "sse"),
+    ] {
+        let actual_door = root
+            .get("routes")
+            .and_then(|r| r.get(door_path))
+            .and_then(|e| e.get("doorType"))
+            .and_then(|d| d.as_str());
+        assert_eq!(
+            actual_door,
+            Some(expected_door),
+            "Snapshot route {} must declare doorType={}",
+            door_path,
+            expected_door
+        );
+    }
+
     let routes = load_snapshot_routes();
     assert!(
         routes.len() >= 400,
@@ -250,12 +322,22 @@ fn snapshot_contains_required_canonical_gateway_routes() {
         ("/v1/auth/login/recovery/verify", "POST"),
         ("/v1/auth/refresh", "POST"),
         ("/v1/auth/me", "GET"),
+        ("/v1/auth/sessions/current/device-key", "GET"),
+        ("/v1/auth/sessions/current/device-key", "POST"),
         ("/v1/me/settings", "GET"),
         ("/v1/me/settings", "PATCH"),
         ("/v1/voice/reply-pref", "GET"),
         ("/v1/voice/reply-pref", "PUT"),
         ("/v1/voice/live", "WEBSOCKET"),
+        ("/v1/voice/live/ticket", "POST"),
+        ("/v1/conversations", "GET"),
+        ("/v1/conversations/shared", "GET"),
+        ("/v1/chat/projects/{param}/members", "GET"),
         ("/v1/agent/sessions/{param}/inject", "POST"),
+        ("/v1/agent/sessions/{param}/label", "PATCH"),
+        ("/v1/agent/sessions/{param}/pending-steer", "GET"),
+        ("/v1/agents/live-sessions", "GET"),
+        ("/v1/agents/{param}/poke", "POST"),
         ("/v1/shares", "GET"),
         ("/v1/shares", "POST"),
         ("/healthz", "GET"),
@@ -280,6 +362,29 @@ fn snapshot_contains_required_canonical_gateway_routes() {
             dead
         );
     }
+}
+
+#[test]
+fn parse_conversation_preserves_shared_project_gateway_contract_fields() {
+    let raw = serde_json::json!({
+        "id": "conv_shared_1",
+        "title": "W-panel rollout",
+        "project_id": "proj_wpanel",
+        "owner_id": "imp_u_owner",
+        "my_role": "work",
+        "via": "project",
+        "share_id": "sh_123",
+        "primary_surface": "desktop",
+        "updated_at": "2026-12-25T06:00:00Z"
+    });
+    let conv = crate::rooms::parse_conversation_for_test(&raw)
+        .expect("shared conversation payload must parse");
+    assert_eq!(conv.id, "conv_shared_1");
+    assert_eq!(conv.project_id.as_deref(), Some("proj_wpanel"));
+    assert_eq!(conv.owner_id.as_deref(), Some("imp_u_owner"));
+    assert_eq!(conv.my_role.as_deref(), Some("work"));
+    assert_eq!(conv.via.as_deref(), Some("project"));
+    assert_eq!(conv.share_id.as_deref(), Some("sh_123"));
 }
 
 #[test]

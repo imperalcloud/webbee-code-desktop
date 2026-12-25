@@ -1,5 +1,6 @@
 import type { ConversationSummary, RoomGroup } from '@imperal/ui-kit/work';
 import { tx } from './i18n';
+import { classifySurfaceGroup, normalizeGatewaySurface } from './surfaces';
 
 export type CanonicalChannelKind =
   | 'agents'
@@ -71,98 +72,81 @@ export function classifyConversationChannel(conv: Partial<ConversationSummary> &
     };
   }
 
-  const surface = (strVal(conv.surface) || strVal(conv.primary_surface) || strVal(conv.source)).toLowerCase();
-  const kind = (strVal(conv.kind) || strVal(conv.type)).toLowerCase();
+  const rawSurface = strVal(conv.surface) || strVal(conv.primary_surface) || strVal(conv.source);
+  const rawKind = strVal(conv.kind) || strVal(conv.type);
+  const group = classifySurfaceGroup(rawSurface, {
+    conversationId: strVal(conv.id),
+    kind: rawKind,
+  });
 
   // an agent's own thread (an MCP session's conversation is "mcp-<user>-<tail>"): its own group, not "Other"
   // (owner 12-14: "the agents' chats and the others must be told apart")
-  if (strVal(conv.id).startsWith('mcp-') || ['mcp', 'agent', 'external-agent'].includes(surface) || kind === 'mcp') {
-    return {
-      id: 'room_agents',
-      name: tx('channelGroups.agents'),
-      kind: 'agents',
-      order: CHANNEL_ORDER.agents,
-    };
+  switch (group) {
+    case 'agents':
+      return {
+        id: 'room_agents',
+        name: tx('channelGroups.agents'),
+        kind: 'agents',
+        order: CHANNEL_ORDER.agents,
+      };
+    case 'automation':
+      return {
+        id: 'room_automations',
+        name: tx('channelGroups.automations'),
+        kind: 'automation',
+        order: CHANNEL_ORDER.automation,
+      };
+    case 'terminal':
+      return {
+        id: 'room_terminal',
+        name: tx('channelGroups.terminal'),
+        kind: 'terminal',
+        order: CHANNEL_ORDER.terminal,
+      };
+    case 'desktop':
+      return {
+        id: 'room_desktop',
+        name: tx('channelGroups.desktop'),
+        kind: 'desktop',
+        order: CHANNEL_ORDER.desktop,
+      };
+    case 'panel':
+      return {
+        id: 'room_panel',
+        name: tx('channelGroups.panel'),
+        kind: 'panel',
+        order: CHANNEL_ORDER.panel,
+      };
+    case 'telegram':
+      return {
+        id: 'room_telegram',
+        name: 'Telegram',
+        kind: 'telegram',
+        order: CHANNEL_ORDER.telegram,
+      };
+    case 'ios':
+    case 'watch':
+      return {
+        id: 'channel:ios',
+        name: group === 'watch' ? 'Apple Watch' : 'iPhone',
+        kind: 'ios',
+        order: CHANNEL_ORDER.ios,
+      };
+    case 'android':
+      return {
+        id: 'channel:mobile',
+        name: 'Android',
+        kind: 'mobile',
+        order: CHANNEL_ORDER.mobile,
+      };
+    default:
+      return {
+        id: 'room_general',
+        name: tx('channelGroups.other'),
+        kind: 'general',
+        order: CHANNEL_ORDER.general,
+      };
   }
-
-  if (kind === 'automation' || ['background', 'automation', 'cron', 'scheduler'].includes(surface)) {
-    return {
-      id: 'room_automations',
-      name: tx('channelGroups.automations'),
-      kind: 'automation',
-      order: CHANNEL_ORDER.automation,
-    };
-  }
-
-  if (['terminal', 'cli', 'code', 'webbee-code', 'webbee_code'].includes(surface)) {
-    return {
-      id: 'room_terminal',
-      name: tx('channelGroups.terminal'),
-      kind: 'terminal',
-      order: CHANNEL_ORDER.terminal,
-    };
-  }
-
-  if (['desktop', 'webbee-desktop', 'webbee_desktop', 'macos', 'windows', 'linux'].includes(surface)) {
-    return {
-      id: 'room_desktop',
-      name: tx('channelGroups.desktop'),
-      kind: 'desktop',
-      order: CHANNEL_ORDER.desktop,
-    };
-  }
-
-  if (['web-panel', 'web_panel', 'panel', 'web'].includes(surface)) {
-    return {
-      id: 'room_panel',
-      name: tx('channelGroups.panel'),
-      kind: 'panel',
-      order: CHANNEL_ORDER.panel,
-    };
-  }
-
-  if (['telegram', 'tg', 'telegram-bot'].includes(surface)) {
-    return {
-      id: 'room_telegram',
-      name: 'Telegram',
-      kind: 'telegram',
-      order: CHANNEL_ORDER.telegram,
-    };
-  }
-
-  if (
-    surface === 'ios' ||
-    surface === 'ios-phone' ||
-    surface === 'ios-pad' ||
-    surface === 'ios-watch' ||
-    surface === 'watchos'
-  ) {
-    return {
-      id: 'channel:ios',
-      name: 'iPhone',
-      kind: 'ios',
-      order: CHANNEL_ORDER.ios,
-    };
-  }
-  if (
-    surface === 'android' ||
-    surface === 'android-phone' ||
-    surface === 'mobile'
-  ) {
-    return {
-      id: 'channel:mobile',
-      name: 'Android',
-      kind: 'mobile',
-      order: CHANNEL_ORDER.mobile,
-    };
-  }
-
-  return {
-    id: 'room_general',
-    name: tx('channelGroups.other'),
-    kind: 'general',
-    order: CHANNEL_ORDER.general,
-  };
 }
 
 /**
@@ -237,28 +221,40 @@ export function buildChannelGroups(
  * never as a generic "mobile" or "phone".
  */
 export function formatSurfaceBadge(surface: string | null | undefined): string {
-  const s = (surface || '').trim().toLowerCase();
-  if (!s) return '';
-  if (s === 'ios' || s === 'ios-phone' || s === 'ios-pad' || s === 'iphone' || s === 'ipad') {
+  const norm = normalizeGatewaySurface(surface);
+  if (!norm) return '';
+  if (norm === 'ios' || norm === 'ios-phone' || norm === 'ios-ipad') {
     return 'iOS';
   }
-  if (s === 'ios-watch' || s === 'watchos' || s === 'apple-watch') {
+  if (norm === 'ios-watch' || norm === 'watch') {
     return 'Apple Watch';
   }
-  if (s === 'android' || s === 'android-phone') {
+  if (norm === 'android' || norm === 'android-phone') {
     return 'Android';
   }
-  if (s === 'web-panel' || s === 'panel' || s === 'web') {
+  if (norm === 'web-panel') {
     return tx('channelGroups.panel');
   }
-  if (s === 'desktop' || s === 'macos' || s === 'windows' || s === 'linux') {
+  if (norm === 'desktop') {
     return tx('channelGroups.desktop');
   }
-  if (s === 'telegram' || s === 'tg' || s === 'telegram-bot') {
+  if (norm === 'telegram') {
     return 'Telegram';
   }
-  if (s === 'terminal' || s === 'cli' || s === 'webbee-code' || s === 'mcp') {
+  if (norm === 'mcp') {
+    return tx('channelGroups.agents');
+  }
+  if (norm === 'terminal') {
     return tx('channelGroups.terminal');
+  }
+  if (norm === 'background') {
+    return tx('channelGroups.automations');
+  }
+  if (norm === 'discord') {
+    return 'Discord';
+  }
+  if (norm === 'api') {
+    return 'API';
   }
   return surface ? surface.trim() : '';
 }

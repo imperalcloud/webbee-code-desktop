@@ -191,10 +191,10 @@ describe('VerificationApiClient', () => {
     } catch (err) {
       expect(seenUrl).toBe('https://auth.imperal.io/v1/confirmations/cnf_42/decide');
       expect(seenBody).toEqual({
-        confirmation_id: 'cnf_42',
         decision: 'reject',
         action_id: 'act_9',
       });
+      expect(seenBody).not.toHaveProperty('confirmation_id');
       expect(seenBody).not.toHaveProperty('step');
       expect(err).toBeInstanceOf(VerificationApiError);
       expect((err as VerificationApiError).isAlreadyResolved).toBe(true);
@@ -235,12 +235,13 @@ describe('VerificationApiClient', () => {
     expect(answered.ok).toBe(true);
     expect(answered.status).toBe('answered');
     expect(requests[0].body).toEqual({
-      confirmation_id: 'cnf_ans',
       decision: 'answer',
       action_id: 'act_q1',
-      answer: 'Proceed with main branch',
+      text: 'Proceed with main branch',
       device_assertion: 'dev_sig_macos_1',
     });
+    expect(requests[0].body).not.toHaveProperty('confirmation_id');
+    expect(requests[0].body).not.toHaveProperty('answer');
     expect(requests[0].body).not.toHaveProperty('step');
 
     const fallback = await client.decideConfirmation('cnf_legacy', 'approve');
@@ -604,7 +605,7 @@ describe('enriched GET /v1/agents/live-sessions SSoT contract (locality, activit
       is_local_device: true,
       location_label: 'This Mac',
       state: 'wait',
-      activity_state: 'waiting_user',
+      activity_state: 'waiting',
       current_activity: 'Waiting for deploy approval',
       machine_id: 'a1b2c3d4e5f64789abcd0123456789ef',
       project: 'webbee-code-desktop',

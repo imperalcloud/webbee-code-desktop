@@ -88,21 +88,18 @@ fn build_proxy_request(
 ) -> reqwest::RequestBuilder {
     let mut builder = client.request(method.clone(), url.clone());
     for (k, v) in headers {
-        // Strip host, content-length, and any caller-supplied auth header —
-        // `crate::gateway` is the single place that attaches Bearer tokens.
+        // Strip host, content-length, caller-supplied auth header, and surface headers —
+        // `crate::gateway::attach_standard_headers` is the single canonical source of
+        // Bearer tokens and `X-Imperal-Surface` / `X-Surface` (prevents duplicate headers).
         if k.eq_ignore_ascii_case("host")
             || k.eq_ignore_ascii_case("content-length")
             || k.eq_ignore_ascii_case("authorization")
+            || k.eq_ignore_ascii_case("x-imperal-surface")
+            || k.eq_ignore_ascii_case("x-surface")
         {
             continue;
         }
         builder = builder.header(k.as_str(), v.as_str());
-    }
-    #[cfg(target_os = "ios")]
-    {
-        if !headers.keys().any(|k| k.eq_ignore_ascii_case("x-imperal-surface")) {
-            builder = builder.header("X-Imperal-Surface", "ios");
-        }
     }
     if let Some(bytes) = body_bytes {
         builder = builder.body(bytes.to_vec());

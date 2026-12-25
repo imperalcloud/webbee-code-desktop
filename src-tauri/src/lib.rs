@@ -202,6 +202,7 @@ pub fn run() {
             agent::stop_agent_turn,
             agent::set_agent_mode,
             agent::set_agent_tier,
+            agent::set_agent_session_label,
         ])
         .setup(|app| {
             keychain::set_app_handle(app.handle().clone());

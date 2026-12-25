@@ -920,20 +920,10 @@ class ApiClient {
     if (cleanPid) {
       body.project_id = cleanPid;
     }
-    try {
-      return await this.request('/v1/conversations', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
-    } catch (err) {
-      if (cleanPid && err instanceof ApiRequestError && err.status === 422) {
-        return this.request('/v1/conversations', {
-          method: 'POST',
-          body: JSON.stringify({ title, primary_surface: getClientSurface() }),
-        });
-      }
-      throw err;
-    }
+    return this.request('/v1/conversations', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   }
 
   async sendChatMessage(params: {
@@ -1333,6 +1323,45 @@ class ApiClient {
     return Boolean(res?.ok);
   }
 
+  /**
+   * Syncs an agent session's canonical display label via `PATCH /v1/agent/sessions/{session_id}/label`
+   * (`SessionLabelPatch`: `{ label: 1..64 printable chars }`) so all surfaces converge immediately.
+   */
+  async setAgentSessionLabel(
+    sessionId: string,
+    label: string
+  ): Promise<{ ok: boolean; session_id: string; label: string; vault_synced?: boolean }> {
+    const sid = sessionId.trim();
+    if (!sid) {
+      throw new Error('session_id is required');
+    }
+    const cleanLabel = label
+      .replace(/[\u0000-\u001F\u007F]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 64);
+    if (!cleanLabel) {
+      throw new Error('label must contain non-empty printable text');
+    }
+    const res = await this.request<{
+      ok?: boolean;
+      session_id?: string;
+      label?: string;
+      vault_synced?: boolean;
+    }>(`/v1/agent/sessions/${encodeURIComponent(sid)}/label`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: cleanLabel }),
+      silent: true,
+    });
+    return {
+      ok: Boolean(res?.ok ?? true),
+      session_id: typeof res?.session_id === 'string' && res.session_id.trim() ? res.session_id.trim() : sid,
+      label: typeof res?.label === 'string' && res.label.trim() ? res.label.trim() : cleanLabel,
+      ...(typeof res?.vault_synced === 'boolean' ? { vault_synced: res.vault_synced } : {}),
+    };
+  }
+
   /** Takes back a message the running agent has not picked up yet (POST /v1/agent/sessions/{id}/drop). */
   async dropAgentMessage(sessionId: string, steerIid: string): Promise<boolean> {
     const res = await this.request<{ ok?: boolean }>(`/v1/agent/sessions/${encodeURIComponent(sessionId)}/drop`, {
@@ -1705,13 +1734,16 @@ class ApiClient {
     if (lang) qs.set('lang', lang);
     if (includeAll) qs.set('all', 'true');
     const data = await this.request<
-      MarketplaceCategoryCount[] | { categories?: MarketplaceCategoryCount[] }
+      | MarketplaceCategoryCount[]
+      | { categories?: MarketplaceCategoryCount[]; all_categories?: MarketplaceCategoryCount[] }
     >(`/v1/marketplace/categories?${qs.toString()}`);
     const list = Array.isArray(data)
       ? data
       : Array.isArray(data.categories)
         ? data.categories
-        : [];
+        : Array.isArray(data.all_categories)
+          ? data.all_categories
+          : [];
     return filterMarketplaceCategories(list);
   }
 
@@ -1842,11 +1874,14 @@ class ApiClient {
     return this.request('/v1/voice/voices');
   }
 
-  async getVoiceReplyPref(): Promise<{ reply_mode: string; voice?: string }> {
+  async getVoiceReplyPref(): Promise<{ reply_mode: string; voice_reply_mode?: 'off' | 'always' | 'when_spoken' | string; voice?: string }> {
     return this.request('/v1/voice/reply-pref');
   }
 
-  async setVoiceReplyPref(replyMode: string, _voice?: string): Promise<{ reply_mode: string; voice?: string }> {
+  async setVoiceReplyPref(
+    replyMode: string,
+    _voice?: string
+  ): Promise<{ reply_mode: string; voice_reply_mode?: 'off' | 'always' | 'when_spoken' | string; voice?: string }> {
     // Gateway PUT /v1/voice/reply-pref accepts on | off | always | when_spoken ("on" aliases "always").
     const normalized = replyMode.trim().toLowerCase();
     const gatewayMode =
@@ -1986,9 +2021,16 @@ class ApiClient {
     conversationId: string,
     patch: { title?: string; pinned?: boolean; archived?: boolean; project_id?: string | null }
   ): Promise<unknown> {
+    const payload: Record<string, unknown> = {};
+    if (patch.title !== undefined) payload.title = patch.title;
+    if (patch.pinned !== undefined) payload.pinned = patch.pinned;
+    if (patch.archived !== undefined) payload.archived = patch.archived;
+    if (patch.project_id !== undefined) {
+      payload.project_id = patch.project_id === null ? '' : patch.project_id;
+    }
     return this.request(`/v1/conversations/${encodeURIComponent(conversationId)}`, {
       method: 'PATCH',
-      body: JSON.stringify(patch),
+      body: JSON.stringify(payload),
     });
   }
 
@@ -2585,13 +2627,14 @@ class ApiClient {
     return normalized.sort((a, b) => Number(Boolean(b.is_current)) - Number(Boolean(a.is_current)));
   }
 
-  async revokeAuthSession(sessionId: string): Promise<{ ok: boolean; session_id: string }> {
+  async revokeAuthSession(sessionId: string): Promise<{ ok: boolean; session_id: string; status?: string }> {
     const id = sessionId.trim();
-    const res = await this.request<{ ok?: boolean; session_id?: string }>(
+    const res = await this.request<{ ok?: boolean; status?: string; session_id?: string }>(
       `/v1/auth/sessions/${encodeURIComponent(id)}/revoke`,
       { method: 'POST' }
     );
-    return { ok: res?.ok !== false, session_id: res?.session_id || id };
+    const ok = typeof res?.ok === 'boolean' ? res.ok : res?.status ? res.status === 'revoked' : true;
+    return { ok, session_id: res?.session_id || id, ...(res?.status ? { status: res.status } : {}) };
   }
 
   async revokeOtherAuthSessions(): Promise<{ ok: boolean; revoked_count?: number }> {

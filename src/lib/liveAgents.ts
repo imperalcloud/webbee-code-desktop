@@ -8,12 +8,14 @@
  * - Deterministic local-vs-cloud classification so sessions on THIS computer are NEVER duplicated in Cloud.
  */
 import { useEffect, useMemo, useState } from 'react';
-import type { OrchestraAgentSession } from '@imperal/ui-kit/work';
+import { isPersonChat, type OrchestraAgentSession } from '@imperal/ui-kit/work';
 import { getLocalMachineIdentity, type LocalMachineIdentity } from './deviceInfo';
 import { isTauriEnvironment } from './bridge';
 import { isPreviewRuntime } from './ui-helpers';
 
-export type LiveAgentCategory = 'mcp' | 'terminal' | 'desktop' | 'cloud' | 'shared';
+import { classifyGatewayAgentCategory, type GatewayAgentCategory } from './surfaces';
+
+export type LiveAgentCategory = GatewayAgentCategory;
 
 export const LIVE_AGENT_CATEGORIES: readonly LiveAgentCategory[] = [
   'desktop',
@@ -41,7 +43,7 @@ export interface LiveAgentProjectInfo {
 }
 
 export type LiveAgentLocality = 'local' | 'remote' | 'cloud';
-export type LiveAgentActivityState = 'working' | 'waiting_user' | 'idle';
+export type LiveAgentActivityState = 'working' | 'waiting' | 'waiting_user' | 'idle';
 
 export interface LiveAgentTandemPeer {
   session_id: string;
@@ -147,7 +149,7 @@ export function normalizeHostName(raw: string | null | undefined): string | null
   return cleaned || null;
 }
 
-/** Resolve any session/agent into one of the 5 canonical categories. */
+/** Resolve any session/agent into one of the 5 canonical categories (SSoT: src/lib/surfaces.ts). */
 export function resolveAgentCategory(session: Partial<RichLiveAgent> & {
   id?: string;
   session_id?: string;
@@ -156,63 +158,72 @@ export function resolveAgentCategory(session: Partial<RichLiveAgent> & {
   source?: string;
   mode?: string;
 }): LiveAgentCategory {
-  const explicit = (session.category || '').toLowerCase().trim();
-  if (
-    explicit === 'mcp' ||
-    explicit === 'terminal' ||
-    explicit === 'desktop' ||
-    explicit === 'cloud' ||
-    explicit === 'shared'
-  ) {
-    return explicit;
-  }
+  return classifyGatewayAgentCategory({
+    id: session.id,
+    session_id: session.session_id,
+    category: session.category,
+    surface: session.surface || session.source || session.kind,
+    deviceKind: session.device?.kind,
+    client: session.device?.client,
+    accessKind: session.access?.kind,
+    mode: session.mode,
+  });
+}
 
+/**
+ * True ONLY when a live session row represents a resource shared FROM another account.
+ * Never treats the user's own session (`access: { kind: 'own', right: 'owner', owner_id }`) as shared.
+ */
+export function isSharedLiveAgent(
+  session:
+    | (Partial<RichLiveAgent> & {
+        share_id?: string;
+        owner_id?: string;
+      })
+    | null
+    | undefined
+): boolean {
+  if (!session) return false;
+  const explicitCat = (session.category || '').toLowerCase().trim();
+  if (explicitCat === 'shared') return true;
   const accessKind = (session.access?.kind || '').toLowerCase().trim();
   if (accessKind === 'shared' || accessKind === 'delegated' || accessKind === 'team') {
-    return 'shared';
+    return true;
   }
-
-  const id = (session.id || session.session_id || '').toLowerCase();
-  const surface = (session.surface || session.device?.kind || session.kind || '').toLowerCase().trim();
-  const client = (session.device?.client || '').toLowerCase().trim();
-
-  if (
-    id.startsWith('mcp-') ||
-    surface === 'mcp' ||
-    surface.includes('mcp') ||
-    client.includes('mcp') ||
-    client.includes('claude') ||
-    client.includes('cursor')
-  ) {
-    return 'mcp';
+  if (accessKind === 'own' || accessKind === 'self' || accessKind === 'owner') {
+    return false;
   }
-
-  if (
-    surface.includes('terminal') ||
-    surface === 'cli' ||
-    surface === 'ssh' ||
-    client.includes('webbee-cli') ||
-    client === 'webbee'
-  ) {
-    return 'terminal';
+  if ((session.share_id || '').trim()) return true;
+  const right = (session.access?.right || '').toLowerCase().trim();
+  if (right && right !== 'owner') {
+    return Boolean((session.owner_id || session.access?.owner_id || '').trim());
   }
+  return false;
+}
 
-  if (
-    surface === 'desktop' ||
-    surface.includes('desktop') ||
-    surface === 'macos' ||
-    surface === 'windows' ||
-    surface === 'linux' ||
-    client.includes('desktop')
-  ) {
-    return 'desktop';
-  }
-
-  if (surface === 'shared' || (session.mode || '').toLowerCase() === 'shared') {
-    return 'shared';
-  }
-
-  return 'cloud';
+/**
+ * True when a live-sessions row is the user's own regular 1-on-1 Webbee chat
+ * (desktop/web-panel/telegram/ios/mobile), rather than a standalone coding/terminal/MCP/tandem/shared agent.
+ * Honors gateway's canonical `access.kind` so `access: { kind: 'own', right: 'owner' }` never turns a chat into a Cloud Agent.
+ */
+export function isPersonalWebbeeChat(
+  session:
+    | (Partial<RichLiveAgent> & {
+        id?: string;
+        session_id?: string;
+        kind?: string;
+        surface?: string;
+        source?: string;
+        mode?: string;
+      })
+    | null
+    | undefined
+): boolean {
+  if (!session) return false;
+  if (session.tandem || isSharedLiveAgent(session)) return false;
+  const category = resolveAgentCategory(session);
+  if (category !== 'cloud') return false;
+  return isPersonChat(session as Parameters<typeof isPersonChat>[0]);
 }
 
 const LOCAL_ELIGIBLE_CATEGORIES: ReadonlySet<LiveAgentCategory> = new Set([
@@ -473,15 +484,29 @@ export function buildTrayAgentsPayload(
     seen.add(id);
 
     const loc = classifyAgentLocation(agent, ctx);
-    const label = (agent.name || agent.title || id).trim();
+    const label = (
+      (agent as { label?: string }).label ||
+      agent.name ||
+      agent.title ||
+      id
+    ).trim();
+    const explicitlyIdle =
+      agent.busy === false || agent.activity_state === 'idle';
     const state: TrayAgentPayload['state'] =
-      agent.needs_user === true || agent.activity_state === 'waiting_user'
-        ? 'wait'
-        : agent.state === 'work' || agent.state === 'wait' || agent.state === 'fail'
-          ? agent.state
-          : agent.activity_state === 'working' || agent.busy === true
-            ? 'work'
-            : 'idle';
+      agent.state === 'fail'
+        ? 'fail'
+        : agent.needs_user === true ||
+            agent.activity_state === 'waiting' ||
+            agent.activity_state === 'waiting_user' ||
+            agent.state === 'wait'
+          ? 'wait'
+          : explicitlyIdle
+            ? 'idle'
+            : agent.activity_state === 'working' ||
+                agent.busy === true ||
+                agent.state === 'work'
+              ? 'work'
+              : 'idle';
     const project =
       (agent.projectInfo?.name || agent.project || agent.device?.repo_key || '').trim() || null;
     const task =

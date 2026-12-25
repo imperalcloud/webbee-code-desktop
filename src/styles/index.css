@@ -1333,6 +1333,10 @@
 .project-home-summary {
   max-width: 260px;
 }
+.ws-agent-env-badge {
+  border-radius: 9999px;
+  background-color: var(--imp-ws-bg-sidebar, var(--color-surface));
+}
 
 /* Smooth reveal when attaching a folder transforms simple chat composer into full Agent Prompt Field */
 @keyframes impComposerToolbarReveal {

@@ -6,7 +6,6 @@
  */
 
 import {
-  isPersonChat,
   type AutomationItem,
   type CloudShareRecord,
   type ConversationInfo,
@@ -17,7 +16,7 @@ import {
   type AgentSessionRuntimeState,
 } from '../features/conversations/agentSessionsStore';
 import type { ChatProject } from '../features/conversations/chatProjectsStore';
-import { resolveAgentCategory, type RichLiveAgent } from './liveAgents';
+import { isPersonalWebbeeChat, isSharedLiveAgent, type RichLiveAgent } from './liveAgents';
 import { parseRoutineDisplay } from './projectRoutines';
 import {
   WORKSPACE_PROJECT_GROUP_ORDER,
@@ -202,8 +201,7 @@ function inferProjectMemberCount(
 }
 
 function isNonAgentSharedEntry(live: RichLiveAgent, validProjectIds: ReadonlySet<string>): boolean {
-  const isShared = live.category === 'shared' || live.access?.kind === 'shared';
-  if (!isShared) return false;
+  if (!isSharedLiveAgent(live)) return false;
   const rtype = (
     live.resource_type ||
     (typeof live.limits?.resource_type === 'string' ? live.limits.resource_type : '') ||
@@ -300,6 +298,38 @@ export function buildWorkspaceSidebarModel(
   const seenAgentTails = new Set<string>();
   const agentConversationIds = new Set<string>();
 
+  // Index live gateway agents by every canonical identifier so local desktop agents
+  // stay 100% in sync with gateway-canonical labels (from /v1/agents/live-sessions)
+  // and gateway-resolved project_id across every machine and surface.
+  const liveAgentByKey = new Map<string, RichLiveAgent>();
+  const indexLiveKey = (raw: string | null | undefined, live: RichLiveAgent) => {
+    const trimmed = (raw || '').trim();
+    if (!trimmed) return;
+    if (!liveAgentByKey.has(trimmed)) liveAgentByKey.set(trimmed, live);
+    const tail = trimmed.split('-').pop() || '';
+    if (tail.length >= 8 && tail !== trimmed && !liveAgentByKey.has(tail)) {
+      liveAgentByKey.set(tail, live);
+    }
+  };
+  for (const live of input.liveAgents || []) {
+    indexLiveKey(readStr(live, 'session_id', 'id'), live);
+    indexLiveKey(readStr(live, 'conversation_id'), live);
+  }
+  const findMatchingLiveAgent = (keys: Array<string | null | undefined>): RichLiveAgent | undefined => {
+    for (const raw of keys) {
+      const trimmed = (raw || '').trim();
+      if (!trimmed) continue;
+      const direct = liveAgentByKey.get(trimmed);
+      if (direct) return direct;
+      const tail = trimmed.split('-').pop() || '';
+      if (tail.length >= 8 && tail !== trimmed) {
+        const byTail = liveAgentByKey.get(tail);
+        if (byTail) return byTail;
+      }
+    }
+    return undefined;
+  };
+
   const rememberAgentId = (rawId: string | null | undefined) => {
     const trimmed = (rawId || '').trim();
     if (!trimmed) return;
@@ -319,6 +349,13 @@ export function buildWorkspaceSidebarModel(
 
   for (const agent of input.localAgents) {
     const cloudId = agentCloudId(agent);
+    const matchedLive = findMatchingLiveAgent([
+      cloudId,
+      agent.remoteSessionId,
+      agent.activeRunId,
+      agent.conversationId,
+      agent.id,
+    ]);
     rememberAgentId(agent.id);
     rememberAgentId(agent.remoteSessionId);
     rememberAgentId(agent.activeRunId);
@@ -334,13 +371,14 @@ export function buildWorkspaceSidebarModel(
         (agent.remoteSessionId ? input.agentProjectMap?.[agent.remoteSessionId] : undefined) ||
         (agent.activeRunId ? input.agentProjectMap?.[agent.activeRunId] : undefined) ||
         (agent.conversationId ? input.conversationProjectMap?.[agent.conversationId] : undefined) ||
-        readStr(agent, 'projectId', 'project_id'),
+        readStr(agent, 'projectId', 'project_id') ||
+        (matchedLive ? readStr(matchedLive, 'project_id') : ''),
       validProjectIds
     );
     const isLocal = Boolean(agent.project?.path || agent.kind === 'local');
-    const isWorking = Boolean(agent.running);
     const hasError = Boolean(readStr(agent, 'lastError', 'error'));
     const hasWaiting = Boolean(agent.pendingConfirm);
+    const isWorking = Boolean(agent.running) && !hasWaiting && !hasError;
     const updatedAtMs = parseTimestampMs(readStr(agent, 'updatedAt', 'createdAt'));
     const sig = updatedAtMs ? String(updatedAtMs) : String(agent.timeline?.length || 0);
     const status = resolveStatusForItem(input, 'agent', agent.id, {
@@ -350,10 +388,27 @@ export function buildWorkspaceSidebarModel(
       resultSignature: sig,
     });
 
+    // Prefer the canonical gateway label when synced from /v1/agents/live-sessions
+    // so an agent renamed on another surface (Linux, Mac, Mobile) shows the identical name everywhere.
+    const liveCanonicalLabel = matchedLive ? readStr(matchedLive, 'label') : '';
+    const liveMatchedId = matchedLive ? readStr(matchedLive, 'session_id', 'id') : '';
+    const useLiveLabel =
+      Boolean(liveCanonicalLabel) &&
+      liveCanonicalLabel !== liveMatchedId &&
+      liveCanonicalLabel !== agent.id &&
+      !looksLikeGatewayFallbackTitle(liveCanonicalLabel);
+    const canonicalTitle = (
+      (useLiveLabel ? liveCanonicalLabel : '') ||
+      agent.title ||
+      (matchedLive ? readStr(matchedLive, 'title', 'name') : '') ||
+      agent.project?.name ||
+      'Agent'
+    ).trim();
+
     pushItem({
       id: agent.id,
       kind: 'agent',
-      title: (agent.title || agent.project?.name || 'Agent').trim(),
+      title: canonicalTitle,
       projectId,
       working: status.working,
       signal: status.signal,
@@ -375,9 +430,8 @@ export function buildWorkspaceSidebarModel(
     // Gateway /v1/agents/live-sessions includes incoming shares of all resource types (project/conversation/account/file):
     // only real agents belong in the Agents section; shared projects/conversations render in their own sections.
     if (isNonAgentSharedEntry(live, validProjectIds)) continue;
-    // Personal 1-on-1 Webbee chats (web/telegram/ios) belong in Chats, never duplicated as Agents.
-    const cat = resolveAgentCategory(live);
-    if (cat === 'cloud' && isPersonChat(live) && !live.tandem && !live.access) continue;
+    // Personal 1-on-1 Webbee chats (desktop/web/telegram/ios, even with access.kind='own') belong in Chats, never duplicated as Agents.
+    if (isPersonalWebbeeChat(live)) continue;
 
     rememberAgentId(id);
     if (convId) agentConversationIds.add(convId);
@@ -392,7 +446,6 @@ export function buildWorkspaceSidebarModel(
         validProjectIds
       ) ||
       (rawLivePid ? ensurePartialProject(rawLivePid, readStr(live.projectInfo, 'name') || undefined) : null);
-    const isWorking = Boolean(live.busy || live.activity_state === 'working' || live.state === 'work');
     const rawStatus = readStr(live, 'status').toLowerCase();
     const hasError =
       live.state === 'fail' ||
@@ -400,10 +453,30 @@ export function buildWorkspaceSidebarModel(
       rawStatus === 'failed' ||
       rawStatus === 'stopped';
     const hasWaiting = Boolean(
-      live.state === 'wait' ||
+      live.needs_user ||
+        live.activity_state === 'waiting' ||
+        live.activity_state === 'waiting_user' ||
+        live.state === 'wait' ||
+        rawStatus === 'parked' ||
         live.need?.trim() ||
         (live as unknown as Record<string, unknown>).pending_consent
     );
+    // Gateway sets busy=true for BOTH running and parked sessions (live_agents.py:397),
+    // and busy=false + activity_state='idle' for open idle terminals/tabs.
+    // An open idle tab or parked/waiting session must never show as actively working.
+    const isExplicitlyWorking =
+      live.activity_state === 'working' || rawStatus === 'running';
+    const isExplicitlyIdle =
+      live.activity_state === 'idle' ||
+      rawStatus === 'idle' ||
+      rawStatus === 'done' ||
+      live.state === 'idle' ||
+      (live.busy === false && !isExplicitlyWorking);
+    const isWorking =
+      !hasWaiting &&
+      !hasError &&
+      !isExplicitlyIdle &&
+      (isExplicitlyWorking || live.state === 'work' || Boolean(live.busy));
     const updatedAtMs = parseTimestampMs(readStr(live, 'updated_at', 'last_active_at'));
     const sig = updatedAtMs ? String(updatedAtMs) : readStr(live, 'step', 'summary', 'need');
     const status = resolveStatusForItem(input, 'agent', id, {

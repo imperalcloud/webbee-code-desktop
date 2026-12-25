@@ -144,6 +144,11 @@ fn first_non_empty_str(v: &Value, keys: &[&str]) -> Option<String> {
     None
 }
 
+#[cfg(test)]
+pub(crate) fn parse_conversation_for_test(v: &Value) -> Option<ConversationSummary> {
+    parse_conversation(v)
+}
+
 fn parse_conversation(v: &Value) -> Option<ConversationSummary> {
     let id = first_non_empty_str(v, &["id", "conversation_id"])?;
     let title = first_non_empty_str(v, &["title", "name"])
@@ -314,9 +319,18 @@ pub fn group_conversations_into_rooms(conversations: Vec<ConversationSummary>) -
                     "Automations".to_string(),
                     "automation".to_string(),
                 )
+            } else if conv.id.starts_with("mcp-")
+                || conv_kind == "mcp"
+                || matches!(surf.as_str(), "mcp" | "agent" | "external-agent")
+            {
+                (
+                    "room_agents".to_string(),
+                    "Agents".to_string(),
+                    "agents".to_string(),
+                )
             } else {
                 match surf.as_str() {
-                    "terminal" | "cli" | "code" | "webbee-code" | "webbee_code" => (
+                    "terminal" | "cli" | "code" | "webbee-code" | "webbee_code" | "ssh" => (
                         "room_terminal".to_string(),
                         "Terminal".to_string(),
                         "terminal".to_string(),
@@ -336,7 +350,8 @@ pub fn group_conversations_into_rooms(conversations: Vec<ConversationSummary>) -
                         "Telegram".to_string(),
                         "telegram".to_string(),
                     ),
-                    "ios-phone" | "ios-pad" | "ios" | "android" | "mobile" | "watchos" => (
+                    "ios-phone" | "ios-ipad" | "ios-pad" | "ios-watch" | "watch" | "watchos" | "ios"
+                    | "android" | "android-phone" | "mobile" => (
                         "room_mobile".to_string(),
                         "Mobile".to_string(),
                         "mobile".to_string(),
@@ -372,7 +387,7 @@ pub async fn list_rooms_and_conversations(
 ) -> Result<Vec<RoomGroup>, String> {
     let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
-    let lim = limit.unwrap_or(50).clamp(1, 200);
+    let lim = limit.unwrap_or(200).clamp(1, 200);
     let url = format!("{}/v1/conversations?limit={}", gw, lim);
 
     let resp = crate::gateway::send_authed_infallible(&gw, || {
@@ -398,7 +413,7 @@ pub async fn list_rooms_and_conversations(
 
     // Also include incoming shared conversations (individual chats, shared-project chats, and
     // account-scoped shares) from GET /v1/conversations/shared (gateway aab2116).
-    let shared_url = format!("{}/v1/conversations/shared", gw);
+    let shared_url = format!("{}/v1/conversations/shared?limit={}", gw, lim);
     if let Ok(shared_resp) = crate::gateway::send_authed_infallible(&gw, || {
         client.get(&shared_url).header("Accept", "application/json")
     })
@@ -556,21 +571,6 @@ pub fn validate_safe_id(value: &str, field: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn runtime_chat_surface() -> &'static str {
-    #[cfg(target_os = "ios")]
-    {
-        "ios"
-    }
-    #[cfg(target_os = "android")]
-    {
-        "android-phone"
-    }
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    {
-        "desktop"
-    }
-}
-
 fn is_unsupported_surface_400(status: u16, payload: &Value) -> bool {
     if status != 400 {
         return false;
@@ -589,7 +589,7 @@ pub fn build_desktop_create_conversation_payload(title: &str, project_id: Option
     obj.insert("title".to_string(), Value::String(title.to_string()));
     obj.insert(
         "primary_surface".to_string(),
-        Value::String(runtime_chat_surface().to_string()),
+        Value::String(crate::gateway::runtime_surface().to_string()),
     );
     if let Some(pid) = project_id.map(str::trim).filter(|s| !s.is_empty()) {
         obj.insert("project_id".to_string(), Value::String(pid.to_string()));
@@ -616,22 +616,11 @@ pub async fn create_conversation_with_status(
     }
     let body = build_desktop_create_conversation_payload(&title, clean_pid.as_deref());
 
-    let mut resp = crate::gateway::send_authed_raw(&gw, || {
+    let resp = crate::gateway::send_authed_raw(&gw, || {
         Ok(client.post(&url).json(&body))
     })
     .await
     .map_err(|e| format!("Failed to create conversation: {}", e))?;
-
-    // Soft compatibility before gateway rollout of `project_id` on POST /v1/conversations:
-    // if strict schema returns 422 while project_id was included, retry once without project_id.
-    if resp.status().as_u16() == 422 && clean_pid.is_some() {
-        let fallback_body = build_desktop_create_conversation_payload(&title, None);
-        resp = crate::gateway::send_authed_raw(&gw, || {
-            Ok(client.post(&url).json(&fallback_body))
-        })
-        .await
-        .map_err(|e| format!("Failed to create conversation: {}", e))?;
-    }
 
     let status = resp.status().as_u16();
     if !resp.status().is_success() {
@@ -705,7 +694,7 @@ pub fn build_desktop_chat_send_payload(
 ) -> Value {
     let mut body = json!({
         "text": text,
-        "surface": runtime_chat_surface(),
+        "surface": crate::gateway::runtime_surface(),
     });
     if let Some(obj) = body.as_object_mut() {
         if let Some(cid) = conversation_id
@@ -919,10 +908,7 @@ pub async fn chat_poll_turn_live(
     );
 
     let resp = crate::gateway::send_authed_raw(&gw, || {
-        Ok(client
-            .get(&url)
-            .header("Accept", "application/json")
-            .header("X-Imperal-Surface", runtime_chat_surface()))
+        Ok(client.get(&url).header("Accept", "application/json"))
     })
     .await
     .map_err(|e| format!("Failed to poll live turn: {}", e))?;
@@ -1070,10 +1056,7 @@ where
             gw, assistant_message_id, after
         );
         let mut resp = crate::gateway::send_authed_raw(gw, || {
-            Ok(client
-                .get(&url)
-                .header("Accept", "text/event-stream")
-                .header("X-Imperal-Surface", runtime_chat_surface()))
+            Ok(client.get(&url).header("Accept", "text/event-stream"))
         })
         .await
         .map_err(|e| format!("Failed to open /v1/chat/turn/{}/stream: {}", assistant_message_id, e))?;
@@ -1379,7 +1362,6 @@ pub async fn agent_start_session_stream(
                 .post(&url)
                 .header("Content-Type", "application/json")
                 .header("Accept", "text/event-stream, application/json")
-                .header("X-Imperal-Surface", runtime_chat_surface())
                 .json(&body))
         })
         .await;
@@ -1742,7 +1724,11 @@ pub fn build_update_conversation_payload(
         // "" = no project: the gateway's own value (it refused null with 400, spec 2026-12-12 section 4)
         payload.insert("project_id".to_string(), Value::String(String::new()));
     } else if let Some(pid) = project_id {
-        payload.insert("project_id".to_string(), pid);
+        if pid.is_null() {
+            payload.insert("project_id".to_string(), Value::String(String::new()));
+        } else {
+            payload.insert("project_id".to_string(), pid);
+        }
     }
     Value::Object(payload)
 }
@@ -2884,10 +2870,7 @@ pub async fn voice_list_voices(gateway_url: Option<String>) -> Result<Value, Str
     let client = build_http_client()?;
     let url = format!("{}/v1/voice/voices", gw);
     let resp = crate::gateway::send_authed_raw(&gw, || {
-        Ok(client
-            .get(&url)
-            .header("Accept", "application/json")
-            .header("X-Imperal-Surface", runtime_chat_surface()))
+        Ok(client.get(&url).header("Accept", "application/json"))
     })
     .await
     .map_err(|e| format!("Failed to load voices: {}", e))?;
@@ -2903,10 +2886,7 @@ pub async fn voice_get_reply_pref(gateway_url: Option<String>) -> Result<Value, 
     let client = build_http_client()?;
     let url = format!("{}/v1/voice/reply-pref", gw);
     let resp = crate::gateway::send_authed_raw(&gw, || {
-        Ok(client
-            .get(&url)
-            .header("Accept", "application/json")
-            .header("X-Imperal-Surface", runtime_chat_surface()))
+        Ok(client.get(&url).header("Accept", "application/json"))
     })
     .await
     .map_err(|e| format!("Failed to load voice reply preference: {}", e))?;
@@ -2919,26 +2899,21 @@ pub async fn voice_get_reply_pref(gateway_url: Option<String>) -> Result<Value, 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn voice_set_reply_pref(
     reply_mode: String,
-    voice: Option<String>,
+    _voice: Option<String>,
     gateway_url: Option<String>,
 ) -> Result<Value, String> {
     let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let url = format!("{}/v1/voice/reply-pref", gw);
-    let trimmed_mode = reply_mode.trim().to_string();
-    let mut body = json!({ "mode": trimmed_mode });
-    if let (Some(obj), Some(v)) = (body.as_object_mut(), voice) {
-        let trimmed = v.trim();
-        if !trimmed.is_empty() {
-            let safe_voice: String = trimmed.chars().take(40).collect();
-            obj.insert("voice".to_string(), Value::String(safe_voice));
-        }
-    }
+    // Gateway PUT /v1/voice/reply-pref (_ReplyPrefReq) accepts ONLY `{ mode }` with on | off | always | when_spoken.
+    let lower = reply_mode.trim().to_ascii_lowercase();
+    let trimmed_mode = match lower.as_str() {
+        "off" | "on" | "always" | "when_spoken" => lower,
+        _ => "off".to_string(),
+    };
+    let body = json!({ "mode": trimmed_mode });
     let mut resp = crate::gateway::send_authed_raw(&gw, || {
-        Ok(client
-            .put(&url)
-            .header("X-Imperal-Surface", runtime_chat_surface())
-            .json(&body))
+        Ok(client.put(&url).json(&body))
     })
     .await
     .map_err(|e| format!("Failed to update voice preference: {}", e))?;
@@ -2951,10 +2926,7 @@ pub async fn voice_set_reply_pref(
         if fallback_mode != trimmed_mode {
             let fallback_body = json!({ "mode": fallback_mode });
             resp = crate::gateway::send_authed_raw(&gw, || {
-                Ok(client
-                    .put(&url)
-                    .header("X-Imperal-Surface", runtime_chat_surface())
-                    .json(&fallback_body))
+                Ok(client.put(&url).json(&fallback_body))
             })
             .await
             .map_err(|e| format!("Failed to update voice preference: {}", e))?;
@@ -3020,7 +2992,6 @@ pub async fn voice_transcribe_audio(
             .post(&url)
             .header("Content-Type", &content_type)
             .header("Accept", "application/json")
-            .header("X-Imperal-Surface", runtime_chat_surface())
             .body(body.clone()))
     })
     .await
@@ -3123,10 +3094,7 @@ pub async fn voice_speak(
 
     let mut active_url = primary_url;
     let mut resp = crate::gateway::send_authed_raw(&gw, || {
-        Ok(client
-            .post(&active_url)
-            .header("X-Imperal-Surface", runtime_chat_surface())
-            .json(&payload_val))
+        Ok(client.post(&active_url).json(&payload_val))
     })
     .await
     .map_err(|e| format!("Voice speak request failed: {}", e))?;
@@ -3136,10 +3104,7 @@ pub async fn voice_speak(
             mark_speak_live_temporarily_disabled();
             active_url = fb_url;
             resp = crate::gateway::send_authed_raw(&gw, || {
-                Ok(client
-                    .post(&active_url)
-                    .header("X-Imperal-Surface", runtime_chat_surface())
-                    .json(&payload_val))
+                Ok(client.post(&active_url).json(&payload_val))
             })
             .await
             .map_err(|e| format!("Voice speak fallback request failed: {}", e))?;

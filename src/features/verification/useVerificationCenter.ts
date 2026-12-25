@@ -445,6 +445,7 @@ export function useVerificationCenter(
     if (!enabled || previewMode || !isSignedIn || !isTauriEnvironment()) return;
     let offKey: (() => void) | null = null;
     let offPoke: (() => void) | null = null;
+    let offLabel: (() => void) | null = null;
     let offNotif: (() => void) | null = null;
     let gone = false;
     void listenEvent('hub_device_key', () => void refresh()).then((u) => {
@@ -455,6 +456,10 @@ export function useVerificationCenter(
       if (gone) u();
       else offPoke = u;
     });
+    void listenEvent('hub_agent_label_updated', () => void refresh()).then((u) => {
+      if (gone) u();
+      else offLabel = u;
+    });
     void listenEvent('hub_notifications', () => void refresh()).then((u) => {
       if (gone) u();
       else offNotif = u;
@@ -463,6 +468,7 @@ export function useVerificationCenter(
       gone = true;
       offKey?.();
       offPoke?.();
+      offLabel?.();
       offNotif?.();
     };
   }, [enabled, isSignedIn, previewMode, refresh]);

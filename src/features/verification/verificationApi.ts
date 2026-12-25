@@ -506,8 +506,11 @@ function parseLiveAgentLocality(raw: unknown): LiveAgentLocality | undefined {
 
 function parseLiveAgentActivityState(raw: unknown): LiveAgentActivityState | undefined {
   const s = asString(raw)?.toLowerCase();
-  if (s === 'working' || s === 'waiting_user' || s === 'idle') {
+  if (s === 'working' || s === 'waiting' || s === 'idle') {
     return s;
+  }
+  if (s === 'waiting_user') {
+    return 'waiting';
   }
   return undefined;
 }
@@ -566,10 +569,15 @@ export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] 
     const activity_state = parseLiveAgentActivityState(obj.activity_state);
     const current_activity = asString(obj.current_activity);
     let state = normalizeAgentState(obj.state ?? obj.status);
-    if (needs_user === true || activity_state === 'waiting_user') {
+    if (needs_user === true || activity_state === 'waiting' || activity_state === 'waiting_user') {
       state = 'wait';
-    } else if ((busy === true || activity_state === 'working') && state === 'idle') {
+    } else if (
+      activity_state === 'working' ||
+      (busy === true && activity_state !== 'idle' && state === 'idle')
+    ) {
       state = 'work';
+    } else if (activity_state === 'idle' && state === 'work') {
+      state = 'idle';
     }
     const surface = asString(obj.surface) ?? (asString(obj.kind) === 'mcp' ? 'mcp' : undefined);
     const mode = asString(obj.mode) ?? asString(obj.role) ?? tandem?.role ?? asString(obj.kind);
@@ -697,7 +705,7 @@ export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] 
     out.push({
       id,
       name: asString(obj.name) ?? asString(obj.agent_name),
-      title: asString(obj.title) ?? asString(obj.label) ?? asString(obj.about),
+      title: asString(obj.label) ?? asString(obj.title) ?? asString(obj.about),
       surface,
       state,
       task:
@@ -773,18 +781,20 @@ export function mergeAgentSessions(
     // the live row is the fresher fact (owner 12-13: a working AI agent showed as waiting from its room record):
     // needs_user/wait, working or failed in the live list wins; otherwise the live state fills an idle one
     const mergedState =
-      live.needs_user === true || live.activity_state === "waiting_user"
+      live.needs_user === true || live.activity_state === "waiting"
         ? "wait"
-        : live.state === "work" || live.activity_state === "working"
+        : live.busy === true || live.activity_state === "working" || live.state === "work"
           ? "work"
-          : existing.state === "idle" && live.state !== "idle"
-            ? live.state
-            : existing.state;
+          : live.busy === false || live.activity_state === "idle"
+            ? "idle"
+            : existing.state === "idle" && live.state !== "idle"
+              ? live.state
+              : existing.state;
 
     byId.set(live.id, {
       ...existing,
-      name: existing.name ?? live.name,
-      title: existing.title ?? live.title,
+      name: live.name ?? existing.name,
+      title: live.title ?? existing.title,
       surface: live.surface ?? existing.surface,
       state: mergedState,
       task: live.task ?? existing.task,
@@ -951,14 +961,13 @@ export class VerificationApiClient {
           : 'reject';
 
     const payload: Record<string, unknown> = {
-      confirmation_id: id,
       decision: canonicalDecision,
     };
     if (options?.actionId?.trim()) {
       payload.action_id = options.actionId.trim();
     }
     if (options?.answer?.trim()) {
-      payload.answer = options.answer.trim();
+      payload.text = options.answer.trim();
     }
     if (options?.deviceAssertion?.trim()) {
       payload.device_assertion = options.deviceAssertion.trim();
@@ -1508,15 +1517,25 @@ export const buildPreviewVerificationSnapshot = createPreviewVerificationSnapsho
  */
 export function withLiveState(agents: RichLiveAgent[], nowSec = Date.now() / 1000): RichLiveAgent[] {
   return agents.map((a) => {
-    if (a.needs_user === true || a.activity_state === 'waiting_user') {
+    const act = a.activity_state as string | undefined;
+    if (a.needs_user === true || act === 'waiting' || act === 'waiting_user') {
       return a.state === 'wait' ? a : { ...a, state: 'wait' };
     }
+    if (a.busy === true || act === 'working') {
+      return a.state === 'work' ? a : { ...a, state: 'work' };
+    }
+    // Canonical gateway rows explicitly set `busy: false` and `activity_state: 'idle'` for open idle tabs
+    // whose registry heartbeat still refreshes `moved_at` every ~4s. Never promote explicitly idle sessions to 'work'.
+    if (a.busy === false || act === 'idle') {
+      return a.state === 'work' ? { ...a, state: 'idle' } : a;
+    }
     const moved = a.moved_at ?? a.updatedAt;
+    const isLegacyMcp = a.surface === 'mcp' || a.id.startsWith('mcp-');
     if (
       a.state === 'idle' &&
-      (a.busy === true ||
-        a.activity_state === 'working' ||
-        (typeof moved === 'number' && nowSec - (moved > 1e12 ? moved / 1000 : moved) < 120))
+      isLegacyMcp &&
+      typeof moved === 'number' &&
+      nowSec - (moved > 1e12 ? moved / 1000 : moved) < 120
     ) {
       return { ...a, state: 'work' };
     }
