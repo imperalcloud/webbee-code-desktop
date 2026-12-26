@@ -85,6 +85,10 @@ pub struct ConversationMessage {
     pub surface: Option<String>,
     pub model: Option<String>,
     pub metadata: Option<Value>,
+    #[serde(default)]
+    pub seq: Option<i64>,
+    #[serde(default)]
+    pub client_msg_id: Option<String>,
     /// the whole message as the gateway sent it: id, time, ledger and charge fields reach the view (owner 12-12:
     /// "всё как в панели" - time, message id, what each message cost)
     #[serde(default)]
@@ -482,12 +486,21 @@ pub async fn get_conversation_messages(
     gateway_url: Option<String>,
     limit: Option<u32>,
     owner_id: Option<String>,
+    after_seq: Option<i64>,
+    before_seq: Option<i64>,
 ) -> Result<Vec<ConversationMessage>, String> {
+    validate_safe_id(&conversation_id, "conversation_id")?;
     let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
-    let lim = limit.unwrap_or(80).clamp(1, 250);
+    let lim = limit.unwrap_or(100).clamp(1, 500);
     let url = format!("{}/v1/conversations/{}/messages", gw, conversation_id);
     let mut query_params: Vec<(&str, String)> = vec![("limit", lim.to_string())];
+    if let Some(a) = after_seq.filter(|&v| v > 0) {
+        query_params.push(("after_seq", a.to_string()));
+    }
+    if let Some(b) = before_seq.filter(|&v| v > 0) {
+        query_params.push(("before_seq", b.to_string()));
+    }
     if let Some(oid) = owner_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
         query_params.push(("owner_id", oid));
     }
@@ -558,6 +571,13 @@ pub async fn get_conversation_messages(
                     .join("\n\n"),
                 _ => String::new(),
             };
+            let seq = m.get("seq").and_then(|v| v.as_i64());
+            let client_msg_id = m
+                .get("client_msg_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
             ConversationMessage {
                 id,
                 role,
@@ -570,6 +590,8 @@ pub async fn get_conversation_messages(
                     .and_then(|v| v.as_str())
                     .map(String::from),
                 metadata: m.get("metadata").cloned(),
+                seq,
+                client_msg_id,
                 raw: Some(m.clone()),
             }
         })
@@ -686,10 +708,22 @@ pub struct ChatSendResponse {
     pub status: u16,
     pub conversation_id: Option<String>,
     pub message_id: Option<String>,
+    #[serde(default)]
+    pub user_message_id: Option<String>,
     pub assistant_message_id: Option<String>,
+    #[serde(default)]
+    pub client_msg_id: Option<String>,
+    #[serde(default)]
+    pub user_seq: Option<i64>,
+    #[serde(default)]
+    pub assistant_seq: Option<i64>,
     pub workflow_id: Option<String>,
     pub surface: Option<String>,
     pub ts: Option<Value>,
+    #[serde(default)]
+    pub owner_id: Option<String>,
+    #[serde(default)]
+    pub acting_as: Option<String>,
     pub error: Option<String>,
 }
 
@@ -709,12 +743,21 @@ fn is_valid_ext_id(eid: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.')
 }
 
+pub fn is_valid_client_msg_id(cid: &str) -> bool {
+    let len = cid.len();
+    (1..=128).contains(&len)
+        && cid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'))
+}
+
 pub fn build_desktop_chat_send_payload(
     text: &str,
     conversation_id: Option<&str>,
     ext_id: Option<&str>,
     attachments: Option<Value>,
     owner_id: Option<&str>,
+    client_msg_id: Option<&str>,
 ) -> Value {
     let mut body = json!({
         "text": text,
@@ -726,6 +769,12 @@ pub fn build_desktop_chat_send_payload(
             .filter(|s| is_valid_conversation_id(s))
         {
             obj.insert("conversation_id".to_string(), Value::String(cid.to_string()));
+        }
+        if let Some(cmid) = client_msg_id
+            .map(str::trim)
+            .filter(|s| is_valid_client_msg_id(s))
+        {
+            obj.insert("client_msg_id".to_string(), Value::String(cmid.to_string()));
         }
         let clean_owner = owner_id
             .map(str::trim)
@@ -788,10 +837,17 @@ pub async fn chat_send_message(
     gateway_url: Option<String>,
     idempotency_key: Option<String>,
     owner_id: Option<String>,
+    client_msg_id: Option<String>,
 ) -> Result<ChatSendResponse, String> {
+    let resolved_client_msg_id = client_msg_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| is_valid_client_msg_id(s))
+        .map(String::from);
     // one key for every try of this one message (network spec 10c): the gateway runs a repeated key only once
     let idem = idempotency_key
         .filter(|k| !k.trim().is_empty() && k.len() <= 128)
+        .or_else(|| resolved_client_msg_id.clone())
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     if let Some(arr) = attachments.as_ref().and_then(|v| v.as_array()) {
         if arr.len() > 20 {
@@ -807,6 +863,7 @@ pub async fn chat_send_message(
         ext_id.as_deref(),
         attachments,
         owner_id.as_deref(),
+        resolved_client_msg_id.as_deref(),
     );
 
     let mut active_body = body;
@@ -867,10 +924,27 @@ pub async fn chat_send_message(
                 .get("message_id")
                 .and_then(|v| v.as_str())
                 .map(String::from),
+            user_message_id: payload
+                .get("user_message_id")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+                .or_else(|| {
+                    payload
+                        .get("message_id")
+                        .and_then(|v| v.as_str())
+                        .map(String::from)
+                }),
             assistant_message_id: payload
                 .get("assistant_message_id")
                 .and_then(|v| v.as_str())
                 .map(String::from),
+            client_msg_id: payload
+                .get("client_msg_id")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+                .or(resolved_client_msg_id),
+            user_seq: payload.get("user_seq").and_then(|v| v.as_i64()),
+            assistant_seq: payload.get("assistant_seq").and_then(|v| v.as_i64()),
             workflow_id: payload
                 .get("workflow_id")
                 .and_then(|v| v.as_str())
@@ -880,6 +954,15 @@ pub async fn chat_send_message(
                 .and_then(|v| v.as_str())
                 .map(String::from),
             ts: payload.get("ts").cloned(),
+            owner_id: payload
+                .get("owner_id")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+                .or(owner_id),
+            acting_as: payload
+                .get("acting_as")
+                .and_then(|v| v.as_str())
+                .map(String::from),
             error: None,
         });
     }
@@ -900,10 +983,16 @@ pub async fn chat_send_message(
         status,
         conversation_id: None,
         message_id: None,
+        user_message_id: None,
         assistant_message_id: None,
+        client_msg_id: resolved_client_msg_id,
+        user_seq: None,
+        assistant_seq: None,
         workflow_id: None,
         surface: None,
         ts: None,
+        owner_id: None,
+        acting_as: None,
         error: Some(err_msg),
     })
 }
@@ -1330,6 +1419,393 @@ pub async fn chat_start_turn_stream(
 pub async fn chat_stop_turn_stream(assistant_message_id: Option<String>) -> Result<bool, String> {
     if let Ok(mut map) = active_chat_streams().lock() {
         if let Some(id) = assistant_message_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(h) = map.remove(id) {
+                h.abort();
+            }
+        } else {
+            for (_id, h) in map.drain() {
+                h.abort();
+            }
+        }
+    }
+    Ok(true)
+}
+
+// ---------------------------------------------------------------------------
+// Realtime Chat Sync v1 — Channel B: GET /v1/conversations/{conversation_id}/events
+// ---------------------------------------------------------------------------
+
+fn active_conversation_event_streams() -> &'static Mutex<HashMap<String, JoinHandle<()>>> {
+    static STREAMS: OnceLock<Mutex<HashMap<String, JoinHandle<()>>>> = OnceLock::new();
+    STREAMS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Build canonical Channel B SSE URL: `GET /v1/conversations/{conversation_id}/events`
+/// with optional `owner_id` (shared chats) and `after` cursor query parameters.
+pub fn build_conversation_events_url(
+    gw: &str,
+    conversation_id: &str,
+    owner_id: Option<&str>,
+    after: Option<&str>,
+) -> String {
+    let base = format!(
+        "{}/v1/conversations/{}/events",
+        gw.trim_end_matches('/'),
+        conversation_id.trim()
+    );
+    let clean_after = after.map(str::trim).filter(|s| !s.is_empty());
+    let clean_owner = owner_id.map(str::trim).filter(|s| !s.is_empty());
+    if clean_after.is_none() && clean_owner.is_none() {
+        return base;
+    }
+    let mut parsed = match url::Url::parse(&base) {
+        Ok(u) => u,
+        Err(_) => return base,
+    };
+    {
+        let mut qp = parsed.query_pairs_mut();
+        if let Some(a) = clean_after {
+            qp.append_pair("after", a);
+        }
+        if let Some(oid) = clean_owner {
+            qp.append_pair("owner_id", oid);
+        }
+    }
+    parsed.into()
+}
+
+fn is_valid_channel_b_after(s: &str) -> bool {
+    let trimmed = s.trim();
+    !trimmed.is_empty() && trimmed.len() <= 512 && !trimmed.contains('\0')
+}
+
+enum ChannelBStepOutcome {
+    Reconnect,
+    Revoked(String),
+    Stop(String),
+}
+
+async fn consume_conversation_events_once(
+    app: &AppHandle,
+    gw: &str,
+    conversation_id: &str,
+    owner_id: Option<&str>,
+    last_event_id: &mut Option<String>,
+) -> Result<ChannelBStepOutcome, String> {
+    let cursor_scope = format!("conv:{}", conversation_id);
+    if last_event_id.is_none() {
+        if let Some(cursor) =
+            crate::local_db::get_sync_cursor_for_current_user(cursor_scope.clone()).await
+        {
+            let trimmed = cursor.last_event_id.trim();
+            if is_valid_channel_b_after(trimmed) {
+                *last_event_id = Some(trimmed.to_string());
+            }
+        }
+    }
+
+    let _ = app.emit(
+        "conversation_events_status",
+        json!({
+            "conversation_id": conversation_id,
+            "owner_id": owner_id,
+            "state": "connecting",
+            "last_event_id": last_event_id.as_deref(),
+        }),
+    );
+
+    let client = build_sse_http_client()?;
+    let url = build_conversation_events_url(gw, conversation_id, owner_id, last_event_id.as_deref());
+    let cursor_header = last_event_id.clone();
+
+    let mut resp = crate::gateway::send_authed_raw(gw, || {
+        let mut req = client.get(&url).header("Accept", "text/event-stream");
+        if let Some(ref eid) = cursor_header {
+            req = req.header("Last-Event-ID", eid.as_str());
+        }
+        Ok(req)
+    })
+    .await
+    .map_err(|e| format!("Failed to open conversation events stream: {}", e))?;
+
+    let status_u16 = resp.status().as_u16();
+    if status_u16 == 403 || status_u16 == 404 {
+        let reason = if status_u16 == 404 {
+            "conversation_deleted"
+        } else {
+            "access_revoked"
+        };
+        crate::local_db::purge_revoked_conversation_for_current_user(conversation_id.to_string())
+            .await;
+        let _ = app.emit(
+            "conversation_stream_event",
+            json!({
+                "conversation_id": conversation_id,
+                "owner_id": owner_id,
+                "id": "",
+                "event": "access_revoked",
+                "data": {
+                    "conversation_id": conversation_id,
+                    "owner_id": owner_id.unwrap_or(""),
+                    "reason": reason,
+                },
+            }),
+        );
+        let _ = app.emit(
+            "conversation_events_status",
+            json!({
+                "conversation_id": conversation_id,
+                "owner_id": owner_id,
+                "state": "revoked",
+                "status": status_u16,
+                "reason": reason,
+            }),
+        );
+        return Ok(ChannelBStepOutcome::Revoked(reason.to_string()));
+    }
+    if status_u16 == 401 {
+        let _ = app.emit(
+            "conversation_events_status",
+            json!({
+                "conversation_id": conversation_id,
+                "owner_id": owner_id,
+                "state": "closed",
+                "status": status_u16,
+            }),
+        );
+        return Ok(ChannelBStepOutcome::Stop("unauthorized".to_string()));
+    }
+    if !resp.status().is_success() {
+        let _ = app.emit(
+            "conversation_events_status",
+            json!({
+                "conversation_id": conversation_id,
+                "owner_id": owner_id,
+                "state": "reconnecting",
+                "status": status_u16,
+                "last_event_id": last_event_id.as_deref(),
+            }),
+        );
+        return Err(format!("conversation events stream HTTP {}", status_u16));
+    }
+
+    let _ = app.emit(
+        "conversation_events_status",
+        json!({
+            "conversation_id": conversation_id,
+            "owner_id": owner_id,
+            "state": "connected",
+            "last_event_id": last_event_id.as_deref(),
+        }),
+    );
+
+    let mut buffer = String::new();
+    let mut cur_id: Option<String> = None;
+    let mut cur_event: Option<String> = None;
+    let mut data_lines: Vec<String> = Vec::new();
+    let mut revoked_reason: Option<String> = None;
+
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        buffer.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(pos) = buffer.find('\n') {
+            let line = buffer[..pos].trim_end_matches('\r').to_string();
+            buffer.drain(..=pos);
+            if line.is_empty() {
+                if !data_lines.is_empty() || cur_event.is_some() {
+                    let raw = data_lines.join("\n");
+                    data_lines.clear();
+                    let ev_name = cur_event.take().unwrap_or_else(|| "message".to_string());
+                    let frame_id = cur_id.take();
+                    if let Some(ref eid) = frame_id {
+                        if is_valid_channel_b_after(eid) {
+                            *last_event_id = Some(eid.clone());
+                        }
+                    }
+                    let data_val: Value = if raw.trim().is_empty() {
+                        json!({})
+                    } else {
+                        serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({ "raw": raw }))
+                    };
+
+                    let _ = app.emit(
+                        "conversation_stream_event",
+                        json!({
+                            "conversation_id": conversation_id,
+                            "owner_id": owner_id,
+                            "id": frame_id.as_deref().unwrap_or(""),
+                            "event": ev_name,
+                            "data": data_val,
+                        }),
+                    );
+
+                    if ev_name == "access_revoked" {
+                        let reason = data_val
+                            .get("reason")
+                            .and_then(Value::as_str)
+                            .unwrap_or("access_revoked")
+                            .to_string();
+                        crate::local_db::purge_revoked_conversation_for_current_user(
+                            conversation_id.to_string(),
+                        )
+                        .await;
+                        let _ = app.emit(
+                            "conversation_events_status",
+                            json!({
+                                "conversation_id": conversation_id,
+                                "owner_id": owner_id,
+                                "state": "revoked",
+                                "reason": reason,
+                            }),
+                        );
+                        revoked_reason = Some(reason);
+                        break;
+                    } else if ev_name == "user_message" {
+                        let cid_db = conversation_id.to_string();
+                        let data_db = data_val.clone();
+                        let eid_db = frame_id.clone();
+                        let scope_db = cursor_scope.clone();
+                        tokio::spawn(async move {
+                            let _ = crate::local_db::apply_conversation_event_for_current_user(
+                                "user_message".to_string(),
+                                data_db,
+                                Some(cid_db),
+                                eid_db.clone(),
+                            )
+                            .await;
+                            if let Some(eid) = eid_db {
+                                crate::local_db::set_sync_cursor_for_current_user(scope_db, 0, eid)
+                                    .await;
+                            }
+                        });
+                    } else if let Some(eid) = frame_id {
+                        if is_valid_channel_b_after(&eid) {
+                            let scope_db = cursor_scope.clone();
+                            tokio::spawn(async move {
+                                crate::local_db::set_sync_cursor_for_current_user(scope_db, 0, eid)
+                                    .await;
+                            });
+                        }
+                    }
+                } else {
+                    cur_id = None;
+                    cur_event = None;
+                }
+                continue;
+            }
+            if line.starts_with(':') {
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("id:") {
+                let val = rest.strip_prefix(' ').unwrap_or(rest).trim();
+                if is_valid_channel_b_after(val) {
+                    cur_id = Some(val.to_string());
+                }
+            } else if let Some(rest) = line.strip_prefix("event:") {
+                let val = rest.strip_prefix(' ').unwrap_or(rest).trim();
+                if !val.is_empty() {
+                    cur_event = Some(val.to_string());
+                }
+            } else if let Some(rest) = line.strip_prefix("data:") {
+                data_lines.push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+            }
+        }
+        if let Some(reason) = revoked_reason {
+            return Ok(ChannelBStepOutcome::Revoked(reason));
+        }
+    }
+
+    let _ = app.emit(
+        "conversation_events_status",
+        json!({
+            "conversation_id": conversation_id,
+            "owner_id": owner_id,
+            "state": "reconnecting",
+            "last_event_id": last_event_id.as_deref(),
+        }),
+    );
+    Ok(ChannelBStepOutcome::Reconnect)
+}
+
+/// Start (or replace) the Realtime Chat Sync v1 Channel B SSE reader for the active conversation.
+/// Subscribes to `GET /v1/conversations/{conversation_id}/events` with optional `owner_id` & `after`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn conversation_events_start(
+    app: AppHandle,
+    conversation_id: String,
+    owner_id: Option<String>,
+    after: Option<String>,
+    gateway_url: Option<String>,
+) -> Result<bool, String> {
+    validate_safe_id(&conversation_id, "conversation_id")?;
+    if let Some(ref oid) = owner_id {
+        let trimmed = oid.trim();
+        if !trimmed.is_empty() {
+            validate_safe_id(trimmed, "owner_id")?;
+        }
+    }
+    let clean_after = after
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| is_valid_channel_b_after(s))
+        .map(String::from);
+    let clean_owner = owner_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
+    crate::gateway::ensure_signed_in(&gw).await?;
+
+    // Only one active conversation Channel B stream at a time (per spec: active conversation).
+    if let Ok(mut map) = active_conversation_event_streams().lock() {
+        for (_id, h) in map.drain() {
+            h.abort();
+        }
+    }
+
+    let cid = conversation_id.clone();
+    let app_clone = app.clone();
+    let handle = tokio::spawn(async move {
+        let mut last_event_id = clean_after;
+        let mut backoff_ms: u64 = 400;
+        loop {
+            match consume_conversation_events_once(
+                &app_clone,
+                &gw,
+                &cid,
+                clean_owner.as_deref(),
+                &mut last_event_id,
+            )
+            .await
+            {
+                Ok(ChannelBStepOutcome::Revoked(_)) | Ok(ChannelBStepOutcome::Stop(_)) => {
+                    break;
+                }
+                Ok(ChannelBStepOutcome::Reconnect) => {
+                    backoff_ms = 400;
+                }
+                Err(_) => {
+                    backoff_ms = (backoff_ms * 2).min(5_000);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+        }
+        if let Ok(mut map) = active_conversation_event_streams().lock() {
+            map.remove(&cid);
+        }
+    });
+
+    if let Ok(mut map) = active_conversation_event_streams().lock() {
+        map.insert(conversation_id, handle);
+    }
+    Ok(true)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn conversation_events_stop(conversation_id: Option<String>) -> Result<bool, String> {
+    if let Ok(mut map) = active_conversation_event_streams().lock() {
+        if let Some(id) = conversation_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             if let Some(h) = map.remove(id) {
                 h.abort();
             }
@@ -3995,6 +4471,7 @@ mod tests {
             None,
             None,
             None,
+            Some("cmid_test_1"),
         );
         assert_eq!(payload.get("surface").and_then(|v| v.as_str()), Some("desktop"));
         assert_eq!(
@@ -4002,6 +4479,10 @@ mod tests {
             Some("conv_42")
         );
         assert_eq!(payload.get("text").and_then(|v| v.as_str()), Some("Привет"));
+        assert_eq!(
+            payload.get("client_msg_id").and_then(|v| v.as_str()),
+            Some("cmid_test_1")
+        );
         assert!(payload.get("owner_id").is_none());
 
         let shared_payload = build_desktop_chat_send_payload(
@@ -4010,10 +4491,33 @@ mod tests {
             None,
             None,
             Some("imp_u_owner_42"),
+            None,
         );
         assert_eq!(
             shared_payload.get("owner_id").and_then(|v| v.as_str()),
             Some("imp_u_owner_42")
+        );
+        assert!(shared_payload.get("client_msg_id").is_none());
+
+        let channel_b_url = build_conversation_events_url(
+            "https://api.imperal.io",
+            "conv_shared_1",
+            Some("imp_u_owner_42"),
+            Some("17000001-0"),
+        );
+        assert_eq!(
+            channel_b_url,
+            "https://api.imperal.io/v1/conversations/conv_shared_1/events?after=17000001-0&owner_id=imp_u_owner_42"
+        );
+        let channel_b_plain = build_conversation_events_url(
+            "https://api.imperal.io/",
+            "conv_own_1",
+            None,
+            None,
+        );
+        assert_eq!(
+            channel_b_plain,
+            "https://api.imperal.io/v1/conversations/conv_own_1/events"
         );
 
         assert!(is_valid_sse_after("0-0"));
@@ -4078,6 +4582,7 @@ mod tests {
         let send_res = chat_send_message(
             "где я сейчас с тобой разговариваю?".to_string(),
             Some(conv.id.clone()),
+            None,
             None,
             None,
             None,
@@ -4181,6 +4686,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .await
         .expect("POST /v1/chat/send for /live check failed");
@@ -4252,7 +4758,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
         if live_final_text.is_empty() {
-            if let Ok(msgs) = get_conversation_messages(live_conv.id.clone(), None, Some(20), None).await {
+            if let Ok(msgs) = get_conversation_messages(live_conv.id.clone(), None, Some(20), None, None, None).await {
                 if let Some(asst_msg) = msgs
                     .iter()
                     .rev()
@@ -4318,6 +4824,7 @@ mod tests {
         let missing_res = chat_send_message(
             "test missing conv".to_string(),
             Some("conv_does_not_exist_99999999".to_string()),
+            None,
             None,
             None,
             None,

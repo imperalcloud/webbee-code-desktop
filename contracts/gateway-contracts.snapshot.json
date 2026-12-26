@@ -2,15 +2,15 @@
   "schemaVersion": 2,
   "source": "imperal-auth-gateway OpenAPI + FastAPI route_registry + AST response/SSE/WS contracts",
   "stats": {
-    "normalizedRoutes": 442,
-    "openapiPaths": 438,
-    "registryEntries": 521,
+    "normalizedRoutes": 443,
+    "openapiPaths": 439,
+    "registryEntries": 522,
     "doorTypes": {
       "rest": 436,
-      "sse": 5,
+      "sse": 6,
       "websocket": 1
     },
-    "operationsWithResponseSchema": 300
+    "operationsWithResponseSchema": 301
   },
   "enums": {
     "voice_reply_mode": [
@@ -99,6 +99,37 @@
       "desktop",
       "cloud",
       "shared"
+    ],
+    "conversation_action": [
+      "created",
+      "updated",
+      "deleted",
+      "activated",
+      "message_created",
+      "message_delivered"
+    ],
+    "conversation_update_reason": [
+      "user_patch",
+      "auto_title"
+    ],
+    "access_revoked_reason": [
+      "access_revoked",
+      "conversation_deleted"
+    ],
+    "realtime_stream_event": [
+      "user_message",
+      "status",
+      "token",
+      "thinking",
+      "progress",
+      "tool_call",
+      "tool_result",
+      "step_started",
+      "step_finished",
+      "done",
+      "error",
+      "guide",
+      "access_revoked"
     ]
   },
   "busEvents": [
@@ -5930,6 +5961,7 @@
             ],
             "properties": [
               "attachments",
+              "client_msg_id",
               "conversation_id",
               "ext_id",
               "owner_id",
@@ -5946,11 +5978,18 @@
           ],
           "responseSchema": {
             "properties": [
+              "acting_as",
               "assistant_message_id",
+              "assistant_seq",
+              "client_msg_id",
+              "conversation_id",
               "message_id",
               "ok",
+              "owner_id",
               "surface",
               "ts",
+              "user_message_id",
+              "user_seq",
               "workflow_id"
             ],
             "contentTypes": [
@@ -6831,7 +6870,7 @@
     },
     "/v1/conversations/{param}/events": {
       "path": "/v1/conversations/{conversation_id}/events",
-      "doorType": "rest",
+      "doorType": "sse",
       "methods": [
         "GET"
       ],
@@ -6857,7 +6896,44 @@
             429,
             503
           ],
-          "doorType": "rest"
+          "doorType": "sse",
+          "serverEvents": [
+            "user_message",
+            "status",
+            "token",
+            "thinking",
+            "progress",
+            "tool_call",
+            "tool_result",
+            "step_started",
+            "step_finished",
+            "done",
+            "error",
+            "guide",
+            "access_revoked"
+          ],
+          "frameKeys": [
+            "id",
+            "turn_id",
+            "conversation_id",
+            "owner_id",
+            "content",
+            "text",
+            "role",
+            "sender_id",
+            "surface",
+            "seq",
+            "client_msg_id",
+            "ext_id",
+            "attachments",
+            "ts",
+            "delta",
+            "phase",
+            "reason",
+            "error",
+            "detail",
+            "message"
+          ]
         }
       }
     },
@@ -7561,6 +7637,41 @@
         }
       }
     },
+    "/v1/events/contract": {
+      "path": "/v1/events/contract",
+      "doorType": "rest",
+      "methods": [
+        "GET"
+      ],
+      "deps": [],
+      "operations": {
+        "GET": {
+          "responseCodes": [
+            "200"
+          ],
+          "responseSchema": {
+            "properties": [
+              "account_sse_path",
+              "catchup_messages_path",
+              "contract",
+              "conversation_actions",
+              "conversation_sse_path",
+              "sample_access_revoked",
+              "sample_envelope",
+              "sample_send_response",
+              "sample_user_message",
+              "schema_anchors",
+              "stream_event_types",
+              "version"
+            ],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
     "/v1/events/stats": {
       "path": "/v1/events/stats",
       "doorType": "rest",
@@ -7627,9 +7738,22 @@
             "share.declined",
             "share.updated",
             "share.revoked",
+            "conversation.created",
+            "conversation.updated",
+            "conversation.deleted",
+            "conversation.activated",
+            "conversation.message_created",
+            "conversation.message_delivered",
+            "hub.message_delivered",
             "state_changed"
           ],
           "frameKeys": [
+            "id",
+            "event_id",
+            "tenant_id",
+            "user_id",
+            "actor",
+            "timestamp",
             "scope",
             "action",
             "type",

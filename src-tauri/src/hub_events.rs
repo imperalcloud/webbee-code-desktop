@@ -171,20 +171,113 @@ pub(crate) fn collab_event_of(frame: &Value) -> Option<(String, Value)> {
     Some((canonical, data))
 }
 
-async fn read_once(app: &AppHandle) -> Result<(), String> {
+/// Canonical Realtime Chat Sync v1 Channel A conversation event from `GET /v1/events/stream`
+/// (`sha256=24d93225b7ab`, `GET /v1/events/contract`):
+/// `scope="conversation"` with action in:
+/// - `created`, `updated`, `deleted`, `activated`, `message_created`, `message_delivered`
+/// Also accepts flat `action`/`type` already prefixed with `conversation.`.
+/// Always returns the canonical dotted event name (`conversation.<action>`) and its `data` payload.
+pub(crate) fn conversation_event_of(frame: &Value) -> Option<(String, Value)> {
+    let scope = frame.get("scope").and_then(Value::as_str).unwrap_or("");
+    let action_raw = frame
+        .get("action")
+        .or_else(|| frame.get("type"))
+        .and_then(Value::as_str)?
+        .trim();
+    if action_raw.is_empty() {
+        return None;
+    }
+    let bare = action_raw.strip_prefix("conversation.").unwrap_or(action_raw);
+    let valid_bare = matches!(
+        bare,
+        "created"
+            | "updated"
+            | "deleted"
+            | "activated"
+            | "message_created"
+            | "message_delivered"
+    );
+    if !valid_bare {
+        return None;
+    }
+    let has_prefix = action_raw.starts_with("conversation.");
+    if scope != "conversation" && !(scope.is_empty() && has_prefix) {
+        return None;
+    }
+    let canonical = format!("conversation.{}", bare);
+    let data = frame
+        .get("data")
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or_else(|| frame.clone());
+    Some((canonical, data))
+}
+
+/// Parse an SSE `id:` line per WHATWG EventSource rules (ignoring NUL bytes).
+pub(crate) fn parse_sse_id_line(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("id:")?;
+    let val = rest.strip_prefix(' ').unwrap_or(rest).trim();
+    if val.is_empty() || val.contains('\0') {
+        return None;
+    }
+    Some(val.to_string())
+}
+
+async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Result<(), String> {
+    // Hydrate persisted Last-Event-ID cursor from per-user SQLite on cold start/reconnect.
+    if last_event_id.is_none() {
+        if let Some(cursor) =
+            crate::local_db::get_sync_cursor_for_current_user("hub:conversations".to_string()).await
+        {
+            let trimmed = cursor.last_event_id.trim();
+            if !trimmed.is_empty() {
+                *last_event_id = Some(trimmed.to_string());
+            }
+        }
+    }
+
+    let _ = app.emit(
+        "hub_events_status",
+        serde_json::json!({
+            "state": "connecting",
+            "last_event_id": last_event_id.as_deref(),
+        }),
+    );
+
     let client = build_sse_http_client()?;
+    let cursor_header = last_event_id.clone();
     let mut resp = crate::gateway::send_authed(|gw| {
-        Ok(client
+        let mut req = client
             .get(format!("{}/v1/events/stream", gw))
-            .header("Accept", "text/event-stream"))
+            .header("Accept", "text/event-stream");
+        if let Some(ref eid) = cursor_header {
+            req = req.header("Last-Event-ID", eid.as_str());
+        }
+        Ok(req)
     })
     .await?;
     if !resp.status().is_success() {
+        let _ = app.emit(
+            "hub_events_status",
+            serde_json::json!({
+                "state": "reconnecting",
+                "status": resp.status().as_u16(),
+                "last_event_id": last_event_id.as_deref(),
+            }),
+        );
         return Err(format!("events stream HTTP {}", resp.status().as_u16()));
     }
+    let _ = app.emit(
+        "hub_events_status",
+        serde_json::json!({
+            "state": "connected",
+            "last_event_id": last_event_id.as_deref(),
+        }),
+    );
     let _ = app.emit("hub_events_reconnect", ());
     let mut buffer = String::new();
     let mut data_lines: Vec<String> = Vec::new();
+    let mut frame_event_id: Option<String> = None;
     while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
         buffer.push_str(&String::from_utf8_lossy(&chunk));
         while let Some(pos) = buffer.find('\n') {
@@ -194,7 +287,23 @@ async fn read_once(app: &AppHandle) -> Result<(), String> {
                 if !data_lines.is_empty() {
                     let raw = data_lines.join("\n");
                     data_lines.clear();
+                    let cur_eid = frame_event_id.take();
+                    if let Some(ref eid) = cur_eid {
+                        *last_event_id = Some(eid.clone());
+                    }
                     if let Ok(frame) = serde_json::from_str::<Value>(&raw) {
+                        let effective_eid = cur_eid.or_else(|| {
+                            frame
+                                .get("event_id")
+                                .or_else(|| frame.get("id"))
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(String::from)
+                        });
+                        if let Some(ref eid) = effective_eid {
+                            *last_event_id = Some(eid.clone());
+                        }
                         if let Some(data) = usage_charged_of(&frame) {
                             let _ = app.emit("hub_usage_charged", data.clone());
                         } else if let Some((action, data)) = sign_in_request_of(&frame) {
@@ -207,22 +316,68 @@ async fn read_once(app: &AppHandle) -> Result<(), String> {
                             let _ = app.emit("hub_agent_poke", poke);
                         } else if let Some(label_ev) = agent_label_updated_of(&frame) {
                             let _ = app.emit("hub_agent_label_updated", label_ev);
+                        } else if let Some((action, data)) = conversation_event_of(&frame) {
+                            let _ = app.emit(
+                                "hub_conversation_event",
+                                serde_json::json!({
+                                    "action": action,
+                                    "data": data,
+                                    "event_id": effective_eid,
+                                }),
+                            );
+                            let action_db = action.clone();
+                            let data_db = data.clone();
+                            let eid_db = effective_eid.clone();
+                            tokio::spawn(async move {
+                                let _ = crate::local_db::apply_conversation_event_for_current_user(
+                                    action_db, data_db, None, eid_db,
+                                )
+                                .await;
+                            });
                         } else if let Some((action, data)) = collab_event_of(&frame) {
+                            if action == "share.revoked" {
+                                let data_db = data.clone();
+                                tokio::spawn(async move {
+                                    crate::local_db::apply_share_revoked_for_current_user(data_db)
+                                        .await;
+                                });
+                            }
                             let _ = app.emit(
                                 "hub_collab_event",
                                 serde_json::json!({ "action": action, "data": data }),
                             );
+                        } else if let Some(ref eid) = effective_eid {
+                            let eid_db = eid.clone();
+                            tokio::spawn(async move {
+                                crate::local_db::set_sync_cursor_for_current_user(
+                                    "hub:conversations".to_string(),
+                                    0,
+                                    eid_db,
+                                )
+                                .await;
+                            });
                         }
                     }
+                } else {
+                    frame_event_id = None;
                 }
                 continue;
             }
             if let Some(rest) = line.strip_prefix("data:") {
                 data_lines.push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+            } else if let Some(eid) = parse_sse_id_line(&line) {
+                frame_event_id = Some(eid);
             }
-            // comments (heartbeats), id:, event: and retry: lines carry nothing the desktop uses
+            // comments (heartbeats), event: and retry: lines carry no extra routing state here
         }
     }
+    let _ = app.emit(
+        "hub_events_status",
+        serde_json::json!({
+            "state": "reconnecting",
+            "last_event_id": last_event_id.as_deref(),
+        }),
+    );
     Ok(())
 }
 
@@ -231,8 +386,9 @@ async fn read_once(app: &AppHandle) -> Result<(), String> {
 pub async fn hub_events_start(app: AppHandle) -> Result<bool, String> {
     let handle = tokio::spawn(async move {
         let mut backoff = 2u64;
+        let mut last_event_id: Option<String> = None;
         loop {
-            match read_once(&app).await {
+            match read_once(&app, &mut last_event_id).await {
                 Ok(()) => backoff = 2,
                 Err(_) => backoff = (backoff * 2).min(60),
             }
@@ -261,9 +417,114 @@ pub async fn hub_events_stop() -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        agent_label_updated_of, agent_poke_of, collab_event_of, device_key_pending_of,
-        notifications_of, sign_in_request_of, usage_charged_of,
+        agent_label_updated_of, agent_poke_of, collab_event_of, conversation_event_of,
+        device_key_pending_of, notifications_of, parse_sse_id_line, sign_in_request_of,
+        usage_charged_of,
     };
+
+    #[test]
+    fn conversation_events_match_canonical_realtime_chat_sync_v1_contract() {
+        for (bare, data) in [
+            (
+                "created",
+                json!({
+                    "conversation": {
+                        "id": "conv_1",
+                        "owner_id": "u1",
+                        "title": "New Chat"
+                    },
+                    "actor_id": "u1"
+                }),
+            ),
+            (
+                "updated",
+                json!({
+                    "conversation_id": "conv_1",
+                    "owner_id": "u1",
+                    "actor_id": "u1",
+                    "patch": { "title": "Renamed", "pinned": true }
+                }),
+            ),
+            (
+                "deleted",
+                json!({
+                    "conversation_id": "conv_1",
+                    "owner_id": "u1",
+                    "actor_id": "u1"
+                }),
+            ),
+            (
+                "activated",
+                json!({
+                    "conversation_id": "conv_1",
+                    "owner_id": "u1",
+                    "actor_id": "u1",
+                    "surface": "web"
+                }),
+            ),
+            (
+                "message_created",
+                json!({
+                    "conversation_id": "conv_1",
+                    "owner_id": "u1",
+                    "user_message_id": "m1",
+                    "client_msg_id": "cli-1",
+                    "user_seq": 1,
+                    "text": "hello"
+                }),
+            ),
+            (
+                "message_delivered",
+                json!({
+                    "conversation_id": "conv_1",
+                    "owner_id": "u1",
+                    "msg_id": "m2",
+                    "preview": "hi back",
+                    "surface": "desktop"
+                }),
+            ),
+        ] {
+            let scoped = json!({
+                "scope": "conversation",
+                "action": bare,
+                "data": data
+            });
+            let (ev, got_data) =
+                conversation_event_of(&scoped).unwrap_or_else(|| panic!("expected {}", bare));
+            assert_eq!(ev, format!("conversation.{}", bare));
+            assert!(got_data.is_object());
+
+            let flat = json!({
+                "type": format!("conversation.{}", bare),
+                "data": data
+            });
+            let (ev2, _) = conversation_event_of(&flat).expect("flat dotted form");
+            assert_eq!(ev2, format!("conversation.{}", bare));
+        }
+
+        // Wrong scope or unknown action must be rejected.
+        assert!(conversation_event_of(&json!({
+            "scope": "hub",
+            "action": "created",
+            "data": {}
+        }))
+        .is_none());
+        assert!(conversation_event_of(&json!({
+            "scope": "conversation",
+            "action": "unknown_event",
+            "data": {}
+        }))
+        .is_none());
+    }
+
+    #[test]
+    fn parse_sse_id_line_follows_whatwg_rules() {
+        assert_eq!(parse_sse_id_line("id: 1735170000-0").as_deref(), Some("1735170000-0"));
+        assert_eq!(parse_sse_id_line("id:42").as_deref(), Some("42"));
+        assert_eq!(parse_sse_id_line("id:   "), None);
+        assert_eq!(parse_sse_id_line("id: bad\0id"), None);
+        assert_eq!(parse_sse_id_line("data: 123"), None);
+    }
 
     #[test]
     fn collab_events_pass_share_and_presence_actions() {

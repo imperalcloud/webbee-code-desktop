@@ -313,6 +313,8 @@ export async function invokeCommand<T = unknown>(
 
     case 'chat_start_turn_stream':
     case 'chat_stop_turn_stream':
+    case 'conversation_events_start':
+    case 'conversation_events_stop':
       return false as unknown as T;
 
     case 'chat_get_messages':

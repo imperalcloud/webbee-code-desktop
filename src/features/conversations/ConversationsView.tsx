@@ -4,8 +4,7 @@ import { AgentReplyBox } from '../../components/AgentReplyBox';
 import { TwoStepGateControl } from '../../components/TwoStepGateControl';
 import { canReleaseOnThisDevice } from '../../lib/deviceRelease';
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
-import { useStickToBottom } from '@imperal/ui-kit/work';
-import { agentCloudId, isLocalOnlyAgentId, sameAnswerIndex, sameTextIndex, turnAnswerIndex, type AgentFileRef, type QueuedMessageItem } from './agentSessionsStore';
+import { agentCloudId, hydrateCachedAgentSessions, isLocalOnlyAgentId, sameAnswerIndex, sameTextIndex, turnAnswerIndex, type AgentFileRef, type QueuedMessageItem } from './agentSessionsStore';
 
 /** the person's own line shows the names of the files that went with it */
 function withFileNames(text: string, files?: AgentFileRef[]): string {
@@ -85,6 +84,7 @@ import {
   createCloudShare,
   deleteCloudShare,
   getDefaultCentralShareTransport,
+  hydrateCachedShares,
   loadLocalShares,
   saveLocalShares,
   syncCloudShares,
@@ -163,7 +163,7 @@ import {
 import { createProject, projectShareTarget, removeProject, renameProject } from './projectActions';
 import { CHAT_COLUMN } from '@imperal/ui-kit/work';
 import { AgentMessageCard } from '@imperal/ui-kit/work';
-import { ChatBubble } from '@imperal/ui-kit/work';
+import { ChatBubble, ChatFeed } from '@imperal/ui-kit/work';
 import { CloudSyncBadge } from '@imperal/ui-kit/shell';
 import { SidebarProjectRow } from '../../components/SidebarProjectRow';
 import { SidebarItemRow, type SidebarItemStatus } from '../../components/SidebarItemRow';
@@ -174,7 +174,6 @@ import {
   type DateBucketKey,
   type DateRangeFilter,
 } from '../../lib/sidebarDateGroups';
-import { ChatLoadingPlaceholder } from '../../components/ChatLoadingPlaceholder';
 import { MessageMetaRow, readMessageMeta } from '@imperal/ui-kit/work';
 import { MessageKindChip, isFailedKind, messageKind } from '@imperal/ui-kit/work';
 import { checkNow as checkConnectivityNow, getConnectivity } from '../../lib/connectivity';
@@ -229,6 +228,7 @@ import {
   mergeFunctionsCalled,
 } from './chatStreamSteps';
 import {
+  hydrateCachedChatProjects,
   loadChatProjects,
   loadConversationProjectMap,
   saveConversationProjectMap,
@@ -240,6 +240,17 @@ import {
   type ChatProject,
   type CloudProjectsSyncMode,
 } from './chatProjectsStore';
+import {
+  isDraftConversationId,
+  localDb,
+  localMessageToUi,
+  makeClientMsgId,
+  mergeMessagesDeduplicated,
+  uiConversationToLocal,
+  uiMessageToLocal,
+  type HydratedConversationMessage,
+} from '../../lib/localDb';
+import { realtimeSync } from '../../lib/realtimeSync';
 import {
   mobileAudioPlayer,
   sanitizeSpeakText,
@@ -257,8 +268,10 @@ import {
   bubbleRadius,
   dayLabel,
   groupPosition,
+  resolveChatMessageAuthor,
   showsAvatar,
   speakerGap,
+  toChatMessageSurface,
   withDayLine,
 } from './chatFeed';
 import { Button, Chip, IconButton, Input, Menu as KitMenu } from '@imperal/ui-kit/controls';
@@ -2292,6 +2305,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         (b.updated_at || '').localeCompare(a.updated_at || '')
       );
       setConversations(sorted);
+      const currentOwner = shell?.user?.user_id || shell?.user?.imperal_id || '';
+      void localDb
+        .upsertConversations(sorted.map((c) => uiConversationToLocal(c, currentOwner)))
+        .catch(() => {});
       setConvProjectMap((prev) => {
         let changed = false;
         const next = { ...prev };
@@ -2415,6 +2432,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         setLoadingMessages(false);
         return previewMsgs;
       }
+      if (isDraftConversationId(convId)) {
+        const draftRows = await localDb.listMessages(convId).catch(() => []);
+        const draftMsgs = draftRows.map(localMessageToUi) as ConversationMessage[];
+        if (latestConvIdRef.current === convId) {
+          setMessages(draftMsgs);
+          setLoadingMessages(false);
+        }
+        return draftMsgs;
+      }
       // re-reading the chat already open keeps what is on screen until the fresh list comes (owner 12-18: an answer
       // vanished and came back -- the cache from before the turn replaced it for a moment)
       const sameChat = latestConvIdRef.current === convId;
@@ -2423,6 +2449,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       const carry = carryIntoNewChatRef.current;
       const carried = !sameChat && !cached && carry && Date.now() - carry.at < 15_000 ? carry.messages : null;
       if (!sameChat) carryIntoNewChatRef.current = null;
+      let dbHydrated: HydratedConversationMessage[] = [];
+      if (!sameChat && !carried && !cached) {
+        dbHydrated = (await localDb.listMessages(convId).catch(() => [])).map(localMessageToUi);
+      }
       if (sameChat || opts?.silent) {
         setLoadingMessages(false);
       } else if (carried) {
@@ -2430,6 +2460,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         setLoadingMessages(false);
       } else if (cached) {
         setMessages(cached);
+        setLoadingMessages(false);
+      } else if (dbHydrated.length > 0) {
+        setMessages(dbHydrated as ConversationMessage[]);
         setLoadingMessages(false);
       } else {
         setMessages([]);
@@ -2456,6 +2489,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             (Array.isArray(m.attachments) && m.attachments.length > 0) ||
             isFailedKind(messageKind(m.raw ?? (m as unknown as Record<string, unknown>)))
         );
+        const defaultOwner = cleanOwnerId || shell?.user?.user_id || shell?.user?.imperal_id || '';
+        void localDb
+          .upsertMessages(
+            safeList.map((m) => uiMessageToLocal(m as HydratedConversationMessage, convId, defaultOwner))
+          )
+          .catch(() => {});
         messageCacheRef.current.set(convId, safeList);
         if (messageCacheRef.current.size > 40) {
           const oldest = messageCacheRef.current.keys().next().value;
@@ -2769,6 +2808,108 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     };
   }, [openLiveAgentById]);
 
+  // Local-First 0 ms hydration & Realtime Chat Sync v1 subscription (Channels A/B/C)
+  useEffect(() => {
+    if (isPreviewRuntime()) return;
+    let cancelled = false;
+
+    void localDb
+      .listConversations(false)
+      .then((rows) => {
+        if (cancelled || !rows.length) return;
+        const hydrated: ConversationSummary[] = rows.map((r) => ({
+          id: r.id,
+          title: r.title,
+          room_id: 'general',
+          room_name: 'General',
+          surface: r.primary_surface || 'desktop',
+          updated_at: r.updated_at,
+          message_count: r.message_count,
+          last_message_preview: r.preview,
+          pinned: r.pinned,
+          archived: r.archived,
+          project_id: r.project_id ?? null,
+          owner_id: r.owner_id || undefined,
+          unread_count: r.unread_count,
+          last_seq: r.last_seq,
+        }));
+        setConversations((prev) => (prev.length > 0 ? prev : hydrated));
+      })
+      .catch(() => {});
+
+    void hydrateCachedChatProjects()
+      .then((rows) => {
+        if (!cancelled && rows.length > 0) {
+          setChatProjects((prev) => (prev.length > 0 ? prev : rows));
+        }
+      })
+      .catch(() => {});
+
+    void hydrateCachedShares()
+      .then((rows) => {
+        if (!cancelled && rows.length > 0) {
+          setCloudShares((prev) => (prev.length > 0 ? prev : rows));
+        }
+      })
+      .catch(() => {});
+
+    if (enableLocalCoding) {
+      void hydrateCachedAgentSessions()
+        .then((rows) => {
+          if (!cancelled && rows.length > 0) {
+            setAgentSessions((prev) => (prev.length > 0 ? prev : rows));
+          }
+        })
+        .catch(() => {});
+    }
+
+    const unsubscribe = realtimeSync.subscribe({
+      onConversationsChanged: (list) => {
+        if (cancelled) return;
+        const nextList = list as unknown as ConversationSummary[];
+        setConversations(nextList);
+        setSelectedConv((prev) => {
+          if (!prev) return prev;
+          const updated = nextList.find((c) => c.id === prev.id);
+          return updated ? { ...prev, ...updated } : prev;
+        });
+      },
+      onMessagesChanged: (convId, hydratedMsgs) => {
+        if (cancelled || latestConvIdRef.current !== convId) return;
+        setMessages((prev) => {
+          const merged = mergeMessagesDeduplicated(
+            prev as HydratedConversationMessage[],
+            hydratedMsgs
+          );
+          return merged as ConversationMessage[];
+        });
+      },
+      onConversationRevoked: (convId) => {
+        if (cancelled) return;
+        messageCacheRef.current.delete(convId);
+        setConversations((prev) => prev.filter((c) => c.id !== convId));
+        if (latestConvIdRef.current === convId) {
+          latestConvIdRef.current = null;
+          setSelectedConv(null);
+          setMessages([]);
+          setStreamingText('');
+          setLiveActivities([]);
+        }
+      },
+      onCollabEvent: (payload) => {
+        if (cancelled) return;
+        if (payload.action === 'share.revoked' || payload.action === 'share.granted') {
+          window.dispatchEvent(new CustomEvent('webbee:shares-changed', { detail: payload }));
+        }
+      },
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [enableLocalCoding]);
+
   useEffect(() => {
     setTurnCreditsUsed(null);
     if (selectedConv?.id) {
@@ -2780,8 +2921,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           return (liveMatch.owner_id || liveMatch.access?.owner_id || '').trim();
         })() ||
         undefined;
-      void loadMessages(selectedConv.id, { ownerId: convOwner });
+      if (!isPreviewRuntime()) {
+        void realtimeSync.activateConversation(selectedConv.id, convOwner ?? null).catch(() => {});
+      }
+      if (!isDraftConversationId(selectedConv.id)) {
+        void loadMessages(selectedConv.id, { ownerId: convOwner });
+      }
     } else {
+      if (!isPreviewRuntime()) {
+        void realtimeSync.activateConversation(null).catch(() => {});
+      }
       setMessages([]);
     }
   }, [selectedConv?.id, loadMessages]);
@@ -2884,15 +3033,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     onActiveTitleChange?.(selectedConv?.title?.trim() || null);
   }, [onActiveTitleChange, selectedConv?.title]);
 
-  // every feed opens on its last message and stays there while it grows (lib/stickToBottom)
+  // every feed opens on its last message and stays there while it grows (managed by @imperal/ui-kit ChatFeed)
   const feedScrollRef = useRef<HTMLDivElement>(null);
-  // the home is a page, not a feed: it is read from the top and never pulled down - a hint appearing over the spend
-  // chart threw it to the bottom (owner 12-18)
-  useStickToBottom(
-    feedScrollRef,
-    selectedConv?.id ?? activeAgentId ?? null,
-    Boolean(selectedConv || activeAgentId || messages.length > 0)
-  );
 
   useEffect(() => {
     return () => {
@@ -3457,10 +3599,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       resend?: { key: string }
     ) => {
       const text = rawText.trim();
-      // one key per message, kept across every retry and the outbox (network spec 10c)
-      const sendKey =
-        resend?.key ??
-        (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `m_${Date.now()}_${Math.random().toString(36).slice(2)}`);
+      // one key per message (`client_msg_id`), kept across every retry and the outbox (network spec 10c + Realtime Chat Sync v1)
+      const sendKey = resend?.key ?? makeClientMsgId();
       let sendConvId: string | null = selectedConv?.id ?? null;
       const readyEntries = uploadedAttachments.filter(
         (a) => a.status === 'ready' && Boolean(a.file_id)
@@ -3504,8 +3644,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       const displayAttachments = readyAttachments.length > 0
         ? `\n\n📎 ${readyAttachments.map((a) => a.name).join(', ')}`
         : '';
-      const optimisticUserMsg: ConversationMessage = {
+      const optimisticUserMsg: HydratedConversationMessage = {
         id: `local_u_${Date.now()}`,
+        client_msg_id: sendKey,
+        optimistic_state: 'sending',
         role: 'user',
         content: `${text}${displayAttachments}`.trim() || fallbackAttachNames,
         created_at: new Date().toISOString(),
@@ -3517,14 +3659,54 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
       try {
         let conv = selectedConv;
+        const currentOwner = shell?.user?.user_id || shell?.user?.imperal_id || '';
+        const newTitle = text.slice(0, 48) || fallbackAttachNames.slice(0, 48) || (isMobileSurface ? 'Webbee Mobile Chat' : 'Webbee Desktop Chat');
         if (!conv) {
+          if (getConnectivity() !== 'online') {
+            const draft = await realtimeSync.createInstantDraft({
+              title: newTitle,
+              project_id: selectedProjectId,
+              surface: clientSurface,
+            });
+            conv = draft as unknown as ConversationSummary;
+            sendConvId = draft.id;
+            setSelectedConv(conv);
+            await realtimeSync.recordOptimisticSend({
+              clientMsgId: sendKey,
+              conversationId: draft.id,
+              ownerId: currentOwner,
+              text: outboundText,
+              surface: clientSurface,
+              optimisticState: 'queued',
+            });
+            throw new Error('Failed to fetch: offline');
+          }
           carryIntoNewChatRef.current = { at: Date.now(), messages: [optimisticUserMsg] };
-          conv = await handleCreateNewChat(text.slice(0, 48) || fallbackAttachNames.slice(0, 48) || (isMobileSurface ? 'Webbee Mobile Chat' : 'Webbee Desktop Chat'));
+          conv = await handleCreateNewChat(newTitle);
+        } else if (isDraftConversationId(conv.id)) {
+          const draftId = conv.id;
+          const promoted = await handleCreateNewChat(conv.title || newTitle);
+          if (!promoted?.id) {
+            throw new Error('Could not promote draft conversation');
+          }
+          await realtimeSync.promoteDraftToReal(draftId, promoted.id, promoted.title);
+          conv = promoted;
         }
         if (!conv?.id) {
           throw new Error('Could not resolve active conversation');
         }
         sendConvId = conv.id;
+        void realtimeSync
+          .recordOptimisticSend({
+            clientMsgId: sendKey,
+            conversationId: conv.id,
+            ownerId: currentOwner,
+            text: outboundText,
+            surface: clientSurface,
+            attachments: readyAttachments,
+            optimisticState: 'sending',
+          })
+          .catch(() => {});
 
         const sendAttachments = readyAttachments.length > 0 ? readyAttachments.slice(0, 20) : undefined;
         const convOwnerId =
@@ -3539,11 +3721,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           )?.granted_by ||
           undefined;
         const sendRes = isTauriEnvironment()
-          ? await invokeCommand<ChatSendResponse>('chat_send_message', {
+          ? await invokeCommand<ChatSendResponse & { user_message_id?: string; user_seq?: number }>('chat_send_message', {
               text: outboundText,
               conversation_id: conv.id,
               attachments: convOwnerId ? undefined : sendAttachments,
               ...(convOwnerId ? { owner_id: convOwnerId } : {}),
+              client_msg_id: sendKey,
               // one key per message for every retry (network spec 10c): the gateway runs it once
               idempotency_key: sendKey,
             })
@@ -3552,11 +3735,22 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               conversation_id: conv.id,
               attachments: convOwnerId ? undefined : sendAttachments,
               ...(convOwnerId ? { owner_id: convOwnerId } : {}),
+              client_msg_id: sendKey,
             });
 
         if (!sendRes.ok || !sendRes.assistant_message_id) {
           throw new Error((sendRes as { error?: string }).error || 'Failed to send message');
         }
+
+        const sendMeta = sendRes as ChatSendResponse & { user_message_id?: string; user_seq?: number };
+        void realtimeSync
+          .reconcileSendResponse({
+            clientMsgId: sendKey,
+            conversationId: conv.id,
+            serverMessageId: sendMeta.user_message_id ?? null,
+            userSeq: typeof sendMeta.user_seq === 'number' ? sendMeta.user_seq : null,
+          })
+          .catch(() => {});
 
         if (readyAttachments.length > 0) {
           setUploadedAttachments((prev) => prev.filter((a) => a.status === 'error'));
@@ -3796,6 +3990,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         if (sendConvId && text && (isNetworkFailure(msg) || getConnectivity() !== 'online')) {
           // the network, not the gateway: keep it, mark it, send it by itself when the connection is back
           enqueueOutbox({ key: sendKey, convId: sendConvId, text });
+          void localDb.setMessageOptimisticState(sendKey, 'queued').catch(() => {});
           setMessages((prev) =>
             prev.map((m) =>
               m.id === optimisticUserMsg.id ? { ...m, metadata: { ...(m.metadata ?? {}), outbox_key: sendKey } } : m
@@ -3803,6 +3998,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           );
           checkConnectivityNow();
         } else {
+          void localDb.setMessageOptimisticState(sendKey, 'failed').catch(() => {});
           setError(msg);
         }
         setSending(false);
@@ -5039,8 +5235,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     return !matchingIncoming.some((s) => s.right === 'work' || s.right === 'decide' || s.right === 'manage');
   }, [selectedConv, observedRemoteAgent, cloudShares, getConvProjectId]);
 
-  // Live streaming/polling for observed remote / CLI / cloud agents (#12):
-  // keeps messages, steps, and questions updating automatically without manual reload.
+  // Live streaming/fallback polling for observed remote / CLI / cloud agents (#12):
+  // when Realtime Chat Sync v1 SSE (Channel A + B) is healthy, skip aggressive 2.5s polling
+  // and fall back to incremental catch-up only when SSE is disconnected/reconnecting.
   useEffect(() => {
     if (!observedRemoteAgent || !selectedConv?.id || isPreviewRuntime()) return;
     const convId = selectedConv.id;
@@ -5050,6 +5247,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     if (!intervalMs) return;
     const timer = window.setInterval(() => {
       if (latestConvIdRef.current !== convId) return;
+      if (realtimeSync.isRealtimeHealthy() && realtimeSync.getChannelBState() === 'connected') {
+        return;
+      }
       void loadMessages(convId, { ownerId, silent: true });
     }, intervalMs);
     return () => window.clearInterval(timer);
@@ -7031,87 +7231,105 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           </div>
         )}
 
-        {/* Message Feed Area — Panel Hub Bubbles & Chips */}
-        <div
-          ref={feedScrollRef}
+        {/* Message Feed Area — Canonical @imperal/ui-kit v0.19.0 ChatFeed */}
+        <ChatFeed
+          testId="hub-message-feed"
+          layout={wsLayout ? 'workspace' : 'standard'}
+          insetTop={Boolean(wsLayout)}
+          insetBottom={Boolean(wsLayout && !observedRemoteAgent && !isSharedViewOnlyConv)}
+          safeArea={isMobileSurface}
+          scrollRef={feedScrollRef}
+          resetKey={selectedConv?.id ?? activeAgentId ?? null}
+          stickToBottom={Boolean(selectedConv || activeAgentId || messages.length > 0)}
+          showJumpToBottom={messages.length > 0}
           onScroll={(e) => setChatHeaderScrolled(e.currentTarget.scrollTop > 8)}
-          className="ws-chat-feed-scroll flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 md:px-6 py-4"
+          loading={loadingMessages && messages.length === 0}
+          emptyState={(() => {
+            // Canonical waiting-agent reply box for Main Dashboard & Project Dashboard:
+            // shows real question, who it waits on, real options/confirmations, plus custom reply.
+            const renderDashboardReplyBox = (sessionId: string) => {
+              const matched = resolveObservedRemoteAgent(
+                { id: sessionId, title: sessionId, room_id: '', room_name: '', surface: 'agent', updated_at: '', message_count: 0 },
+                live?.agents ?? [],
+                localMachineCtx,
+                [],
+                live?.pendingConfirmations ?? [],
+                cloudShares
+              );
+              return (
+                <AgentReplyBox
+                  sessionId={sessionId}
+                  ownerId={matched?.ownerId}
+                  projectId={matched?.projectId}
+                  canPoke={matched ? matched.canPoke || matched.canReply : true}
+                  question={matched?.question || matched?.need || undefined}
+                  options={matched?.options}
+                  pendingGate={matched?.pendingGate}
+                  waitingFor={matched?.waitingFor}
+                  onDecide={live?.decideConfirmation}
+                  busyGateId={live?.pendingGateId}
+                  canReleaseHere={canReleaseOnThisDevice()}
+                  onAfterReply={() => void live?.refresh?.()}
+                />
+              );
+            };
+            // inside a project its own start (owner 12-14: the project's empty chat showed every waiting thing of the
+            // person): its agents' questions only, no general greeting
+            const projId = lockedChatProjectId || selectedProjectId;
+            const proj = projId ? chatProjects.find((p) => p.id === projId) || null : null;
+            if (!proj) {
+              return (
+                <HiveHome
+                  canReleaseHere={canReleaseOnThisDevice()}
+                  userName={hiveUserName}
+                  renderReplyBox={renderDashboardReplyBox}
+                  residents={residents}
+                  gates={live?.pendingConfirmations ?? []}
+                  busyGateId={live?.pendingGateId ?? null}
+                  onDecide={live?.decideConfirmation}
+                  // the ecosystem's live feed (owner 12-18): spend, and every record of the one bell as a card
+                  greetingName={hiveUserName}
+                  spend={homeSpend ? { ...homeSpend, onOpen: () => openFeedTarget({ app_id: 'billing' }) } : null}
+                  feed={desktopFeedSource}
+                  onOpenTarget={openFeedTarget}
+                />
+              );
+            }
+            const memberShares = cloudShares.filter(
+              (sh) => sh.resource_type === 'project' && sh.resource_id === proj.id && !['revoked', 'declined', 'expired'].includes(String(sh.status || ''))
+            );
+            const agentIds = new Set(memberShares.filter((sh) => sh.grantee_kind === 'agent').map((sh) => sh.grantee_id));
+            const projResidents = residents.filter((r) => r.sessionId ? agentIds.has(r.sessionId) : agentIds.has(r.id.replace(/^cloud_/, '')));
+            return (
+              <HiveHome
+                canReleaseHere={canReleaseOnThisDevice()}
+                userName={hiveUserName}
+                renderReplyBox={renderDashboardReplyBox}
+                residents={projResidents}
+                gates={[]}
+                project={{ name: proj.name, agents: agentIds.size, people: memberShares.filter((sh) => sh.grantee_kind !== 'agent').length + 1 }}
+              />
+            );
+          })()}
+          footerSlot={<div ref={feedEndRef} />}
         >
-          {/* one calm reading column, at most 700 px, the same as the prompt under it (owner 12-18: the full width
-              tired the eye) */}
-          <div className={`${CHAT_COLUMN} min-h-full flex flex-col gap-1.5`}>
-            {loadingMessages && messages.length === 0 ? (
-              <ChatLoadingPlaceholder />
-            ) : messages.length === 0 && !sending && !loadingMessages ? (
-              (() => {
-                // Canonical waiting-agent reply box for Main Dashboard & Project Dashboard:
-                // shows real question, who it waits on, real options/confirmations, plus custom reply.
-                const renderDashboardReplyBox = (sessionId: string) => {
-                  const matched = resolveObservedRemoteAgent(
-                    { id: sessionId, title: sessionId, room_id: '', room_name: '', surface: 'agent', updated_at: '', message_count: 0 },
-                    live?.agents ?? [],
-                    localMachineCtx,
-                    [],
-                    live?.pendingConfirmations ?? [],
-                    cloudShares
-                  );
-                  return (
-                    <AgentReplyBox
-                      sessionId={sessionId}
-                      ownerId={matched?.ownerId}
-                      projectId={matched?.projectId}
-                      canPoke={matched ? matched.canPoke || matched.canReply : true}
-                      question={matched?.question || matched?.need || undefined}
-                      options={matched?.options}
-                      pendingGate={matched?.pendingGate}
-                      waitingFor={matched?.waitingFor}
-                      onDecide={live?.decideConfirmation}
-                      busyGateId={live?.pendingGateId}
-                      canReleaseHere={canReleaseOnThisDevice()}
-                      onAfterReply={() => void live?.refresh?.()}
-                    />
-                  );
-                };
-                // inside a project its own start (owner 12-14: the project's empty chat showed every waiting thing of the
-                // person): its agents' questions only, no general greeting
-                const projId = lockedChatProjectId || selectedProjectId;
-                const proj = projId ? chatProjects.find((p) => p.id === projId) || null : null;
-                if (!proj) {
-                  return (
-                    <HiveHome
-                      canReleaseHere={canReleaseOnThisDevice()}
-                      userName={hiveUserName}
-                      renderReplyBox={renderDashboardReplyBox}
-                      residents={residents}
-                      gates={live?.pendingConfirmations ?? []}
-                      busyGateId={live?.pendingGateId ?? null}
-                      onDecide={live?.decideConfirmation}
-                      // the ecosystem's live feed (owner 12-18): spend, and every record of the one bell as a card
-                      greetingName={hiveUserName}
-                      spend={homeSpend ? { ...homeSpend, onOpen: () => openFeedTarget({ app_id: 'billing' }) } : null}
-                      feed={desktopFeedSource}
-                      onOpenTarget={openFeedTarget}
-                    />
-                  );
-                }
-                const memberShares = cloudShares.filter(
-                  (sh) => sh.resource_type === 'project' && sh.resource_id === proj.id && !['revoked', 'declined', 'expired'].includes(String(sh.status || ''))
-                );
-                const agentIds = new Set(memberShares.filter((sh) => sh.grantee_kind === 'agent').map((sh) => sh.grantee_id));
-                const projResidents = residents.filter((r) => r.sessionId ? agentIds.has(r.sessionId) : agentIds.has(r.id.replace(/^cloud_/, '')));
-                return (
-                  <HiveHome
-                    canReleaseHere={canReleaseOnThisDevice()}
-                    userName={hiveUserName}
-                    renderReplyBox={renderDashboardReplyBox}
-                    residents={projResidents}
-                    gates={[]}
-                    project={{ name: proj.name, agents: agentIds.size, people: memberShares.filter((sh) => sh.grantee_kind !== 'agent').length + 1 }}
-                  />
-                );
-              })()
-            ) : (
-              <div data-testid="hub-message-feed" className={CHAT_FEED}>
+          {messages.length > 0 || sending ? (() => {
+            const convPid = selectedConv ? getConvProjectId(selectedConv) : null;
+            const isSharedThread = Boolean(
+              observedRemoteAgent?.isSharedFromOther ||
+              observedRemoteAgent?.category === 'shared' ||
+              observedRemoteAgent?.shareRight ||
+              (selectedConv?.id &&
+                (Boolean((selectedConv as unknown as { owner_id?: string }).owner_id) ||
+                  cloudShares.some(
+                    (s) =>
+                      !['revoked', 'declined', 'expired'].includes(String(s.status || '')) &&
+                      ((s.resource_type === 'conversation' && s.resource_id === selectedConv.id) ||
+                        (convPid && s.resource_type === 'project' && s.resource_id === convPid))
+                  )))
+            );
+            return (
+              <div className={CHAT_FEED}>
                 {messages.map((m, idx) => {
                   // a day line where the day changes: the date once, the time under each message (owner 12-14)
                   const day = dayLabel(m.created_at);
@@ -7178,6 +7396,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     );
                   }
 
+                  const msgWhere = m.surface ? messageOriginPhrase(m.surface, null) : '';
+                  const convCh = selectedConv
+                    ? classifyConversationChannel(selectedConv as Partial<ConversationSummary> & Record<string, unknown>)
+                    : null;
+                  const convWhere = convCh ? originPhrase(convCh.kind, convCh.name) : '';
+                  const where = msgWhere && msgWhere !== convWhere ? msgWhere : '';
+                  const surfaceBadge = where ? toChatMessageSurface(m.surface) : undefined;
+                  const authorLabel = resolveChatMessageAuthor(m as unknown as Record<string, unknown>, isSharedThread);
+
                   return (
                     <ChatBubble
                       key={m.id || `msg_${idx}`}
@@ -7186,6 +7413,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       radiusClass={radius}
                       showAvatar={showAvatar}
                       gapClass={gap}
+                      authorLabel={authorLabel}
+                      surfaceBadge={surfaceBadge}
                       speaking={speakingMsgId === m.id}
                       onSpeak={() => void handleSpeakMessage(m.id, displayContent)}
                       speakLabel={t('chat.voice_speak')}
@@ -7262,16 +7491,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       }
                       footer={
                         <>
-                        {(time || m.surface) && (() => {
-                          // the source only where it changes (started in Telegram, went on here), in words:
-                          // the chat header already says where the chat is from, so a message repeating it is noise
-                          // (owner 12-16: "from the desktop" / "an agent's chat" under every single message)
-                          const msgWhere = m.surface ? messageOriginPhrase(m.surface, null) : '';
-                          const convCh = selectedConv
-                            ? classifyConversationChannel(selectedConv as Partial<ConversationSummary> & Record<string, unknown>)
-                            : null;
-                          const convWhere = convCh ? originPhrase(convCh.kind, convCh.name) : '';
-                          const where = msgWhere && msgWhere !== convWhere ? msgWhere : '';
+                        {(time || (!surfaceBadge && where)) && (() => {
+                          const footerWhere = surfaceBadge ? '' : where;
                           return (
                           <div
                             className={`flex items-center gap-1.5 text-2xs text-subtle ${
@@ -7283,11 +7504,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                                 {tx('conversationsView.waiting_to_send')}
                               </span>
                             )}
-                            {where && <span>{where}</span>}
-                            {where && time && <span aria-hidden="true">·</span>}
+                            {footerWhere && <span>{footerWhere}</span>}
+                            {footerWhere && time && <span aria-hidden="true">·</span>}
                             {time && <span className="tabular-nums">{time}</span>}
                             {/* every dot its own item of the line: the same gap on both sides (owner 12-18) */}
-                            {workSteps.length > 0 && (where || time) && <span aria-hidden="true">·</span>}
+                            {workSteps.length > 0 && (footerWhere || time) && <span aria-hidden="true">·</span>}
                             {workSteps.length > 0 && (
                               <StepsToggle
                                 count={workSteps.length}
@@ -7372,11 +7593,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   />
                 )}
               </div>
-            )}
-
-            <div ref={feedEndRef} />
-          </div>
-        </div>
+            );
+          })() : null}
+        </ChatFeed>
 
         {/* Remote / external agent: explicit observation & steering bar; otherwise Floating Composer Island (Desktop) or Unified Prompt Composer (mobile) */}
         {observedRemoteAgent ? (

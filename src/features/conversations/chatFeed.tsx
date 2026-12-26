@@ -7,10 +7,12 @@ import {
   MESSAGE_TEXT,
   WebbeeAvatar,
   type ActivityGroupEntry,
+  type ChatMessageSurface,
 } from '@imperal/ui-kit/work';
 import { UiMarkdown } from '../../lib/ui-helpers';
 import { liveTurnLine } from './chatStreamSteps';
 import { tx, txCount } from '../../lib/i18n';
+import { classifySurfaceGroup, normalizeGatewaySurface } from '../../lib/surfaces';
 
 /*
  * One chat feed for every chat on the desktop (owner 12-18: "the agents' chat must be exactly the chat - no second
@@ -200,3 +202,74 @@ export const AnswerColumnRow: React.FC<{ children: React.ReactNode; className?: 
     <div className={`flex flex-col ${ANSWER_COLUMN}`}>{children}</div>
   </div>
 );
+
+/**
+ * Maps any canonical or legacy Imperal gateway surface token to @imperal/ui-kit v0.19.0
+ * `ChatMessageSurface` (`web` | `desktop` | `ios` | `terminal` | `telegram` | `automation` | `mcp`).
+ * Returns `undefined` when no surface badge should be shown.
+ */
+export function toChatMessageSurface(surface: string | null | undefined): ChatMessageSurface | undefined {
+  const raw = (surface || '').trim().toLowerCase();
+  if (!raw) return undefined;
+  const norm = normalizeGatewaySurface(raw);
+  if (raw === 'mcp' || raw.includes('mcp') || norm === 'mcp') return 'mcp';
+  const group = classifySurfaceGroup(norm || raw);
+  switch (group) {
+    case 'panel':
+      return 'web';
+    case 'desktop':
+      return 'desktop';
+    case 'ios':
+    case 'watch':
+      return 'ios';
+    case 'terminal':
+      return 'terminal';
+    case 'telegram':
+      return 'telegram';
+    case 'automation':
+      return 'automation';
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Extracts a human-readable sender label for Coworking v2 shared threads from a gateway message.
+ * Returns `undefined` in private/single-owner chats or when no sender metadata is attached.
+ */
+export function resolveChatMessageAuthor(
+  msg: {
+    role?: string;
+    raw?: Record<string, unknown> | null;
+    metadata?: Record<string, unknown> | null;
+  } & Record<string, unknown>,
+  isSharedThread: boolean
+): string | undefined {
+  if (!isSharedThread) return undefined;
+  const raw = msg.raw && typeof msg.raw === 'object' ? msg.raw : null;
+  const meta = msg.metadata && typeof msg.metadata === 'object' ? msg.metadata : null;
+  const candidates: unknown[] = [
+    msg.author_label,
+    msg.sender_name,
+    msg.author_name,
+    msg.sender_label,
+    msg.user_name,
+    msg.from_name,
+    raw?.author_label,
+    raw?.sender_name,
+    raw?.author_name,
+    raw?.sender_label,
+    raw?.user_name,
+    raw?.from_name,
+    raw?.actor_label,
+    meta?.author_label,
+    meta?.sender_name,
+    meta?.author_name,
+    meta?.user_name,
+    meta?.from_name,
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim()) return c.trim();
+  }
+  return undefined;
+}

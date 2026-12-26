@@ -1,0 +1,257 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api, ApiRequestError } from '../api';
+import { localDb, setLocalDbFallbackUserId } from '../localDb';
+import { realtimeSync } from '../realtimeSync';
+
+describe('realtimeSync — Realtime Chat Sync v1 controller (Channels A/B/C)', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    await realtimeSync.handleLogoutOrSwitchUser();
+    setLocalDbFallbackUserId('imp_u_val');
+    await localDb.wipeCurrentUser();
+    await realtimeSync.bootstrapForUser('imp_u_val');
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await realtimeSync.handleLogoutOrSwitchUser();
+  });
+
+  it('handles Channel A conversation lifecycle with strict data.patch and unread badge updates', async () => {
+    const snapshots: Array<Array<{ id: string; title: string; pinned?: boolean; unread_count?: number }>> = [];
+    const unsub = realtimeSync.subscribe({
+      onConversationsChanged: (list) => {
+        snapshots.push(
+          list.map((c) => ({
+            id: c.id,
+            title: c.title,
+            pinned: c.pinned,
+            unread_count: c.unread_count,
+          }))
+        );
+      },
+    });
+
+    await realtimeSync.handleChannelAConversationEvent({
+      action: 'conversation.created',
+      event_id: '1766725700000-0',
+      data: {
+        conversation_id: 'conv_sync_1',
+        owner_id: 'imp_u_val',
+        actor_id: 'imp_u_val',
+        conversation: {
+          id: 'conv_sync_1',
+          owner_id: 'imp_u_val',
+          title: 'Initial Sync Chat',
+          primary_surface: 'desktop',
+          pinned: false,
+          archived: false,
+          message_count: 0,
+          updated_at: '2026-12-26T05:10:00Z',
+          created_at: '2026-12-26T05:10:00Z',
+        },
+      },
+    });
+
+    await realtimeSync.handleChannelAConversationEvent({
+      action: 'conversation.updated',
+      event_id: '1766725700001-0',
+      data: {
+        conversation_id: 'conv_sync_1',
+        owner_id: 'imp_u_val',
+        actor_id: 'imp_u_val',
+        patch: {
+          title: 'Renamed via Patch',
+          pinned: true,
+          updated_at: '2026-12-26T05:11:00Z',
+        },
+      },
+    });
+
+    await realtimeSync.handleChannelAConversationEvent({
+      action: 'conversation.message_created',
+      event_id: '1766725700002-0',
+      data: {
+        conversation_id: 'conv_sync_1',
+        owner_id: 'imp_u_val',
+        turn_id: 'turn_1',
+        sender_id: 'imp_u_other',
+        user_message_id: 'msg_srv_10',
+        user_seq: 1,
+        text: 'Ping from panel',
+        preview: 'Ping from panel',
+        surface: 'web-panel',
+        ts: '2026-12-26T05:12:00Z',
+        updated_at: '2026-12-26T05:12:00Z',
+      },
+    });
+
+    const latest = snapshots[snapshots.length - 1];
+    expect(latest).toHaveLength(1);
+    expect(latest[0]).toEqual({
+      id: 'conv_sync_1',
+      title: 'Renamed via Patch',
+      pinned: true,
+      unread_count: 1,
+    });
+
+    await realtimeSync.activateConversation('conv_sync_1', 'imp_u_val');
+    const afterActivate = snapshots[snapshots.length - 1];
+    expect(afterActivate[0].unread_count).toBe(0);
+    unsub();
+  });
+
+  it('supports instant draft creation, optimistic send, atomic promotion, and Channel C after_seq catch-up', async () => {
+    const draft = await realtimeSync.createInstantDraft({
+      title: 'Instant Chat',
+      project_id: 'proj_sync',
+    });
+    expect(draft.id.startsWith('draft-')).toBe(true);
+    await realtimeSync.activateConversation(draft.id, 'imp_u_val');
+
+    const opt = await realtimeSync.recordOptimisticSend({
+      clientMsgId: 'cm-sync-1',
+      conversationId: draft.id,
+      ownerId: 'imp_u_val',
+      text: 'Hello instant',
+      optimisticState: 'sending',
+    });
+    expect(opt.client_msg_id).toBe('cm-sync-1');
+
+    const promoted = await realtimeSync.promoteDraftToReal(draft.id, 'conv_real_99', 'Promoted Chat');
+    expect(promoted?.id).toBe('conv_real_99');
+    expect(realtimeSync.getActiveConversationId()).toBe('conv_real_99');
+
+    await realtimeSync.reconcileSendResponse({
+      clientMsgId: 'cm-sync-1',
+      conversationId: 'conv_real_99',
+      serverMessageId: 'msg_u_1',
+      userSeq: 1,
+      ts: '2026-12-26T05:14:00Z',
+    });
+
+    const spy = vi.spyOn(api, 'getConversationMessages').mockResolvedValueOnce([
+      {
+        id: 'msg_a_2',
+        role: 'assistant',
+        content: 'Catch-up reply',
+        seq: 2,
+        ts: '2026-12-26T05:14:05Z',
+        surface: 'desktop',
+      },
+    ]);
+
+    const caught = await realtimeSync.catchUpConversation('conv_real_99', 'imp_u_val');
+    expect(spy).toHaveBeenCalledWith('conv_real_99', {
+      after_seq: 1,
+      limit: 200,
+      owner_id: 'imp_u_val',
+      silent: true,
+    });
+    expect(caught.map((m) => m.id)).toEqual(['msg_u_1', 'msg_a_2']);
+  });
+
+  it('purges local data immediately on Channel B access_revoked and Channel C 403', async () => {
+    await localDb.upsertConversations([
+      {
+        id: 'conv_shared_9',
+        owner_id: 'imp_u_owner',
+        project_id: null,
+        title: 'Shared Chat',
+        title_generated: false,
+        kind: 'chat',
+        primary_surface: 'web-panel',
+        pinned: false,
+        archived: false,
+        message_count: 1,
+        preview: 'Secret',
+        last_seq: 1,
+        local_read_seq: 0,
+        unread_count: 1,
+        updated_at: '2026-12-26T05:15:00Z',
+        created_at: '2026-12-26T05:15:00Z',
+        is_draft: false,
+        access_json: null,
+        raw_json: null,
+      },
+    ]);
+    await localDb.upsertMessages([
+      {
+        id: 'msg_shared_1',
+        client_msg_id: null,
+        conversation_id: 'conv_shared_9',
+        owner_id: 'imp_u_owner',
+        seq: 1,
+        role: 'user',
+        content: 'Shared secret',
+        status: 'delivered',
+        type: 'text',
+        surface: 'web-panel',
+        actor_id: 'imp_u_owner',
+        attachments_json: null,
+        meta_json: null,
+        ts: '2026-12-26T05:15:00Z',
+        optimistic_state: null,
+        raw_json: null,
+      },
+    ]);
+    await realtimeSync.activateConversation('conv_shared_9', 'imp_u_owner');
+
+    const revokedEvents: Array<{ conversationId: string; reason: string }> = [];
+    const unsub = realtimeSync.subscribe({
+      onConversationRevoked: (conversationId, reason) => {
+        revokedEvents.push({ conversationId, reason });
+      },
+    });
+
+    await realtimeSync.handleChannelBEvent({
+      conversation_id: 'conv_shared_9',
+      owner_id: 'imp_u_owner',
+      id: '1766725900000-0',
+      event: 'access_revoked',
+      data: {
+        conversation_id: 'conv_shared_9',
+        owner_id: 'imp_u_owner',
+        reason: 'access_revoked',
+      },
+    });
+
+    expect(revokedEvents).toEqual([{ conversationId: 'conv_shared_9', reason: 'access_revoked' }]);
+    expect(realtimeSync.getActiveConversationId()).toBeNull();
+    expect(await localDb.listConversations()).toEqual([]);
+    expect(await localDb.listMessages('conv_shared_9')).toEqual([]);
+
+    await localDb.upsertConversations([
+      {
+        id: 'conv_shared_10',
+        owner_id: 'imp_u_owner',
+        project_id: null,
+        title: 'Shared Chat 10',
+        title_generated: false,
+        kind: 'chat',
+        primary_surface: 'web-panel',
+        pinned: false,
+        archived: false,
+        message_count: 0,
+        preview: '',
+        last_seq: 0,
+        local_read_seq: 0,
+        unread_count: 0,
+        updated_at: '2026-12-26T05:16:00Z',
+        created_at: '2026-12-26T05:16:00Z',
+        is_draft: false,
+        access_json: null,
+        raw_json: null,
+      },
+    ]);
+    vi.spyOn(api, 'getConversationMessages').mockRejectedValueOnce(
+      new ApiRequestError(403, 'Forbidden', 'access_revoked')
+    );
+    const res403 = await realtimeSync.catchUpConversation('conv_shared_10', 'imp_u_owner');
+    expect(res403).toEqual([]);
+    expect(await localDb.listConversations()).toEqual([]);
+    expect(revokedEvents[1]).toEqual({ conversationId: 'conv_shared_10', reason: 'access_revoked' });
+
+    unsub();
+  });
+});

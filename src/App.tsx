@@ -54,6 +54,8 @@ import { QuitGuard } from './components/QuitGuard';
 import { getRemoteStatus, setRemoteOwner, turnOffEverywhere } from './lib/remoteControl';
 import { SERVER_CONNECTIONS_CHANGED } from './components/ServerConnections';
 import { clearOutbox, isNetworkFailure, setOutboxOwner, startOutboxWorker } from './lib/outbox';
+import { localDb, makeClientMsgId, type LocalAppCacheRow } from './lib/localDb';
+import { realtimeSync } from './lib/realtimeSync';
 import { getConnectivity, subscribeConnectivity, startConnectivity } from './lib/connectivity';
 import { getNextAgentModelTier } from './features/code/codeCommands';
 import { useSectionHints } from './components/SectionHintBar';
@@ -768,6 +770,26 @@ export function App() {
 
     if (!enabledModules.apps) return;
 
+    // Local-First 0 ms hydration of installed apps from per-user SQLite cache
+    localDb
+      .getAppsCache('installed')
+      .then((rows) => {
+        if (!rows.length) return;
+        const parsed: ExtensionApp[] = [];
+        for (const r of rows) {
+          try {
+            const item = JSON.parse(r.data_json) as ExtensionApp;
+            if (item && typeof item.app_id === 'string') parsed.push(item);
+          } catch {
+            // skip malformed cache row
+          }
+        }
+        if (parsed.length > 0) {
+          setApps((prev) => (prev.length > 0 ? prev : parsed));
+        }
+      })
+      .catch(() => {});
+
     invokeCommand<McpServerConfig[]>('get_mcp_servers')
       .then((list) => {
         if (Array.isArray(list)) setMcpServers(list);
@@ -777,7 +799,17 @@ export function App() {
     api
       .getMarketplaceApps()
       .then((list) => {
-        if (Array.isArray(list)) setApps(list);
+        if (Array.isArray(list)) {
+          setApps(list);
+          const now = new Date().toISOString();
+          const cacheRows: LocalAppCacheRow[] = list.map((app) => ({
+            id: app.app_id,
+            bucket: 'installed',
+            updated_at: now,
+            data_json: JSON.stringify(app),
+          }));
+          void localDb.putAppsCache('installed', cacheRows).catch(() => {});
+        }
       })
       .catch(() => {});
   }, [user, enabledModules.apps]);
@@ -888,37 +920,89 @@ export function App() {
   // decision that needs it (lib/deviceRelease.signDecision), never at a plain start: reading the keychain at every
   // launch asked for the macOS password for nothing
 
-  // the outbox and the remembered remote-control state belong to the signed-in account only
+  // the outbox, per-user SQLite store, and remembered remote-control state belong to the signed-in account only
   useEffect(() => {
-    setOutboxOwner(user?.user_id || user?.imperal_id || null);
-    setRemoteOwner(user?.user_id || user?.imperal_id || null);
-  }, [user?.user_id, user?.imperal_id]);
+    const account = user?.user_id || user?.imperal_id || null;
+    setOutboxOwner(account);
+    setRemoteOwner(account);
+    if (account && !isPreviewAuthenticated) {
+      void realtimeSync.bootstrapForUser(account).catch(() => {});
+    }
+  }, [user?.user_id, user?.imperal_id, isPreviewAuthenticated]);
 
   // the account's event stream runs while someone is signed in, not only while a chat is open: the Security center
-  // hears a new computer's sign-in request from it at once (owner 12-17), the chat its charges
+  // hears a new computer's sign-in request from it at once (owner 12-17), the chat its charges & Realtime Chat Sync v1 deltas
   useEffect(() => {
     const account = user?.user_id || user?.imperal_id;
     if (!account || !isTauriEnvironment() || isPreviewAuthenticated) return;
     void invokeCommand('hub_events_start').catch(() => {});
+    const triggerActiveCatchUp = () => {
+      const cid = realtimeSync.getActiveConversationId();
+      if (cid) {
+        void realtimeSync.catchUpConversation(cid).catch(() => {});
+      }
+    };
+    const onFocus = () => triggerActiveCatchUp();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') triggerActiveCatchUp();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
       void invokeCommand('hub_events_stop').catch(() => {});
     };
   }, [user?.user_id, user?.imperal_id, isPreviewAuthenticated]);
 
-  // network spec 10c: one sender of waiting messages for all chats, independent of the open screen
+  // network spec 10c + Realtime Chat Sync v1: one sender of waiting messages for all chats, independent of the open screen
   useEffect(() => {
     startConnectivity();
     return startOutboxWorker(
       async (entry) => {
         try {
+          const isDraft = entry.convId.startsWith('draft-');
+          let targetConvId = entry.convId;
+          if (isDraft) {
+            const created = isTauriEnvironment()
+              ? await invokeCommand<{ id?: string; title?: string }>('create_conversation', {
+                  title: entry.text.slice(0, 48) || 'Webbee Desktop Chat',
+                })
+              : await api.createConversation(entry.text.slice(0, 48) || 'Webbee Desktop Chat');
+            const realId = String((created as { id?: string; conversation_id?: string })?.id || (created as { conversation_id?: string })?.conversation_id || '').trim();
+            if (!realId) return 'retry';
+            await realtimeSync.promoteDraftToReal(entry.convId, realId, (created as { title?: string })?.title ?? null);
+            targetConvId = realId;
+          }
           const res = isTauriEnvironment()
-            ? await invokeCommand<{ ok?: boolean; status?: number }>('chat_send_message', {
+            ? await invokeCommand<{
+                ok?: boolean;
+                status?: number;
+                user_message_id?: string;
+                user_seq?: number;
+              }>('chat_send_message', {
                 text: entry.text,
-                conversation_id: entry.convId,
+                conversation_id: targetConvId,
+                client_msg_id: entry.key,
                 idempotency_key: entry.key,
               })
-            : await api.sendChatMessage({ text: entry.text, conversation_id: entry.convId });
-          return res && (res as { ok?: boolean }).ok !== false ? 'sent' : 'drop';
+            : await api.sendChatMessage({
+                text: entry.text,
+                conversation_id: targetConvId,
+                client_msg_id: entry.key,
+              });
+          if (res && (res as { ok?: boolean }).ok !== false) {
+            await realtimeSync
+              .reconcileSendResponse({
+                clientMsgId: entry.key,
+                conversationId: targetConvId,
+                serverMessageId: (res as { user_message_id?: string }).user_message_id ?? null,
+                userSeq: (res as { user_seq?: number }).user_seq ?? null,
+              })
+              .catch(() => {});
+            return 'sent';
+          }
+          return 'drop';
         } catch (err) {
           // the network again: keep it; the gateway said no (4xx, a closed chat): drop it, never block the queue
           return isNetworkFailure(err instanceof Error ? err.message : String(err)) ? 'retry' : 'drop';
@@ -1008,7 +1092,8 @@ export function App() {
   }, []);
 
   const handleLogout = useCallback(async () => {
-    // this account's waiting messages never stay on the computer after sign-out
+    // Zero-Trust purge: stop realtime streams, clear outbox, and wipe per-user SQLite DB on disk
+    await realtimeSync.handleLogoutOrSwitchUser().catch(() => {});
     clearOutbox();
     setOutboxOwner(null);
     setRemoteOwner(null);
@@ -1146,21 +1231,27 @@ export function App() {
     const clean = transcript.trim();
     if (!clean || hooks?.signal?.aborted) return '';
 
+    const voiceClientMsgId = makeClientMsgId();
     const sendRes = isTauriEnvironment()
       ? await invokeCommand<{
           ok?: boolean;
           conversation_id?: string;
           assistant_message_id?: string;
+          user_message_id?: string;
+          user_seq?: number;
           error?: string;
         }>('chat_send_message', {
           text: clean,
           conversation_id: activeSessionId || undefined,
           voice_mode: 'live',
+          client_msg_id: voiceClientMsgId,
+          idempotency_key: voiceClientMsgId,
         })
       : await api.sendChatMessage({
           text: clean,
           conversation_id: activeSessionId || undefined,
           voice_mode: 'live',
+          client_msg_id: voiceClientMsgId,
         });
 
     if (!sendRes?.ok || !sendRes.assistant_message_id) {

@@ -251,7 +251,7 @@ fn snapshot_contains_required_canonical_gateway_routes() {
         .and_then(|v| v.as_object())
         .expect("snapshot v2 must contain stats.doorTypes");
     assert!(door_types.get("rest").and_then(|v| v.as_u64()).unwrap_or(0) >= 400);
-    assert!(door_types.get("sse").and_then(|v| v.as_u64()).unwrap_or(0) >= 5);
+    assert!(door_types.get("sse").and_then(|v| v.as_u64()).unwrap_or(0) >= 6);
     assert!(door_types.get("websocket").and_then(|v| v.as_u64()).unwrap_or(0) >= 1);
     assert!(
         root.pointer("/stats/operationsWithResponseSchema")
@@ -261,8 +261,8 @@ fn snapshot_contains_required_canonical_gateway_routes() {
         "Expected >= 250 operations with responseSchema in snapshot v2"
     );
     assert!(
-        root.get("enums").and_then(|v| v.as_object()).map(|o| o.len()).unwrap_or(0) >= 12,
-        "Expected >= 12 canonical enums in snapshot v2 (including surface & agent category allowlists)"
+        root.get("enums").and_then(|v| v.as_object()).map(|o| o.len()).unwrap_or(0) >= 16,
+        "Expected >= 16 canonical enums in snapshot v2 (including surface, agent category & realtime chat sync v1 allowlists)"
     );
     let chat_surfaces: Vec<&str> = root
         .pointer("/enums/chat_surface")
@@ -281,10 +281,47 @@ fn snapshot_contains_required_canonical_gateway_routes() {
         .and_then(|v| v.as_array())
         .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
         .unwrap_or_default();
-    assert!(
-        hub_events.contains(&"agents.label_updated"),
-        "Snapshot /v1/events/stream must include canonical event agents.label_updated"
-    );
+    for ev in [
+        "agents.label_updated",
+        "conversation.created",
+        "conversation.updated",
+        "conversation.deleted",
+        "conversation.activated",
+        "conversation.message_created",
+        "conversation.message_delivered",
+    ] {
+        assert!(
+            hub_events.contains(&ev),
+            "Snapshot /v1/events/stream must include canonical event {}",
+            ev
+        );
+    }
+    let conv_sse_events: Vec<&str> = root
+        .pointer("/routes/~1v1~1conversations~1{param}~1events/operations/GET/serverEvents")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default();
+    for ev in [
+        "user_message",
+        "status",
+        "token",
+        "thinking",
+        "progress",
+        "tool_call",
+        "tool_result",
+        "step_started",
+        "step_finished",
+        "done",
+        "error",
+        "guide",
+        "access_revoked",
+    ] {
+        assert!(
+            conv_sse_events.contains(&ev),
+            "Snapshot /v1/conversations/{{param}}/events must include canonical event {}",
+            ev
+        );
+    }
     assert!(
         root.get("busEvents").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0) >= 10,
         "Expected >= 10 canonical busEvents in snapshot v2"
@@ -294,6 +331,7 @@ fn snapshot_contains_required_canonical_gateway_routes() {
     for (door_path, expected_door) in [
         ("/v1/voice/live", "websocket"),
         ("/v1/events/stream", "sse"),
+        ("/v1/conversations/{param}/events", "sse"),
         ("/v1/chat/turn/{param}/stream", "sse"),
         ("/v1/agent/sessions/{param}/stream", "sse"),
     ] {
@@ -335,6 +373,9 @@ fn snapshot_contains_required_canonical_gateway_routes() {
         ("/v1/voice/live/ticket", "POST"),
         ("/v1/conversations", "GET"),
         ("/v1/conversations/shared", "GET"),
+        ("/v1/conversations/{param}/events", "GET"),
+        ("/v1/conversations/{param}/messages", "GET"),
+        ("/v1/events/contract", "GET"),
         ("/v1/chat/projects/{param}/members", "GET"),
         ("/v1/agent/sessions", "POST"),
         ("/v1/agent/sessions/register", "POST"),

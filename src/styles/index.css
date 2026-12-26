@@ -1551,12 +1551,6 @@
   align-items: center;
 }
 
-/* Clearance for floating WorkspaceTopbar (64px) & floating WorkspaceComposerIsland inside 4-zone WorkspaceShell */
-.imp-ws-stage .ws-chat-feed-scroll {
-  padding-top: calc(var(--imp-ws-topbar-h, 64px) + 14px);
-  padding-bottom: 180px;
-}
-
 .imp-ws-stage .ws-project-home-body {
   padding-top: calc(var(--imp-ws-topbar-h, 64px) + 10px);
 }

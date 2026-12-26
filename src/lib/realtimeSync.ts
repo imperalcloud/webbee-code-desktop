@@ -1,0 +1,734 @@
+/**
+ * Realtime Chat Sync v1 Controller & Local-First Hydration Orchestrator.
+ *
+ * Implements the three-channel realtime contract (`GET /v1/events/contract`,
+ * OpenAPI sha256=24d93225b7ab):
+ * - Channel A: Account-wide SSE (`GET /v1/events/stream`, Rust `hub_events.rs`)
+ *   for sidebar conversation snapshots, `data.patch` updates, activations,
+ *   message previews, and `share.revoked` Zero-Trust purges.
+ * - Channel B: Active conversation SSE (`GET /v1/conversations/{id}/events`,
+ *   Rust `rooms.rs`) with `owner_id` (shared chats) and `Last-Event-ID`/`after`
+ *   cursor for `user_message` dedup, cross-device streaming, and `access_revoked`
+ *   immediate Zero-Trust purge.
+ * - Channel C: Incremental catch-up (`GET /v1/conversations/{id}/messages?after_seq=...`)
+ *   and `POST /v1/chat/send` with `client_msg_id` idempotency.
+ */
+
+import { api, ApiRequestError } from './api';
+import { invokeCommand, isTauriEnvironment, listenEvent, type UnlistenFn } from './bridge';
+import {
+  isDraftConversationId,
+  localConversationToUi,
+  localDb,
+  localMessageToUi,
+  makeClientMsgId,
+  setLocalDbFallbackUserId,
+  type HydratedConversationMessage,
+  type LocalBootstrapSnapshot,
+  type LocalMessage,
+} from './localDb';
+import {
+  clearOutbox,
+  hydrateOutboxFromLocalDb,
+  rebindOutboxConversation,
+  setOutboxOwner,
+} from './outbox';
+
+export type HydratedConversation = ReturnType<typeof localConversationToUi>;
+
+export type RealtimeConnectionState =
+  | 'disconnected'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'revoked';
+
+export type ChannelAConversationAction =
+  | 'conversation.created'
+  | 'conversation.updated'
+  | 'conversation.deleted'
+  | 'conversation.activated'
+  | 'conversation.message_created'
+  | 'conversation.message_delivered';
+
+export interface HubConversationEventPayload {
+  action: ChannelAConversationAction | string;
+  data: Record<string, unknown>;
+  event_id?: string | null;
+}
+
+export interface HubCollabEventPayload {
+  action: string;
+  data: Record<string, unknown>;
+  event_id?: string | null;
+}
+
+export interface HubEventsStatusPayload {
+  state: RealtimeConnectionState | string;
+  last_event_id?: string | null;
+  status?: number | null;
+}
+
+export interface ChannelBEventPayload {
+  conversation_id: string;
+  owner_id?: string | null;
+  id: string;
+  event: string;
+  data: Record<string, unknown>;
+}
+
+export interface ChannelBStatusPayload {
+  conversation_id: string;
+  owner_id?: string | null;
+  state: RealtimeConnectionState | string;
+  last_event_id?: string | null;
+  status?: number | null;
+  reason?: string | null;
+}
+
+export interface RealtimeSyncListener {
+  onConversationsChanged?: (conversations: HydratedConversation[]) => void;
+  onMessagesChanged?: (conversationId: string, messages: HydratedConversationMessage[]) => void;
+  onConversationRevoked?: (conversationId: string, reason: string) => void;
+  onChannelAStateChanged?: (state: RealtimeConnectionState) => void;
+  onChannelBStateChanged?: (
+    conversationId: string,
+    state: RealtimeConnectionState,
+    reason?: string | null
+  ) => void;
+  onChannelBEvent?: (payload: ChannelBEventPayload) => void;
+  onCollabEvent?: (payload: HubCollabEventPayload) => void;
+}
+
+function asString(v: unknown): string {
+  return typeof v === 'string' ? v.trim() : '';
+}
+
+function asNumber(v: unknown, fallback = 0): number {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && v.trim()) {
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+  }
+  return fallback;
+}
+
+export function normalizeConnectionState(raw: string | undefined | null): RealtimeConnectionState {
+  const s = (raw || '').trim().toLowerCase();
+  if (s === 'connected' || s === 'open' || s === 'online') return 'connected';
+  if (s === 'connecting') return 'connecting';
+  if (s === 'reconnecting') return 'reconnecting';
+  if (s === 'revoked') return 'revoked';
+  return 'disconnected';
+}
+
+export function rawServerMessageToLocal(
+  raw: Record<string, unknown>,
+  fallbackConversationId: string,
+  defaultOwnerId = ''
+): LocalMessage | null {
+  const id = asString(raw.id || raw.message_id || raw.msg_id);
+  const clientMsgId = asString(raw.client_msg_id) || null;
+  const conversationId = asString(raw.conversation_id) || fallbackConversationId.trim();
+  if (!conversationId) return null;
+  const seq = asNumber(raw.seq, 0);
+  const effectiveId =
+    id ||
+    (clientMsgId ? `cm-${clientMsgId}` : seq > 0 ? `${conversationId}:seq:${seq}` : '');
+  if (!effectiveId) return null;
+  const role = asString(raw.role) || 'assistant';
+  const content =
+    typeof raw.content === 'string'
+      ? raw.content
+      : typeof raw.text === 'string'
+        ? raw.text
+        : '';
+  const ts =
+    asString(raw.ts || raw.created_at || raw.timestamp) || new Date().toISOString();
+  const attachmentsJson =
+    Array.isArray(raw.attachments) && raw.attachments.length > 0
+      ? JSON.stringify(raw.attachments)
+      : null;
+  const metaObj =
+    raw.meta && typeof raw.meta === 'object' ? (raw.meta as Record<string, unknown>) : null;
+  const metaJson = metaObj ? JSON.stringify(metaObj) : null;
+  return {
+    id: effectiveId,
+    client_msg_id: clientMsgId,
+    conversation_id: conversationId,
+    owner_id: asString(raw.owner_id) || defaultOwnerId,
+    seq,
+    role,
+    content,
+    status: asString(raw.status) || 'delivered',
+    type: asString(raw.type) || 'message',
+    surface: asString(raw.surface),
+    actor_id: asString(raw.sender_id || raw.actor_id),
+    attachments_json: attachmentsJson,
+    meta_json: metaJson,
+    ts,
+    optimistic_state: null,
+    raw_json: JSON.stringify(raw),
+  };
+}
+
+export function computeMaxMessageSeq(messages: Array<{ seq?: number }>): number {
+  let maxSeq = 0;
+  for (const m of messages) {
+    const seq = typeof m.seq === 'number' && Number.isFinite(m.seq) ? m.seq : 0;
+    if (seq > maxSeq) maxSeq = seq;
+  }
+  return maxSeq;
+}
+
+export function buildOptimisticUserMessage(params: {
+  clientMsgId?: string;
+  conversationId: string;
+  ownerId: string;
+  text: string;
+  surface?: string;
+  attachments?: unknown[];
+  optimisticState?: 'sending' | 'queued';
+}): LocalMessage {
+  const clientMsgId = params.clientMsgId?.trim() || makeClientMsgId();
+  const now = new Date().toISOString();
+  const attachmentsJson =
+    Array.isArray(params.attachments) && params.attachments.length > 0
+      ? JSON.stringify(params.attachments)
+      : null;
+  return {
+    id: `opt-${clientMsgId}`,
+    client_msg_id: clientMsgId,
+    conversation_id: params.conversationId,
+    owner_id: params.ownerId,
+    seq: 0,
+    role: 'user',
+    content: params.text,
+    status: params.optimisticState || 'sending',
+    type: 'message',
+    surface: params.surface || 'desktop',
+    actor_id: params.ownerId,
+    attachments_json: attachmentsJson,
+    meta_json: null,
+    ts: now,
+    optimistic_state: params.optimisticState || 'sending',
+    raw_json: null,
+  };
+}
+
+export class RealtimeSyncController {
+  private userId: string | null = null;
+  private activeConversationId: string | null = null;
+  private activeOwnerId: string | null = null;
+  private channelAState: RealtimeConnectionState = 'disconnected';
+  private channelBState: RealtimeConnectionState = 'disconnected';
+  private readonly listeners = new Set<RealtimeSyncListener>();
+  private unlistenFns: UnlistenFn[] = [];
+  private listening = false;
+  private readonly catchupInFlight = new Set<string>();
+
+  subscribe(listener: RealtimeSyncListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  getUserId(): string | null {
+    return this.userId;
+  }
+
+  getActiveConversationId(): string | null {
+    return this.activeConversationId;
+  }
+
+  getChannelAState(): RealtimeConnectionState {
+    return this.channelAState;
+  }
+
+  getChannelBState(): RealtimeConnectionState {
+    return this.channelBState;
+  }
+
+  /** True when account-wide SSE Channel A is connected and streaming deltas live. */
+  isRealtimeHealthy(): boolean {
+    return this.channelAState === 'connected';
+  }
+
+  private emitConversations(conversations: HydratedConversation[]): void {
+    for (const l of this.listeners) {
+      try {
+        l.onConversationsChanged?.(conversations);
+      } catch {
+        // isolate subscriber errors
+      }
+    }
+  }
+
+  private emitMessages(conversationId: string, messages: HydratedConversationMessage[]): void {
+    for (const l of this.listeners) {
+      try {
+        l.onMessagesChanged?.(conversationId, messages);
+      } catch {
+        // isolate subscriber errors
+      }
+    }
+  }
+
+  private emitRevoked(conversationId: string, reason: string): void {
+    for (const l of this.listeners) {
+      try {
+        l.onConversationRevoked?.(conversationId, reason);
+      } catch {
+        // isolate subscriber errors
+      }
+    }
+  }
+
+  private setChannelAState(next: RealtimeConnectionState): void {
+    if (this.channelAState === next) return;
+    this.channelAState = next;
+    for (const l of this.listeners) {
+      try {
+        l.onChannelAStateChanged?.(next);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private setChannelBState(
+    conversationId: string,
+    next: RealtimeConnectionState,
+    reason?: string | null
+  ): void {
+    this.channelBState = next;
+    for (const l of this.listeners) {
+      try {
+        l.onChannelBStateChanged?.(conversationId, next, reason ?? null);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  async refreshConversationsFromDb(includeArchived = false): Promise<HydratedConversation[]> {
+    const rows = await localDb.listConversations(includeArchived);
+    const hydrated = rows.map(localConversationToUi);
+    this.emitConversations(hydrated);
+    return hydrated;
+  }
+
+  async refreshMessagesFromDb(conversationId: string): Promise<HydratedConversationMessage[]> {
+    const rows = await localDb.listMessages(conversationId);
+    const hydrated = rows.map(localMessageToUi);
+    this.emitMessages(conversationId, hydrated);
+    return hydrated;
+  }
+
+  /**
+   * 0 ms Local-First boot hydration from the current user's isolated SQLite DB.
+   * Restores conversations, outbox mirror, and wires Tauri realtime event listeners.
+   */
+  async bootstrapForUser(
+    userId: string,
+    includeArchived = false
+  ): Promise<LocalBootstrapSnapshot> {
+    const cleanUid = userId.trim();
+    this.userId = cleanUid || null;
+    setLocalDbFallbackUserId(this.userId);
+    setOutboxOwner(this.userId);
+
+    const snapshot = await localDb.bootstrap(includeArchived);
+    await hydrateOutboxFromLocalDb(snapshot.outbox);
+    this.emitConversations(snapshot.conversations.map(localConversationToUi));
+
+    if (isTauriEnvironment()) {
+      await this.startListening();
+    }
+    return snapshot;
+  }
+
+  /** Attach Tauri listeners for Channel A (`hub_events.rs`) and Channel B (`rooms.rs`). */
+  async startListening(): Promise<void> {
+    if (this.listening || !isTauriEnvironment()) return;
+    this.listening = true;
+
+    const u1 = await listenEvent<HubEventsStatusPayload>('hub_events_status', (payload) => {
+      if (!payload) return;
+      this.setChannelAState(normalizeConnectionState(payload.state));
+    });
+
+    const u2 = await listenEvent<unknown>('hub_events_reconnect', () => {
+      this.setChannelAState('connected');
+      if (this.activeConversationId && !isDraftConversationId(this.activeConversationId)) {
+        void this.catchUpConversation(this.activeConversationId, this.activeOwnerId);
+      }
+    });
+
+    const u3 = await listenEvent<HubConversationEventPayload>('hub_conversation_event', (payload) => {
+      if (!payload || !payload.action) return;
+      void this.handleChannelAConversationEvent(payload);
+    });
+
+    const u4 = await listenEvent<HubCollabEventPayload>('hub_collab_event', (payload) => {
+      if (!payload || !payload.action) return;
+      void this.handleChannelACollabEvent(payload);
+    });
+
+    const u5 = await listenEvent<ChannelBStatusPayload>('conversation_events_status', (payload) => {
+      if (!payload || !payload.conversation_id) return;
+      const state = normalizeConnectionState(payload.state);
+      this.setChannelBState(payload.conversation_id, state, payload.reason ?? null);
+    });
+
+    const u6 = await listenEvent<ChannelBEventPayload>('conversation_stream_event', (payload) => {
+      if (!payload || !payload.conversation_id) return;
+      void this.handleChannelBEvent(payload);
+    });
+
+    this.unlistenFns = [u1, u2, u3, u4, u5, u6];
+  }
+
+  async stopListening(): Promise<void> {
+    for (const unlisten of this.unlistenFns) {
+      try {
+        unlisten();
+      } catch {
+        // ignore
+      }
+    }
+    this.unlistenFns = [];
+    this.listening = false;
+    if (isTauriEnvironment()) {
+      await invokeCommand<boolean>('conversation_events_stop', {
+        conversation_id: null,
+      }).catch(() => false);
+    }
+    this.setChannelAState('disconnected');
+    this.channelBState = 'disconnected';
+  }
+
+  /**
+   * Zero-Trust logout / account switch purge:
+   * stops SSE streams, drops per-user outbox, wipes per-user SQLite DB on disk,
+   * and clears active in-memory state.
+   */
+  async handleLogoutOrSwitchUser(): Promise<void> {
+    await this.stopListening();
+    clearOutbox();
+    setOutboxOwner(null);
+    await localDb.wipeCurrentUser().catch(() => false);
+    setLocalDbFallbackUserId(null);
+    this.userId = null;
+    this.activeConversationId = null;
+    this.activeOwnerId = null;
+    this.emitConversations([]);
+  }
+
+  /**
+   * Channel A reducer (`scope="conversation"`):
+   * - `conversation.created`
+   * - `conversation.updated` (strict `data.patch` + optional `data.conversation`)
+   * - `conversation.deleted`
+   * - `conversation.activated`
+   * - `conversation.message_created`
+   * - `conversation.message_delivered`
+   */
+  async handleChannelAConversationEvent(payload: HubConversationEventPayload): Promise<void> {
+    const action = asString(payload.action);
+    const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
+    if (!action) return;
+
+    await localDb.applyConversationEvent(
+      action,
+      data,
+      this.activeConversationId,
+      payload.event_id ?? null
+    );
+
+    const cid = asString(data.conversation_id || (data.conversation as Record<string, unknown> | undefined)?.id);
+    if (action === 'conversation.deleted' && cid && cid === this.activeConversationId) {
+      await this.deactivateRevokedConversation(cid, 'conversation_deleted', false);
+    }
+
+    await this.refreshConversationsFromDb();
+
+    if (
+      cid &&
+      cid === this.activeConversationId &&
+      (action === 'conversation.message_created' || action === 'conversation.message_delivered')
+    ) {
+      await this.refreshMessagesFromDb(cid);
+    }
+  }
+
+  /** Channel A collab reducer (`share.revoked`, `share.granted`, `presence.*`). */
+  async handleChannelACollabEvent(payload: HubCollabEventPayload): Promise<void> {
+    for (const l of this.listeners) {
+      try {
+        l.onCollabEvent?.(payload);
+      } catch {
+        // ignore
+      }
+    }
+    const action = asString(payload.action);
+    const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
+    if (action !== 'share.revoked') return;
+
+    const resourceType = asString(data.resource_type) || 'conversation';
+    const resourceId = asString(data.resource_id || data.conversation_id || data.project_id);
+    const shareId = asString(data.share_id || data.id) || null;
+    if (resourceId) {
+      await localDb.applyShareRevoked(resourceType, resourceId, shareId);
+      if (resourceType.toLowerCase() === 'conversation' && resourceId === this.activeConversationId) {
+        await this.deactivateRevokedConversation(resourceId, 'access_revoked', false);
+      }
+      await this.refreshConversationsFromDb();
+    }
+  }
+
+  /**
+   * Switch active conversation:
+   * 1. Hydrate messages from local SQLite in 0 ms
+   * 2. Mark conversation read locally (clears unread badge immediately)
+   * 3. Start Channel B SSE (`GET /v1/conversations/{id}/events`) for non-draft chats
+   */
+  async activateConversation(
+    conversationId: string | null,
+    ownerId?: string | null
+  ): Promise<HydratedConversationMessage[]> {
+    const cleanId = conversationId?.trim() || null;
+    const cleanOwner = ownerId?.trim() || null;
+    this.activeConversationId = cleanId;
+    this.activeOwnerId = cleanOwner;
+
+    if (!cleanId) {
+      if (isTauriEnvironment()) {
+        await invokeCommand<boolean>('conversation_events_stop', {
+          conversation_id: null,
+        }).catch(() => false);
+      }
+      this.channelBState = 'disconnected';
+      return [];
+    }
+
+    const hydrated = await this.refreshMessagesFromDb(cleanId);
+    await localDb.markConversationRead(cleanId);
+    await this.refreshConversationsFromDb();
+
+    if (isDraftConversationId(cleanId)) {
+      if (isTauriEnvironment()) {
+        await invokeCommand<boolean>('conversation_events_stop', {
+          conversation_id: null,
+        }).catch(() => false);
+      }
+      this.setChannelBState(cleanId, 'disconnected');
+      return hydrated;
+    }
+
+    if (isTauriEnvironment()) {
+      const cursor = await localDb.getSyncCursor(`conv:${cleanId}`).catch(() => null);
+      await invokeCommand<boolean>('conversation_events_start', {
+        conversation_id: cleanId,
+        owner_id: cleanOwner,
+        after: cursor?.last_event_id?.trim() || null,
+        gateway_url: null,
+      }).catch(() => false);
+    }
+
+    return hydrated;
+  }
+
+  /**
+   * Channel B event reducer (`GET /v1/conversations/{id}/events`):
+   * - `access_revoked` -> immediate Zero-Trust SQLite purge + close stream + UI eviction
+   * - `user_message` -> deduplicate by `client_msg_id` / `id` and hydrate live feed
+   * - other frames -> forwarded to listeners (`token`, `done`, `status`, etc.)
+   */
+  async handleChannelBEvent(payload: ChannelBEventPayload): Promise<void> {
+    for (const l of this.listeners) {
+      try {
+        l.onChannelBEvent?.(payload);
+      } catch {
+        // ignore
+      }
+    }
+
+    const cid = asString(payload.conversation_id);
+    const ev = asString(payload.event);
+    const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
+    if (!cid || !ev) return;
+
+    if (ev === 'access_revoked') {
+      const reason = asString(data.reason) || 'access_revoked';
+      await this.deactivateRevokedConversation(cid, reason, true);
+      return;
+    }
+
+    if (ev === 'user_message') {
+      await localDb.applyConversationEvent(
+        'user_message',
+        { ...data, conversation_id: cid },
+        this.activeConversationId,
+        payload.id || null
+      );
+      if (cid === this.activeConversationId) {
+        await this.refreshMessagesFromDb(cid);
+      }
+      await this.refreshConversationsFromDb();
+    }
+  }
+
+  private async deactivateRevokedConversation(
+    conversationId: string,
+    reason: string,
+    purgeDb: boolean
+  ): Promise<void> {
+    if (purgeDb) {
+      await localDb.purgeRevokedConversation(conversationId);
+    }
+    if (isTauriEnvironment()) {
+      await invokeCommand<boolean>('conversation_events_stop', {
+        conversation_id: conversationId,
+      }).catch(() => false);
+    }
+    if (this.activeConversationId === conversationId) {
+      this.activeConversationId = null;
+      this.activeOwnerId = null;
+    }
+    this.setChannelBState(conversationId, 'revoked', reason);
+    this.emitMessages(conversationId, []);
+    this.emitRevoked(conversationId, reason);
+    await this.refreshConversationsFromDb();
+  }
+
+  /**
+   * Channel C incremental catch-up:
+   * fetches only messages strictly newer than local `max(seq)` via `after_seq`.
+   * On 403/404 immediately executes Zero-Trust revocation purge.
+   */
+  async catchUpConversation(
+    conversationId: string,
+    ownerId?: string | null
+  ): Promise<HydratedConversationMessage[]> {
+    const cid = conversationId.trim();
+    if (!cid || isDraftConversationId(cid)) return [];
+    if (this.catchupInFlight.has(cid)) {
+      return (await localDb.listMessages(cid)).map(localMessageToUi);
+    }
+    this.catchupInFlight.add(cid);
+    try {
+      const existing = await localDb.listMessages(cid);
+      const afterSeq = computeMaxMessageSeq(existing);
+      const serverRows = await api.getConversationMessages(cid, {
+        after_seq: afterSeq > 0 ? afterSeq : undefined,
+        limit: 200,
+        owner_id: ownerId ?? undefined,
+        silent: true,
+      });
+
+      const mapped: LocalMessage[] = [];
+      for (const raw of serverRows) {
+        const msg = rawServerMessageToLocal(raw, cid, ownerId || this.userId || '');
+        if (msg) mapped.push(msg);
+      }
+      if (mapped.length > 0) {
+        await localDb.upsertMessages(mapped);
+        const newMaxSeq = Math.max(afterSeq, computeMaxMessageSeq(mapped));
+        const curCursor = await localDb.getSyncCursor(`conv:${cid}`).catch(() => null);
+        await localDb.setSyncCursor(`conv:${cid}`, newMaxSeq, curCursor?.last_event_id ?? '');
+      }
+      const latest = await this.refreshMessagesFromDb(cid);
+      await this.refreshConversationsFromDb();
+      return latest;
+    } catch (err) {
+      if (err instanceof ApiRequestError && (err.status === 403 || err.status === 404)) {
+        const reason = err.status === 404 ? 'conversation_deleted' : 'access_revoked';
+        await this.deactivateRevokedConversation(cid, reason, true);
+        return [];
+      }
+      throw err;
+    } finally {
+      this.catchupInFlight.delete(cid);
+    }
+  }
+
+  /** Instant 0 ms local draft creation (`draft-<uuid>`), no network wait. */
+  async createInstantDraft(params?: {
+    draft_id?: string | null;
+    title?: string | null;
+    project_id?: string | null;
+    surface?: string | null;
+  }): Promise<HydratedConversation> {
+    const created = await localDb.createDraftConversation(params);
+    await this.refreshConversationsFromDb();
+    return localConversationToUi(created);
+  }
+
+  /** Atomically promote a local `draft-<uuid>` to a canonical server conversation ID. */
+  async promoteDraftToReal(
+    draftId: string,
+    realId: string,
+    title?: string | null
+  ): Promise<HydratedConversation | null> {
+    const promoted = await localDb.promoteDraftConversation(draftId, realId, title ?? null);
+    rebindOutboxConversation(draftId, realId);
+    if (this.activeConversationId === draftId) {
+      this.activeConversationId = realId;
+      if (isTauriEnvironment()) {
+        await invokeCommand<boolean>('conversation_events_start', {
+          conversation_id: realId,
+          owner_id: this.activeOwnerId,
+          after: null,
+          gateway_url: null,
+        }).catch(() => false);
+      }
+    }
+    await this.refreshConversationsFromDb();
+    await this.refreshMessagesFromDb(realId);
+    return promoted ? localConversationToUi(promoted) : null;
+  }
+
+  /** Persist an optimistic outgoing user message into SQLite before the network round-trip finishes. */
+  async recordOptimisticSend(params: {
+    clientMsgId?: string;
+    conversationId: string;
+    ownerId: string;
+    text: string;
+    surface?: string;
+    attachments?: unknown[];
+    optimisticState?: 'sending' | 'queued';
+  }): Promise<LocalMessage> {
+    const msg = buildOptimisticUserMessage(params);
+    await localDb.upsertMessages([msg]);
+    await this.refreshMessagesFromDb(params.conversationId);
+    return msg;
+  }
+
+  /** Reconcile an optimistic user message with the authoritative `POST /v1/chat/send` response. */
+  async reconcileSendResponse(params: {
+    clientMsgId: string;
+    conversationId: string;
+    serverMessageId?: string | null;
+    userSeq?: number | null;
+    ts?: string | null;
+  }): Promise<void> {
+    const serverId = asString(params.serverMessageId);
+    const seq = typeof params.userSeq === 'number' && Number.isFinite(params.userSeq) ? params.userSeq : 0;
+    if (serverId) {
+      await localDb.reconcileOptimisticMessage({
+        client_msg_id: params.clientMsgId,
+        server_id: serverId,
+        conversation_id: params.conversationId,
+        seq,
+        ts: params.ts ?? null,
+      });
+    } else {
+      await localDb.setMessageOptimisticState(params.clientMsgId, null);
+    }
+    await this.refreshMessagesFromDb(params.conversationId);
+  }
+}
+
+export const realtimeSync = new RealtimeSyncController();

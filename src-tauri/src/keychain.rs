@@ -1474,11 +1474,16 @@ fn persist() {
 /// Called when `POST /v1/auth/refresh` returns a confirmed `AuthTerminal` revocation error.
 pub(crate) async fn clear_credentials_local_only(reason: &str) {
     crate::rooms::reset_admin_route_latches();
-    {
+    let prev_uid = {
         let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
+        let uid = s.creds.as_ref().and_then(resolve_pop_user_id);
         s.creds = None;
         s.loaded = true;
         s.unsealed_change = true;
+        uid
+    };
+    if let Some(uid) = prev_uid {
+        let _ = tokio::task::spawn_blocking(move || crate::local_db::wipe_user_sync(&uid)).await;
     }
     let _ = tokio::task::spawn_blocking(persist).await;
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -1528,11 +1533,21 @@ pub async fn get_session_summary() -> Result<SessionSummary, String> {
 #[tauri::command]
 pub async fn save_credentials(creds: StoredCredentials) -> Result<(), String> {
     crate::rooms::reset_admin_route_latches();
-    {
+    let new_uid = resolve_pop_user_id(&creds);
+    let prev_uid = {
         let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
+        let old = s.creds.as_ref().and_then(resolve_pop_user_id);
         s.creds = Some(creds);
         s.loaded = true;
         s.unsealed_change = true;
+        old
+    };
+    // Zero-Trust account switch: wipe previous user's local SQLite DB immediately.
+    if let Some(old_uid) = prev_uid {
+        if new_uid.as_deref() != Some(old_uid.as_str()) {
+            let _ = tokio::task::spawn_blocking(move || crate::local_db::wipe_user_sync(&old_uid))
+                .await;
+        }
     }
     tokio::task::spawn_blocking(persist_fresh_sign_in)
         .await
@@ -1570,17 +1585,31 @@ async fn revoke_on_server(creds: &StoredCredentials) {
 #[tauri::command]
 pub async fn clear_credentials() -> Result<(), String> {
     crate::rooms::reset_admin_route_latches();
+    let mut prev_uid: Option<String> = None;
     if let Ok(held) = get_credentials().await {
+        prev_uid = resolve_pop_user_id(&held);
         if has_token(&held) {
             revoke_on_server(&held).await;
         }
     }
     {
         let mut s = session().lock().unwrap_or_else(|e| e.into_inner());
+        if prev_uid.is_none() {
+            prev_uid = s.creds.as_ref().and_then(resolve_pop_user_id);
+        }
         s.creds = None;
         s.loaded = true;
         s.unsealed_change = true;
     }
+    // Zero-Trust logout: immediately wipe this user's local SQLite database (or all if uid unknown).
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Some(uid) = prev_uid {
+            let _ = crate::local_db::wipe_user_sync(&uid);
+        } else {
+            let _ = crate::local_db::wipe_all_sync();
+        }
+    })
+    .await;
     tokio::task::spawn_blocking(persist).await.map_err(|e| e.to_string())?;
     // nothing may open after a sign-out, key or no key
     #[cfg(not(any(target_os = "ios", target_os = "android")))]

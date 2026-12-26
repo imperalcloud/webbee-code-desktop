@@ -17,6 +17,7 @@
 
 import { api } from '../../lib/api';
 import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
+import { localDb, type LocalProjectRow } from '../../lib/localDb';
 import {
   normalizeAccessRight,
   normalizeAccessRole,
@@ -599,6 +600,7 @@ export async function syncCloudChatProjects(
 
   saveChatProjects(cloudProjects);
   saveConversationProjectMap(nextMap);
+  persistProjectsToLocalDb(cloudProjects);
 
   return {
     mode: 'cloud',
@@ -608,6 +610,39 @@ export async function syncCloudChatProjects(
     version: listRes.version || 1,
     error: pendingError,
   };
+}
+
+function persistProjectsToLocalDb(projects: ChatProject[]): void {
+  const now = new Date().toISOString();
+  const rows: LocalProjectRow[] = projects.map((p) => ({
+    id: p.id,
+    owner_id: p.owner_id || '',
+    name: p.name,
+    is_shared: Boolean(p.shared || (p.role && p.role !== 'owner')),
+    archived: Boolean(p.archived),
+    updated_at: p.updated_at || p.created_at || p.createdAt || now,
+    data_json: JSON.stringify(p),
+  }));
+  void localDb.replaceProjects(rows).catch(() => {});
+}
+
+export async function hydrateCachedChatProjects(): Promise<ChatProject[]> {
+  try {
+    const rows = await localDb.listProjects();
+    const out: ChatProject[] = [];
+    for (const r of rows) {
+      try {
+        const parsed = JSON.parse(r.data_json);
+        const norm = normalizeChatProject(parsed);
+        if (norm) out.push(norm);
+      } catch {
+        // skip malformed cache row
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 export async function createCloudChatProject(

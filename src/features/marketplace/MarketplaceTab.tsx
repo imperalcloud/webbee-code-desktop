@@ -9,6 +9,7 @@ import {
 } from '@imperal/ui-kit';
 import { ApiRequestError, api } from '../../lib/api';
 import { invokeCommand, isTauriRuntime } from '../../lib/bridge';
+import { localDb, type LocalAppCacheRow } from '../../lib/localDb';
 import { extractDeclarativeUiNode, filterMarketplaceCatalogApps, filterMarketplaceCategories, mergeMarketplaceCatalogApps } from '@imperal/ui-kit/shell';
 import { UiAlert, UiEmpty, formatIsoShort, useI18n } from '../../lib/ui-helpers';
 import {
@@ -188,6 +189,16 @@ export function MarketplaceTab({
       setPages(Math.max(1, res.pages));
       if (activeCategory === 'all' && !debouncedSearch) {
         onTotalChange?.(res.total);
+        if (page === 1 && visibleApps.length > 0) {
+          const now = new Date().toISOString();
+          const cacheRows: LocalAppCacheRow[] = visibleApps.map((app) => ({
+            id: app.app_id,
+            bucket: 'marketplace',
+            updated_at: now,
+            data_json: JSON.stringify(app),
+          }));
+          void localDb.putAppsCache('marketplace', cacheRows).catch(() => {});
+        }
       }
       if (visibleApps.length > 0) {
         setApps((prev) => mergeMarketplaceCatalogApps(prev, visibleApps));
@@ -221,6 +232,33 @@ export function MarketplaceTab({
       }
     }
   }, [debouncedSearch, activeCategory, sort, page, setApps, onTotalChange, t]);
+
+  // Local-First 0 ms hydration from per-user SQLite marketplace cache
+  useEffect(() => {
+    let cancelled = false;
+    void localDb
+      .getAppsCache('marketplace')
+      .then((rows) => {
+        if (cancelled || !rows.length) return;
+        const parsed: ExtensionApp[] = [];
+        for (const r of rows) {
+          try {
+            const item = JSON.parse(r.data_json) as ExtensionApp;
+            if (item && typeof item.app_id === 'string') parsed.push(item);
+          } catch {
+            // ignore malformed cache row
+          }
+        }
+        const visible = filterMarketplaceCatalogApps(parsed);
+        if (visible.length === 0) return;
+        setCatalogApps((prev) => (prev.length > 0 ? prev : visible));
+        setApps((prev) => (prev.length > 0 ? prev : mergeMarketplaceCatalogApps(prev, visible)));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [setApps]);
 
   useEffect(() => {
     void loadCatalogPage();

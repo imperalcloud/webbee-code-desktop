@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { localDb, type LocalAgentRow } from '../../lib/localDb';
 import { accountTotals, EMPTY_TOTALS, feedWorkMs, type SessionTotals } from '../../lib/sessionTotals';
 import { splitLocalFolderNote, type ShareRight } from '@imperal/ui-kit/work';
 import type { AgentMode, AgentTimelineItem, AgentUsage, ConversationMessage, DesktopSettings, LiveTodoItem, ModelTier, PendingConfirm, WorkspaceProject } from '@imperal/ui-kit/work';
@@ -326,8 +327,78 @@ export function savePersistedAgentSessions(sessions: AgentSessionRuntimeState[])
       }));
     window.localStorage.setItem(AGENT_SESSIONS_STORAGE_KEY, JSON.stringify(payload));
     window.dispatchEvent(new CustomEvent(AGENT_SESSIONS_CHANGED_EVENT));
+    const now = new Date().toISOString();
+    const agentRows: LocalAgentRow[] = payload.map((s) => ({
+      id: s.id,
+      session_id: s.activeRunId || s.remoteSessionId || s.id,
+      owner_id: '',
+      project_id: s.joinProject?.id ?? null,
+      category: s.kind || 'local',
+      updated_at: s.updatedAt || s.createdAt || now,
+      data_json: JSON.stringify(s),
+    }));
+    void localDb.replaceAgents(agentRows).catch(() => {});
   } catch {
     // ignore quota / storage errors
+  }
+}
+
+export async function hydrateCachedAgentSessions(): Promise<AgentSessionRuntimeState[]> {
+  try {
+    const rows = await localDb.listAgents();
+    if (!rows.length) return [];
+    const out: AgentSessionRuntimeState[] = [];
+    for (const r of rows) {
+      try {
+        const s = JSON.parse(r.data_json) as PersistedAgentSession;
+        if (!s || typeof s.id !== 'string') continue;
+        out.push({
+          id: s.id,
+          slotId: normalizeAgentSlotId(typeof s.slotId === 'string' && s.slotId.trim() ? s.slotId : s.id.slice(-6)),
+          title: typeof s.title === 'string' && s.title.trim() ? s.title : s.project?.name || 'Agent Session',
+          kind: s.kind === 'remote' ? 'remote' : 'local',
+          remoteSessionId: typeof s.remoteSessionId === 'string' ? s.remoteSessionId : undefined,
+          repoKey: typeof s.repoKey === 'string' ? s.repoKey : undefined,
+          project:
+            s.project && typeof s.project === 'object' && typeof s.project.path === 'string'
+              ? s.project
+              : null,
+          mode: s.mode === 'plan' || s.mode === 'autopilot' ? s.mode : 'default',
+          modelTier:
+            s.modelTier === 'webbeesmart' || s.modelTier === 'supersmart' || s.modelTier === 'ultrasmart'
+              ? s.modelTier
+              : '',
+          marathon: typeof s.marathon === 'boolean' ? s.marathon : true,
+          running: false,
+          activeRunId: typeof s.activeRunId === 'string' && s.activeRunId.trim() ? s.activeRunId : null,
+          conversationId: typeof s.conversationId === 'string' && s.conversationId.trim() ? s.conversationId.trim() : null,
+          joinProject: loadJoinProject(s.joinProject),
+          timeline: sanitizeTimeline(s.timeline),
+          todos: Array.isArray(s.todos) ? s.todos : [],
+          pendingConfirm: null,
+          usage:
+            s.usage && typeof s.usage === 'object'
+              ? {
+                  tokens: Number(s.usage.tokens) || 0,
+                  credits: Number(s.usage.credits) || 0,
+                  ...(s.usage.session_tokens != null ? { session_tokens: Number(s.usage.session_tokens) || 0 } : {}),
+                  ...(s.usage.session_credits != null ? { session_credits: Number(s.usage.session_credits) || 0 } : {}),
+                  ...(s.usage.session_split && typeof s.usage.session_split === 'object' ? { session_split: s.usage.session_split } : {}),
+                }
+              : { tokens: 0, credits: 0 },
+          totals: loadTotals(s),
+          createdAt: typeof s.createdAt === 'string' ? s.createdAt : r.updated_at,
+          updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : r.updated_at,
+          proofMode: '',
+          queuedMessages: [],
+        });
+      } catch {
+        // skip malformed cache row
+      }
+    }
+    return out;
+  } catch {
+    return [];
   }
 }
 

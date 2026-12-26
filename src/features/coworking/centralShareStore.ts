@@ -16,6 +16,7 @@
 
 import { api, ApiRequestError } from '../../lib/api';
 import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
+import { localDb, type LocalSharedRow } from '../../lib/localDb';
 import { isLocalOnlyAgentId } from '../conversations/agentSessionsStore';
 import type { CloudAgency, CloudRole, CloudShareRecord, ConversationShareSummary, ShareGranteeKind, ShareRecipientSummary, ShareResourceType, ShareRight } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
@@ -653,6 +654,7 @@ export async function syncCloudShares(
   }
 
   saveLocalShares(cloudShares);
+  persistSharesToLocalDb(cloudShares);
   return {
     mode: 'cloud',
     shares: cloudShares,
@@ -660,6 +662,41 @@ export async function syncCloudShares(
     version: listRes.version || 1,
     error: null,
   };
+}
+
+function persistSharesToLocalDb(shares: CloudShareRecord[]): void {
+  const now = new Date().toISOString();
+  const rows: LocalSharedRow[] = shares
+    .filter((s) => !['revoked', 'declined', 'expired'].includes(String(s.status || '')))
+    .map((s) => ({
+      id: s.id,
+      resource_type: s.resource_type,
+      resource_id: s.resource_id,
+      owner_id: s.granted_by || '',
+      status: s.status || 'active',
+      updated_at: s.updated_at || s.created_at || now,
+      data_json: JSON.stringify(s),
+    }));
+  void localDb.replaceSharedWithMe(rows).catch(() => {});
+}
+
+export async function hydrateCachedShares(): Promise<CloudShareRecord[]> {
+  try {
+    const rows = await localDb.listSharedWithMe();
+    const out: CloudShareRecord[] = [];
+    for (const r of rows) {
+      try {
+        const parsed = JSON.parse(r.data_json);
+        const norm = normalizeShareRecord(parsed);
+        if (norm) out.push(norm);
+      } catch {
+        // skip malformed cache row
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 export async function createCloudShare(

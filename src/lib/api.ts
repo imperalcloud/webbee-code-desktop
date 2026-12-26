@@ -931,14 +931,22 @@ class ApiClient {
     conversation_id?: string;
     owner_id?: string;
     ext_id?: string;
+    client_msg_id?: string;
     attachments?: unknown[];
     voice_mode?: 'off' | 'live';
   }): Promise<{
     ok: boolean;
+    conversation_id?: string;
     message_id?: string;
+    user_message_id?: string;
     assistant_message_id?: string;
+    client_msg_id?: string | null;
+    user_seq?: number | null;
+    assistant_seq?: number | null;
     workflow_id?: string;
     surface?: string;
+    owner_id?: string | null;
+    acting_as?: string | null;
     ts?: unknown;
   }> {
     const cleanText = String(params.text ?? '').trim();
@@ -953,6 +961,10 @@ class ApiClient {
     const cid = typeof params.conversation_id === 'string' ? params.conversation_id.trim() : '';
     if (cid && /^[A-Za-z0-9_-]{1,128}$/.test(cid)) {
       body.conversation_id = cid;
+    }
+    const cmid = typeof params.client_msg_id === 'string' ? params.client_msg_id.trim() : '';
+    if (cmid && /^[A-Za-z0-9_.:-]{1,128}$/.test(cmid)) {
+      body.client_msg_id = cmid;
     }
     const oid = typeof params.owner_id === 'string' ? params.owner_id.trim() : '';
     const hasOwner = Boolean(oid && /^[A-Za-z0-9_-]{1,128}$/.test(oid));
@@ -1030,6 +1042,50 @@ class ApiClient {
 
   async getChatMessages(limit: number = 50): Promise<Record<string, unknown>> {
     return this.request(`/v1/chat/messages?limit=${encodeURIComponent(String(limit))}`);
+  }
+
+  /**
+   * Incremental catch-up / history read for a specific conversation:
+   * `GET /v1/conversations/{conversation_id}/messages?limit=...&after_seq=...&before_seq=...&owner_id=...`
+   */
+  async getConversationMessages(
+    conversationId: string,
+    opts?: {
+      limit?: number;
+      after_seq?: number;
+      before_seq?: number;
+      owner_id?: string | null;
+      silent?: boolean;
+    }
+  ): Promise<Array<Record<string, unknown>>> {
+    const cid = conversationId.trim();
+    if (!cid || !/^[A-Za-z0-9_-]{1,128}$/.test(cid)) {
+      throw new Error('Invalid conversation_id');
+    }
+    const params = new URLSearchParams();
+    const limit = Math.max(1, Math.min(500, Math.floor(opts?.limit ?? 100)));
+    params.set('limit', String(limit));
+    if (typeof opts?.after_seq === 'number' && opts.after_seq > 0) {
+      params.set('after_seq', String(Math.floor(opts.after_seq)));
+    }
+    if (typeof opts?.before_seq === 'number' && opts.before_seq > 0) {
+      params.set('before_seq', String(Math.floor(opts.before_seq)));
+    }
+    const oid = typeof opts?.owner_id === 'string' ? opts.owner_id.trim() : '';
+    if (oid && /^[A-Za-z0-9_-]{1,128}$/.test(oid)) {
+      params.set('owner_id', oid);
+    }
+    const raw = await this.request<unknown>(
+      `/v1/conversations/${encodeURIComponent(cid)}/messages?${params.toString()}`,
+      { silent: opts?.silent }
+    );
+    if (Array.isArray(raw)) return raw as Array<Record<string, unknown>>;
+    if (raw && typeof raw === 'object') {
+      const obj = raw as Record<string, unknown>;
+      const list = obj.messages ?? obj.items ?? obj.data;
+      if (Array.isArray(list)) return list as Array<Record<string, unknown>>;
+    }
+    return [];
   }
 
   async streamChatTurn(

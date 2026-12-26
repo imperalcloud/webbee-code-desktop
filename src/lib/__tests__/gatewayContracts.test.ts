@@ -414,6 +414,34 @@ describe('Gateway API contracts — canonical snapshot integrity (v2: REST + SSE
         'share.declined',
         'share.updated',
         'share.revoked',
+        'conversation.created',
+        'conversation.updated',
+        'conversation.deleted',
+        'conversation.activated',
+        'conversation.message_created',
+        'conversation.message_delivered',
+        'hub.message_delivered',
+      ]),
+    );
+
+    const sseConversation = snapshot.routes['/v1/conversations/{param}/events'];
+    expect(sseConversation).toBeDefined();
+    expect(sseConversation.doorType).toBe('sse');
+    expect(sseConversation.operations.GET?.serverEvents).toEqual(
+      expect.arrayContaining([
+        'user_message',
+        'status',
+        'token',
+        'thinking',
+        'progress',
+        'tool_call',
+        'tool_result',
+        'step_started',
+        'step_finished',
+        'done',
+        'error',
+        'guide',
+        'access_revoked',
       ]),
     );
 
@@ -462,6 +490,9 @@ describe('Gateway API contracts — canonical snapshot integrity (v2: REST + SSE
       ['/v1/conversations', 'GET'],
       ['/v1/conversations', 'POST'],
       ['/v1/conversations/shared', 'GET'],
+      ['/v1/conversations/{param}/events', 'GET'],
+      ['/v1/conversations/{param}/messages', 'GET'],
+      ['/v1/events/contract', 'GET'],
       ['/v1/chat/send', 'POST'],
       ['/v1/chat/stop', 'POST'],
       ['/v1/chat/projects', 'GET'],
@@ -492,7 +523,13 @@ describe('Gateway API contracts — canonical snapshot integrity (v2: REST + SSE
       ['/v1/auth/sessions', 'GET', ['sessions']],
       ['/v1/conversations', 'GET', ['conversations', 'owner_id', 'my_role']],
       ['/v1/conversations/shared', 'GET', ['conversations']],
-      ['/v1/chat/send', 'POST', ['ok', 'assistant_message_id', 'message_id']],
+      ['/v1/conversations/{param}/messages', 'GET', ['messages', 'has_more']],
+      [
+        '/v1/events/contract',
+        'GET',
+        ['version', 'account_sse_path', 'conversation_sse_path', 'catchup_messages_path', 'conversation_actions', 'stream_event_types'],
+      ],
+      ['/v1/chat/send', 'POST', ['ok', 'assistant_message_id', 'message_id', 'user_message_id', 'client_msg_id', 'user_seq', 'assistant_seq']],
       ['/v1/shares', 'GET', ['shares']],
       ['/v1/shares/{param}/link', 'POST', ['url']],
       ['/v1/voice/stt', 'POST', ['text']],
@@ -757,26 +794,47 @@ describe('Gateway API contracts — runtime payload & response schema validation
 
   it('validates chat send, chat stop, projects CRUD, agent inject, and sharing payloads against OpenAPI snapshot', async () => {
     gatewayFetchMock.mockResolvedValueOnce(
-      makeJsonResponse(200, { ok: true, message_id: 'm1', assistant_message_id: 'am1' }),
+      makeJsonResponse(200, {
+        ok: true,
+        message_id: 'm1',
+        user_message_id: 'm1',
+        assistant_message_id: 'am1',
+        client_msg_id: 'cmsg_contract_1',
+        user_seq: 11,
+        assistant_seq: 12,
+      }),
     );
-    await api.sendChatMessage({ text: 'hello webbee', conversation_id: 'conv_123', voice_mode: 'off' });
-    assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[0], 'POST', '/v1/chat/send');
+    await api.sendChatMessage({
+      text: 'hello webbee',
+      conversation_id: 'conv_123',
+      client_msg_id: 'cmsg_contract_1',
+      voice_mode: 'off',
+    });
+    const chatSendBody = assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[0], 'POST', '/v1/chat/send');
+    expect(chatSendBody?.client_msg_id).toBe('cmsg_contract_1');
+
+    gatewayFetchMock.mockResolvedValueOnce(makeJsonResponse(200, { messages: [], has_more: false }));
+    await api.getConversationMessages('conv_123', { limit: 50, after_seq: 10, owner_id: 'imp_u_owner' });
+    assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[1], 'GET', '/v1/conversations/{param}/messages');
+    const catchupUrl = new URL(String(gatewayFetchMock.mock.calls[1][0]));
+    expect(catchupUrl.searchParams.get('after_seq')).toBe('10');
+    expect(catchupUrl.searchParams.get('owner_id')).toBe('imp_u_owner');
 
     gatewayFetchMock.mockResolvedValueOnce(makeJsonResponse(200, { ok: true }));
     await api.stopChatTurn({ assistant_message_id: 'am1' });
-    assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[1], 'POST', '/v1/chat/stop');
+    assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[2], 'POST', '/v1/chat/stop');
 
     gatewayFetchMock.mockResolvedValueOnce(makeJsonResponse(201, { project: { id: 'proj_1', name: 'Core' } }));
     await api.createChatProject({ name: 'Core', description: 'Main project', icon: 'folder', color: '#ffcc00' });
-    assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[2], 'POST', '/v1/chat/projects');
+    assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[3], 'POST', '/v1/chat/projects');
 
     gatewayFetchMock.mockResolvedValueOnce(makeJsonResponse(200, { project: { id: 'proj_1', name: 'Core v2' } }));
     await api.updateChatProject('proj_1', { name: 'Core v2', archived: false });
-    assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[3], 'PATCH', '/v1/chat/projects/{param}');
+    assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[4], 'PATCH', '/v1/chat/projects/{param}');
 
     gatewayFetchMock.mockResolvedValueOnce(makeJsonResponse(200, { ok: true }));
     await api.injectAgentMessage('sess_42', 'status update please', 'steer_iid_1');
-    assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[4], 'POST', '/v1/agent/sessions/{param}/inject');
+    assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[5], 'POST', '/v1/agent/sessions/{param}/inject');
 
     gatewayFetchMock.mockResolvedValueOnce(
       makeJsonResponse(200, {
@@ -795,7 +853,7 @@ describe('Gateway API contracts — runtime payload & response schema validation
     });
     const labelBody = assertRequestMatchesSnapshot(
       snapshot,
-      gatewayFetchMock.mock.calls[5],
+      gatewayFetchMock.mock.calls[6],
       'PATCH',
       '/v1/agent/sessions/{param}/label',
     );
@@ -827,7 +885,7 @@ describe('Gateway API contracts — runtime payload & response schema validation
     });
     assertRequestMatchesSnapshot(
       snapshot,
-      gatewayFetchMock.mock.calls[6],
+      gatewayFetchMock.mock.calls[7],
       'POST',
       '/v1/agent/sessions/register',
     );
@@ -841,7 +899,7 @@ describe('Gateway API contracts — runtime payload & response schema validation
       right: 'work',
     });
     expect(shareOk.ok).toBe(true);
-    assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[7], 'POST', '/v1/shares');
+    assertRequestMatchesSnapshot(snapshot, gatewayFetchMock.mock.calls[8], 'POST', '/v1/shares');
 
     // Verify explicit 409 agent_not_synced contract from gateway Sharing update
     gatewayFetchMock.mockResolvedValueOnce(

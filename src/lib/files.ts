@@ -16,6 +16,7 @@
 
 import { api, ApiRequestError } from './api';
 import { gatewayFetch, invokeCommand, isTauriEnvironment } from './bridge';
+import { localDb, type LocalFileMetaRow } from './localDb';
 import type { FileBusContentResult, FileBusDeleteResult, FileBusGetResult, FileBusListResult, FileBusScope, FileBusSignedUrlResult, FileBusUploadResult, FileRef } from '@imperal/ui-kit/work';
 
 import { FILE_TOO_LARGE, MAX_FILE_BUS_BASE64_LEN, MAX_FILE_BUS_UPLOAD_BYTES } from './fileLimits';
@@ -792,16 +793,59 @@ export async function uploadLocalPathToBus(
   return res;
 }
 
+function fileBusCacheScopeKey(params?: { scope?: FileBusScope; conversation_id?: string }): string {
+  const convId = params?.conversation_id?.trim();
+  if (convId) return `conv:${convId}`;
+  return `scope:${params?.scope || 'all'}`;
+}
+
+export async function hydrateCachedBusFiles(params?: {
+  scope?: FileBusScope;
+  conversation_id?: string;
+}): Promise<FileRef[]> {
+  try {
+    const rows = await localDb.listFilesMeta(fileBusCacheScopeKey(params));
+    const out: FileRef[] = [];
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(row.data_json);
+        const norm = normalizeFileRef(parsed);
+        if (norm) out.push(norm);
+      } catch {
+        // skip malformed cache row
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 export async function listBusFiles(
   params?: { scope?: FileBusScope; conversation_id?: string; limit?: number },
   transport: FileBusTransport = getDefaultFileBusTransport()
 ): Promise<FileBusListResult> {
   const res = await transport.listFiles(params);
+  const files = (res.files || [])
+    .map(normalizeFileRef)
+    .filter((item): item is FileRef => item !== null);
+  if (res.ok) {
+    const scopeKey = fileBusCacheScopeKey(params);
+    const now = new Date().toISOString();
+    const rows: LocalFileMetaRow[] = files.map((f) => ({
+      id: f.file_id,
+      scope_key: scopeKey,
+      project_id: null,
+      owner_id: '',
+      name: f.name || f.file_id,
+      updated_at: f.created_at || now,
+      data_json: JSON.stringify(f),
+    }));
+    void localDb.replaceFilesMeta(scopeKey, rows).catch(() => {});
+  }
   return {
     ...res,
-    files: (res.files || [])
-      .map(normalizeFileRef)
-      .filter((item): item is FileRef => item !== null),
+    files,
   };
 }
 
