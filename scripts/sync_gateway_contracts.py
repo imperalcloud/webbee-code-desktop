@@ -107,6 +107,8 @@ KNOWN_SSE_DOORS: dict[str, dict[str, Any]] = {
             "device_key_pending",
             "device_key_pending_closed",
             "notifications",
+            "confirmation.confirmed",
+            "confirmation.cancelled",
             "agents.poke",
             "agents.label_updated",
             "presence.updated",

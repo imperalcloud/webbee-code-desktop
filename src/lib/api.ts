@@ -730,12 +730,27 @@ class ApiClient {
     }
   }
 
-  /** Marks the bell seen: the same mark the panel writes, so seeing it here clears the badge there too. */
-  async markMyNotificationsSeen(): Promise<void> {
+  /** Marks the bell seen (all or specific notification ids) via canonical POST /v1/me/notifications/seen -> { ok, unseen }. */
+  async markMyNotificationsSeen(ids?: string[]): Promise<{ ok: boolean; unseen?: number }> {
+    const cleanIds = Array.isArray(ids)
+      ? ids.map((id) => (typeof id === 'string' ? id.trim() : '')).filter(Boolean)
+      : [];
     try {
-      await this.request('/v1/me/notifications/seen', { method: 'POST', silent: true });
+      const body = await this.request<{ ok?: boolean; unseen?: number }>('/v1/me/notifications/seen', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cleanIds.length > 0 ? { ids: cleanIds } : {}),
+        silent: true,
+      });
+      return {
+        ok: body?.ok !== false,
+        unseen:
+          typeof body?.unseen === 'number' && Number.isFinite(body.unseen)
+            ? Math.max(0, body.unseen)
+            : undefined,
+      };
     } catch (err) {
-      if (err instanceof ApiRequestError && isDoorMissing(err)) return;
+      if (err instanceof ApiRequestError && isDoorMissing(err)) return { ok: false };
       throw err;
     }
   }

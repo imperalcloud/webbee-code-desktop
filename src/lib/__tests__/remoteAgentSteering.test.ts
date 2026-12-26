@@ -296,5 +296,61 @@ describe('remoteAgentSteering SSoT', () => {
     expect(observed?.ownerId).toBeUndefined();
     expect(observed?.shareRight).toBeUndefined();
     expect(observed?.canReply).toBe(true);
+    expect(observed?.canApprove).toBe(true);
+  });
+
+  it('enforces canonical Coworking v2 canApprove (only owner/manage/decide, never work/view) for shared agents', () => {
+    const baseAgent: Omit<RichLiveAgent, 'access'> = {
+      id: 'ag_shared_collab_1',
+      name: 'Shared Deploy Agent',
+      state: 'wait',
+      category: 'shared',
+      surface: 'mcp',
+      owner_id: 'imp_u_owner',
+      owner_label: 'owner@example.com',
+      share_id: 'sh_collab_1',
+      need: 'Approve migration?',
+    };
+    const conv = makeConv({ id: 'ag_shared_collab_1', surface: 'mcp' });
+
+    const asView = resolveObservedRemoteAgent(
+      conv,
+      [{ ...baseAgent, access: { kind: 'shared_in', owner_id: 'imp_u_owner', right: 'view' } }],
+      makeLocalCtx(),
+      []
+    );
+    expect(asView?.canReply).toBe(false);
+    expect(asView?.canPoke).toBe(false);
+    expect(asView?.canApprove).toBe(false);
+
+    const asWork = resolveObservedRemoteAgent(
+      conv,
+      [{ ...baseAgent, access: { kind: 'shared_in', owner_id: 'imp_u_owner', right: 'work' } }],
+      makeLocalCtx(),
+      []
+    );
+    expect(asWork?.canReply).toBe(true);
+    expect(asWork?.canPoke).toBe(true);
+    expect(asWork?.canApprove).toBe(false);
+
+    const asDecide = resolveObservedRemoteAgent(
+      conv,
+      [{ ...baseAgent, access: { kind: 'shared_in', owner_id: 'imp_u_owner', right: 'decide' } }],
+      makeLocalCtx(),
+      []
+    );
+    expect(asDecide?.canReply).toBe(true);
+    expect(asDecide?.canPoke).toBe(true);
+    expect(asDecide?.canApprove).toBe(true);
+
+    const asManage = resolveObservedRemoteAgent(
+      conv,
+      [{ ...baseAgent, access: { kind: 'shared_in', owner_id: 'imp_u_owner', right: 'manage' } }],
+      makeLocalCtx(),
+      []
+    );
+    expect(asManage?.canReply).toBe(true);
+    expect(asManage?.canPoke).toBe(true);
+    expect(asManage?.canApprove).toBe(true);
   });
 });

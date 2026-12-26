@@ -2044,3 +2044,94 @@
 .ws-remote-steps-only {
   max-width: 85%;
 }
+
+.ws-home-avatar-ring {
+  padding: 4px;
+  border-radius: 9999px;
+  box-shadow: 0 0 0 2px var(--imp-color-border-subtle);
+}
+
+.ws-home-avatar-ring.is-working {
+  box-shadow: 0 0 0 2px var(--imp-status-work-ink);
+}
+
+.ws-home-greeting {
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.ws-home-summary {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* Home Screen Active Agents section (directly under Billing SpendSection, strictly --imp-ws-* tokens) */
+.ws-home-agents-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+@media (min-width: 768px) {
+  .ws-home-agents-grid {
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  }
+}
+
+.ws-home-agent-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: var(--imp-ws-radius-xl, 16px);
+  background: var(--imp-ws-bg-elevated);
+  border: 1px solid var(--imp-ws-divider);
+  color: var(--imp-ws-text-primary);
+  transition: border-color 140ms ease;
+}
+
+.ws-home-agent-card.is-wait {
+  border-color: var(--imp-ws-accent-focus);
+}
+
+.ws-home-agent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ws-home-agent-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+}
+
+.ws-home-agent-activity {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--imp-ws-radius-md, 10px);
+  background: var(--imp-ws-bg-hover);
+}
+
+.ws-home-agent-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+}

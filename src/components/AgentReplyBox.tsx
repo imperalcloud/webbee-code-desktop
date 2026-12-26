@@ -93,6 +93,8 @@ export interface AgentReplyBoxProps {
   canReleaseHere?: boolean;
   /** Capability gate from canonical `access.capabilities` (`poke`/`steer`/`run`). Defaults to true for own agents. */
   canPoke?: boolean;
+  /** Capability gate from canonical `access.capabilities` (`approve`, i.e. owner/manage/decide). Defaults to true for own agents. */
+  canApprove?: boolean;
   /** Optional explanation shown instead of the reply input when `canPoke === false` (e.g. view-only share). */
   readOnlyReason?: string;
   onAfterReply?: () => void;
@@ -110,6 +112,7 @@ export const AgentReplyBox: React.FC<AgentReplyBoxProps> = ({
   busyGateId,
   canReleaseHere = false,
   canPoke = true,
+  canApprove = true,
   readOnlyReason,
   onAfterReply,
 }) => {
@@ -138,7 +141,7 @@ export const AgentReplyBox: React.FC<AgentReplyBoxProps> = ({
   const resolvedWaitingFor = waitingFor ?? (pendingGate ? 'you' : null);
 
   const decideGate = async (decision: GateDecision, answer?: string) => {
-    if (!pendingGate || !onDecide || isBusy) return;
+    if (!pendingGate || !onDecide || !canApprove || isBusy) return;
     setBusy(true);
     setNote(null);
     try {
@@ -170,7 +173,7 @@ export const AgentReplyBox: React.FC<AgentReplyBoxProps> = ({
     if (!canPoke) return;
     const body = raw.trim();
     if (!body || isBusy) return;
-    if (pendingGate && onDecide && gateOpts.length > 0) {
+    if (pendingGate && onDecide && canApprove && gateOpts.length > 0) {
       await decideGate('answer', body);
       return;
     }
@@ -225,7 +228,7 @@ export const AgentReplyBox: React.FC<AgentReplyBoxProps> = ({
         </div>
       )}
 
-      {pendingGate && onDecide && resolvedOptions.length === 0 && (
+      {pendingGate && onDecide && canApprove && resolvedOptions.length === 0 && (
         <div className="flex flex-wrap gap-1.5" data-testid="agent-gate-actions">
           <Button
             size="xs"
@@ -248,7 +251,7 @@ export const AgentReplyBox: React.FC<AgentReplyBoxProps> = ({
         </div>
       )}
 
-      {resolvedOptions.length > 0 && (
+      {resolvedOptions.length > 0 && (pendingGate ? canApprove : canPoke) && (
         <div className="flex flex-wrap gap-1.5" data-testid="agent-real-options">
           {resolvedOptions.map((opt) => (
             <Button

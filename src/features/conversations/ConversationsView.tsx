@@ -2,7 +2,15 @@ import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
 import { DEFAULT_DESKTOP_SETTINGS } from '../../lib/imperalConfig';
 import { AgentReplyBox } from '../../components/AgentReplyBox';
 import { TwoStepGateControl } from '../../components/TwoStepGateControl';
-import { canReleaseOnThisDevice } from '../../lib/deviceRelease';
+import {
+  isHttpForbiddenError,
+  isHttpNotFoundError,
+  pruneDeletedConversationsFromLocalDb,
+  unassignProjectInLocalDb,
+} from '../../lib/scopedDeletion';
+import {
+  canReleaseOnThisDevice,
+} from '../../lib/deviceRelease';
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
 import { agentCloudId, hydrateCachedAgentSessions, isLocalOnlyAgentId, sameAnswerIndex, sameTextIndex, turnAnswerIndex, type AgentFileRef, type QueuedMessageItem } from './agentSessionsStore';
 
@@ -25,6 +33,12 @@ import {
 import { computeChatSessionMetrics, toWorkspaceUsageMetrics } from '../../lib/sessionMetrics';
 import { DesktopWorkspaceSidebar } from '../../components/DesktopWorkspaceSidebar';
 import { DesktopComposerIsland } from '../../components/DesktopComposerIsland';
+import { DesktopHomeScreen } from '../../components/DesktopHomeScreen';
+import {
+  buildHomeActiveAgentCards,
+  buildPreviewHomeActiveAgentCards,
+  type HomeActiveAgentCardModel,
+} from '../../components/HomeActiveAgentsSection';
 import { useOptionalWorkspaceLayout } from '../../lib/workspaceLayoutContext';
 import {
   ensureProjectAndGroupOpen,
@@ -256,7 +270,7 @@ import {
   isAccessSharedIn,
   parseResourceAccess,
 } from '../../lib/accessContract';
-import { realtimeSync } from '../../lib/realtimeSync';
+import { computeMaxMessageSeq, realtimeSync } from '../../lib/realtimeSync';
 import {
   mobileAudioPlayer,
   sanitizeSpeakText,
@@ -2290,10 +2304,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           ? new URLSearchParams(window.location.search).get('view')?.toLowerCase()
           : null;
       const initialConv =
-        viewParam === 'remote'
-          ? previewList.find((c) => c.id === 'preview_terminal_1') || previewList[1] || previewList[0] || null
-          : previewList[0] || null;
-      setSelectedConv((prev) => prev || initialConv);
+        viewParam === 'home'
+          ? null
+          : viewParam === 'remote'
+            ? previewList.find((c) => c.id === 'preview_terminal_1') || previewList[1] || previewList[0] || null
+            : previewList[0] || null;
+      setSelectedConv((prev) => (viewParam === 'home' ? null : prev || initialConv));
       setError(null);
       setLoadingList(false);
       return;
@@ -2320,8 +2336,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       );
       setConversations(sorted);
       const currentOwner = shell?.user?.user_id || shell?.user?.imperal_id || '';
+      const serverIdSet = new Set(sorted.map((c) => c.id));
       void localDb
         .upsertConversations(sorted.map((c) => uiConversationToLocal(c, currentOwner)))
+        .then(() => pruneDeletedConversationsFromLocalDb(serverIdSet))
         .catch(() => {});
       setConvProjectMap((prev) => {
         let changed = false;
@@ -2488,15 +2506,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           typeof opts?.ownerId === 'string' && opts.ownerId.trim()
             ? opts.ownerId.trim()
             : undefined;
+        // Telegram-model Local-First + Delta Sync: if we already have local/cached messages with server seq,
+        // pull ONLY strictly newer delta messages (`after_seq`) instead of re-fetching the whole history.
+        const baselineRows: HydratedConversationMessage[] =
+          dbHydrated.length > 0
+            ? dbHydrated
+            : (cached as HydratedConversationMessage[] | undefined) ||
+              (sameChat ? (await localDb.listMessages(convId).catch(() => [])).map(localMessageToUi) : []);
+        const localAfterSeq = computeMaxMessageSeq(baselineRows);
         const list = await invokeCommand<ConversationMessage[]>('get_conversation_messages', {
           conversation_id: convId,
-          limit: 100,
+          limit: localAfterSeq > 0 ? 200 : 100,
+          ...(localAfterSeq > 0 ? { after_seq: localAfterSeq } : {}),
           ...(cleanOwnerId ? { owner_id: cleanOwnerId } : {}),
         });
         // an answer with no words and no files is the placeholder the server makes when a message is sent: it is never
         // shown - the live turn stands for it, and the answer appears in that one place (owner 12-18: an empty answer
         // with copy and time above "thinking", then the answer jumped up into it)
-        const safeList = (Array.isArray(list) ? list : []).filter(
+        const deltaList = (Array.isArray(list) ? list : []).filter(
           (m) =>
             m.role === 'user' ||
             Boolean((m.content || '').trim()) ||
@@ -2504,11 +2531,20 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             isFailedKind(messageKind(m.raw ?? (m as unknown as Record<string, unknown>)))
         );
         const defaultOwner = cleanOwnerId || shell?.user?.user_id || shell?.user?.imperal_id || '';
-        void localDb
-          .upsertMessages(
-            safeList.map((m) => uiMessageToLocal(m as HydratedConversationMessage, convId, defaultOwner))
-          )
-          .catch(() => {});
+        if (deltaList.length > 0) {
+          void localDb
+            .upsertMessages(
+              deltaList.map((m) => uiMessageToLocal(m as HydratedConversationMessage, convId, defaultOwner))
+            )
+            .catch(() => {});
+        }
+        const safeList: ConversationMessage[] =
+          localAfterSeq > 0 && baselineRows.length > 0
+            ? (mergeMessagesDeduplicated(
+                baselineRows,
+                deltaList as HydratedConversationMessage[]
+              ) as ConversationMessage[])
+            : deltaList;
         messageCacheRef.current.set(convId, safeList);
         if (messageCacheRef.current.size > 40) {
           const oldest = messageCacheRef.current.keys().next().value;
@@ -3513,6 +3549,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     if (selectedProjectId === projectId) {
       setSelectedProjectId(null);
     }
+    if (!isPreviewRuntime()) {
+      void unassignProjectInLocalDb(projectId).catch(() => {});
+    }
     const res = await removeProject(projectId, setChatProjects);
     setProjectsSyncMode(res.mode);
   };
@@ -3531,6 +3570,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       setSelectedConv((prev) => (prev ? { ...prev, pinned: nextPinned } : null));
     }
     if (isPreviewRuntime()) return;
+    void localDb.patchConversation(conv.id, { pinned: nextPinned }).catch(() => {});
     try {
       if (isTauriEnvironment()) {
         await invokeCommand('update_conversation', {
@@ -3546,6 +3586,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   };
 
   const handleAssignConversationProject = async (convId: string, projectId: string | null) => {
+    const prevProjectId =
+      conversations.find((c) => c.id === convId)?.project_id ?? convProjectMap[convId] ?? null;
     setConvProjectMap((prev) => {
       const next = { ...prev };
       if (projectId) next[convId] = projectId;
@@ -3557,6 +3599,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       prev.map((c) => (c.id === convId ? { ...c, project_id: projectId } : c))
     );
     if (isPreviewRuntime()) return;
+    // Local-First SQLite patch so unassign/re-assign NEVER resurrects the old project_id
+    void localDb.patchConversation(convId, { project_id: projectId }).catch(() => {});
     try {
       if (isTauriEnvironment()) {
         await invokeCommand('update_conversation', {
@@ -3568,7 +3612,20 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         await api.updateConversation(convId, { project_id: projectId ?? '' });
       }
     } catch (err) {
-      // the local grouping stays; the person sees that the cloud did not take it
+      if (isHttpForbiddenError(err)) {
+        // Scope/permission denied on server: roll back optimistic local state cleanly
+        setConvProjectMap((prev) => {
+          const next = { ...prev };
+          if (prevProjectId) next[convId] = prevProjectId;
+          else delete next[convId];
+          saveConversationProjectMap(next);
+          return next;
+        });
+        setConversations((prev) =>
+          prev.map((c) => (c.id === convId ? { ...c, project_id: prevProjectId } : c))
+        );
+        void localDb.patchConversation(convId, { project_id: prevProjectId }).catch(() => {});
+      }
       setError(err instanceof Error ? err.message : String(err));
     }
   };
@@ -3588,6 +3645,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         } else {
           await api.renameConversation(convId, nextTitle);
         }
+        void localDb.patchConversation(convId, { title: nextTitle }).catch(() => {});
       }
       setConversations((prev) =>
         prev.map((c) => (c.id === convId ? { ...c, title: nextTitle } : c))
@@ -3603,11 +3661,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const handleDeleteConversation = async (convId: string) => {
     try {
       if (!isPreviewRuntime()) {
-        if (isTauriEnvironment()) {
-          await invokeCommand('delete_conversation', { conversation_id: convId });
-        } else {
-          await api.deleteConversation(convId);
+        try {
+          if (isTauriEnvironment()) {
+            await invokeCommand('delete_conversation', { conversation_id: convId });
+          } else {
+            await api.deleteConversation(convId);
+          }
+        } catch (err) {
+          // 404 = already deleted on another device -> idempotent local cleanup
+          if (!isHttpNotFoundError(err)) {
+            throw err;
+          }
         }
+        // Purge local SQLite + in-memory cache so deleted conversation NEVER resurrects
+        await localDb.deleteConversation(convId).catch(() => {});
+        messageCacheRef.current.delete(convId);
       }
       setConversations((prev) => prev.filter((c) => c.id !== convId));
       setPinnedMap((prev) => {
@@ -7452,20 +7520,43 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             const projId = lockedChatProjectId || selectedProjectId;
             const proj = projId ? chatProjects.find((p) => p.id === projId) || null : null;
             if (!proj) {
+              const activeAgentCards = isPreviewRuntime()
+                ? buildPreviewHomeActiveAgentCards()
+                : buildHomeActiveAgentCards({
+                    localSessions: enableLocalCoding ? agentSessions : [],
+                    liveAgents: live?.agents ?? [],
+                    pendingConfirmations: live?.pendingConfirmations ?? [],
+                    localMachineCtx,
+                    cloudShares,
+                  });
               return (
-                <HiveHome
+                <DesktopHomeScreen
                   canReleaseHere={canReleaseOnThisDevice()}
                   userName={hiveUserName}
-                  renderReplyBox={renderDashboardReplyBox}
+                  greetingName={hiveUserName}
                   residents={residents}
+                  activeAgentCards={activeAgentCards}
                   gates={live?.pendingConfirmations ?? []}
                   busyGateId={live?.pendingGateId ?? null}
                   onDecide={live?.decideConfirmation}
-                  // the ecosystem's live feed (owner 12-18): spend, and every record of the one bell as a card
-                  greetingName={hiveUserName}
+                  // the ecosystem's live feed (owner 12-18): spend, active agents right below it, and every record of the one bell as a card
                   spend={homeSpend ? { ...homeSpend, onOpen: () => openFeedTarget({ app_id: 'billing' }) } : null}
                   feed={desktopFeedSource}
                   onOpenTarget={openFeedTarget}
+                  onOpenAgentCard={(card: HomeActiveAgentCardModel) => {
+                    if (card.source === 'local' && card.localSessionId) {
+                      setActiveAgentId(card.localSessionId);
+                    } else {
+                      openLiveAgentById(card.sessionId);
+                    }
+                  }}
+                  onReplyLocalAgent={async (localSessionId, text) => {
+                    await handleAgentSendTask(localSessionId, text);
+                  }}
+                  onRespondLocalConfirm={async (localSessionId, reply) => {
+                    await handleAgentRespondConfirm(localSessionId, reply);
+                  }}
+                  onAfterAgentAction={() => void live?.refresh?.()}
                 />
               );
             }

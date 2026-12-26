@@ -17,7 +17,7 @@ import {
   type RichLiveAgent,
   type SessionLocationInfo,
 } from './liveAgents';
-import { hasAccessCapability } from './accessContract';
+import { hasAccessCapability, isAccessSharedIn, parseResourceAccess } from './accessContract';
 import { agentCloudId, type AgentSessionRuntimeState } from '../features/conversations/agentSessionsStore';
 
 export interface ObservedRemoteAgent {
@@ -52,6 +52,8 @@ export interface ObservedRemoteAgent {
   waitingFor: 'you' | 'other_or_reply' | null;
   canReply: boolean;
   canPoke: boolean;
+  /** Whether the current user holds canonical `approve` capability (owner / manage / decide) on this agent. */
+  canApprove: boolean;
   isLive: boolean;
   /** True when observing an agent shared from another account (gateway forbids cross-account poke/steer). */
   isSharedFromOther?: boolean;
@@ -323,11 +325,12 @@ export function resolveObservedRemoteAgent(
           ? updatedRaw
           : updatedRaw * 1000
         : undefined;
-    // Honor canonical Coworking v2 access.capabilities (steer/poke) first, falling back to explicit actions.
+    // Honor canonical Coworking v2 access.capabilities (steer/poke/approve) first, falling back to explicit actions.
     const hasCanonicalAccess = Boolean(matchedLive.access);
     const accessCanSteer =
       hasAccessCapability(matchedLive.access, 'steer') ||
       hasAccessCapability(matchedLive.access, 'poke');
+    const accessCanApprove = hasAccessCapability(matchedLive.access, 'approve', false);
     const canReply = isSharedFromOther
       ? hasCanonicalAccess
         ? accessCanSteer
@@ -338,6 +341,11 @@ export function resolveObservedRemoteAgent(
         ? accessCanSteer
         : matchedLive.actions?.can_poke === true
       : matchedLive.actions?.can_poke ?? matchedLive.can_poke ?? state !== 'work';
+    const canApprove = isSharedFromOther
+      ? hasCanonicalAccess
+        ? accessCanApprove
+        : shareRight === 'decide' || shareRight === 'manage' || shareRight === 'owner'
+      : true;
 
     return {
       sessionId: matchedLive.id,
@@ -361,6 +369,7 @@ export function resolveObservedRemoteAgent(
       waitingFor,
       canReply,
       canPoke,
+      canApprove,
       isLive: true,
       ...(isSharedFromOther ? { isSharedFromOther: true } : {}),
       ...(shareRight ? { shareRight } : {}),
@@ -392,6 +401,14 @@ export function resolveObservedRemoteAgent(
       ? String(pendingGate.summary || pendingGate.action || '').trim()
       : '';
     const convOwnerId = ((selectedConv as unknown as { owner_id?: string }).owner_id || '').trim() || undefined;
+    const convAccess = parseResourceAccess(selectedConv);
+    const offlineShared = Boolean(convAccess && isAccessSharedIn(convAccess));
+    const offlineCanReply = offlineShared
+      ? hasAccessCapability(convAccess, 'steer', false) || hasAccessCapability(convAccess, 'poke', false)
+      : true;
+    const offlineCanApprove = offlineShared
+      ? hasAccessCapability(convAccess, 'approve', false)
+      : true;
     return {
       sessionId: convId,
       name: (selectedConv.title || convId).trim(),
@@ -406,9 +423,11 @@ export function resolveObservedRemoteAgent(
       options: gateOpts,
       pendingGate,
       waitingFor: pendingGate ? 'you' : null,
-      canReply: true,
-      canPoke: true,
+      canReply: offlineCanReply,
+      canPoke: offlineCanReply,
+      canApprove: offlineCanApprove,
       isLive: false,
+      ...(offlineShared ? { isSharedFromOther: true, shareRight: convAccess?.right } : {}),
       ...(convOwnerId ? { ownerId: convOwnerId } : {}),
     };
   }

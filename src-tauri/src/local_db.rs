@@ -698,7 +698,7 @@ impl UserDb {
                      )
                      ON CONFLICT(id) DO UPDATE SET
                         owner_id = CASE WHEN excluded.owner_id != '' THEN excluded.owner_id ELSE conversations.owner_id END,
-                        project_id = COALESCE(excluded.project_id, conversations.project_id),
+                        project_id = excluded.project_id,
                         title = CASE WHEN excluded.title != '' THEN excluded.title ELSE conversations.title END,
                         title_generated = MAX(conversations.title_generated, excluded.title_generated),
                         kind = CASE WHEN excluded.kind != '' THEN excluded.kind ELSE conversations.kind END,
@@ -1754,8 +1754,14 @@ impl UserDb {
             .filter(|c| !c.is_empty())
             .unwrap_or_else(|| {
                 let raw_cat = str_field(&merged_val, "category");
-                if raw_cat.eq_ignore_ascii_case("shared") {
+                let acting_as = str_field(&merged_val, "acting_as");
+                if raw_cat.eq_ignore_ascii_case("shared")
+                    || acting_as.eq_ignore_ascii_case("member")
+                    || (!owner_id.is_empty() && owner_id != self.user_id)
+                {
                     "shared".to_string()
+                } else if !raw_cat.is_empty() {
+                    raw_cat.to_ascii_lowercase()
                 } else {
                     "cloud".to_string()
                 }

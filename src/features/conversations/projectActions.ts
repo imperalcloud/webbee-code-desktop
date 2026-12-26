@@ -6,11 +6,13 @@
 import {
   createCloudChatProject,
   deleteCloudChatProject,
+  persistProjectsToLocalDb,
   saveChatProjects,
   updateCloudChatProject,
   type ChatProject,
   type CloudProjectsSyncMode,
 } from './chatProjectsStore';
+import { unassignProjectInLocalDb } from '../../lib/scopedDeletion';
 import { isPreviewRuntime } from '../../lib/ui-helpers';
 import type { ShareTarget } from '../coworking/ShareModal';
 import { tx } from '../../lib/i18n';
@@ -20,7 +22,10 @@ type SetProjects = (fn: (prev: ChatProject[]) => ChatProject[]) => void;
 function keep(setProjects: SetProjects, fn: (prev: ChatProject[]) => ChatProject[]) {
   setProjects((prev) => {
     const next = fn(prev);
-    if (!isPreviewRuntime()) saveChatProjects(next);
+    if (!isPreviewRuntime()) {
+      saveChatProjects(next);
+      persistProjectsToLocalDb(next);
+    }
     return next;
   });
 }
@@ -73,6 +78,7 @@ export async function renameProject(projectId: string, name: string, setProjects
 export async function removeProject(projectId: string, setProjects: SetProjects): Promise<ProjectActionResult> {
   keep(setProjects, (prev) => prev.filter((p) => p.id !== projectId));
   if (isPreviewRuntime()) return { mode: 'cloud' };
+  void unassignProjectInLocalDb(projectId).catch(() => {});
   const res = await deleteCloudChatProject(projectId);
   return { mode: res.mode, error: res.error ?? null };
 }

@@ -24,7 +24,8 @@ import {
   type LocalMachineContext,
   type RichLiveAgent,
 } from './liveAgents';
-import { isAccessSharedIn, normalizeResourceAccess } from './accessContract';
+import { isAccessSharedIn, normalizeResourceAccess, type ResourceAccess } from './accessContract';
+import { resolveEffectiveItemAccess } from './scopedDeletion';
 import { parseRoutineDisplay } from './projectRoutines';
 import {
   WORKSPACE_PROJECT_GROUP_ORDER,
@@ -254,6 +255,24 @@ export function buildWorkspaceSidebarModel(
   input: WorkspaceSidebarAdapterInput
 ): WorkspaceSidebarModel {
   const validProjectIds = new Set(input.projects.map((p) => p.id));
+  const projectAccessById = new Map<string, ResourceAccess>();
+  for (const proj of input.projects) {
+    const projRec = asRec(proj);
+    const projAccess = normalizeResourceAccess(
+      {
+        access: projRec.access,
+        owner_id: proj.owner_id ?? undefined,
+        owner_label: readStr(proj, 'owner_label') || undefined,
+        my_role: readStr(proj, 'my_role') || proj.role,
+        my_right: readStr(proj, 'my_right') || undefined,
+        share_id: readStr(proj, 'share_id') || undefined,
+        direction: readStr(proj, 'direction') || undefined,
+        shared: proj.shared,
+      },
+      proj.role && proj.role !== 'owner' ? 'shared_in' : proj.shared ? 'shared_out' : 'own'
+    );
+    projectAccessById.set(proj.id, projAccess);
+  }
   const syntheticProjects = new Map<string, ChatProject>();
   const itemsByProject = new Map<string, Record<WorkspaceItemKind, WorkspaceSidebarItem[]>>();
   for (const p of input.projects) {
@@ -538,19 +557,22 @@ export function buildWorkspaceSidebarModel(
       rawLiveOwnerId && (!liveCurrentUserId || rawLiveOwnerId !== liveCurrentUserId)
     );
     const liveIsSharedHint = loc.isShared || Boolean(incomingShare) || liveOwnerIsOther;
-    const normAccess = normalizeResourceAccess(
-      {
+    const parentProjAccess = projectId ? projectAccessById.get(projectId) ?? null : null;
+    const normAccess = resolveEffectiveItemAccess({
+      rawItem: {
         access: live.access,
-        owner_id: liveIsSharedHint ? (live.owner_id ?? incomingShare?.granted_by) : undefined,
-        owner_label: liveIsSharedHint ? ownerHint : undefined,
-        share_id: liveIsSharedHint ? (live.share_id ?? incomingShare?.id) : undefined,
+        owner_id: live.owner_id ?? incomingShare?.granted_by,
+        owner_label: ownerHint,
+        share_id: live.share_id ?? incomingShare?.id,
         right: live.access?.right ?? (liveIsSharedHint ? incomingShare?.right : undefined),
         role: live.access?.role,
         direction: liveIsSharedHint ? 'incoming' : undefined,
         shared: liveIsSharedHint,
       },
-      liveIsSharedHint ? 'shared_in' : 'own'
-    );
+      parentProjectAccess: parentProjAccess,
+      currentUserId: liveCurrentUserId || null,
+      isSharedHint: liveIsSharedHint,
+    });
     const isSharedIn = loc.isShared || isAccessSharedIn(normAccess);
     const roleBadge = isSharedIn ? normAccess.role : undefined;
 
@@ -615,10 +637,11 @@ export function buildWorkspaceSidebarModel(
       resultSignature: sig,
     });
 
-    const convAccess = normalizeResourceAccess(
-      {
+    const parentProjAccess = projectId ? projectAccessById.get(projectId) ?? null : null;
+    const convAccess = resolveEffectiveItemAccess({
+      rawItem: {
         access: convRec.access,
-        owner_id: ownerIsOtherUser || isIncomingSharedConv ? rawOwnerId || undefined : undefined,
+        owner_id: rawOwnerId || undefined,
         owner_label: readStr(conv, 'owner_label') || undefined,
         my_role: readStr(conv, 'my_role', 'role') || undefined,
         my_right: readStr(conv, 'my_right', 'right') || undefined,
@@ -627,8 +650,10 @@ export function buildWorkspaceSidebarModel(
         direction: conv.share_summary?.direction ?? (isIncomingSharedConv ? 'incoming' : undefined),
         shared: conv.share_summary?.shared ?? isIncomingSharedConv,
       },
-      isIncomingSharedConv ? 'shared_in' : 'own'
-    );
+      parentProjectAccess: parentProjAccess,
+      currentUserId: currentUserId || null,
+      isSharedHint: isIncomingSharedConv,
+    });
     const convIsSharedIn = isIncomingSharedConv || isAccessSharedIn(convAccess);
 
     pushItem({

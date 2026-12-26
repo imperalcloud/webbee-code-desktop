@@ -455,12 +455,10 @@ export function App() {
     applyDocumentTheme(resolvedTheme);
   }, [resolvedTheme]);
 
-  // Listen for desktop-tools tab switches and native system tray BYOLLM events
+  // Listen for desktop-tools tab switches and native system tray events
   useEffect(() => {
     let unlistenTools: (() => void) | undefined;
-    let unlistenTrayOpen: (() => void) | undefined;
     let unlistenTraySettings: (() => void) | undefined;
-    let unlistenTrayConfig: (() => void) | undefined;
     let unlistenTrayAgent: (() => void) | undefined;
     let unlistenNotificationClick: (() => void) | undefined;
     listenEvent<string>('desktop-tools-select-tab', (tab) => {
@@ -475,19 +473,6 @@ export function App() {
       setActiveNav('settings');
     }).then((fn) => {
       unlistenTraySettings = fn;
-    });
-    listenEvent<void>('tray-open-byollm', () => {
-      setSettingsSection('ai');
-      setActiveNav('settings');
-    }).then((fn) => {
-      unlistenTrayOpen = fn;
-    });
-    listenEvent<unknown>('byollm-config-changed', (payload) => {
-      if (payload && typeof payload === 'object') {
-        setCloudByollm(normalizeCloudByollmConfig(payload as Partial<CloudByollmConfig>));
-      }
-    }).then((fn) => {
-      unlistenTrayConfig = fn;
     });
     listenEvent<string>('tray-open-agent', (agentId) => {
       const trimmed = typeof agentId === 'string' ? agentId.trim() : '';
@@ -525,9 +510,7 @@ export function App() {
 
     return () => {
       unlistenTools?.();
-      unlistenTrayOpen?.();
       unlistenTraySettings?.();
-      unlistenTrayConfig?.();
       unlistenTrayAgent?.();
       unlistenNotificationClick?.();
       window.removeEventListener(WEBBEE_NOTIFICATION_CLICK_EVENT, onWindowNotificationClick);

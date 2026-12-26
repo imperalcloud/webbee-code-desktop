@@ -176,6 +176,9 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
   const canPoke =
     (agent.actions?.can_poke ?? agent.can_poke ?? agent.state !== 'work') &&
     hasAccessCapability(accessForCaps, 'poke', true);
+  const canApprove = location.isShared
+    ? hasAccessCapability(accessForCaps, 'approve', false)
+    : true;
   const canOpenChat = Boolean(onOpenChat && agent.actions?.can_open_chat !== false);
 
   const progressPct =
@@ -455,6 +458,7 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
                 ownerId={sharedOwnerId}
                 projectId={agentProjectId}
                 canPoke={canReply || canPoke}
+                canApprove={canApprove}
                 question={agent.need || undefined}
                 pendingGate={matchedGate}
                 waitingFor={waitingFor}

@@ -1,7 +1,7 @@
 {
   "name": "webbee-code-desktop",
   "private": true,
-  "version": "0.2.36",
+  "version": "0.2.37",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,11 +10,12 @@
     "tauri": "tauri",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:contracts": "vitest run src/lib/__tests__/gatewayContracts.test.ts src/lib/__tests__/desktopFullContracts.test.ts src/lib/__tests__/scopedDeletion.test.ts src/lib/__tests__/realtimeSync.test.ts src/lib/__tests__/localDb.test.ts src/lib/__tests__/bellSource.test.ts src/lib/__tests__/remoteAgentSteering.test.ts src/lib/__tests__/remoteAgentMessages.test.ts src/lib/__tests__/sessionMetrics.test.ts src/lib/__tests__/workspaceSidebar.test.ts",
     "ios:build:lib": "pnpm build && cargo build --manifest-path src-tauri/Cargo.toml --lib --release --target aarch64-apple-ios --features custom-protocol && mkdir -p src-tauri/gen/apple/Externals/arm64/release && cp src-tauri/target/aarch64-apple-ios/release/libwebbee_code_desktop_lib.a src-tauri/gen/apple/Externals/arm64/release/libapp.a"
   },
   "dependencies": {
     "@imperal/design-tokens": "github:imperalcloud/imperal-design-tokens#v0.11.1",
-    "@imperal/ui-kit": "github:imperalcloud/imperal-ui-kit#v0.19.0",
+    "@imperal/ui-kit": "github:imperalcloud/imperal-ui-kit#v0.19.1",
     "@tauri-apps/api": "^2.2.0",
     "@tauri-apps/plugin-opener": "^2.2.5",
     "@tauri-apps/plugin-shell": "^2.2.0",

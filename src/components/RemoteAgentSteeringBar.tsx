@@ -154,7 +154,7 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
   const ownerDisplay = agent.ownerLabel || (agent.isSharedFromOther ? agent.ownerId : undefined);
 
   const handleDecideGate = async (decision: GateDecision, answer?: string) => {
-    if (!gate || !onDecideConfirmation || isBusy) return;
+    if (!gate || !onDecideConfirmation || !agent.canApprove || isBusy) return;
     setSending(true);
     setNote(null);
     try {
@@ -185,7 +185,7 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
   const handleSendSteer = async (raw: string) => {
     const body = raw.trim();
     if (!body || isBusy) return;
-    if (gate && onDecideConfirmation && realOptions.length > 0) {
+    if (gate && onDecideConfirmation && realOptions.length > 0 && agent.canApprove) {
       await handleDecideGate('answer', body);
       return;
     }
@@ -430,7 +430,7 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
               <div className="text-xs text-body leading-snug break-words">{questionText}</div>
             )}
 
-            {gate && onDecideConfirmation && realOptions.length === 0 && (
+            {gate && onDecideConfirmation && agent.canApprove && realOptions.length === 0 && (
               <div className="flex flex-col gap-1.5">
                 <div className="flex flex-wrap gap-1.5" data-testid="remote-steering-gate-actions">
                   <Button
@@ -460,7 +460,7 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
               </div>
             )}
 
-            {realOptions.length > 0 && agent.canReply && (
+            {realOptions.length > 0 && (gate ? agent.canApprove : agent.canReply) && (
               <div className="flex flex-wrap gap-1.5" data-testid="remote-steering-options">
                 {realOptions.map((opt) => (
                   <Button

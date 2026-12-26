@@ -121,8 +121,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify TypeScript gateway contracts
-        run: pnpm exec vitest run src/lib/__tests__/gatewayContracts.test.ts
+      - name: Verify TypeScript full & gateway contracts
+        run: pnpm run test:contracts
 
       - name: Verify Rust gateway contracts
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib gateway_contracts

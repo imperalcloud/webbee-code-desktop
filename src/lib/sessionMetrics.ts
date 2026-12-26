@@ -123,9 +123,33 @@ export interface SessionUsageFallback {
   tokens?: number;
   tokensIn?: number;
   cache?: number;
+  cacheWrite?: number;
   tokensOut?: number;
   steps?: number;
+  toolCalls?: number;
+  turns?: number;
   workedMs?: number;
+  startedAt?: string | number;
+  costUsd?: number;
+  byollm?: boolean;
+  source?: string;
+  /** Optional clock override (ms) for deterministic live workedMs calculation from startedAt. */
+  nowMs?: number;
+}
+
+function parseEpochMs(raw: string | number | undefined): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return raw > 1e12 ? raw : raw * 1000;
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const asNum = Number(raw.trim());
+    if (Number.isFinite(asNum) && asNum > 0) {
+      return asNum > 1e12 ? asNum : asNum * 1000;
+    }
+    const parsed = Date.parse(raw.trim());
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return undefined;
 }
 
 function numVal(v: unknown): number | undefined {
@@ -260,23 +284,51 @@ export function computeChatSessionMetrics(
   }
 
   if (fallback) {
-    if (typeof fallback.tokensIn === 'number' && Number.isFinite(fallback.tokensIn)) {
-      tokensIn = Math.max(tokensIn, Math.max(0, fallback.tokensIn));
+    const fbCache =
+      typeof fallback.cache === 'number' && Number.isFinite(fallback.cache)
+        ? Math.max(0, fallback.cache)
+        : 0;
+    const fbOut =
+      typeof fallback.tokensOut === 'number' && Number.isFinite(fallback.tokensOut)
+        ? Math.max(0, fallback.tokensOut)
+        : 0;
+    const fbRawIn =
+      typeof fallback.tokensIn === 'number' && Number.isFinite(fallback.tokensIn)
+        ? Math.max(0, fallback.tokensIn)
+        : 0;
+    const fbCacheWrite =
+      typeof fallback.cacheWrite === 'number' && Number.isFinite(fallback.cacheWrite)
+        ? Math.max(0, fallback.cacheWrite)
+        : 0;
+    const fbTotal =
+      typeof fallback.tokens === 'number' && Number.isFinite(fallback.tokens)
+        ? Math.max(0, fallback.tokens)
+        : 0;
+    // Include cache_write in tokensIn unless input_tokens + cache + output_tokens already accounts for total tokens
+    const fbTokensIn =
+      fbTotal > 0 && fbRawIn + fbCache + fbOut >= fbTotal ? fbRawIn : fbRawIn + fbCacheWrite;
+
+    if (fbTokensIn > 0 || typeof fallback.tokensIn === 'number') {
+      tokensIn = Math.max(tokensIn, fbTokensIn);
     }
     if (typeof fallback.cache === 'number' && Number.isFinite(fallback.cache)) {
-      cache = Math.max(cache, Math.max(0, fallback.cache));
+      cache = Math.max(cache, fbCache);
     }
     if (typeof fallback.tokensOut === 'number' && Number.isFinite(fallback.tokensOut)) {
-      tokensOut = Math.max(tokensOut, Math.max(0, fallback.tokensOut));
+      tokensOut = Math.max(tokensOut, fbOut);
     }
     if (typeof fallback.tokens === 'number' && Number.isFinite(fallback.tokens)) {
-      totalTokens = Math.max(totalTokens, Math.max(0, fallback.tokens));
+      totalTokens = Math.max(totalTokens, fbTotal);
     }
     if (typeof fallback.credits === 'number' && Number.isFinite(fallback.credits)) {
       credits = Math.max(credits, Math.max(0, fallback.credits));
     }
-    if (typeof fallback.steps === 'number' && Number.isFinite(fallback.steps)) {
-      steps = Math.max(steps, Math.max(0, fallback.steps));
+    const fbSteps = Math.max(
+      typeof fallback.steps === 'number' && Number.isFinite(fallback.steps) ? Math.max(0, fallback.steps) : 0,
+      typeof fallback.toolCalls === 'number' && Number.isFinite(fallback.toolCalls) ? Math.max(0, fallback.toolCalls) : 0
+    );
+    if (fbSteps > 0) {
+      steps = Math.max(steps, fbSteps);
     }
   }
 
@@ -287,9 +339,14 @@ export function computeChatSessionMetrics(
   if (totalTokens > 0 && splitSum === 0) {
     tokensIn = totalTokens;
   }
+  const startedAtMs = parseEpochMs(fallback?.startedAt);
+  const clockMs = typeof fallback?.nowMs === 'number' && Number.isFinite(fallback.nowMs) ? fallback.nowMs : Date.now();
+  const elapsedFromStartedMs =
+    startedAtMs !== undefined && clockMs > startedAtMs ? Math.max(0, clockMs - startedAtMs) : 0;
   const workedMs = Math.max(
     feedWorkMs(timelineForDuration),
-    typeof fallback?.workedMs === 'number' && Number.isFinite(fallback.workedMs) ? Math.max(0, fallback.workedMs) : 0
+    typeof fallback?.workedMs === 'number' && Number.isFinite(fallback.workedMs) ? Math.max(0, fallback.workedMs) : 0,
+    elapsedFromStartedMs
   );
 
   return {

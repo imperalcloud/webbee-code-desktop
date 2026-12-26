@@ -612,7 +612,7 @@ export async function syncCloudChatProjects(
   };
 }
 
-function persistProjectsToLocalDb(projects: ChatProject[]): void {
+export function persistProjectsToLocalDb(projects: ChatProject[]): void {
   const now = new Date().toISOString();
   const rows: LocalProjectRow[] = projects.map((p) => ({
     id: p.id,

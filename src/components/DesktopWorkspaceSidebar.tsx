@@ -59,6 +59,13 @@ import {
   searchWorkspaceItems,
 } from '../lib/workspaceSidebarAdapter';
 import { hasAccessCapability } from '../lib/accessContract';
+import {
+  canDeleteResource,
+  canManageResourceShares,
+  canMoveItemToProject,
+  canRenameResource,
+  canUnassignFromProject,
+} from '../lib/scopedDeletion';
 import { roleLabel as projectRoleLabel } from '../features/coworking/projectMembers';
 import { tx } from '../lib/i18n';
 
@@ -376,15 +383,31 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         ? dropIndicator.position
         : null;
 
-    const canRenameItem = hasAccessCapability(item.access, 'rename', true);
+    const parentProj = item.projectId
+      ? model.projects.find((p) => p.id === item.projectId)
+      : undefined;
+    const canRenameItem = canRenameResource(item.access, { isSharedIn: item.isShared });
     const canShareItem =
       Boolean(onShareItem) &&
       (item.kind === 'chat' || item.kind === 'agent') &&
-      hasAccessCapability(item.access, 'manage_shares', true);
+      canManageResourceShares(item.access, { isSharedIn: item.isShared });
+    const canUnassignItem = Boolean(
+      item.projectId &&
+        canUnassignFromProject({
+          itemAccess: item.access,
+          itemIsShared: item.isShared,
+          parentProjectAccess: parentProj?.access,
+          parentProjectIsShared: parentProj?.isSharedIn,
+        })
+    );
     const canMoveItem = !item.isShared && hasAccessCapability(item.access, 'write', true);
-    const canDeleteItem = hasAccessCapability(item.access, 'delete', true);
+    const canDeleteItem = canDeleteResource(item.access, { isSharedIn: item.isShared });
     const hasAnyItemSetting =
-      canRenameItem || canShareItem || (canMoveItem && model.projects.length > 0) || canDeleteItem;
+      canRenameItem ||
+      canShareItem ||
+      canUnassignItem ||
+      (canMoveItem && model.projects.length > 0) ||
+      canDeleteItem;
 
     const sharedTooltipSuffix = item.isShared
       ? [
@@ -989,9 +1012,11 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         <div className="p-1.5 flex flex-col gap-0.5">
         {settingsMenu?.kind === 'project' && (() => {
           const proj = settingsMenu.project;
-          const canRename = hasAccessCapability(proj.access, 'rename', true);
-          const canManageShares = hasAccessCapability(proj.access, 'manage_shares', true);
-          const canDelete = hasAccessCapability(proj.access, 'delete', true);
+          const canRename = canRenameResource(proj.access, { isSharedIn: proj.isSharedIn });
+          const canManageShares = canManageResourceShares(proj.access, {
+            isSharedIn: proj.isSharedIn,
+          });
+          const canDelete = canDeleteResource(proj.access, { isSharedIn: proj.isSharedIn });
           return (
           <>
             {proj.isSharedIn && (
@@ -1092,19 +1117,34 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         {settingsMenu?.kind === 'item' && (() => {
           const item = settingsMenu.item;
           const itemKey = makeItemKey(item.kind, item.id);
-          const canRename = hasAccessCapability(item.access, 'rename', true);
-          const canManageShares = hasAccessCapability(item.access, 'manage_shares', true);
-          const canMove = !item.isShared && hasAccessCapability(item.access, 'write', true);
-          const canDelete = hasAccessCapability(item.access, 'delete', true);
-          const movableProjects = canMove
-            ? model.projects.filter(
-                (p) =>
-                  p.id !== item.projectId &&
-                  (item.kind === 'agent'
-                    ? hasAccessCapability(p.access, 'invite_agent', true)
-                    : hasAccessCapability(p.access, 'write', true))
-              )
-            : [];
+          const parentProj = item.projectId
+            ? model.projects.find((p) => p.id === item.projectId)
+            : undefined;
+          const canRename = canRenameResource(item.access, { isSharedIn: item.isShared });
+          const canManageShares = canManageResourceShares(item.access, {
+            isSharedIn: item.isShared,
+          });
+          const canUnassign = Boolean(
+            item.projectId &&
+              canUnassignFromProject({
+                itemAccess: item.access,
+                itemIsShared: item.isShared,
+                parentProjectAccess: parentProj?.access,
+                parentProjectIsShared: parentProj?.isSharedIn,
+              })
+          );
+          const canDelete = canDeleteResource(item.access, { isSharedIn: item.isShared });
+          const movableProjects = model.projects.filter(
+            (p) =>
+              p.id !== item.projectId &&
+              canMoveItemToProject({
+                itemKind: item.kind,
+                itemAccess: item.access,
+                itemIsShared: item.isShared,
+                targetProjectAccess: p.access,
+                targetProjectIsShared: p.isSharedIn,
+              })
+          );
           return (
             <>
               {item.isShared && (
@@ -1154,12 +1194,12 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                   </Button>
                 );
               })()}
-              {canMove && (item.projectId || movableProjects.length > 0) && (
+              {(canUnassign || movableProjects.length > 0) && (
                 <div className="pt-1 mt-1 border-t divide-hairline flex flex-col gap-0.5">
                   <div className="px-2 py-0.5 text-2xs font-medium text-muted">
                     {tx('workspace.sidebar.move_to_project')}
                   </div>
-                  {item.projectId && (
+                  {canUnassign && item.projectId && (
                     <Button
                       variant="ghost"
                       size="xs"

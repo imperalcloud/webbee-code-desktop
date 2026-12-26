@@ -2732,5 +2732,18 @@
   "access.right.manage": "Manage",
   "workspace.rail.notifications_show_earlier": "Show earlier ({count})",
   "workspace.rail.notifications_hide_earlier": "Hide earlier",
-  "workspace.rail.notifications_clear": "Clear all"
+  "workspace.rail.notifications_clear": "Clear all",
+  "homeActiveAgents.heading": "Active agents",
+  "homeActiveAgents.waiting_badge": "{count} waiting",
+  "homeActiveAgents.waiting_approval_tool": "Waiting for approval: {tool}",
+  "homeActiveAgents.waiting_for_you": "Waiting for your answer",
+  "homeActiveAgents.open": "Open",
+  "homeActiveAgents.steps_count": "{count} steps",
+  "homeActiveAgents.thinking_label": "Thinking",
+  "homeActiveAgents.tool_label": "Tool",
+  "homeActiveAgents.git_label": "Git",
+  "homeActiveAgents.reply_label": "Reply",
+  "homeActiveAgents.consent_needed": "Approval required",
+  "homeActiveAgents.question_from_agent": "Agent asks",
+  "homeActiveAgents.reply_placeholder": "Answer directly from here…"
 }

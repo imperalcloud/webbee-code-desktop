@@ -94,6 +94,41 @@ export interface LiveAgentAccess {
   limits?: Record<string, unknown>;
 }
 
+export interface LiveAgentUsage {
+  credits?: number;
+  tokens?: number;
+  tokens_in?: number;
+  cache?: number;
+  cache_write?: number;
+  tokens_out?: number;
+  steps?: number;
+  tool_calls?: number;
+  turns?: number;
+  worked_ms?: number;
+  started_at?: string | number;
+  cost_usd?: number;
+  byollm?: boolean;
+  source?: 'charged' | 'live' | 'external' | string;
+}
+
+export interface LiveAgentPendingQuestion {
+  req_id?: string;
+  kind?: 'consent' | 'question' | string;
+  question?: string;
+  summary?: string;
+  options?: string[];
+}
+
+export interface LiveAgentActivitySnapshot {
+  current_thought?: string;
+  current_tool?: string;
+  current_tool_summary?: string;
+  last_git?: string;
+  pending_question?: LiveAgentPendingQuestion | null;
+  last_reply?: string;
+  updated_at?: string | number;
+}
+
 /**
  * Rich live agent record extending the kit's OrchestraAgentSession with all SSoT fields
  * returned by GET /v1/agents/live-sessions.
@@ -129,16 +164,10 @@ export interface RichLiveAgent extends OrchestraAgentSession {
   pending_consent?: Record<string, unknown> | null;
   question?: string;
   options?: string[];
-  /** Live token/credit/step usage reported by gateway for cloud & remote sessions. */
-  usage?: {
-    credits?: number;
-    tokens?: number;
-    tokens_in?: number;
-    cache?: number;
-    tokens_out?: number;
-    steps?: number;
-    worked_ms?: number;
-  };
+  /** Canonical live activity snapshot for Home Screen cards (thought, tool, git, question, last reply). */
+  live_activity?: LiveAgentActivitySnapshot;
+  /** Live token/credit/step usage reported by gateway for ALL surfaces (terminal, mcp, claude, cloud, desktop, shared). */
+  usage?: LiveAgentUsage;
 }
 
 export interface LocalMachineContext {

@@ -6324,6 +6324,7 @@
               "device_key_kind",
               "device_nonce",
               "device_ts",
+              "owner_id",
               "text"
             ],
             "additionalProperties": false,
@@ -6336,7 +6337,9 @@
           "responseSchema": {
             "properties": [
               "confirmation_id",
+              "decided_by",
               "decision",
+              "owner_id",
               "status"
             ],
             "contentTypes": [
@@ -6838,6 +6841,7 @@
             ],
             "properties": [
               "action",
+              "client_msg_id",
               "mode",
               "owner_id",
               "surface",
@@ -6983,7 +6987,9 @@
               "text"
             ],
             "properties": [
+              "client_msg_id",
               "owner_id",
+              "surface",
               "text"
             ],
             "additionalProperties": false,
@@ -7658,7 +7664,10 @@
               "conversation_sse_path",
               "sample_access_revoked",
               "sample_envelope",
+              "sample_live_activity",
               "sample_send_response",
+              "sample_tool_activity",
+              "sample_usage",
               "sample_user_message",
               "schema_anchors",
               "stream_event_types",
@@ -7730,6 +7739,8 @@
             "device_key_pending",
             "device_key_pending_closed",
             "notifications",
+            "confirmation.confirmed",
+            "confirmation.cancelled",
             "agents.poke",
             "agents.label_updated",
             "presence.updated",
@@ -13421,7 +13432,8 @@
       "operations": {
         "GET": {
           "responseCodes": [
-            "200"
+            "200",
+            "422"
           ],
           "responseSchema": {
             "properties": [
@@ -13475,8 +13487,12 @@
               "repo_key"
             ],
             "properties": [
+              "agent_id",
+              "conversation_id",
               "depth",
+              "owner_id",
               "paths",
+              "project_id",
               "repo_key",
               "symbols"
             ],
@@ -13553,7 +13569,8 @@
       "operations": {
         "GET": {
           "responseCodes": [
-            "200"
+            "200",
+            "422"
           ],
           "responseSchema": {
             "properties": [
@@ -13607,7 +13624,11 @@
               "repo_key"
             ],
             "properties": [
+              "agent_id",
+              "conversation_id",
               "depth",
+              "owner_id",
+              "project_id",
               "repo_key",
               "symbols"
             ],
@@ -13843,7 +13864,8 @@
               "session_id",
               "session_repo",
               "step",
-              "tier"
+              "tier",
+              "usage"
             ],
             "additionalProperties": false,
             "strict": false
@@ -13895,7 +13917,8 @@
               "session_repo",
               "step",
               "told",
-              "tools"
+              "tools",
+              "usage"
             ],
             "additionalProperties": false,
             "strict": false
@@ -14029,7 +14052,8 @@
               "repo_key",
               "session_id",
               "session_repo",
-              "step"
+              "step",
+              "usage"
             ],
             "additionalProperties": false,
             "strict": false
@@ -14162,7 +14186,8 @@
       "operations": {
         "GET": {
           "responseCodes": [
-            "200"
+            "200",
+            "422"
           ],
           "responseSchema": {
             "properties": [

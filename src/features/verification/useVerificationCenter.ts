@@ -34,11 +34,14 @@ export function decisionErrorText(err: { status: number; detail: string; code?: 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildPreviewVerificationSnapshot,
+  mergeLiveAgentUsage,
+  normalizeSignInRequest,
+  parseLiveAgentActivity,
+  parseLiveAgentUsage,
   VerificationApiClient,
   VerificationApiError,
 } from './verificationApi';
 import type { SignInRequest } from '@imperal/ui-kit/work';
-import { normalizeSignInRequest } from './verificationApi';
 import type { ActiveSession, CanonicalAgentState, ConfirmationGate, DecisionRequestOptions, DeviceApproveResponse, DeviceDenyResponse, GateDecision, OrchestraRoomSummary, VerificationSnapshot } from '@imperal/ui-kit/work';
 import { isSharedLiveAgent, type RichLiveAgent } from '../../lib/liveAgents';
 import { localDb, type LocalAgentRow } from '../../lib/localDb';
@@ -113,14 +116,22 @@ function applyLiveAgentDelta(
     act === 'agent.deleted' ||
     act === 'agent.disconnected' ||
     act === 'session.ended' ||
-    act === 'session.closed'
+    act === 'session.closed' ||
+    act === 'session_removed' ||
+    act === 'session_ended'
   ) {
     const filtered = prevAgents.filter((a) => a.id !== sid);
     return filtered.length !== prevAgents.length ? filtered : null;
   }
 
+  const inferredActionState =
+    act === 'poke' || act === 'turn_started' || act === 'live_activity' || act === 'tool_activity'
+      ? 'work'
+      : act === 'turn_completed'
+        ? 'idle'
+        : undefined;
   const nextState = normalizeLiveAgentStateDelta(
-    data.state ?? data.status ?? data.activity_state ?? (act === 'poke' ? 'work' : undefined)
+    data.state ?? data.status ?? data.activity_state ?? inferredActionState
   );
   const nextLabel = typeof data.label === 'string' && data.label.trim()
     ? data.label.trim()
@@ -129,7 +140,14 @@ function applyLiveAgentDelta(
       : undefined;
   const nextStep = typeof data.step === 'string' ? data.step : undefined;
   const nextSummary = typeof data.summary === 'string' ? data.summary : undefined;
-  const nextActivity = typeof data.current_activity === 'string' ? data.current_activity : undefined;
+  const nextActivity =
+    typeof data.current_activity === 'string'
+      ? data.current_activity
+      : typeof data.activity === 'string'
+        ? data.activity
+        : undefined;
+  const incomingUsage = parseLiveAgentUsage(data);
+  const incomingLiveActivity = parseLiveAgentActivity(data);
   const nextBusy = typeof data.busy === 'boolean'
     ? data.busy
     : nextState === 'work'
@@ -153,10 +171,25 @@ function applyLiveAgentDelta(
           ? 'idle'
           : undefined;
 
+  const nextOwnerId = typeof data.owner_id === 'string' && data.owner_id.trim()
+    ? data.owner_id.trim()
+    : undefined;
+  const nextProjectId = typeof data.project_id === 'string' && data.project_id.trim()
+    ? data.project_id.trim()
+    : undefined;
+  const nextCategory =
+    data.category === 'shared' || data.acting_as === 'member'
+      ? ('shared' as const)
+      : undefined;
+
   const idx = prevAgents.findIndex((a) => a.id === sid);
   if (idx < 0) return null;
 
   const prev = prevAgents[idx];
+  const mergedUsage = incomingUsage ? mergeLiveAgentUsage(prev.usage, incomingUsage) : prev.usage;
+  const mergedLiveActivity = incomingLiveActivity
+    ? { ...(prev.live_activity ?? {}), ...incomingLiveActivity }
+    : prev.live_activity;
   const updated: RichLiveAgent = {
     ...prev,
     ...(nextState ? { state: nextState } : {}),
@@ -167,6 +200,11 @@ function applyLiveAgentDelta(
     ...(nextStep !== undefined ? { step: nextStep } : {}),
     ...(nextSummary !== undefined ? { summary: nextSummary } : {}),
     ...(nextActivity !== undefined ? { current_activity: nextActivity } : {}),
+    ...(nextOwnerId && !prev.owner_id ? { owner_id: nextOwnerId } : {}),
+    ...(nextProjectId && !prev.project_id ? { project_id: nextProjectId } : {}),
+    ...(nextCategory && prev.category !== 'shared' ? { category: nextCategory } : {}),
+    ...(mergedUsage ? { usage: mergedUsage } : {}),
+    ...(mergedLiveActivity ? { live_activity: mergedLiveActivity } : {}),
   };
   const next = [...prevAgents];
   next[idx] = updated;
@@ -486,12 +524,19 @@ export function useVerificationCenter(
         }
 
         // money / person-only "allow" on this Mac: Touch ID, then this device signs exactly this decision
-        let opts = options;
+        let opts: (DecisionRequestOptions & { ownerId?: string }) | undefined = options;
         const gate = snapshotRef.current.confirmations.find((g) => g.confirmation_id === confirmationId);
+        const sharedGateOwnerId =
+          gate && typeof (gate as { owner_id?: unknown }).owner_id === 'string'
+            ? String((gate as { owner_id?: string }).owner_id || '').trim()
+            : '';
+        if (sharedGateOwnerId && !opts?.ownerId) {
+          opts = { ...(opts ?? {}), ownerId: sharedGateOwnerId };
+        }
         const approving = decision === 'approve' || decision === 'confirm' || decision === 'accept';
         if (approving && needsDeviceRelease(gate) && canReleaseOnThisDevice() && gate && !options?.deviceAssertion) {
           try {
-            opts = { ...(options ?? {}), ...(await signDecision(gate, 'approve')) };
+            opts = { ...(opts ?? {}), ...(await signDecision(gate, 'approve')) };
           } catch (err) {
             return {
               ok: false,
@@ -607,8 +652,11 @@ export function useVerificationCenter(
     let offKey: (() => void) | null = null;
     let offPoke: (() => void) | null = null;
     let offLabel: (() => void) | null = null;
+    let offUsage: (() => void) | null = null;
+    let offCharged: (() => void) | null = null;
     let offAgent: (() => void) | null = null;
     let offNotif: (() => void) | null = null;
+    let offConfirm: (() => void) | null = null;
     let offCollab: (() => void) | null = null;
     let gone = false;
     let refreshDebounce: ReturnType<typeof setTimeout> | null = null;
@@ -631,7 +679,11 @@ export function useVerificationCenter(
       // Immediately reconcile via snapshot refresh if an unknown agent appeared or lifecycle changed,
       // debounced to avoid redundant full reloads during rapid step bursts.
       const act = action.trim().toLowerCase();
-      if (!applied || act.includes('created') || act.includes('started') || act.includes('closed') || act.includes('deleted') || act.includes('ended')) {
+      if (
+        act !== 'usage_updated' &&
+        act !== 'usage_charged' &&
+        (!applied || act.includes('created') || act.includes('started') || act.includes('closed') || act.includes('deleted') || act.includes('ended') || act.includes('removed'))
+      ) {
         scheduleRefresh(applied ? 800 : 250);
       }
     };
@@ -651,6 +703,20 @@ export function useVerificationCenter(
       if (gone) u();
       else offLabel = u;
     });
+    void listenEvent<Record<string, unknown>>('hub_agent_usage_updated', (ev) => {
+      handleAgentDelta('usage_updated', ev && typeof ev === 'object' ? ev : {});
+    }).then((u) => {
+      if (gone) u();
+      else offUsage = u;
+    });
+    void listenEvent<Record<string, unknown>>('hub_usage_charged', (ev) => {
+      if (ev && typeof ev === 'object' && (ev.session_id || ev.conversation_id)) {
+        handleAgentDelta('usage_charged', ev);
+      }
+    }).then((u) => {
+      if (gone) u();
+      else offCharged = u;
+    });
     void listenEvent<{ action?: string; data?: Record<string, unknown> }>('hub_agent_event', (ev) => {
       const action = String(ev?.action || '').trim();
       const data = ev?.data && typeof ev.data === 'object' ? ev.data : {};
@@ -662,6 +728,24 @@ export function useVerificationCenter(
     void listenEvent('hub_notifications', () => void refresh()).then((u) => {
       if (gone) u();
       else offNotif = u;
+    });
+    void listenEvent<{ action?: string; data?: Record<string, unknown> }>('hub_confirmation_event', (ev) => {
+      const action = String(ev?.action || '').trim();
+      const data = ev?.data && typeof ev.data === 'object' ? ev.data : {};
+      const cid = String(data.confirmation_id || data.id || '').trim();
+      if (cid && (action === 'confirmation.confirmed' || action === 'confirmation.cancelled')) {
+        const nextStatus = action === 'confirmation.confirmed' ? 'confirmed' : 'cancelled';
+        setSnapshot((prev) => ({
+          ...prev,
+          confirmations: prev.confirmations.map((g) =>
+            g.confirmation_id === cid ? { ...g, status: nextStatus } : g
+          ),
+        }));
+      }
+      scheduleRefresh(150);
+    }).then((u) => {
+      if (gone) u();
+      else offConfirm = u;
     });
     void listenEvent<{ action?: string; data?: Record<string, unknown> }>('hub_collab_event', (ev) => {
       const action = String(ev?.action || '').trim();
@@ -681,8 +765,11 @@ export function useVerificationCenter(
       offKey?.();
       offPoke?.();
       offLabel?.();
+      offUsage?.();
+      offCharged?.();
       offAgent?.();
       offNotif?.();
+      offConfirm?.();
       offCollab?.();
     };
   }, [enabled, isSignedIn, previewMode, refresh]);

@@ -2830,5 +2830,18 @@
   "access.right.manage": "Управление",
   "workspace.rail.notifications_show_earlier": "Показать прошлые ({count})",
   "workspace.rail.notifications_hide_earlier": "Скрыть прошлые",
-  "workspace.rail.notifications_clear": "Очистить"
+  "workspace.rail.notifications_clear": "Очистить",
+  "homeActiveAgents.heading": "Активные агенты",
+  "homeActiveAgents.waiting_badge": "Ждут ответа: {count}",
+  "homeActiveAgents.waiting_approval_tool": "Ждёт подтверждения: {tool}",
+  "homeActiveAgents.waiting_for_you": "Ждёт твоего ответа",
+  "homeActiveAgents.open": "Открыть",
+  "homeActiveAgents.steps_count": "Шагов: {count}",
+  "homeActiveAgents.thinking_label": "Думает",
+  "homeActiveAgents.tool_label": "Инструмент",
+  "homeActiveAgents.git_label": "Git",
+  "homeActiveAgents.reply_label": "Ответ",
+  "homeActiveAgents.consent_needed": "Нужно подтверждение",
+  "homeActiveAgents.question_from_agent": "Вопрос от агента",
+  "homeActiveAgents.reply_placeholder": "Ответить агенту прямо отсюда…"
 }
