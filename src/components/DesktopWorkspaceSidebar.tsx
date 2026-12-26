@@ -120,8 +120,6 @@ function sectionAddLabel(key: WorkspaceSidebarSectionKey): string {
   switch (key) {
     case 'chats':
       return tx('workspace.sidebar.add_chat');
-    case 'agents':
-      return tx('workspace.sidebar.add_agent');
     case 'projects':
       return tx('workspace.sidebar.add_project');
     case 'automations':
@@ -219,9 +217,6 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         case 'chats':
           onCreateChat(null);
           break;
-        case 'agents':
-          onCreateAgent(null);
-          break;
         case 'projects':
           onCreateProject();
           break;
@@ -240,7 +235,6 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
     },
     [
       anyProjectHasAgent,
-      onCreateAgent,
       onCreateAutomation,
       onCreateChat,
       onCreateOrchestra,
@@ -581,20 +575,19 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
             const items =
               sectionKey === 'chats'
                 ? model.chats
-                : sectionKey === 'agents'
-                  ? model.agents
-                  : sectionKey === 'automations'
-                    ? model.automations
-                    : model.orchestra;
+                : sectionKey === 'automations'
+                  ? model.automations
+                  : model.orchestra;
             if (items.length > 0) return true;
+            if (sectionKey === 'chats') {
+              return Boolean(
+                dragPayload?.type === 'item' &&
+                  (dragPayload.kind === 'chat' || dragPayload.kind === 'agent') &&
+                  dragPayload.sourceProjectId !== null
+              );
+            }
             const kind: WorkspaceItemKind =
-              sectionKey === 'chats'
-                ? 'chat'
-                : sectionKey === 'agents'
-                  ? 'agent'
-                  : sectionKey === 'automations'
-                    ? 'automation'
-                    : 'orchestra';
+              sectionKey === 'automations' ? 'automation' : 'orchestra';
             return Boolean(
               dragPayload?.type === 'item' &&
                 dragPayload.kind === kind &&
@@ -822,19 +815,15 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
           const items =
             sectionKey === 'chats'
               ? model.chats
-              : sectionKey === 'agents'
-                ? model.agents
-                : sectionKey === 'automations'
-                  ? model.automations
-                  : model.orchestra;
+              : sectionKey === 'automations'
+                ? model.automations
+                : model.orchestra;
           const kind: WorkspaceItemKind =
             sectionKey === 'chats'
               ? 'chat'
-              : sectionKey === 'agents'
-                ? 'agent'
-                : sectionKey === 'automations'
-                  ? 'automation'
-                  : 'orchestra';
+              : sectionKey === 'automations'
+                ? 'automation'
+                : 'orchestra';
           const scopeKey = makeOrderScopeKey({ type: 'global', kind });
           const scopeIds = items.map((entry) => entry.id);
 

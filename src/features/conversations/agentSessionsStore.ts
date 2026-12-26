@@ -333,11 +333,11 @@ export function savePersistedAgentSessions(sessions: AgentSessionRuntimeState[])
       session_id: s.activeRunId || s.remoteSessionId || s.id,
       owner_id: '',
       project_id: s.joinProject?.id ?? null,
-      category: s.kind || 'local',
+      category: 'local',
       updated_at: s.updatedAt || s.createdAt || now,
       data_json: JSON.stringify(s),
     }));
-    void localDb.replaceAgents(agentRows).catch(() => {});
+    void localDb.replaceAgentsForCategory('local', agentRows).catch(() => {});
   } catch {
     // ignore quota / storage errors
   }
@@ -345,7 +345,9 @@ export function savePersistedAgentSessions(sessions: AgentSessionRuntimeState[])
 
 export async function hydrateCachedAgentSessions(): Promise<AgentSessionRuntimeState[]> {
   try {
-    const rows = await localDb.listAgents();
+    const rows = (await localDb.listAgents()).filter(
+      (r) => !r.category || r.category === 'local'
+    );
     if (!rows.length) return [];
     const out: AgentSessionRuntimeState[] = [];
     for (const r of rows) {

@@ -254,4 +254,94 @@ describe('realtimeSync — Realtime Chat Sync v1 controller (Channels A/B/C)', (
 
     unsub();
   });
+
+  it('normalizes unnamed marathon Channel B frames via data.type and does NOT purge SQLite on HTTP 404', async () => {
+    await localDb.upsertConversations([
+      {
+        id: 'conv_marathon_1',
+        owner_id: 'imp_u_owner',
+        project_id: 'proj_shared_1',
+        title: 'Shared Marathon',
+        title_generated: false,
+        kind: 'terminal',
+        primary_surface: 'terminal',
+        pinned: false,
+        archived: false,
+        message_count: 1,
+        preview: 'Working',
+        last_seq: 1,
+        local_read_seq: 1,
+        unread_count: 0,
+        updated_at: '2026-12-26T05:20:00Z',
+        created_at: '2026-12-26T05:20:00Z',
+        is_draft: false,
+        access_json: null,
+        raw_json: null,
+      },
+    ]);
+    await localDb.upsertMessages([
+      {
+        id: 'msg_m_1',
+        client_msg_id: null,
+        conversation_id: 'conv_marathon_1',
+        owner_id: 'imp_u_owner',
+        seq: 1,
+        role: 'assistant',
+        content: 'Cached marathon step',
+        status: 'delivered',
+        type: 'text',
+        surface: 'terminal',
+        actor_id: 'imp_u_owner',
+        attachments_json: null,
+        meta_json: null,
+        ts: '2026-12-26T05:20:00Z',
+        optimistic_state: null,
+        raw_json: null,
+      },
+    ]);
+    await realtimeSync.activateConversation('conv_marathon_1', 'imp_u_owner');
+
+    const seenEvents: string[] = [];
+    const unsub = realtimeSync.subscribe({
+      onChannelBEvent: (payload) => {
+        seenEvents.push(payload.event);
+      },
+    });
+
+    // Unnamed SSE frame (`event: ""` or `"message"`) carrying canonical terminal_events `data.type`
+    await realtimeSync.handleChannelBEvent({
+      conversation_id: 'conv_marathon_1',
+      owner_id: 'imp_u_owner',
+      id: 'eyJhIjoiMTc2NjcyNjAwMDAwMC0wIn0',
+      event: 'message',
+      data: { type: 'tool_call', call_id: 'c_m1', tool: 'read_file' },
+    });
+    expect(seenEvents).toEqual(['tool_call']);
+
+    // HTTP 404 (e.g. ProtectedPrincipalMiddleware) must keep cached SQLite conversation & messages intact
+    vi.spyOn(api, 'getConversationMessages').mockRejectedValueOnce(
+      new ApiRequestError(404, 'Not Found', 'not_found')
+    );
+    const cachedAfter404 = await realtimeSync.catchUpConversation('conv_marathon_1', 'imp_u_owner');
+    expect(cachedAfter404.map((m) => m.id)).toEqual(['msg_m_1']);
+    expect((await localDb.listConversations()).map((c) => c.id)).toEqual(['conv_marathon_1']);
+
+    // Zero-Trust stream_revoked & session_revoked stop the stream without wiping SQLite on non-access_revoked frames
+    const revocations: Array<{ cid: string; reason: string }> = [];
+    const unsubRev = realtimeSync.subscribe({
+      onConversationRevoked: (cid, reason) => revocations.push({ cid, reason }),
+    });
+    await realtimeSync.handleChannelBEvent({
+      conversation_id: 'conv_marathon_1',
+      owner_id: 'imp_u_owner',
+      id: '1766726000001-0',
+      event: 'stream_revoked',
+      data: { reason: 'stream_closed' },
+    });
+    expect(revocations).toEqual([{ cid: 'conv_marathon_1', reason: 'stream_closed' }]);
+    expect((await localDb.listConversations()).map((c) => c.id)).toEqual(['conv_marathon_1']);
+
+    unsubRev();
+    unsub();
+  });
 });

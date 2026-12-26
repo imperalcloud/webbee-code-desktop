@@ -144,6 +144,45 @@ describe('chatStreamSteps — Imperal Gateway SSE & persisted steps contract', (
     });
   });
 
+  it('extracts flattened gateway to_bubble steps, thinking, guide and _action_meta fields from msg.raw', () => {
+    const msg: ConversationMessage = {
+      id: 'm_flat_1',
+      role: 'assistant',
+      content: 'Ready.',
+      created_at: new Date().toISOString(),
+      raw: {
+        guide: [{ text: 'Checking live cluster' }],
+        thinking: 'Verifying node status',
+        steps: [
+          {
+            id: 'st_flat_1',
+            kind: 'tool',
+            app_id: 'conn-ssh',
+            tool_name: 'run_command',
+            arguments: { command: 'uptime' },
+            ok: true,
+            duration_ms: 42,
+            result: 'up 12 days',
+          },
+        ],
+        _functions_called: ['conn-ssh.run_command', 'notes.list'],
+      },
+    };
+    const extracted = extractPersistedMessageSteps(msg);
+    expect(extracted.map((e) => e.kind)).toEqual(['guide', 'thinking', 'tool', 'tool']);
+    expect(extracted[0]).toMatchObject({ kind: 'guide', text: 'Checking live cluster' });
+    expect(extracted[1]).toMatchObject({ kind: 'thinking', text: 'Verifying node status' });
+    expect(extracted[2]).toMatchObject({
+      kind: 'tool',
+      tool: 'conn-ssh.run_command',
+      args: { command: 'uptime' },
+      output: 'up 12 days',
+      durationMs: 42,
+      ok: true,
+    });
+    expect(extracted[3]).toMatchObject({ kind: 'tool', tool: 'notes.list', ok: true });
+  });
+
   it('splits guide lines into standalone dialogue segments while keeping actions and thoughts grouped chronologically', () => {
     const entries: ActivityGroupEntry[] = [
       { id: 's1', kind: 'status', phase: 'context', text: 'Loading context', ok: true },

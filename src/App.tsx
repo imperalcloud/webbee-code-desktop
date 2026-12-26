@@ -661,6 +661,10 @@ export function App() {
   useEffect(() => {
     let off: (() => void) | undefined;
     void listenEvent<{ reason?: string }>('session-auth-terminal', () => {
+      void realtimeSync.handleLogoutOrSwitchUser().catch(() => {});
+      clearOutbox();
+      setOutboxOwner(null);
+      setRemoteOwner(null);
       api.resetSessionAccessState(null);
       setUser(null);
       setWallet(null);

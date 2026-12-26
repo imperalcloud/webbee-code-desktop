@@ -136,6 +136,60 @@ pub(crate) fn agent_label_updated_of(frame: &Value) -> Option<Value> {
     Some(out)
 }
 
+/// Canonical lifecycle/status delta events for live agents from `GET /v1/events/stream`
+/// (`scope="agents"`): `session_upserted`, `status_changed`, `session_removed`,
+/// `session_started`, `session_ended`, `session_updated` (plus flat `agents.*` forms).
+/// Normalizes `session_id` onto the emitted payload so Desktop updates SQLite & UI in real time
+/// without waiting for a polling tick.
+pub(crate) fn agent_lifecycle_event_of(frame: &Value) -> Option<(String, Value)> {
+    let scope = frame.get("scope").and_then(Value::as_str).unwrap_or("");
+    let action_raw = frame
+        .get("action")
+        .or_else(|| frame.get("type"))
+        .and_then(Value::as_str)?
+        .trim();
+    if action_raw.is_empty() {
+        return None;
+    }
+    let bare = action_raw.strip_prefix("agents.").unwrap_or(action_raw);
+    let valid_bare = matches!(
+        bare,
+        "session_upserted"
+            | "status_changed"
+            | "session_removed"
+            | "session_started"
+            | "session_ended"
+            | "session_updated"
+            | "state_changed"
+    );
+    if !valid_bare {
+        return None;
+    }
+    let has_prefix = action_raw.starts_with("agents.");
+    if scope != "agents" && !(scope.is_empty() && has_prefix) {
+        return None;
+    }
+    let data = frame
+        .get("data")
+        .filter(|v| v.is_object())
+        .unwrap_or(frame);
+    let session_id = data
+        .get("session_id")
+        .or_else(|| data.get("conversation_id"))
+        .or_else(|| data.get("id"))
+        .or_else(|| frame.get("session_id"))
+        .or_else(|| frame.get("id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let mut out = data.clone();
+    if let Some(obj) = out.as_object_mut() {
+        obj.entry("session_id".to_string())
+            .or_insert_with(|| Value::String(session_id.to_string()));
+    }
+    Some((bare.to_string(), out))
+}
+
 /// Canonical coworking/sharing realtime event from `GET /v1/events/stream` (Coworking & Sharing v2):
 /// `scope="collab"` with action in:
 /// - `share.created`, `share.accepted`, `share.declined`, `share.updated`, `share.revoked`
@@ -213,6 +267,39 @@ pub(crate) fn conversation_event_of(frame: &Value) -> Option<(String, Value)> {
     Some((canonical, data))
 }
 
+/// Zero-Trust Stream Security canonical revocation SSE event names
+/// (`GET /v1/events/stream`, `/v1/conversations/{id}/events`, `/v1/agent/sessions/{id}/stream`).
+pub(crate) const ZERO_TRUST_REVOCATION_EVENTS: [&str; 3] = [
+    "access_revoked",
+    "session_revoked",
+    "stream_revoked",
+];
+
+/// Detect a Zero-Trust stream revocation signal from either the SSE `event:` header
+/// or the JSON frame's `type`/`action`/`event` field.
+pub(crate) fn revocation_event_of(
+    sse_event: Option<&str>,
+    frame: &Value,
+) -> Option<(String, Value)> {
+    let from_header = sse_event
+        .map(str::trim)
+        .filter(|s| ZERO_TRUST_REVOCATION_EVENTS.contains(s));
+    let from_body = frame
+        .get("type")
+        .or_else(|| frame.get("action"))
+        .or_else(|| frame.get("event"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| ZERO_TRUST_REVOCATION_EVENTS.contains(s));
+    let ev = from_header.or(from_body)?;
+    let data = frame
+        .get("data")
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or_else(|| frame.clone());
+    Some((ev.to_string(), data))
+}
+
 /// Parse an SSE `id:` line per WHATWG EventSource rules (ignoring NUL bytes).
 pub(crate) fn parse_sse_id_line(line: &str) -> Option<String> {
     let rest = line.strip_prefix("id:")?;
@@ -223,7 +310,12 @@ pub(crate) fn parse_sse_id_line(line: &str) -> Option<String> {
     Some(val.to_string())
 }
 
-async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Result<(), String> {
+enum HubStreamOutcome {
+    Reconnect,
+    Revoked(String),
+}
+
+async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Result<HubStreamOutcome, String> {
     // Hydrate persisted Last-Event-ID cursor from per-user SQLite on cold start/reconnect.
     if last_event_id.is_none() {
         if let Some(cursor) =
@@ -278,20 +370,60 @@ async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Resul
     let mut buffer = String::new();
     let mut data_lines: Vec<String> = Vec::new();
     let mut frame_event_id: Option<String> = None;
+    let mut frame_event_name: Option<String> = None;
     while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
         buffer.push_str(&String::from_utf8_lossy(&chunk));
         while let Some(pos) = buffer.find('\n') {
             let line = buffer[..pos].trim_end_matches('\r').to_string();
             buffer.drain(..=pos);
             if line.is_empty() {
-                if !data_lines.is_empty() {
+                if !data_lines.is_empty() || frame_event_name.is_some() {
                     let raw = data_lines.join("\n");
                     data_lines.clear();
                     let cur_eid = frame_event_id.take();
+                    let cur_ev = frame_event_name.take();
                     if let Some(ref eid) = cur_eid {
                         *last_event_id = Some(eid.clone());
                     }
-                    if let Ok(frame) = serde_json::from_str::<Value>(&raw) {
+                    let parsed = if raw.trim().is_empty() {
+                        Ok(serde_json::json!({}))
+                    } else {
+                        serde_json::from_str::<Value>(&raw)
+                    };
+                    if let Ok(frame) = parsed {
+                        if let Some((rev_ev, rev_data)) =
+                            revocation_event_of(cur_ev.as_deref(), &frame)
+                        {
+                            let reason = rev_data
+                                .get("reason")
+                                .and_then(Value::as_str)
+                                .unwrap_or(rev_ev.as_str())
+                                .to_string();
+                            let _ = app.emit(
+                                "hub_stream_revoked",
+                                serde_json::json!({
+                                    "event": rev_ev,
+                                    "reason": reason,
+                                    "data": rev_data,
+                                }),
+                            );
+                            let _ = app.emit(
+                                "hub_events_status",
+                                serde_json::json!({
+                                    "state": "revoked",
+                                    "event": rev_ev,
+                                    "reason": reason,
+                                    "last_event_id": last_event_id.as_deref(),
+                                }),
+                            );
+                            if rev_ev == "session_revoked" {
+                                crate::keychain::clear_credentials_local_only(&reason).await;
+                            }
+                            return Ok(HubStreamOutcome::Revoked(rev_ev));
+                        }
+                        if raw.trim().is_empty() {
+                            continue;
+                        }
                         let effective_eid = cur_eid.or_else(|| {
                             frame
                                 .get("event_id")
@@ -313,9 +445,42 @@ async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Resul
                         } else if let Some((action, data)) = notifications_of(&frame) {
                             let _ = app.emit("hub_notifications", serde_json::json!({ "action": action, "data": data }));
                         } else if let Some(poke) = agent_poke_of(&frame) {
+                            let data_db = poke.clone();
+                            tokio::spawn(async move {
+                                let _ = crate::local_db::apply_agent_event_for_current_user(
+                                    "poke".to_string(),
+                                    data_db,
+                                )
+                                .await;
+                            });
                             let _ = app.emit("hub_agent_poke", poke);
                         } else if let Some(label_ev) = agent_label_updated_of(&frame) {
+                            let data_db = label_ev.clone();
+                            tokio::spawn(async move {
+                                let _ = crate::local_db::apply_agent_event_for_current_user(
+                                    "label_updated".to_string(),
+                                    data_db,
+                                )
+                                .await;
+                            });
                             let _ = app.emit("hub_agent_label_updated", label_ev);
+                        } else if let Some((action, data)) = agent_lifecycle_event_of(&frame) {
+                            let action_db = action.clone();
+                            let data_db = data.clone();
+                            tokio::spawn(async move {
+                                let _ = crate::local_db::apply_agent_event_for_current_user(
+                                    action_db, data_db,
+                                )
+                                .await;
+                            });
+                            let _ = app.emit(
+                                "hub_agent_event",
+                                serde_json::json!({
+                                    "action": action,
+                                    "data": data,
+                                    "event_id": effective_eid,
+                                }),
+                            );
                         } else if let Some((action, data)) = conversation_event_of(&frame) {
                             let _ = app.emit(
                                 "hub_conversation_event",
@@ -360,15 +525,21 @@ async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Resul
                     }
                 } else {
                     frame_event_id = None;
+                    frame_event_name = None;
                 }
                 continue;
             }
             if let Some(rest) = line.strip_prefix("data:") {
                 data_lines.push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+            } else if let Some(rest) = line.strip_prefix("event:") {
+                let ev = rest.strip_prefix(' ').unwrap_or(rest).trim();
+                if !ev.is_empty() {
+                    frame_event_name = Some(ev.to_string());
+                }
             } else if let Some(eid) = parse_sse_id_line(&line) {
                 frame_event_id = Some(eid);
             }
-            // comments (heartbeats), event: and retry: lines carry no extra routing state here
+            // comments (heartbeats) and retry: lines carry no extra routing state here
         }
     }
     let _ = app.emit(
@@ -378,7 +549,7 @@ async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Resul
             "last_event_id": last_event_id.as_deref(),
         }),
     );
-    Ok(())
+    Ok(HubStreamOutcome::Reconnect)
 }
 
 /// Start (or restart) reading the account's event stream. Idempotent: a running reader is replaced.
@@ -389,7 +560,8 @@ pub async fn hub_events_start(app: AppHandle) -> Result<bool, String> {
         let mut last_event_id: Option<String> = None;
         loop {
             match read_once(&app, &mut last_event_id).await {
-                Ok(()) => backoff = 2,
+                Ok(HubStreamOutcome::Revoked(_)) => break,
+                Ok(HubStreamOutcome::Reconnect) => backoff = 2,
                 Err(_) => backoff = (backoff * 2).min(60),
             }
             tokio::time::sleep(Duration::from_secs(backoff)).await;
@@ -418,9 +590,26 @@ pub async fn hub_events_stop() -> Result<bool, String> {
 mod tests {
     use super::{
         agent_label_updated_of, agent_poke_of, collab_event_of, conversation_event_of,
-        device_key_pending_of, notifications_of, parse_sse_id_line, sign_in_request_of,
-        usage_charged_of,
+        device_key_pending_of, notifications_of, parse_sse_id_line, revocation_event_of,
+        sign_in_request_of, usage_charged_of,
     };
+
+    #[test]
+    fn zero_trust_revocation_events_detected_from_sse_header_or_body() {
+        for ev in ["access_revoked", "session_revoked", "stream_revoked"] {
+            let from_hdr = revocation_event_of(Some(ev), &json!({"reason": "revoked_now"}))
+                .expect("header revocation");
+            assert_eq!(from_hdr.0, ev);
+            assert_eq!(from_hdr.1["reason"], "revoked_now");
+
+            let from_body =
+                revocation_event_of(Some("message"), &json!({"type": ev, "reason": "body_rev"}))
+                    .expect("body revocation");
+            assert_eq!(from_body.0, ev);
+            assert_eq!(from_body.1["reason"], "body_rev");
+        }
+        assert!(revocation_event_of(Some("message"), &json!({"scope": "conversation"})).is_none());
+    }
 
     #[test]
     fn conversation_events_match_canonical_realtime_chat_sync_v1_contract() {

@@ -39,9 +39,139 @@ import {
 } from './verificationApi';
 import type { SignInRequest } from '@imperal/ui-kit/work';
 import { normalizeSignInRequest } from './verificationApi';
-import type { ActiveSession, ConfirmationGate, DecisionRequestOptions, DeviceApproveResponse, DeviceDenyResponse, GateDecision, OrchestraRoomSummary, VerificationSnapshot } from '@imperal/ui-kit/work';
-import type { RichLiveAgent } from '../../lib/liveAgents';
+import type { ActiveSession, CanonicalAgentState, ConfirmationGate, DecisionRequestOptions, DeviceApproveResponse, DeviceDenyResponse, GateDecision, OrchestraRoomSummary, VerificationSnapshot } from '@imperal/ui-kit/work';
+import { isSharedLiveAgent, type RichLiveAgent } from '../../lib/liveAgents';
+import { localDb, type LocalAgentRow } from '../../lib/localDb';
 import { tx } from '../../lib/i18n';
+
+function liveAgentToLocalRow(a: RichLiveAgent, fallbackOwnerId: string): LocalAgentRow {
+  const shared = isSharedLiveAgent(a);
+  const sid = (a.id || '').trim();
+  const ownerId = (a.owner_id || a.access?.owner_id || (shared ? '' : fallbackOwnerId) || '').trim();
+  const projectId =
+    (typeof a.project_id === 'string' && a.project_id.trim()) ||
+    null;
+  const rawUpdated = (a as { updatedAt?: number | string; updated_at?: number | string }).updatedAt
+    ?? (a as { updated_at?: number | string }).updated_at;
+  const updatedAt =
+    typeof rawUpdated === 'number' && Number.isFinite(rawUpdated)
+      ? new Date(rawUpdated > 1e12 ? rawUpdated : rawUpdated * 1000).toISOString()
+      : typeof rawUpdated === 'string' && rawUpdated.trim()
+        ? rawUpdated.trim()
+        : new Date().toISOString();
+  return {
+    id: sid,
+    session_id: sid,
+    owner_id: ownerId,
+    project_id: projectId,
+    category: shared ? 'shared' : 'cloud',
+    updated_at: updatedAt,
+    data_json: JSON.stringify(a),
+  };
+}
+
+function hydrateCachedCloudAgents(rows: LocalAgentRow[]): RichLiveAgent[] {
+  const out: RichLiveAgent[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (row.category !== 'cloud' && row.category !== 'shared') continue;
+    try {
+      const parsed = JSON.parse(row.data_json) as RichLiveAgent;
+      const sid = (parsed?.id || row.session_id || row.id || '').trim();
+      if (!sid || seen.has(sid)) continue;
+      seen.add(sid);
+      out.push({ ...parsed, id: sid });
+    } catch {
+      // skip malformed cached row
+    }
+  }
+  return out;
+}
+
+function normalizeLiveAgentStateDelta(raw: unknown): CanonicalAgentState | undefined {
+  const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (!s) return undefined;
+  if (s === 'work' || s === 'working' || s === 'running' || s === 'active' || s === 'busy' || s === 'streaming') return 'work';
+  if (s === 'wait' || s === 'waiting' || s === 'waiting_user' || s === 'needs_input' || s === 'confirm' || s === 'paused' || s === 'parked') return 'wait';
+  if (s === 'fail' || s === 'failed' || s === 'error') return 'fail';
+  if (s === 'idle' || s === 'ready' || s === 'done' || s === 'completed' || s === 'finished' || s === 'stopped' || s === 'closed' || s === 'ended') return 'idle';
+  return undefined;
+}
+
+function applyLiveAgentDelta(
+  prevAgents: RichLiveAgent[],
+  action: string,
+  data: Record<string, unknown>
+): RichLiveAgent[] | null {
+  const sid = String(data.session_id || data.agent_id || data.id || '').trim();
+  if (!sid) return null;
+  const act = action.trim().toLowerCase();
+
+  if (
+    act === 'agent.ended' ||
+    act === 'agent.closed' ||
+    act === 'agent.deleted' ||
+    act === 'agent.disconnected' ||
+    act === 'session.ended' ||
+    act === 'session.closed'
+  ) {
+    const filtered = prevAgents.filter((a) => a.id !== sid);
+    return filtered.length !== prevAgents.length ? filtered : null;
+  }
+
+  const nextState = normalizeLiveAgentStateDelta(
+    data.state ?? data.status ?? data.activity_state ?? (act === 'poke' ? 'work' : undefined)
+  );
+  const nextLabel = typeof data.label === 'string' && data.label.trim()
+    ? data.label.trim()
+    : typeof data.title === 'string' && data.title.trim()
+      ? data.title.trim()
+      : undefined;
+  const nextStep = typeof data.step === 'string' ? data.step : undefined;
+  const nextSummary = typeof data.summary === 'string' ? data.summary : undefined;
+  const nextActivity = typeof data.current_activity === 'string' ? data.current_activity : undefined;
+  const nextBusy = typeof data.busy === 'boolean'
+    ? data.busy
+    : nextState === 'work'
+      ? true
+      : nextState === 'idle' || nextState === 'fail'
+        ? false
+        : undefined;
+  const nextNeedsUser = typeof data.needs_user === 'boolean'
+    ? data.needs_user
+    : nextState === 'wait'
+      ? true
+      : nextState === 'work' || nextState === 'idle'
+        ? false
+        : undefined;
+  const nextActivityState: RichLiveAgent['activity_state'] | undefined =
+    nextState === 'work'
+      ? 'working'
+      : nextState === 'wait'
+        ? 'waiting_user'
+        : nextState === 'idle'
+          ? 'idle'
+          : undefined;
+
+  const idx = prevAgents.findIndex((a) => a.id === sid);
+  if (idx < 0) return null;
+
+  const prev = prevAgents[idx];
+  const updated: RichLiveAgent = {
+    ...prev,
+    ...(nextState ? { state: nextState } : {}),
+    ...(nextActivityState ? { activity_state: nextActivityState } : {}),
+    ...(nextBusy !== undefined ? { busy: nextBusy } : {}),
+    ...(nextNeedsUser !== undefined ? { needs_user: nextNeedsUser } : {}),
+    ...(nextLabel ? { name: nextLabel, title: nextLabel } : {}),
+    ...(nextStep !== undefined ? { step: nextStep } : {}),
+    ...(nextSummary !== undefined ? { summary: nextSummary } : {}),
+    ...(nextActivity !== undefined ? { current_activity: nextActivity } : {}),
+  };
+  const next = [...prevAgents];
+  next[idx] = updated;
+  return next;
+}
 
 export interface UseVerificationCenterOptions {
   /** Whether the user is signed in (Rust gateway attaches auth headers automatically). */
@@ -187,6 +317,24 @@ export function useVerificationCenter(
     };
   }, []);
 
+  // Hydrate cached cloud & shared agents from local SQLite in 0 ms on mount
+  useEffect(() => {
+    if (!enabled || previewMode || !isSignedIn) return;
+    let alive = true;
+    void localDb
+      .listAgents()
+      .then((rows) => {
+        if (!alive || !rows.length) return;
+        const cached = hydrateCachedCloudAgents(rows);
+        if (!cached.length) return;
+        setSnapshot((prev) => (prev.agents.length > 0 ? prev : { ...prev, agents: cached }));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [enabled, isSignedIn, previewMode]);
+
   const refresh = useCallback(async () => {
     if (previewMode) {
       setSnapshot(buildPreviewVerificationSnapshot());
@@ -212,6 +360,19 @@ export function useVerificationCenter(
       ]);
       if (mountedRef.current) {
         setSnapshot(next);
+        // Persist cloud & shared live agents into isolated per-category SQLite buckets
+        // without clobbering local coding sessions stored under category='local'.
+        const fallbackOwner = (userId || '').trim();
+        const cloudRows: LocalAgentRow[] = [];
+        const sharedRows: LocalAgentRow[] = [];
+        for (const a of next.agents as RichLiveAgent[]) {
+          if (!(a.id || '').trim()) continue;
+          const row = liveAgentToLocalRow(a, fallbackOwner);
+          if (row.category === 'shared') sharedRows.push(row);
+          else cloudRows.push(row);
+        }
+        void localDb.replaceAgentsForCategory('cloud', cloudRows).catch(() => {});
+        void localDb.replaceAgentsForCategory('shared', sharedRows).catch(() => {});
         if (requests) {
           // a request decided here stays gone: the list can still carry it for a few seconds after the
           // approve (owner 12-18: the card came back and approve went twice)
@@ -230,7 +391,7 @@ export function useVerificationCenter(
         setRefreshing(false);
       }
     }
-  }, [client, isSignedIn, notifySignInRequest, previewMode]);
+  }, [client, isSignedIn, notifySignInRequest, previewMode, userId]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -440,26 +601,63 @@ export function useVerificationCenter(
     }
   }, [client, previewMode]);
 
-  // another device's key asks or stopped asking, agent poked, or incoming share notification arrived
+  // another device's key asks or stopped asking, agent poked/updated, or incoming share notification arrived
   useEffect(() => {
     if (!enabled || previewMode || !isSignedIn || !isTauriEnvironment()) return;
     let offKey: (() => void) | null = null;
     let offPoke: (() => void) | null = null;
     let offLabel: (() => void) | null = null;
+    let offAgent: (() => void) | null = null;
     let offNotif: (() => void) | null = null;
     let offCollab: (() => void) | null = null;
     let gone = false;
+    let refreshDebounce: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = (delayMs = 350) => {
+      if (gone) return;
+      if (refreshDebounce) clearTimeout(refreshDebounce);
+      refreshDebounce = setTimeout(() => {
+        refreshDebounce = null;
+        if (!gone) void refresh();
+      }, delayMs);
+    };
+    const handleAgentDelta = (action: string, data: Record<string, unknown>) => {
+      let applied = false;
+      setSnapshot((prev) => {
+        const nextAgents = applyLiveAgentDelta(prev.agents as RichLiveAgent[], action, data);
+        if (!nextAgents) return prev;
+        applied = true;
+        return { ...prev, agents: nextAgents };
+      });
+      // Immediately reconcile via snapshot refresh if an unknown agent appeared or lifecycle changed,
+      // debounced to avoid redundant full reloads during rapid step bursts.
+      const act = action.trim().toLowerCase();
+      if (!applied || act.includes('created') || act.includes('started') || act.includes('closed') || act.includes('deleted') || act.includes('ended')) {
+        scheduleRefresh(applied ? 800 : 250);
+      }
+    };
     void listenEvent('hub_device_key', () => void refresh()).then((u) => {
       if (gone) u();
       else offKey = u;
     });
-    void listenEvent('hub_agent_poke', () => void refresh()).then((u) => {
+    void listenEvent<Record<string, unknown>>('hub_agent_poke', (ev) => {
+      handleAgentDelta('poke', ev && typeof ev === 'object' ? ev : {});
+    }).then((u) => {
       if (gone) u();
       else offPoke = u;
     });
-    void listenEvent('hub_agent_label_updated', () => void refresh()).then((u) => {
+    void listenEvent<Record<string, unknown>>('hub_agent_label_updated', (ev) => {
+      handleAgentDelta('label_updated', ev && typeof ev === 'object' ? ev : {});
+    }).then((u) => {
       if (gone) u();
       else offLabel = u;
+    });
+    void listenEvent<{ action?: string; data?: Record<string, unknown> }>('hub_agent_event', (ev) => {
+      const action = String(ev?.action || '').trim();
+      const data = ev?.data && typeof ev.data === 'object' ? ev.data : {};
+      handleAgentDelta(action, data);
+    }).then((u) => {
+      if (gone) u();
+      else offAgent = u;
     });
     void listenEvent('hub_notifications', () => void refresh()).then((u) => {
       if (gone) u();
@@ -479,9 +677,11 @@ export function useVerificationCenter(
     });
     return () => {
       gone = true;
+      if (refreshDebounce) clearTimeout(refreshDebounce);
       offKey?.();
       offPoke?.();
       offLabel?.();
+      offAgent?.();
       offNotif?.();
       offCollab?.();
     };

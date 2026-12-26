@@ -20,18 +20,16 @@ import type { ResourceAccess } from './accessContract';
 import type { LiveAgentGroup } from './liveAgents';
 
 export type WorkspaceSidebarSectionKey =
-  | 'chats'
-  | 'agents'
   | 'projects'
+  | 'chats'
   | 'automations'
   | 'orchestra';
 
 export type WorkspaceItemKind = 'agent' | 'automation' | 'chat' | 'orchestra';
 
 export const WORKSPACE_SIDEBAR_SECTIONS: readonly WorkspaceSidebarSectionKey[] = [
-  'chats',
-  'agents',
   'projects',
+  'chats',
   'automations',
   'orchestra',
 ] as const;
@@ -164,9 +162,8 @@ export const WORKSPACE_SIDEBAR_DEFAULT_WIDTH = 346;
 export function createDefaultWorkspaceSidebarPrefs(): WorkspaceSidebarPrefs {
   return {
     closedSections: {
-      chats: false,
-      agents: false,
       projects: false,
+      chats: false,
       automations: false,
       orchestra: false,
     },
@@ -654,7 +651,9 @@ export function resolveWorkspaceDropPlan(
   }
 
   if (target.type === 'global-section') {
-    if (target.kind !== drag.kind) return null;
+    const unifiedChatSection =
+      target.kind === 'chat' && (drag.kind === 'chat' || drag.kind === 'agent');
+    if (target.kind !== drag.kind && !unifiedChatSection) return null;
     if (drag.sourceProjectId === null) return null;
     return {
       action: 'move-item-to-project',
@@ -665,6 +664,37 @@ export function resolveWorkspaceDropPlan(
   }
 
   // target.type === 'item-row'
+  const bothInGlobalChats =
+    target.projectId === null &&
+    drag.sourceProjectId === null &&
+    (target.kind === 'chat' || target.kind === 'agent') &&
+    (drag.kind === 'chat' || drag.kind === 'agent');
+  if (bothInGlobalChats) {
+    if (target.id === drag.id) return null;
+    return {
+      action: 'reorder-item',
+      kind: 'chat',
+      projectId: null,
+      draggedId: drag.id,
+      targetId: target.id,
+      position: target.position,
+    };
+  }
+  const movingToGlobalChatsRow =
+    target.projectId === null &&
+    drag.sourceProjectId !== null &&
+    (target.kind === 'chat' || target.kind === 'agent') &&
+    (drag.kind === 'chat' || drag.kind === 'agent');
+  if (movingToGlobalChatsRow) {
+    return {
+      action: 'move-item-to-project',
+      kind: drag.kind,
+      draggedId: drag.id,
+      targetProjectId: null,
+      anchorItemId: target.id,
+      position: target.position,
+    };
+  }
   if (target.kind !== drag.kind) {
     // Dropping an item onto any row inside a different expanded project moves it into that project.
     if (target.projectId && target.projectId !== drag.sourceProjectId) {

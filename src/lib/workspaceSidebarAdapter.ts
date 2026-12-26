@@ -61,6 +61,8 @@ export interface WorkspaceSidebarAdapterInput {
   prefs: WorkspaceSidebarPrefs;
   /** Local machine identity SSoT so live agents classify deterministically into local / cloud / shared. */
   localMachineContext?: LocalMachineContext | null;
+  /** Current signed-in user id so own SQLite-hydrated conversations with owner_id === currentUserId are never misclassified as shared_in. */
+  currentUserId?: string | null;
 }
 
 export interface WorkspaceSearchHit {
@@ -285,17 +287,14 @@ export function buildWorkspaceSidebarModel(
   };
 
   const globalChats: WorkspaceSidebarItem[] = [];
-  const globalAgents: WorkspaceSidebarItem[] = [];
   const globalAutomations: WorkspaceSidebarItem[] = [];
   const globalOrchestra: WorkspaceSidebarItem[] = [];
 
   const pushItem = (item: WorkspaceSidebarItem) => {
     if (item.projectId && itemsByProject.has(item.projectId)) {
       itemsByProject.get(item.projectId)![item.kind].push(item);
-    } else if (item.kind === 'chat') {
+    } else if (item.kind === 'chat' || item.kind === 'agent') {
       globalChats.push(item);
-    } else if (item.kind === 'agent') {
-      globalAgents.push(item);
     } else if (item.kind === 'automation') {
       globalAutomations.push(item);
     } else {
@@ -377,6 +376,18 @@ export function buildWorkspaceSidebarModel(
       agentConversationIds.add(agent.conversationId);
       rememberAgentId(agent.conversationId);
     }
+    if (matchedLive) {
+      const matchedSid = readStr(matchedLive, 'session_id', 'id');
+      const matchedCid = readStr(matchedLive, 'conversation_id');
+      if (matchedSid) {
+        rememberAgentId(matchedSid);
+        agentConversationIds.add(matchedSid);
+      }
+      if (matchedCid) {
+        rememberAgentId(matchedCid);
+        agentConversationIds.add(matchedCid);
+      }
+    }
 
     const projectId = normalizeProjectId(
       input.agentProjectMap?.[agent.id] ||
@@ -384,6 +395,7 @@ export function buildWorkspaceSidebarModel(
         (agent.remoteSessionId ? input.agentProjectMap?.[agent.remoteSessionId] : undefined) ||
         (agent.activeRunId ? input.agentProjectMap?.[agent.activeRunId] : undefined) ||
         (agent.conversationId ? input.conversationProjectMap?.[agent.conversationId] : undefined) ||
+        (cloudId ? input.conversationProjectMap?.[cloudId] : undefined) ||
         readStr(agent, 'projectId', 'project_id') ||
         (matchedLive ? readStr(matchedLive, 'project_id') : ''),
       validProjectIds
@@ -449,10 +461,15 @@ export function buildWorkspaceSidebarModel(
     if (isPersonalWebbeeChat(live)) continue;
 
     rememberAgentId(id);
+    agentConversationIds.add(id);
     if (convId) agentConversationIds.add(convId);
 
     const incomingShare = resolveIncomingAgentShare(live, id, input.shares);
-    const rawLivePid = readStr(live, 'project_id');
+    const rawLivePid =
+      readStr(live, 'project_id') ||
+      input.conversationProjectMap?.[id] ||
+      (convId ? input.conversationProjectMap?.[convId] : '') ||
+      '';
     const projectId =
       detectLiveAgentProjectId(
         live,
@@ -460,6 +477,7 @@ export function buildWorkspaceSidebarModel(
         input.agentProjectMap,
         validProjectIds
       ) ||
+      normalizeProjectId(rawLivePid, validProjectIds) ||
       (rawLivePid ? ensurePartialProject(rawLivePid, readStr(live.projectInfo, 'name') || undefined) : null);
     const rawStatus = readStr(live, 'status').toLowerCase();
     const hasError =
@@ -514,18 +532,24 @@ export function buildWorkspaceSidebarModel(
       incomingShare?.granted_by_label ||
       undefined;
     const loc = classifyAgentLocation(live, localMachineCtx);
+    const rawLiveOwnerId = (live.owner_id || live.access?.owner_id || '').trim();
+    const liveCurrentUserId = (input.currentUserId || '').trim();
+    const liveOwnerIsOther = Boolean(
+      rawLiveOwnerId && (!liveCurrentUserId || rawLiveOwnerId !== liveCurrentUserId)
+    );
+    const liveIsSharedHint = loc.isShared || Boolean(incomingShare) || liveOwnerIsOther;
     const normAccess = normalizeResourceAccess(
       {
         access: live.access,
-        owner_id: live.owner_id ?? incomingShare?.granted_by,
-        owner_label: ownerHint,
-        share_id: live.share_id ?? incomingShare?.id,
-        right: live.access?.right ?? incomingShare?.right,
+        owner_id: liveIsSharedHint ? (live.owner_id ?? incomingShare?.granted_by) : undefined,
+        owner_label: liveIsSharedHint ? ownerHint : undefined,
+        share_id: liveIsSharedHint ? (live.share_id ?? incomingShare?.id) : undefined,
+        right: live.access?.right ?? (liveIsSharedHint ? incomingShare?.right : undefined),
         role: live.access?.role,
-        direction: loc.isShared ? 'incoming' : undefined,
-        shared: loc.isShared,
+        direction: liveIsSharedHint ? 'incoming' : undefined,
+        shared: liveIsSharedHint,
       },
-      loc.isShared ? 'shared_in' : 'own'
+      liveIsSharedHint ? 'shared_in' : 'own'
     );
     const isSharedIn = loc.isShared || isAccessSharedIn(normAccess);
     const roleBadge = isSharedIn ? normAccess.role : undefined;
@@ -553,12 +577,29 @@ export function buildWorkspaceSidebarModel(
   }
 
   // 2. Chats (conversations not already represented by an Agent row)
+  const currentUserId = (input.currentUserId || '').trim();
   for (const conv of input.conversations) {
-    if (!conv.id || agentConversationIds.has(conv.id)) continue;
+    if (!conv.id || agentConversationIds.has(conv.id) || isKnownAgentId(conv.id)) continue;
     const rawConvProjectId = input.conversationProjectMap?.[conv.id] || readStr(conv, 'project_id');
+    const convRec = asRec(conv);
+    const convRawAccess =
+      convRec.access && typeof convRec.access === 'object' && !Array.isArray(convRec.access)
+        ? (convRec.access as Record<string, unknown>)
+        : null;
+    const rawOwnerId = readStr(conv, 'owner_id');
+    const ownerIsOtherUser = Boolean(rawOwnerId && (!currentUserId || rawOwnerId !== currentUserId));
+    const explicitOwnAccess =
+      typeof convRawAccess?.kind === 'string' &&
+      ['own', 'self', 'owner'].includes(convRawAccess.kind.trim().toLowerCase());
+    const explicitSharedInAccess =
+      typeof convRawAccess?.kind === 'string' &&
+      ['shared_in', 'incoming', 'shared'].includes(convRawAccess.kind.trim().toLowerCase());
     const isIncomingSharedConv =
-      conv.share_summary?.direction === 'incoming' ||
-      Boolean(readStr(conv, 'owner_id', 'via', 'share_id'));
+      !explicitOwnAccess &&
+      (explicitSharedInAccess ||
+        conv.share_summary?.direction === 'incoming' ||
+        Boolean(readStr(conv, 'via', 'share_id')) ||
+        ownerIsOtherUser);
     const projectId =
       normalizeProjectId(rawConvProjectId, validProjectIds) ||
       (isIncomingSharedConv && rawConvProjectId
@@ -574,11 +615,10 @@ export function buildWorkspaceSidebarModel(
       resultSignature: sig,
     });
 
-    const convRec = asRec(conv);
     const convAccess = normalizeResourceAccess(
       {
         access: convRec.access,
-        owner_id: readStr(conv, 'owner_id') || undefined,
+        owner_id: ownerIsOtherUser || isIncomingSharedConv ? rawOwnerId || undefined : undefined,
         owner_label: readStr(conv, 'owner_label') || undefined,
         my_role: readStr(conv, 'my_role', 'role') || undefined,
         my_right: readStr(conv, 'my_right', 'right') || undefined,
@@ -744,15 +784,15 @@ export function buildWorkspaceSidebarModel(
     };
   });
 
+  // Sort unified global Chats (chats + agents) by most recently active before applying manual order
+  const sortedGlobalChats = [...globalChats].sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0));
+
   return {
     chats: applyManualOrder(
-      globalChats,
+      sortedGlobalChats,
       input.prefs.manualOrders[makeOrderScopeKey({ type: 'global', kind: 'chat' })]
     ),
-    agents: applyManualOrder(
-      globalAgents,
-      input.prefs.manualOrders[makeOrderScopeKey({ type: 'global', kind: 'agent' })]
-    ),
+    agents: [],
     projects,
     automations: applyManualOrder(
       globalAutomations,

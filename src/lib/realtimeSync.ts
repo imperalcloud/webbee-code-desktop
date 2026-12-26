@@ -43,6 +43,25 @@ export type RealtimeConnectionState =
   | 'reconnecting'
   | 'revoked';
 
+export const ZERO_TRUST_REVOCATION_EVENTS = [
+  'access_revoked',
+  'session_revoked',
+  'stream_revoked',
+] as const;
+
+export type ZeroTrustRevocationEvent = (typeof ZERO_TRUST_REVOCATION_EVENTS)[number];
+
+export function isZeroTrustRevocationEvent(eventName: string | undefined | null): eventName is ZeroTrustRevocationEvent {
+  const clean = (eventName || '').trim();
+  return (ZERO_TRUST_REVOCATION_EVENTS as readonly string[]).includes(clean);
+}
+
+export interface HubStreamRevokedPayload {
+  event: ZeroTrustRevocationEvent | string;
+  reason?: string | null;
+  data?: Record<string, unknown>;
+}
+
 export type ChannelAConversationAction =
   | 'conversation.created'
   | 'conversation.updated'
@@ -387,7 +406,15 @@ export class RealtimeSyncController {
       void this.handleChannelBEvent(payload);
     });
 
-    this.unlistenFns = [u1, u2, u3, u4, u5, u6];
+    const u7 = await listenEvent<HubStreamRevokedPayload>('hub_stream_revoked', (payload) => {
+      if (!payload || !payload.event) return;
+      this.setChannelAState('revoked');
+      if (payload.event === 'session_revoked' && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('webbee:stream-revoked', { detail: payload }));
+      }
+    });
+
+    this.unlistenFns = [u1, u2, u3, u4, u5, u6, u7];
   }
 
   async stopListening(): Promise<void> {
@@ -547,22 +574,36 @@ export class RealtimeSyncController {
    * - other frames -> forwarded to listeners (`token`, `done`, `status`, etc.)
    */
   async handleChannelBEvent(payload: ChannelBEventPayload): Promise<void> {
+    const cid = asString(payload.conversation_id);
+    const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
+    const rawEv = asString(payload.event);
+    const ev =
+      !rawEv || rawEv === 'message'
+        ? asString(data.type || data.event) || rawEv
+        : rawEv;
+    const normalizedPayload: ChannelBEventPayload =
+      ev !== rawEv ? { ...payload, event: ev } : payload;
+
     for (const l of this.listeners) {
       try {
-        l.onChannelBEvent?.(payload);
+        l.onChannelBEvent?.(normalizedPayload);
       } catch {
         // ignore
       }
     }
 
-    const cid = asString(payload.conversation_id);
-    const ev = asString(payload.event);
-    const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
     if (!cid || !ev) return;
 
-    if (ev === 'access_revoked') {
-      const reason = asString(data.reason) || 'access_revoked';
-      await this.deactivateRevokedConversation(cid, reason, true);
+    if (isZeroTrustRevocationEvent(ev)) {
+      const reason = asString(data.reason) || ev;
+      await this.deactivateRevokedConversation(cid, reason, ev === 'access_revoked');
+      if (ev === 'session_revoked' && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('webbee:stream-revoked', {
+            detail: { event: ev, reason, data },
+          })
+        );
+      }
       return;
     }
 
@@ -577,6 +618,14 @@ export class RealtimeSyncController {
         await this.refreshMessagesFromDb(cid);
       }
       await this.refreshConversationsFromDb();
+      return;
+    }
+
+    if (ev === 'done' || ev === 'final' || ev === 'turn_done' || ev === 'assistant_message') {
+      // Catch up newly persisted assistant message & metadata into SQLite immediately after a live turn finishes.
+      if (cid === this.activeConversationId && !isDraftConversationId(cid)) {
+        void this.catchUpConversation(cid, this.activeOwnerId).catch(() => {});
+      }
     }
   }
 
@@ -643,10 +692,14 @@ export class RealtimeSyncController {
       await this.refreshConversationsFromDb();
       return latest;
     } catch (err) {
-      if (err instanceof ApiRequestError && (err.status === 403 || err.status === 404)) {
-        const reason = err.status === 404 ? 'conversation_deleted' : 'access_revoked';
-        await this.deactivateRevokedConversation(cid, reason, true);
+      if (err instanceof ApiRequestError && err.status === 403) {
+        await this.deactivateRevokedConversation(cid, 'access_revoked', true);
         return [];
+      }
+      if (err instanceof ApiRequestError && err.status === 404) {
+        // Do NOT purge local SQLite rows on 404 (e.g. ProtectedPrincipalMiddleware or transient route mismatch):
+        // return existing cached messages cleanly instead of triggering a vanish/reappear loop.
+        return (await localDb.listMessages(cid)).map(localMessageToUi);
       }
       throw err;
     } finally {

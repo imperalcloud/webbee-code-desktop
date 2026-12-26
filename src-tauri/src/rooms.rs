@@ -1474,6 +1474,14 @@ pub fn build_conversation_events_url(
     parsed.into()
 }
 
+/// Zero-Trust Stream Security canonical revocation SSE event names.
+pub(crate) fn is_zero_trust_revocation_event(ev_name: &str) -> bool {
+    matches!(
+        ev_name.trim(),
+        "access_revoked" | "session_revoked" | "stream_revoked"
+    )
+}
+
 fn is_valid_channel_b_after(s: &str) -> bool {
     let trimmed = s.trim();
     !trimmed.is_empty() && trimmed.len() <= 512 && !trimmed.contains('\0')
@@ -1529,12 +1537,8 @@ async fn consume_conversation_events_once(
     .map_err(|e| format!("Failed to open conversation events stream: {}", e))?;
 
     let status_u16 = resp.status().as_u16();
-    if status_u16 == 403 || status_u16 == 404 {
-        let reason = if status_u16 == 404 {
-            "conversation_deleted"
-        } else {
-            "access_revoked"
-        };
+    if status_u16 == 403 {
+        let reason = "access_revoked";
         crate::local_db::purge_revoked_conversation_for_current_user(conversation_id.to_string())
             .await;
         let _ = app.emit(
@@ -1562,6 +1566,21 @@ async fn consume_conversation_events_once(
             }),
         );
         return Ok(ChannelBStepOutcome::Revoked(reason.to_string()));
+    }
+    if status_u16 == 404 {
+        // Do NOT purge local SQLite rows on 404 (e.g. ProtectedPrincipalMiddleware or transient route mismatch):
+        // Zero-Trust purge runs strictly on explicit SSE `access_revoked` or HTTP 403 from collab/share.
+        let _ = app.emit(
+            "conversation_events_status",
+            json!({
+                "conversation_id": conversation_id,
+                "owner_id": owner_id,
+                "state": "error",
+                "status": status_u16,
+                "reason": "not_found",
+            }),
+        );
+        return Ok(ChannelBStepOutcome::Stop("not_found".to_string()));
     }
     if status_u16 == 401 {
         let _ = app.emit(
@@ -1614,7 +1633,7 @@ async fn consume_conversation_events_once(
                 if !data_lines.is_empty() || cur_event.is_some() {
                     let raw = data_lines.join("\n");
                     data_lines.clear();
-                    let ev_name = cur_event.take().unwrap_or_else(|| "message".to_string());
+                    let raw_ev_name = cur_event.take().unwrap_or_else(|| "message".to_string());
                     let frame_id = cur_id.take();
                     if let Some(ref eid) = frame_id {
                         if is_valid_channel_b_after(eid) {
@@ -1625,6 +1644,20 @@ async fn consume_conversation_events_once(
                         json!({})
                     } else {
                         serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({ "raw": raw }))
+                    };
+                    // Terminal/marathon streams (`kind == "terminal"`) emit unnamed SSE frames (`id:` + `data:` without `event:`),
+                    // carrying the canonical event kind inside JSON `data.type`.
+                    let ev_name = if raw_ev_name.is_empty() || raw_ev_name == "message" {
+                        data_val
+                            .get("type")
+                            .or_else(|| data_val.get("event"))
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(String::from)
+                            .unwrap_or(raw_ev_name)
+                    } else {
+                        raw_ev_name
                     };
 
                     let _ = app.emit(
@@ -1638,22 +1671,35 @@ async fn consume_conversation_events_once(
                         }),
                     );
 
-                    if ev_name == "access_revoked" {
+                    if is_zero_trust_revocation_event(&ev_name) {
                         let reason = data_val
                             .get("reason")
                             .and_then(Value::as_str)
-                            .unwrap_or("access_revoked")
+                            .unwrap_or(ev_name.as_str())
                             .to_string();
-                        crate::local_db::purge_revoked_conversation_for_current_user(
-                            conversation_id.to_string(),
-                        )
-                        .await;
+                        if ev_name == "access_revoked" {
+                            crate::local_db::purge_revoked_conversation_for_current_user(
+                                conversation_id.to_string(),
+                            )
+                            .await;
+                        } else if ev_name == "session_revoked" {
+                            let _ = app.emit(
+                                "hub_stream_revoked",
+                                json!({
+                                    "event": ev_name,
+                                    "reason": reason,
+                                    "data": data_val,
+                                }),
+                            );
+                            crate::keychain::clear_credentials_local_only(&reason).await;
+                        }
                         let _ = app.emit(
                             "conversation_events_status",
                             json!({
                                 "conversation_id": conversation_id,
                                 "owner_id": owner_id,
                                 "state": "revoked",
+                                "event": ev_name,
                                 "reason": reason,
                             }),
                         );
@@ -5015,6 +5061,20 @@ mod door_missing_tests {
         ));
         assert!(!is_projects_endpoint_unsupported(404, &json!({"detail": "Project not found"})));
         assert!(!is_projects_endpoint_unsupported(422, &json!({})));
+    }
+}
+
+#[cfg(test)]
+mod zero_trust_revocation_tests {
+    use super::is_zero_trust_revocation_event;
+
+    #[test]
+    fn recognizes_all_zero_trust_stream_revocation_events() {
+        assert!(is_zero_trust_revocation_event("access_revoked"));
+        assert!(is_zero_trust_revocation_event("session_revoked"));
+        assert!(is_zero_trust_revocation_event("stream_revoked"));
+        assert!(!is_zero_trust_revocation_event("user_message"));
+        assert!(!is_zero_trust_revocation_event("heartbeat"));
     }
 }
 

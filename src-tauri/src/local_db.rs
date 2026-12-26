@@ -1564,6 +1564,219 @@ impl UserDb {
         Ok(count)
     }
 
+    /// Replace only agents belonging to a specific category (`local`, `cloud`, `shared`)
+    /// so local coding sessions and remote/cloud live agents never clobber each other in SQLite.
+    pub fn replace_agents_for_category(
+        &mut self,
+        category: &str,
+        rows: &[LocalAgentRow],
+    ) -> Result<usize, String> {
+        let cat = category.trim();
+        if cat.is_empty() {
+            return Err("category must not be empty".to_string());
+        }
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM agents WHERE category = ?1", params![cat])
+            .map_err(|e| e.to_string())?;
+        let mut count = 0usize;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO agents (id, session_id, owner_id, project_id, category, updated_at, data_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     ON CONFLICT(id) DO UPDATE SET
+                        session_id = excluded.session_id,
+                        owner_id = CASE WHEN excluded.owner_id != '' THEN excluded.owner_id ELSE agents.owner_id END,
+                        project_id = COALESCE(excluded.project_id, agents.project_id),
+                        category = excluded.category,
+                        updated_at = excluded.updated_at,
+                        data_json = excluded.data_json",
+                )
+                .map_err(|e| e.to_string())?;
+            for r in rows {
+                let id = r.id.trim();
+                if id.is_empty() {
+                    continue;
+                }
+                stmt.execute(params![
+                    id,
+                    r.session_id,
+                    r.owner_id,
+                    r.project_id,
+                    cat,
+                    r.updated_at,
+                    r.data_json,
+                ])
+                .map_err(|e| e.to_string())?;
+                count += 1;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(count)
+    }
+
+    /// Incremental delta upsert for one or more agent rows (SSE status/label/poke updates).
+    pub fn upsert_agents(&mut self, rows: &[LocalAgentRow]) -> Result<usize, String> {
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        let mut count = 0usize;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO agents (id, session_id, owner_id, project_id, category, updated_at, data_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     ON CONFLICT(id) DO UPDATE SET
+                        session_id = CASE WHEN excluded.session_id != '' THEN excluded.session_id ELSE agents.session_id END,
+                        owner_id = CASE WHEN excluded.owner_id != '' THEN excluded.owner_id ELSE agents.owner_id END,
+                        project_id = COALESCE(excluded.project_id, agents.project_id),
+                        category = CASE WHEN excluded.category != '' THEN excluded.category ELSE agents.category END,
+                        updated_at = CASE WHEN excluded.updated_at >= agents.updated_at THEN excluded.updated_at ELSE agents.updated_at END,
+                        data_json = excluded.data_json",
+                )
+                .map_err(|e| e.to_string())?;
+            for r in rows {
+                let id = r.id.trim();
+                if id.is_empty() {
+                    continue;
+                }
+                stmt.execute(params![
+                    id,
+                    r.session_id,
+                    r.owner_id,
+                    r.project_id,
+                    r.category,
+                    r.updated_at,
+                    r.data_json,
+                ])
+                .map_err(|e| e.to_string())?;
+                count += 1;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(count)
+    }
+
+    pub fn delete_agent(&mut self, id_or_session: &str) -> Result<bool, String> {
+        let key = id_or_session.trim();
+        if key.is_empty() {
+            return Ok(false);
+        }
+        let n = self
+            .conn
+            .execute(
+                "DELETE FROM agents WHERE id = ?1 OR session_id = ?1",
+                params![key],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(n > 0)
+    }
+
+    /// Apply a canonical Channel A `scope="agents"` delta event directly into the local SQLite agents cache.
+    pub fn apply_agent_event(&mut self, action: &str, data: &Value) -> Result<bool, String> {
+        let act = action.trim().strip_prefix("agents.").unwrap_or(action.trim());
+        let sid = non_empty_or(
+            str_field(data, "session_id"),
+            &non_empty_or(str_field(data, "id"), &str_field(data, "conversation_id")),
+        );
+        if sid.is_empty() {
+            return Ok(false);
+        }
+        if act == "session_removed" || act == "removed" || act == "deleted" {
+            return self.delete_agent(&sid);
+        }
+
+        let existing: Option<LocalAgentRow> = self
+            .conn
+            .query_row(
+                "SELECT id, session_id, owner_id, project_id, category, updated_at, data_json
+                 FROM agents
+                 WHERE id = ?1 OR session_id = ?1
+                 LIMIT 1",
+                params![sid],
+                |row| {
+                    Ok(LocalAgentRow {
+                        id: row.get(0)?,
+                        session_id: row.get(1)?,
+                        owner_id: row.get(2)?,
+                        project_id: row.get(3)?,
+                        category: row.get(4)?,
+                        updated_at: row.get(5)?,
+                        data_json: row.get(6)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+
+        let now = now_iso_millis();
+        let mut merged_obj = existing
+            .as_ref()
+            .and_then(|r| serde_json::from_str::<Value>(&r.data_json).ok())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+
+        if let Some(incoming_obj) = data.as_object() {
+            let source = incoming_obj
+                .get("session")
+                .and_then(Value::as_object)
+                .unwrap_or(incoming_obj);
+            for (k, v) in source {
+                merged_obj.insert(k.clone(), v.clone());
+            }
+        }
+        merged_obj
+            .entry("id".to_string())
+            .or_insert_with(|| Value::String(sid.clone()));
+        merged_obj
+            .entry("session_id".to_string())
+            .or_insert_with(|| Value::String(sid.clone()));
+
+        if act == "label_updated" {
+            let label = str_field(data, "label");
+            if !label.is_empty() {
+                merged_obj.insert("label".to_string(), Value::String(label.clone()));
+                merged_obj.insert("title".to_string(), Value::String(label));
+            }
+        }
+
+        let merged_val = Value::Object(merged_obj);
+        let owner_id = non_empty_or(
+            str_field(&merged_val, "owner_id"),
+            existing
+                .as_ref()
+                .map(|r| r.owner_id.as_str())
+                .unwrap_or(""),
+        );
+        let project_id = opt_str_field(&merged_val, "project_id")
+            .or_else(|| existing.as_ref().and_then(|r| r.project_id.clone()));
+        let category = existing
+            .as_ref()
+            .map(|r| r.category.clone())
+            .filter(|c| !c.is_empty())
+            .unwrap_or_else(|| {
+                let raw_cat = str_field(&merged_val, "category");
+                if raw_cat.eq_ignore_ascii_case("shared") {
+                    "shared".to_string()
+                } else {
+                    "cloud".to_string()
+                }
+            });
+        let updated_at = non_empty_or(
+            str_field(&merged_val, "updated_at"),
+            &non_empty_or(str_field(&merged_val, "last_active_at"), &now),
+        );
+        let row = LocalAgentRow {
+            id: existing.as_ref().map(|r| r.id.clone()).unwrap_or_else(|| sid.clone()),
+            session_id: sid,
+            owner_id,
+            project_id,
+            category,
+            updated_at,
+            data_json: merged_val.to_string(),
+        };
+        self.upsert_agents(std::slice::from_ref(&row))?;
+        Ok(true)
+    }
+
     pub fn list_agents(&self) -> Result<Vec<LocalAgentRow>, String> {
         let mut stmt = self
             .conn
@@ -1847,7 +2060,8 @@ impl UserDb {
         match ev {
             "conversation.created" => {
                 let snap = data.get("conversation").unwrap_or(data);
-                if let Some(conv) = parse_conversation_snapshot(snap, &self.user_id) {
+                let default_owner = non_empty_or(str_field(data, "owner_id"), &self.user_id);
+                if let Some(conv) = parse_conversation_snapshot(snap, &default_owner) {
                     self.upsert_conversations(std::slice::from_ref(&conv))?;
                     applied = true;
                 }
@@ -1857,7 +2071,8 @@ impl UserDb {
                 // (`ConversationPatch`: title, pinned, archived, project_id, updated_at)
                 // plus optional full `data.conversation` (`ConversationSnapshot`).
                 if let Some(snap) = data.get("conversation").filter(|v| v.is_object()) {
-                    if let Some(conv) = parse_conversation_snapshot(snap, &self.user_id) {
+                    let default_owner = non_empty_or(str_field(data, "owner_id"), &self.user_id);
+                    if let Some(conv) = parse_conversation_snapshot(snap, &default_owner) {
                         self.upsert_conversations(std::slice::from_ref(&conv))?;
                         applied = true;
                     }
@@ -2600,6 +2815,24 @@ pub async fn local_db_replace_agents(rows: Vec<LocalAgentRow>) -> Result<usize, 
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn local_db_replace_agents_for_category(
+    category: String,
+    rows: Vec<LocalAgentRow>,
+) -> Result<usize, String> {
+    run_db(move |db| db.replace_agents_for_category(&category, &rows)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn local_db_upsert_agents(rows: Vec<LocalAgentRow>) -> Result<usize, String> {
+    run_db(move |db| db.upsert_agents(&rows)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn local_db_delete_agent(id_or_session: String) -> Result<bool, String> {
+    run_db(move |db| db.delete_agent(&id_or_session)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn local_db_list_agents() -> Result<Vec<LocalAgentRow>, String> {
     run_db(|db| db.list_agents()).await
 }
@@ -2713,6 +2946,12 @@ pub(crate) async fn apply_conversation_event_for_current_user(
     })
     .await
     .unwrap_or(false)
+}
+
+pub(crate) async fn apply_agent_event_for_current_user(action: String, data: Value) -> bool {
+    run_db(move |db| db.apply_agent_event(&action, &data))
+        .await
+        .unwrap_or(false)
 }
 
 pub(crate) async fn apply_share_revoked_for_current_user(data: Value) {

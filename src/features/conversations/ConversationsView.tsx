@@ -151,7 +151,7 @@ import {
   findLiveRemoteAgent,
   resolveObservedRemoteAgent,
 } from '../../lib/remoteAgentSteering';
-import { cleanRemoteAgentMessage } from '../../lib/remoteAgentMessages';
+import { coalesceConversationFeedMessages } from '../../lib/remoteAgentMessages';
 import {
   classifyAgentLocation,
   isPersonalWebbeeChat,
@@ -242,6 +242,7 @@ import {
 } from './chatProjectsStore';
 import {
   isDraftConversationId,
+  localConversationToUi,
   localDb,
   localMessageToUi,
   makeClientMsgId,
@@ -250,6 +251,11 @@ import {
   uiMessageToLocal,
   type HydratedConversationMessage,
 } from '../../lib/localDb';
+import {
+  hasAccessCapability,
+  isAccessSharedIn,
+  parseResourceAccess,
+} from '../../lib/accessContract';
 import { realtimeSync } from '../../lib/realtimeSync';
 import {
   mobileAudioPlayer,
@@ -801,6 +807,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   // Live streaming turn state
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(sending);
+  sendingRef.current = sending;
   const [chatQueue, setChatQueue] = useState<Array<{ id: string; text: string; createdAt: number }>>([]);
   const drainingAgentQueuesRef = useRef<Set<string>>(new Set());
   const drainingChatQueueRef = useRef(false);
@@ -810,6 +818,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [activeWorkflowId, setActiveWorkflowId] = useState<string | null>(null);
   const [liveActivities, setLiveActivities] = useState<ActivityGroupEntry[]>([]);
   const [lastTurnActivities, setLastTurnActivities] = useState<ActivityGroupEntry[]>([]);
+  // Live Channel B streaming state for cross-device turns & observed remote/marathon agents
+  const [remoteLiveStreaming, setRemoteLiveStreaming] = useState(false);
+  const [remoteLivePhase, setRemoteLivePhase] = useState<string | null>(null);
+  const [remoteStreamingText, setRemoteStreamingText] = useState<string>('');
+  const [remoteLiveActivities, setRemoteLiveActivities] = useState<ActivityGroupEntry[]>([]);
   // the one answer whose steps are unfolded under it (owner 12-18: no box of steps above an answer)
   const [openStepsMsgId, setOpenStepsMsgId] = useState<string | null>(null);
   const [turnActivitiesByMsgId, setTurnActivitiesByMsgId] = useState<Record<string, ActivityGroupEntry[]>>({});
@@ -1059,6 +1072,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           request: {
             session_id: targetSession.activeRunId,
             workspace_root: targetSession.project?.path || null,
+            project_id: targetSession.joinProject?.id || null,
             mode: targetSession.mode,
             marathon: targetSession.marathon,
             last_id: evt.attach.last_id || null,
@@ -2817,22 +2831,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       .listConversations(false)
       .then((rows) => {
         if (cancelled || !rows.length) return;
-        const hydrated: ConversationSummary[] = rows.map((r) => ({
-          id: r.id,
-          title: r.title,
-          room_id: 'general',
-          room_name: 'General',
-          surface: r.primary_surface || 'desktop',
-          updated_at: r.updated_at,
-          message_count: r.message_count,
-          last_message_preview: r.preview,
-          pinned: r.pinned,
-          archived: r.archived,
-          project_id: r.project_id ?? null,
-          owner_id: r.owner_id || undefined,
-          unread_count: r.unread_count,
-          last_seq: r.last_seq,
-        }));
+        const hydrated = rows.map(
+          (r) => localConversationToUi(r) as unknown as ConversationSummary
+        );
         setConversations((prev) => (prev.length > 0 ? prev : hydrated));
       })
       .catch(() => {});
@@ -2884,6 +2885,68 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           return merged as ConversationMessage[];
         });
       },
+      onChannelBEvent: (payload) => {
+        if (cancelled) return;
+        if (payload.conversation_id !== latestConvIdRef.current) return;
+        if (sendingRef.current) return;
+        const ev = String(payload.event || '').trim().toLowerCase();
+        const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
+        if (!ev || ev === 'ping' || ev === 'heartbeat' || ev === 'keepalive' || ev === 'connected' || ev === 'user_message') {
+          return;
+        }
+        if (ev === 'token' || ev === 'delta' || ev === 'chunk' || ev === 'text_delta' || ev === 'text') {
+          const delta =
+            typeof data.delta === 'string'
+              ? data.delta
+              : typeof data.text === 'string'
+                ? data.text
+                : typeof data.content === 'string'
+                  ? data.content
+                  : '';
+          if (delta) {
+            setRemoteLiveStreaming(true);
+            setRemoteStreamingText((prev) => `${prev}${delta}`);
+          }
+          return;
+        }
+        if (
+          ev === 'done' ||
+          ev === 'final' ||
+          ev === 'turn_done' ||
+          ev === 'assistant_message' ||
+          ev === 'stream_closed' ||
+          ev === 'stopped' ||
+          ev === 'error'
+        ) {
+          setRemoteLiveStreaming(false);
+          setRemoteLivePhase(null);
+          setRemoteStreamingText('');
+          setRemoteLiveActivities((prev) => {
+            if (prev.length === 0) return prev;
+            const finalized = [...prev];
+            completePendingSteps(finalized, Date.now(), true);
+            if (Array.isArray(data.functions_called) && data.functions_called.length > 0) {
+              mergeFunctionsCalled(finalized, data.functions_called);
+            }
+            setLastTurnActivities(finalized);
+            return [];
+          });
+          return;
+        }
+        let nextPhase: string | undefined;
+        let didChange = false;
+        setRemoteLiveActivities((prev) => {
+          const next = [...prev];
+          const res = appendChatStreamStep(next, ev, data);
+          if (res.phase) nextPhase = res.phase;
+          didChange = res.changed;
+          return res.changed ? next : prev;
+        });
+        if (didChange || nextPhase) {
+          setRemoteLiveStreaming(true);
+          if (nextPhase) setRemoteLivePhase(nextPhase);
+        }
+      },
       onConversationRevoked: (convId) => {
         if (cancelled) return;
         messageCacheRef.current.delete(convId);
@@ -2894,6 +2957,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           setMessages([]);
           setStreamingText('');
           setLiveActivities([]);
+          setRemoteLiveStreaming(false);
+          setRemoteLivePhase(null);
+          setRemoteStreamingText('');
+          setRemoteLiveActivities([]);
         }
       },
       onCollabEvent: (payload) => {
@@ -2910,22 +2977,85 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     };
   }, [enableLocalCoding]);
 
+  const resolveSharedConversationOwnerId = useCallback(
+    (conv: ConversationSummary | null | undefined): string | undefined => {
+      if (!conv?.id) return undefined;
+      const selfIds = new Set(
+        [shell?.user?.user_id, shell?.user?.imperal_id]
+          .map((x) => (typeof x === 'string' ? x.trim() : ''))
+          .filter(Boolean)
+      );
+      const acceptForeign = (candidate: unknown): string | undefined => {
+        const v = typeof candidate === 'string' ? candidate.trim() : '';
+        if (!v || selfIds.has(v)) return undefined;
+        return v;
+      };
+
+      const access = parseResourceAccess(conv);
+      if (access) {
+        if (isAccessSharedIn(access)) {
+          const fromAccess = acceptForeign(access.owner_id);
+          if (fromAccess) return fromAccess;
+        } else {
+          return undefined;
+        }
+      }
+
+      const direct = acceptForeign((conv as unknown as { owner_id?: string }).owner_id);
+      if (direct) return direct;
+
+      const pid = (conv.project_id || convProjectMap[conv.id] || '').trim();
+      if (pid) {
+        const proj = chatProjects.find((p) => p.id === pid);
+        if (proj) {
+          const projAccess = parseResourceAccess(proj);
+          if (!projAccess || isAccessSharedIn(projAccess)) {
+            const fromProj = acceptForeign(projAccess?.owner_id) || acceptForeign(proj.owner_id);
+            if (fromProj) return fromProj;
+          }
+        }
+      }
+
+      const matchingShare = cloudShares.find(
+        (s) =>
+          s.direction === 'incoming' &&
+          !['revoked', 'declined', 'expired'].includes(String(s.status || '')) &&
+          ((s.resource_type === 'conversation' && s.resource_id === conv.id) ||
+            (pid && s.resource_type === 'project' && s.resource_id === pid)) &&
+          Boolean(s.granted_by)
+      );
+      const fromShare = acceptForeign(matchingShare?.granted_by);
+      if (fromShare) return fromShare;
+
+      const liveMatch = findLiveRemoteAgent(conv.id, liveAgentsRef.current);
+      if (liveMatch && isSharedLiveAgent(liveMatch)) {
+        const fromLive =
+          acceptForeign(liveMatch.owner_id) || acceptForeign(liveMatch.access?.owner_id);
+        if (fromLive) return fromLive;
+      }
+
+      return undefined;
+    },
+    [shell?.user?.user_id, shell?.user?.imperal_id, convProjectMap, cloudShares, chatProjects]
+  );
+
+  const selectedConvOwnerId = useMemo(
+    () => resolveSharedConversationOwnerId(selectedConv),
+    [selectedConv, resolveSharedConversationOwnerId]
+  );
+
   useEffect(() => {
     setTurnCreditsUsed(null);
+    setRemoteLiveStreaming(false);
+    setRemoteLivePhase(null);
+    setRemoteStreamingText('');
+    setRemoteLiveActivities([]);
     if (selectedConv?.id) {
-      const convOwner =
-        ((selectedConv as unknown as { owner_id?: string }).owner_id || '').trim() ||
-        (() => {
-          const liveMatch = findLiveRemoteAgent(selectedConv.id, liveAgentsRef.current);
-          if (!liveMatch || !isSharedLiveAgent(liveMatch)) return '';
-          return (liveMatch.owner_id || liveMatch.access?.owner_id || '').trim();
-        })() ||
-        undefined;
       if (!isPreviewRuntime()) {
-        void realtimeSync.activateConversation(selectedConv.id, convOwner ?? null).catch(() => {});
+        void realtimeSync.activateConversation(selectedConv.id, selectedConvOwnerId ?? null).catch(() => {});
       }
       if (!isDraftConversationId(selectedConv.id)) {
-        void loadMessages(selectedConv.id, { ownerId: convOwner });
+        void loadMessages(selectedConv.id, { ownerId: selectedConvOwnerId });
       }
     } else {
       if (!isPreviewRuntime()) {
@@ -2933,7 +3063,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       }
       setMessages([]);
     }
-  }, [selectedConv?.id, loadMessages]);
+  }, [selectedConv?.id, selectedConvOwnerId, loadMessages]);
 
   // Default prompt field autofocus whenever any chat (or fresh draft) opens
   useEffect(() => {
@@ -3709,17 +3839,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           .catch(() => {});
 
         const sendAttachments = readyAttachments.length > 0 ? readyAttachments.slice(0, 20) : undefined;
-        const convOwnerId =
-          ((conv as unknown as { owner_id?: string }).owner_id || '').trim() ||
-          cloudShares.find(
-            (s) =>
-              s.direction === 'incoming' &&
-              !['revoked', 'declined', 'expired'].includes(String(s.status || '')) &&
-              ((s.resource_type === 'conversation' && s.resource_id === conv.id) ||
-                (conv.project_id && s.resource_type === 'project' && s.resource_id === conv.project_id)) &&
-              Boolean(s.granted_by)
-          )?.granted_by ||
-          undefined;
+        const convOwnerId = resolveSharedConversationOwnerId(conv);
         const sendRes = isTauriEnvironment()
           ? await invokeCommand<ChatSendResponse & { user_message_id?: string; user_seq?: number }>('chat_send_message', {
               text: outboundText,
@@ -5216,24 +5336,51 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     [activeAgent, selectedConv, live?.agents, live?.pendingConfirmations, localMachineCtx, enableLocalCoding, agentSessions, cloudShares]
   );
 
-  // Incoming shared chat with view-only right: gateway rejects POST /v1/chat/send with 404.
+  // Incoming shared chat with view-only right: honors canonical server `access` capabilities
+  // (which already reconcile per-element scope overrides over parent project scope), with
+  // fallback to element-level then project-level shares/access.
   const isSharedViewOnlyConv = useMemo(() => {
     if (!selectedConv?.id || observedRemoteAgent) return false;
-    const rawConv = selectedConv as unknown as { owner_id?: string; my_role?: string };
-    const role = String(rawConv.my_role || '').trim().toLowerCase();
+    const convAccess = parseResourceAccess(selectedConv);
+    if (convAccess) {
+      if (isAccessSharedIn(convAccess)) {
+        return !hasAccessCapability(convAccess, 'write', false);
+      }
+      return false;
+    }
+    const rawConv = selectedConv as unknown as { owner_id?: string; my_role?: string; my_right?: string };
+    const role = String(rawConv.my_right || rawConv.my_role || '').trim().toLowerCase();
     if (role === 'view' || role === 'viewer' || role === 'read') return true;
-    if (role === 'work' || role === 'decide' || role === 'manage' || role === 'owner') return false;
+    if (role === 'work' || role === 'editor' || role === 'decide' || role === 'decider' || role === 'manage' || role === 'manager' || role === 'owner') {
+      return false;
+    }
     const convPid = getConvProjectId(selectedConv);
-    const matchingIncoming = cloudShares.filter(
+    const activeIncoming = cloudShares.filter(
       (s) =>
         s.direction === 'incoming' &&
-        !['revoked', 'declined', 'expired'].includes(String(s.status || '')) &&
-        ((s.resource_type === 'conversation' && s.resource_id === selectedConv.id) ||
-          (convPid && s.resource_type === 'project' && s.resource_id === convPid))
+        !['revoked', 'declined', 'expired'].includes(String(s.status || ''))
     );
-    if (matchingIncoming.length === 0) return false;
-    return !matchingIncoming.some((s) => s.right === 'work' || s.right === 'decide' || s.right === 'manage');
-  }, [selectedConv, observedRemoteAgent, cloudShares, getConvProjectId]);
+    const elementShares = activeIncoming.filter(
+      (s) => s.resource_type === 'conversation' && s.resource_id === selectedConv.id
+    );
+    if (elementShares.length > 0) {
+      return !elementShares.some((s) => hasAccessCapability({ right: s.right }, 'write', false));
+    }
+    if (convPid) {
+      const parentProj = chatProjects.find((p) => p.id === convPid);
+      const projAccess = parentProj ? parseResourceAccess(parentProj) : undefined;
+      if (projAccess && isAccessSharedIn(projAccess)) {
+        return !hasAccessCapability(projAccess, 'write', false);
+      }
+      const projectShares = activeIncoming.filter(
+        (s) => s.resource_type === 'project' && s.resource_id === convPid
+      );
+      if (projectShares.length > 0) {
+        return !projectShares.some((s) => hasAccessCapability({ right: s.right }, 'write', false));
+      }
+    }
+    return false;
+  }, [selectedConv, observedRemoteAgent, cloudShares, chatProjects, getConvProjectId]);
 
   // Live streaming/fallback polling for observed remote / CLI / cloud agents (#12):
   // when Realtime Chat Sync v1 SSE (Channel A + B) is healthy, skip aggressive 2.5s polling
@@ -5746,6 +5893,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       selection: workspaceSelection,
       prefs: wsLayout.prefs,
       localMachineContext: localMachineCtx,
+      currentUserId: shell?.user?.user_id || shell?.user?.imperal_id || null,
     });
   }, [
     wsLayout,
@@ -5765,6 +5913,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     selectedConv?.id,
     workspaceSelection,
     localMachineCtx,
+    shell?.user?.user_id,
+    shell?.user?.imperal_id,
   ]);
 
   const getWorkspaceProjectMembers = useCallback(
@@ -6805,7 +6955,29 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       const trimmed = headerConvDraft.trim();
                       setRenamingHeaderConv(false);
                       if (trimmed && trimmed !== selectedConv.title) {
-                        void handleRenameConversation(selectedConv.id, trimmed);
+                        if (observedRemoteAgent?.sessionId) {
+                          const sid = observedRemoteAgent.sessionId;
+                          const syncPromise = isTauriEnvironment()
+                            ? invokeCommand('set_agent_session_label', {
+                                session_id: sid,
+                                label: trimmed,
+                              })
+                            : api.setAgentSessionLabel(sid, trimmed);
+                          void Promise.resolve(syncPromise)
+                            .then(() => {
+                              void live?.refresh?.();
+                            })
+                            .catch(() => {});
+                          setSelectedConv((prev) => (prev ? { ...prev, title: trimmed } : null));
+                          setConversations((prev) =>
+                            prev.map((c) => (c.id === selectedConv.id ? { ...c, title: trimmed } : c))
+                          );
+                        }
+                        if (!selectedConv.id.startsWith('mcp-') && !observedRemoteAgent?.sessionId) {
+                          void handleRenameConversation(selectedConv.id, trimmed);
+                        } else if (!observedRemoteAgent?.sessionId) {
+                          void handleRenameConversation(selectedConv.id, trimmed);
+                        }
                       }
                     };
                     return (
@@ -6860,9 +7032,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         role="button"
                         tabIndex={0}
                         data-testid="chat-topbar-title"
-                        className="ws-topbar-editable-title"
+                        data-macos-no-drag="true"
+                        className="ws-topbar-editable-title macos-titlebar-no-drag"
                         title={selectedConv.title || tx('workspace.sidebar.section.chats')}
-                        onDoubleClick={() => {
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
                           setHeaderConvDraft(selectedConv.title || '');
                           setRenamingHeaderConv(true);
                         }}
@@ -7313,7 +7487,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           })()}
           footerSlot={<div ref={feedEndRef} />}
         >
-          {messages.length > 0 || sending ? (() => {
+          {messages.length > 0 || sending || remoteLiveStreaming ? (() => {
             const convPid = selectedConv ? getConvProjectId(selectedConv) : null;
             const isSharedThread = Boolean(
               observedRemoteAgent?.isSharedFromOther ||
@@ -7328,23 +7502,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         (convPid && s.resource_type === 'project' && s.resource_id === convPid))
                   )))
             );
+            const feedItems = coalesceConversationFeedMessages(messages);
             return (
               <div className={CHAT_FEED}>
-                {messages.map((m, idx) => {
+                {feedItems.map((item, idx) => {
+                  const m = item.message;
                   // a day line where the day changes: the date once, the time under each message (owner 12-14)
                   const day = dayLabel(m.created_at);
-                  const prevDay = idx > 0 ? dayLabel(messages[idx - 1].created_at) : '';
+                  const prevDay = idx > 0 ? dayLabel(feedItems[idx - 1].message.created_at) : '';
                   const node = ((): React.ReactNode => {
                   const isUser = m.role === 'user';
                   const isAssistant = !isUser;
-                  const remoteClean =
-                    isAssistant && observedRemoteAgent
-                      ? cleanRemoteAgentMessage(m, true)
-                      : !isUser
-                        ? cleanRemoteAgentMessage(m, false)
-                        : null;
-                  const displayContent = remoteClean ? remoteClean.cleanText : (m.content || '');
-                  const pos = groupPosition(messages, idx, (x) => x.role);
+                  const displayContent = item.cleanText;
+                  const pos = groupPosition(feedItems, idx, (x) => (x.technicalOnly ? '__tech__' : x.message.role));
                   const showAvatar = isAssistant && showsAvatar(pos);
                   const radius = bubbleRadius(isUser ? 'user' : 'assistant', pos);
                   const gap = speakerGap(pos);
@@ -7361,19 +7531,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         return persisted.length > 0 ? persisted : isLastMessage ? lastTurnActivities : [];
                       })();
                   const msgSteps: ActivityGroupEntry[] =
-                    remoteClean && remoteClean.steps.length > 0
-                      ? [...baseSteps, ...remoteClean.steps]
+                    item.precedingSteps.length > 0 || item.inlineSteps.length > 0
+                      ? [...item.precedingSteps, ...baseSteps, ...item.inlineSteps]
                       : baseSteps;
                   // her words while she worked are among the steps, never a paragraph above the answer (owner 12-18)
                   const workSteps = turnSteps(msgSteps);
                   const stepsOpen = openStepsMsgId === m.id;
 
-                  // technical-only tool-call transcript entries from observed CLI/MCP agents render as compact
-                  // collapsible activity steps instead of raw JSON/code chat bubbles (#11)
-                  if (remoteClean?.technicalOnly) {
+                  // coalesced technical-only tool-call transcript entries render as a single compact
+                  // collapsible activity block instead of fragmented raw JSON/code chat bubbles (#11)
+                  if (item.technicalOnly) {
                     if (workSteps.length === 0) return null;
                     return (
-                      <div key={m.id || `msg_${idx}`} className="mt-1.5 pl-9 ws-remote-steps-only" data-testid={`remote-tech-steps-${m.id}`}>
+                      <div key={item.id || `msg_${idx}`} className="mt-1.5 pl-9 ws-remote-steps-only" data-testid={`remote-tech-steps-${item.id}`}>
                         <AgentActivityGroup entries={workSteps} running={false} defaultOpen={false} variant="terminal" compact />
                       </div>
                     );
@@ -7588,6 +7758,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     streamingText={streamingText}
                     line={liveLineOf(liveActivities, typingPhase) || t('chat.typing')}
                     steps={liveActivities}
+                    stepsOpen={openStepsMsgId === LIVE_STEPS_ID}
+                    onToggleSteps={() => setOpenStepsMsgId((cur) => (cur === LIVE_STEPS_ID ? null : LIVE_STEPS_ID))}
+                  />
+                )}
+                {!sending && remoteLiveStreaming && (
+                  <ChatLiveTurn
+                    streamingText={remoteStreamingText}
+                    line={liveLineOf(remoteLiveActivities, remoteLivePhase) || t('chat.typing')}
+                    steps={remoteLiveActivities}
                     stepsOpen={openStepsMsgId === LIVE_STEPS_ID}
                     onToggleSteps={() => setOpenStepsMsgId((cur) => (cur === LIVE_STEPS_ID ? null : LIVE_STEPS_ID))}
                   />

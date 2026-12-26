@@ -1254,14 +1254,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               ]
             : [
                 {
-                  id: 'agents',
-                  label: tx('workspace.sidebar.section.agents'),
+                  id: 'chats',
+                  label: tx('workspace.sidebar.section.chats'),
                   onClick: onBackToHome,
                 },
               ];
 
           const editableAgentTitleSlot = renamingTitle ? (
-            <div className="inline-flex items-center gap-1.5 min-w-0">
+            <div className="inline-flex items-center gap-1.5 min-w-0" data-macos-no-drag="true">
               <span className="imp-ws-crumb-sep" aria-hidden="true">›</span>
               {renameInputSlot}
             </div>
@@ -1272,9 +1272,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 role="button"
                 tabIndex={0}
                 data-testid="agent-topbar-title"
-                className="ws-topbar-editable-title"
+                data-macos-no-drag="true"
+                className="ws-topbar-editable-title macos-titlebar-no-drag"
                 title={session.title}
-                onDoubleClick={() => {
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
                   setTitleDraft(session.title);
                   setRenamingTitle(true);
                 }}

@@ -186,6 +186,11 @@ function safeJsonParse<T>(raw: string | null | undefined): T | undefined {
 
 export function localConversationToUi(row: LocalConversation): ConversationInfo & {
   owner_id?: string;
+  owner_label?: string;
+  my_role?: string;
+  my_right?: string;
+  via?: string;
+  share_id?: string;
   last_seq?: number;
   local_read_seq?: number;
   unread_count?: number;
@@ -193,9 +198,21 @@ export function localConversationToUi(row: LocalConversation): ConversationInfo 
   access?: Record<string, unknown>;
 } {
   const raw = safeJsonParse<Record<string, unknown>>(row.raw_json) ?? {};
-  const access = safeJsonParse<Record<string, unknown>>(row.access_json);
+  const access =
+    safeJsonParse<Record<string, unknown>>(row.access_json) ??
+    (raw.access && typeof raw.access === 'object' && !Array.isArray(raw.access)
+      ? (raw.access as Record<string, unknown>)
+      : undefined);
   const shareSummary =
     (raw.share_summary as ConversationInfo['share_summary'] | undefined) ?? undefined;
+  const accessOwner = typeof access?.owner_id === 'string' ? access.owner_id.trim() : '';
+  const rawOwner = typeof raw.owner_id === 'string' ? raw.owner_id.trim() : '';
+  const ownerId =
+    (access?.kind === 'shared_in' && accessOwner) ||
+    rawOwner ||
+    row.owner_id ||
+    accessOwner ||
+    undefined;
   return {
     id: row.id,
     title: row.title || (typeof raw.title === 'string' ? raw.title : ''),
@@ -210,7 +227,22 @@ export function localConversationToUi(row: LocalConversation): ConversationInfo 
     archived: row.archived,
     project_id: row.project_id ?? null,
     share_summary: shareSummary,
-    owner_id: row.owner_id || undefined,
+    owner_id: ownerId,
+    owner_label:
+      (typeof raw.owner_label === 'string' && raw.owner_label) ||
+      (typeof access?.owner_label === 'string' ? access.owner_label : undefined),
+    my_role:
+      (typeof raw.my_role === 'string' && raw.my_role) ||
+      (typeof access?.role === 'string' ? access.role : undefined),
+    my_right:
+      (typeof raw.my_right === 'string' && raw.my_right) ||
+      (typeof access?.right === 'string' ? access.right : undefined),
+    via:
+      (typeof raw.via === 'string' && raw.via) ||
+      (typeof access?.via === 'string' ? access.via : undefined),
+    share_id:
+      (typeof raw.share_id === 'string' && raw.share_id) ||
+      (typeof access?.share_id === 'string' ? access.share_id : undefined),
     last_seq: row.last_seq,
     local_read_seq: row.local_read_seq,
     unread_count: row.unread_count,
@@ -239,9 +271,15 @@ export function uiConversationToLocal(
   const createdAt = conv.created_at || updatedAt;
   const msgCount = Number.isFinite(conv.message_count) ? Number(conv.message_count) : 0;
   const lastSeq = Number.isFinite(conv.last_seq) ? Number(conv.last_seq) : msgCount;
+  const accessRec =
+    conv.access && typeof conv.access === 'object' && !Array.isArray(conv.access)
+      ? (conv.access as Record<string, unknown>)
+      : null;
+  const accessOwner = typeof accessRec?.owner_id === 'string' ? accessRec.owner_id.trim() : '';
+  const resolvedOwner = (conv.owner_id || accessOwner || defaultOwnerId || '').trim();
   return {
     id: conv.id,
-    owner_id: (conv.owner_id || defaultOwnerId || '').trim(),
+    owner_id: resolvedOwner,
     project_id: conv.project_id ?? null,
     title: conv.title || '',
     title_generated: Boolean(conv.title_generated),
@@ -1092,6 +1130,57 @@ export const localDb = {
     }
     getMemoryStore().agents = [...rows];
     return rows.length;
+  },
+
+  async replaceAgentsForCategory(
+    category: 'local' | 'cloud' | 'shared' | string,
+    rows: LocalAgentRow[]
+  ): Promise<number> {
+    const cat = category.trim();
+    if (!cat) return 0;
+    if (isTauriEnvironment()) {
+      return invokeCommand<number>('local_db_replace_agents_for_category', {
+        category: cat,
+        rows,
+      });
+    }
+    const store = getMemoryStore();
+    const kept = store.agents.filter((r) => r.category !== cat);
+    const stamped = rows.map((r) => ({ ...r, category: cat }));
+    store.agents = [...kept, ...stamped];
+    return stamped.length;
+  },
+
+  async upsertAgents(rows: LocalAgentRow[]): Promise<number> {
+    if (!rows.length) return 0;
+    if (isTauriEnvironment()) {
+      return invokeCommand<number>('local_db_upsert_agents', { rows });
+    }
+    const store = getMemoryStore();
+    const map = new Map<string, LocalAgentRow>();
+    for (const r of store.agents) map.set(r.id, r);
+    for (const r of rows) {
+      if (!r.id.trim()) continue;
+      map.set(r.id, { ...r });
+    }
+    store.agents = Array.from(map.values()).sort((a, b) =>
+      b.updated_at.localeCompare(a.updated_at)
+    );
+    return rows.length;
+  },
+
+  async deleteAgent(idOrSession: string): Promise<boolean> {
+    const target = idOrSession.trim();
+    if (!target) return false;
+    if (isTauriEnvironment()) {
+      return invokeCommand<boolean>('local_db_delete_agent', {
+        id_or_session: target,
+      });
+    }
+    const store = getMemoryStore();
+    const before = store.agents.length;
+    store.agents = store.agents.filter((r) => r.id !== target && r.session_id !== target);
+    return store.agents.length < before;
   },
 
   async listAgents(): Promise<LocalAgentRow[]> {

@@ -77,12 +77,11 @@ function makeLocalAgent(
   } as AgentSessionRuntimeState;
 }
 
-describe('workspaceSidebarState & workspaceSidebarAdapter (Sidebar Vlad v4 without Files)', () => {
-  it('enforces the canonical 5 sections and 4 project sub-groups without Files', () => {
+describe('workspaceSidebarState & workspaceSidebarAdapter (Projects -> unified Chats -> Routines -> Orchestra)', () => {
+  it('enforces the canonical 4 sections (Projects -> Chats -> Routines -> Orchestra) and 4 project sub-groups without Files', () => {
     expect(WORKSPACE_SIDEBAR_SECTIONS).toEqual([
-      'chats',
-      'agents',
       'projects',
+      'chats',
       'automations',
       'orchestra',
     ]);
@@ -206,9 +205,11 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Sidebar Vlad v4 witho
       prefs,
     });
 
-    // Global sections hold only unassigned items (and agent-owned conversation is not duplicated)
-    expect(model.chats.map((c) => c.id)).toEqual(['c_loose']);
-    expect(model.agents.map((a) => a.id)).toEqual(['ag_loose']);
+    // Global Chats holds both unassigned chats and unassigned agents (with distinct kind icons),
+    // while project items never leak into global Chats and agent-owned conversations are never duplicated.
+    expect(model.chats.map((c) => c.id)).toEqual(['c_loose', 'ag_loose']);
+    expect(model.chats.map((c) => c.kind)).toEqual(['chat', 'agent']);
+    expect(model.agents).toEqual([]);
     expect(model.automations.map((a) => a.id)).toEqual(['auto_1']);
     expect(model.orchestra).toEqual([]);
 

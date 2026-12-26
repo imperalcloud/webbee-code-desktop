@@ -478,18 +478,48 @@ export function appendChatStreamStep(
  * Gateway persists tool steps under `metadata.steps` and guide beats under `metadata.guide` (`string[]`).
  */
 export function extractPersistedMessageSteps(msg: ConversationMessage): ActivityGroupEntry[] {
-  // the gateway keeps a turn's steps on the message itself (steps / actions / tool_calls / guide), the panel reads
-  // them there; older payloads nest them in metadata - both are read, metadata wins on a clash (owner 12-12: a
-  // function-call reply must show which actions ran)
+  // Gateway `to_bubble` flattens turn metadata onto the root of the message (`steps`, `actions`, `tool_calls`,
+  // `activity`, `tools`, `guide`, `thinking`, `_functions_called`, `_action_meta`); older payloads nest them under
+  // `metadata` — read both canonically so every surface (Desktop, Panel, Mobile, CLI/MCP) renders identical turns.
   const top = msg.raw && typeof msg.raw === 'object' ? (msg.raw as Record<string, unknown>) : {};
   const nested = msg.metadata && typeof msg.metadata === 'object' ? (msg.metadata as Record<string, unknown>) : {};
-  const pickArr = (k: string) => (Array.isArray(nested[k]) ? nested[k] : Array.isArray(top[k]) ? top[k] : undefined);
+  const actionMeta =
+    nested._action_meta && typeof nested._action_meta === 'object'
+      ? (nested._action_meta as Record<string, unknown>)
+      : top._action_meta && typeof top._action_meta === 'object'
+        ? (top._action_meta as Record<string, unknown>)
+        : {};
+  const pickArr = (k: string) =>
+    Array.isArray(nested[k])
+      ? nested[k]
+      : Array.isArray(top[k])
+        ? top[k]
+        : Array.isArray(actionMeta[k])
+          ? actionMeta[k]
+          : undefined;
+  const pickText = (k: string) =>
+    typeof nested[k] === 'string' && nested[k].trim()
+      ? nested[k].trim()
+      : typeof top[k] === 'string' && top[k].trim()
+        ? top[k].trim()
+        : undefined;
   const meta: Record<string, unknown> = {
+    ...actionMeta,
     ...nested,
     ...(pickArr('guide') ? { guide: pickArr('guide') } : {}),
     ...(pickArr('steps') ? { steps: pickArr('steps') } : {}),
     ...(pickArr('actions') ? { actions: pickArr('actions') } : {}),
     ...(pickArr('tool_calls') ? { tool_calls: pickArr('tool_calls') } : {}),
+    ...(pickArr('activity') ? { activity: pickArr('activity') } : {}),
+    ...(pickArr('tools') ? { tools: pickArr('tools') } : {}),
+    ...(pickArr('_functions_called') ? { _functions_called: pickArr('_functions_called') } : {}),
+    ...(pickArr('thinking')
+      ? { thinking: pickArr('thinking') }
+      : pickText('thinking')
+        ? { thinking: pickText('thinking') }
+        : pickText('reasoning')
+          ? { thinking: pickText('reasoning') }
+          : {}),
   };
   if (!Object.keys(meta).length) return [];
   const entries: ActivityGroupEntry[] = [];
@@ -497,7 +527,12 @@ export function extractPersistedMessageSteps(msg: ConversationMessage): Activity
   if (Array.isArray(meta.guide)) {
     for (let i = 0; i < meta.guide.length; i++) {
       const g = meta.guide[i];
-      const text = typeof g === 'string' ? g.trim() : '';
+      const text =
+        typeof g === 'string'
+          ? g.trim()
+          : g && typeof g === 'object'
+            ? String((g as Record<string, unknown>).text || (g as Record<string, unknown>).message || '').trim()
+            : '';
       if (text) {
         entries.push({
           id: `${msg.id}_guide_${i}`,
@@ -509,13 +544,44 @@ export function extractPersistedMessageSteps(msg: ConversationMessage): Activity
     }
   }
 
+  if (typeof meta.thinking === 'string' && meta.thinking.trim()) {
+    entries.push({
+      id: `${msg.id}_thinking_0`,
+      kind: 'thinking',
+      text: meta.thinking.trim(),
+      ok: true,
+    });
+  } else if (Array.isArray(meta.thinking)) {
+    for (let i = 0; i < meta.thinking.length; i++) {
+      const th = meta.thinking[i];
+      const text =
+        typeof th === 'string'
+          ? th.trim()
+          : th && typeof th === 'object'
+            ? String((th as Record<string, unknown>).text || (th as Record<string, unknown>).thought || '').trim()
+            : '';
+      if (text) {
+        entries.push({
+          id: `${msg.id}_thinking_${i}`,
+          kind: 'thinking',
+          text,
+          ok: true,
+        });
+      }
+    }
+  }
+
   const rawSteps = Array.isArray(meta.steps)
     ? meta.steps
-    : Array.isArray(meta.actions)
-      ? meta.actions
-      : Array.isArray(meta.tool_calls)
-        ? meta.tool_calls
-        : [];
+    : Array.isArray(meta.activity)
+      ? meta.activity
+      : Array.isArray(meta.actions)
+        ? meta.actions
+        : Array.isArray(meta.tool_calls)
+          ? meta.tool_calls
+          : Array.isArray(meta.tools)
+            ? meta.tools
+            : [];
 
   for (let i = 0; i < rawSteps.length; i++) {
     const item = rawSteps[i];
@@ -524,40 +590,58 @@ export function extractPersistedMessageSteps(msg: ConversationMessage): Activity
     const rawTool =
       typeof rec.tool === 'string'
         ? rec.tool
-        : typeof rec.name === 'string'
-          ? rec.name
-          : '';
+        : typeof rec.tool_name === 'string'
+          ? rec.tool_name
+          : typeof rec.name === 'string'
+            ? rec.name
+            : typeof rec.function === 'string'
+              ? rec.function
+              : '';
     const appId = typeof rec.app_id === 'string' ? rec.app_id.trim() : '';
     const tool = appId && rawTool && !rawTool.includes('.') ? `${appId}.${rawTool}` : rawTool;
-    const rawKind = typeof rec.kind === 'string' ? rec.kind : '';
+    const rawKind = typeof rec.kind === 'string' ? rec.kind : typeof rec.type === 'string' ? rec.type : '';
     if (
       rawKind === 'status' ||
       rawKind === 'plan' ||
       rawKind === 'thinking' ||
       rawKind === 'guide'
     ) {
-      entries.push({
-        id: String(rec.id || `${msg.id}_step_${i}`),
-        kind: rawKind,
-        text: String(rec.text || rec.summary || rec.intent || ''),
-        phase: typeof rec.phase === 'string' ? rec.phase : undefined,
-        ok: typeof rec.ok === 'boolean' ? rec.ok : true,
-        durationMs: typeof rec.duration_ms === 'number' ? rec.duration_ms : undefined,
-      });
+      const text = String(rec.text || rec.summary || rec.intent || rec.message || rec.title || rec.label || '').trim();
+      if (text) {
+        entries.push({
+          id: String(rec.id || `${msg.id}_step_${i}`),
+          kind: rawKind,
+          text,
+          phase: typeof rec.phase === 'string' ? rec.phase : undefined,
+          ok: typeof rec.ok === 'boolean' ? rec.ok : true,
+          durationMs: typeof rec.duration_ms === 'number' ? rec.duration_ms : undefined,
+        });
+      }
     } else if (tool) {
+      const rawArgs =
+        (rec.args && typeof rec.args === 'object' ? (rec.args as Record<string, unknown>) : undefined) ||
+        (rec.arguments && typeof rec.arguments === 'object'
+          ? (rec.arguments as Record<string, unknown>)
+          : undefined) ||
+        (rec.input && typeof rec.input === 'object' ? (rec.input as Record<string, unknown>) : undefined);
+      const outputVal =
+        typeof rec.output === 'string'
+          ? rec.output
+          : typeof rec.result === 'string'
+            ? rec.result
+            : typeof rec.content === 'string'
+              ? rec.content
+              : undefined;
       entries.push({
         id: String(rec.id || rec.call_id || rec.step_id || `${msg.id}_tool_${i}`),
         kind: 'tool',
         tool,
-        args:
-          rec.args && typeof rec.args === 'object'
-            ? (rec.args as Record<string, unknown>)
-            : undefined,
-        ok: typeof rec.ok === 'boolean' ? rec.ok : true,
+        args: rawArgs,
+        ok: typeof rec.ok === 'boolean' ? rec.ok : rec.is_error === true ? false : true,
         summary:
           (typeof rec.summary === 'string' && rec.summary) ||
           formatSummaryFacts(rec.summary_facts),
-        output: typeof rec.output === 'string' ? rec.output : undefined,
+        output: outputVal,
         reasoning:
           (typeof rec.reasoning === 'string' && rec.reasoning) ||
           (typeof rec.intent === 'string' && rec.intent) ||
@@ -567,14 +651,8 @@ export function extractPersistedMessageSteps(msg: ConversationMessage): Activity
     }
   }
 
-  if (entries.length === 0 && Array.isArray(meta._functions_called)) {
-    for (let i = 0; i < meta._functions_called.length; i++) {
-      const fn = meta._functions_called[i];
-      const name = typeof fn === 'string' ? fn : String((fn as { name?: string })?.name || '');
-      if (name) {
-        entries.push({ id: `${msg.id}_fn_${i}`, kind: 'tool', tool: name, ok: true });
-      }
-    }
+  if (Array.isArray(meta._functions_called) && meta._functions_called.length > 0) {
+    mergeFunctionsCalled(entries, meta._functions_called);
   }
   return entries;
 }

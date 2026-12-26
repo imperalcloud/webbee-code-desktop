@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationMessage } from '@imperal/ui-kit/work';
-import { cleanRemoteAgentMessage } from '../remoteAgentMessages';
+import { cleanRemoteAgentMessage, coalesceConversationFeedMessages } from '../remoteAgentMessages';
 
 function makeMsg(overrides: Partial<ConversationMessage>): ConversationMessage {
   return {
@@ -13,14 +13,25 @@ function makeMsg(overrides: Partial<ConversationMessage>): ConversationMessage {
 }
 
 describe('cleanRemoteAgentMessage', () => {
-  it('leaves regular non-remote assistant prose untouched', () => {
-    const res = cleanRemoteAgentMessage(
+  it('preserves regular prose and fenced code examples while uniformly cleaning bare transcript lines across all chats', () => {
+    const fenced = cleanRemoteAgentMessage(
+      makeMsg({
+        content: 'Вот пример лога:\n```text\n[tool_use bash] {"command":"ls"}\n```\nВсё готово.',
+      }),
+      false
+    );
+    expect(fenced.technicalOnly).toBe(false);
+    expect(fenced.steps).toEqual([]);
+    expect(fenced.cleanText).toContain('[tool_use bash]');
+
+    const uniform = cleanRemoteAgentMessage(
       makeMsg({ content: 'Привет! Всё готово.\n[tool_use bash] {"command":"ls"}' }),
       false
     );
-    expect(res.technicalOnly).toBe(false);
-    expect(res.steps).toEqual([]);
-    expect(res.cleanText).toContain('[tool_use bash]');
+    expect(uniform.technicalOnly).toBe(false);
+    expect(uniform.cleanText).toBe('Привет! Всё готово.');
+    expect(uniform.steps).toHaveLength(1);
+    expect(uniform.steps[0]).toMatchObject({ kind: 'tool', tool: 'bash', ok: true });
   });
 
   it('extracts [tool_use] and [tool_result] transcript lines into steps and keeps clean prose', () => {
@@ -84,5 +95,60 @@ describe('cleanRemoteAgentMessage', () => {
     expect(res.cleanText).toBe('Запустила тесты.\nВсе 72 файла зелёные.');
     expect(res.steps).toHaveLength(1);
     expect(res.steps[0]).toMatchObject({ kind: 'tool', tool: 'vitest', ok: true });
+  });
+
+  it('cleans terminal/cli/mcp surface transcripts even when not explicitly marked observedRemote', () => {
+    const raw = [
+      '[tool_use grep_code] {"pattern":"realtimeSync"}',
+      '[tool_result] {"ok":true,"matches":4}',
+      '',
+      'Нашла 4 совпадения в клиенте.',
+    ].join('\n');
+
+    const res = cleanRemoteAgentMessage(
+      makeMsg({ id: 'm6', surface: 'terminal', content: raw }),
+      false
+    );
+    expect(res.technicalOnly).toBe(false);
+    expect(res.cleanText).toBe('Нашла 4 совпадения в клиенте.');
+    expect(res.steps).toHaveLength(1);
+    expect(res.steps[0]).toMatchObject({ kind: 'tool', tool: 'grep_code', ok: true });
+  });
+});
+
+describe('coalesceConversationFeedMessages', () => {
+  it('folds consecutive technicalOnly messages into the following assistant answer without separate bubbles', () => {
+    const items = coalesceConversationFeedMessages([
+      makeMsg({ id: 'u1', role: 'user', content: 'Проверь сборку' }),
+      makeMsg({ id: 't1', role: 'tool', content: '{"path":"package.json"}', raw: { name: 'read_file', ok: true } }),
+      makeMsg({ id: 't2', role: 'assistant', content: '{"tool":"bash","command":"pnpm test","ok":true}' }),
+      makeMsg({ id: 'empty_ph', role: 'assistant', content: '' }),
+      makeMsg({ id: 'a1', role: 'assistant', content: 'Сборка зелёная, все тесты прошли.' }),
+    ]);
+
+    expect(items.map((x) => x.id)).toEqual(['u1', 'empty_ph', 'a1']);
+    const answer = items[2];
+    expect(answer.technicalOnly).toBe(false);
+    expect(answer.cleanText).toBe('Сборка зелёная, все тесты прошли.');
+    expect(answer.precedingSteps).toHaveLength(2);
+    expect(answer.precedingSteps[0]).toMatchObject({ tool: 'read_file', ok: true });
+    expect(answer.precedingSteps[1].summary).toContain('bash');
+  });
+
+  it('collapses trailing or pre-user consecutive technicalOnly messages into one grouped block', () => {
+    const items = coalesceConversationFeedMessages([
+      makeMsg({ id: 't1', role: 'tool', content: '{"path":"a.ts"}', raw: { name: 'read_file', ok: true } }),
+      makeMsg({ id: 't2', role: 'tool', content: '{"path":"b.ts"}', raw: { name: 'edit_file', ok: true } }),
+      makeMsg({ id: 'u2', role: 'user', content: 'Продолжай' }),
+      makeMsg({ id: 't3', role: 'tool', content: '{"command":"cargo test"}', raw: { name: 'bash', ok: true } }),
+      makeMsg({ id: 't4', role: 'tool', content: '{"ok":true}', raw: { name: 'verify', ok: true } }),
+    ]);
+
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatchObject({ id: 't1', technicalOnly: true });
+    expect(items[0].inlineSteps).toHaveLength(2);
+    expect(items[1]).toMatchObject({ id: 'u2', technicalOnly: false });
+    expect(items[2]).toMatchObject({ id: 't3', technicalOnly: true });
+    expect(items[2].inlineSteps).toHaveLength(2);
   });
 });

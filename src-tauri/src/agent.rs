@@ -151,6 +151,8 @@ pub struct AttachSessionRequest {
     #[serde(default)]
     pub owner_id: Option<String>,
     #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
     pub observe: Option<bool>,
 }
 
@@ -1409,6 +1411,7 @@ pub(crate) fn build_agent_stream_url(
     gateway_url: &str,
     session_id: &str,
     owner_id: Option<&str>,
+    project_id: Option<&str>,
     observe: bool,
 ) -> String {
     let base = format!(
@@ -1420,6 +1423,9 @@ pub(crate) fn build_agent_stream_url(
     if let Some(oid) = owner_id.map(str::trim).filter(|s| !s.is_empty()) {
         params.push(format!("owner_id={}", encode_url_component(oid)));
     }
+    if let Some(pid) = project_id.map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(format!("project_id={}", encode_url_component(pid)));
+    }
     if observe {
         params.push("observe=true".to_string());
     }
@@ -1428,6 +1434,31 @@ pub(crate) fn build_agent_stream_url(
     } else {
         format!("{}?{}", base, params.join("&"))
     }
+}
+
+/// Detect Zero-Trust Stream Security revocation events on `/v1/agent/sessions/{id}/stream`
+/// from either the SSE `event:` header or the JSON frame body.
+pub(crate) fn agent_stream_revocation_event(
+    sse_event: Option<&str>,
+    frame: &Value,
+) -> Option<String> {
+    let is_rev = |s: &str| {
+        matches!(
+            s.trim(),
+            "access_revoked" | "session_revoked" | "stream_revoked"
+        )
+    };
+    if let Some(ev) = sse_event.map(str::trim).filter(|s| is_rev(s)) {
+        return Some(ev.to_string());
+    }
+    frame
+        .get("type")
+        .or_else(|| frame.get("action"))
+        .or_else(|| frame.get("event"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| is_rev(s))
+        .map(String::from)
 }
 
 /// Register a local Desktop agent session on the gateway BEFORE its first turn
@@ -1797,7 +1828,7 @@ pub async fn start_agent_turn(
         // the folder's runner stays the same for the whole turn: a new set is taken in only between turns (the
         // executor keeps what the agent saw of each file for the turn); ended or stopped, the hold goes with it
         let _turn = crate::tools_runner::turn_runs(&ws_clone);
-        run_sse_loop(
+        let was_revoked = run_sse_loop(
             app_clone.clone(),
             client.clone(),
             gw_clone.clone(),
@@ -1808,6 +1839,7 @@ pub async fn start_agent_turn(
             mode_clone,
             marathon,
             None,
+            None,
             false,
         )
         .await;
@@ -1816,7 +1848,9 @@ pub async fn start_agent_turn(
             runs.remove(&sid_clone);
         }
         // Gap #3: keep polling pending-steer in the background for late finals and attach hints while idle
-        spawn_idle_poller(app_clone, client, gw_clone, sid_clone);
+        if !was_revoked {
+            spawn_idle_poller(app_clone, client, gw_clone, sid_clone);
+        }
     });
 
     if let Ok(mut runs) = active_runs().lock() {
@@ -1876,8 +1910,9 @@ async fn run_sse_loop(
     mode: Arc<std::sync::RwLock<String>>,
     marathon: bool,
     owner_id: Option<String>,
+    project_id: Option<String>,
     observe: bool,
-) {
+) -> bool {
     let mut client = client;
     let mut last_id = initial_last_id;
     let req_cache: Arc<Mutex<ReqCache>> = Arc::new(Mutex::new(ReqCache::default()));
@@ -1888,7 +1923,14 @@ async fn run_sse_loop(
     let io_lock = Arc::new(RwLock::new(()));
     let mut child_tasks = AbortTasksOnDrop::new();
     let mut backoff_ms = 1000u64;
-    let stream_url = build_agent_stream_url(&gateway_url, &session_id, owner_id.as_deref(), observe);
+    let mut was_revoked = false;
+    let stream_url = build_agent_stream_url(
+        &gateway_url,
+        &session_id,
+        owner_id.as_deref(),
+        project_id.as_deref(),
+        observe,
+    );
 
     emit_agent_frame(
         &app,
@@ -1969,6 +2011,7 @@ async fn run_sse_loop(
         // back after a cut: the stream replays from Last-Event-ID, so nothing said while away is lost
         let mut buffer = String::new();
         let mut current_id: Option<String> = None;
+        let mut current_event: Option<String> = None;
         let mut data_lines: Vec<String> = Vec::new();
 
         // a stream that sends nothing for STREAM_IDLE_SECS is taken as dead (half-open after sleep or a Wi-Fi
@@ -1985,13 +2028,55 @@ async fn run_sse_loop(
 
                 if line.is_empty() {
                     let eid = current_id.take().unwrap_or_default();
+                    let sse_ev = current_event.take();
                     if !eid.is_empty() {
                         last_id = eid.clone();
                     }
-                    if !data_lines.is_empty() {
+                    if !data_lines.is_empty() || sse_ev.is_some() {
                         let raw = data_lines.join("\n");
                         data_lines.clear();
-                        if let Ok(mut frame) = serde_json::from_str::<Value>(&raw) {
+                        let parsed = if raw.trim().is_empty() {
+                            Ok(json!({}))
+                        } else {
+                            serde_json::from_str::<Value>(&raw)
+                        };
+                        if let Ok(mut frame) = parsed {
+                            if let Some(rev_ev) =
+                                agent_stream_revocation_event(sse_ev.as_deref(), &frame)
+                            {
+                                let reason = frame
+                                    .get("reason")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or(rev_ev.as_str())
+                                    .to_string();
+                                emit_agent_frame(
+                                    &app,
+                                    json!({
+                                        "session_id": session_id,
+                                        "type": rev_ev,
+                                        "revoked": true,
+                                        "reason": reason,
+                                        "data": frame,
+                                    }),
+                                    &session_id,
+                                );
+                                if rev_ev == "session_revoked" {
+                                    let _ = app.emit(
+                                        "hub_stream_revoked",
+                                        json!({
+                                            "event": rev_ev,
+                                            "reason": reason,
+                                            "data": frame,
+                                        }),
+                                    );
+                                    crate::keychain::clear_credentials_local_only(&reason).await;
+                                }
+                                was_revoked = true;
+                                break 'outer;
+                            }
+                            if raw.trim().is_empty() {
+                                continue;
+                            }
                             // K2: a late final is acked as "final.<its stream id>" -- the frame carries the id
                             if let (false, Some(obj)) = (eid.is_empty(), frame.as_object_mut()) {
                                 obj.entry("_sse_id".to_string()).or_insert(Value::String(eid.clone()));
@@ -2025,6 +2110,8 @@ async fn run_sse_loop(
 
                 if let Some(rest) = line.strip_prefix("id:") {
                     current_id = Some(rest.trim().to_string());
+                } else if let Some(rest) = line.strip_prefix("event:") {
+                    current_event = Some(rest.trim().to_string());
                 } else if let Some(rest) = line.strip_prefix("data:") {
                     data_lines.push(rest.trim_start().to_string());
                 }
@@ -2041,16 +2128,20 @@ async fn run_sse_loop(
     }
 
     // a final that came after this window had stopped reading waits in the inbox: draw it once now
-    drain_late_answers(&app, &client, &gateway_url, &session_id).await;
+    if !was_revoked {
+        drain_late_answers(&app, &client, &gateway_url, &session_id).await;
+    }
 
     emit_agent_frame(
         &app,
         json!({
             "session_id": session_id,
             "type": "stream_ended",
+            "revoked": was_revoked,
         }),
         &session_id,
     );
+    was_revoked
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2411,7 +2502,7 @@ async fn handle_stream_frame(
 
         "marathon_complete" | "marathon_paused" => true,
         // another window took this session (gateway executor lease): this one stops reading, quietly
-        "superseded" => true,
+        "superseded" | "access_revoked" | "session_revoked" | "stream_revoked" => true,
         "final" => {
             let stopped = frame.get("stopped").and_then(|v| v.as_bool()).unwrap_or(false);
             final_ends_run(marathon, stopped)
@@ -2497,13 +2588,20 @@ pub async fn attach_agent_session(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from);
+    let project_id_clone = req
+        .project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
     let observe = req.observe.unwrap_or(false);
 
     let handle = tokio::spawn(async move {
         // the folder's runner stays the same for the whole turn: a new set is taken in only between turns (the
         // executor keeps what the agent saw of each file for the turn); ended or stopped, the hold goes with it
         let _turn = crate::tools_runner::turn_runs(&ws_clone);
-        run_sse_loop(
+        let is_shared_observe = observe || owner_id_clone.is_some();
+        let was_revoked = run_sse_loop(
             app_clone.clone(),
             client.clone(),
             gw_clone.clone(),
@@ -2514,6 +2612,7 @@ pub async fn attach_agent_session(
             mode_clone,
             marathon,
             owner_id_clone,
+            project_id_clone,
             observe,
         )
         .await;
@@ -2521,7 +2620,9 @@ pub async fn attach_agent_session(
         if let Ok(mut runs) = active_runs().lock() {
             runs.remove(&sid_clone);
         }
-        spawn_idle_poller(app_clone, client, gw_clone, sid_clone);
+        if !was_revoked && !is_shared_observe {
+            spawn_idle_poller(app_clone, client, gw_clone, sid_clone);
+        }
     });
 
     if let Ok(mut runs) = active_runs().lock() {
@@ -3177,5 +3278,46 @@ mod tests {
         assert!(!WakeDetector::check_delta(Duration::from_secs(5), Duration::from_secs(5)));
         assert!(!WakeDetector::check_delta(Duration::from_secs(5), Duration::from_secs(12)));
         assert!(WakeDetector::check_delta(Duration::from_secs(2), Duration::from_secs(25)));
+    }
+
+    #[test]
+    fn test_build_agent_stream_url_supports_owner_project_and_observe_header_only_auth() {
+        let own = build_agent_stream_url("https://api.imperal.io/", "sess_1", None, None, false);
+        assert_eq!(own, "https://api.imperal.io/v1/agent/sessions/sess_1/stream");
+
+        let shared = build_agent_stream_url(
+            "https://api.imperal.io",
+            "sess_shared",
+            Some("imp_u_owner"),
+            Some("proj_abc"),
+            true,
+        );
+        assert_eq!(
+            shared,
+            "https://api.imperal.io/v1/agent/sessions/sess_shared/stream?owner_id=imp_u_owner&project_id=proj_abc&observe=true"
+        );
+        assert!(!shared.contains("token="));
+        assert!(!shared.contains("proof="));
+    }
+
+    #[test]
+    fn test_agent_stream_revocation_event_detects_header_and_body() {
+        assert_eq!(
+            agent_stream_revocation_event(Some("access_revoked"), &json!({})).as_deref(),
+            Some("access_revoked")
+        );
+        assert_eq!(
+            agent_stream_revocation_event(Some("session_revoked"), &json!({})).as_deref(),
+            Some("session_revoked")
+        );
+        assert_eq!(
+            agent_stream_revocation_event(Some("stream_revoked"), &json!({})).as_deref(),
+            Some("stream_revoked")
+        );
+        assert_eq!(
+            agent_stream_revocation_event(None, &json!({"type": "stream_revoked"})).as_deref(),
+            Some("stream_revoked")
+        );
+        assert!(agent_stream_revocation_event(Some("message"), &json!({"type": "thinking"})).is_none());
     }
 }
