@@ -2409,33 +2409,10 @@ fn parse_conversation_snapshot(v: &Value, default_owner: &str) -> Option<LocalCo
 // Tauri IPC Commands (per-user Zero-Trust SQLite bridge)
 // ---------------------------------------------------------------------------
 
-fn extract_jwt_sub(token: &str) -> Option<String> {
-    use base64::Engine;
-    let payload_b64 = token.split('.').nth(1)?;
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(payload_b64)
-        .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(payload_b64))
-        .ok()?;
-    let v: Value = serde_json::from_slice(&bytes).ok()?;
-    for k in ["imperal_id", "user_id", "sub"] {
-        if let Some(s) = v.get(k).and_then(|x| x.as_str()).map(str::trim) {
-            if !s.is_empty() {
-                return Some(s.to_string());
-            }
-        }
-    }
-    None
-}
-
 async fn resolve_current_user_id() -> Result<String, String> {
-    let creds = crate::keychain::get_credentials().await?;
-    if let Some(uid) = creds.user_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        return Ok(uid.to_string());
-    }
-    if let Some(uid) = extract_jwt_sub(&creds.access_token) {
-        return Ok(uid);
-    }
-    Err("Signed-in session has no imperal_id for local_db".to_string())
+    crate::keychain::cached_user_id()
+        .await
+        .ok_or_else(|| "Signed-in session has no imperal_id for local_db".to_string())
 }
 
 async fn run_db<T, F>(f: F) -> Result<T, String>
