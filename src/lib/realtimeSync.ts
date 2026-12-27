@@ -56,6 +56,76 @@ export function isZeroTrustRevocationEvent(eventName: string | undefined | null)
   return (ZERO_TRUST_REVOCATION_EVENTS as readonly string[]).includes(clean);
 }
 
+/**
+ * Detect whether an HTTP 403 ApiRequestError explicitly signals revoked share/access
+ * (versus a transient/parameter 403 that must NOT silently purge SQLite or kick to Hub).
+ */
+export function isExplicitRevocationApiError(err: ApiRequestError): boolean {
+  if (err.status !== 403) return false;
+  const code = (err.errorCode || '').trim().toLowerCase();
+  if (
+    code === 'access_revoked' ||
+    code === 'share_revoked' ||
+    code === 'revoked' ||
+    code === 'session_revoked'
+  ) {
+    return true;
+  }
+  const detail = (err.detail || '').trim().toLowerCase();
+  return detail.includes('access_revoked') || detail.includes('share_revoked');
+}
+
+/**
+ * Unwrap canonical Gateway Channel B SSE frame `{id, type, data}` while preserving
+ * top-level metadata (`seq`/`_seq`, `conversation_id`, `owner_id`, `turn_id`, `sender_id`,
+ * `actor_id`, `surface`, `ts`) so both Rust-unwrapped and direct JS/test frames normalize identically.
+ */
+export function unwrapChannelBPayload(payload: ChannelBEventPayload): ChannelBEventPayload {
+  const rawData = payload.data && typeof payload.data === 'object' ? payload.data : {};
+  const rawEv = asString(payload.event);
+  const ev =
+    !rawEv || rawEv === 'message'
+      ? asString(rawData.type || rawData.event) || rawEv
+      : rawEv;
+  const effectiveId = asString(payload.id) || asString(rawData.id);
+
+  let data: Record<string, unknown>;
+  if (rawData.data && typeof rawData.data === 'object' && !Array.isArray(rawData.data)) {
+    data = { ...(rawData.data as Record<string, unknown>) };
+    for (const key of [
+      'conversation_id',
+      'owner_id',
+      'turn_id',
+      'sender_id',
+      'actor_id',
+      'surface',
+      'ts',
+      'seq',
+      '_seq',
+    ] as const) {
+      if (data[key] === undefined && rawData[key] !== undefined && rawData[key] !== null) {
+        data[key] = rawData[key];
+      }
+    }
+  } else {
+    data = { ...rawData };
+  }
+
+  if (data.seq === undefined && (typeof data._seq === 'number' || typeof data._seq === 'string')) {
+    const n = Number(data._seq);
+    if (Number.isFinite(n)) {
+      data.seq = n;
+    }
+  }
+
+  return {
+    ...payload,
+    id: effectiveId,
+    event: ev,
+    data,
+  };
+}
+
 export interface HubStreamRevokedPayload {
   event: ZeroTrustRevocationEvent | string;
   reason?: string | null;
@@ -198,6 +268,33 @@ export function computeMaxMessageSeq(messages: Array<{ seq?: number }>): number 
     if (seq > maxSeq) maxSeq = seq;
   }
   return maxSeq;
+}
+
+/**
+ * Computes a safe `after_seq` cursor for incremental Channel C catch-up.
+ * Prevents a sparse live Channel A/B message (e.g., seq=42 cached before history was ever loaded)
+ * from skipping earlier history (seqs 1..41) on first open.
+ */
+export function computeSafeAfterSeq(
+  messages: Array<{ seq?: number }>,
+  hasLoadedFullHistory = false
+): number {
+  let maxSeq = 0;
+  let minSeq = Number.MAX_SAFE_INTEGER;
+  let seqCount = 0;
+  for (const m of messages) {
+    const seq = typeof m.seq === 'number' && Number.isFinite(m.seq) && m.seq > 0 ? Math.floor(m.seq) : 0;
+    if (seq > 0) {
+      seqCount += 1;
+      if (seq > maxSeq) maxSeq = seq;
+      if (seq < minSeq) minSeq = seq;
+    }
+  }
+  if (maxSeq <= 0) return 0;
+  if (hasLoadedFullHistory) return maxSeq;
+  if (minSeq === 1 && seqCount >= maxSeq) return maxSeq;
+  if (seqCount >= 100) return maxSeq;
+  return 0;
 }
 
 export function buildOptimisticUserMessage(params: {
@@ -574,15 +671,10 @@ export class RealtimeSyncController {
    * - other frames -> forwarded to listeners (`token`, `done`, `status`, etc.)
    */
   async handleChannelBEvent(payload: ChannelBEventPayload): Promise<void> {
-    const cid = asString(payload.conversation_id);
-    const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
-    const rawEv = asString(payload.event);
-    const ev =
-      !rawEv || rawEv === 'message'
-        ? asString(data.type || data.event) || rawEv
-        : rawEv;
-    const normalizedPayload: ChannelBEventPayload =
-      ev !== rawEv ? { ...payload, event: ev } : payload;
+    const normalizedPayload = unwrapChannelBPayload(payload);
+    const cid = asString(normalizedPayload.conversation_id);
+    const data = normalizedPayload.data && typeof normalizedPayload.data === 'object' ? normalizedPayload.data : {};
+    const ev = asString(normalizedPayload.event);
 
     for (const l of this.listeners) {
       try {
@@ -612,7 +704,7 @@ export class RealtimeSyncController {
         'user_message',
         { ...data, conversation_id: cid },
         this.activeConversationId,
-        payload.id || null
+        normalizedPayload.id || null
       );
       if (cid === this.activeConversationId) {
         await this.refreshMessagesFromDb(cid);
@@ -669,7 +761,7 @@ export class RealtimeSyncController {
     this.catchupInFlight.add(cid);
     try {
       const existing = await localDb.listMessages(cid);
-      const afterSeq = computeMaxMessageSeq(existing);
+      const afterSeq = computeSafeAfterSeq(existing);
       const serverRows = await api.getConversationMessages(cid, {
         after_seq: afterSeq > 0 ? afterSeq : undefined,
         limit: 200,
@@ -693,8 +785,13 @@ export class RealtimeSyncController {
       return latest;
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 403) {
-        await this.deactivateRevokedConversation(cid, 'access_revoked', true);
-        return [];
+        if (isExplicitRevocationApiError(err)) {
+          await this.deactivateRevokedConversation(cid, 'access_revoked', true);
+          return [];
+        }
+        // Non-revocation HTTP 403 (e.g. parameter race or scope mismatch): do NOT silently purge
+        // local SQLite or evict the user back to Hub.
+        return (await localDb.listMessages(cid)).map(localMessageToUi);
       }
       if (err instanceof ApiRequestError && err.status === 404) {
         // Do NOT purge local SQLite rows on 404 (e.g. ProtectedPrincipalMiddleware or transient route mismatch):

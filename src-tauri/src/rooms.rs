@@ -456,10 +456,30 @@ pub async fn list_rooms_and_conversations(
                     .or_else(|| shared_raw.get("data").and_then(|v| v.as_array()))
                     .cloned()
                     .unwrap_or_default();
+                let top_owner_id = first_non_empty_str(&shared_raw, &["owner_id"]);
+                let top_owner_label = first_non_empty_str(&shared_raw, &["owner_label"]);
+                let top_my_role = first_non_empty_str(&shared_raw, &["my_role", "role"]);
+                let top_my_right = first_non_empty_str(&shared_raw, &["my_right", "right"]);
+                let top_access = shared_raw.get("access").filter(|x| x.is_object()).cloned();
                 let mut seen_ids: std::collections::HashSet<String> =
                     parsed.iter().map(|c| c.id.clone()).collect();
                 for item in &shared_arr {
                     if let Some(mut conv) = parse_conversation(item) {
+                        if conv.owner_id.is_none() {
+                            conv.owner_id = top_owner_id.clone();
+                        }
+                        if conv.owner_label.is_none() {
+                            conv.owner_label = top_owner_label.clone();
+                        }
+                        if conv.my_role.is_none() {
+                            conv.my_role = top_my_role.clone();
+                        }
+                        if conv.my_right.is_none() {
+                            conv.my_right = top_my_right.clone();
+                        }
+                        if conv.access.is_none() {
+                            conv.access = top_access.clone();
+                        }
                         if conv.share_summary.is_none() {
                             conv.share_summary = Some(ConversationShareSummary {
                                 shared: true,
@@ -1482,6 +1502,121 @@ pub(crate) fn is_zero_trust_revocation_event(ev_name: &str) -> bool {
     )
 }
 
+/// Detect whether an HTTP 403 payload explicitly signals revoked share/access
+/// (versus a transient/parameter 403 that must NOT silently purge the chat).
+pub(crate) fn is_explicit_revocation_403_body(body: &str) -> bool {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+        let code = v
+            .get("error_code")
+            .or_else(|| v.get("code"))
+            .or_else(|| v.get("error"))
+            .or_else(|| v.get("detail").and_then(|d| d.get("error_code").or_else(|| d.get("code"))))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if matches!(
+            code.as_str(),
+            "access_revoked" | "share_revoked" | "revoked" | "session_revoked"
+        ) {
+            return true;
+        }
+        let detail_str = v
+            .get("detail")
+            .and_then(Value::as_str)
+            .or_else(|| v.get("message").and_then(Value::as_str))
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if detail_str.contains("access_revoked") || detail_str.contains("share_revoked") {
+            return true;
+        }
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.contains("access_revoked") || lower.contains("share_revoked")
+}
+
+/// Unwrap canonical Gateway Channel B SSE frame `{id, type, data}` into
+/// `(event_name, effective_frame_id, payload_data)` while preserving top-level
+/// metadata (`seq`/`_seq`, `conversation_id`, `owner_id`, `turn_id`, `sender_id`).
+pub(crate) fn unwrap_channel_b_frame(
+    raw_ev_name: &str,
+    frame_id: Option<&str>,
+    data_val: &Value,
+) -> (String, Option<String>, Value) {
+    let trimmed_raw = raw_ev_name.trim();
+    let ev_name = if trimmed_raw.is_empty() || trimmed_raw == "message" {
+        data_val
+            .get("type")
+            .or_else(|| data_val.get("event"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .unwrap_or_else(|| trimmed_raw.to_string())
+    } else {
+        trimmed_raw.to_string()
+    };
+
+    let effective_id = frame_id
+        .map(str::trim)
+        .filter(|s| is_valid_channel_b_after(s))
+        .map(String::from)
+        .or_else(|| {
+            data_val
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| is_valid_channel_b_after(s))
+                .map(String::from)
+        });
+
+    let mut payload = if let Some(inner) = data_val.get("data").filter(|v| v.is_object()) {
+        let mut merged = inner.clone();
+        if let Some(obj) = merged.as_object_mut() {
+            for key in [
+                "conversation_id",
+                "owner_id",
+                "turn_id",
+                "sender_id",
+                "actor_id",
+                "surface",
+                "ts",
+                "seq",
+                "_seq",
+            ] {
+                if !obj.contains_key(key) {
+                    if let Some(v) = data_val.get(key) {
+                        if !v.is_null() {
+                            obj.insert(key.to_string(), v.clone());
+                        }
+                    }
+                }
+            }
+        }
+        merged
+    } else {
+        data_val.clone()
+    };
+
+    // Gateway propagates sequence as `data._seq` when present; mirror onto `seq` for local_db.
+    if let Some(obj) = payload.as_object_mut() {
+        if !obj.contains_key("seq") {
+            if let Some(seq_val) = obj.get("_seq").cloned() {
+                if seq_val.is_i64() || seq_val.is_u64() {
+                    obj.insert("seq".to_string(), seq_val);
+                }
+            }
+        }
+    }
+
+    (ev_name, effective_id, payload)
+}
+
 fn is_valid_channel_b_after(s: &str) -> bool {
     let trimmed = s.trim();
     !trimmed.is_empty() && trimmed.len() <= 512 && !trimmed.contains('\0')
@@ -1538,34 +1673,52 @@ async fn consume_conversation_events_once(
 
     let status_u16 = resp.status().as_u16();
     if status_u16 == 403 {
-        let reason = "access_revoked";
-        crate::local_db::purge_revoked_conversation_for_current_user(conversation_id.to_string())
+        let err_body = resp.text().await.unwrap_or_default();
+        if is_explicit_revocation_403_body(&err_body) {
+            let reason = "access_revoked";
+            crate::local_db::purge_revoked_conversation_for_current_user(
+                conversation_id.to_string(),
+            )
             .await;
-        let _ = app.emit(
-            "conversation_stream_event",
-            json!({
-                "conversation_id": conversation_id,
-                "owner_id": owner_id,
-                "id": "",
-                "event": "access_revoked",
-                "data": {
+            let _ = app.emit(
+                "conversation_stream_event",
+                json!({
                     "conversation_id": conversation_id,
-                    "owner_id": owner_id.unwrap_or(""),
+                    "owner_id": owner_id,
+                    "id": "",
+                    "event": "access_revoked",
+                    "data": {
+                        "conversation_id": conversation_id,
+                        "owner_id": owner_id.unwrap_or(""),
+                        "reason": reason,
+                    },
+                }),
+            );
+            let _ = app.emit(
+                "conversation_events_status",
+                json!({
+                    "conversation_id": conversation_id,
+                    "owner_id": owner_id,
+                    "state": "revoked",
+                    "status": status_u16,
                     "reason": reason,
-                },
-            }),
-        );
+                }),
+            );
+            return Ok(ChannelBStepOutcome::Revoked(reason.to_string()));
+        }
+        // Non-revocation HTTP 403 (e.g. parameter race or scope mismatch): do NOT silently purge
+        // local SQLite or kick the user back to the hub.
         let _ = app.emit(
             "conversation_events_status",
             json!({
                 "conversation_id": conversation_id,
                 "owner_id": owner_id,
-                "state": "revoked",
+                "state": "error",
                 "status": status_u16,
-                "reason": reason,
+                "reason": "forbidden",
             }),
         );
-        return Ok(ChannelBStepOutcome::Revoked(reason.to_string()));
+        return Ok(ChannelBStepOutcome::Stop("forbidden".to_string()));
     }
     if status_u16 == 404 {
         // Do NOT purge local SQLite rows on 404 (e.g. ProtectedPrincipalMiddleware or transient route mismatch):
@@ -1623,6 +1776,7 @@ async fn consume_conversation_events_once(
     let mut cur_event: Option<String> = None;
     let mut data_lines: Vec<String> = Vec::new();
     let mut revoked_reason: Option<String> = None;
+    let mut reconnect_reason: Option<String> = None;
 
     while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
         buffer.push_str(&String::from_utf8_lossy(&chunk));
@@ -1635,37 +1789,42 @@ async fn consume_conversation_events_once(
                     data_lines.clear();
                     let raw_ev_name = cur_event.take().unwrap_or_else(|| "message".to_string());
                     let frame_id = cur_id.take();
-                    if let Some(ref eid) = frame_id {
-                        if is_valid_channel_b_after(eid) {
-                            *last_event_id = Some(eid.clone());
-                        }
-                    }
-                    let data_val: Value = if raw.trim().is_empty() {
+                    let raw_data_val: Value = if raw.trim().is_empty() {
                         json!({})
                     } else {
                         serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({ "raw": raw }))
                     };
-                    // Terminal/marathon streams (`kind == "terminal"`) emit unnamed SSE frames (`id:` + `data:` without `event:`),
-                    // carrying the canonical event kind inside JSON `data.type`.
-                    let ev_name = if raw_ev_name.is_empty() || raw_ev_name == "message" {
-                        data_val
-                            .get("type")
-                            .or_else(|| data_val.get("event"))
-                            .and_then(Value::as_str)
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(String::from)
-                            .unwrap_or(raw_ev_name)
-                    } else {
-                        raw_ev_name
-                    };
+                    // Unwrap canonical Gateway Channel B envelope `{id, type, data}` (plus unnamed frames).
+                    let (ev_name, effective_id, data_val) =
+                        unwrap_channel_b_frame(&raw_ev_name, frame_id.as_deref(), &raw_data_val);
+                    if let Some(ref eid) = effective_id {
+                        *last_event_id = Some(eid.clone());
+                    }
+
+                    if ev_name == "token_expired" || ev_name == "stream_reconnect" {
+                        if ev_name == "token_expired" {
+                            let _ = crate::keychain::refresh_credentials_if_needed(gw, true).await;
+                        }
+                        let _ = app.emit(
+                            "conversation_events_status",
+                            json!({
+                                "conversation_id": conversation_id,
+                                "owner_id": owner_id,
+                                "state": "reconnecting",
+                                "reason": ev_name,
+                                "last_event_id": last_event_id.as_deref(),
+                            }),
+                        );
+                        reconnect_reason = Some(ev_name);
+                        break;
+                    }
 
                     let _ = app.emit(
                         "conversation_stream_event",
                         json!({
                             "conversation_id": conversation_id,
                             "owner_id": owner_id,
-                            "id": frame_id.as_deref().unwrap_or(""),
+                            "id": effective_id.as_deref().unwrap_or(""),
                             "event": ev_name,
                             "data": data_val,
                         }),
@@ -1708,7 +1867,7 @@ async fn consume_conversation_events_once(
                     } else if ev_name == "user_message" {
                         let cid_db = conversation_id.to_string();
                         let data_db = data_val.clone();
-                        let eid_db = frame_id.clone();
+                        let eid_db = effective_id.clone();
                         let scope_db = cursor_scope.clone();
                         tokio::spawn(async move {
                             let _ = crate::local_db::apply_conversation_event_for_current_user(
@@ -1723,7 +1882,7 @@ async fn consume_conversation_events_once(
                                     .await;
                             }
                         });
-                    } else if let Some(eid) = frame_id {
+                    } else if let Some(eid) = effective_id {
                         if is_valid_channel_b_after(&eid) {
                             let scope_db = cursor_scope.clone();
                             tokio::spawn(async move {
@@ -1757,6 +1916,9 @@ async fn consume_conversation_events_once(
         }
         if let Some(reason) = revoked_reason {
             return Ok(ChannelBStepOutcome::Revoked(reason));
+        }
+        if reconnect_reason.is_some() {
+            return Ok(ChannelBStepOutcome::Reconnect);
         }
     }
 
@@ -2322,7 +2484,21 @@ pub struct ChatProject {
     #[serde(default)]
     pub owner_id: Option<String>,
     #[serde(default)]
+    pub owner_label: Option<String>,
+    #[serde(default)]
     pub role: String,
+    #[serde(default)]
+    pub my_role: Option<String>,
+    #[serde(default)]
+    pub my_right: Option<String>,
+    #[serde(default)]
+    pub direction: Option<String>,
+    #[serde(default)]
+    pub via: Option<String>,
+    #[serde(default)]
+    pub share_id: Option<String>,
+    #[serde(default)]
+    pub access: Option<Value>,
     #[serde(default)]
     pub shared: bool,
     #[serde(default)]
@@ -2394,9 +2570,58 @@ pub fn parse_chat_project(v: &Value) -> Option<ChatProject> {
         .filter(|s| !s.is_empty())
         .map(String::from);
     let archived = v.get("archived").and_then(|x| x.as_bool()).unwrap_or(false);
-    let owner_id = first_non_empty_str(v, &["owner_id"]);
-    let role = first_non_empty_str(v, &["role"]).unwrap_or_else(|| "owner".to_string());
-    let shared = v.get("shared").and_then(|x| x.as_bool()).unwrap_or(false);
+    let access = v.get("access").filter(|x| x.is_object()).cloned();
+    let owner_id = first_non_empty_str(v, &["owner_id", "granted_by"]).or_else(|| {
+        access
+            .as_ref()
+            .and_then(|a| first_non_empty_str(a, &["owner_id"]))
+    });
+    let owner_label = first_non_empty_str(v, &["owner_label", "owner_email", "granted_by_label"])
+        .or_else(|| {
+            access
+                .as_ref()
+                .and_then(|a| first_non_empty_str(a, &["owner_label"]))
+        });
+    let my_role = first_non_empty_str(v, &["my_role", "role", "right"]).or_else(|| {
+        access
+            .as_ref()
+            .and_then(|a| first_non_empty_str(a, &["role", "right"]))
+    });
+    let my_right = first_non_empty_str(v, &["my_right", "right"]).or_else(|| {
+        access
+            .as_ref()
+            .and_then(|a| first_non_empty_str(a, &["right"]))
+    });
+    let direction = first_non_empty_str(v, &["direction"]).or_else(|| {
+        access
+            .as_ref()
+            .and_then(|a| first_non_empty_str(a, &["kind"]))
+            .and_then(|k| match k.as_str() {
+                "shared_in" => Some("incoming".to_string()),
+                "shared_out" => Some("outgoing".to_string()),
+                _ => None,
+            })
+    });
+    let via = first_non_empty_str(v, &["via"]).or_else(|| {
+        access
+            .as_ref()
+            .and_then(|a| first_non_empty_str(a, &["via"]))
+    });
+    let share_id = first_non_empty_str(v, &["share_id"]).or_else(|| {
+        access
+            .as_ref()
+            .and_then(|a| first_non_empty_str(a, &["share_id"]))
+    });
+    let role = my_role
+        .clone()
+        .unwrap_or_else(|| "owner".to_string());
+    let shared = v.get("shared").and_then(|x| x.as_bool()).unwrap_or_else(|| {
+        access
+            .as_ref()
+            .and_then(|a| first_non_empty_str(a, &["kind"]))
+            .map(|k| k == "shared_in" || k == "shared_out")
+            .unwrap_or(false)
+    });
     let member_count = v
         .get("member_count")
         .and_then(|x| x.as_u64())
@@ -2414,7 +2639,14 @@ pub fn parse_chat_project(v: &Value) -> Option<ChatProject> {
         color,
         archived,
         owner_id,
+        owner_label,
         role,
+        my_role,
+        my_right,
+        direction,
+        via,
+        share_id,
+        access,
         shared,
         member_count,
         created_at,
@@ -5090,6 +5322,63 @@ mod message_time_tests {
         assert_eq!(message_time(&json!({"ts": 1_797_123_456})).as_deref(), Some("2026-12-13T00:57:36.000Z"));
         assert_eq!(message_time(&json!({"created_at": "2026-12-12T10:00:00Z"})).as_deref(), Some("2026-12-12T10:00:00Z"));
         assert_eq!(message_time(&json!({})), None);
+    }
+}
+
+#[cfg(test)]
+mod channel_b_contract_tests {
+    use super::{is_explicit_revocation_403_body, unwrap_channel_b_frame};
+    use serde_json::json;
+
+    #[test]
+    fn unwraps_canonical_gateway_channel_b_envelope_and_mirrors_seq() {
+        let raw = json!({
+            "id": "1766726000123-0",
+            "type": "user_message",
+            "conversation_id": "conv_shared_proj_1",
+            "owner_id": "imp_u_owner",
+            "data": {
+                "user_message_id": "msg_u_77",
+                "text": "Hello shared project",
+                "sender_id": "imp_u_ignat",
+                "_seq": 14
+            }
+        });
+        let (ev, id, payload) = unwrap_channel_b_frame("message", None, &raw);
+        assert_eq!(ev, "user_message");
+        assert_eq!(id.as_deref(), Some("1766726000123-0"));
+        assert_eq!(payload["user_message_id"], json!("msg_u_77"));
+        assert_eq!(payload["text"], json!("Hello shared project"));
+        assert_eq!(payload["conversation_id"], json!("conv_shared_proj_1"));
+        assert_eq!(payload["owner_id"], json!("imp_u_owner"));
+        assert_eq!(payload["seq"], json!(14));
+        assert_eq!(payload["_seq"], json!(14));
+    }
+
+    #[test]
+    fn unwraps_token_and_reconnect_frames_preserving_sse_frame_id() {
+        let token_raw = json!({
+            "type": "token",
+            "data": { "delta": "stream chunk" }
+        });
+        let (ev, id, payload) = unwrap_channel_b_frame("", Some("1766726000200-0"), &token_raw);
+        assert_eq!(ev, "token");
+        assert_eq!(id.as_deref(), Some("1766726000200-0"));
+        assert_eq!(payload["delta"], json!("stream chunk"));
+
+        let reconnect_raw = json!({ "type": "token_expired", "data": {} });
+        let (ev2, _, _) = unwrap_channel_b_frame("message", None, &reconnect_raw);
+        assert_eq!(ev2, "token_expired");
+    }
+
+    #[test]
+    fn explicit_revocation_403_distinguishes_revoked_from_transient_forbidden() {
+        assert!(is_explicit_revocation_403_body(r#"{"error_code":"access_revoked"}"#));
+        assert!(is_explicit_revocation_403_body(r#"{"detail":{"code":"share_revoked","message":"Revoked"}}"#));
+        assert!(is_explicit_revocation_403_body(r#"{"detail":"access_revoked: share ended"}"#));
+        assert!(!is_explicit_revocation_403_body(r#"{"detail":"Forbidden"}"#));
+        assert!(!is_explicit_revocation_403_body(r#"{"error":"scope_mismatch"}"#));
+        assert!(!is_explicit_revocation_403_body(""));
     }
 }
 

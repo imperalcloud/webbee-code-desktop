@@ -200,6 +200,10 @@ export function buildSyntheticAgentConversation(
         ? liveAgent.updatedAt
         : liveAgent.updatedAt * 1000
       : Date.now();
+  const resolvedOwnerId = (liveAgent?.owner_id || liveAgent?.access?.owner_id || '').trim() || undefined;
+  const resolvedOwnerLabel =
+    (liveAgent?.owner_label || liveAgent?.access?.owner_label || '').trim() || undefined;
+  const resolvedProjectId = (liveAgent?.project_id || '').trim() || undefined;
   return {
     id: liveAgent?.id || agentId,
     title,
@@ -208,7 +212,10 @@ export function buildSyntheticAgentConversation(
     surface,
     updated_at: new Date(updatedMs).toISOString(),
     message_count: 0,
-    ...(liveAgent?.owner_id ? { owner_id: liveAgent.owner_id } : {}),
+    ...(resolvedProjectId ? { project_id: resolvedProjectId } : {}),
+    ...(resolvedOwnerId ? { owner_id: resolvedOwnerId } : {}),
+    ...(resolvedOwnerLabel ? { owner_label: resolvedOwnerLabel } : {}),
+    ...(liveAgent?.access ? { access: liveAgent.access } : {}),
   } as ConversationSummary;
 }
 

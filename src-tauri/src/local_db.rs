@@ -2256,10 +2256,16 @@ impl UserDb {
                 }
             }
             "user_message" => {
-                // Channel B event: { id, turn_id, conversation_id, owner_id, role, content,
+                // Channel B event: { id | user_message_id | message_id, turn_id, conversation_id, owner_id, role, content,
                 // text, surface, sender_id, ts, seq, client_msg_id, attachments, ext_id }
                 let cid = str_field(data, "conversation_id");
-                let msg_id = str_field(data, "id");
+                let msg_id = non_empty_or(
+                    str_field(data, "id"),
+                    &non_empty_or(
+                        str_field(data, "user_message_id"),
+                        &non_empty_or(str_field(data, "message_id"), &str_field(data, "msg_id")),
+                    ),
+                );
                 if !cid.is_empty() && !msg_id.is_empty() {
                     let owner_id = str_field(data, "owner_id");
                     let client_msg_id = opt_str_field(data, "client_msg_id");

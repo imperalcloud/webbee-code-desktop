@@ -187,7 +187,14 @@ export function parseResourceAccess(rawResource: unknown): ResourceAccess | unde
     asTrimmedString(obj.owner_email) ||
     asTrimmedString(obj.granted_by_label);
   const flatShareId = asTrimmedString(obj.share_id);
-  const flatDirection = asTrimmedString(obj.direction).toLowerCase();
+  const shareSummaryObj =
+    obj.share_summary && typeof obj.share_summary === 'object' && !Array.isArray(obj.share_summary)
+      ? asRecord(obj.share_summary)
+      : null;
+  const flatDirection = (
+    asTrimmedString(obj.direction) ||
+    asTrimmedString(shareSummaryObj?.direction)
+  ).toLowerCase();
   const flatVia = normalizeAccessVia(obj.via);
   const flatRight =
     normalizeAccessRight(obj.my_right) ??

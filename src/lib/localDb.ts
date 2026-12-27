@@ -208,10 +208,9 @@ export function localConversationToUi(row: LocalConversation): ConversationInfo 
   const accessOwner = typeof access?.owner_id === 'string' ? access.owner_id.trim() : '';
   const rawOwner = typeof raw.owner_id === 'string' ? raw.owner_id.trim() : '';
   const ownerId =
-    (access?.kind === 'shared_in' && accessOwner) ||
+    accessOwner ||
     rawOwner ||
     row.owner_id ||
-    accessOwner ||
     undefined;
   return {
     id: row.id,
@@ -276,7 +275,7 @@ export function uiConversationToLocal(
       ? (conv.access as Record<string, unknown>)
       : null;
   const accessOwner = typeof accessRec?.owner_id === 'string' ? accessRec.owner_id.trim() : '';
-  const resolvedOwner = (conv.owner_id || accessOwner || defaultOwnerId || '').trim();
+  const resolvedOwner = (accessOwner || conv.owner_id || defaultOwnerId || '').trim();
   return {
     id: conv.id,
     owner_id: resolvedOwner,

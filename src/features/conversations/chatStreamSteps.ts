@@ -262,8 +262,40 @@ export function appendChatStreamStep(
     ev === 'step_started' ||
     ev === 'tool_start' ||
     ev === 'tool_request' ||
-    ev === 'function_call'
+    ev === 'function_call' ||
+    ev === 'tool_activity'
   ) {
+    if (ev === 'tool_activity') {
+      const statusStr = String(data.status || data.state || '').trim().toLowerCase();
+      const hasFinishedStatus =
+        typeof data.ok === 'boolean' ||
+        statusStr === 'done' ||
+        statusStr === 'completed' ||
+        statusStr === 'ok' ||
+        statusStr === 'error' ||
+        statusStr === 'failed';
+      const toolName = String(data.tool || data.name || data.function || '').trim();
+      if (!toolName) {
+        const label = String(data.summary || data.label || data.text || data.message || '').trim();
+        if (!label) return { changed: false };
+        completePendingSteps(steps, nowMs, false);
+        steps.push({
+          id: String(data.call_id || data.step_id || `tool_act_${nowMs}_${steps.length}`),
+          kind: 'status',
+          phase: 'tool_call',
+          text: label,
+          ok: hasFinishedStatus ? (typeof data.ok === 'boolean' ? data.ok : statusStr !== 'error' && statusStr !== 'failed') : undefined,
+          timestamp: nowMs,
+        });
+        return { phase: 'tool_call', changed: true };
+      }
+      if (hasFinishedStatus) {
+        return appendChatStreamStep(steps, 'tool_result', {
+          ...data,
+          ok: typeof data.ok === 'boolean' ? data.ok : statusStr !== 'error' && statusStr !== 'failed',
+        }, nowMs);
+      }
+    }
     completePendingSteps(steps, nowMs, false);
     const rawId = String(data.call_id || data.step_id || data.req_id || '').trim();
     const rawTool = String(data.tool || data.name || data.function || '').trim();

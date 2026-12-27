@@ -270,7 +270,7 @@ import {
   isAccessSharedIn,
   parseResourceAccess,
 } from '../../lib/accessContract';
-import { computeMaxMessageSeq, realtimeSync } from '../../lib/realtimeSync';
+import { computeSafeAfterSeq, realtimeSync } from '../../lib/realtimeSync';
 import {
   mobileAudioPlayer,
   sanitizeSpeakText,
@@ -837,6 +837,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [remoteLivePhase, setRemoteLivePhase] = useState<string | null>(null);
   const [remoteStreamingText, setRemoteStreamingText] = useState<string>('');
   const [remoteLiveActivities, setRemoteLiveActivities] = useState<ActivityGroupEntry[]>([]);
+  const remoteLiveActivitiesRef = useRef<ActivityGroupEntry[]>([]);
+  const loadedFullHistoryIdsRef = useRef<Set<string>>(new Set());
   // the one answer whose steps are unfolded under it (owner 12-18: no box of steps above an answer)
   const [openStepsMsgId, setOpenStepsMsgId] = useState<string | null>(null);
   const [turnActivitiesByMsgId, setTurnActivitiesByMsgId] = useState<Record<string, ActivityGroupEntry[]>>({});
@@ -2377,7 +2379,22 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           return prev && pool.some((c) => c.id === prev.id) ? prev : null;
         }
         if (prev) {
-          return pool.find((c) => c.id === prev.id) || pool[0] || null;
+          const matched = pool.find((c) => c.id === prev.id);
+          if (matched) return matched;
+          const prevHasForeignOwner = Boolean(
+            (prev as unknown as { owner_id?: string }).owner_id &&
+              (prev as unknown as { owner_id?: string }).owner_id !== currentOwner
+          );
+          if (
+            !lockedChatProjectId &&
+            (isDraftConversationId(prev.id) ||
+              prev.surface === 'agent' ||
+              prev.room_id === 'agents' ||
+              prevHasForeignOwner)
+          ) {
+            return prev;
+          }
+          return pool[0] || null;
         }
         // the hub is home on a computer (owner 12-18: "it takes me back to my last chat though I clicked nothing"):
         // a list that syncs never opens a chat by itself; only a phone opens its own chat, once, at the start
@@ -2513,13 +2530,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             ? dbHydrated
             : (cached as HydratedConversationMessage[] | undefined) ||
               (sameChat ? (await localDb.listMessages(convId).catch(() => [])).map(localMessageToUi) : []);
-        const localAfterSeq = computeMaxMessageSeq(baselineRows);
+        const localAfterSeq = computeSafeAfterSeq(
+          baselineRows,
+          loadedFullHistoryIdsRef.current.has(convId)
+        );
         const list = await invokeCommand<ConversationMessage[]>('get_conversation_messages', {
           conversation_id: convId,
           limit: localAfterSeq > 0 ? 200 : 100,
           ...(localAfterSeq > 0 ? { after_seq: localAfterSeq } : {}),
           ...(cleanOwnerId ? { owner_id: cleanOwnerId } : {}),
         });
+        if (localAfterSeq === 0) {
+          loadedFullHistoryIdsRef.current.add(convId);
+        }
         // an answer with no words and no files is the placeholder the server makes when a message is sent: it is never
         // shown - the live turn stands for it, and the answer appears in that one place (owner 12-18: an empty answer
         // with copy and time above "thinking", then the answer jumped up into it)
@@ -2908,7 +2931,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         setSelectedConv((prev) => {
           if (!prev) return prev;
           const updated = nextList.find((c) => c.id === prev.id);
-          return updated ? { ...prev, ...updated } : prev;
+          if (!updated) return prev;
+          const merged: Record<string, unknown> = { ...prev };
+          for (const [k, v] of Object.entries(updated as unknown as Record<string, unknown>)) {
+            if (v !== undefined) merged[k] = v;
+          }
+          return merged as unknown as ConversationSummary;
         });
       },
       onMessagesChanged: (convId, hydratedMsgs) => {
@@ -2917,8 +2945,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           const merged = mergeMessagesDeduplicated(
             prev as HydratedConversationMessage[],
             hydratedMsgs
-          );
-          return merged as ConversationMessage[];
+          ) as ConversationMessage[];
+          messageCacheRef.current.set(convId, merged);
+          return merged;
         });
       },
       onChannelBEvent: (payload) => {
@@ -2927,7 +2956,28 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         if (sendingRef.current) return;
         const ev = String(payload.event || '').trim().toLowerCase();
         const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
-        if (!ev || ev === 'ping' || ev === 'heartbeat' || ev === 'keepalive' || ev === 'connected' || ev === 'user_message') {
+        if (
+          !ev ||
+          ev === 'ping' ||
+          ev === 'heartbeat' ||
+          ev === 'keepalive' ||
+          ev === 'connected' ||
+          ev === 'user_message' ||
+          ev === 'token_expired' ||
+          ev === 'stream_reconnect'
+        ) {
+          return;
+        }
+        if (ev === 'usage') {
+          const credits =
+            typeof data.tokens_charged === 'number'
+              ? data.tokens_charged
+              : typeof data.credits === 'number'
+                ? data.credits
+                : null;
+          if (credits !== null) {
+            setTurnCreditsUsed(credits);
+          }
           return;
         }
         if (ev === 'token' || ev === 'delta' || ev === 'chunk' || ev === 'text_delta' || ev === 'text') {
@@ -2957,35 +3007,34 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           setRemoteLiveStreaming(false);
           setRemoteLivePhase(null);
           setRemoteStreamingText('');
-          setRemoteLiveActivities((prev) => {
-            if (prev.length === 0) return prev;
-            const finalized = [...prev];
+          const prevSteps = remoteLiveActivitiesRef.current;
+          remoteLiveActivitiesRef.current = [];
+          setRemoteLiveActivities([]);
+          if (prevSteps.length > 0) {
+            const finalized = [...prevSteps];
             completePendingSteps(finalized, Date.now(), true);
             if (Array.isArray(data.functions_called) && data.functions_called.length > 0) {
               mergeFunctionsCalled(finalized, data.functions_called);
             }
             setLastTurnActivities(finalized);
-            return [];
-          });
+          }
           return;
         }
-        let nextPhase: string | undefined;
-        let didChange = false;
-        setRemoteLiveActivities((prev) => {
-          const next = [...prev];
-          const res = appendChatStreamStep(next, ev, data);
-          if (res.phase) nextPhase = res.phase;
-          didChange = res.changed;
-          return res.changed ? next : prev;
-        });
-        if (didChange || nextPhase) {
+        const next = [...remoteLiveActivitiesRef.current];
+        const res = appendChatStreamStep(next, ev, data);
+        if (res.changed) {
+          remoteLiveActivitiesRef.current = next;
+          setRemoteLiveActivities(next);
+        }
+        if (res.changed || res.phase) {
           setRemoteLiveStreaming(true);
-          if (nextPhase) setRemoteLivePhase(nextPhase);
+          if (res.phase) setRemoteLivePhase(res.phase);
         }
       },
       onConversationRevoked: (convId) => {
         if (cancelled) return;
         messageCacheRef.current.delete(convId);
+        loadedFullHistoryIdsRef.current.delete(convId);
         setConversations((prev) => prev.filter((c) => c.id !== convId));
         if (latestConvIdRef.current === convId) {
           latestConvIdRef.current = null;
@@ -2996,6 +3045,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           setRemoteLiveStreaming(false);
           setRemoteLivePhase(null);
           setRemoteStreamingText('');
+          remoteLiveActivitiesRef.current = [];
           setRemoteLiveActivities([]);
         }
       },
@@ -3027,13 +3077,23 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         return v;
       };
 
+      const rawAccess = (conv as unknown as { access?: unknown }).access;
+      const hasExplicitAccess = Boolean(
+        rawAccess && typeof rawAccess === 'object' && !Array.isArray(rawAccess)
+      );
       const access = parseResourceAccess(conv);
       if (access) {
-        if (isAccessSharedIn(access)) {
-          const fromAccess = acceptForeign(access.owner_id);
-          if (fromAccess) return fromAccess;
-        } else {
+        const foreignFromAccess = acceptForeign(access.owner_id);
+        if (isAccessSharedIn(access) && foreignFromAccess) {
+          return foreignFromAccess;
+        }
+        // Only short-circuit as own when the server explicitly attached access.kind === 'own'
+        // AND owner_id is not a foreign user (never trust synthesized fallback kind='own' from flat fields).
+        if (hasExplicitAccess && access.kind === 'own' && !foreignFromAccess) {
           return undefined;
+        }
+        if (foreignFromAccess) {
+          return foreignFromAccess;
         }
       }
 
@@ -3085,6 +3145,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     setRemoteLiveStreaming(false);
     setRemoteLivePhase(null);
     setRemoteStreamingText('');
+    remoteLiveActivitiesRef.current = [];
     setRemoteLiveActivities([]);
     if (selectedConv?.id) {
       if (!isPreviewRuntime()) {
@@ -3894,11 +3955,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           throw new Error('Could not resolve active conversation');
         }
         sendConvId = conv.id;
+        const convOwnerId = resolveSharedConversationOwnerId(conv);
         void realtimeSync
           .recordOptimisticSend({
             clientMsgId: sendKey,
             conversationId: conv.id,
-            ownerId: currentOwner,
+            ownerId: convOwnerId || currentOwner,
             text: outboundText,
             surface: clientSurface,
             attachments: readyAttachments,
@@ -3907,7 +3969,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           .catch(() => {});
 
         const sendAttachments = readyAttachments.length > 0 ? readyAttachments.slice(0, 20) : undefined;
-        const convOwnerId = resolveSharedConversationOwnerId(conv);
         const sendRes = isTauriEnvironment()
           ? await invokeCommand<ChatSendResponse & { user_message_id?: string; user_seq?: number }>('chat_send_message', {
               text: outboundText,
@@ -4020,7 +4081,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           setActiveAssistantMsgId(null);
           setActiveWorkflowId(null);
 
-          const reloaded = await loadMessages(conv!.id);
+          const reloaded = await loadMessages(conv!.id, { ownerId: convOwnerId });
           if (finalStepsSnapshot.length > 0 && reloaded.length > 0) {
             const latestAsst = [...reloaded].reverse().find((item) => item.role !== 'user');
             if (latestAsst?.id && latestAsst.id !== asstId) {
@@ -4215,11 +4276,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   useEffect(() => {
     const onSent = (e: Event) => {
       const convId = (e as CustomEvent<{ convId?: string }>).detail?.convId;
-      if (convId && convId === selectedConv?.id) void loadMessages(convId);
+      if (convId && convId === selectedConv?.id) {
+        void loadMessages(convId, { ownerId: selectedConvOwnerId });
+      }
     };
     window.addEventListener(OUTBOX_SENT_EVENT, onSent);
     return () => window.removeEventListener(OUTBOX_SENT_EVENT, onSent);
-  }, [selectedConv?.id, loadMessages]);
+  }, [selectedConv?.id, selectedConvOwnerId, loadMessages]);
 
   const handleStopTurn = async () => {
     streamAbortRef.current?.abort();
@@ -5409,12 +5472,18 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   // fallback to element-level then project-level shares/access.
   const isSharedViewOnlyConv = useMemo(() => {
     if (!selectedConv?.id || observedRemoteAgent) return false;
+    const rawAccess = (selectedConv as unknown as { access?: unknown }).access;
+    const hasExplicitAccess = Boolean(
+      rawAccess && typeof rawAccess === 'object' && !Array.isArray(rawAccess)
+    );
     const convAccess = parseResourceAccess(selectedConv);
     if (convAccess) {
       if (isAccessSharedIn(convAccess)) {
         return !hasAccessCapability(convAccess, 'write', false);
       }
-      return false;
+      if (hasExplicitAccess && convAccess.kind === 'own' && !selectedConvOwnerId) {
+        return false;
+      }
     }
     const rawConv = selectedConv as unknown as { owner_id?: string; my_role?: string; my_right?: string };
     const role = String(rawConv.my_right || rawConv.my_role || '').trim().toLowerCase();
@@ -5448,7 +5517,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       }
     }
     return false;
-  }, [selectedConv, observedRemoteAgent, cloudShares, chatProjects, getConvProjectId]);
+  }, [selectedConv, selectedConvOwnerId, observedRemoteAgent, cloudShares, chatProjects, getConvProjectId]);
 
   // Live streaming/fallback polling for observed remote / CLI / cloud agents (#12):
   // when Realtime Chat Sync v1 SSE (Channel A + B) is healthy, skip aggressive 2.5s polling
@@ -7468,7 +7537,17 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               text={error}
               inFeed={false}
               onDismiss={() => setError(null)}
-              action={listFailed ? { label: tx('conversationsView.retry'), onClick: () => void loadConversations() } : undefined}
+              action={
+                selectedConv
+                  ? {
+                      label: tx('conversationsView.retry'),
+                      onClick: () =>
+                        void loadMessages(selectedConv.id, { ownerId: selectedConvOwnerId }),
+                    }
+                  : listFailed
+                    ? { label: tx('conversationsView.retry'), onClick: () => void loadConversations() }
+                    : undefined
+              }
             />
           </div>
         )}
@@ -7487,6 +7566,31 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           onScroll={(e) => setChatHeaderScrolled(e.currentTarget.scrollTop > 8)}
           loading={loadingMessages && messages.length === 0}
           emptyState={(() => {
+            // Never bounce an opened conversation (including shared-project chats with 0 messages or a load error)
+            // back to DesktopHomeScreen / Hub.
+            if (selectedConv) {
+              return (
+                <div
+                  data-testid="selected-conversation-empty"
+                  className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center"
+                >
+                  <div className="text-sm font-medium text-body truncate max-w-md">
+                    {selectedConv.title || t('chat.title')}
+                  </div>
+                  {error && (
+                    <Button
+                      size="xs"
+                      data-testid="selected-conversation-retry"
+                      onClick={() =>
+                        void loadMessages(selectedConv.id, { ownerId: selectedConvOwnerId })
+                      }
+                    >
+                      {tx('conversationsView.retry')}
+                    </Button>
+                  )}
+                </div>
+              );
+            }
             // Canonical waiting-agent reply box for Main Dashboard & Project Dashboard:
             // shows real question, who it waits on, real options/confirmations, plus custom reply.
             const renderDashboardReplyBox = (sessionId: string) => {

@@ -608,7 +608,7 @@ export function buildWorkspaceSidebarModel(
       convRec.access && typeof convRec.access === 'object' && !Array.isArray(convRec.access)
         ? (convRec.access as Record<string, unknown>)
         : null;
-    const rawOwnerId = readStr(conv, 'owner_id');
+    const rawOwnerId = readStr(convRawAccess, 'owner_id') || readStr(conv, 'owner_id');
     const ownerIsOtherUser = Boolean(rawOwnerId && (!currentUserId || rawOwnerId !== currentUserId));
     const explicitOwnAccess =
       typeof convRawAccess?.kind === 'string' &&

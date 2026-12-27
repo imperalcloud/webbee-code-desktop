@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiRequestError } from '../api';
-import { localDb, setLocalDbFallbackUserId } from '../localDb';
-import { realtimeSync } from '../realtimeSync';
+import { localConversationToUi, localDb, setLocalDbFallbackUserId, uiConversationToLocal } from '../localDb';
+import {
+  computeSafeAfterSeq,
+  isExplicitRevocationApiError,
+  realtimeSync,
+  unwrapChannelBPayload,
+} from '../realtimeSync';
+import { appendChatStreamStep } from '../../features/conversations/chatStreamSteps';
+import type { ActivityGroupEntry } from '@imperal/ui-kit/work';
 
 describe('realtimeSync — Realtime Chat Sync v1 controller (Channels A/B/C)', () => {
   beforeEach(async () => {
@@ -343,5 +350,112 @@ describe('realtimeSync — Realtime Chat Sync v1 controller (Channels A/B/C)', (
 
     unsubRev();
     unsub();
+  });
+
+  it('unwraps canonical Gateway Channel B {id, type, data} envelopes, preserves _seq, and handles tool_activity', async () => {
+    const unwrapped = unwrapChannelBPayload({
+      conversation_id: 'conv_shared_proj_2',
+      owner_id: 'imp_u_owner',
+      id: '',
+      event: 'message',
+      data: {
+        id: '1766726100000-0',
+        type: 'user_message',
+        conversation_id: 'conv_shared_proj_2',
+        owner_id: 'imp_u_owner',
+        data: {
+          user_message_id: 'msg_u_91',
+          text: 'Live message in shared project',
+          sender_id: 'imp_u_owner',
+          _seq: 7,
+        },
+      },
+    });
+    expect(unwrapped.event).toBe('user_message');
+    expect(unwrapped.id).toBe('1766726100000-0');
+    expect(unwrapped.data.user_message_id).toBe('msg_u_91');
+    expect(unwrapped.data.text).toBe('Live message in shared project');
+    expect(unwrapped.data.owner_id).toBe('imp_u_owner');
+    expect(unwrapped.data.seq).toBe(7);
+
+    const steps: ActivityGroupEntry[] = [];
+    const r1 = appendChatStreamStep(steps, 'tool_activity', {
+      call_id: 'c_ta_1',
+      tool: 'files.search',
+      status: 'running',
+      intent: 'Searching project docs',
+    });
+    expect(r1.changed).toBe(true);
+    expect(steps).toHaveLength(1);
+    expect(steps[0].kind).toBe('tool');
+    expect(steps[0].ok).toBeUndefined();
+
+    const r2 = appendChatStreamStep(steps, 'tool_activity', {
+      call_id: 'c_ta_1',
+      tool: 'files.search',
+      status: 'completed',
+      summary: '3 docs matched',
+    });
+    expect(r2.changed).toBe(true);
+    expect(steps[0].ok).toBe(true);
+    expect(steps[0].summary).toBe('3 docs matched');
+  });
+
+  it('guards sparse history via computeSafeAfterSeq, preserves owner_id precedence in localDb, and does not evict on non-revocation 403', async () => {
+    // Sparse live message (seq=12 only) must NOT skip seqs 1..11 before full history is loaded
+    expect(computeSafeAfterSeq([{ seq: 12 }], false)).toBe(0);
+    expect(computeSafeAfterSeq([{ seq: 12 }], true)).toBe(12);
+    expect(computeSafeAfterSeq([{ seq: 1 }, { seq: 2 }, { seq: 3 }], false)).toBe(3);
+
+    // Explicit vs non-revocation 403
+    expect(isExplicitRevocationApiError(new ApiRequestError(403, 'Forbidden', 'access_revoked'))).toBe(true);
+    expect(isExplicitRevocationApiError(new ApiRequestError(403, 'access_revoked by owner'))).toBe(true);
+    expect(isExplicitRevocationApiError(new ApiRequestError(403, 'Forbidden'))).toBe(false);
+
+    // Owner precedence: access.owner_id > conv.owner_id > defaultOwnerId
+    const localRow = uiConversationToLocal(
+      {
+        id: 'conv_proj_owner_1',
+        title: 'Shared Project Thread',
+        room_id: 'general',
+        room_name: 'General',
+        surface: 'desktop',
+        updated_at: '2026-12-26T06:00:00Z',
+        message_count: 2,
+        owner_id: 'imp_u_wrong',
+        access: { kind: 'shared_in', owner_id: 'imp_u_owner', right: 'view', role: 'viewer', via: 'project' },
+      },
+      'imp_u_val'
+    );
+    expect(localRow.owner_id).toBe('imp_u_owner');
+    const uiRow = localConversationToUi(localRow);
+    expect(uiRow.owner_id).toBe('imp_u_owner');
+
+    // Transient/non-revocation HTTP 403 keeps cached SQLite conversation intact (no Hub bounce)
+    await localDb.upsertConversations([localRow]);
+    await localDb.upsertMessages([
+      {
+        id: 'msg_keep_1',
+        client_msg_id: null,
+        conversation_id: 'conv_proj_owner_1',
+        owner_id: 'imp_u_owner',
+        seq: 1,
+        role: 'user',
+        content: 'Visible in shared project',
+        status: 'delivered',
+        type: 'message',
+        surface: 'desktop',
+        actor_id: 'imp_u_owner',
+        attachments_json: null,
+        meta_json: null,
+        ts: '2026-12-26T06:00:00Z',
+        optimistic_state: null,
+        raw_json: null,
+      },
+    ]);
+    vi.spyOn(api, 'getConversationMessages').mockRejectedValueOnce(new ApiRequestError(403, 'Forbidden'));
+    const kept = await realtimeSync.catchUpConversation('conv_proj_owner_1', 'imp_u_owner');
+    expect(kept.map((m) => m.id)).toEqual(['msg_keep_1']);
+    expect((await localDb.listConversations()).map((c) => c.id)).toEqual(['conv_proj_owner_1']);
   });
 });
