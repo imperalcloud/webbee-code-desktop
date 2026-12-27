@@ -31,6 +31,8 @@ pub mod macos_window;
 #[cfg(desktop)]
 pub mod mcp;
 #[cfg(desktop)]
+pub mod os_access;
+#[cfg(desktop)]
 pub mod pty;
 #[cfg(desktop)]
 pub mod tray;
@@ -156,6 +158,8 @@ pub fn run() {
             workspace::workspace_open_project,
             workspace::workspace_remove_project,
             workspace::workspace_pick_folder,
+            os_access::get_os_file_access_status,
+            os_access::open_os_file_access_settings,
             workspace::fs_list_dir,
             workspace::fs_read_file,
             workspace::fs_write_file,
@@ -196,6 +200,7 @@ pub fn run() {
             rooms::rename_conversation,
             rooms::update_conversation,
             rooms::delete_conversation,
+            rooms::delete_my_account,
             rooms::list_chat_projects,
             rooms::create_chat_project,
             rooms::update_chat_project,
@@ -242,6 +247,8 @@ pub fn run() {
             agent::set_agent_mode,
             agent::set_agent_tier,
             agent::set_agent_session_label,
+            agent::get_agent_memory_policy,
+            agent::update_agent_memory_policy,
         ])
         .setup(|app| {
             keychain::set_app_handle(app.handle().clone());
@@ -358,6 +365,7 @@ pub fn run() {
             rooms::rename_conversation,
             rooms::update_conversation,
             rooms::delete_conversation,
+            rooms::delete_my_account,
             rooms::list_chat_projects,
             rooms::create_chat_project,
             rooms::update_chat_project,

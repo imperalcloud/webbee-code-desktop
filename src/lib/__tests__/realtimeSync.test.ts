@@ -4,6 +4,7 @@ import { localConversationToUi, localDb, setLocalDbFallbackUserId, uiConversatio
 import {
   computeSafeAfterSeq,
   isExplicitRevocationApiError,
+  isValidSyncCursorId,
   realtimeSync,
   unwrapChannelBPayload,
 } from '../realtimeSync';
@@ -457,5 +458,53 @@ describe('realtimeSync — Realtime Chat Sync v1 controller (Channels A/B/C)', (
     const kept = await realtimeSync.catchUpConversation('conv_proj_owner_1', 'imp_u_owner');
     expect(kept.map((m) => m.id)).toEqual(['msg_keep_1']);
     expect((await localDb.listConversations()).map((c) => c.id)).toEqual(['conv_proj_owner_1']);
+  });
+
+  it('rejects poisoned control/entity cursor IDs (e.g. "revoked", "app/...") in Channel B unwrap and sync_cursors', async () => {
+    expect(isValidSyncCursorId('1766726000123-0')).toBe(true);
+    expect(isValidSyncCursorId('42')).toBe(true);
+    expect(isValidSyncCursorId('v2.eyJkIjp7fX0.vhFPOUgtvVvZ-VdUnLB9cg')).toBe(true);
+    expect(isValidSyncCursorId('revoked')).toBe(false);
+    expect(isValidSyncCursorId('REVOKED')).toBe(false);
+    expect(isValidSyncCursorId('app/github-connector-extension')).toBe(false);
+    expect(isValidSyncCursorId('')).toBe(false);
+
+    const tokenExpired = unwrapChannelBPayload({
+      conversation_id: 'conv_empty_1',
+      id: 'revoked',
+      event: 'message',
+      data: { id: 'revoked', type: 'token_expired', data: { reason: 'token_expired' } },
+    });
+    expect(tokenExpired.event).toBe('token_expired');
+    expect(tokenExpired.id).toBe('');
+
+    const validMsg = unwrapChannelBPayload({
+      conversation_id: 'conv_empty_1',
+      id: 'v2.eyJkIjp7fX0.sig_ok-1',
+      event: 'message',
+      data: { type: 'user_message', data: { text: 'привет', _seq: 1 } },
+    });
+    expect(validMsg.event).toBe('user_message');
+    expect(validMsg.id).toBe('v2.eyJkIjp7fX0.sig_ok-1');
+    expect(validMsg.data.seq).toBe(1);
+
+    // Existing poisoned cursor in DB must not be re-persisted during Channel C catch-up.
+    await localDb.setSyncCursor('conv:conv_poison_1', 0, 'revoked');
+    vi.spyOn(api, 'getConversationMessages').mockResolvedValueOnce([
+      {
+        id: 'msg_u_1',
+        conversation_id: 'conv_poison_1',
+        owner_id: 'imp_u_val',
+        seq: 1,
+        role: 'user',
+        content: 'привет',
+        surface: 'desktop',
+        created_at: '2026-12-27T02:38:11Z',
+      },
+    ]);
+    await realtimeSync.catchUpConversation('conv_poison_1', null);
+    const cur = await localDb.getSyncCursor('conv:conv_poison_1');
+    expect(cur?.last_seq).toBe(1);
+    expect(cur?.last_event_id).toBe('');
   });
 });

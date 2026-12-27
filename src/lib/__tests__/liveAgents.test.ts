@@ -5,9 +5,11 @@ import {
   classifyAgentLocation,
   deduplicateConnectedSessions,
   formatAgentAccessSummary,
+  isPersonalWebbeeChat,
   isSessionLocalToThisMachine,
   normalizeHostName,
   resolveAgentCategory,
+  resolveCanonicalAgentName,
   type LocalMachineContext,
   type RichLiveAgent,
 } from '../liveAgents';
@@ -305,5 +307,81 @@ describe('liveAgents — canonical categories & local-vs-cloud SSoT', () => {
       state: 'wait',
       task: 'Needs confirmation',
     });
+  });
+
+  it('enforces §9.1 folder-bound agent invariant: plain conv_* chat without a local folder is NEVER a Cloud/Desktop Agent', () => {
+    const plainDesktopChat: RichLiveAgent = {
+      id: 'conv_plain_desktop_1',
+      name: 'Webbee',
+      state: 'work',
+      category: 'desktop',
+      surface: 'desktop',
+      access: { kind: 'own', owner_id: 'imp_u_1', right: 'owner' },
+    };
+    expect(isPersonalWebbeeChat(plainDesktopChat)).toBe(true);
+
+    const folderBoundDesktopAgent: RichLiveAgent = {
+      id: 'conv_folder_agent_1',
+      label: 'Desktop Code Agent',
+      state: 'work',
+      category: 'desktop',
+      surface: 'desktop',
+      device: { cwd: '/Users/val/projects/webbee-code-desktop' },
+    };
+    expect(isPersonalWebbeeChat(folderBoundDesktopAgent)).toBe(false);
+
+    const sharedAgent: RichLiveAgent = {
+      id: 'conv_shared_agent_1',
+      label: 'Shared Reviewer',
+      state: 'work',
+      category: 'shared',
+      access: { kind: 'shared_in', owner_id: 'imp_u_other', right: 'work' },
+    };
+    expect(isPersonalWebbeeChat(sharedAgent)).toBe(false);
+  });
+
+  it('enforces §6.1 OSIIF canonical agent display name priority (live label > name/title > conversation > share > id)', () => {
+    expect(
+      resolveCanonicalAgentName(
+        {
+          id: 'marathon-imp_u_1-s98a5fd',
+          label: 'webbee-master',
+          name: 'agent:marathon-imp_u_1-s98a5fd',
+          title: 'Old Title',
+        },
+        {
+          conversationTitle: 'Conversation Title',
+          shareResourceLabel: 'Stale Share Label',
+        }
+      )
+    ).toBe('webbee-master');
+
+    expect(
+      resolveCanonicalAgentName(
+        {
+          id: 'marathon-imp_u_1-s98a5fd',
+          label: 'agent:marathon-imp_u_1-s98a5fd',
+          name: 'marathon-imp_u_1-s98a5fd',
+        },
+        {
+          conversationTitle: 'Desktop Release Lead',
+          shareResourceLabel: 'Stale Share Label',
+        }
+      )
+    ).toBe('Desktop Release Lead');
+
+    const tray = buildTrayAgentsPayload(
+      [
+        {
+          id: 'marathon-imp_u_1-s98a5fd',
+          label: 'webbee-master',
+          name: 'agent:marathon-imp_u_1-s98a5fd',
+          state: 'work',
+          category: 'terminal',
+        },
+      ],
+      THIS_MAC_CTX
+    );
+    expect(tray[0].label).toBe('webbee-master');
   });
 });

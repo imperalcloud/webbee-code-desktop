@@ -191,6 +191,11 @@ export function localConversationToUi(row: LocalConversation): ConversationInfo 
   my_right?: string;
   via?: string;
   share_id?: string;
+  created_by?: string;
+  author_id?: string;
+  author_label?: string;
+  is_running?: boolean;
+  active_run?: Record<string, unknown> | null;
   last_seq?: number;
   local_read_seq?: number;
   unread_count?: number;
@@ -212,6 +217,10 @@ export function localConversationToUi(row: LocalConversation): ConversationInfo 
     rawOwner ||
     row.owner_id ||
     undefined;
+  const activeRun =
+    raw.active_run && typeof raw.active_run === 'object' && !Array.isArray(raw.active_run)
+      ? (raw.active_run as Record<string, unknown>)
+      : undefined;
   return {
     id: row.id,
     title: row.title || (typeof raw.title === 'string' ? raw.title : ''),
@@ -242,6 +251,13 @@ export function localConversationToUi(row: LocalConversation): ConversationInfo 
     share_id:
       (typeof raw.share_id === 'string' && raw.share_id) ||
       (typeof access?.share_id === 'string' ? access.share_id : undefined),
+    created_by: typeof raw.created_by === 'string' && raw.created_by ? raw.created_by : undefined,
+    author_id: typeof raw.author_id === 'string' && raw.author_id ? raw.author_id : undefined,
+    author_label:
+      (typeof raw.author_label === 'string' && raw.author_label) ||
+      (typeof access?.author_label === 'string' ? access.author_label : undefined),
+    is_running: typeof raw.is_running === 'boolean' ? raw.is_running : undefined,
+    active_run: activeRun,
     last_seq: row.last_seq,
     local_read_seq: row.local_read_seq,
     unread_count: row.unread_count,
@@ -648,8 +664,21 @@ function memApplyConversationEvent(
       const cmid = str(data, 'client_msg_id') || null;
       const ts = str(data, 'ts') || str(data, 'updated_at') || now;
       const surface = str(data, 'surface') || 'web';
-      const senderId = str(data, 'sender_id');
+      const senderId = str(data, 'sender_id') || str(data, 'actor_id');
       const ownerId = str(data, 'owner_id') || activeFallbackUserId || '';
+      const rawMetaObj =
+        data.metadata && typeof data.metadata === 'object' && !Array.isArray(data.metadata)
+          ? { ...(data.metadata as Record<string, unknown>) }
+          : data.meta && typeof data.meta === 'object' && !Array.isArray(data.meta)
+            ? { ...(data.meta as Record<string, unknown>) }
+            : {};
+      if (!rawMetaObj.kind && str(data, 'kind')) rawMetaObj.kind = str(data, 'kind');
+      if (!rawMetaObj.actor_label && str(data, 'actor_label')) {
+        rawMetaObj.actor_label = str(data, 'actor_label');
+      }
+      if (!rawMetaObj.actor_id && senderId) rawMetaObj.actor_id = senderId;
+      if (!rawMetaObj.surface && str(data, 'surface')) rawMetaObj.surface = str(data, 'surface');
+      const metaJson = Object.keys(rawMetaObj).length > 0 ? JSON.stringify(rawMetaObj) : null;
       memUpsertMessage(store, {
         id,
         client_msg_id: cmid,
@@ -663,7 +692,7 @@ function memApplyConversationEvent(
         surface,
         actor_id: senderId,
         attachments_json: Array.isArray(data.attachments) ? JSON.stringify(data.attachments) : null,
-        meta_json: null,
+        meta_json: metaJson,
         ts,
         optimistic_state: null,
         raw_json: JSON.stringify(data),
@@ -689,6 +718,51 @@ function memApplyConversationEvent(
           updated_at: str(data, 'updated_at') || ts,
         });
       }
+      changed = true;
+    }
+  } else if (
+    eventName === 'conversation.turn_started' ||
+    eventName === 'conversation.turn_done' ||
+    eventName === 'conversation.turn_cancelled'
+  ) {
+    const cid = str(data, 'conversation_id');
+    const cur = cid ? store.conversations.get(cid) : undefined;
+    if (cid && cur) {
+      const isRunning = eventName === 'conversation.turn_started';
+      let parsedRaw: Record<string, unknown> = {};
+      if (cur.raw_json) {
+        try {
+          const obj = JSON.parse(cur.raw_json);
+          if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+            parsedRaw = obj as Record<string, unknown>;
+          }
+        } catch {
+          // ignore malformed cached raw_json
+        }
+      }
+      parsedRaw.is_running = isRunning;
+      if (isRunning) {
+        const activeRunFromData =
+          data.active_run && typeof data.active_run === 'object' && !Array.isArray(data.active_run)
+            ? (data.active_run as Record<string, unknown>)
+            : {
+                turn_id: str(data, 'turn_id') || null,
+                status: str(data, 'status') || 'running',
+                phase: str(data, 'phase') || 'thinking',
+                actor_id: str(data, 'actor_id') || str(data, 'sender_id') || null,
+                actor_label: str(data, 'actor_label') || null,
+                surface: str(data, 'surface') || null,
+                started_at: str(data, 'started_at') || str(data, 'ts') || now,
+              };
+        parsedRaw.active_run = activeRunFromData;
+      } else {
+        parsedRaw.active_run = null;
+      }
+      store.conversations.set(cid, {
+        ...cur,
+        updated_at: str(data, 'updated_at') || str(data, 'ts') || now,
+        raw_json: JSON.stringify(parsedRaw),
+      });
       changed = true;
     }
   } else if (eventName === 'conversation.message_delivered') {

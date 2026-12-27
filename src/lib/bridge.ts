@@ -201,6 +201,29 @@ export async function invokeCommand<T = unknown>(
     case 'git_log':
       return [] as GitCommitItem[] as unknown as T;
 
+    // ─── Cross-Platform OS File Access ─────────────────────────────────
+    case 'get_os_file_access_status': {
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+      const isWin = /Windows/i.test(ua);
+      const isMac = /Mac/i.test(ua);
+      const os = isWin ? 'windows' : isMac ? 'macos' : 'linux';
+      return {
+        os,
+        home_dir: isWin ? 'C:\\Users\\User' : '/Users/user',
+        home_label: '~',
+        access_level: isMac ? 'standard' : 'full',
+        home_readable: true,
+        full_disk_access: isMac ? false : null,
+        sandbox: os === 'linux' ? 'native' : null,
+        accessible_roots: isWin ? ['C:\\Users\\User', 'C:\\'] : ['~', '/'],
+        can_open_os_settings: isMac || isWin,
+        guidance_code: isMac ? 'macos_full_disk_access' : null,
+      } as unknown as T;
+    }
+
+    case 'open_os_file_access_settings':
+      return false as unknown as T;
+
     // ─── Native Local Agent Engine ─────────────────────────────────────
     case 'start_agent_turn':
       throw new Error(tx('bridge.local_agent'));

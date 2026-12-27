@@ -5,6 +5,8 @@ import {
   Cloud,
   FileDiff,
   FolderCode,
+  FolderOpen,
+  Laptop,
   ListChecks,
   MessageSquare,
   Network,
@@ -24,6 +26,7 @@ import {
   type WorkspaceUsageMetrics,
 } from '@imperal/ui-kit/workspace';
 import { AttachedResourceRow } from './AttachedResourceRow';
+import { OsFileAccessBanner } from './OsFileAccessBanner';
 import type { ActivityGroupEntry, OrchestraRoom, WorkspaceProject } from '@imperal/ui-kit/work';
 import { planItemNote } from '../lib/proofs';
 import type { ObservedRemoteAgent } from '../lib/remoteAgentSteering';
@@ -47,8 +50,10 @@ export interface AgentRightSidebarProps {
   todos?: RightSidebarTodoItem[];
   /** Canonical session usage metrics (worked, steps, tokens in/cache/out, credits) */
   usageMetrics?: WorkspaceUsageMetrics;
-  /** Local workspace folder attached to this agent (null/undefined for cloud mode) */
+  /** Local workspace folder attached to this agent (null/undefined for whole-computer or cloud mode) */
   project?: WorkspaceProject | null;
+  /** Effective access mode for this pane: `'computer'` (whole computer ~), `'folder'` (strictly confined), or `'cloud'` (cloud-only chat). */
+  workspaceMode?: 'computer' | 'folder' | 'cloud';
   running?: boolean;
   /** Optional activity steps from the latest cloud turn when no todo plan exists */
   activities?: ActivityGroupEntry[];
@@ -59,6 +64,7 @@ export interface AgentRightSidebarProps {
   /** Observed remote / cloud / CLI agent metadata when steering an external agent */
   observedRemoteAgent?: ObservedRemoteAgent | null;
   /** Actions */
+  onConnectComputer?: () => void;
   onPickFolder?: () => void;
   onDetachFolder?: () => void;
   onOpenChanges?: () => void;
@@ -82,11 +88,13 @@ export const AgentRightSidebar: React.FC<AgentRightSidebarProps> = ({
   todos = [],
   usageMetrics,
   project,
+  workspaceMode,
   running = false,
   activities = [],
   inRooms = [],
   sharedWith = [],
   observedRemoteAgent,
+  onConnectComputer,
   onPickFolder,
   onDetachFolder,
   onOpenChanges,
@@ -101,6 +109,9 @@ export const AgentRightSidebar: React.FC<AgentRightSidebarProps> = ({
 
   // Never mount drawer DOM or portal content while collapsed (avoids offscreen elements past right edge).
   if (!open) return null;
+
+  const effectiveWorkspaceMode: 'computer' | 'folder' | 'cloud' =
+    workspaceMode ?? (project ? 'folder' : 'cloud');
 
   const completedTodos = todos.filter((item) => item.status === 'completed').length;
   const progressPct = todos.length > 0 ? Math.round((completedTodos / todos.length) * 100) : 0;
@@ -256,18 +267,24 @@ export const AgentRightSidebar: React.FC<AgentRightSidebarProps> = ({
       )}
 
       {/* 3. Workspace & Local Tools */}
-      {!observedRemoteAgent && (onPickFolder || project) && (
+      {!observedRemoteAgent && (onPickFolder || onConnectComputer || project) && (
         <WorkspaceSummarySection
           data-testid="right-sidebar-workspace"
           heading={
             <span className="inline-flex items-center gap-1.5 min-w-0">
-              {project ? (
+              {effectiveWorkspaceMode === 'folder' ? (
                 <FolderCode className="h-3.5 w-3.5 shrink-0" />
+              ) : effectiveWorkspaceMode === 'computer' ? (
+                <Laptop className="h-3.5 w-3.5 shrink-0" />
               ) : (
                 <Radio className="h-3.5 w-3.5 shrink-0" />
               )}
               <span className="truncate">
-                {project ? tx('rightSidebar.workspace_local') : tx('rightSidebar.workspace_cloud')}
+                {effectiveWorkspaceMode === 'folder'
+                  ? tx('rightSidebar.workspace_local')
+                  : effectiveWorkspaceMode === 'computer'
+                    ? tx('osAccess.whole_computer')
+                    : tx('osAccess.cloud_only_label')}
               </span>
             </span>
           }
@@ -282,21 +299,24 @@ export const AgentRightSidebar: React.FC<AgentRightSidebarProps> = ({
                     icon={<FolderCode className="h-3.5 w-3.5 shrink-0" />}
                     label={project.name}
                     sublabel={project.path}
-                    title={onPickFolder ? tx('rightSidebar.change_folder') : project.path}
+                    title={onPickFolder ? tx('osAccess.change_folder') : project.path}
                     onSelect={onPickFolder}
                     onDetach={onDetachFolder}
                     detachDisabled={running}
-                    detachLabel={tx('rightSidebar.detach_folder')}
+                    detachLabel={tx('osAccess.remove_folder_limit')}
                     detachTestId="right-sidebar-detach-folder-btn"
                     confirmDetach={{
-                      title: tx('rightSidebar.detach_warning_title'),
-                      body: tx('rightSidebar.detach_warning_body'),
-                      confirmLabel: tx('rightSidebar.detach_confirm'),
+                      title: tx('osAccess.remove_folder_limit_title'),
+                      body: tx('osAccess.remove_folder_limit_body'),
+                      confirmLabel: tx('osAccess.remove_folder_limit_confirm'),
                       cancelLabel: tx('conversationsView.cancel'),
                       confirmTestId: 'right-sidebar-detach-confirm',
                       confirmYesTestId: 'right-sidebar-detach-confirm-yes',
                     }}
                   />
+                  <p className="text-2xs text-muted leading-relaxed">
+                    {tx('osAccess.folder_restricted_desc')}
+                  </p>
                   {(onOpenChanges || onToggleTerminal) && (
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {onOpenChanges && (
@@ -318,17 +338,56 @@ export const AgentRightSidebar: React.FC<AgentRightSidebarProps> = ({
                     </div>
                   )}
                 </>
+              ) : effectiveWorkspaceMode === 'computer' ? (
+                <>
+                  <p className="text-2xs text-muted leading-relaxed">
+                    {tx('osAccess.whole_computer_desc')}
+                  </p>
+                  <OsFileAccessBanner variant="compact" />
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {onPickFolder && (
+                      <Button size="xs" variant="primary" fullWidth={!onToggleTerminal} onClick={onPickFolder}>
+                        <FolderOpen className="h-3.5 w-3.5" />
+                        <span>{tx('osAccess.restrict_to_folder')}</span>
+                      </Button>
+                    )}
+                    {onToggleTerminal && (
+                      <Button size="xs" onClick={onToggleTerminal}>
+                        <TerminalIcon className="h-3 w-3" />
+                        <span>
+                          {terminalOpen
+                            ? tx('rightSidebar.hide_terminal')
+                            : tx('localAgentPane.terminal')}
+                        </span>
+                      </Button>
+                    )}
+                  </div>
+                </>
               ) : (
                 <>
                   <p className="text-2xs text-muted leading-relaxed">
-                    {tx('agentControl.attach_explain_body')}
+                    {tx('osAccess.connect_this_computer_desc')}
                   </p>
-                  {onPickFolder && (
-                    <Button size="xs" variant="primary" fullWidth onClick={onPickFolder}>
-                      <FolderCode className="h-3.5 w-3.5" />
-                      <span>{tx('agentControl.choose_folder_btn')}</span>
-                    </Button>
-                  )}
+                  <div className="flex flex-col gap-1.5">
+                    {onConnectComputer && (
+                      <Button
+                        size="xs"
+                        variant="primary"
+                        fullWidth
+                        data-testid="right-sidebar-connect-computer-btn"
+                        onClick={onConnectComputer}
+                      >
+                        <Laptop className="h-3.5 w-3.5" />
+                        <span>{tx('osAccess.connect_this_computer')}</span>
+                      </Button>
+                    )}
+                    {onPickFolder && (
+                      <Button size="xs" fullWidth onClick={onPickFolder}>
+                        <FolderOpen className="h-3.5 w-3.5" />
+                        <span>{tx('osAccess.restrict_to_folder')}</span>
+                      </Button>
+                    )}
+                  </div>
                 </>
               )}
             </div>

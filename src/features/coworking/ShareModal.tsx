@@ -35,6 +35,17 @@ import { useI18n } from '../../lib/ui-helpers';
 import { api } from '../../lib/api';
 import { tx } from '../../lib/i18n';
 import { isLocalOnlyAgentId } from '../conversations/agentSessionsStore';
+import {
+  defaultMemoryAccessForShare,
+  enforceMemoryAccessInvariants,
+  extractShareMemoryAccessPolicy,
+  makePresetMemoryAccessPolicy,
+  SHARE_BILLING_MODES,
+  validateMemoryAccessPolicy,
+  type MemoryAccessPolicy,
+  type ShareBillingMode,
+} from '../../lib/memoryAccessPolicy';
+import { MemoryAccessPolicyPicker } from '../../components/MemoryAccessPolicyPicker';
 import { hasAccessCapability, type AccessRight, type ResourceAccess } from '../../lib/accessContract';
 import { Button, Checkbox, Chip, IconButton, Input, ListRow, SegmentedControl, Select } from '@imperal/ui-kit/controls';
 
@@ -129,6 +140,13 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const [selectedRoleName, setSelectedRoleName] = useState<string>('');
   const [accountScopes, setAccountScopes] = useState<AccountShareScope[]>(['conversation', 'project']);
   const [accountBudgetTokens, setAccountBudgetTokens] = useState<string>('0');
+  const [billingMode, setBillingMode] = useState<ShareBillingMode>('owner_wallet');
+  const [memoryPolicy, setMemoryPolicy] = useState<MemoryAccessPolicy>(() =>
+    defaultMemoryAccessForShare({ resourceType: 'conversation', granteeKind: 'user', right: 'work' })
+  );
+  const [memoryTouched, setMemoryTouched] = useState(false);
+  const [editingMemoryShareId, setEditingMemoryShareId] = useState<string | null>(null);
+  const [editingMemoryPolicy, setEditingMemoryPolicy] = useState<MemoryAccessPolicy | null>(null);
   const [canDelegate, setCanDelegate] = useState(false);
   const [busy, setBusy] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -145,8 +163,23 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     setManualAgentIdOpen(false);
     setSelectedAgentId('');
     setGranteeInput('');
+    setBillingMode('owner_wallet');
+    setMemoryTouched(false);
+    setEditingMemoryShareId(null);
+    setEditingMemoryPolicy(null);
     setError(null);
   }, [target?.resource_id, target?.resource_type]);
+
+  useEffect(() => {
+    if (!target || memoryTouched) return;
+    setMemoryPolicy(
+      defaultMemoryAccessForShare({
+        resourceType: target.resource_type,
+        granteeKind,
+        right,
+      })
+    );
+  }, [target?.resource_type, target?.resource_id, granteeKind, right, memoryTouched]);
 
   const isAccountTarget = target?.resource_type === 'account';
   useEffect(() => {
@@ -272,6 +305,8 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const isGranteeUnsyncedLocalAgent =
     granteeKind === 'agent' && isLocalOnlyAgentId(resolvedGranteeId);
 
+  const memoryValidation = validateMemoryAccessPolicy(memoryPolicy);
+
   const canSubmit =
     !busy &&
     canCreateAnyShare &&
@@ -279,12 +314,17 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     !isTargetUnsyncedLocalAgent &&
     !isGranteeUnsyncedLocalAgent &&
     resolvedGranteeId.length > 0 &&
+    memoryValidation.ok &&
     (!isAccountTarget || accountScopes.length > 0) &&
     (granteeKind === 'agent' || resolvedGranteeId.includes('@') || resolvedGranteeId.startsWith('imp_'));
 
   const handleCreate = async () => {
     if (isTargetUnsyncedLocalAgent || isGranteeUnsyncedLocalAgent) {
       setError(tx('conversationsView.agent_sync_required_for_share'));
+      return;
+    }
+    if (!memoryValidation.ok) {
+      setError(tx('memoryPolicy.opt.repo_keys_required'));
       return;
     }
     if (!canSubmit) return;
@@ -313,14 +353,20 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     }
     setBusy(true);
 
-    const constraints: Record<string, unknown> = {};
+    const normalizedMemoryPolicy = enforceMemoryAccessInvariants(memoryPolicy);
+    const constraints: Record<string, unknown> = {
+      memory_access: normalizedMemoryPolicy,
+      billing_mode: billingMode,
+    };
     if (selectedAgencyId) constraints.agency_id = selectedAgencyId;
     if (selectedRoleName) constraints.role = selectedRoleName;
     if (canDelegate) constraints.can_delegate = true;
+    const parsedBudget = Number.parseInt(accountBudgetTokens.trim(), 10);
     if (isAccountTarget) {
       constraints.scopes = accountScopes;
-      const parsedBudget = Number.parseInt(accountBudgetTokens.trim(), 10);
       constraints.budget_tokens_month = Number.isFinite(parsedBudget) && parsedBudget > 0 ? parsedBudget : 0;
+    } else if (billingMode === 'member_cap') {
+      constraints.budget_tokens_month = Number.isFinite(parsedBudget) && parsedBudget > 0 ? parsedBudget : null;
     }
 
     const targetOwnerId = (target.owner_id || target.access?.owner_id || '').trim() || undefined;
@@ -332,7 +378,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       grantee_id: resolvedGranteeId,
       grantee_label: resolvedGranteeLabel,
       right,
-      constraints: Object.keys(constraints).length > 0 ? constraints : null,
+      constraints,
       expires_at: computeExpiryIso(expiryPreset),
       ...(targetOwnerId ? { owner_id: targetOwnerId } : {}),
     });
@@ -348,6 +394,36 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     onShareCreated(res.share, res.mode);
     setGranteeInput('');
     setSelectedAgentId('');
+    setMemoryTouched(false);
+  };
+
+  const handleSaveShareMemory = async (share: CloudShareRecord, nextPolicy: MemoryAccessPolicy) => {
+    const check = validateMemoryAccessPolicy(nextPolicy);
+    if (!check.ok) {
+      setError(tx('memoryPolicy.opt.repo_keys_required'));
+      return;
+    }
+    const normalized = enforceMemoryAccessInvariants(nextPolicy);
+    const nextConstraints: Record<string, unknown> = {
+      ...(share.constraints && typeof share.constraints === 'object' ? share.constraints : {}),
+      memory_access: normalized,
+    };
+    setUpdatingId(share.id);
+    setError(null);
+    const res = await updateCloudShare(share.id, { constraints: nextConstraints });
+    setUpdatingId(null);
+    if (res.mode === 'error') {
+      setError(res.error || tx('shareModal.failed_to_update_rights_on'));
+      return;
+    }
+    const updated: CloudShareRecord = res.share || {
+      ...share,
+      constraints: nextConstraints,
+      updated_at: new Date().toISOString(),
+    };
+    onShareUpdated(updated, res.mode);
+    setEditingMemoryShareId(null);
+    setEditingMemoryPolicy(null);
   };
 
   const handleChangeRight = async (share: CloudShareRecord, nextRight: ShareRight) => {
@@ -744,6 +820,20 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         </div>
         )}
 
+        {/* Memory Access Policy (§2.1 — strict opt-in & automatic invariant enforcement) */}
+        {canCreateAnyShare && (
+          <MemoryAccessPolicyPicker
+            value={memoryPolicy}
+            onChange={(next) => {
+              setMemoryTouched(true);
+              setMemoryPolicy(next);
+            }}
+            disabled={busy}
+            recommendProjectOnly={target.resource_type === 'project' && granteeKind === 'user' && right !== 'view'}
+            testIdPrefix="share-memory-access"
+          />
+        )}
+
         {/* Account-level canonical scopes & monthly budget (denied by default per gateway contract) */}
         {canCreateAnyShare && isAccountTarget && (
           <div className="surface border p-3 flex flex-col gap-2.5" data-testid="share-account-scopes-section">
@@ -866,6 +956,39 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             </div>
           )}
 
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t divide-hairline">
+            <span className="text-xs font-medium text-body">
+              {tx('shareModal.billing_mode_label')}
+            </span>
+            <SegmentedControl<ShareBillingMode>
+              size="xs"
+              aria-label={tx('shareModal.billing_mode_label')}
+              options={SHARE_BILLING_MODES.map((m) => ({
+                value: m,
+                label: tx(`shareModal.billing_mode.${m}`),
+              }))}
+              value={billingMode}
+              onValueChange={setBillingMode}
+            />
+          </div>
+
+          {!isAccountTarget && billingMode === 'member_cap' && (
+            <label className="flex flex-col gap-1 text-xs text-muted">
+              <span>{tx('shareModal.account_budget_label')}</span>
+              <Input
+                type="number"
+                min={0}
+                step={1000}
+                size="sm"
+                data-testid="share-member-cap-budget-input"
+                value={accountBudgetTokens}
+                onChange={(e) => setAccountBudgetTokens(e.target.value)}
+                placeholder="0"
+              />
+              <span className="text-2xs text-subtle">{tx('shareModal.account_budget_hint')}</span>
+            </label>
+          )}
+
           <label className="flex items-center gap-2 text-xs text-muted cursor-pointer select-none">
             <Checkbox
               checked={canDelegate}
@@ -896,12 +1019,16 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             </div>
           ) : (
             <div className="flex flex-col gap-1.5 max-h-52 overflow-y-auto pr-0.5">
-              {resourceShares.map((s) => (
+              {resourceShares.map((s) => {
+                const shareMem = extractShareMemoryAccessPolicy(s.constraints) ?? makePresetMemoryAccessPolicy('none');
+                const isEditingMem = editingMemoryShareId === s.id && editingMemoryPolicy !== null;
+                return (
                 <div
                   key={s.id}
                   data-testid={`share-recipient-row-${s.id}`}
-                  className="flex flex-wrap items-center justify-between gap-2 surface border px-3 py-2"
+                  className="flex flex-col gap-2 surface border px-3 py-2"
                 >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="h-7 w-7 surface border flex items-center justify-center shrink-0 text-body">
                       {s.grantee_kind === 'agent' ? (
@@ -919,6 +1046,12 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                             ? tx('shareModal.agent')
                             : tx('shareModal.human')}
                         </span>
+                        <span
+                          className="text-2xs px-1.5 py-0.5 surface border text-muted shrink-0"
+                          data-testid={`share-recipient-memory-badge-${s.id}`}
+                        >
+                          {tx(`memoryPolicy.mode.${shareMem.mode}`)}
+                        </span>
                         {s.direction === 'incoming' && (
                           <span className="badge badge-primary text-2xs py-0.5 shrink-0">
                             {tx('shareModal.shared_with_you')}
@@ -933,6 +1066,25 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {canManageShares && s.direction !== 'incoming' && (
+                      <Button
+                        size="xs"
+                        variant={isEditingMem ? 'primary' : 'ghost'}
+                        data-testid={`share-edit-memory-btn-${s.id}`}
+                        disabled={updatingId === s.id}
+                        onClick={() => {
+                          if (isEditingMem) {
+                            setEditingMemoryShareId(null);
+                            setEditingMemoryPolicy(null);
+                          } else {
+                            setEditingMemoryShareId(s.id);
+                            setEditingMemoryPolicy(shareMem);
+                          }
+                        }}
+                      >
+                        {tx('memoryPolicy.title')}
+                      </Button>
+                    )}
                     {!linkDoorMissing && s.direction !== 'incoming' && s.grantee_kind !== 'agent' && (s.status === 'pending' || s.status === 'active' || !s.status) && (
                       <Button
                         onClick={() => void copyPersonLink(s)}
@@ -972,8 +1124,42 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                       />
                     )}
                   </div>
+                  </div>
+                  {isEditingMem && editingMemoryPolicy && (
+                    <div className="pt-2 border-t divide-hairline flex flex-col gap-2" data-testid={`share-edit-memory-panel-${s.id}`}>
+                      <MemoryAccessPolicyPicker
+                        value={editingMemoryPolicy}
+                        onChange={setEditingMemoryPolicy}
+                        disabled={updatingId === s.id}
+                        compact
+                        testIdPrefix={`share-row-memory-${s.id}`}
+                      />
+                      <div className="flex items-center justify-end gap-1.5">
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => {
+                            setEditingMemoryShareId(null);
+                            setEditingMemoryPolicy(null);
+                          }}
+                        >
+                          {tx('shareModal.cancel')}
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="primary"
+                          data-testid={`share-save-memory-btn-${s.id}`}
+                          disabled={updatingId === s.id || !validateMemoryAccessPolicy(editingMemoryPolicy).ok}
+                          onClick={() => void handleSaveShareMemory(s, editingMemoryPolicy)}
+                        >
+                          {tx('memoryPolicy.save')}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

@@ -6,5 +6,17 @@
     <string>Webbee Desktop requires microphone access for voice interactions and speech-to-text input.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Webbee Desktop uses speech recognition for hands-free voice commands and dictation.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Webbee Desktop needs access to your Desktop folder when you ask the local agent to inspect or edit files there.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Webbee Desktop needs access to your Documents folder when you ask the local agent to read or update files there.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Webbee Desktop needs access to your Downloads folder when you ask the local agent to work with downloaded files.</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>Webbee Desktop needs access to removable drives when you ask the local agent to work with files on external storage.</string>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>Webbee Desktop needs access to network volumes when you ask the local agent to work with shared folders.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Webbee Desktop uses Apple Events for native macOS folder selection and system integrations.</string>
 </dict>
 </plist>

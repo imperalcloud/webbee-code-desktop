@@ -498,6 +498,72 @@ fn run_migrations(conn: &Connection) -> Result<(), String> {
         )
         .map_err(|e| format!("Failed to run SQLite migration v1: {}", e))?;
     }
+    sanitize_poisoned_sync_cursors(conn)?;
+    Ok(())
+}
+
+/// Validates canonical Gateway SSE cursor IDs for Channel A (`hub:conversations`)
+/// and Channel B (`conv:{id}`). Accepts:
+/// - Signed Gateway v2 cursor: `v2.<payload>.<sig>` (ASCII `[A-Za-z0-9._-]`, <= 512 bytes)
+/// - Redis Stream ID: `<digits>-<digits>`
+/// - Pure numeric SSE event ID: `<digits>` (1..=20 digits)
+/// Strictly rejects control/sentinel strings (`"revoked"`, `"error"`, etc.) and
+/// business entity IDs (e.g., `"app/github-connector-extension"`, `"conv_..."`).
+pub fn is_valid_sync_cursor_id(raw: &str) -> bool {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 512 || s.contains('\0') {
+        return false;
+    }
+    if s.eq_ignore_ascii_case("revoked") {
+        return false;
+    }
+    if let Some(rest) = s.strip_prefix("v2.") {
+        if rest.is_empty()
+            || !s
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        {
+            return false;
+        }
+        let mut parts = rest.split('.');
+        let p1 = parts.next().unwrap_or("");
+        let p2 = parts.next().unwrap_or("");
+        return !p1.is_empty() && !p2.is_empty() && parts.all(|p| !p.is_empty());
+    }
+    if let Some((a, b)) = s.split_once('-') {
+        return !b.contains('-')
+            && (1..=20).contains(&a.len())
+            && (1..=10).contains(&b.len())
+            && a.bytes().all(|c| c.is_ascii_digit())
+            && b.bytes().all(|c| c.is_ascii_digit());
+    }
+    (1..=20).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// Self-heal any previously persisted invalid `sync_cursors.last_event_id` values
+/// (e.g. `"revoked"` from Gateway token_expired control frames or `"app/..."` business IDs).
+fn sanitize_poisoned_sync_cursors(conn: &Connection) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare("SELECT scope_key, last_event_id FROM sync_cursors WHERE last_event_id != ''")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?;
+    let mut poisoned_keys: Vec<String> = Vec::new();
+    for row in rows {
+        let (key, eid) = row.map_err(|e| e.to_string())?;
+        if !is_valid_sync_cursor_id(&eid) {
+            poisoned_keys.push(key);
+        }
+    }
+    drop(stmt);
+    for key in poisoned_keys {
+        conn.execute(
+            "UPDATE sync_cursors SET last_event_id = '' WHERE scope_key = ?1",
+            params![key],
+        )
+        .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -1976,10 +2042,16 @@ impl UserDb {
                  FROM sync_cursors WHERE scope_key = ?1",
                 params![scope_key.trim()],
                 |row| {
+                    let raw_eid: String = row.get(2)?;
+                    let clean_eid = if is_valid_sync_cursor_id(&raw_eid) {
+                        raw_eid.trim().to_string()
+                    } else {
+                        String::new()
+                    };
                     Ok(LocalSyncCursor {
                         scope_key: row.get(0)?,
                         last_seq: row.get(1)?,
-                        last_event_id: row.get(2)?,
+                        last_event_id: clean_eid,
                         updated_at: row.get(3)?,
                     })
                 },
@@ -1998,6 +2070,17 @@ impl UserDb {
         if key.is_empty() {
             return Err("scope_key must not be empty".to_string());
         }
+        let clean_eid = {
+            let trimmed = last_event_id.trim();
+            if is_valid_sync_cursor_id(trimmed) {
+                trimmed
+            } else {
+                ""
+            }
+        };
+        if last_seq <= 0 && clean_eid.is_empty() {
+            return Ok(());
+        }
         let now = now_iso_millis();
         self.conn
             .execute(
@@ -2007,7 +2090,7 @@ impl UserDb {
                     last_seq = MAX(sync_cursors.last_seq, excluded.last_seq),
                     last_event_id = CASE WHEN excluded.last_event_id != '' THEN excluded.last_event_id ELSE sync_cursors.last_event_id END,
                     updated_at = excluded.updated_at",
-                params![key, last_seq, last_event_id.trim(), now],
+                params![key, last_seq, clean_eid, now],
             )
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -2135,7 +2218,7 @@ impl UserDb {
             "conversation.message_created" => {
                 // Canonical payload: { conversation_id, owner_id, turn_id, user_message_id,
                 // client_msg_id, role, text, preview, surface, sender_id, user_seq,
-                // attachments_count, ts }
+                // attachments_count, ts, kind?, actor_label?, metadata? }
                 let cid = str_field(data, "conversation_id");
                 if !cid.is_empty() {
                     let owner_id = str_field(data, "owner_id");
@@ -2148,6 +2231,7 @@ impl UserDb {
                     let sender_id = str_field(data, "sender_id");
                     let seq = data.get("user_seq").and_then(|v| v.as_i64()).unwrap_or(0);
                     let ts = non_empty_or(str_field(data, "ts"), &now_iso_millis());
+                    let meta_json = build_message_meta_json(data, &sender_id);
 
                     let reconciled = if let Some(ref cmid) = client_msg_id {
                         if !msg_id.is_empty() {
@@ -2169,11 +2253,11 @@ impl UserDb {
                             role,
                             content: text,
                             status: "delivered".to_string(),
-                            msg_type: "message".to_string(),
+                            msg_type: non_empty_or(str_field(data, "kind"), "message"),
                             surface: surface.clone(),
-                            actor_id: sender_id.clone(),
+                            actor_id: non_empty_or(sender_id.clone(), &str_field(data, "actor_id")),
                             attachments_json: None,
-                            meta_json: None,
+                            meta_json,
                             ts: ts.clone(),
                             optimistic_state: None,
                             raw_json: Some(data.to_string()),
@@ -2295,11 +2379,11 @@ impl UserDb {
                             role,
                             content: content.clone(),
                             status: "delivered".to_string(),
-                            msg_type: "message".to_string(),
+                            msg_type: non_empty_or(str_field(data, "kind"), "message"),
                             surface: surface.clone(),
-                            actor_id: sender_id.clone(),
+                            actor_id: non_empty_or(sender_id.clone(), &str_field(data, "actor_id")),
                             attachments_json,
-                            meta_json: None,
+                            meta_json: build_message_meta_json(data, &sender_id),
                             ts: ts.clone(),
                             optimistic_state: None,
                             raw_json: Some(data.to_string()),
@@ -2318,6 +2402,45 @@ impl UserDb {
                     applied = true;
                 }
             }
+            "conversation.turn_started" => {
+                if let Some(cid) = data
+                    .get("conversation_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let run_obj = data
+                        .get("active_run")
+                        .filter(|v| v.is_object())
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            serde_json::json!({
+                                "turn_id": data.get("turn_id").cloned().unwrap_or(Value::Null),
+                                "status": data.get("status").cloned().unwrap_or(Value::String("running".to_string())),
+                                "phase": data.get("phase").cloned().unwrap_or(Value::Null),
+                                "actor_id": data.get("actor_id").cloned().unwrap_or(Value::Null),
+                                "actor_label": data.get("actor_label").cloned().unwrap_or(Value::Null),
+                                "surface": data.get("surface").cloned().unwrap_or(Value::Null),
+                                "started_at": data.get("started_at").or_else(|| data.get("ts")).cloned().unwrap_or(Value::Null),
+                            })
+                        });
+                    if self.set_conversation_live_run(cid, true, Some(run_obj))? {
+                        applied = true;
+                    }
+                }
+            }
+            "conversation.turn_done" | "conversation.turn_cancelled" => {
+                if let Some(cid) = data
+                    .get("conversation_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    if self.set_conversation_live_run(cid, false, None)? {
+                        applied = true;
+                    }
+                }
+            }
             "access_revoked" => {
                 if let Some(cid) = data
                     .get("conversation_id")
@@ -2332,7 +2455,10 @@ impl UserDb {
             _ => {}
         }
 
-        if let Some(eid) = event_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(eid) = event_id
+            .map(str::trim)
+            .filter(|s| is_valid_sync_cursor_id(s))
+        {
             let scope = if ev == "user_message" || ev == "access_revoked" {
                 let cid = str_field(data, "conversation_id");
                 if !cid.is_empty() {
@@ -2353,6 +2479,43 @@ impl UserDb {
         }
 
         Ok(applied)
+    }
+
+    fn set_conversation_live_run(
+        &mut self,
+        conv_id: &str,
+        is_running: bool,
+        active_run: Option<Value>,
+    ) -> Result<bool, String> {
+        let Some(conv) = self.get_conversation(conv_id)? else {
+            return Ok(false);
+        };
+        let mut raw_obj = conv
+            .raw_json
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .filter(|v| v.is_object())
+            .unwrap_or_else(|| serde_json::json!({}));
+        if let Some(map) = raw_obj.as_object_mut() {
+            map.insert("is_running".to_string(), Value::Bool(is_running));
+            match active_run {
+                Some(run) => {
+                    map.insert("active_run".to_string(), run);
+                }
+                None => {
+                    map.insert("active_run".to_string(), Value::Null);
+                }
+            }
+        }
+        let raw_str = raw_obj.to_string();
+        let affected = self
+            .conn
+            .execute(
+                "UPDATE conversations SET raw_json = ?2 WHERE id = ?1",
+                params![conv_id, raw_str],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(affected > 0)
     }
 
     fn bump_conversation_on_message(
@@ -2560,6 +2723,47 @@ fn non_empty_or(s: String, fallback: &str) -> String {
         fallback.to_string()
     } else {
         s
+    }
+}
+
+/// Preserves steering/poke attribution metadata (`kind`, `actor_label`, `actor_id`, `surface`)
+/// alongside any structured `metadata`/`meta` object so the chat feed renders attribution badges (§5).
+fn build_message_meta_json(data: &Value, fallback_actor_id: &str) -> Option<String> {
+    let mut map = data
+        .get("metadata")
+        .or_else(|| data.get("meta"))
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+
+    for key in ["kind", "actor_label", "surface"] {
+        if !map.contains_key(key) {
+            let val = str_field(data, key);
+            if !val.is_empty() {
+                map.insert(key.to_string(), Value::String(val));
+            }
+        }
+    }
+    if !map.contains_key("actor_id") {
+        let actor = opt_str_field(data, "actor_id")
+            .or_else(|| opt_str_field(data, "sender_id"))
+            .or_else(|| {
+                let clean = fallback_actor_id.trim();
+                if clean.is_empty() {
+                    None
+                } else {
+                    Some(clean.to_string())
+                }
+            });
+        if let Some(a) = actor {
+            map.insert("actor_id".to_string(), Value::String(a));
+        }
+    }
+
+    if map.is_empty() {
+        None
+    } else {
+        serde_json::to_string(&Value::Object(map)).ok()
     }
 }
 
@@ -3274,6 +3478,74 @@ mod tests {
             .unwrap());
         assert!(db.get_conversation("conv_rt_1").unwrap().is_none());
         assert!(db.list_messages("conv_rt_1", None, Some(50)).unwrap().is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sync_cursor_validation_and_self_healing_purges_poisoned_ids() {
+        assert!(is_valid_sync_cursor_id("1766726000123-0"));
+        assert!(is_valid_sync_cursor_id("42"));
+        assert!(is_valid_sync_cursor_id("v2.eyJkIjp7fX0.vhFPOUgtvVvZ-VdUnLB9cg"));
+        assert!(!is_valid_sync_cursor_id("revoked"));
+        assert!(!is_valid_sync_cursor_id("REVOKED"));
+        assert!(!is_valid_sync_cursor_id("app/github-connector-extension"));
+        assert!(!is_valid_sync_cursor_id("conv_6b12d887244e4b28969a1f"));
+        assert!(!is_valid_sync_cursor_id(""));
+
+        let root = std::env::temp_dir().join(format!(
+            "webbee_local_db_cursor_heal_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut db = UserDb::open_in(&root, "imp_u_cursor").unwrap();
+
+        // Direct set_sync_cursor must refuse poisoned IDs while accepting valid ones.
+        db.set_sync_cursor("conv:c1", 0, "revoked").unwrap();
+        assert!(db.get_sync_cursor("conv:c1").unwrap().is_none());
+
+        db.set_sync_cursor("conv:c2", 5, "v2.eyJkIjp7fX0.sig_ok-1").unwrap();
+        db.set_sync_cursor("conv:c2", 6, "revoked").unwrap();
+        let c2 = db.get_sync_cursor("conv:c2").unwrap().unwrap();
+        assert_eq!(c2.last_seq, 6);
+        assert_eq!(c2.last_event_id, "v2.eyJkIjp7fX0.sig_ok-1");
+
+        // Simulate legacy poisoned rows already stored in SQLite before the fix.
+        db.conn
+            .execute(
+                "INSERT INTO sync_cursors (scope_key, last_seq, last_event_id, updated_at)
+                 VALUES ('conv:poisoned_1', 0, 'revoked', '2026-12-27T02:23:34.072Z'),
+                        ('hub:conversations', 0, 'app/github-connector-extension', '2026-12-27T02:14:40.440Z')",
+                [],
+            )
+            .unwrap();
+        drop(db);
+
+        // Re-opening must self-heal poisoned rows while preserving valid cursors.
+        let healed = UserDb::open_in(&root, "imp_u_cursor").unwrap();
+        assert_eq!(
+            healed
+                .get_sync_cursor("conv:poisoned_1")
+                .unwrap()
+                .unwrap()
+                .last_event_id,
+            ""
+        );
+        assert_eq!(
+            healed
+                .get_sync_cursor("hub:conversations")
+                .unwrap()
+                .unwrap()
+                .last_event_id,
+            ""
+        );
+        assert_eq!(
+            healed
+                .get_sync_cursor("conv:c2")
+                .unwrap()
+                .unwrap()
+                .last_event_id,
+            "v2.eyJkIjp7fX0.sig_ok-1"
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

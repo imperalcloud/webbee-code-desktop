@@ -38,6 +38,7 @@ import {
   makeItemKey,
   makeOrderScopeKey,
   makeProjectGroupKey,
+  matchesWorkspaceSelection,
   reorderIds,
   toggleProjectClosed,
   toggleProjectGroupClosed,
@@ -654,12 +655,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
 
   const renderItemRow = (item: WorkspaceSidebarItem, _scopeKey: string, scopeIds: string[]) => {
     const itemKey = makeItemKey(item.kind, item.id);
-    const isActive =
-      Boolean(selection) &&
-      (selection?.id === item.id ||
-        Boolean(item.conversationId && selection?.id === item.conversationId)) &&
-      (selection?.kind === item.kind ||
-        Boolean(item.backingKind && selection?.kind === item.backingKind));
+    const isActive = matchesWorkspaceSelection(item, selection);
     const idxInScope = scopeIds.indexOf(item.id);
     const originZoneId = item.projectId
       ? `project:${item.projectId}`
@@ -708,6 +704,8 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
           ? <WorkspaceMonitorIcon size={14} />
           : <WorkspaceCloudIcon size={14} />
         : undefined;
+    const authorTooltipSuffix =
+      item.kind === 'chat' && item.authorLabel ? item.authorLabel : '';
     const rowTypeTooltip =
       effectiveKind === 'agent'
         ? `${itemTypeTooltip('agent')} · ${
@@ -717,9 +715,9 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                 ? tx('workspace.sidebar.env_local')
                 : tx('workspace.sidebar.env_cloud')
           }${item.waitingQuestion ? ` · ${tx('unifiedSessionsHub.needs_you')}` : ''}`
-        : sharedTooltipSuffix
-          ? `${itemTypeTooltip(item.kind)} · ${sharedTooltipSuffix}`
-          : itemTypeTooltip(item.kind);
+        : [itemTypeTooltip(item.kind), authorTooltipSuffix, sharedTooltipSuffix]
+            .filter(Boolean)
+            .join(' · ');
     const rowUnseenTooltip =
       item.signal === 'attention' || item.waitingQuestion
         ? tx('unifiedSessionsHub.needs_you')
@@ -1381,7 +1379,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                 </Button>
               )}
               {onShareItem && canManageShares && (item.kind === 'chat' || item.kind === 'agent') && (() => {
-                const shareDisabled = item.kind === 'agent' && item.cloudId === null;
+                const shareDisabled = effectiveKind === 'agent' && item.cloudId === null;
                 const disabledHint = shareDisabled ? tx('conversationsView.agent_sync_required_for_share') : undefined;
                 return (
                   <Button

@@ -250,7 +250,10 @@ fn normalize_path_lexical(path: &Path) -> PathBuf {
 }
 
 pub fn resolve_within_workspace(root: &str, target: &str) -> Result<PathBuf, String> {
-    let root_path = fs::canonicalize(root).map_err(|e| format!("Workspace not found: {}", e))?;
+    let root_canon = fs::canonicalize(root).map_err(|e| format!("Workspace not found: {}", e))?;
+    let root_path = PathBuf::from(crate::os_access::strip_windows_verbatim_prefix(
+        &root_canon.to_string_lossy(),
+    ));
     let raw = Path::new(target);
     let candidate = if raw.is_absolute() {
         raw.to_path_buf()
@@ -258,13 +261,19 @@ pub fn resolve_within_workspace(root: &str, target: &str) -> Result<PathBuf, Str
         root_path.join(raw)
     };
     let resolved = if candidate.exists() {
-        fs::canonicalize(&candidate).map_err(|e| format!("Invalid path: {}", e))?
+        let canon = fs::canonicalize(&candidate).map_err(|e| format!("Invalid path: {}", e))?;
+        PathBuf::from(crate::os_access::strip_windows_verbatim_prefix(
+            &canon.to_string_lossy(),
+        ))
     } else {
         let normalized = normalize_path_lexical(&candidate);
         if let Some(parent) = normalized.parent() {
             if parent.exists() {
-                let canon_parent =
+                let canon_parent_raw =
                     fs::canonicalize(parent).map_err(|e| format!("Invalid parent path: {}", e))?;
+                let canon_parent = PathBuf::from(crate::os_access::strip_windows_verbatim_prefix(
+                    &canon_parent_raw.to_string_lossy(),
+                ));
                 if let Some(name) = normalized.file_name() {
                     canon_parent.join(name)
                 } else {
@@ -277,7 +286,7 @@ pub fn resolve_within_workspace(root: &str, target: &str) -> Result<PathBuf, Str
             normalized
         }
     };
-    if !resolved.starts_with(&root_path) {
+    if !crate::os_access::path_is_within(&resolved, &root_path) {
         return Err("Access denied: path escapes active workspace root".to_string());
     }
     Ok(resolved)
@@ -305,8 +314,11 @@ pub(crate) fn git_branch_for(path: &Path) -> Option<String> {
 }
 
 pub fn inspect_project(path_str: &str) -> Result<WorkspaceProject, String> {
-    let canon = fs::canonicalize(path_str)
+    let canon_raw = fs::canonicalize(path_str)
         .map_err(|e| format!("Cannot open workspace '{}': {}", path_str, e))?;
+    let canon = PathBuf::from(crate::os_access::strip_windows_verbatim_prefix(
+        &canon_raw.to_string_lossy(),
+    ));
     if !canon.is_dir() {
         return Err(format!("'{}' is not a directory", path_str));
     }
@@ -410,17 +422,9 @@ pub async fn workspace_list_projects() -> Result<Vec<WorkspaceProject>, String> 
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn workspace_open_project(path: String) -> Result<WorkspaceProject, String> {
-    let expanded = if let Some(rest) = path.strip_prefix("~/") {
-        dirs::home_dir()
-            .map(|h| h.join(rest).to_string_lossy().to_string())
-            .unwrap_or(path)
-    } else if path == "~" {
-        dirs::home_dir()
-            .map(|h| h.to_string_lossy().to_string())
-            .unwrap_or(path)
-    } else {
-        path
-    };
+    let expanded = crate::os_access::expand_tilde(&path)
+        .to_string_lossy()
+        .to_string();
     let proj = inspect_project(&expanded)?;
     let mut list = load_saved_workspaces();
     list.retain(|w| w.path != proj.path);

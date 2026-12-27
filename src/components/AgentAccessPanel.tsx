@@ -1,8 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { BadgeCheck, Folder, KeyRound, Loader2, MessageSquare, ShieldAlert, ShieldCheck, Unplug, User } from 'lucide-react';
+import { Button } from '@imperal/ui-kit/controls';
 import { DangerButton } from './DangerButton';
 import { ShareStatusBadge } from './ShareStatusBadge';
+import { MemoryAccessPolicyPicker } from './MemoryAccessPolicyPicker';
 import { deleteCloudShare, syncCloudShares } from '../features/coworking/centralShareStore';
+import { api } from '../lib/api';
+import { invokeCommand, isTauriEnvironment } from '../lib/bridge';
+import {
+  enforceMemoryAccessInvariants,
+  makePresetMemoryAccessPolicy,
+  normalizeMemoryAccessPolicy,
+  validateMemoryAccessPolicy,
+  type MemoryAccessPolicy,
+} from '../lib/memoryAccessPolicy';
+import { isLocalOnlyAgentId } from '../features/conversations/agentSessionsStore';
 import type { CloudShareRecord } from '@imperal/ui-kit/work';
 import { currentLocale, tx, txOr } from '../lib/i18n';
 
@@ -57,10 +69,119 @@ export function rightWord(right: string): string {
 }
 
 export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[] }> = ({ agentId, agentIds }) => {
-  const { shares, reload } = useAgentShares(agentIds && agentIds.length ? agentIds : [agentId]);
+  const allIds = agentIds && agentIds.length ? agentIds : [agentId];
+  const { shares, reload } = useAgentShares(allIds);
   // Gateway does not expose /v1/agents/{id}/passport; avoid firing a guaranteed 404 on every mount.
   const [passport] = useState<{ state: 'loading' | 'ok' | 'none'; p?: Passport }>({ state: 'none' });
   const [note, setNote] = useState<string | null>(null);
+
+  // Canonical agent memory policy (§2.4): GET/PATCH /v1/agent/sessions/{session_id}/memory-policy
+  const cloudSessionId =
+    allIds.find((id) => Boolean(id && id.trim() && !isLocalOnlyAgentId(id)))?.trim() || null;
+  const [memoryPolicy, setMemoryPolicy] = useState<MemoryAccessPolicy>(() =>
+    makePresetMemoryAccessPolicy('none')
+  );
+  const [savedMemoryPolicy, setSavedMemoryPolicy] = useState<MemoryAccessPolicy>(() =>
+    makePresetMemoryAccessPolicy('none')
+  );
+  const [memoryLoading, setMemoryLoading] = useState(false);
+  const [memorySaving, setMemorySaving] = useState(false);
+  const [memoryStatus, setMemoryStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!cloudSessionId) {
+      const def = makePresetMemoryAccessPolicy('none');
+      setMemoryPolicy(def);
+      setSavedMemoryPolicy(def);
+      setMemoryStatus(null);
+      return;
+    }
+    let cancelled = false;
+    setMemoryLoading(true);
+    setMemoryStatus(null);
+    const fetchPolicy: Promise<MemoryAccessPolicy> = isTauriEnvironment()
+      ? invokeCommand<Record<string, unknown>>('get_agent_memory_policy', {
+          session_id: cloudSessionId,
+        }).then((raw) => {
+          const inner =
+            raw && typeof raw === 'object' && raw.memory_policy && typeof raw.memory_policy === 'object'
+              ? raw.memory_policy
+              : raw && typeof raw === 'object' && raw.policy && typeof raw.policy === 'object'
+                ? raw.policy
+                : raw;
+          return normalizeMemoryAccessPolicy(inner);
+        })
+      : api.getAgentMemoryPolicy(cloudSessionId).then((res) => res.policy);
+
+    void fetchPolicy
+      .then((pol) => {
+        if (cancelled) return;
+        const clean = enforceMemoryAccessInvariants(pol);
+        setMemoryPolicy(clean);
+        setSavedMemoryPolicy(clean);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        // Default strict opt-in ('none') when session has no custom policy yet or gateway is pre-v2
+        const def = makePresetMemoryAccessPolicy('none');
+        setMemoryPolicy(def);
+        setSavedMemoryPolicy(def);
+      })
+      .finally(() => {
+        if (!cancelled) setMemoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cloudSessionId]);
+
+  const memoryDirty =
+    JSON.stringify(enforceMemoryAccessInvariants(memoryPolicy)) !==
+    JSON.stringify(enforceMemoryAccessInvariants(savedMemoryPolicy));
+
+  const handleSaveMemoryPolicy = async () => {
+    if (!cloudSessionId || memorySaving) return;
+    const check = validateMemoryAccessPolicy(memoryPolicy);
+    if (!check.ok) {
+      setMemoryStatus({ kind: 'err', text: tx('memoryPolicy.opt.repo_keys_required') });
+      return;
+    }
+    const normalized = enforceMemoryAccessInvariants(memoryPolicy);
+    setMemorySaving(true);
+    setMemoryStatus(null);
+    try {
+      const updated: MemoryAccessPolicy = isTauriEnvironment()
+        ? await invokeCommand<Record<string, unknown>>('update_agent_memory_policy', {
+            session_id: cloudSessionId,
+            policy: normalized,
+          }).then((raw) => {
+            const inner =
+              raw && typeof raw === 'object' && raw.memory_policy && typeof raw.memory_policy === 'object'
+                ? raw.memory_policy
+                : raw && typeof raw === 'object' && raw.policy && typeof raw.policy === 'object'
+                  ? raw.policy
+                  : raw;
+            return normalizeMemoryAccessPolicy(inner);
+          })
+        : await api.updateAgentMemoryPolicy(cloudSessionId, normalized).then((res) => {
+            if (!res.ok) {
+              throw new Error(res.error || tx('agentAccessPanel.memory_policy_save_failed'));
+            }
+            return res.policy;
+          });
+      const clean = enforceMemoryAccessInvariants(updated);
+      setMemoryPolicy(clean);
+      setSavedMemoryPolicy(clean);
+      setMemoryStatus({ kind: 'ok', text: tx('agentAccessPanel.memory_policy_saved') });
+    } catch (err) {
+      setMemoryStatus({
+        kind: 'err',
+        text: err instanceof Error ? err.message : tx('agentAccessPanel.memory_policy_save_failed'),
+      });
+    } finally {
+      setMemorySaving(false);
+    }
+  };
 
   const load = reload;
 
@@ -69,6 +190,66 @@ export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[] }
 
   return (
     <div className="flex flex-col gap-3 min-w-0 text-xs" data-testid="agent-access-panel">
+      {/* Agent memory policy (§2.4 — strict opt-in by default) */}
+      <div className="flex flex-col gap-1.5" data-testid="agent-memory-policy-section">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-2xs font-semibold uppercase tracking-wider text-muted">
+            {tx('agentAccessPanel.memory_policy_heading')}
+          </div>
+          {memoryLoading && <Loader2 className="h-3 w-3 animate-spin text-muted" />}
+        </div>
+        {!cloudSessionId ? (
+          <div className="card-shape border-dashed divide-hairline px-2.5 py-2 text-muted">
+            {tx('agentAccessPanel.memory_policy_sync_required')}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <MemoryAccessPolicyPicker
+              value={memoryPolicy}
+              onChange={(next) => {
+                setMemoryPolicy(next);
+                setMemoryStatus(null);
+              }}
+              disabled={memoryLoading || memorySaving}
+              compact
+              testIdPrefix="agent-memory-policy"
+            />
+            {memoryDirty && (
+              <div className="flex items-center justify-end gap-1.5">
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={memorySaving}
+                  onClick={() => {
+                    setMemoryPolicy(savedMemoryPolicy);
+                    setMemoryStatus(null);
+                  }}
+                >
+                  {tx('agentAccessPanel.memory_policy_reset')}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="primary"
+                  data-testid="agent-memory-policy-save"
+                  disabled={memorySaving}
+                  onClick={() => void handleSaveMemoryPolicy()}
+                >
+                  {memorySaving ? tx('settings.saving') : tx('settings.save')}
+                </Button>
+              </div>
+            )}
+            {memoryStatus && (
+              <div
+                data-testid="agent-memory-policy-status"
+                className={memoryStatus.kind === 'err' ? 'text-danger' : 'text-success'}
+              >
+                {memoryStatus.text}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* access given to this agent */}
       <div className="flex flex-col gap-1.5">
         <div className="text-2xs font-semibold uppercase tracking-wider text-muted">{tx('agentAccessPanel.agent_s_access')}</div>

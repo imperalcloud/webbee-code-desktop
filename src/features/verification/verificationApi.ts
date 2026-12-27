@@ -958,11 +958,21 @@ export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] 
       .filter(Boolean);
     const usage = parseLiveAgentUsage(obj);
     const live_activity = parseLiveAgentActivity(obj);
+    const label = asString(obj.label);
+    const terminal_online =
+      typeof obj.terminal_online === 'boolean' ? obj.terminal_online : undefined;
+    const memory_access =
+      obj.memory_access && typeof obj.memory_access === 'object' && !Array.isArray(obj.memory_access)
+        ? (obj.memory_access as Record<string, unknown>)
+        : undefined;
 
     out.push({
       id,
+      ...(label ? { label } : {}),
+      ...(terminal_online !== undefined ? { terminal_online } : {}),
+      ...(memory_access ? { memory_access } : {}),
       name: asString(obj.name) ?? asString(obj.agent_name),
-      title: asString(obj.label) ?? asString(obj.title) ?? asString(obj.about),
+      title: label ?? asString(obj.title) ?? asString(obj.about),
       surface,
       state,
       task:
@@ -1051,6 +1061,9 @@ export function mergeAgentSessions(
 
     byId.set(live.id, {
       ...existing,
+      label: live.label ?? existing.label,
+      terminal_online: live.terminal_online ?? existing.terminal_online,
+      memory_access: live.memory_access ?? existing.memory_access,
       name: live.name ?? existing.name,
       title: live.title ?? existing.title,
       surface: live.surface ?? existing.surface,

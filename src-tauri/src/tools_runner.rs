@@ -21,6 +21,7 @@
 //! `{"id", "result"}` per request `{"id", "tool", "args", "token", "session_id"}`; `{"cancel": true}` stops running
 //! commands; `{"id", "held": sid}` lists the commands waited for, `{"id", "background": sid}` sends them away.
 
+use crate::os_access::WorkspaceScope;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -648,7 +649,14 @@ async fn build_set(home: &Path, want: &Versions) -> Result<Current, String> {
         }
         let probe = dir.join("probe");
         std::fs::create_dir_all(&probe).map_err(|e| e.to_string())?;
-        let r = spawn_from(&set_webbee(home, &set), &set, &probe.to_string_lossy(), "").await?;
+        let r = spawn_from(
+            &set_webbee(home, &set),
+            &set,
+            &probe.to_string_lossy(),
+            "",
+            WorkspaceScope::Folder,
+        )
+        .await?;
         r.retire().await;
         let _ = std::fs::remove_dir_all(&probe);
         if r.version != want[WEBBEE] {
@@ -781,16 +789,47 @@ fn names(v: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Stable map key isolating whole-computer (`computer`) runners from strict folder-scoped (`folder`) runners
+/// even if both happen to start in the same directory (for example, if a user explicitly pins `~` as a folder).
+pub(crate) fn runner_key(scope: WorkspaceScope, root: &str) -> String {
+    format!("{}::{}", scope.as_str(), root)
+}
+
 /// One runner from `bin` (a set's webbee) in `root`; `gateway_url` empty for the probe of a new set
-async fn spawn_from(bin: &Path, set: &str, root: &str, gateway_url: &str) -> Result<Arc<Runner>, String> {
+async fn spawn_from(
+    bin: &Path,
+    set: &str,
+    root: &str,
+    gateway_url: &str,
+    scope: WorkspaceScope,
+) -> Result<Arc<Runner>, String> {
     let mut serve = Command::new(bin);
     no_console(&mut serve);
+    #[cfg(target_os = "linux")]
+    {
+        // When running inside a Linux AppImage, sanitize AppRun's mount-point env vars so child
+        // shells / host binaries invoked by `tools-serve` never hit GTK/GLib/Python ABI mismatches.
+        let current_env: Vec<(String, String)> = std::env::vars().collect();
+        let (to_set, to_remove) = crate::workspace::compute_host_env_sanitization(&current_env);
+        for key in to_remove {
+            serve.env_remove(key);
+        }
+        for (key, val) in to_set {
+            serve.env(key, val);
+        }
+    }
     serve
         .args(["tools-serve", "--root", root])
         .env("WEBBEE_NO_AUTOUPDATE", "1")
+        .env("WEBBEE_WORKSPACE_SCOPE", scope.as_str())
         // Force UTF-8 pipes on Windows/Linux so non-ASCII paths/args never crash tools-serve with UnicodeDecodeError
         .env("PYTHONUTF8", "1")
         .env("PYTHONIOENCODING", "utf-8");
+    if scope == WorkspaceScope::Computer {
+        // Never recursively index the user's entire home directory on boot: avoids slow walks on
+        // Windows/Linux and prevents macOS TCC permission popup cascades across protected folders.
+        serve.env("IMPERAL_INTEL", "false");
+    }
     if !gateway_url.trim().is_empty() {
         serve.env("IMPERAL_API_URL", gateway_url.trim_end_matches('/'));
     }
@@ -895,7 +934,7 @@ async fn spawn_from(bin: &Path, set: &str, root: &str, gateway_url: &str) -> Res
         _child: AsyncMutex::new(child),
     });
     let r = Arc::clone(&runner);
-    let root_key = root.to_string();
+    let root_key = runner_key(scope, root);
     tokio::spawn(async move {
         while let Ok(Some(line)) = lines.next_line().await {
             r.touch();
@@ -926,10 +965,10 @@ async fn spawn_from(bin: &Path, set: &str, root: &str, gateway_url: &str) -> Res
     Ok(runner)
 }
 
-/// A runner of the active set in `root`
-async fn spawn(root: &str, gateway_url: &str) -> Result<Arc<Runner>, String> {
+/// A runner of the active set in `root` for the given `scope`
+async fn spawn(root: &str, gateway_url: &str, scope: WorkspaceScope) -> Result<Arc<Runner>, String> {
     let (set, bin) = webbee_bin().ok_or_else(|| "the agent's tools are not installed yet".to_string())?;
-    spawn_from(&bin, &set, root, gateway_url).await
+    spawn_from(&bin, &set, root, gateway_url, scope).await
 }
 
 /// The commands the runner waits for now; a runner that cannot be asked (no access now, no answer in time) counts as
@@ -956,8 +995,13 @@ fn turns_running() -> &'static Mutex<HashMap<String, usize>> {
     T.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn turn_running_in_key(key: &str) -> bool {
+    turns_running().lock().map(|t| t.get(key).copied().unwrap_or(0) > 0).unwrap_or(true)
+}
+
+#[cfg(test)]
 fn turn_running_in(root: &str) -> bool {
-    turns_running().lock().map(|t| t.get(root).copied().unwrap_or(0) > 0).unwrap_or(true)
+    turn_running_in_key(&runner_key(WorkspaceScope::Folder, root))
 }
 
 /// A turn running in a folder, for as long as it is held (the agent's turn holds it from start to end)
@@ -976,12 +1020,18 @@ impl Drop for TurnHold {
     }
 }
 
-/// The agent's turn starts running in `root`; its runner is not replaced until every such hold is gone
-pub fn turn_runs(root: &str) -> TurnHold {
+/// The agent's turn starts running in `(scope, root)`; its runner is not replaced until every such hold is gone
+pub fn turn_runs_scoped(scope: WorkspaceScope, root: &str) -> TurnHold {
+    let key = runner_key(scope, root);
     if let Ok(mut t) = turns_running().lock() {
-        *t.entry(root.to_string()).or_insert(0) += 1;
+        *t.entry(key.clone()).or_insert(0) += 1;
     }
-    TurnHold(root.to_string())
+    TurnHold(key)
+}
+
+/// The agent's turn starts running in `root` (folder-scoped default)
+pub fn turn_runs(root: &str) -> TurnHold {
+    turn_runs_scoped(WorkspaceScope::Folder, root)
 }
 
 /// one runner decision at a time (two tools of one step must not start two runners in one folder)
@@ -1003,33 +1053,32 @@ async fn ping_alive(r: &Runner) -> bool {
 }
 
 /// Remove a broken/dead runner from the map and force-kill it so the next `for_step` respawns immediately.
-async fn invalidate_runner(root: &str, r: &Arc<Runner>) {
+async fn invalidate_runner(key: &str, r: &Arc<Runner>) {
     r.kill_now().await;
     let mut st = state().lock().await;
-    if st.runners.get(root).map(|x| Arc::ptr_eq(x, r)).unwrap_or(false) {
-        st.runners.remove(root);
+    if st.runners.get(key).map(|x| Arc::ptr_eq(x, r)).unwrap_or(false) {
+        st.runners.remove(key);
     }
-    st.failed.remove(root);
+    st.failed.remove(key);
 }
 
-/// The folder's runner for the next step: the one running - unless its set is no longer the current one, no turn runs
-/// in the folder and it has nothing in work and no command waited for: then it is retired and a runner of the current
-/// set starts (the update taken in between two turns) - or if a health-probe fails on a silent runner, it is killed
-/// and immediately respawned. Never holds a 120s blackout after a transient startup failure.
-pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
+/// The scoped runner for the next step: isolates `WorkspaceScope::Computer` from `WorkspaceScope::Folder`,
+/// retires outdated sets cleanly between turns, and health-probes silent runners.
+pub async fn for_step_scoped(root: &str, gateway_url: &str, scope: WorkspaceScope) -> Option<Arc<Runner>> {
     if root.trim().is_empty() {
         return None;
     }
+    let key = runner_key(scope, root);
     let _one = step_lock().lock().await;
     let home = tools_home();
-    let existing = state().lock().await.runners.get(root).cloned();
+    let existing = state().lock().await.runners.get(&key).cloned();
     if let Some(r) = existing {
         let mut alive = r.alive.load(Ordering::SeqCst);
         if alive && r.idle_ms() >= PING_IDLE_MS && !ping_alive(&r).await {
             r.kill_now().await;
             alive = false;
         }
-        let replace = replaceable(alive, active_set(&home).as_deref(), &r.set, r.idle(), turn_running_in(root))
+        let replace = replaceable(alive, active_set(&home).as_deref(), &r.set, r.idle(), turn_running_in_key(&key))
             && !has_held(&r).await;
         if alive && !replace {
             return Some(r);
@@ -1038,8 +1087,8 @@ pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
             r.retire().await;
         }
         let mut st = state().lock().await;
-        if st.runners.get(root).map(|x| Arc::ptr_eq(x, &r)).unwrap_or(false) {
-            st.runners.remove(root);
+        if st.runners.get(&key).map(|x| Arc::ptr_eq(x, &r)).unwrap_or(false) {
+            st.runners.remove(&key);
         }
         if alive {
             st.retiring.push(r);
@@ -1047,29 +1096,29 @@ pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
     }
     {
         let st = state().lock().await;
-        if let Some(fail) = st.failed.get(root) {
+        if let Some(fail) = st.failed.get(&key) {
             let wait = retry_backoff(fail.count);
             if fail.at.elapsed() < wait {
                 return None;
             }
         }
     }
-    let started = match spawn(root, gateway_url).await {
+    let started = match spawn(root, gateway_url, scope).await {
         Ok(r) => Ok(r),
         Err(first) => {
             // If the binary is already installed on disk, retry spawning once quickly (handles Windows AV/Defender locks)
             if webbee_bin().is_some() {
                 tokio::time::sleep(Duration::from_millis(400)).await;
-                match spawn(root, gateway_url).await {
+                match spawn(root, gateway_url, scope).await {
                     Ok(r) => Ok(r),
                     Err(second) => match update_tools().await {
-                        Ok(_) => spawn(root, gateway_url).await,
+                        Ok(_) => spawn(root, gateway_url, scope).await,
                         Err(e) => Err(format!("{}; retry: {}; {}", first, second, e)),
                     },
                 }
             } else {
                 match update_tools().await {
-                    Ok(_) => spawn(root, gateway_url).await,
+                    Ok(_) => spawn(root, gateway_url, scope).await,
                     Err(e) => Err(format!("{}; {}", first, e)),
                 }
             }
@@ -1078,17 +1127,17 @@ pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
     let mut st = state().lock().await;
     match started {
         Ok(r) => {
-            st.failed.remove(root);
-            st.runners.insert(root.to_string(), Arc::clone(&r));
+            st.failed.remove(&key);
+            st.runners.insert(key, Arc::clone(&r));
             if let Some(cur) = active_set(&home) {
                 prune(&home, &cur, &mut st);
             }
             Some(r)
         }
         Err(why) => {
-            let next_count = st.failed.get(root).map(|f| f.count.saturating_add(1)).unwrap_or(1);
+            let next_count = st.failed.get(&key).map(|f| f.count.saturating_add(1)).unwrap_or(1);
             st.failed.insert(
-                root.to_string(),
+                key,
                 FailedAttempt {
                     at: Instant::now(),
                     count: next_count,
@@ -1100,9 +1149,20 @@ pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
     }
 }
 
+/// Folder-scoped runner lookup (backwards-compatible wrapper around `for_step_scoped`).
+pub async fn for_step(root: &str, gateway_url: &str) -> Option<Arc<Runner>> {
+    for_step_scoped(root, gateway_url, WorkspaceScope::Folder).await
+}
+
+/// Why `(scope, root)` has no runner ("" when none was tried or it runs)
+pub async fn why_not_scoped(root: &str, scope: WorkspaceScope) -> String {
+    let key = runner_key(scope, root);
+    state().lock().await.failed.get(&key).map(|f| f.why.clone()).unwrap_or_default()
+}
+
 /// Why the folder has no runner ("" when none was tried or it runs)
 pub async fn why_not(root: &str) -> String {
-    state().lock().await.failed.get(root).map(|f| f.why.clone()).unwrap_or_default()
+    why_not_scoped(root, WorkspaceScope::Folder).await
 }
 
 /// Request the canonical lightweight `coding_context` (including `client_now`, `client_tz_label`,
@@ -1223,13 +1283,11 @@ pub async fn call(runner: &Runner, gateway_url: &str, tool: &str, args: &Value, 
 }
 
 /// Execute a tool with automatic single respawn + retry when the subprocess died before running (or mid-read).
-/// - `runner_unreachable` (write to stdin failed before the command even started): safe to respawn & retry ANY tool.
-/// - `runner_stopped` / `runner_timeout` on a read-only tool (`!runner.changes(tool)`): kill zombie, respawn & retry once.
-/// - `runner_stopped` / `runner_timeout` on a mutating tool: kill zombie so the next step gets a fresh runner, do NOT blind-retry a half-executed mutation.
-pub async fn call_with_recovery(
+pub async fn call_with_recovery_scoped(
     runner: Arc<Runner>,
     root: &str,
     gateway_url: &str,
+    scope: WorkspaceScope,
     tool: &str,
     args: &Value,
     session_id: &str,
@@ -1241,14 +1299,27 @@ pub async fn call_with_recovery(
         return first;
     }
     let can_retry = err_code == "runner_unreachable" || !runner.changes(tool);
-    invalidate_runner(root, &runner).await;
+    let key = runner_key(scope, root);
+    invalidate_runner(&key, &runner).await;
     if !can_retry {
         return first;
     }
-    match for_step(root, gateway_url).await {
+    match for_step_scoped(root, gateway_url, scope).await {
         Some(fresh) => call(&fresh, gateway_url, tool, args, session_id).await,
         None => first,
     }
+}
+
+/// Folder-scoped wrapper for `call_with_recovery_scoped`.
+pub async fn call_with_recovery(
+    runner: Arc<Runner>,
+    root: &str,
+    gateway_url: &str,
+    tool: &str,
+    args: &Value,
+    session_id: &str,
+) -> Value {
+    call_with_recovery_scoped(runner, root, gateway_url, WorkspaceScope::Folder, tool, args, session_id).await
 }
 
 /// Stop every running command in every runner (the person pressed Stop). Stopping matters most: it is sent with the
@@ -1591,7 +1662,7 @@ mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let r = spawn_from(&script, "s1", &dir.to_string_lossy(), "").await.unwrap();
+        let r = spawn_from(&script, "s1", &dir.to_string_lossy(), "", WorkspaceScope::Folder).await.unwrap();
         assert_eq!((r.version.as_str(), r.set.as_str()), ("9.9.9", "s1"));
         assert_eq!(call(&r, "", "read_file", &serde_json::json!({}), "").await["ok"], true);
         assert!(has_held(&r).await, "a runner that waits for a command is not replaced");
@@ -1682,7 +1753,7 @@ mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let r = spawn_from(&script, "s-ping", &dir.to_string_lossy(), "").await.unwrap();
+        let r = spawn_from(&script, "s-ping", &dir.to_string_lossy(), "", WorkspaceScope::Folder).await.unwrap();
         assert!(r.supports_ping);
         assert!(ping_alive(&r).await);
         // Hung tool must return runner_timeout instead of blocking forever
@@ -1691,6 +1762,55 @@ mod tests {
         assert_eq!(timed["error"], "runner_timeout");
         r.kill_now().await;
         assert!(!ping_alive(&r).await);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_runner_key_and_turn_holds_isolate_computer_from_folder_scope() {
+        let dir = "/tmp/same-root-test";
+        let comp_key = runner_key(WorkspaceScope::Computer, dir);
+        let fold_key = runner_key(WorkspaceScope::Folder, dir);
+        assert_ne!(comp_key, fold_key);
+        let hold = turn_runs_scoped(WorkspaceScope::Computer, dir);
+        assert!(turn_running_in_key(&comp_key));
+        assert!(!turn_running_in_key(&fold_key));
+        drop(hold);
+        assert!(!turn_running_in_key(&comp_key));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_spawn_from_passes_scope_and_disables_intel_in_computer_mode() {
+        let dir = tmp("scope-env");
+        let script = dir.join("fake-webbee-scope");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\necho '{\"ready\": true, \"version\": \"9.9.9\", \"tools\": [\"env\"]}'\n\
+             while IFS= read -r line; do\n\
+               id=$(printf '%s' \"$line\" | sed -n 's/.*\"id\":\"\\([^\"]*\\)\".*/\\1/p')\n\
+               echo \"{\\\"id\\\":\\\"$id\\\",\\\"result\\\":{\\\"ok\\\":true,\\\"scope\\\":\\\"$WEBBEE_WORKSPACE_SCOPE\\\",\\\"intel\\\":\\\"$IMPERAL_INTEL\\\"}}\"\n\
+             done\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let r_comp = spawn_from(&script, "s-comp", &dir.to_string_lossy(), "", WorkspaceScope::Computer)
+            .await
+            .unwrap();
+        let res_comp = call(&r_comp, "", "env", &json!({}), "").await;
+        assert_eq!(res_comp["scope"], "computer");
+        assert_eq!(res_comp["intel"], "false");
+        r_comp.kill_now().await;
+
+        let r_fold = spawn_from(&script, "s-fold", &dir.to_string_lossy(), "", WorkspaceScope::Folder)
+            .await
+            .unwrap();
+        let res_fold = call(&r_fold, "", "env", &json!({}), "").await;
+        assert_eq!(res_fold["scope"], "folder");
+        assert_ne!(res_fold["intel"], "false");
+        r_fold.kill_now().await;
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

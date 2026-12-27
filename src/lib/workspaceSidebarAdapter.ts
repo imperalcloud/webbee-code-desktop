@@ -21,6 +21,7 @@ import {
   classifyAgentLocation,
   isPersonalWebbeeChat,
   isSharedLiveAgent,
+  resolveCanonicalAgentName,
   type LocalMachineContext,
   type RichLiveAgent,
 } from './liveAgents';
@@ -32,6 +33,7 @@ import {
   applyManualOrder,
   makeItemKey,
   makeOrderScopeKey,
+  matchesWorkspaceSelection,
   resolveItemStatus,
   type WorkspaceItemKind,
   type WorkspaceItemSignal,
@@ -131,14 +133,23 @@ function isSelectedItem(
   selection: WorkspaceSelection | null | undefined,
   kind: WorkspaceItemKind,
   id: string,
-  backingKind?: WorkspaceItemKind,
-  conversationId?: string
+  opts?: {
+    backingKind?: WorkspaceItemKind;
+    conversationId?: string;
+    matchIds?: readonly string[];
+  }
 ): boolean {
-  if (!selection) return false;
-  const idMatches =
-    selection.id === id || Boolean(conversationId && selection.id === conversationId);
-  if (!idMatches) return false;
-  return selection.kind === kind || Boolean(backingKind && selection.kind === backingKind);
+  return matchesWorkspaceSelection(
+    {
+      kind,
+      backingKind: opts?.backingKind,
+      id,
+      entityId: id,
+      conversationId: opts?.conversationId,
+      matchIds: opts?.matchIds ? [...opts.matchIds] : undefined,
+    },
+    selection
+  );
 }
 
 function resolveStatusForItem(
@@ -153,6 +164,7 @@ function resolveStatusForItem(
     resultSignature?: string;
     backingKind?: WorkspaceItemKind;
     conversationId?: string;
+    matchIds?: readonly string[];
   }
 ): { working: boolean; signal: WorkspaceItemSignal } {
   const key = makeItemKey(kind, id);
@@ -165,7 +177,18 @@ function resolveStatusForItem(
       input.unseenItemKeys?.has(key) ||
       (backingKey && input.unseenItemKeys?.has(backingKey))
   );
-  const seenSignature = input.prefs.seenSignatures[key] ?? (backingKey ? input.prefs.seenSignatures[backingKey] : undefined);
+  const seenSignature =
+    input.prefs.seenSignatures[key] ??
+    (backingKey ? input.prefs.seenSignatures[backingKey] : undefined) ??
+    (opts.matchIds
+      ? opts.matchIds
+          .map(
+            (mId) =>
+              input.prefs.seenSignatures[makeItemKey(kind, mId)] ??
+              (opts.backingKind ? input.prefs.seenSignatures[makeItemKey(opts.backingKind, mId)] : undefined)
+          )
+          .find((v) => v !== undefined)
+      : undefined);
   return resolveItemStatus({
     hasError,
     isWorking: opts.isWorking,
@@ -173,7 +196,11 @@ function resolveStatusForItem(
     hasUnseenResult,
     resultSignature: opts.resultSignature,
     seenSignature,
-    isSelected: isSelectedItem(input.selection, kind, id, opts.backingKind, opts.conversationId),
+    isSelected: isSelectedItem(input.selection, kind, id, {
+      backingKind: opts.backingKind,
+      conversationId: opts.conversationId,
+      matchIds: opts.matchIds,
+    }),
   });
 }
 
@@ -268,10 +295,6 @@ function resolveIncomingAgentShare(
       !['revoked', 'declined', 'expired'].includes(String(s.status || '')) &&
       ((shareId && s.id === shareId) || (s.resource_type === 'agent' && s.resource_id === id))
   );
-}
-
-function looksLikeGatewayFallbackTitle(title: string): boolean {
-  return /^(agent|project|conversation|account|file):[A-Za-z0-9_-]{6,}$/i.test(title.trim());
 }
 
 export function buildWorkspaceSidebarModel(
@@ -456,6 +479,19 @@ export function buildWorkspaceSidebarModel(
     const sig = updatedAtMs ? String(updatedAtMs) : String(agent.timeline?.length || 0);
     const linkedConvId = agent.conversationId?.trim() || undefined;
     const linkedConvTitle = linkedConvId ? convTitleById.get(linkedConvId) : undefined;
+    const localMatchIds = Array.from(
+      new Set(
+        [
+          agent.id,
+          agent.remoteSessionId,
+          agent.activeRunId,
+          agent.conversationId,
+          cloudId,
+          matchedLive ? readStr(matchedLive, 'session_id', 'id') : '',
+          matchedLive ? readStr(matchedLive, 'conversation_id') : '',
+        ].filter((v): v is string => Boolean(v && v.trim()))
+      )
+    );
     const status = resolveStatusForItem(input, 'chat', agent.id, {
       hasError,
       isWorking,
@@ -463,24 +499,15 @@ export function buildWorkspaceSidebarModel(
       resultSignature: sig,
       backingKind: 'agent',
       conversationId: linkedConvId,
+      matchIds: localMatchIds,
     });
 
-    // Prefer the canonical gateway label when synced from /v1/agents/live-sessions
+    // Prefer the canonical OSIIF gateway label when synced from /v1/agents/live-sessions
     // so an agent renamed on another surface (Linux, Mac, Mobile) shows the identical name everywhere.
-    const liveCanonicalLabel = matchedLive ? readStr(matchedLive, 'label') : '';
-    const liveMatchedId = matchedLive ? readStr(matchedLive, 'session_id', 'id') : '';
-    const useLiveLabel =
-      Boolean(liveCanonicalLabel) &&
-      liveCanonicalLabel !== liveMatchedId &&
-      liveCanonicalLabel !== agent.id &&
-      !looksLikeGatewayFallbackTitle(liveCanonicalLabel);
-    const canonicalTitle = (
-      (useLiveLabel ? liveCanonicalLabel : '') ||
-      agent.title ||
-      (matchedLive ? readStr(matchedLive, 'title', 'name') : '') ||
-      agent.project?.name ||
-      'Agent'
-    ).trim();
+    const canonicalTitle = resolveCanonicalAgentName(matchedLive, {
+      conversationTitle: agent.title || agent.project?.name || null,
+      fallbackId: agent.title || agent.project?.name || 'Agent',
+    });
 
     pushItem({
       id: agent.id,
@@ -495,6 +522,7 @@ export function buildWorkspaceSidebarModel(
       entityId: agent.id,
       conversationId: linkedConvId,
       cloudId: cloudId ?? null,
+      matchIds: localMatchIds,
       isLocal,
       agentGroup: isLocal ? 'local' : 'cloud',
       isShared: false,
@@ -566,21 +594,22 @@ export function buildWorkspaceSidebarModel(
       (isExplicitlyWorking || live.state === 'work' || Boolean(live.busy));
     const updatedAtMs = parseTimestampMs(readStr(live, 'updated_at', 'last_active_at'));
     const sig = updatedAtMs ? String(updatedAtMs) : readStr(live, 'step', 'summary', 'need');
+    const liveMatchIds = Array.from(
+      new Set([id, convId].filter((v): v is string => Boolean(v && v.trim())))
+    );
     const status = resolveStatusForItem(input, 'chat', id, {
       hasError,
       isWorking,
       hasAttention: hasWaiting,
       resultSignature: sig,
       backingKind: 'agent',
+      matchIds: liveMatchIds,
     });
 
-    const rawTitle = readStr(live, 'label', 'title', 'name');
-    const resolvedTitle =
-      (incomingShare?.resource_label && (!rawTitle || looksLikeGatewayFallbackTitle(rawTitle))
-        ? incomingShare.resource_label.trim()
-        : rawTitle) ||
-      incomingShare?.resource_label?.trim() ||
-      id;
+    const resolvedTitle = resolveCanonicalAgentName(live, {
+      shareResourceLabel: incomingShare?.resource_label ?? null,
+      fallbackId: id,
+    });
     const ownerHint =
       live.owner_label ||
       live.access?.owner_label ||
@@ -624,6 +653,7 @@ export function buildWorkspaceSidebarModel(
       subtitle: live.location_label || live.projectInfo?.name || ownerHint || undefined,
       entityId: id,
       cloudId: id,
+      matchIds: liveMatchIds,
       isLocal: loc.isLocal,
       agentGroup: isSharedIn ? 'shared' : loc.group,
       isShared: isSharedIn,
@@ -664,10 +694,25 @@ export function buildWorkspaceSidebarModel(
       (isIncomingSharedConv && rawConvProjectId
         ? ensurePartialProject(rawConvProjectId, readStr(conv, 'project_name') || undefined)
         : null);
-    const isWorking = Boolean(
-      input.streamingConversationIds?.has(conv.id) || readBool(conv, 'working', 'is_working')
-    );
-    const hasError = readBool(conv, 'has_error', 'failed', 'stopped');
+    const activeRunObj =
+      convRec.active_run && typeof convRec.active_run === 'object' && !Array.isArray(convRec.active_run)
+        ? (convRec.active_run as Record<string, unknown>)
+        : null;
+    const activeRunStatus = readStr(activeRunObj, 'status').toLowerCase();
+    const serverRunning =
+      readBool(conv, 'is_running') ||
+      (Boolean(activeRunObj) &&
+        activeRunStatus !== 'done' &&
+        activeRunStatus !== 'idle' &&
+        activeRunStatus !== 'failed' &&
+        activeRunStatus !== 'error');
+    const isWorking =
+      Boolean(input.streamingConversationIds?.has(conv.id) || readBool(conv, 'working', 'is_working')) ||
+      serverRunning;
+    const hasError =
+      readBool(conv, 'has_error', 'failed', 'stopped') ||
+      activeRunStatus === 'failed' ||
+      activeRunStatus === 'error';
     const hasAttention = readBool(conv, 'attention', 'needs_attention', 'waiting');
     const hasUnseen = readBool(conv, 'unseen', 'has_unseen');
     const updatedAtMs = parseTimestampMs(readStr(conv, 'updated_at', 'last_message_at'));
@@ -699,6 +744,11 @@ export function buildWorkspaceSidebarModel(
       isSharedHint: isIncomingSharedConv,
     });
     const convIsSharedIn = isIncomingSharedConv || isAccessSharedIn(convAccess);
+    const authorLabel =
+      readStr(conv, 'author_label', 'created_by_label', 'creator_label') ||
+      readStr(convRawAccess, 'author_label') ||
+      (convIsSharedIn ? convAccess.owner_label || '' : '') ||
+      undefined;
 
     pushItem({
       id: conv.id,
@@ -712,6 +762,7 @@ export function buildWorkspaceSidebarModel(
       entityId: conv.id,
       isShared: convIsSharedIn,
       ownerLabel: convIsSharedIn ? convAccess.owner_label || undefined : undefined,
+      authorLabel,
       roleBadge: convIsSharedIn ? convAccess.role : undefined,
       access: convAccess,
       updatedAtMs,
