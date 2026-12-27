@@ -77,19 +77,17 @@ function makeLocalAgent(
   } as AgentSessionRuntimeState;
 }
 
-describe('workspaceSidebarState & workspaceSidebarAdapter (Sidebar Vlad v4 without Files)', () => {
-  it('enforces the canonical 5 sections and 4 project sub-groups without Files', () => {
+describe('workspaceSidebarState & workspaceSidebarAdapter (Unified Chats + Agents per port 4173)', () => {
+  it('enforces the unified 4 sections (Projects, Chats, Automations, Orchestra) and 3 project sub-groups', () => {
     expect(WORKSPACE_SIDEBAR_SECTIONS).toEqual([
-      'chats',
-      'agents',
       'projects',
+      'chats',
       'automations',
       'orchestra',
     ]);
     expect(WORKSPACE_PROJECT_GROUP_ORDER).toEqual([
-      'agent',
-      'automation',
       'chat',
+      'automation',
       'orchestra',
     ]);
   });
@@ -206,9 +204,9 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Sidebar Vlad v4 witho
       prefs,
     });
 
-    // Global sections hold only unassigned items (and agent-owned conversation is not duplicated)
-    expect(model.chats.map((c) => c.id)).toEqual(['c_loose']);
-    expect(model.agents.map((a) => a.id)).toEqual(['ag_loose']);
+    // Global Chats section holds both unassigned chats and unassigned agents (unified like port 4173)
+    expect(model.chats.map((c) => c.id).sort()).toEqual(['ag_loose', 'c_loose']);
+    expect(model.agents).toEqual([]);
     expect(model.automations.map((a) => a.id)).toEqual(['auto_1']);
     expect(model.orchestra).toEqual([]);
 
@@ -220,7 +218,8 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Sidebar Vlad v4 witho
     expect(trd.memberCount).toBe(0);
     expect(trd.hasAgent).toBe(true);
     expect(canAddOrchestraToProject(trd)).toBe(true);
-    expect(trd.groups.map((g) => g.kind)).toEqual(['agent', 'automation', 'orchestra']);
+    expect(trd.groups.map((g) => g.kind)).toEqual(['chat', 'automation', 'orchestra']);
+    expect(trd.groups[0].items[0].backingKind).toBe('agent');
     expect(trd.groups[0].items[0].working).toBe(true);
     expect(trd.groups[1].items[0].signal).toBe('error');
     expect(trd.groups[2].items[0].signal).toBe('error');
@@ -424,6 +423,20 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Sidebar Vlad v4 witho
       )
     ).toBeNull();
 
+    // 7b. Unified agent row (kind: 'chat', backingKind: 'agent') preserves backingKind when moved
+    expect(
+      resolveWorkspaceDropPlan(
+        { type: 'item', kind: 'chat', backingKind: 'agent', id: 'ag_loose', sourceProjectId: null },
+        { type: 'project-row', projectId: 'p1', position: 'inside' }
+      )
+    ).toEqual({
+      action: 'move-item-to-project',
+      kind: 'chat',
+      backingKind: 'agent',
+      draggedId: 'ag_loose',
+      targetProjectId: 'p1',
+    });
+
     // 8. insertIdRelative & ensureProjectAndGroupOpen helpers
     expect(insertIdRelative(['a', 'b'], 'c', 'a', 'after')).toEqual(['a', 'c', 'b']);
     expect(insertIdRelative(['a', 'b'], 'c', 'a', 'before')).toEqual(['c', 'a', 'b']);
@@ -476,7 +489,12 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Sidebar Vlad v4 witho
     expect(clientProj?.groups[0].items.map((i) => i.id)).toEqual(['c_shared_only']);
     expect(wpanelProj).toBeDefined();
     expect(wpanelProj?.name).toBe('wPanel');
-    expect(wpanelProj?.groups.map((g) => g.kind)).toEqual(['agent']);
-    expect(wpanelProj?.groups[0].items[0]).toMatchObject({ id: 'ag_shared_only', working: true });
+    expect(wpanelProj?.groups.map((g) => g.kind)).toEqual(['chat']);
+    expect(wpanelProj?.groups[0].items[0]).toMatchObject({
+      id: 'ag_shared_only',
+      kind: 'chat',
+      backingKind: 'agent',
+      working: true,
+    });
   });
 });

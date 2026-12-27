@@ -85,7 +85,8 @@ function formatStepsLabel(steps: number, locale: 'en' | 'ru'): string {
 /** Builds a ready-to-paste social media caption with real session results. */
 export function buildSocialShareText(input: SocialShareTextInput): string {
   const { title, includeTitle, metrics, kind, locale } = input;
-  const cleanTitle = includeTitle ? title.trim() : '';
+  const safeTitle = typeof title === 'string' ? title : '';
+  const cleanTitle = includeTitle ? safeTitle.trim() : '';
   const cacheHit = computeCacheHitPercent(metrics);
   const totalTok = formatCompactTokens(metrics.totalTokens);
 
@@ -133,7 +134,7 @@ export function buildSocialShareUrls(text: string): SocialShareLinks {
 
 /** Produces a clean, filesystem-safe PNG download filename. */
 export function buildSocialCardFilename(title: string): string {
-  const slug = title
+  const slug = (typeof title === 'string' ? title : '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
@@ -489,8 +490,9 @@ export function drawSocialShareCard(
   }
 
   // 5. Hero Headline
+  const safeHeadlineTitle = typeof data.title === 'string' ? data.title.trim() : '';
   const headlineText =
-    data.includeTitle && data.title.trim() ? data.title.trim() : data.labels.genericHeadline;
+    data.includeTitle && safeHeadlineTitle ? safeHeadlineTitle : data.labels.genericHeadline;
   ctx.fillStyle = p.textPrimary;
   ctx.font = `700 42px ${FONT_STACK}`;
   const headlineLines = wrapHeadline(ctx, headlineText, W - PAD * 2, 2);

@@ -4,7 +4,9 @@
 @import "@imperal/design-tokens/index.css";
 @import "@imperal/ui-kit/styles.css" layer(uikit);
 @import "@imperal/ui-kit/workspace.css" layer(uikit);
+@import "./workspace-4173.css";
 @source "../../node_modules/@imperal/ui-kit/dist";
+@source "../../../design-system-preview/imperal-ui-kit/dist";
 
 @layer base {
   :root {
@@ -139,10 +141,22 @@
 
 /* Status dots (status is always dot + regular text, never low-contrast colored text) */
 
-/* Custom thin scrollbars */
+/* Design-language scrollbar invariant:
+   Vertical scrollbars are NEVER visible anywhere;
+   horizontal scrollbars appear automatically only on horizontal overflow. */
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
 ::-webkit-scrollbar {
-  width: 6px;
+  width: 0;
   height: 6px;
+}
+
+::-webkit-scrollbar:vertical {
+  display: none;
+  width: 0;
 }
 
 ::-webkit-scrollbar-track {
@@ -158,6 +172,18 @@
   background: var(--imp-color-border-strong);
 }
 
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Horizontal-only auto scrollbars (e.g. wide tables & code blocks) */
+.overflow-x-auto,
+pre,
+.chatCodePre {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -165,6 +191,43 @@
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* Never show vertical scrollbar inside the workspace left sidebar */
+[data-testid="workspace-shell-sidebar"],
+[data-testid="workspace-shell-sidebar"] .imp-ws-sidebar-inner,
+[data-testid="workspace-shell-sidebar"] .imp-ws-sidebar-scroll {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
+[data-testid="workspace-shell-sidebar"]::-webkit-scrollbar,
+[data-testid="workspace-shell-sidebar"] .imp-ws-sidebar-inner::-webkit-scrollbar,
+[data-testid="workspace-shell-sidebar"] .imp-ws-sidebar-scroll::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* Port 4173 composer Mode/Model button display logic:
+   When Default / Auto is selected, show only the prefix ("Mode" / "Model");
+   when a non-default option is selected, show prefix + active value. */
+.ws-composer-4173 .imp-ws-select-prefix {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+  opacity: 0.56;
+  transition: opacity 120ms ease, color 120ms ease;
+}
+
+.ws-composer-4173 .imp-ws-select-btn:hover .imp-ws-select-prefix,
+.ws-composer-4173 .imp-ws-select-btn[aria-expanded="true"] .imp-ws-select-prefix {
+  opacity: 1;
+}
+
+.ws-composer-4173[data-mode-default="true"] [data-testid$="-mode-btn"] .imp-ws-select-value,
+.ws-composer-4173[data-model-default="true"] [data-testid$="-model-btn"] .imp-ws-select-value {
+  display: none;
 }
 
 /* macOS overlay titlebar safe clearance for traffic lights (close / minimize / zoom) */
@@ -2046,4 +2109,672 @@
 
 .ws-remote-steps-only {
   max-width: 85%;
+}
+
+/* ============================================================================
+ * Unified Chats + Agents (Port 4173 Parity)
+ * Strictly borderless per workspace design rules (surface contrast + shadow only)
+ * ============================================================================ */
+
+/* Hide redundant "New agent" choice in Add-to-Project modal (chats & agents are unified) */
+[data-testid="ws-add-to-project-modal-new-agent"] {
+  display: none !important;
+}
+
+/* Match port 4173: clean chat rows without leading chat bubble icon */
+[data-testid="workspace-shell-sidebar"] .imp-ws-item[data-item-kind="chat"] .imp-ws-type {
+  display: none !important;
+}
+
+/* Pair Another Agent button in composer */
+.ws-pair-select-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--imp-ws-radius-md, 8px);
+  border: 0;
+  background: transparent;
+  color: var(--imp-ws-text-item, #bcbec7);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.ws-pair-select-btn:hover,
+.ws-pair-select-btn[aria-expanded="true"] {
+  background: rgba(0, 0, 0, 0.3);
+  color: #fff;
+}
+
+.ws-pair-select-btn.is-paired {
+  color: #e2ebff;
+}
+
+.ws-pair-select-btn.is-paired .imp-ws-select-prefix {
+  color: #93c5fd;
+  opacity: 1;
+}
+
+/* Pair Another Agent popover (borderless, elevated surface) */
+.ws-pair-popover-shell {
+  border: 0 !important;
+  background: var(--imp-ws-bg-elevated, #212126) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.72) !important;
+  overflow: hidden;
+}
+
+.ws-pair-popover-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  max-height: min(76vh, 560px);
+  overflow: hidden;
+}
+
+.ws-pair-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px;
+}
+
+.ws-pair-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.ws-pair-title-wrap svg {
+  color: #93c5fd;
+}
+
+.ws-pair-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--imp-ws-text-primary, #f7f8fa);
+}
+
+.ws-pair-unpair-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--imp-ws-text-muted, #999aa4);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.ws-pair-unpair-btn:hover {
+  background: rgba(0, 0, 0, 0.3);
+  color: #fff;
+}
+
+.ws-pair-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--imp-ws-text-muted, #999aa4);
+}
+
+.ws-pair-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--imp-ws-text-primary, #f7f8fa);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.ws-pair-search-input::placeholder {
+  color: var(--imp-ws-text-muted, #999aa4);
+}
+
+.ws-pair-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: 2px;
+}
+
+.ws-pair-agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ws-pair-agent-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: var(--imp-ws-text-item, #bcbec7);
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.ws-pair-agent-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+}
+
+.ws-pair-agent-item.is-selected {
+  background: var(--imp-ws-bg-selected, #203257);
+  color: #fff;
+}
+
+.ws-pair-agent-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.ws-pair-agent-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ws-pair-agent-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--imp-ws-text-primary, #f7f8fa);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-pair-agent-role {
+  font-size: 11px;
+  color: var(--imp-ws-text-muted, #999aa4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-pair-empty {
+  padding: 12px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--imp-ws-text-muted, #999aa4);
+}
+
+.ws-pair-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.06);
+  flex: none;
+}
+
+.ws-pair-config {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ws-pair-field,
+.ws-pair-member-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ws-pair-members-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ws-pair-member-card {
+  padding: 8px;
+  border-radius: 10px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.ws-pair-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ws-pair-field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--imp-ws-text-secondary, #d4d5dd);
+}
+
+.ws-pair-field-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-pair-voice-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--imp-ws-text-item, #bcbec7);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  flex: none;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.ws-pair-voice-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.ws-pair-voice-btn.is-recording {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+
+.ws-pair-textarea {
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 0;
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--imp-ws-text-primary, #f7f8fa);
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+  min-height: 46px;
+  outline: none;
+}
+
+.ws-pair-textarea::placeholder {
+  color: var(--imp-ws-text-muted, #999aa4);
+}
+
+.ws-pair-textarea:focus {
+  background: rgba(0, 0, 0, 0.42);
+}
+
+.ws-pair-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 2px;
+  flex: none;
+}
+
+.ws-pair-cancel-btn {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--imp-ws-text-item, #bcbec7);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.ws-pair-cancel-btn:hover {
+  background: rgba(0, 0, 0, 0.3);
+  color: #fff;
+}
+
+.ws-pair-save-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 0;
+  background: var(--imp-color-primary, #2563eb);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ws-pair-save-btn:hover {
+  background: #3370f4;
+}
+
+/* Active Tandem Bar above composer input (borderless) */
+.ws-composer-tandem-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--imp-ws-text-item, #bcbec7);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.ws-composer-tandem-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 2px 4px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ws-composer-tandem-info:hover {
+  background: rgba(0, 0, 0, 0.28);
+  color: #fff;
+}
+
+.ws-composer-tandem-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ws-composer-tandem-text strong {
+  color: var(--imp-ws-text-primary, #f7f8fa);
+  font-weight: 600;
+}
+
+.ws-composer-tandem-meta {
+  color: var(--imp-ws-text-muted, #999aa4);
+  font-size: 11.5px;
+}
+
+.ws-composer-tandem-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--imp-ws-text-muted, #999aa4);
+  cursor: pointer;
+  flex: none;
+}
+
+.ws-composer-tandem-clear:hover {
+  background: rgba(0, 0, 0, 0.3);
+  color: #fff;
+}
+
+/* Unified Chats + Agents (port 4173 parity): AddToProjectModal has Chat / Automation / Orchestra only */
+[data-testid="ws-add-to-project-modal-new-agent"] {
+  display: none !important;
+}
+
+[data-testid="ws-add-to-project-modal-choices"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* Standing rule: no border/contour on Pair another agent popover */
+.imp-portal-popover[data-testid$="-pair-popover"],
+.imp-portal-popover:has(.ws-pair-popover-inner) {
+  border: 0 !important;
+  outline: 0 !important;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.72);
+}
+
+/* Unified remote-agent compact status strip above DesktopComposerIsland (borderless) */
+.ws-remote-compact-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 0;
+  outline: 0;
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--imp-ws-text-item, #bcbec7);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.ws-remote-compact-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.ws-remote-compact-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--imp-ws-text-secondary, #d4d5dd);
+}
+
+.ws-remote-compact-meta {
+  flex: none;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--imp-ws-text-secondary, #d4d5dd);
+  font-weight: 500;
+}
+
+.ws-remote-compact-sep {
+  flex: none;
+  color: var(--imp-ws-text-muted, #999aa4);
+}
+
+.ws-remote-compact-line {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--imp-ws-text-muted, #999aa4);
+}
+
+.ws-remote-compact-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.ws-remote-state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--imp-ws-text-secondary, #d4d5dd);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.ws-remote-state-pill.is-work {
+  background: rgba(37, 99, 235, 0.2);
+  color: #bfdbfe;
+}
+
+.ws-remote-state-pill.is-wait {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+}
+
+.ws-remote-question-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 0;
+  outline: 0;
+  background: rgba(255, 255, 255, 0.055);
+}
+
+.ws-remote-readonly-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--imp-ws-text-muted, #999aa4);
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .ws-remote-compact-meta,
+  .ws-remote-compact-sep {
+    display: none;
+  }
+}
+
+/* Unified remote/live agent compact status & decision strip inside DesktopComposerIsland (borderless) */
+.ws-remote-compact-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--imp-ws-text-item, #bcbec7);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.ws-remote-compact-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ws-remote-compact-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--imp-ws-text-muted, #999aa4);
+}
+
+.ws-remote-state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--imp-ws-text-secondary, #d4d5dd);
+  font-size: 11px;
+  font-weight: 500;
+  flex: none;
+}
+
+.ws-remote-state-pill.is-work {
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+}
+
+.ws-remote-state-pill.is-wait {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+
+.ws-remote-compact-meta {
+  color: var(--imp-ws-text-muted, #999aa4);
+  font-size: 11.5px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.ws-remote-compact-sep {
+  color: var(--imp-ws-text-muted, #999aa4);
+  opacity: 0.55;
+  flex: none;
+}
+
+.ws-remote-compact-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  color: var(--imp-ws-text-secondary, #d4d5dd);
+}
+
+.ws-remote-compact-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.ws-remote-question-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.055);
+}
+
+.ws-remote-readonly-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--imp-ws-text-muted, #999aa4);
+  font-size: 12px;
 }

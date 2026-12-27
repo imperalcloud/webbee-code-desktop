@@ -153,7 +153,8 @@ function readNestedUsageFields(m: ConversationMessage): {
   const metaUsage = meta.usage && typeof meta.usage === 'object' ? (meta.usage as Record<string, unknown>) : {};
   const rawMetaUsage =
     rawMeta.usage && typeof rawMeta.usage === 'object' ? (rawMeta.usage as Record<string, unknown>) : {};
-  const sources = [raw, rawMeta, rawUsage, rawMetaUsage, meta, metaUsage, rec];
+  const recUsage = rec.usage && typeof rec.usage === 'object' ? (rec.usage as Record<string, unknown>) : {};
+  const sources = [raw, rawMeta, rawUsage, rawMetaUsage, meta, metaUsage, recUsage, rec];
 
   const pick = (...keys: string[]): number | undefined => {
     for (const src of sources) {

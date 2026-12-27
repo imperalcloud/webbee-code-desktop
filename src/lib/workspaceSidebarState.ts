@@ -17,38 +17,37 @@
 import type { AgentMode, ModelTier } from '@imperal/ui-kit/work';
 
 export type WorkspaceSidebarSectionKey =
-  | 'chats'
-  | 'agents'
   | 'projects'
+  | 'chats'
   | 'automations'
   | 'orchestra';
 
 export type WorkspaceItemKind = 'agent' | 'automation' | 'chat' | 'orchestra';
 
 export const WORKSPACE_SIDEBAR_SECTIONS: readonly WorkspaceSidebarSectionKey[] = [
-  'chats',
-  'agents',
   'projects',
+  'chats',
   'automations',
   'orchestra',
 ] as const;
 
-/** Order of sub-groups inside an expanded Project (Sidebar Vlad v4 without Files). */
+/** Order of sub-groups inside an expanded Project (Chats & Agents unified like port 4173). */
 export const WORKSPACE_PROJECT_GROUP_ORDER: readonly WorkspaceItemKind[] = [
-  'agent',
-  'automation',
   'chat',
+  'automation',
   'orchestra',
 ] as const;
 
 export type WorkspaceProjectConnection = 'local' | 'cloud' | null;
 
-/** Left-of-icon status signal (error has strict priority over unseen). */
-export type WorkspaceItemSignal = 'error' | 'unseen' | null;
+/** Left-of-icon status signal (error > working > attention > unseen, matching 4173). */
+export type WorkspaceItemSignal = 'error' | 'attention' | 'unseen' | null;
 
 export interface WorkspaceSidebarItem {
   id: string;
   kind: WorkspaceItemKind;
+  /** Underlying runtime kind when agents are unified into 'chat' rows (like port 4173). */
+  backingKind?: WorkspaceItemKind;
   title: string;
   projectId: string | null;
   /** True when actively executing (renders the 3 green wave dots on the right). */
@@ -61,6 +60,8 @@ export interface WorkspaceSidebarItem {
   subtitle?: string;
   /** Raw entity id in its backing store (conversation id, local agent id, automation id, room id). */
   entityId: string;
+  /** Linked cloud conversation id when this row represents an agent attached to a chat. */
+  conversationId?: string;
   /** Whether this item is backed by a local folder agent on this machine. */
   isLocal?: boolean;
   /** True when the agent is explicitly waiting for a user decision or question reply. */
@@ -139,9 +140,8 @@ export const WORKSPACE_SIDEBAR_DEFAULT_WIDTH = 346;
 export function createDefaultWorkspaceSidebarPrefs(): WorkspaceSidebarPrefs {
   return {
     closedSections: {
-      chats: false,
-      agents: false,
       projects: false,
+      chats: false,
       automations: false,
       orchestra: false,
     },
@@ -195,6 +195,7 @@ export function makeOrderScopeKey(
 export function resolveItemStatus(input: {
   hasError?: boolean;
   isWorking?: boolean;
+  hasAttention?: boolean;
   hasUnseenResult?: boolean;
   resultSignature?: string;
   seenSignature?: string;
@@ -204,17 +205,23 @@ export function resolveItemStatus(input: {
     return { working: false, signal: 'error' };
   }
   const working = Boolean(input.isWorking);
+  if (working) {
+    return { working: true, signal: null };
+  }
+  if (input.hasAttention) {
+    return { working: false, signal: 'attention' };
+  }
   if (input.isSelected) {
-    return { working, signal: null };
+    return { working: false, signal: null };
   }
   const sig = (input.resultSignature || '').trim();
   const seen = (input.seenSignature || '').trim();
   const unseenBySig = Boolean(sig && seen && sig !== seen);
   const unseen = Boolean(input.hasUnseenResult) || unseenBySig;
-  if (unseen && !working) {
+  if (unseen) {
     return { working: false, signal: 'unseen' };
   }
-  return { working, signal: null };
+  return { working: false, signal: null };
 }
 
 /**
@@ -558,7 +565,13 @@ export function insertIdRelative(
 
 export type WorkspaceDragPayload =
   | { type: 'project'; id: string }
-  | { type: 'item'; kind: WorkspaceItemKind; id: string; sourceProjectId: string | null };
+  | {
+      type: 'item';
+      kind: WorkspaceItemKind;
+      backingKind?: WorkspaceItemKind;
+      id: string;
+      sourceProjectId: string | null;
+    };
 
 export type WorkspaceDropTargetDescriptor =
   | { type: 'project-row'; projectId: string; position: 'before' | 'after' | 'inside' }
@@ -584,6 +597,7 @@ export type WorkspaceDropPlan =
   | {
       action: 'move-item-to-project';
       kind: WorkspaceItemKind;
+      backingKind?: WorkspaceItemKind;
       draggedId: string;
       targetProjectId: string | null;
       anchorItemId?: string;
@@ -596,7 +610,7 @@ export type WorkspaceDropPlan =
  * - Item -> Item row of same kind & same project: reorders within that scope.
  * - Item -> Item row of same kind & different project (or global): moves item into target project + positions relative to target row.
  * - Item -> Project row (different project): moves item inside that project.
- * - Item (in a project) -> matching global section (Chats/Agents/Automations/Orchestra): moves item out of project into global section.
+ * - Item (in a project) -> matching global section (Chats/Automations/Orchestra): moves item out of project into global section.
  * Everything else returns null (disallowed drop, zero visual noise).
  */
 export function resolveWorkspaceDropPlan(
@@ -618,11 +632,14 @@ export function resolveWorkspaceDropPlan(
   }
 
   // drag.type === 'item'
+  const backingField = drag.backingKind ? { backingKind: drag.backingKind } : {};
+
   if (target.type === 'project-row') {
     if (drag.sourceProjectId === target.projectId) return null;
     return {
       action: 'move-item-to-project',
       kind: drag.kind,
+      ...backingField,
       draggedId: drag.id,
       targetProjectId: target.projectId,
     };
@@ -634,6 +651,7 @@ export function resolveWorkspaceDropPlan(
     return {
       action: 'move-item-to-project',
       kind: drag.kind,
+      ...backingField,
       draggedId: drag.id,
       targetProjectId: null,
     };
@@ -646,6 +664,7 @@ export function resolveWorkspaceDropPlan(
       return {
         action: 'move-item-to-project',
         kind: drag.kind,
+        ...backingField,
         draggedId: drag.id,
         targetProjectId: target.projectId,
       };
@@ -666,6 +685,7 @@ export function resolveWorkspaceDropPlan(
   return {
     action: 'move-item-to-project',
     kind: drag.kind,
+    ...backingField,
     draggedId: drag.id,
     targetProjectId: target.projectId,
     anchorItemId: target.id,

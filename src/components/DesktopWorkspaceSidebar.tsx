@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Folder,
   FolderMinus,
@@ -19,17 +20,17 @@ import {
   WorkspaceSidebarScroll,
   WorkspaceSidebarSection,
   WorkspaceSubgroupHeader,
+  startWorkspacePointerDrag,
   type WorkspaceAccessMember,
   type WorkspaceAddExistingItem,
-  type WorkspaceDropPosition,
   type WorkspaceItemKind as KitWorkspaceItemKind,
   type WorkspaceItemStatus,
+  type WorkspacePointerDropResult,
   type WorkspaceSearchItem,
 } from '@imperal/ui-kit/workspace';
 import { Button } from '@imperal/ui-kit/controls';
 import { PortalPopover } from './PortalPopover';
 import {
-  WORKSPACE_SIDEBAR_SECTIONS,
   canAddAnyOrchestra,
   ensureProjectAndGroupOpen,
   insertIdRelative,
@@ -37,12 +38,10 @@ import {
   makeOrderScopeKey,
   makeProjectGroupKey,
   reorderIds,
-  resolveWorkspaceDropPlan,
   toggleProjectClosed,
   toggleProjectGroupClosed,
   toggleSectionClosed,
   updateManualOrder,
-  type WorkspaceDragPayload,
   type WorkspaceDropPlan,
   type WorkspaceItemKind,
   type WorkspaceSelection,
@@ -56,7 +55,12 @@ import {
   listAssignableExistingItems,
   searchWorkspaceItems,
 } from '../lib/workspaceSidebarAdapter';
+import {
+  useOptionalWorkspaceLayout,
+  type WorkspaceAppMode,
+} from '../lib/workspaceLayoutContext';
 import { tx } from '../lib/i18n';
+import { useLenisScroll } from '../lib/useLenisScroll';
 
 export interface DesktopWorkspaceSidebarProps {
   model: WorkspaceSidebarModel;
@@ -90,21 +94,22 @@ export interface DesktopWorkspaceSidebarProps {
   openSearchSignal?: number;
 }
 
-type DropIndicatorState =
-  | { target: 'project'; id: string; position: WorkspaceDropPosition }
-  | { target: 'item'; scopeKey: string; id: string; position: WorkspaceDropPosition }
-  | { target: 'section'; sectionKey: WorkspaceSidebarSectionKey }
-  | null;
-
 type SettingsMenuState =
   | { kind: 'project'; project: WorkspaceSidebarProject; anchorEl: HTMLElement }
   | { kind: 'item'; item: WorkspaceSidebarItem; anchorEl: HTMLElement }
   | null;
 
+function sectionKeyForItemKind(kind: WorkspaceItemKind): WorkspaceSidebarSectionKey {
+  if (kind === 'automation') return 'automations';
+  if (kind === 'orchestra') return 'orchestra';
+  return 'chats';
+}
+
 function mapItemStatus(item: WorkspaceSidebarItem): WorkspaceItemStatus {
   if (item.signal === 'error') return 'error';
-  if (item.signal === 'unseen') return 'unseen';
   if (item.working) return 'working';
+  if (item.signal === 'attention') return 'unseen';
+  if (item.signal === 'unseen') return 'unseen';
   return 'idle';
 }
 
@@ -116,8 +121,6 @@ function sectionAddLabel(key: WorkspaceSidebarSectionKey): string {
   switch (key) {
     case 'chats':
       return tx('workspace.sidebar.add_chat');
-    case 'agents':
-      return tx('workspace.sidebar.add_agent');
     case 'projects':
       return tx('workspace.sidebar.add_project');
     case 'automations':
@@ -168,6 +171,10 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
   getProjectMembers,
   openSearchSignal = 0,
 }) => {
+  const wsLayout = useOptionalWorkspaceLayout();
+  const activeAppMode: WorkspaceAppMode = wsLayout?.appMode ?? 'chats';
+  const layoutSearchSignal = wsLayout?.searchSignal ?? 0;
+
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [addToProjectId, setAddToProjectId] = useState<string | null>(null);
@@ -178,29 +185,182 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
   settingsAnchorRef.current = settingsMenu?.anchorEl ?? null;
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [orchestraHint, setOrchestraHint] = useState(false);
+  const sidebarHostRef = useRef<HTMLDivElement | null>(null);
+  const [sidebarScrollEl, setSidebarScrollEl] = useState<HTMLElement | null>(null);
+  const [statusTooltip, setStatusTooltip] = useState<{
+    title: string;
+    desc: string;
+    anchorEl: HTMLElement;
+    left: number;
+    top: number;
+  } | null>(null);
+  const statusTooltipRef = useRef<HTMLDivElement | null>(null);
 
-  // Drag-and-drop state: supports same-scope reorder, drop into project ('inside'),
-  // cross-project/global move at exact position, and unassign by dropping onto global section.
-  const [dragPayload, setDragPayload] = useState<WorkspaceDragPayload | null>(null);
-  const [dropIndicator, setDropIndicator] = useState<DropIndicatorState>(null);
-
-  const clearDragState = useCallback(() => {
-    setDragPayload(null);
-    setDropIndicator(null);
+  useEffect(() => {
+    const host = sidebarHostRef.current;
+    if (!host) return;
+    const scrollNode = host.querySelector<HTMLElement>('[data-testid="ws-sidebar-scroll"]');
+    setSidebarScrollEl(scrollNode);
   }, []);
 
+  // Exact 4173 sidebar status hover tooltips (explain() parity: 110ms delay, right placement)
   useEffect(() => {
-    if (openSearchSignal > 0) {
+    const host = sidebarHostRef.current;
+    if (!host) return;
+
+    const resolveTip = (el: HTMLElement): { title: string; desc: string } | null => {
+      if (el.classList.contains('imp-ws-working')) {
+        return {
+          title: 'Идёт работа',
+          desc: 'Агент сейчас выполняет задачу в фоне и формирует ответ в реальном времени.',
+        };
+      }
+      if (el.classList.contains('imp-ws-stopped')) {
+        return {
+          title: 'Чат остановлен',
+          desc: 'Выполнение прервано из-за ошибки инструмента или остановки — проверьте последний шаг.',
+        };
+      }
+      if (el.classList.contains('imp-ws-unseen')) {
+        const row = el.closest('.imp-ws-item');
+        if (row && row.classList.contains('ws-4173-signal-attention')) {
+          return {
+            title: 'Требуется внимание',
+            desc: 'Агент ждёт вашего подтверждения или ответа на вопрос, чтобы продолжить работу.',
+          };
+        }
+        return {
+          title: 'Новый ответ',
+          desc: 'В этом чате готов новый ответ от агента, который вы ещё не просмотрели.',
+        };
+      }
+      return null;
+    };
+
+    let timer = 0;
+    let activeTarget: HTMLElement | null = null;
+
+    const hide = () => {
+      window.clearTimeout(timer);
+      timer = 0;
+      activeTarget = null;
+      setStatusTooltip(null);
+    };
+
+    const scheduleShow = (target: HTMLElement) => {
+      const tip = resolveTip(target);
+      if (!tip) return;
+      if (activeTarget === target) return;
+      window.clearTimeout(timer);
+      activeTarget = target;
+      timer = window.setTimeout(() => {
+        if (!target.isConnected) return;
+        const r = target.getBoundingClientRect();
+        setStatusTooltip({
+          title: tip.title,
+          desc: tip.desc,
+          anchorEl: target,
+          left: r.right + 10,
+          top: Math.max(8, r.top + r.height / 2 - 24),
+        });
+      }, 110);
+    };
+
+    const findSignal = (node: EventTarget | null): HTMLElement | null => {
+      if (!(node instanceof Element)) return null;
+      return node.closest<HTMLElement>('.imp-ws-working, .imp-ws-stopped, .imp-ws-unseen');
+    };
+
+    const onMouseOver = (e: MouseEvent) => {
+      const sig = findSignal(e.target);
+      if (sig && host.contains(sig)) {
+        scheduleShow(sig);
+      }
+    };
+
+    const onMouseOut = (e: MouseEvent) => {
+      if (!activeTarget) return;
+      const related = e.relatedTarget instanceof Node ? e.relatedTarget : null;
+      if (related && activeTarget.contains(related)) return;
+      const sig = findSignal(e.target);
+      if (sig === activeTarget) {
+        hide();
+      }
+    };
+
+    const onFocusIn = (e: FocusEvent) => {
+      const sig = findSignal(e.target);
+      if (sig && host.contains(sig) && sig.matches(':focus-visible')) {
+        scheduleShow(sig);
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') hide();
+    };
+
+    host.addEventListener('mouseover', onMouseOver);
+    host.addEventListener('mouseout', onMouseOut);
+    host.addEventListener('focusin', onFocusIn);
+    host.addEventListener('focusout', hide);
+    host.addEventListener('click', hide);
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      window.clearTimeout(timer);
+      host.removeEventListener('mouseover', onMouseOver);
+      host.removeEventListener('mouseout', onMouseOut);
+      host.removeEventListener('focusin', onFocusIn);
+      host.removeEventListener('focusout', hide);
+      host.removeEventListener('click', hide);
+      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!statusTooltip || !statusTooltipRef.current || !statusTooltip.anchorEl.isConnected) return;
+    const tipEl = statusTooltipRef.current;
+    const r = statusTooltip.anchorEl.getBoundingClientRect();
+    const w = tipEl.offsetWidth || 240;
+    const h = tipEl.offsetHeight || 56;
+    let nextLeft: number;
+    let nextTop: number;
+    if (r.right + w + 14 < window.innerWidth) {
+      nextLeft = r.right + 10;
+      nextTop = Math.max(8, Math.min(window.innerHeight - h - 8, r.top + r.height / 2 - h / 2));
+    } else {
+      nextLeft = Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+      nextTop = r.top > h + 12 ? r.top - h - 7 : r.bottom + 7;
+    }
+    if (Math.abs(nextLeft - statusTooltip.left) > 0.5 || Math.abs(nextTop - statusTooltip.top) > 0.5) {
+      setStatusTooltip((prev) => (prev ? { ...prev, left: nextLeft, top: nextTop } : prev));
+    }
+  }, [statusTooltip]);
+
+  useLenisScroll(sidebarScrollEl, {
+    lerp: 0.1,
+    wheelMultiplier: 0.95,
+    touchMultiplier: 1.1,
+    overscroll: true,
+  });
+
+  useEffect(() => {
+    if (openSearchSignal > 0 || layoutSearchSignal > 0) {
       setSearchOpen(true);
     }
-  }, [openSearchSignal]);
+  }, [openSearchSignal, layoutSearchSignal]);
 
-  // Global Cmd/Ctrl+F or Cmd/Ctrl+Shift+K shortcut for workspace search when sidebar is mounted
+  // Global Cmd/Ctrl+K or Cmd/Ctrl+Shift+F shortcut for workspace search (matching 4173)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+      const key = e.key.toLowerCase();
+      if ((e.metaKey || e.ctrlKey) && ((e.shiftKey && key === 'f') || (!e.shiftKey && key === 'k'))) {
         e.preventDefault();
-        setSearchOpen(true);
+        setSearchOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -214,9 +374,6 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
       switch (key) {
         case 'chats':
           onCreateChat(null);
-          break;
-        case 'agents':
-          onCreateAgent(null);
           break;
         case 'projects':
           onCreateProject();
@@ -236,7 +393,6 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
     },
     [
       anyProjectHasAgent,
-      onCreateAgent,
       onCreateAutomation,
       onCreateChat,
       onCreateOrchestra,
@@ -273,7 +429,11 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         ...model.orchestra,
         ...model.projects.flatMap((p) => p.groups.flatMap((g) => g.items)),
       ];
-      const match = allItems.find((entry) => entry.kind === rawKind && entry.id === rawId);
+      const match = allItems.find(
+        (entry) =>
+          entry.id === rawId &&
+          (entry.kind === rawKind || Boolean(entry.backingKind && entry.backingKind === rawKind))
+      );
       if (match) onSelectItem(match);
     },
     [model, onOpenProjectBoard, onSelectItem]
@@ -285,16 +445,20 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
     [addToProjectId, model.projects]
   );
 
-  const addExistingItems: WorkspaceAddExistingItem[] = useMemo(() => {
+  const assignableExistingRaw = useMemo(() => {
     if (!addTargetProject) return [];
-    return listAssignableExistingItems(addTargetProject.id, model, '').map((c) => ({
+    return listAssignableExistingItems(addTargetProject.id, model, '');
+  }, [addTargetProject, model]);
+
+  const addExistingItems: WorkspaceAddExistingItem[] = useMemo(() => {
+    return assignableExistingRaw.map((c) => ({
       id: c.id,
       name: c.title,
       kind: c.kind as KitWorkspaceItemKind,
       sourceProjectName: c.currentProjectName,
       sourceProjectId: c.currentProjectId,
     }));
-  }, [addTargetProject, model]);
+  }, [assignableExistingRaw]);
 
   // Project access popover projection
   const accessProject = useMemo(
@@ -308,11 +472,19 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
 
   const projectIds = useMemo(() => model.projects.map((p) => p.id), [model.projects]);
 
-  // DnD helpers (same-scope reorder + intuitive cross-project/global move without visual noise)
-  const computeDropPos = (e: React.DragEvent<HTMLDivElement>): 'before' | 'after' => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    return e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-  };
+  const allSidebarItemsById = useMemo(() => {
+    const map = new Map<string, WorkspaceSidebarItem>();
+    for (const item of model.chats) map.set(`${item.kind}:${item.id}`, item);
+    for (const item of model.agents) map.set(`${item.kind}:${item.id}`, item);
+    for (const item of model.automations) map.set(`${item.kind}:${item.id}`, item);
+    for (const item of model.orchestra) map.set(`${item.kind}:${item.id}`, item);
+    for (const proj of model.projects) {
+      for (const grp of proj.groups) {
+        for (const item of grp.items) map.set(`${item.kind}:${item.id}`, item);
+      }
+    }
+    return map;
+  }, [model]);
 
   const executeDropPlan = useCallback(
     (plan: WorkspaceDropPlan | null, targetScopeIds?: readonly string[]) => {
@@ -336,7 +508,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         return;
       }
       // move-item-to-project (including unassigning when targetProjectId === null)
-      onAssignItemToProject(plan.kind, plan.draggedId, plan.targetProjectId);
+      onAssignItemToProject(plan.backingKind ?? plan.kind, plan.draggedId, plan.targetProjectId);
       onUpdatePrefs((prev) => {
         let nextPrefs = plan.targetProjectId
           ? ensureProjectAndGroupOpen(prev, plan.targetProjectId, plan.kind)
@@ -361,38 +533,145 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
     [onAssignItemToProject, onUpdatePrefs, projectIds]
   );
 
-  const renderItemRow = (item: WorkspaceSidebarItem, scopeKey: string, scopeIds: string[]) => {
+  const canDropInZone = useCallback(
+    (targetZoneId: string, dragged: { type: 'item' | 'project'; kind?: string; originZoneId: string }) => {
+      if (dragged.type === 'project') return false;
+      if (!targetZoneId || targetZoneId === dragged.originZoneId) return false;
+      if (targetZoneId.startsWith('project:')) return true;
+      if (dragged.kind) {
+        const expectedSection = `section:${sectionKeyForItemKind(dragged.kind as WorkspaceItemKind)}`;
+        if (targetZoneId === expectedSection) return true;
+      }
+      return false;
+    },
+    []
+  );
+
+  const handlePointerDropCommit = useCallback(
+    (result: WorkspacePointerDropResult) => {
+      if (result.dragged.type === 'project') {
+        if (result.targetSiblingId && result.targetSiblingId !== result.dragged.id) {
+          executeDropPlan({
+            action: 'reorder-project',
+            draggedId: result.dragged.id,
+            targetId: result.targetSiblingId,
+            position: result.position,
+          });
+        }
+        return;
+      }
+
+      const draggedKind = (result.dragged.kind ?? 'chat') as WorkspaceItemKind;
+      const draggedItem = allSidebarItemsById.get(`${draggedKind}:${result.dragged.id}`);
+      if (!draggedItem) return;
+
+      if (result.targetZoneId) {
+        if (result.targetZoneId.startsWith('project:')) {
+          const targetProjectId = result.targetZoneId.slice('project:'.length);
+          const targetProject = model.projects.find((p) => p.id === targetProjectId);
+          const targetGroup = targetProject?.groups.find((g) => g.kind === draggedItem.kind);
+          const targetScopeIds = targetGroup ? targetGroup.items.map((entry) => entry.id) : [];
+          executeDropPlan(
+            {
+              action: 'move-item-to-project',
+              kind: draggedItem.kind,
+              backingKind: draggedItem.backingKind,
+              draggedId: draggedItem.id,
+              targetProjectId,
+              anchorItemId: result.targetSiblingId ?? undefined,
+              position: result.targetSiblingId ? result.position : undefined,
+            },
+            targetScopeIds
+          );
+          return;
+        }
+        if (result.targetZoneId.startsWith('section:')) {
+          const secKey = result.targetZoneId.slice('section:'.length);
+          const targetList =
+            secKey === 'automations'
+              ? model.automations
+              : secKey === 'orchestra'
+                ? model.orchestra
+                : model.chats;
+          const targetScopeIds = targetList.map((entry) => entry.id);
+          executeDropPlan(
+            {
+              action: 'move-item-to-project',
+              kind: draggedItem.kind,
+              backingKind: draggedItem.backingKind,
+              draggedId: draggedItem.id,
+              targetProjectId: null,
+              anchorItemId: result.targetSiblingId ?? undefined,
+              position: result.targetSiblingId ? result.position : undefined,
+            },
+            targetScopeIds
+          );
+        }
+        return;
+      }
+
+      if (result.targetSiblingId && result.targetSiblingId !== draggedItem.id) {
+        const sourceProjectId = draggedItem.projectId ?? null;
+        let scopeIds: string[] = [];
+        if (sourceProjectId) {
+          const proj = model.projects.find((p) => p.id === sourceProjectId);
+          const grp = proj?.groups.find((g) => g.kind === draggedItem.kind);
+          scopeIds = grp ? grp.items.map((entry) => entry.id) : [];
+        } else {
+          const list =
+            draggedItem.kind === 'automation'
+              ? model.automations
+              : draggedItem.kind === 'orchestra'
+                ? model.orchestra
+                : model.chats;
+          scopeIds = list.map((entry) => entry.id);
+        }
+        executeDropPlan(
+          {
+            action: 'reorder-item',
+            kind: draggedItem.kind,
+            draggedId: draggedItem.id,
+            targetId: result.targetSiblingId,
+            projectId: sourceProjectId,
+            position: result.position,
+          },
+          scopeIds
+        );
+      }
+    },
+    [allSidebarItemsById, executeDropPlan, model]
+  );
+
+  const renderItemRow = (item: WorkspaceSidebarItem, _scopeKey: string, scopeIds: string[]) => {
     const itemKey = makeItemKey(item.kind, item.id);
     const isActive =
       Boolean(selection) &&
-      selection?.kind === item.kind &&
-      selection?.id === item.id;
-    const isDragging =
-      dragPayload?.type === 'item' &&
-      dragPayload.kind === item.kind &&
-      dragPayload.id === item.id;
-    const rowDropPos: WorkspaceDropPosition =
-      dropIndicator?.target === 'item' &&
-      dropIndicator.scopeKey === scopeKey &&
-      dropIndicator.id === item.id
-        ? dropIndicator.position
-        : null;
+      (selection?.id === item.id ||
+        Boolean(item.conversationId && selection?.id === item.conversationId)) &&
+      (selection?.kind === item.kind ||
+        Boolean(item.backingKind && selection?.kind === item.backingKind));
+    const idxInScope = scopeIds.indexOf(item.id);
+    const originZoneId = item.projectId
+      ? `project:${item.projectId}`
+      : `section:${sectionKeyForItemKind(item.kind)}`;
 
+    const effectiveKind = item.backingKind ?? item.kind;
     const rowIcon =
-      item.kind === 'agent'
+      effectiveKind === 'agent'
         ? item.isLocal
           ? <WorkspaceMonitorIcon size={14} />
           : <WorkspaceCloudIcon size={14} />
         : undefined;
     const rowTypeTooltip =
-      item.kind === 'agent'
-        ? `${itemTypeTooltip('agent')} · ${
+      effectiveKind === 'agent'
+        ? `${itemTypeTooltip('chat')} · ${
             item.isLocal ? tx('workspace.sidebar.env_local') : tx('workspace.sidebar.env_cloud')
           }${item.waitingQuestion ? ` · ${tx('unifiedSessionsHub.needs_you')}` : ''}`
         : itemTypeTooltip(item.kind);
-    const rowUnseenTooltip = item.waitingQuestion
-      ? tx('unifiedSessionsHub.needs_you')
-      : tx('workspace.sidebar.unseen');
+    const rowUnseenTooltip =
+      item.signal === 'attention' || item.waitingQuestion
+        ? tx('unifiedSessionsHub.needs_you')
+        : tx('workspace.sidebar.unseen');
 
     return (
       <WorkspaceItemRow
@@ -404,6 +683,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         active={isActive}
         status={mapItemStatus(item)}
         working={item.working}
+        className={item.signal === 'attention' ? 'ws-4173-signal-attention' : undefined}
         onSelect={() => onSelectItem(item)}
         onOpenSettings={(e) => {
           e.stopPropagation();
@@ -431,87 +711,77 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         unseenTooltip={rowUnseenTooltip}
         errorTooltip={tx('workspace.sidebar.error')}
         renameLabel={tx('workspace.sidebar.rename')}
-        draggable
-        dragging={isDragging}
-        dropPosition={rowDropPos}
-        onDragStart={(e) => {
-          e.stopPropagation();
-          e.dataTransfer.effectAllowed = 'move';
-          e.dataTransfer.setData('text/plain', itemKey);
-          setDragPayload({
-            type: 'item',
-            kind: item.kind,
-            id: item.id,
-            sourceProjectId: item.projectId,
+        onPointerDown={(e) => {
+          if (editingKey) return;
+          startWorkspacePointerDrag({
+            event: e,
+            rowEl: e.currentTarget,
+            unitEl: e.currentTarget,
+            scrollContainerEl: sidebarScrollEl,
+            item: {
+              type: 'item',
+              id: item.id,
+              kind: item.kind,
+              originZoneId,
+            },
+            canDropInZone,
+            onCommit: handlePointerDropCommit,
           });
         }}
-        onDragOver={(e) => {
-          const pos = computeDropPos(e);
-          const plan = resolveWorkspaceDropPlan(dragPayload, {
-            type: 'item-row',
-            kind: item.kind,
-            id: item.id,
-            projectId: item.projectId,
-            position: pos,
-          });
-          if (!plan) return;
-          e.preventDefault();
-          e.stopPropagation();
-          e.dataTransfer.dropEffect = 'move';
-          if (plan.action === 'move-item-to-project' && !plan.anchorItemId && plan.targetProjectId) {
-            const targetPid = plan.targetProjectId;
-            setDropIndicator((cur) =>
-              cur?.target === 'project' && cur.id === targetPid && cur.position === 'inside'
-                ? cur
-                : { target: 'project', id: targetPid, position: 'inside' }
-            );
-            return;
-          }
-          setDropIndicator((cur) =>
-            cur?.target === 'item' && cur.scopeKey === scopeKey && cur.id === item.id && cur.position === pos
-              ? cur
-              : { target: 'item', scopeKey, id: item.id, position: pos }
-          );
-        }}
-        onDragLeave={() => {
-          setDropIndicator((cur) => {
-            if (cur?.target === 'item' && cur.scopeKey === scopeKey && cur.id === item.id) return null;
-            if (cur?.target === 'project' && cur.position === 'inside' && cur.id === item.projectId) return null;
-            return cur;
-          });
-        }}
-        onDrop={(e) => {
-          const pos = computeDropPos(e);
-          const plan = resolveWorkspaceDropPlan(dragPayload, {
-            type: 'item-row',
-            kind: item.kind,
-            id: item.id,
-            projectId: item.projectId,
-            position: pos,
-          });
-          if (plan) {
-            e.preventDefault();
-            e.stopPropagation();
-            executeDropPlan(plan, scopeIds);
-          }
-          clearDragState();
-        }}
-        onDragEnd={clearDragState}
+        onMoveUp={
+          idxInScope > 0
+            ? () =>
+                executeDropPlan(
+                  {
+                    action: 'reorder-item',
+                    kind: item.kind,
+                    draggedId: item.id,
+                    targetId: scopeIds[idxInScope - 1],
+                    projectId: item.projectId ?? null,
+                    position: 'before',
+                  },
+                  scopeIds
+                )
+            : undefined
+        }
+        onMoveDown={
+          idxInScope >= 0 && idxInScope < scopeIds.length - 1
+            ? () =>
+                executeDropPlan(
+                  {
+                    action: 'reorder-item',
+                    kind: item.kind,
+                    draggedId: item.id,
+                    targetId: scopeIds[idxInScope + 1],
+                    projectId: item.projectId ?? null,
+                    position: 'after',
+                  },
+                  scopeIds
+                )
+            : undefined
+        }
         data-testid={`ws-item-${item.kind}-${item.id}`}
       />
     );
   };
 
   return (
-    <div className="flex flex-col h-full min-h-0 w-full" data-testid="desktop-workspace-sidebar">
-      <WorkspaceSidebarHeader
-        startLabel={tx('workspace.sidebar.start_new')}
-        searchLabel={tx('workspace.sidebar.search')}
-        searchTooltip={tx('workspace.sidebar.search')}
-        onStartNew={onStartNew}
-        onSearch={() => setSearchOpen(true)}
-        data-testid="ws-sidebar-header"
-      />
+    <div
+      ref={sidebarHostRef}
+      className="flex flex-col h-full min-h-0 w-full ws-4173-sidebar-root"
+      data-app-mode={activeAppMode}
+      data-testid="desktop-workspace-sidebar"
+    >
+      {!wsLayout && (
+        <WorkspaceSidebarHeader
+          startLabel={tx('workspace.sidebar.start_new')}
+          searchLabel={tx('workspace.sidebar.search')}
+          searchTooltip={tx('workspace.sidebar.search')}
+          onStartNew={onStartNew}
+          onSearch={() => setSearchOpen(true)}
+          data-testid="ws-sidebar-header"
+        />
+      )}
 
       {orchestraHint && (
         <div
@@ -524,32 +794,14 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
       )}
 
       <WorkspaceSidebarScroll data-testid="ws-sidebar-scroll">
+        <div className="ws-4173-sidebar-scroll-content">
         {(() => {
-          const visibleSections = WORKSPACE_SIDEBAR_SECTIONS.filter((sectionKey) => {
-            if (sectionKey === 'projects') return true;
-            const items =
-              sectionKey === 'chats'
-                ? model.chats
-                : sectionKey === 'agents'
-                  ? model.agents
-                  : sectionKey === 'automations'
-                    ? model.automations
-                    : model.orchestra;
-            if (items.length > 0) return true;
-            const kind: WorkspaceItemKind =
-              sectionKey === 'chats'
-                ? 'chat'
-                : sectionKey === 'agents'
-                  ? 'agent'
-                  : sectionKey === 'automations'
-                    ? 'automation'
-                    : 'orchestra';
-            return Boolean(
-              dragPayload?.type === 'item' &&
-                dragPayload.kind === kind &&
-                dragPayload.sourceProjectId !== null
-            );
-          });
+          const visibleSections: WorkspaceSidebarSectionKey[] =
+            activeAppMode === 'automations'
+              ? ['projects', 'orchestra']
+              : activeAppMode === 'routines'
+                ? ['projects', 'automations']
+                : ['projects', 'chats'];
 
           return visibleSections.map((sectionKey, sectionIdx) => {
             const isOpen = !prefs.closedSections[sectionKey];
@@ -571,23 +823,18 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                 }
                 data-testid="ws-section-projects"
               >
-                {model.projects.map((proj) => {
+                {model.projects.map((proj, projIdx) => {
                   const projOpen = !prefs.closedProjects[proj.id];
                   const projKey = `project:${proj.id}`;
                   const boardActive =
                     selection?.kind === 'project_board' &&
                     (selection.id === proj.id || selection.projectId === proj.id);
-                  const isDraggingProj =
-                    dragPayload?.type === 'project' && dragPayload.id === proj.id;
-                  const projDropPos: WorkspaceDropPosition =
-                    dropIndicator?.target === 'project' && dropIndicator.id === proj.id
-                      ? dropIndicator.position
-                      : null;
 
                   return (
                     <WorkspaceProjectRow
                       key={proj.id}
                       id={proj.id}
+                      dropZoneId={`project:${proj.id}`}
                       name={proj.name}
                       open={projOpen}
                       onToggle={() => onUpdatePrefs((prev) => toggleProjectClosed(prev, proj.id))}
@@ -646,97 +893,93 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                       settingsLabel={tx('workspace.sidebar.settings')}
                       addLabel={tx('workspace.sidebar.add_to_project')}
                       renameLabel={tx('workspace.sidebar.rename')}
-                      draggable
-                      dragging={isDraggingProj}
-                      dropPosition={projDropPos}
-                      onDragStart={(e) => {
-                        e.stopPropagation();
-                        e.dataTransfer.effectAllowed = 'move';
-                        e.dataTransfer.setData('text/plain', projKey);
-                        setDragPayload({ type: 'project', id: proj.id });
-                      }}
-                      onDragOver={(e) => {
-                        if (!dragPayload) return;
-                        const pos: 'before' | 'after' | 'inside' =
-                          dragPayload.type === 'item' ? 'inside' : computeDropPos(e);
-                        const plan = resolveWorkspaceDropPlan(dragPayload, {
-                          type: 'project-row',
-                          projectId: proj.id,
-                          position: pos,
+                      onPointerDown={(e) => {
+                        if (editingKey) return;
+                        const rowEl = e.currentTarget;
+                        const unitEl =
+                          (rowEl.closest('.imp-ws-project-block') as HTMLElement | null) || rowEl;
+                        startWorkspacePointerDrag({
+                          event: e,
+                          rowEl,
+                          unitEl,
+                          scrollContainerEl: sidebarScrollEl,
+                          item: {
+                            type: 'project',
+                            id: proj.id,
+                            originZoneId: 'projects-list',
+                          },
+                          canDropInZone,
+                          onCommit: handlePointerDropCommit,
                         });
-                        if (!plan) return;
-                        e.preventDefault();
-                        e.stopPropagation();
-                        e.dataTransfer.dropEffect = 'move';
-                        setDropIndicator((cur) =>
-                          cur?.target === 'project' && cur.id === proj.id && cur.position === pos
-                            ? cur
-                            : { target: 'project', id: proj.id, position: pos }
-                        );
                       }}
-                      onDragLeave={() => {
-                        setDropIndicator((cur) =>
-                          cur?.target === 'project' && cur.id === proj.id ? null : cur
-                        );
-                      }}
-                      onDrop={(e) => {
-                        if (dragPayload) {
-                          const pos: 'before' | 'after' | 'inside' =
-                            dragPayload.type === 'item' ? 'inside' : computeDropPos(e);
-                          const plan = resolveWorkspaceDropPlan(dragPayload, {
-                            type: 'project-row',
-                            projectId: proj.id,
-                            position: pos,
-                          });
-                          if (plan) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            executeDropPlan(plan);
-                          }
-                        }
-                        clearDragState();
-                      }}
-                      onDragEnd={clearDragState}
+                      onMoveUp={
+                        projIdx > 0
+                          ? () =>
+                              executeDropPlan({
+                                action: 'reorder-project',
+                                draggedId: proj.id,
+                                targetId: projectIds[projIdx - 1],
+                                position: 'before',
+                              })
+                          : undefined
+                      }
+                      onMoveDown={
+                        projIdx < projectIds.length - 1
+                          ? () =>
+                              executeDropPlan({
+                                action: 'reorder-project',
+                                draggedId: proj.id,
+                                targetId: projectIds[projIdx + 1],
+                                position: 'after',
+                              })
+                          : undefined
+                      }
                       data-testid={`ws-project-${proj.id}`}
                     >
-                      {proj.groups.length === 1
-                        ? (() => {
-                            const group = proj.groups[0];
-                            const scopeKey = makeOrderScopeKey({
-                              type: 'project',
-                              projectId: proj.id,
-                              kind: group.kind,
-                            });
-                            const scopeIds = group.items.map((entry) => entry.id);
-                            return group.items.map((item) => renderItemRow(item, scopeKey, scopeIds));
-                          })()
-                        : proj.groups.map((group) => {
-                            const groupKey = makeProjectGroupKey(proj.id, group.kind);
-                            const groupOpen = !prefs.closedGroups[groupKey];
-                            const scopeKey = makeOrderScopeKey({
-                              type: 'project',
-                              projectId: proj.id,
-                              kind: group.kind,
-                            });
-                            const scopeIds = group.items.map((entry) => entry.id);
+                      {(() => {
+                        const modeGroups = proj.groups.filter((g) => {
+                          if (activeAppMode === 'automations') return g.kind === 'orchestra';
+                          if (activeAppMode === 'routines') return g.kind === 'automation';
+                          return g.kind === 'chat';
+                        });
+                        if (modeGroups.length === 1) {
+                          const group = modeGroups[0];
+                          const scopeKey = makeOrderScopeKey({
+                            type: 'project',
+                            projectId: proj.id,
+                            kind: group.kind,
+                          });
+                          const scopeIds = group.items.map((entry) => entry.id);
+                          return group.items.map((item) => renderItemRow(item, scopeKey, scopeIds));
+                        }
+                        return modeGroups.map((group) => {
+                          const groupKey = makeProjectGroupKey(proj.id, group.kind);
+                          const groupOpen = !prefs.closedGroups[groupKey];
+                          const scopeKey = makeOrderScopeKey({
+                            type: 'project',
+                            projectId: proj.id,
+                            kind: group.kind,
+                          });
+                          const scopeIds = group.items.map((entry) => entry.id);
 
-                            return (
-                              <React.Fragment key={groupKey}>
-                                <WorkspaceSubgroupHeader
-                                  label={subgroupLabel(group.kind)}
-                                  open={groupOpen}
-                                  onClick={() =>
-                                    onUpdatePrefs((prev) =>
-                                      toggleProjectGroupClosed(prev, proj.id, group.kind)
-                                    )
-                                  }
-                                  data-testid={`ws-subgroup-${proj.id}-${group.kind}`}
-                                />
-                                {groupOpen &&
-                                  group.items.map((item) => renderItemRow(item, scopeKey, scopeIds))}
-                              </React.Fragment>
-                            );
-                          })}
+                          return (
+                            <React.Fragment key={groupKey}>
+                              <WorkspaceSubgroupHeader
+                                label={subgroupLabel(group.kind)}
+                                open={groupOpen}
+                                onClick={() =>
+                                  onUpdatePrefs((prev) =>
+                                    toggleProjectGroupClosed(prev, proj.id, group.kind)
+                                  )
+                                }
+                                data-testid={`ws-subgroup-${proj.id}-${group.kind}`}
+                              />
+                              {groupOpen &&
+                                group.items.map((item) => renderItemRow(item, scopeKey, scopeIds))}
+                            </React.Fragment>
+                          );
+                        });
+                      })()}
                     </WorkspaceProjectRow>
                   );
                 })}
@@ -747,29 +990,23 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
           const items =
             sectionKey === 'chats'
               ? model.chats
-              : sectionKey === 'agents'
-                ? model.agents
-                : sectionKey === 'automations'
-                  ? model.automations
-                  : model.orchestra;
+              : sectionKey === 'automations'
+                ? model.automations
+                : model.orchestra;
           const kind: WorkspaceItemKind =
             sectionKey === 'chats'
               ? 'chat'
-              : sectionKey === 'agents'
-                ? 'agent'
-                : sectionKey === 'automations'
-                  ? 'automation'
-                  : 'orchestra';
+              : sectionKey === 'automations'
+                ? 'automation'
+                : 'orchestra';
           const scopeKey = makeOrderScopeKey({ type: 'global', kind });
           const scopeIds = items.map((entry) => entry.id);
-
-          const sectionDropActive =
-            dropIndicator?.target === 'section' && dropIndicator.sectionKey === sectionKey;
 
           return (
             <WorkspaceSidebarSection
               key={sectionKey}
               id={sectionKey}
+              dropZoneId={`section:${sectionKey}`}
               title={sectionTitle(sectionKey)}
               open={isOpen}
               divider={showDivider}
@@ -777,38 +1014,6 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
               onAdd={() => handleSectionAdd(sectionKey)}
               addLabel={sectionAddLabel(sectionKey)}
               emptyLabel={items.length === 0 ? tx('workspace.sidebar.empty_section') : undefined}
-              dropActive={sectionDropActive}
-              onDragOver={(e) => {
-                const plan = resolveWorkspaceDropPlan(dragPayload, {
-                  type: 'global-section',
-                  kind,
-                });
-                if (!plan) return;
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-                setDropIndicator((cur) =>
-                  cur?.target === 'section' && cur.sectionKey === sectionKey
-                    ? cur
-                    : { target: 'section', sectionKey }
-                );
-              }}
-              onDragLeave={(e) => {
-                if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-                setDropIndicator((cur) =>
-                  cur?.target === 'section' && cur.sectionKey === sectionKey ? null : cur
-                );
-              }}
-              onDrop={(e) => {
-                const plan = resolveWorkspaceDropPlan(dragPayload, {
-                  type: 'global-section',
-                  kind,
-                });
-                if (plan) {
-                  e.preventDefault();
-                  executeDropPlan(plan);
-                }
-                clearDragState();
-              }}
               data-testid={`ws-section-${sectionKey}`}
             >
               {items.map((item) => renderItemRow(item, scopeKey, scopeIds))}
@@ -816,6 +1021,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
           );
           });
         })()}
+        </div>
       </WorkspaceSidebarScroll>
 
       {/* Workspace Search Modal (all 5 sections + projects) */}
@@ -857,8 +1063,15 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         onAssignExisting={(item) => {
           if (!addTargetProject) return;
           const pid = addTargetProject.id;
+          const matched = assignableExistingRaw.find(
+            (c) => c.id === item.id && c.kind === item.kind
+          );
           setAddToProjectId(null);
-          onAssignItemToProject(item.kind as WorkspaceItemKind, item.id, pid);
+          onAssignItemToProject(
+            matched?.backingKind ?? (item.kind as WorkspaceItemKind),
+            item.id,
+            pid
+          );
         }}
         title={tx('workspace.sidebar.add_to_project')}
         newChatLabel={tx('workspace.sidebar.add_chat')}
@@ -1008,6 +1221,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         {settingsMenu?.kind === 'item' && (() => {
           const item = settingsMenu.item;
           const itemKey = makeItemKey(item.kind, item.id);
+          const effectiveKind = item.backingKind ?? item.kind;
           return (
             <>
               <Button
@@ -1023,7 +1237,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                 <Pencil className="h-3.5 w-3.5 shrink-0" />
                 <span>{tx('workspace.sidebar.rename')}</span>
               </Button>
-              {onShareItem && (item.kind === 'chat' || item.kind === 'agent') && (
+              {onShareItem && (effectiveKind === 'chat' || effectiveKind === 'agent') && (
                 <Button
                   variant="ghost"
                   size="xs"
@@ -1051,7 +1265,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                       className="justify-start"
                       onClick={() => {
                         setSettingsMenu(null);
-                        onAssignItemToProject(item.kind, item.id, null);
+                        onAssignItemToProject(effectiveKind, item.id, null);
                       }}
                     >
                       <FolderMinus className="h-3.5 w-3.5 shrink-0" />
@@ -1069,7 +1283,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                         className="justify-start"
                         onClick={() => {
                           setSettingsMenu(null);
-                          onAssignItemToProject(item.kind, item.id, p.id);
+                          onAssignItemToProject(effectiveKind, item.id, p.id);
                         }}
                       >
                         <Folder className="h-3.5 w-3.5 shrink-0" />
@@ -1117,6 +1331,22 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         })()}
         </div>
       </PortalPopover>
+
+      {statusTooltip &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={statusTooltipRef}
+            className="ws-4173-status-tooltip"
+            role="tooltip"
+            data-testid="ws-4173-status-tooltip"
+            style={{ left: `${statusTooltip.left}px`, top: `${statusTooltip.top}px` }}
+          >
+            <span className="ws-4173-status-tooltip-title">{statusTooltip.title}</span>
+            <span className="ws-4173-status-tooltip-desc">{statusTooltip.desc}</span>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

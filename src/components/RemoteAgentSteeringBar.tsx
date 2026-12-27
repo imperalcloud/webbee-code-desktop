@@ -26,10 +26,34 @@ import {
   type GateDecision,
 } from '@imperal/ui-kit/work';
 import { pokeAgent, sendToAgent } from './AgentReplyBox';
+import type { PairableAgentOption } from './ComposerPairAgentControl';
+import {
+  DesktopComposerIsland,
+  type DesktopComposerPreferences,
+  type DesktopComposerVoiceControls,
+} from './DesktopComposerIsland';
 import { categoryIcon, categoryLabel } from './LiveAgentCard';
 import type { ObservedRemoteAgent } from '../lib/remoteAgentSteering';
+import type {
+  WorkspaceComposerMode,
+  WorkspaceComposerModel,
+} from '../lib/workspaceSidebarState';
 import { isPreviewRuntime } from '../lib/ui-helpers';
 import { tx } from '../lib/i18n';
+
+export interface RemoteAgentUnifiedComposerProps {
+  testId?: string;
+  composerMode?: WorkspaceComposerMode;
+  onComposerModeChange?: (mode: WorkspaceComposerMode) => void;
+  composerModel?: WorkspaceComposerModel;
+  onComposerModelChange?: (model: WorkspaceComposerModel) => void;
+  pairChatKey?: string;
+  pairChatName?: string;
+  pairableAgents?: readonly PairableAgentOption[];
+  voice?: DesktopComposerVoiceControls;
+  preferences?: DesktopComposerPreferences;
+  onOpenLiveVoice?: () => void;
+}
 
 export interface RemoteAgentSteeringBarProps {
   agent: ObservedRemoteAgent;
@@ -47,6 +71,8 @@ export interface RemoteAgentSteeringBarProps {
   }>;
   busyGateId?: string | null;
   canReleaseHere?: boolean;
+  /** When provided (desktop workspace layout), renders the unified DesktopComposerIsland with Pair another agent instead of a separate raw input box. */
+  unifiedComposer?: RemoteAgentUnifiedComposerProps;
 }
 
 function stateDotClass(state: ObservedRemoteAgent['state']): string {
@@ -106,6 +132,7 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
   onDecideConfirmation,
   busyGateId,
   canReleaseHere = false,
+  unifiedComposer,
 }) => {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -118,11 +145,12 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
   }, [agent.sessionId]);
 
   useEffect(() => {
+    if (unifiedComposer) return;
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
-  }, [text]);
+  }, [text, unifiedComposer]);
 
   const gate = agent.pendingGate;
   const isGateBusy = Boolean(gate && busyGateId === gate.confirmation_id);
@@ -242,6 +270,206 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
       setWaking(false);
     }
   };
+
+  if (unifiedComposer) {
+    const compactStatusBanner = (
+      <div className="flex flex-col gap-1.5 w-full">
+        <div className="ws-remote-compact-bar" data-testid="remote-steering-activity" title={liveActivityLine}>
+          <div className="ws-remote-compact-left">
+            <span className="ws-remote-compact-icon" aria-hidden="true">
+              {agent.state === 'work' ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+              ) : (
+                categoryIcon(agent.category, 'h-3.5 w-3.5')
+              )}
+            </span>
+            <span
+              data-testid="remote-steering-state"
+              className={statePillClass(agent.state)}
+            >
+              <span className={`status-dot shrink-0 ${stateDotClass(agent.state)}`} />
+              <span>{stateWord(agent.state)}</span>
+            </span>
+            <span className="ws-remote-compact-meta" title={runtimeLabel}>
+              {runtimeLabel}
+            </span>
+            <span className="ws-remote-compact-sep" aria-hidden="true">·</span>
+            <span className="ws-remote-compact-line">{liveActivityLine}</span>
+          </div>
+
+          <div className="ws-remote-compact-actions">
+            {agent.canPoke && agent.state !== 'work' && (
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={waking}
+                data-testid="remote-steering-wake-btn"
+                onClick={() => void handleWake()}
+                title={tx('liveAgents.wake_title')}
+                leading={
+                  waking ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Zap className="h-3 w-3" />
+                  )
+                }
+              >
+                {tx('liveAgents.wake')}
+              </Button>
+            )}
+            {onOpenAgentRoom && (
+              <Button
+                size="xs"
+                variant="ghost"
+                data-testid="remote-steering-room-btn"
+                onClick={onOpenAgentRoom}
+                title={tx('unifiedSessionsHub.open_this_agent_in_the')}
+                leading={<Users className="h-3 w-3" />}
+              >
+                <span className="hidden sm:inline">{tx('remoteSteering.open_agent_room')}</span>
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {(questionText || agent.waitingFor) && (
+          <div data-testid="remote-steering-need" className="ws-remote-question-card">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-2xs font-medium text-muted">
+              <span className="inline-flex items-center gap-1.5">
+                {agent.waitingFor === 'you' ? (
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-primary" />
+                ) : (
+                  <HelpCircle className="h-3.5 w-3.5 shrink-0 text-primary" />
+                )}
+                <span>
+                  {agent.waitingFor === 'you'
+                    ? tx('remoteSteering.waiting_for_you')
+                    : tx('remoteSteering.waiting_for_reply_or_other')}
+                </span>
+              </span>
+              {gate?.action && (
+                <code className="font-mono text-2xs text-subtle truncate">{gate.action}</code>
+              )}
+            </div>
+
+            {questionText && (
+              <div className="text-xs text-body leading-snug break-words">{questionText}</div>
+            )}
+
+            {gate && onDecideConfirmation && realOptions.length === 0 && (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex flex-wrap gap-1.5" data-testid="remote-steering-gate-actions">
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    disabled={isBusy || (isPersonOnlyGate && !canReleaseHere)}
+                    onClick={() => void handleDecideGate('approve')}
+                    leading={<Check className="h-3 w-3" />}
+                  >
+                    {tx('chat.confirm_allow')}
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost-danger"
+                    disabled={isBusy}
+                    onClick={() => void handleDecideGate('reject')}
+                    leading={<X className="h-3 w-3" />}
+                  >
+                    {tx('chat.confirm_deny')}
+                  </Button>
+                </div>
+                {isPersonOnlyGate && !canReleaseHere && (
+                  <p className="text-2xs text-muted">
+                    {tx('remoteSteering.device_release_hint')}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {realOptions.length > 0 && agent.canReply && (
+              <div className="flex flex-wrap gap-1.5" data-testid="remote-steering-options">
+                {realOptions.map((opt) => (
+                  <Button
+                    key={opt}
+                    size="xs"
+                    variant="secondary"
+                    disabled={isBusy}
+                    onClick={() =>
+                      gate && onDecideConfirmation
+                        ? void handleDecideGate('answer', opt)
+                        : void handleSendSteer(opt)
+                    }
+                  >
+                    {opt}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {note && (
+          <div
+            data-testid="remote-steering-note"
+            className={`px-1 text-2xs ${note.ok ? 'text-success' : 'text-danger'}`}
+          >
+            {note.text}
+          </div>
+        )}
+      </div>
+    );
+
+    if (!agent.canReply) {
+      return (
+        <div
+          data-testid="remote-agent-steering-bar"
+          className="shrink-0 px-3 sm:px-4 md:px-6 pb-3 pt-1"
+        >
+          <div className={`${CHAT_COLUMN} flex flex-col gap-1.5`}>
+            {compactStatusBanner}
+            <div className="ws-remote-readonly-note" data-testid="remote-steering-readonly">
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {agent.isSharedFromOther
+                  ? tx('remoteSteering.view_only_hint')
+                  : tx('agentReplyBox.this_agent_does_not_take')}
+              </span>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div data-testid="remote-agent-steering-bar" className="shrink-0 w-full">
+        <DesktopComposerIsland
+          testId={unifiedComposer.testId || 'composer'}
+          value={text}
+          onChange={setText}
+          onSubmit={() => void handleSendSteer(text)}
+          textareaRef={textareaRef}
+          running={isBusy}
+          sendLabel={tx('remoteSteering.send_btn')}
+          placeholder={
+            agent.waitingFor === 'you' || Boolean(questionText)
+              ? tx('remoteSteering.placeholder_answer')
+              : tx('remoteSteering.placeholder')
+          }
+          composerMode={unifiedComposer.composerMode}
+          onComposerModeChange={unifiedComposer.onComposerModeChange}
+          composerModel={unifiedComposer.composerModel}
+          onComposerModelChange={unifiedComposer.onComposerModelChange}
+          pairChatKey={unifiedComposer.pairChatKey || `agent:${agent.sessionId}`}
+          pairChatName={unifiedComposer.pairChatName || agent.name}
+          pairableAgents={unifiedComposer.pairableAgents}
+          voice={unifiedComposer.voice}
+          preferences={unifiedComposer.preferences}
+          onOpenLiveVoice={unifiedComposer.onOpenLiveVoice}
+          aboveSlot={compactStatusBanner}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
