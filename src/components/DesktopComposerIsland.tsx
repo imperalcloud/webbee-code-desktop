@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   FileText,
   Headphones,
@@ -15,6 +15,12 @@ import {
 } from '@imperal/ui-kit/workspace';
 import { IconButton } from '@imperal/ui-kit/controls';
 import { VOICE_SPEED_OPTIONS, type UnifiedTtsReplyMode } from '@imperal/ui-kit/work';
+import {
+  ComposerPairAgentButton,
+  ComposerTandemBar,
+  useChatTandem,
+  type PairableAgentOption,
+} from './ComposerPairAgentControl';
 import { tx } from '../lib/i18n';
 import { isPreviewRuntime } from '../lib/ui-helpers';
 import type {
@@ -104,6 +110,10 @@ export interface DesktopComposerIslandProps {
   aboveSlot?: React.ReactNode;
   leftExtras?: React.ReactNode;
   rightExtras?: React.ReactNode;
+  /** Pair another agent (unified chat/agent tandem from port 4173) */
+  pairChatKey?: string;
+  pairChatName?: string;
+  pairableAgents?: readonly PairableAgentOption[];
   /** Labels & test ids */
   sendLabel?: string;
   stopLabel?: string;
@@ -154,12 +164,18 @@ export const DesktopComposerIsland: React.FC<DesktopComposerIslandProps> = ({
   aboveSlot,
   leftExtras,
   rightExtras,
+  pairChatKey,
+  pairChatName,
+  pairableAgents,
   sendLabel,
   stopLabel,
   testId = 'ws-composer-island',
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const previewComposerMode = useMemo(() => getPreviewComposerMode(), []);
+  const [pairOpen, setPairOpen] = useState(false);
+  const { activeTandem, setTandem } = useChatTandem(pairChatKey || 'default');
+  const showPairControl = Boolean(pairChatKey);
 
   const modes = useMemo<WorkspaceModeOption[] | undefined>(() => {
     if (!onComposerModeChange) return undefined;
@@ -194,22 +210,18 @@ export const DesktopComposerIsland: React.FC<DesktopComposerIslandProps> = ({
       {
         id: 'auto',
         label: tx('workspace.composer.model_auto'),
-        description: tx('workspace.composer.model_auto_desc'),
       },
       {
         id: 'smart',
         label: tx('workspace.composer.model_smart'),
-        description: tx('workspace.composer.model_smart_desc'),
       },
       {
         id: 'super',
         label: tx('workspace.composer.model_super'),
-        description: tx('workspace.composer.model_super_desc'),
       },
       {
         id: 'ultra',
         label: tx('workspace.composer.model_ultra'),
-        description: tx('workspace.composer.model_ultra_desc'),
       },
     ];
   }, [onComposerModelChange]);
@@ -332,9 +344,24 @@ export const DesktopComposerIsland: React.FC<DesktopComposerIslandProps> = ({
   }, [preferences, voice]);
 
   const topSlot =
-    aboveSlot || queue.length > 0 || attachments.length > 0 ? (
+    aboveSlot ||
+    (showPairControl && activeTandem) ||
+    queue.length > 0 ||
+    attachments.length > 0 ? (
       <div className="flex flex-col gap-1.5 w-full">
         {aboveSlot}
+
+        {showPairControl && activeTandem && (
+          <ComposerTandemBar
+            tandem={activeTandem}
+            onEdit={() => setPairOpen(true)}
+            onClear={() => {
+              setPairOpen(false);
+              setTandem(null);
+            }}
+            testIdPrefix={testId}
+          />
+        )}
 
         {queue.length > 0 && (
           <div
@@ -418,8 +445,15 @@ export const DesktopComposerIsland: React.FC<DesktopComposerIslandProps> = ({
       </div>
     ) : null;
 
+  const isDefaultMode = !composerMode || composerMode === 'default';
+  const isDefaultModel = !composerModel || composerModel === 'auto';
+
   return (
-    <div className="relative w-full">
+    <div
+      className="relative w-full ws-composer-4173"
+      data-mode-default={isDefaultMode ? 'true' : 'false'}
+      data-model-default={isDefaultModel ? 'true' : 'false'}
+    >
       {onAttachFiles && (
         <input
           ref={fileInputRef}
@@ -468,7 +502,23 @@ export const DesktopComposerIsland: React.FC<DesktopComposerIslandProps> = ({
         settingsPreferences={settingsPreferences}
         settingsExtraSlot={settingsExtraSlot}
         settingsModeBadge={settingsModeBadge}
-        leftExtras={leftExtras}
+        leftExtras={
+          <>
+            {showPairControl && (
+              <ComposerPairAgentButton
+                chatName={pairChatName || 'Current chat'}
+                activeTandem={activeTandem}
+                onSaveTandem={(cfg) => setTandem(cfg)}
+                onClearTandem={() => setTandem(null)}
+                workspaceAgents={pairableAgents}
+                open={pairOpen}
+                onOpenChange={setPairOpen}
+                testIdPrefix={testId}
+              />
+            )}
+            {leftExtras}
+          </>
+        }
         rightExtras={
           <>
             {rightExtras}

@@ -7,8 +7,10 @@
  */
 
 export const MAX_PINNED = 12;
+/** Built-in marketplace apps permanently anchored in the left rail (cannot be removed) */
+export const PERMANENT_RAIL_APPS = ['mail', 'notes'] as const;
 /** shown when nothing pinned is installed (the Panel's DEFAULT_PINNED), only those that are installed */
-export const DEFAULT_PINNED = ['automations', 'notes', 'tasks', 'mail'];
+export const DEFAULT_PINNED = ['mail', 'notes', 'automations', 'tasks'];
 
 /** "a, b,a,,c" -> ['a','b','c']: trimmed, no blanks, no repeats, at most MAX_PINNED, order kept */
 export function parsePinned(raw: unknown): string[] {
@@ -22,17 +24,26 @@ export function parsePinned(raw: unknown): string[] {
   return out;
 }
 
-/** pin or unpin (the Panel's toggle): a pinned app leaves; a new one goes to the end; at the cap nothing changes */
+/** pin or unpin (the Panel's toggle): permanent rail apps (notes, mail) cannot be removed */
 export function togglePinned(pinned: string[], appId: string): string[] {
+  if ((PERMANENT_RAIL_APPS as readonly string[]).includes(appId)) {
+    return pinned.includes(appId) ? pinned : [appId, ...pinned].slice(0, MAX_PINNED);
+  }
   if (pinned.includes(appId)) return pinned.filter((id) => id !== appId);
   if (pinned.length >= MAX_PINNED) return pinned;
   return [...pinned, appId];
 }
 
-/** the pins to show: in the user's order, only installed apps; none left -> the defaults that are installed */
+/** the pins to show: permanent apps (mail, notes) always kept, plus user-pinned installed apps */
 export function resolvePinned(pinned: string[], installedIds: Iterable<string>): string[] {
   const installed = new Set(installedIds);
   const kept = pinned.filter((id) => installed.has(id));
-  if (kept.length > 0) return kept;
-  return DEFAULT_PINNED.filter((id) => installed.has(id));
+  const base = kept.length > 0 ? kept : DEFAULT_PINNED.filter((id) => installed.has(id));
+  const merged = [...base];
+  for (const perm of [...PERMANENT_RAIL_APPS].reverse()) {
+    if (installed.has(perm) && !merged.includes(perm)) {
+      merged.unshift(perm);
+    }
+  }
+  return merged.slice(0, MAX_PINNED);
 }

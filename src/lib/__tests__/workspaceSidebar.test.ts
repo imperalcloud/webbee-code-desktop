@@ -87,9 +87,8 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Projects -> unified C
       'orchestra',
     ]);
     expect(WORKSPACE_PROJECT_GROUP_ORDER).toEqual([
-      'agent',
-      'automation',
       'chat',
+      'automation',
       'orchestra',
     ]);
   });
@@ -206,10 +205,11 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Projects -> unified C
       prefs,
     });
 
-    // Global Chats holds both unassigned chats and unassigned agents (with distinct kind icons),
+    // Global Chats holds both unassigned chats and unassigned agents (unified as kind='chat', with backingKind='agent'),
     // while project items never leak into global Chats and agent-owned conversations are never duplicated.
     expect(model.chats.map((c) => c.id)).toEqual(['c_loose', 'ag_loose']);
-    expect(model.chats.map((c) => c.kind)).toEqual(['chat', 'agent']);
+    expect(model.chats.map((c) => c.kind)).toEqual(['chat', 'chat']);
+    expect(model.chats.map((c) => c.backingKind ?? c.kind)).toEqual(['chat', 'agent']);
     expect(model.agents).toEqual([]);
     expect(model.automations.map((a) => a.id)).toEqual(['auto_1']);
     expect(model.orchestra).toEqual([]);
@@ -222,7 +222,8 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Projects -> unified C
     expect(trd.memberCount).toBe(0);
     expect(trd.hasAgent).toBe(true);
     expect(canAddOrchestraToProject(trd)).toBe(true);
-    expect(trd.groups.map((g) => g.kind)).toEqual(['agent', 'automation', 'orchestra']);
+    expect(trd.groups.map((g) => g.kind)).toEqual(['chat', 'automation', 'orchestra']);
+    expect(trd.groups[0].items[0].backingKind).toBe('agent');
     expect(trd.groups[0].items[0].working).toBe(true);
     expect(trd.groups[1].items[0].signal).toBe('error');
     expect(trd.groups[2].items[0].signal).toBe('error');
@@ -426,6 +427,20 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Projects -> unified C
       )
     ).toBeNull();
 
+    // 7b. Unified agent row (kind: 'chat', backingKind: 'agent') preserves backingKind when moved
+    expect(
+      resolveWorkspaceDropPlan(
+        { type: 'item', kind: 'chat', backingKind: 'agent', id: 'ag_loose', sourceProjectId: null },
+        { type: 'project-row', projectId: 'p1', position: 'inside' }
+      )
+    ).toEqual({
+      action: 'move-item-to-project',
+      kind: 'chat',
+      backingKind: 'agent',
+      draggedId: 'ag_loose',
+      targetProjectId: 'p1',
+    });
+
     // 8. insertIdRelative & ensureProjectAndGroupOpen helpers
     expect(insertIdRelative(['a', 'b'], 'c', 'a', 'after')).toEqual(['a', 'c', 'b']);
     expect(insertIdRelative(['a', 'b'], 'c', 'a', 'before')).toEqual(['c', 'a', 'b']);
@@ -478,8 +493,13 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Projects -> unified C
     expect(clientProj?.groups[0].items.map((i) => i.id)).toEqual(['c_shared_only']);
     expect(wpanelProj).toBeDefined();
     expect(wpanelProj?.name).toBe('wPanel');
-    expect(wpanelProj?.groups.map((g) => g.kind)).toEqual(['agent']);
-    expect(wpanelProj?.groups[0].items[0]).toMatchObject({ id: 'ag_shared_only', working: true });
+    expect(wpanelProj?.groups.map((g) => g.kind)).toEqual(['chat']);
+    expect(wpanelProj?.groups[0].items[0]).toMatchObject({
+      id: 'ag_shared_only',
+      kind: 'chat',
+      backingKind: 'agent',
+      working: true,
+    });
   });
 
   it('keeps the user’s own regular project chat in Chats instead of duplicating it as a Cloud Agent when gateway sends access.kind="own"', () => {
@@ -572,14 +592,17 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Projects -> unified C
     const team = model.projects.find((p) => p.id === 'proj_team');
     expect(team).toBeDefined();
     const chatGroup = team?.groups.find((g) => g.kind === 'chat');
-    const agentGroup = team?.groups.find((g) => g.kind === 'agent');
-    expect(chatGroup?.items[0]).toMatchObject({
+    expect(chatGroup).toBeDefined();
+    const chatItem = chatGroup?.items.find((i) => i.id === 'conv_team_live');
+    expect(chatItem).toMatchObject({
       id: 'conv_team_live',
+      backingKind: 'chat',
       authorLabel: 'Ignat',
       working: true,
     });
-    const agentItem = agentGroup?.items[0];
+    const agentItem = chatGroup?.items.find((i) => i.id === 'local_tab_99');
     expect(agentItem).toBeDefined();
+    expect(agentItem?.backingKind).toBe('agent');
     expect(agentItem?.title).toBe('webbee-desktop-live');
     expect(
       matchesWorkspaceSelection(agentItem!, {

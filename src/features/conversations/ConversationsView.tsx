@@ -33,6 +33,17 @@ import {
 import { computeChatSessionMetrics, toWorkspaceUsageMetrics } from '../../lib/sessionMetrics';
 import { DesktopWorkspaceSidebar } from '../../components/DesktopWorkspaceSidebar';
 import { DesktopComposerIsland } from '../../components/DesktopComposerIsland';
+import {
+  DesktopChatOutline,
+  type ChatOutlineSection,
+  type ChatPinnedItem,
+} from '../../components/DesktopChatOutline';
+import {
+  ChatSelectionToolbar,
+  type ChatSelectionPayload,
+} from '../../components/ChatSelectionToolbar';
+import { useLenisScroll } from '../../lib/useLenisScroll';
+import type { PairableAgentOption } from '../../components/ComposerPairAgentControl';
 import { DesktopHomeScreen } from '../../components/DesktopHomeScreen';
 import {
   buildHomeActiveAgentCards,
@@ -85,11 +96,12 @@ import {
   Folder,
   FolderPlus,
   Share2,
-  Users,
   Download,
   Eye,
+  Pin,
   Laptop,
   ChevronDown,
+  Users,
 } from 'lucide-react';
 import { PortalPopover } from '../../components/PortalPopover';
 import { OsFileAccessBanner } from '../../components/OsFileAccessBanner';
@@ -753,6 +765,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   );
   const [renamingHeaderConv, setRenamingHeaderConv] = useState(false);
   const [headerConvDraft, setHeaderConvDraft] = useState('');
+  const [composerNoAsking, setComposerNoAsking] = useState(false);
 
   // Integrated Webbee Code local/remote isolated agent sessions (Desktop only when enableLocalCoding=true)
   const [agentSessions, setAgentSessionsRaw] = useState<AgentSessionRuntimeState[]>(() => {
@@ -2309,7 +2322,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         }
         return prev;
       });
-      const targetSelectId = selectId || pendingNotificationConvIdRef.current || undefined;
+      const urlChatId =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('chat') || undefined
+          : undefined;
+      const targetSelectId = selectId || urlChatId || pendingNotificationConvIdRef.current || undefined;
       // inside a project only its own chats can be opened (owner 12-14: an empty project showed another project's chat)
       const localProjectMap = lockedChatProjectId ? loadConversationProjectMap() : {};
       const pool = lockedChatProjectId
@@ -6112,13 +6129,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   const workspaceSidebarModel = useMemo(() => {
     if (!wsLayout) return null;
-    const dedupedConvs = linkedLocalConvIds.size > 0
-      ? conversations.filter((c) => !linkedLocalConvIds.has(c.id))
-      : conversations;
     const streamingIds = sending && selectedConv?.id ? new Set([selectedConv.id]) : undefined;
     return buildWorkspaceSidebarModel({
       projects: chatProjects,
-      conversations: dedupedConvs,
+      conversations,
       localAgents: enableLocalCoding ? agentSessions : [],
       liveAgents: live?.agents ?? [],
       shares: cloudShares,
@@ -6155,6 +6169,56 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     shell?.user?.imperal_id,
   ]);
 
+  const pairableWorkspaceAgents = useMemo<PairableAgentOption[]>(() => {
+    const seen = new Set<string>();
+    const out: PairableAgentOption[] = [];
+    for (const s of enableLocalCoding ? agentSessions : []) {
+      const id = `local-agent-${s.id}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const proj = projectOfAgent(agentCloudId(s) || s.id);
+      out.push({
+        id,
+        name: s.title || s.project?.name || 'Workspace agent',
+        role: `${proj ? proj.name : s.project?.name || 'Local'} · Workspace agent`,
+        icon: 'agent',
+      });
+    }
+    for (const ag of live?.agents ?? []) {
+      const rec = ag as unknown as Record<string, unknown>;
+      const rawId =
+        (typeof ag.id === 'string' && ag.id) ||
+        (typeof rec.session_id === 'string' && rec.session_id) ||
+        (typeof rec.conversation_id === 'string' && rec.conversation_id) ||
+        '';
+      if (!rawId) continue;
+      const id = `live-agent-${rawId}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const projId = workspaceAgentProjectMap[rawId];
+      const projName = projId ? chatProjects.find((p) => p.id === projId)?.name : null;
+      const displayName =
+        (typeof rec.label === 'string' && rec.label.trim()) ||
+        (typeof rec.title === 'string' && rec.title.trim()) ||
+        (typeof rec.name === 'string' && rec.name.trim()) ||
+        rawId;
+      out.push({
+        id,
+        name: displayName,
+        role: `${projName || (ag.locality === 'local' ? 'Local' : 'Cloud')} · Workspace agent`,
+        icon: 'agent',
+      });
+    }
+    return out;
+  }, [
+    enableLocalCoding,
+    agentSessions,
+    live?.agents,
+    projectOfAgent,
+    workspaceAgentProjectMap,
+    chatProjects,
+  ]);
+
   const getWorkspaceProjectMembers = useCallback(
     (projectId: string): WorkspaceAccessMember[] => {
       const roster = projectsMembersMap[projectId];
@@ -6187,6 +6251,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   const handleWorkspaceSelectItem = useCallback(
     (item: WorkspaceSidebarItem) => {
+      const effectiveKind = item.backingKind ?? item.kind;
       if (wsLayout && item.resultSignature) {
         wsLayout.setPrefs((prev) =>
           markItemSignatureSeen(prev, item.kind, item.id, item.resultSignature)
@@ -6194,7 +6259,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       }
       const goNav = (nav: NavSection) =>
         onNavigate ? onNavigate(nav) : shell?.setActiveNav?.(nav);
-      if (item.kind === 'chat') {
+      if (effectiveKind === 'chat') {
         const targetId = item.entityId || item.id;
         const found = conversationsRef.current.find((c) => c.id === targetId);
         if (found) {
@@ -6205,12 +6270,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         goNav('conversation');
         return;
       }
-      if (item.kind === 'agent') {
+      if (effectiveKind === 'agent') {
         openLiveAgentById(item.entityId || item.id);
         goNav('conversation');
         return;
       }
-      if (item.kind === 'automation') {
+      if (effectiveKind === 'automation') {
         if (item.projectId) {
           setActiveAgentId(null);
           setSelectedConv(null);
@@ -6223,7 +6288,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         goNav('automations');
         return;
       }
-      if (item.kind === 'orchestra') {
+      if (effectiveKind === 'orchestra') {
         goNav('agents');
       }
     },
@@ -6311,6 +6376,274 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     [locale]
   );
 
+  // Port 4173 Chat Outline, Pinned Messages/Excerpts, Selection Toolbar & Lenis Smooth Scroll
+  const [feedScrollEl, setFeedScrollEl] = useState<HTMLDivElement | null>(null);
+  const feedLenisRef = useLenisScroll(feedScrollEl, {
+    enabled: Boolean(wsLayout),
+    lerp: 0.1,
+    wheelMultiplier: 0.95,
+    touchMultiplier: 1.1,
+    overscroll: true,
+  });
+  const [outlineExpanded, setOutlineExpanded] = useState(false);
+  const [flashedMsgId, setFlashedMsgId] = useState<string | null>(null);
+  const [pinnedByConv, setPinnedByConv] = useState<Record<string, string[]>>(() => {
+    try {
+      const raw = window.localStorage.getItem('webbee_chat_pins_v1');
+      return raw ? (JSON.parse(raw) as Record<string, string[]>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [pinnedExcerptsByConv, setPinnedExcerptsByConv] = useState<
+    Record<string, Array<{ id: string; messageId: string; author: string; text: string }>>
+  >(() => {
+    try {
+      const raw = window.localStorage.getItem('webbee_chat_pin_excerpts_v1');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const activeConvIdForPins = selectedConv?.id || '';
+  const pinnedMsgIds = useMemo(
+    () => (activeConvIdForPins ? pinnedByConv[activeConvIdForPins] || [] : []),
+    [activeConvIdForPins, pinnedByConv]
+  );
+  const pinnedExcerpts = useMemo(
+    () => (activeConvIdForPins ? pinnedExcerptsByConv[activeConvIdForPins] || [] : []),
+    [activeConvIdForPins, pinnedExcerptsByConv]
+  );
+  const togglePinMessage = useCallback(
+    (pinId: string) => {
+      if (!activeConvIdForPins || !pinId) return;
+      if (pinId.startsWith('excerpt:')) {
+        setPinnedExcerptsByConv((prev) => {
+          const cur = prev[activeConvIdForPins] || [];
+          const nextList = cur.filter((item) => item.id !== pinId);
+          const next = { ...prev, [activeConvIdForPins]: nextList };
+          try {
+            window.localStorage.setItem('webbee_chat_pin_excerpts_v1', JSON.stringify(next));
+          } catch {
+            /* ignore storage quota */
+          }
+          return next;
+        });
+        return;
+      }
+      setPinnedByConv((prev) => {
+        const cur = prev[activeConvIdForPins] || [];
+        const nextList = cur.includes(pinId) ? cur.filter((id) => id !== pinId) : [...cur, pinId];
+        const next = { ...prev, [activeConvIdForPins]: nextList };
+        try {
+          window.localStorage.setItem('webbee_chat_pins_v1', JSON.stringify(next));
+        } catch {
+          /* ignore storage quota */
+        }
+        return next;
+      });
+    },
+    [activeConvIdForPins]
+  );
+  const handlePinSelectionExcerpt = useCallback(
+    (payload: ChatSelectionPayload) => {
+      if (!activeConvIdForPins || !payload.text.trim()) return;
+      const excerptId = `excerpt:${payload.messageId || 'msg'}:${Date.now()}`;
+      setPinnedExcerptsByConv((prev) => {
+        const cur = prev[activeConvIdForPins] || [];
+        const exists = cur.some(
+          (item) => item.messageId === payload.messageId && item.text === payload.text
+        );
+        if (exists) return prev;
+        const nextList = [
+          ...cur,
+          {
+            id: excerptId,
+            messageId: payload.messageId,
+            author: payload.author,
+            text: payload.text.slice(0, 240),
+          },
+        ];
+        const next = { ...prev, [activeConvIdForPins]: nextList };
+        try {
+          window.localStorage.setItem('webbee_chat_pin_excerpts_v1', JSON.stringify(next));
+        } catch {
+          /* ignore storage quota */
+        }
+        return next;
+      });
+    },
+    [activeConvIdForPins]
+  );
+  useEffect(() => {
+    if (!feedScrollEl || !activeConvIdForPins) return;
+    const onPinCodeBlock = (ev: Event) => {
+      const ce = ev as CustomEvent<{
+        code?: string;
+        lang?: string;
+        filename?: string;
+        pinned?: boolean;
+      }>;
+      const detail = ce.detail;
+      if (!detail || !detail.code) return;
+      const target = ev.target instanceof HTMLElement ? ev.target : null;
+      const msgEl = target?.closest<HTMLElement>('[data-chat-msg-id]');
+      const messageId = msgEl?.dataset.chatMsgId || '';
+      const langPrefix = detail.filename
+        ? `${detail.lang || 'Code'} · ${detail.filename}: `
+        : detail.lang
+          ? `${detail.lang}: `
+          : '';
+      const preview = `${langPrefix}${detail.code.replace(/\s+/g, ' ').trim()}`.slice(0, 240);
+      setPinnedExcerptsByConv((prev) => {
+        const cur = prev[activeConvIdForPins] || [];
+        const existing = cur.find(
+          (item) => item.messageId === messageId && item.text === preview
+        );
+        let nextList = cur;
+        if (detail.pinned) {
+          if (existing) return prev;
+          nextList = [
+            ...cur,
+            {
+              id: `excerpt:code:${messageId || 'msg'}:${Date.now()}`,
+              messageId,
+              author: detail.lang || 'Code',
+              text: preview,
+            },
+          ];
+        } else if (existing) {
+          nextList = cur.filter((item) => item.id !== existing.id);
+        } else {
+          return prev;
+        }
+        const next = { ...prev, [activeConvIdForPins]: nextList };
+        try {
+          window.localStorage.setItem('webbee_chat_pin_excerpts_v1', JSON.stringify(next));
+        } catch {
+          /* ignore storage quota */
+        }
+        return next;
+      });
+    };
+    feedScrollEl.addEventListener('webbee:pin-code-block', onPinCodeBlock);
+    return () => feedScrollEl.removeEventListener('webbee:pin-code-block', onPinCodeBlock);
+  }, [activeConvIdForPins, feedScrollEl]);
+
+  const handleQuoteSelection = useCallback((payload: ChatSelectionPayload) => {
+    const clean = String(payload.text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    const formatted = `«${clean}»\n`;
+    setDraftText((prev) => {
+      if (!prev) return formatted;
+      return prev.endsWith('\n') ? `${prev}${formatted}` : `${prev}\n${formatted}`;
+    });
+    window.requestAnimationFrame(() => {
+      const ta = composerTextareaRef.current;
+      if (!ta) return;
+      ta.focus();
+      const len = ta.value.length;
+      try {
+        ta.setSelectionRange(len, len);
+      } catch {
+        // ignore selection range errors
+      }
+      ta.scrollTop = ta.scrollHeight;
+    });
+  }, []);
+  const chatOutlineSections = useMemo<ChatOutlineSection[]>(() => {
+    if (!selectedConv || messages.length === 0) return [];
+    const list: ChatOutlineSection[] = [];
+    for (let i = 0; i < messages.length; i += 1) {
+      const m = messages[i];
+      const msgId = m.id || `msg_${i}`;
+      const raw = (m.content || '').trim();
+      if (!raw) continue;
+      const time = m.created_at ? formatMessageTime(m.created_at) : undefined;
+      if (m.role === 'user') {
+        const firstLine = raw.split('\n').find((l) => l.trim())?.trim() || raw;
+        const title = firstLine.length > 54 ? `${firstLine.slice(0, 53)}…` : firstLine;
+        const baseLen = Math.min(28, Math.max(18, 16 + (title.length % 11)));
+        list.push({
+          id: `sec_${msgId}`,
+          title,
+          level: 1,
+          time,
+          messageId: msgId,
+          baseLen,
+        });
+      } else {
+        const headingMatch = raw.match(/^#{1,4}\s+(.+)$/m);
+        if (headingMatch) {
+          const clean = headingMatch[1].replace(/[*_`]/g, '').trim();
+          const title = clean.length > 48 ? `${clean.slice(0, 47)}…` : clean;
+          const baseLen = Math.min(18, Math.max(11, 10 + (title.length % 8)));
+          list.push({
+            id: `sub_${msgId}`,
+            title,
+            level: 2,
+            time,
+            messageId: msgId,
+            baseLen,
+          });
+        }
+      }
+    }
+    return list;
+  }, [messages, selectedConv]);
+  const chatPinnedItems = useMemo<ChatPinnedItem[]>(() => {
+    if (!selectedConv || (pinnedMsgIds.length === 0 && pinnedExcerpts.length === 0)) return [];
+    const byId = new Map(messages.map((m, idx) => [m.id || `msg_${idx}`, m]));
+    const items: ChatPinnedItem[] = [];
+    for (const id of pinnedMsgIds) {
+      const m = byId.get(id);
+      if (!m) continue;
+      items.push({
+        id,
+        messageId: id,
+        author: m.role === 'user' ? 'You' : 'Webbee',
+        ...(m.created_at ? { time: formatMessageTime(m.created_at) } : {}),
+        text: (m.content || '').replace(/\s+/g, ' ').trim().slice(0, 180),
+      });
+    }
+    for (const ex of pinnedExcerpts) {
+      items.push({
+        id: ex.id,
+        messageId: ex.messageId,
+        author: ex.author,
+        text: ex.text,
+      });
+    }
+    return items;
+  }, [messages, pinnedExcerpts, pinnedMsgIds, selectedConv]);
+  const handleJumpToMessage = useCallback(
+    (msgId: string) => {
+      const container = feedScrollRef.current;
+      if (!container) return;
+      const target = container.querySelector<HTMLElement>(
+        `[data-chat-msg-id="${CSS.escape(msgId)}"]`
+      );
+      if (target) {
+        if (feedLenisRef.current) {
+          feedLenisRef.current.resize();
+          feedLenisRef.current.scrollTo(target, { offset: -96, duration: 0.72 });
+        } else {
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        setFlashedMsgId(msgId);
+        window.setTimeout(() => {
+          setFlashedMsgId((cur) => (cur === msgId ? null : cur));
+        }, 1450);
+      }
+    },
+    []
+  );
+  const setFeedScrollNode = useCallback((el: HTMLDivElement | null) => {
+    (feedScrollRef as React.MutableRefObject<HTMLDivElement | null>).current = el;
+  useEffect(() => { setFeedScrollNode(feedScrollRef.current); }, [selectedConv?.id, activeAgentId, wsLayout, setFeedScrollNode]);
+    setFeedScrollEl(el);
+  }, []);
+
   return (
     <div className="flex h-full min-h-0 w-full pane-app overflow-hidden relative">
       {/* Desktop 4-Zone Shell: Portal canonical Sidebar Vlad v4 (5 sections without Files) into Zone 2 */}
@@ -6371,9 +6704,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             }}
             onRenameProject={(projectId, nextName) => void handleRenameChatProject(projectId, nextName)}
             onRenameItem={(item, nextTitle) => {
-              if (item.kind === 'chat') {
+              const effectiveKind = item.backingKind ?? item.kind;
+              if (effectiveKind === 'chat') {
                 void handleRenameConversation(item.entityId || item.id, nextTitle);
-              } else if (item.kind === 'agent') {
+              } else if (effectiveKind === 'agent') {
                 const targetId = item.entityId || item.id;
                 const existing = agentSessionsRef.current.find((s) => s.id === targetId);
                 updateAgentSession(targetId, (s) => ({
@@ -6399,11 +6733,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             }}
             onDeleteProject={(projectId) => void handleDeleteChatProject(projectId)}
             onDeleteItem={(item) => {
-              if (item.kind === 'chat') {
+              const effectiveKind = item.backingKind ?? item.kind;
+              if (effectiveKind === 'chat') {
                 void handleDeleteConversation(item.entityId || item.id);
-              } else if (item.kind === 'agent') {
+              } else if (effectiveKind === 'agent') {
                 handleCloseAgentSession(item.entityId || item.id);
-              } else if (item.kind === 'automation') {
+              } else if (effectiveKind === 'automation') {
                 void handleDeleteRoutine(item.entityId || item.id);
               }
             }}
@@ -6412,14 +6747,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               if (proj) setShareModalTarget(projectShareTarget(proj));
             }}
             onShareItem={(item) => {
-              if (item.kind === 'chat') {
+              const effectiveKind = item.backingKind ?? item.kind;
+              if (effectiveKind === 'chat') {
                 setShareModalTarget({
                   resource_type: 'conversation',
                   resource_id: item.entityId || item.id,
                   resource_label: item.title,
                   subtitle: tx('conversationsView.chat_history'),
                 });
-              } else if (item.kind === 'agent') {
+              } else if (effectiveKind === 'agent') {
                 const rawId = item.entityId || item.id;
                 const localSess = agentSessionsRef.current.find((s) => s.id === rawId);
                 const resolvedCloudId = localSess
@@ -6911,6 +7247,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           // one pane per agent: its unsent text, attachments and open menus never show in another agent
           key={activeAgent.id}
           session={activeAgent}
+          pairableAgents={pairableWorkspaceAgents}
           onOpenAgentsRoom={() => (onNavigate ? onNavigate('agents') : shell?.setActiveNav?.('agents'))}
           // "Who may work with it" opens the one share window, the same as the agent row's share button
           onShareAgent={
@@ -7160,15 +7497,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             const wsBreadcrumbs: WorkspaceBreadcrumbItem[] = [];
             if (convProject) {
               wsBreadcrumbs.push({
-                id: 'projects',
-                label: tx('conversationsView.projects'),
-                icon: <Folder className="h-3.5 w-3.5" />,
-                onClick: closeProject,
-              });
-              wsBreadcrumbs.push({
                 id: `project-${convProject.id}`,
                 label: convProject.name,
-                icon: <FolderOpen className="h-3.5 w-3.5" />,
+                icon: (
+                  <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M2 6a2 2 0 012-2h5l3 3h8a2 2 0 012 2v9a2 2 0 01-2 2H4a2 2 0 01-2-2Z" />
+                  </svg>
+                ),
                 current: !selectedConv,
                 onClick: selectedConv
                   ? () => {
@@ -7182,7 +7517,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               wsBreadcrumbs.push({
                 id: 'chats',
                 label: tx('workspace.sidebar.section.chats'),
-                icon: <MessageSquare className="h-3.5 w-3.5" />,
+                icon: (
+                  <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M5 4h14q3 0 3 3v9q0 3-3 3H9l-6 3V7q0-3 2-3Z" />
+                  </svg>
+                ),
                 onClick: closeProject,
               });
             }
@@ -7193,6 +7532,17 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 current: true,
               });
             }
+            const isAgentConv =
+              Boolean(observedRemoteAgent) || selectedConv?.surface === 'agent';
+            const topbarConvIcon = isAgentConv ? (
+              <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
+                <path d="M12 4v3M6 7h12q3 0 3 3v7q0 3-3 3H6q-3 0-3-3v-7q0-3 3-3ZM9 13v1m6-1v1" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
+                <path d="M5 4h14q3 0 3 3v9q0 3-3 3H9l-6 3V7q0-3 2-3Z" />
+              </svg>
+            );
             const topbarTitleSlot = selectedConv
               ? renamingHeaderConv
                 ? (() => {
@@ -7226,9 +7576,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       }
                     };
                     return (
-                      <div className="inline-flex items-center gap-1.5 min-w-0">
+                      <div className="inline-flex items-center gap-2 min-w-0">
                         {wsBreadcrumbs.length > 0 && (
-                          <span className="imp-ws-crumb-sep" aria-hidden="true">›</span>
+                          <span className="imp-ws-crumb-sep" aria-hidden="true">/</span>
                         )}
                         <div className="sidebar-inline-rename flex items-center gap-1 px-1 py-0.5 min-w-0">
                           <Input
@@ -7269,63 +7619,55 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     );
                   })()
                 : (
-                    <div className="inline-flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+                    <div className="ws-4173-crumb-title-row inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                       {wsBreadcrumbs.length > 0 && (
-                        <span className="imp-ws-crumb-sep" aria-hidden="true">›</span>
+                        <span className="imp-ws-crumb-sep" aria-hidden="true">/</span>
                       )}
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        data-testid="chat-topbar-title"
-                        data-macos-no-drag="true"
-                        className="ws-topbar-editable-title macos-titlebar-no-drag"
-                        title={selectedConv.title || tx('workspace.sidebar.section.chats')}
-                        onDoubleClick={(e) => {
-                          e.stopPropagation();
-                          setHeaderConvDraft(selectedConv.title || '');
-                          setRenamingHeaderConv(true);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'F2') {
-                            e.preventDefault();
+                      <span className="ws-4173-crumb-title-wrap inline-flex items-center gap-2 min-w-0">
+                        {topbarConvIcon}
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          data-testid="chat-topbar-title"
+                          data-macos-no-drag="true"
+                          className="ws-topbar-editable-title macos-titlebar-no-drag"
+                          title={selectedConv.title || tx('workspace.sidebar.section.chats')}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
                             setHeaderConvDraft(selectedConv.title || '');
                             setRenamingHeaderConv(true);
-                          }
-                        }}
-                      >
-                        <span className="truncate">
-                          {selectedConv.title || tx('workspace.sidebar.section.chats')}
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'F2') {
+                              e.preventDefault();
+                              setHeaderConvDraft(selectedConv.title || '');
+                              setRenamingHeaderConv(true);
+                            }
+                          }}
+                        >
+                          <span className="truncate">
+                            {selectedConv.title || tx('workspace.sidebar.section.chats')}
+                          </span>
                         </span>
                       </span>
                     </div>
                   )
               : undefined;
-            const headerShare = selectedConv
-              ? computeShareSummaryForResource(
-                  'conversation',
-                  selectedConv.id,
-                  cloudShares,
-                  selectedConv.share_summary
-                )
-              : null;
-            const shareNames = headerShare?.recipients
-              ?.slice(0, 2)
-              .map((r) => (r.label.includes('@') ? r.label.split('@')[0] : r.label))
-              .join(', ');
+            const isHomeStage = Boolean(wsLayout?.isAtHome) || (!selectedConv && !convProject);
             return (
               <WorkspaceTopbar
                 data-testid="chat-dynamic-topbar"
                 breadcrumbs={wsBreadcrumbs}
                 leftSlot={topbarTitleSlot}
                 sidebarCollapsed={effectiveLeftCollapsed}
-                onToggleSidebar={!lockedChatProjectId ? toggleLeftSidebar : undefined}
+                onToggleSidebar={!lockedChatProjectId && !isHomeStage ? toggleLeftSidebar : undefined}
                 toggleSidebarLabel={
                   effectiveLeftCollapsed
                     ? tx('sidebar.expand_sidebar')
                     : tx('sidebar.collapse_sidebar')
                 }
                 rightCollapsed={!effectiveRightOpen}
-                onToggleRight={toggleRightSidebar}
+                onToggleRight={!isHomeStage ? toggleRightSidebar : undefined}
                 toggleRightLabel={
                   effectiveRightOpen ? tx('rightSidebar.close') : tx('rightSidebar.open')
                 }
@@ -7446,40 +7788,52 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         </PortalPopover>
                       </>
                     )}
-                    {selectedConv && (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        data-testid="chat-header-share-btn"
-                        onClick={() =>
-                          setShareModalTarget({
-                            resource_type: 'conversation',
-                            resource_id: selectedConv.id,
-                            resource_label: selectedConv.title,
-                            subtitle: tx('conversationsView.chat_history'),
-                          })
-                        }
-                        className="ws-topbar-share-btn"
-                        title={
-                          headerShare?.recipients?.length
-                            ? `${tx('conversationsView.this_chat_is_shared_with')}: ${headerShare.recipients
-                                .map((r) => `${r.label}${r.right ? ` (${r.right})` : ''}`)
-                                .join(', ')}`
-                            : tx('conversationsView.give_people_or_agents_access')
-                        }
-                      >
-                        {headerShare?.shared ? (
-                          <Users className="h-3.5 w-3.5 shrink-0" />
-                        ) : (
-                          <Share2 className="h-3.5 w-3.5 shrink-0" />
-                        )}
-                        <span className="hidden sm:inline truncate">
-                          {headerShare?.shared
-                            ? `${tx('conversationsView.shared_3')}: ${shareNames || headerShare.count}`
-                            : tx('conversationsView.share')}
-                        </span>
-                      </Button>
-                    )}
+                    {selectedConv && (() => {
+                      const headerShare = computeShareSummaryForResource(
+                        'conversation',
+                        selectedConv.id,
+                        cloudShares,
+                        selectedConv.share_summary
+                      );
+                      const shareNames = headerShare?.recipients
+                        ?.slice(0, 2)
+                        .map((r) => (r.label.includes('@') ? r.label.split('@')[0] : r.label))
+                        .join(', ');
+                      return (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          data-testid="chat-header-share-btn"
+                          onClick={() =>
+                            setShareModalTarget({
+                              resource_type: 'conversation',
+                              resource_id: selectedConv.id,
+                              resource_label: selectedConv.title,
+                              subtitle: tx('conversationsView.chat_history'),
+                            })
+                          }
+                          className="ws-topbar-share-btn"
+                          title={
+                            headerShare?.recipients?.length
+                              ? `${tx('conversationsView.this_chat_is_shared_with')}: ${headerShare.recipients
+                                  .map((r) => `${r.label}${r.right ? ` (${r.right})` : ''}`)
+                                  .join(', ')}`
+                              : tx('conversationsView.give_people_or_agents_access')
+                          }
+                        >
+                          {headerShare?.shared ? (
+                            <Users className="h-3.5 w-3.5 shrink-0" />
+                          ) : (
+                            <Share2 className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                          <span className="hidden sm:inline truncate">
+                            {headerShare?.shared
+                              ? `${tx('conversationsView.shared_3')}: ${shareNames || headerShare.count}`
+                              : tx('conversationsView.share')}
+                          </span>
+                        </Button>
+                      );
+                    })()}
                   </>
                 }
               />
@@ -7657,7 +8011,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 ) : (
                   <Laptop className="h-3 w-3 shrink-0" />
                 )}
-                <span className="truncate max-w-[140px]">
+                <span className="truncate ws-topbar-folder-label">
                   {selectedConv
                     ? tx('osAccess.connect_this_computer')
                     : tx('osAccess.whole_computer')}
@@ -7727,7 +8081,27 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         ))}
 
         <div className="flex-1 min-h-0 flex overflow-hidden">
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+        <div className={`flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden ws-4173-chat-stage-wrap${outlineExpanded ? ' is-outline-open' : ''}`}>
+
+        {wsLayout && selectedConv && messages.length > 0 && (
+          <>
+            <DesktopChatOutline
+              sections={chatOutlineSections}
+              pins={chatPinnedItems}
+              scrollEl={feedScrollEl}
+              onJumpToMessage={handleJumpToMessage}
+              onRemovePin={togglePinMessage}
+              onExpandedChange={setOutlineExpanded}
+            />
+            <ChatSelectionToolbar
+              containerEl={feedScrollEl}
+              onQuote={handleQuoteSelection}
+              onPinExcerpt={handlePinSelectionExcerpt}
+              onUnpinExcerpt={togglePinMessage}
+              pinnedExcerpts={pinnedExcerpts}
+            />
+          </>
+        )}
 
         {error && (
           <div className="mx-4 mt-2 shrink-0">
@@ -7959,6 +8333,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     );
                   }
 
+                  const msgAnchorId = m.id || `msg_${idx}`;
+                  const isPinnedMsg = pinnedMsgIds.includes(msgAnchorId);
                   const msgWhere = m.surface ? messageOriginPhrase(m.surface, null) : '';
                   const convCh = selectedConv
                     ? classifyConversationChannel(selectedConv as Partial<ConversationSummary> & Record<string, unknown>)
@@ -7983,8 +8359,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     : resolveChatMessageAuthor(m as unknown as Record<string, unknown>, isSharedThread);
 
                   return (
+                    <div
+                      key={msgAnchorId}
+                      data-chat-msg-id={msgAnchorId}
+                      className={`ws-4173-msg-anchor${flashedMsgId === msgAnchorId ? ' ws-4173-msg-flash' : ''}`}
+                    >
                     <ChatBubble
-                      key={m.id || `msg_${idx}`}
                       role={isUser ? 'user' : 'assistant'}
                       content={displayContent}
                       radiusClass={radius}
@@ -7995,9 +8375,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       speaking={speakingMsgId === m.id}
                       onSpeak={() => void handleSpeakMessage(m.id, displayContent)}
                       speakLabel={t('chat.voice_speak')}
-                      // copy / read aloud stay in sight under every answer, never only on hover (owner 12-18: the same
-                      // everywhere, in old chats and in agents)
-                      isLast={isAssistant}
+                      actionsExtra={
+                        wsLayout && selectedConv ? (
+                          <button
+                            type="button"
+                            data-testid={`msg-pin-btn-${msgAnchorId}`}
+                            data-action="pin"
+                            className={`ws-4173-msg-pin-btn${isPinnedMsg ? ' is-pinned' : ''}`}
+                            aria-label={isPinnedMsg ? 'Unpin message' : 'Pin message'}
+                            aria-pressed={isPinnedMsg}
+                            title={isPinnedMsg ? 'Unpin message' : 'Pin message'}
+                            onClick={() => togglePinMessage(msgAnchorId)}
+                          >
+                            <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        ) : undefined
+                      }
+                      // In 4173 desktop mode, message actions & meta footer appear strictly on message hover (both user & assistant)
+                      isLast={wsLayout ? false : isAssistant}
                       // the hover line is driven by the app itself (a CSS-only group hover proved unreliable)
                       onHoverChange={(h) => setHoveredMsgId((cur) => (h ? m.id : cur === m.id ? null : cur))}
                       above={
@@ -8152,6 +8547,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         </>
                       }
                     />
+                    </div>
                   );
                   })();
                   return withDayLine(m.id || String(idx), day, prevDay, node);
@@ -8190,6 +8586,65 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             onDecideConfirmation={live?.decideConfirmation}
             busyGateId={live?.pendingGateId}
             canReleaseHere={canReleaseOnThisDevice()}
+            unifiedComposer={
+              wsLayout
+                ? {
+                    testId: 'composer',
+                    composerMode: toWorkspaceComposerMode(
+                      effectiveSettings.default_agent_mode,
+                      composerNoAsking
+                    ),
+                    onComposerModeChange: (nextMode) => {
+                      const mapped = fromWorkspaceComposerMode(nextMode);
+                      setComposerNoAsking(mapped.noAsking);
+                      effectiveUpdateSettings({ default_agent_mode: mapped.agentMode });
+                    },
+                    composerModel: toWorkspaceComposerModel(effectiveSettings.default_model_tier),
+                    onComposerModelChange: (nextModel) => {
+                      effectiveUpdateSettings({
+                        default_model_tier: fromWorkspaceComposerModel(nextModel),
+                      });
+                    },
+                    pairChatKey: selectedConv
+                      ? `chat:${selectedConv.id}`
+                      : `agent:${observedRemoteAgent.sessionId}`,
+                    pairChatName:
+                      observedRemoteAgent.name ||
+                      selectedConv?.title ||
+                      tx('conversationsView.new_chat'),
+                    pairableAgents: pairableWorkspaceAgents,
+                    voice: {
+                      recording: chatVoice.recording,
+                      transcribing: chatVoice.transcribing,
+                      elapsedSec: chatVoice.elapsedSec,
+                      bands: chatVoice.bands,
+                      autoSend: chatVoice.autoSend,
+                      onToggleRecord: () => void chatVoice.toggleRecord(),
+                      onFinishAndSend: () => void chatVoice.finishAndSend(),
+                      onCancelRecord: chatVoice.cancelRecord,
+                      onToggleAutoSend: chatVoice.toggleAutoSend,
+                      recordTitle: t('chat.voice_record'),
+                      stopTitle: t('chat.voice_stop'),
+                      transcribingTitle: t('chat.voice_transcribing'),
+                    },
+                    preferences: {
+                      sendShortcut: chatVoice.sendShortcut,
+                      onChangeSendShortcut: chatVoice.setSendShortcut,
+                      ttsMode: (voicePref.reply_mode as UnifiedTtsReplyMode) || 'off',
+                      onChangeTtsMode: (nextMode) => void handleSetVoiceReplyMode(nextMode),
+                      ttsSpeed: chatVoice.ttsSpeed,
+                      onChangeTtsSpeed: (speed) =>
+                        chatVoice.setTtsSpeed(speed as 1 | 1.2 | 1.5 | 2 | 2.5),
+                    },
+                    onOpenLiveVoice: onOpenLiveVoice
+                      ? () => {
+                          mobileAudioPlayer.unlock();
+                          onOpenLiveVoice();
+                        }
+                      : undefined,
+                  }
+                : undefined
+            }
             onAfterSteer={() => {
               void live?.refresh?.();
               if (selectedConv?.id) {
@@ -8231,9 +8686,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             sendLabel={t('chat.send')}
             stopLabel={t('chat.stop')}
             placeholder={tx('conversationsView.ask_anything')}
-            composerMode={toWorkspaceComposerMode(effectiveSettings.default_agent_mode)}
+            composerMode={toWorkspaceComposerMode(effectiveSettings.default_agent_mode, composerNoAsking)}
             onComposerModeChange={(nextMode) => {
               const mapped = fromWorkspaceComposerMode(nextMode);
+              setComposerNoAsking(mapped.noAsking);
               effectiveUpdateSettings({ default_agent_mode: mapped.agentMode });
             }}
             composerModel={toWorkspaceComposerModel(effectiveSettings.default_model_tier)}
@@ -8242,6 +8698,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 default_model_tier: fromWorkspaceComposerModel(nextModel),
               });
             }}
+            pairChatKey={selectedConv ? `chat:${selectedConv.id}` : 'chat:new'}
+            pairChatName={selectedConv?.title || tx('conversationsView.new_chat')}
+            pairableAgents={pairableWorkspaceAgents}
             attachments={uploadedAttachments.map((att) => ({
               id: att.file_id || att.client_id,
               fileId: att.file_id || undefined,

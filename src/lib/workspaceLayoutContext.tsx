@@ -7,9 +7,15 @@ import {
   type WorkspaceSidebarPrefs,
 } from './workspaceSidebarState';
 
+export type WorkspaceAppMode = 'chats' | 'automations' | 'routines' | 'myspace';
+
 export interface WorkspaceLayoutContextValue {
   prefs: WorkspaceSidebarPrefs;
   setPrefs: React.Dispatch<React.SetStateAction<WorkspaceSidebarPrefs>>;
+  appMode: WorkspaceAppMode;
+  setAppMode: (mode: WorkspaceAppMode) => void;
+  searchSignal: number;
+  triggerSearch: () => void;
   sidebarCollapsed: boolean;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebar: () => void;
@@ -46,11 +52,20 @@ function readIsCompactViewport(): boolean {
 
 export const WorkspaceLayoutProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [prefs, setPrefs] = useState<WorkspaceSidebarPrefs>(() => loadWorkspaceSidebarPrefs());
+  const [appMode, setAppMode] = useState<WorkspaceAppMode>('chats');
+  const [searchSignal, setSearchSignal] = useState(0);
   const [sidebarHostEl, setSidebarHostEl] = useState<HTMLDivElement | null>(null);
   const [rightHostEl, setRightHostEl] = useState<HTMLDivElement | null>(null);
   const [homeSignal, setHomeSignal] = useState(0);
   const [chatsSignal, setChatsSignal] = useState(0);
-  const [isAtHome, setIsAtHome] = useState(true);
+  const [isAtHome, setIsAtHome] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return !new URLSearchParams(window.location.search).get('chat');
+    } catch {
+      return true;
+    }
+  });
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(readIsCompactViewport);
   const [compactSidebarOpen, setCompactSidebarOpen] = useState<boolean>(false);
 
@@ -131,10 +146,18 @@ export const WorkspaceLayoutProvider: React.FC<{ children: React.ReactNode }> = 
     setChatsSignal((n) => n + 1);
   }, []);
 
+  const triggerSearch = useCallback(() => {
+    setSearchSignal((n) => n + 1);
+  }, []);
+
   const value = useMemo<WorkspaceLayoutContextValue>(
     () => ({
       prefs,
       setPrefs,
+      appMode,
+      setAppMode,
+      searchSignal,
+      triggerSearch,
       sidebarCollapsed,
       setSidebarCollapsed,
       toggleSidebar,
@@ -156,6 +179,9 @@ export const WorkspaceLayoutProvider: React.FC<{ children: React.ReactNode }> = 
     }),
     [
       prefs,
+      appMode,
+      searchSignal,
+      triggerSearch,
       sidebarCollapsed,
       setSidebarCollapsed,
       toggleSidebar,

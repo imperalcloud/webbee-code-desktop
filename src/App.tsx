@@ -13,6 +13,7 @@ import {
   WorkspaceShell,
 } from '@imperal/ui-kit/workspace';
 import { DesktopWorkspaceRail } from './components/DesktopWorkspaceRail';
+import { DesktopLeftTopBar } from './components/DesktopLeftTopBar';
 import { DesktopMainSurfaceSlot } from './components/DesktopShellSlots';
 import {
   WorkspaceLayoutProvider,
@@ -232,6 +233,7 @@ function MarketplaceAppIcon({ appId, displayName, className }: AppIconRenderProp
 function DesktopWorkspaceFrame() {
   const { activeNav } = useDesktopShell();
   const {
+    isAtHome,
     sidebarCollapsed,
     setSidebarCollapsed,
     sidebarWidth,
@@ -242,17 +244,21 @@ function DesktopWorkspaceFrame() {
     setRightHostEl,
   } = useWorkspaceLayout();
   const isWorkspaceNav = activeNav === 'conversation';
-  const effectiveSidebarCollapsed = !isWorkspaceNav || sidebarCollapsed;
+  const effectiveSidebarCollapsed = !isWorkspaceNav || isAtHome || sidebarCollapsed;
   const effectiveRightCollapsed = !isWorkspaceNav || rightCollapsed;
 
   return (
     <div
-      className="desktop-window-frame text-body"
+      className={`desktop-window-frame ws-4173-frame text-body${effectiveSidebarCollapsed ? ' is-sidebar-collapsed' : ''}${isAtHome ? ' is-home-mode' : ''}`}
+      style={{ '--ws4173-sidebar-w': `${sidebarWidth}px` } as React.CSSProperties}
       data-shell-compact="true"
       data-active-nav={activeNav}
+      data-home-mode={isAtHome ? 'true' : 'false'}
     >
+      <DesktopLeftTopBar />
       <WorkspaceShell
         data-testid="workspace-shell"
+        className={`ws-4173-shell${effectiveSidebarCollapsed ? ' is-sidebar-collapsed' : ''}${isAtHome ? ' is-home-mode' : ''}`}
         rail={<DesktopWorkspaceRail />}
         sidebar={
           <div

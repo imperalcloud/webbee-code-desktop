@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Blocks,
   Bot,
+  Check,
   CheckSquare,
   CreditCard,
   FileText,
@@ -10,7 +11,6 @@ import {
   Laptop,
   LogOut,
   Mail,
-  MessageSquare,
   Moon,
   RefreshCw,
   Settings,
@@ -22,16 +22,20 @@ import {
 import {
   WorkspaceActivityPulseIcon,
   WorkspaceBellIcon,
-  WorkspaceHomeIcon,
-  WorkspaceMarketplaceIcon,
+  WorkspacePopoverAction,
+  WorkspacePopoverActions,
+  WorkspacePopoverDivider,
+  WorkspacePopoverHeader,
+  WorkspacePopoverMeta,
+  WorkspacePopoverMetaRow,
   WorkspaceRail,
   WorkspaceRailAvatar,
   WorkspaceRailButton,
   WorkspaceRailByoButton,
   WorkspaceRailCredits,
   WorkspaceRailPopover,
-  WorkspaceSettingsIcon,
   WorkspaceShieldIcon,
+  useWorkspaceHoverPopover,
 } from '@imperal/ui-kit/workspace';
 import {
   reconcileInstalledExtensions,
@@ -85,10 +89,44 @@ import { securitySettingsUrl } from '../lib/panelLinks';
 import { lookupDeviceCode } from '../features/verification/deviceLookup';
 import { canReleaseOnThisDevice } from '../lib/deviceRelease';
 import { currentLocale, tx } from '../lib/i18n';
-import { useWorkspaceLayout } from '../lib/workspaceLayoutContext';
 import { resolvePinned } from '../lib/pinnedApps';
 
-type RailPopoverKind = 'activity' | 'notifications' | 'security' | 'byollm' | 'account' | null;
+type TopRailPopoverKind = 'activity' | 'notifications' | 'security' | null;
+type BottomRailPopoverKind = 'credits' | 'byollm' | 'account';
+
+const BYO_QUICK_PROVIDERS: ReadonlyArray<{ id: string; label: string; providerKey: string; defaultModel: string }> = [
+  { id: 'imperal', label: 'Imperal Cloud', providerKey: '', defaultModel: '' },
+  { id: 'openai', label: 'OpenAI API', providerKey: 'openai', defaultModel: 'gpt-4.1' },
+  { id: 'anthropic', label: 'Anthropic API', providerKey: 'anthropic', defaultModel: 'claude-sonnet-4' },
+  { id: 'gemini', label: 'Google Gemini API', providerKey: 'gemini', defaultModel: 'gemini-2.5-pro' },
+];
+
+const RAIL_APPS_ORDER_KEY = 'webbee_rail_apps_order_v1';
+const LOCKED_CORE_RAIL_APPS: ReadonlyArray<{ app_id: string; name: string; description: string }> = [
+  { app_id: 'notes', name: 'Notes', description: 'Quick notes and scratchpad' },
+  { app_id: 'mail', name: 'Email', description: 'Unified inbox & triage' },
+];
+
+function loadRailAppsOrder(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(RAIL_APPS_ORDER_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string' && Boolean(v.trim())) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRailAppsOrder(ids: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(RAIL_APPS_ORDER_KEY, JSON.stringify(ids));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 const PREVIEW_CLOUD_BYOLLM: CloudByollmConfig = normalizeCloudByollmConfig({
   enabled: false,
@@ -353,7 +391,6 @@ export const DesktopWorkspaceRail: React.FC = () => {
     apps,
     startLauncherOpen,
   } = useDesktopShell();
-  const { triggerHome, triggerChats, isAtHome, setSidebarCollapsed } = useWorkspaceLayout();
   const versionCheck = useAppVersionCheck();
   const connectivity = useConnectivity();
   const verification = useLiveCenter();
@@ -364,7 +401,38 @@ export const DesktopWorkspaceRail: React.FC = () => {
     restartToUpdate,
   } = useAppUpdater();
 
-  const [openPopover, setOpenPopover] = useState<RailPopoverKind>(null);
+  const [openPopover, setOpenPopover] = useState<TopRailPopoverKind>(null);
+  const [selectedByoQuickLabel, setSelectedByoQuickLabel] = useState<string>('Imperal Cloud');
+  const [byoManageMode, setByoManageMode] = useState(false);
+  const bottomPopover = useWorkspaceHoverPopover<BottomRailPopoverKind>({
+    openDelayMs: 90,
+    closeDelayMs: 160,
+    onOpen: (kind) => {
+      setOpenPopover(null);
+      if (kind !== 'byollm') setByoManageMode(false);
+      if (kind === 'credits' || kind === 'account') {
+        void refreshWallet?.();
+      }
+    },
+  });
+  const [railAppsOrder, setRailAppsOrder] = useState<string[]>(loadRailAppsOrder);
+  const [draggingRailAppId, setDraggingRailAppId] = useState<string | null>(null);
+  const [railAppDropTarget, setRailAppDropTarget] = useState<{ id: string; pos: 'before' | 'after' } | null>(null);
+
+  const closeAnyPopover = useCallback(() => {
+    setOpenPopover(null);
+    setByoManageMode(false);
+    bottomPopover.close();
+  }, [bottomPopover]);
+
+  const openTopPopover = useCallback(
+    (next: TopRailPopoverKind) => {
+      setByoManageMode(false);
+      bottomPopover.close();
+      setOpenPopover(next);
+    },
+    [bottomPopover]
+  );
   const [hubTab, setHubTab] = useState<SessionsHubTab>('agents');
   const [remoteSignal, setRemoteSignal] = useState(0);
   const [activeTasks, setActiveTasks] = useState<SessionsHubBackgroundTask[]>(() =>
@@ -376,7 +444,7 @@ export const DesktopWorkspaceRail: React.FC = () => {
   const [tasksLoading, setTasksLoading] = useState(false);
 
   const [bellItems, setBellItems] = useState<BellNotification[]>([]);
-  const [bellUnseen, setBellUnseen] = useState(0);
+  const [bellUnseen, setBellUnseen] = useState(() => (isPreviewRuntime() ? 2 : 0));
   const [bellLoading, setBellLoading] = useState(false);
   const [dismissedNotifKeys, setDismissedNotifKeys] = useState<Set<string>>(loadDismissedNotifKeys);
   const [showEarlierNotifs, setShowEarlierNotifs] = useState(false);
@@ -548,8 +616,8 @@ export const DesktopWorkspaceRail: React.FC = () => {
     [bellItems, dismissedNotifKeys, openPopover]
   );
 
-  const prevPopoverRef = useRef<RailPopoverKind>(null);
-  const openPopoverRef = useRef<RailPopoverKind>(openPopover);
+  const prevPopoverRef = useRef<TopRailPopoverKind>(null);
+  const openPopoverRef = useRef<TopRailPopoverKind>(openPopover);
   openPopoverRef.current = openPopover;
   const notificationsSoundRef = useRef<boolean>(settings.notifications_sound !== false);
   notificationsSoundRef.current = settings.notifications_sound !== false;
@@ -716,7 +784,8 @@ export const DesktopWorkspaceRail: React.FC = () => {
       unlistenSessions = fn;
     });
     void listenEvent<void>('tray-open-byollm-popover', () => {
-      setOpenPopover('byollm');
+      setOpenPopover(null);
+      bottomPopover.open('byollm', null, true);
     }).then((fn) => {
       unlistenByollm = fn;
     });
@@ -803,11 +872,11 @@ export const DesktopWorkspaceRail: React.FC = () => {
 
   const goToSettingsTab = useCallback(
     (tab: 'account' | 'ai' | 'devices' | 'appearance' | 'voice' | 'machine' | 'connection' | 'servers') => {
-      setOpenPopover(null);
+      closeAnyPopover();
       if (openSettingsSection) openSettingsSection(tab);
       else setActiveNav('settings');
     },
-    [openSettingsSection, setActiveNav]
+    [closeAnyPopover, openSettingsSection, setActiveNav]
   );
 
   const applyByollmConfig = useCallback(
@@ -962,6 +1031,7 @@ export const DesktopWorkspaceRail: React.FC = () => {
       }) | null
     ) => {
       setOpenPopover(null);
+      bottomPopover.close();
       if (!target) return;
       if (target.url) {
         void openExternalUrl(target.url);
@@ -1058,14 +1128,55 @@ export const DesktopWorkspaceRail: React.FC = () => {
     const reconciled = reconcileInstalledExtensions(installedExtensions, apps || []).filter(
       (a) => a.enabled !== false && a.app_id !== 'billing'
     );
-    const byId = new Map(reconciled.map((a) => [a.app_id, a]));
-    // Only user-pinned apps (pinned via Ctrl+K / Start launcher) appear in the narrow left rail (#5).
+    const byId = new Map<string, InstalledExtensionItem>(reconciled.map((a) => [a.app_id, a]));
+    // Always guarantee core marketplace apps Notes & Email in the rail (non-removable per owner spec)
+    for (const core of LOCKED_CORE_RAIL_APPS) {
+      if (!byId.has(core.app_id)) {
+        byId.set(core.app_id, {
+          app_id: core.app_id,
+          name: core.name,
+          description: core.description,
+          enabled: true,
+          is_installed: true,
+          installed: true,
+        });
+      }
+    }
     const pinnedIds = resolvePinned(user.pinned_apps ?? [], byId.keys());
-    return pinnedIds
+    const mergedIds: string[] = [];
+    for (const core of LOCKED_CORE_RAIL_APPS) {
+      if (!mergedIds.includes(core.app_id)) mergedIds.push(core.app_id);
+    }
+    for (const id of pinnedIds) {
+      if (byId.has(id) && !mergedIds.includes(id)) mergedIds.push(id);
+    }
+    // Apply user drag-and-drop order
+    const orderedIds: string[] = [];
+    for (const id of railAppsOrder) {
+      if (mergedIds.includes(id) && !orderedIds.includes(id)) orderedIds.push(id);
+    }
+    for (const id of mergedIds) {
+      if (!orderedIds.includes(id)) orderedIds.push(id);
+    }
+    return orderedIds
       .map((id) => byId.get(id))
       .filter((a): a is NonNullable<typeof a> => Boolean(a))
-      .slice(0, 12);
-  }, [installedExtensions, apps, user.pinned_apps]);
+      .slice(0, 14);
+  }, [installedExtensions, apps, user.pinned_apps, railAppsOrder]);
+
+  const handleReorderRailApp = useCallback(
+    (targetId: string, pos: 'before' | 'after') => {
+      if (!draggingRailAppId || draggingRailAppId === targetId) return;
+      const currentIds = railApps.map((a) => a.app_id);
+      const next = currentIds.filter((id) => id !== draggingRailAppId);
+      const targetIdx = next.indexOf(targetId);
+      if (targetIdx === -1) return;
+      next.splice(pos === 'before' ? targetIdx : targetIdx + 1, 0, draggingRailAppId);
+      setRailAppsOrder(next);
+      saveRailAppsOrder(next);
+    },
+    [draggingRailAppId, railApps]
+  );
 
   const balance = wallet?.balance ?? user.balance_tokens ?? user.balance ?? 0;
   const isByollmActive = isOwnKeyActive(effectiveCloudByollm);
@@ -1082,191 +1193,226 @@ export const DesktopWorkspaceRail: React.FC = () => {
         ariaLabel={tx('workspace.rail.aria')}
         top={
           <>
-            <WorkspaceRailButton
-              data-testid="rail-home-btn"
-              icon={<WorkspaceHomeIcon />}
-              label={tx('workspace.rail.home')}
-              tooltip={tx('workspace.rail.home')}
-              active={activeNav === 'conversation' && isAtHome && openPopover === null}
-              onClick={() => {
-                setOpenPopover(null);
-                setActiveNav('conversation');
-                triggerHome();
-              }}
-            />
-            <WorkspaceRailButton
-              data-testid="rail-chats-btn"
-              icon={<MessageSquare className="ws-rail-svg-icon" strokeWidth={1.8} />}
-              label={tx('workspace.sidebar.section.chats')}
-              tooltip={tx('workspace.sidebar.section.chats')}
-              active={activeNav === 'conversation' && !isAtHome && openPopover === null}
-              onClick={() => {
-                setOpenPopover(null);
-                setActiveNav('conversation');
-                setSidebarCollapsed(false);
-                triggerChats();
-              }}
-            />
-            <WorkspaceRailButton
-              data-testid="desktop-platform-status-btn"
-              icon={<WorkspaceActivityPulseIcon active={activeSessionsCount > 0} />}
-              label={tx('workspace.rail.activity')}
-              tooltip={activityTooltip}
-              active={openPopover === 'activity'}
-              badgeCount={activeSessionsCount > 0 ? activeSessionsCount : undefined}
-              badgeVariant="activity"
-              onClick={() => {
-                const next = openPopover === 'activity' ? null : 'activity';
-                setOpenPopover(next);
-                if (next === 'activity') {
-                  void probePlatformConnection();
-                  void loadBackgroundActivity();
-                  void verification.refresh();
-                }
-              }}
-            />
-            <WorkspaceRailButton
-              data-testid="rail-notifications-btn"
-              icon={<WorkspaceBellIcon />}
-              label={tx('workspace.rail.notifications')}
-              tooltip={tx('workspace.rail.notifications')}
-              active={openPopover === 'notifications'}
-              badgeCount={bellUnseen > 0 ? bellUnseen : undefined}
-              badgeVariant="notifications"
-              bellRattle={bellUnseen > 0}
-              onClick={() => {
-                if (openPopover === 'notifications') {
-                  closeNotificationsPopover();
-                  return;
-                }
-                setShowEarlierNotifs(false);
-                viewedInOpenRef.current = activeBellItems.map(getBellItemKey);
-                setOpenPopover('notifications');
-                void refreshBell().then(({ items, unseen }) => {
-                  for (const item of items) {
-                    if (item.seen !== true) {
-                      const k = getBellItemKey(item);
-                      if (!viewedInOpenRef.current.includes(k)) {
-                        viewedInOpenRef.current.push(k);
+            <span className="ws-4173-rail-btn-wrap">
+              <WorkspaceRailButton
+                data-testid="desktop-platform-status-btn"
+                icon={<WorkspaceActivityPulseIcon active={activeSessionsCount > 0} />}
+                label={tx('workspace.rail.activity')}
+                tooltip={activityTooltip}
+                active={openPopover === 'activity'}
+                badgeCount={activeSessionsCount > 0 ? activeSessionsCount : undefined}
+                badgeVariant="activity"
+                onClick={() => {
+                  const next = openPopover === 'activity' ? null : 'activity';
+                  openTopPopover(next);
+                  if (next === 'activity') {
+                    void probePlatformConnection();
+                    void loadBackgroundActivity();
+                    void verification.refresh();
+                  }
+                }}
+              />
+              {activeSessionsCount > 0 && (
+                <span className="ws-4173-rail-dot is-green" aria-hidden="true" />
+              )}
+            </span>
+            <span className={`ws-4173-rail-btn-wrap${bellUnseen > 0 ? ' is-bell-animated' : ''}`}>
+              <WorkspaceRailButton
+                data-testid="rail-notifications-btn"
+                className={bellUnseen > 0 ? 'ws-4173-bell-animated' : undefined}
+                icon={<WorkspaceBellIcon />}
+                label={tx('workspace.rail.notifications')}
+                tooltip={tx('workspace.rail.notifications')}
+                active={openPopover === 'notifications'}
+                bellRattle={bellUnseen > 0}
+                onClick={() => {
+                  if (openPopover === 'notifications') {
+                    closeNotificationsPopover();
+                    return;
+                  }
+                  setShowEarlierNotifs(false);
+                  viewedInOpenRef.current = activeBellItems.map(getBellItemKey);
+                  openTopPopover('notifications');
+                  void refreshBell().then(({ items, unseen }) => {
+                    for (const item of items) {
+                      if (item.seen !== true) {
+                        const k = getBellItemKey(item);
+                        if (!viewedInOpenRef.current.includes(k)) {
+                          viewedInOpenRef.current.push(k);
+                        }
                       }
                     }
-                  }
-                  if (unseen > 0 || bellUnseen > 0) {
-                    void markBellNotificationsSeen().then((res) => {
-                      const nextUnseen = typeof res.unseen === 'number' ? res.unseen : 0;
-                      setBellUnseen(nextUnseen);
-                      desktopBellSource.onUnseenChange?.(nextUnseen);
-                    }).catch(() => {});
-                  }
-                });
-              }}
-            />
-            <WorkspaceRailButton
-              data-testid="desktop-security-btn"
-              icon={<WorkspaceShieldIcon />}
-              label={tx('workspace.rail.security')}
-              tooltip={
-                securityPendingCount > 0
-                  ? tx('desktopHeaderBar.security_center_awaiting_decision', { securityPendingCount })
-                  : tx('workspace.rail.security')
-              }
-              active={openPopover === 'security' || activeNav === 'verify'}
-              badgeCount={securityPendingCount > 0 ? securityPendingCount : undefined}
-              badgeVariant="notifications"
-              onClick={() => {
-                const next = openPopover === 'security' ? null : 'security';
-                setOpenPopover(next);
-                if (next === 'security') void verification.refresh();
-              }}
-            />
-            <WorkspaceRailButton
-              data-testid="rail-marketplace-btn"
-              icon={<WorkspaceMarketplaceIcon />}
-              label={tx('workspace.rail.marketplace')}
-              tooltip={tx('workspace.rail.marketplace')}
-              active={activeNav === 'apps'}
-              onClick={() => {
-                setOpenPopover(null);
-                setActiveNav('apps');
-              }}
-            />
+                    if (unseen > 0 || bellUnseen > 0) {
+                      void markBellNotificationsSeen().then((res) => {
+                        const nextUnseen = typeof res.unseen === 'number' ? res.unseen : 0;
+                        setBellUnseen(nextUnseen);
+                        desktopBellSource.onUnseenChange?.(nextUnseen);
+                      }).catch(() => {});
+                    }
+                  });
+                }}
+              />
+              {bellUnseen > 0 && (
+                <span className="ws-4173-rail-dot is-yellow" aria-hidden="true" />
+              )}
+            </span>
+            <span
+              className={`ws-4173-rail-btn-wrap${securityPendingCount > 0 || isPreviewRuntime() ? ' is-shield-animated' : ''}`}
+            >
+              <WorkspaceRailButton
+                data-testid="desktop-security-btn"
+                className={securityPendingCount > 0 || isPreviewRuntime() ? 'ws-4173-shield-animated' : undefined}
+                icon={<WorkspaceShieldIcon />}
+                label={tx('workspace.rail.security')}
+                tooltip={
+                  securityPendingCount > 0
+                    ? tx('desktopHeaderBar.security_center_awaiting_decision', { securityPendingCount })
+                    : tx('workspace.rail.security')
+                }
+                active={openPopover === 'security' || activeNav === 'verify'}
+                onClick={() => {
+                  const next = openPopover === 'security' ? null : 'security';
+                  openTopPopover(next);
+                  if (next === 'security') void verification.refresh();
+                }}
+              />
+              {(securityPendingCount > 0 || isPreviewRuntime()) && (
+                <span className="ws-4173-rail-dot is-red" aria-hidden="true" />
+              )}
+            </span>
           </>
         }
         apps={
-          railApps.length > 0 ? (
-            <>
-              {railApps.map((app) => {
-                const appName = app.name || app.app_id;
-                return (
+          <>
+            <button
+              type="button"
+              data-testid="rail-add-apps-btn"
+              className="ws-4173-rail-add-btn"
+              aria-label="Add apps"
+              title="Add apps"
+              onClick={() => {
+                closeAnyPopover();
+                setActiveNav('apps');
+              }}
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="ws-4173-svg">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </button>
+            {railApps.map((app) => {
+              const appName = app.name || app.app_id;
+              const isLockedCore = LOCKED_CORE_RAIL_APPS.some((c) => c.app_id === app.app_id);
+              const isDragging = draggingRailAppId === app.app_id;
+              const dropClass =
+                railAppDropTarget?.id === app.app_id
+                  ? railAppDropTarget.pos === 'before'
+                    ? ' is-drag-before'
+                    : ' is-drag-after'
+                  : '';
+              return (
+                <div
+                  key={app.app_id}
+                  draggable
+                  data-locked-core={isLockedCore ? 'true' : undefined}
+                  className={`ws-4173-rail-app-wrap${isDragging ? ' is-dragging' : ''}${dropClass}`}
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', `railapp:${app.app_id}`);
+                    setDraggingRailAppId(app.app_id);
+                  }}
+                  onDragOver={(e) => {
+                    if (!draggingRailAppId || draggingRailAppId === app.app_id) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const pos: 'before' | 'after' =
+                      e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                    setRailAppDropTarget((cur) =>
+                      cur?.id === app.app_id && cur.pos === pos ? cur : { id: app.app_id, pos }
+                    );
+                  }}
+                  onDragLeave={() => {
+                    setRailAppDropTarget((cur) => (cur?.id === app.app_id ? null : cur));
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const pos: 'before' | 'after' =
+                      e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                    handleReorderRailApp(app.app_id, pos);
+                    setDraggingRailAppId(null);
+                    setRailAppDropTarget(null);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingRailAppId(null);
+                    setRailAppDropTarget(null);
+                  }}
+                >
                   <WorkspaceRailButton
-                    key={app.app_id}
                     data-testid={`rail-app-${app.app_id}`}
                     icon={<RailAppIcon appId={app.app_id} name={appName} />}
                     label={appName}
                     tooltip={appName}
                     active={activeNav === 'ext_app' && activeExtAppId === app.app_id}
                     onClick={() => {
-                      setOpenPopover(null);
+                      closeAnyPopover();
                       if (openExtApp) openExtApp(app.app_id);
                       else setActiveNav('apps');
                     }}
                   />
-                );
-              })}
-            </>
-          ) : null
+                </div>
+              );
+            })}
+          </>
         }
         bottom={
           <>
-            <WorkspaceRailCredits
-              data-testid="desktop-credits-balance-btn"
-              amount={formatCompactBalance(balance)}
-              label={tx('workspace.rail.credits')}
-              tooltip={`${tx('desktopHeaderBar.balance')}: ${Number(balance).toLocaleString()} ${tx('desktopHeaderBar.credits')}`}
-              active={activeNav === 'billing'}
-              onClick={() => {
-                setOpenPopover(null);
-                void refreshWallet?.();
-                openBilling?.();
-              }}
-            />
-            <WorkspaceRailByoButton
-              data-testid="header-byollm-btn"
-              tooltip={
-                isByollmActive
-                  ? tx('workspace.rail.byollm_active')
-                  : tx('desktopHeaderBar.imperal_ai_answers_the_best')
-              }
-              active={openPopover === 'byollm'}
-              onClick={() => setOpenPopover((m) => (m === 'byollm' ? null : 'byollm'))}
-            />
-            <WorkspaceRailButton
-              data-testid="rail-settings-btn"
-              icon={<WorkspaceSettingsIcon />}
-              label={tx('header.tray_settings')}
-              tooltip={tx('header.tray_settings')}
-              active={activeNav === 'settings'}
-              onClick={() => {
-                setOpenPopover(null);
-                if (activeNav === 'settings') {
-                  setActiveNav('conversation');
-                } else {
-                  goToSettingsTab('account');
-                }
-              }}
-            />
-            <WorkspaceRailAvatar
-              data-testid="desktop-tray-account-btn"
-              initials={userInitials(user.nickname, user.email)}
-              label={t('header.tray_account')}
-              tooltip={`${user.nickname || user.email} (${user.plan || 'pro'})`}
-              active={openPopover === 'account'}
-              onClick={() => {
-                const next = openPopover === 'account' ? null : 'account';
-                setOpenPopover(next);
-                if (next === 'account') void refreshWallet?.();
-              }}
-            />
+            <span className="ws-4173-rail-btn-wrap">
+              <WorkspaceRailCredits
+                data-testid="desktop-credits-balance-btn"
+                amount={formatCompactBalance(balance)}
+                label={tx('workspace.rail.credits')}
+                tooltip=""
+                active={bottomPopover.openKind === 'credits' || activeNav === 'billing'}
+                expanded={bottomPopover.openKind === 'credits'}
+                hasPopup="dialog"
+                {...bottomPopover.getTriggerProps('credits')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  bottomPopover.togglePin('credits', e.currentTarget);
+                }}
+              />
+            </span>
+            <span className="ws-4173-rail-btn-wrap">
+              <WorkspaceRailByoButton
+                data-testid="header-byollm-btn"
+                tooltip=""
+                active={bottomPopover.openKind === 'byollm'}
+                expanded={bottomPopover.openKind === 'byollm'}
+                hasPopup="dialog"
+                {...bottomPopover.getTriggerProps('byollm')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  bottomPopover.togglePin('byollm', e.currentTarget);
+                }}
+              />
+            </span>
+            <span className="ws-4173-rail-btn-wrap">
+              <WorkspaceRailAvatar
+                data-testid="desktop-tray-account-btn"
+                initials={userInitials(user.nickname, user.email)}
+                label={t('header.tray_account')}
+                tooltip=""
+                active={bottomPopover.openKind === 'account'}
+                expanded={bottomPopover.openKind === 'account'}
+                hasPopup="dialog"
+                {...bottomPopover.getTriggerProps('account')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  bottomPopover.togglePin('account', e.currentTarget);
+                }}
+              />
+            </span>
           </>
         }
       />
@@ -1540,135 +1686,247 @@ export const DesktopWorkspaceRail: React.FC = () => {
         </WorkspaceRailPopover>
       )}
 
-      {openPopover === 'byollm' && (
+      {bottomPopover.openKind === 'credits' && (
         <WorkspaceRailPopover
           open
           floating
-          position="bottom"
-          size="md"
-          anchorRef={rootRef}
-          exclusiveName="ws-rail-byollm"
-          onClose={() => setOpenPopover(null)}
-          ariaLabel={tx('workspace.rail.byollm_active')}
-          data-testid="header-byollm-popover"
-        >
-          <ByollmQuickControlDesktop
-            config={effectiveCloudByollm}
-            variant="popover"
-            busy={byollmBusy}
-            error={byollmError}
-            errorHint={byollmErrorHint}
-            onSaveChanges={handleSaveQuickChanges}
-            onLoadSlotModels={handleLoadSlotModels}
-            onTestSlot={handleTestSlot}
-            onOpenFullSettings={() => goToSettingsTab('ai')}
-            onProviderUpdated={applyByollmConfig}
-          />
-        </WorkspaceRailPopover>
-      )}
-
-      {openPopover === 'account' && (
-        <WorkspaceRailPopover
-          open
-          floating
+          variant="island"
           position="bottom"
           size="sm"
+          alignToAnchor
+          anchorEl={bottomPopover.anchorEl}
           anchorRef={rootRef}
-          exclusiveName="ws-rail-account"
-          onClose={() => setOpenPopover(null)}
-          ariaLabel={user.nickname || user.email}
-          data-testid="desktop-account-popover"
+          exclusiveName="ws-rail-credits"
+          onClose={closeAnyPopover}
+          ariaLabel={tx('workspace.rail.credits')}
+          data-testid="desktop-credits-popover"
+          {...bottomPopover.getPopoverProps('credits')}
         >
-          <div className="pb-2 border-b divide-hairline text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-body truncate">{user.nickname || user.email}</span>
-              <span className="badge badge-primary font-mono uppercase shrink-0">{user.plan || 'pro'}</span>
-            </div>
-            <div className="text-2xs text-muted truncate mt-0.5">{user.email}</div>
-            <div className="mt-1.5 pt-1.5 border-t divide-hairline flex items-center justify-between text-xs">
-              <span className="text-muted">{t('app.tokens_balance')}</span>
-              <span className="font-mono font-semibold text-body">{Number(balance).toLocaleString()}</span>
-            </div>
-          </div>
-
-          {isUpdateReady && (
-            <Button
-              variant="primary"
-              size="xs"
-              fullWidth
-              data-testid="desktop-restart-update-btn"
-              disabled={isRestartingToUpdate}
-              onClick={() => void restartToUpdate()}
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isRestartingToUpdate ? 'animate-spin' : ''}`} />
-              <span>
-                {isRestartingToUpdate
-                  ? t('header.restarting_to_update')
-                  : `${t('header.restart_to_update')} ${updateStatus.available_version ? `v${updateStatus.available_version}` : ''}`.trim()}
-              </span>
-            </Button>
-          )}
-
-          <div className="flex flex-col gap-0.5">
-            <Button variant="ghost" size="xs" fullWidth className="justify-start" onClick={() => goToSettingsTab('account')}>
-              <Settings className="h-3.5 w-3.5" />
-              <span>{t('header.tray_settings')}</span>
-            </Button>
-            <Button variant="ghost" size="xs" fullWidth className="justify-start" onClick={() => goToSettingsTab('devices')}>
-              <Laptop className="h-3.5 w-3.5" />
-              <span>{t('settings.nav_devices')}</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="xs"
-              fullWidth
-              className="justify-start"
+          <WorkspacePopoverHeader
+            title={tx('workspace.rail.credits')}
+            value={formatCompactBalance(balance)}
+            valueTone="gold"
+          />
+          <WorkspacePopoverMeta>
+            <WorkspacePopoverMetaRow
+              label={t('app.tokens_balance')}
+              value={`${Number(balance).toLocaleString()} cr`}
+            />
+            <WorkspacePopoverMetaRow
+              label="Plan"
+              value={user.plan ? `${user.plan.charAt(0).toUpperCase()}${user.plan.slice(1)} · Monthly` : 'Pro · Monthly'}
+            />
+            <WorkspacePopoverMetaRow
+              label="Active routing"
+              value={isByollmActive ? selectedByoQuickLabel : 'Imperal Cloud'}
+            />
+          </WorkspacePopoverMeta>
+          <WorkspacePopoverDivider />
+          <WorkspacePopoverActions>
+            <WorkspacePopoverAction
+              selected
               onClick={() => {
-                setOpenPopover(null);
+                closeAnyPopover();
                 openBilling?.();
               }}
             >
-              <CreditCard className="h-3.5 w-3.5" />
-              <span>{t('header.tray_billing')}</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="xs"
-              fullWidth
-              className="justify-start"
+              Top up balance
+            </WorkspacePopoverAction>
+            <WorkspacePopoverAction
+              onClick={() => {
+                closeAnyPopover();
+                openBilling?.();
+              }}
+            >
+              Usage breakdown
+            </WorkspacePopoverAction>
+            <WorkspacePopoverAction
+              onClick={() => {
+                closeAnyPopover();
+                openBilling?.();
+              }}
+            >
+              {t('header.tray_billing')}
+            </WorkspacePopoverAction>
+          </WorkspacePopoverActions>
+        </WorkspaceRailPopover>
+      )}
+
+      {bottomPopover.openKind === 'byollm' && (
+        <WorkspaceRailPopover
+          open
+          floating
+          variant={byoManageMode ? 'default' : 'island'}
+          position="bottom"
+          size={byoManageMode ? 'md' : 'sm'}
+          alignToAnchor={!byoManageMode}
+          anchorEl={bottomPopover.anchorEl}
+          anchorRef={rootRef}
+          exclusiveName="ws-rail-byollm"
+          onClose={closeAnyPopover}
+          ariaLabel="Bring your own LLM"
+          data-testid="header-byollm-popover"
+          {...bottomPopover.getPopoverProps('byollm')}
+        >
+          {byoManageMode ? (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2 pb-1">
+                <Button size="xs" variant="ghost" onClick={() => setByoManageMode(false)}>
+                  ← Back
+                </Button>
+                <Button size="xs" variant="ghost" onClick={() => goToSettingsTab('ai')}>
+                  Full AI settings
+                </Button>
+              </div>
+              <ByollmQuickControlDesktop
+                config={effectiveCloudByollm}
+                variant="popover"
+                busy={byollmBusy}
+                error={byollmError}
+                errorHint={byollmErrorHint}
+                onSaveChanges={handleSaveQuickChanges}
+                onLoadSlotModels={handleLoadSlotModels}
+                onTestSlot={handleTestSlot}
+                onOpenFullSettings={() => goToSettingsTab('ai')}
+                onProviderUpdated={applyByollmConfig}
+              />
+            </div>
+          ) : (
+            <>
+              <WorkspacePopoverHeader title="Bring your own LLM" />
+              <WorkspacePopoverMeta>
+                <WorkspacePopoverMetaRow
+                  label="Active routing"
+                  value={isByollmActive ? selectedByoQuickLabel : selectedByoQuickLabel || 'Imperal Cloud'}
+                />
+              </WorkspacePopoverMeta>
+              <WorkspacePopoverDivider />
+              <WorkspacePopoverActions>
+                {BYO_QUICK_PROVIDERS.map((prov) => {
+                  const isSel = selectedByoQuickLabel === prov.label;
+                  return (
+                    <WorkspacePopoverAction
+                      key={prov.id}
+                      selected={isSel}
+                      trailing={isSel ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : undefined}
+                      onClick={() => {
+                        setSelectedByoQuickLabel(prov.label);
+                        bottomPopover.open('byollm', bottomPopover.anchorEl, true);
+                        if (prov.id === 'imperal') {
+                          if (isByollmActive) {
+                            void handleSaveQuickChanges({ enabled: false, slots: {} });
+                          }
+                        } else if (effectiveCloudByollm?.providers?.[prov.providerKey]?.has_key) {
+                          void handleSaveQuickChanges({
+                            enabled: true,
+                            slots: {
+                              main_model: {
+                                provider: prov.providerKey,
+                                model: prov.defaultModel,
+                              },
+                            },
+                          });
+                        }
+                      }}
+                    >
+                      {prov.label}
+                    </WorkspacePopoverAction>
+                  );
+                })}
+              </WorkspacePopoverActions>
+              <WorkspacePopoverDivider />
+              <WorkspacePopoverActions>
+                <WorkspacePopoverAction
+                  onClick={() => {
+                    bottomPopover.open('byollm', bottomPopover.anchorEl, true);
+                    setByoManageMode(true);
+                  }}
+                >
+                  Manage API keys...
+                </WorkspacePopoverAction>
+              </WorkspacePopoverActions>
+            </>
+          )}
+        </WorkspaceRailPopover>
+      )}
+
+      {bottomPopover.openKind === 'account' && (
+        <WorkspaceRailPopover
+          open
+          floating
+          variant="island"
+          position="bottom"
+          size="sm"
+          alignToAnchor
+          anchorEl={bottomPopover.anchorEl}
+          anchorRef={rootRef}
+          exclusiveName="ws-rail-account"
+          onClose={closeAnyPopover}
+          ariaLabel={user.nickname || user.email}
+          data-testid="desktop-account-popover"
+          {...bottomPopover.getPopoverProps('account')}
+        >
+          <WorkspacePopoverHeader title={user.nickname || user.email} />
+          <WorkspacePopoverMeta>
+            <div className="truncate">{user.email}</div>
+          </WorkspacePopoverMeta>
+          <WorkspacePopoverDivider />
+          {isUpdateReady && (
+            <>
+              <WorkspacePopoverActions>
+                <WorkspacePopoverAction
+                  selected
+                  data-testid="desktop-restart-update-btn"
+                  disabled={isRestartingToUpdate}
+                  leading={<RefreshCw className={`h-3.5 w-3.5 ${isRestartingToUpdate ? 'animate-spin' : ''}`} />}
+                  onClick={() => void restartToUpdate()}
+                >
+                  {isRestartingToUpdate
+                    ? t('header.restarting_to_update')
+                    : `${t('header.restart_to_update')} ${updateStatus.available_version ? `v${updateStatus.available_version}` : ''}`.trim()}
+                </WorkspacePopoverAction>
+              </WorkspacePopoverActions>
+              <WorkspacePopoverDivider />
+            </>
+          )}
+          <WorkspacePopoverActions>
+            <WorkspacePopoverAction
+              leading={<Settings className="h-3.5 w-3.5" />}
+              onClick={() => goToSettingsTab('account')}
+            >
+              Account settings
+            </WorkspacePopoverAction>
+            <WorkspacePopoverAction
+              leading={<Laptop className="h-3.5 w-3.5" />}
+              onClick={() => goToSettingsTab('devices')}
+            >
+              {t('settings.nav_devices')}
+            </WorkspacePopoverAction>
+            <WorkspacePopoverAction
+              leading={resolvedTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
               onClick={() => onToggleTheme()}
             >
-              {resolvedTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-              <span>{resolvedTheme === 'dark' ? t('app.theme_toggle_light') : t('app.theme_toggle_dark')}</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="xs"
-              fullWidth
-              className="justify-between"
+              {resolvedTheme === 'dark' ? t('app.theme_toggle_light') : t('app.theme_toggle_dark')}
+            </WorkspacePopoverAction>
+            <WorkspacePopoverAction
+              leading={<RefreshCw className={`h-3.5 w-3.5 ${versionCheck.busy ? 'animate-spin' : ''}`} />}
+              trailing={`v${versionCheck.version}`}
               disabled={versionCheck.busy}
               onClick={() => void versionCheck.onClick()}
             >
-              <span className="inline-flex items-center gap-1.5 min-w-0">
-                <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${versionCheck.busy ? 'animate-spin' : ''}`} />
-                <span className="truncate">{versionCheck.buttonLabel}</span>
-              </span>
-              <span className="text-2xs font-mono text-muted shrink-0">v{versionCheck.version}</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="xs"
-              fullWidth
-              className="justify-start text-danger"
+              {versionCheck.buttonLabel}
+            </WorkspacePopoverAction>
+            <WorkspacePopoverAction
+              danger
+              leading={<LogOut className="h-3.5 w-3.5" />}
               onClick={() => {
-                setOpenPopover(null);
+                closeAnyPopover();
                 onLogout();
               }}
             >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>{t('header.tray_signout')}</span>
-            </Button>
-          </div>
+              {t('header.tray_signout')}
+            </WorkspacePopoverAction>
+          </WorkspacePopoverActions>
         </WorkspaceRailPopover>
       )}
     </div>

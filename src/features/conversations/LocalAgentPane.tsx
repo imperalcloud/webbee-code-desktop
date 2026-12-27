@@ -2,6 +2,9 @@ import { AgentToolsBanner } from '../../components/AgentToolsBanner';
 import { AgentRightSidebar } from '../../components/AgentRightSidebar';
 import { AttachedResourceRow } from '../../components/AttachedResourceRow';
 import { DesktopComposerIsland } from '../../components/DesktopComposerIsland';
+import { ChatSelectionToolbar, type ChatSelectionPayload } from '../../components/ChatSelectionToolbar';
+import { useLenisScroll } from '../../lib/useLenisScroll';
+import type { PairableAgentOption } from '../../components/ComposerPairAgentControl';
 import { OsFileAccessBanner } from '../../components/OsFileAccessBanner';
 import { PortalPopover } from '../../components/PortalPopover';
 import { TwoStepGateControl } from '../../components/TwoStepGateControl';
@@ -150,6 +153,7 @@ export interface LocalAgentPaneProps {
   voiceReplyMode?: UnifiedTtsReplyMode;
   onChangeVoiceReplyMode?: (mode: UnifiedTtsReplyMode) => void;
   onOpenLiveVoice?: () => void;
+  pairableAgents?: readonly PairableAgentOption[];
 }
 
 const MODE_ORDER: AgentMode[] = ['default', 'plan', 'autopilot'];
@@ -190,6 +194,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   voiceReplyMode = 'off',
   onChangeVoiceReplyMode,
   onOpenLiveVoice,
+  pairableAgents,
 }) => {
   const { t, locale } = useI18n();
   const wsLayout = useOptionalWorkspaceLayout();
@@ -210,6 +215,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     Array<UnifiedComposerAttachment & { textContent?: string; rawFile?: File }>
   >([]);
   const [rightSidebarOpen, setRightSidebarOpen] = useState(false);
+  const [composerNoAsking, setComposerNoAsking] = useState(false);
   const effectiveRightOpen = wsLayout ? !wsLayout.rightCollapsed : rightSidebarOpen;
   const toggleRightSidebar = useCallback(() => {
     if (wsLayout) wsLayout.toggleRight();
@@ -258,6 +264,39 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [timelineScrollEl, setTimelineScrollEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => { setTimelineScrollEl(timelineScrollRef.current); }, [session.id, wsLayout]);
+  useLenisScroll(timelineScrollEl, {
+    enabled: Boolean(wsLayout),
+    lerp: 0.1,
+    wheelMultiplier: 0.95,
+    touchMultiplier: 1.1,
+    overscroll: true,
+  });
+  const handleQuoteSelection = useCallback(
+    (payload: ChatSelectionPayload) => {
+      const clean = String(payload.text || '').replace(/\s+/g, ' ').trim();
+      if (!clean) return;
+      const formatted = `«${clean}»\n`;
+      setPrompt((prev) => {
+        if (!prev) return formatted;
+        return prev.endsWith('\n') ? `${prev}${formatted}` : `${prev}\n${formatted}`;
+      });
+      window.requestAnimationFrame(() => {
+        const ta = textareaRef.current;
+        if (!ta) return;
+        ta.focus();
+        const len = ta.value.length;
+        try {
+          ta.setSelectionRange(len, len);
+        } catch {
+          // ignore selection range errors
+        }
+        ta.scrollTop = ta.scrollHeight;
+      });
+    },
+    [setPrompt]
+  );
 
   const timelineScrollRef = useRef<HTMLDivElement>(null);
 
@@ -1250,13 +1289,9 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           const breadcrumbs = projectBreadcrumb
             ? [
                 {
-                  id: 'projects',
-                  label: tx('workspace.sidebar.section.projects'),
-                  onClick: onBackToHome,
-                },
-                {
                   id: `project-${projectBreadcrumb.id}`,
                   label: projectBreadcrumb.name,
+                  icon: <Folder className="h-3.5 w-3.5" />,
                   onClick: projectBreadcrumb.onOpenProject,
                 },
               ]
@@ -1416,15 +1451,9 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   projectBreadcrumb
                     ? [
                         {
-                          id: 'projects',
-                          label: tx('conversationsView.projects'),
-                          icon: <Folder className="h-3 w-3" />,
-                          onClick: onBackToHome,
-                        },
-                        {
                           id: `project-${projectBreadcrumb.id}`,
                           label: projectBreadcrumb.name,
-                          icon: <FolderOpen className="h-3 w-3" />,
+                          icon: <Folder className="h-3.5 w-3.5" />,
                           onClick: projectBreadcrumb.onOpenProject,
                         },
                       ]
@@ -1620,6 +1649,12 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       })()}
 
       {/* Agent Execution Timeline */}
+      {wsLayout && (
+        <ChatSelectionToolbar
+          containerEl={timelineScrollEl}
+          onQuote={handleQuoteSelection}
+        />
+      )}
       <ChatFeed
         testId="local-agent-timeline"
         layout={wsLayout ? 'workspace' : 'standard'}
@@ -1844,8 +1879,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       radiusClass={bubbleRadius('assistant', pos)}
                       showAvatar={showsAvatar(pos)}
                       gapClass={speakerGap(pos)}
-                      // copy / read aloud stay in sight under every answer, as in every chat (owner 12-18)
-                      isLast
+                      // In 4173 desktop mode, message actions & meta footer appear strictly on message hover (both user & assistant)
+                      isLast={!wsLayout}
                       speaking={speakingMsgId === item.id}
                       onSpeak={onSpeakMessage ? () => void onSpeakMessage(item.id, item.text || '') : undefined}
                       speakLabel={t('chat.voice_speak')}
@@ -2010,11 +2045,12 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             ? tx('localAgentPane.type_a_follow_up_arrow')
             : tx('conversationsView.ask_anything')
         }
-        composerMode={hasLocalAccess ? toWorkspaceComposerMode(session.mode) : undefined}
+        composerMode={hasLocalAccess ? toWorkspaceComposerMode(session.mode, composerNoAsking) : undefined}
         onComposerModeChange={
           hasLocalAccess
             ? (nextMode) => {
                 const mapped = fromWorkspaceComposerMode(nextMode);
+                setComposerNoAsking(mapped.noAsking);
                 void onModeChange(mapped.agentMode);
               }
             : undefined
@@ -2023,6 +2059,9 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         onComposerModelChange={(nextModel) => {
           void onTierChange(fromWorkspaceComposerModel(nextModel));
         }}
+        pairChatKey={`agent:${session.id}`}
+        pairChatName={session.title || session.project?.name || 'Agent'}
+        pairableAgents={pairableAgents}
         attachments={agentAttachments}
         onRemoveAttachment={(id) =>
           setAgentAttachments((prev) => prev.filter((item) => item.id !== id))

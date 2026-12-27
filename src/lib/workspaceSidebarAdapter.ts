@@ -81,6 +81,7 @@ export interface WorkspaceSearchHit {
 
 export interface WorkspaceAssignableItem {
   kind: WorkspaceItemKind;
+  backingKind?: WorkspaceItemKind;
   id: string;
   title: string;
   currentProjectId: string | null;
@@ -132,14 +133,20 @@ function isSelectedItem(
   selection: WorkspaceSelection | null | undefined,
   kind: WorkspaceItemKind,
   id: string,
-  extraIds?: readonly string[]
+  opts?: {
+    backingKind?: WorkspaceItemKind;
+    conversationId?: string;
+    matchIds?: readonly string[];
+  }
 ): boolean {
   return matchesWorkspaceSelection(
     {
       kind,
+      backingKind: opts?.backingKind,
       id,
       entityId: id,
-      matchIds: extraIds ? [...extraIds] : undefined,
+      conversationId: opts?.conversationId,
+      matchIds: opts?.matchIds ? [...opts.matchIds] : undefined,
     },
     selection
   );
@@ -152,22 +159,48 @@ function resolveStatusForItem(
   opts: {
     hasError?: boolean;
     isWorking?: boolean;
+    hasAttention?: boolean;
     hasUnseenResult?: boolean;
     resultSignature?: string;
+    backingKind?: WorkspaceItemKind;
+    conversationId?: string;
     matchIds?: readonly string[];
   }
 ): { working: boolean; signal: WorkspaceItemSignal } {
   const key = makeItemKey(kind, id);
-  const hasError = Boolean(opts.hasError || input.errorItemKeys?.has(key));
-  const hasUnseenResult = Boolean(opts.hasUnseenResult || input.unseenItemKeys?.has(key));
-  const seenSignature = input.prefs.seenSignatures[key];
+  const backingKey = opts.backingKind ? makeItemKey(opts.backingKind, id) : null;
+  const hasError = Boolean(
+    opts.hasError || input.errorItemKeys?.has(key) || (backingKey && input.errorItemKeys?.has(backingKey))
+  );
+  const hasUnseenResult = Boolean(
+    opts.hasUnseenResult ||
+      input.unseenItemKeys?.has(key) ||
+      (backingKey && input.unseenItemKeys?.has(backingKey))
+  );
+  const seenSignature =
+    input.prefs.seenSignatures[key] ??
+    (backingKey ? input.prefs.seenSignatures[backingKey] : undefined) ??
+    (opts.matchIds
+      ? opts.matchIds
+          .map(
+            (mId) =>
+              input.prefs.seenSignatures[makeItemKey(kind, mId)] ??
+              (opts.backingKind ? input.prefs.seenSignatures[makeItemKey(opts.backingKind, mId)] : undefined)
+          )
+          .find((v) => v !== undefined)
+      : undefined);
   return resolveItemStatus({
     hasError,
     isWorking: opts.isWorking,
+    hasAttention: opts.hasAttention,
     hasUnseenResult,
     resultSignature: opts.resultSignature,
     seenSignature,
-    isSelected: isSelectedItem(input.selection, kind, id, opts.matchIds),
+    isSelected: isSelectedItem(input.selection, kind, id, {
+      backingKind: opts.backingKind,
+      conversationId: opts.conversationId,
+      matchIds: opts.matchIds,
+    }),
   });
 }
 
@@ -388,6 +421,12 @@ export function buildWorkspaceSidebarModel(
     return false;
   };
 
+  const convTitleById = new Map<string, string>();
+  for (const conv of input.conversations) {
+    if (conv.id && conv.title?.trim()) {
+      convTitleById.set(conv.id, conv.title.trim());
+    }
+  }
   const localMachineCtx: LocalMachineContext =
     input.localMachineContext ?? buildLocalMachineContext(null, input.localAgents.map((a) => a.id));
 
@@ -438,6 +477,8 @@ export function buildWorkspaceSidebarModel(
     const isWorking = Boolean(agent.running) && !hasWaiting && !hasError;
     const updatedAtMs = parseTimestampMs(readStr(agent, 'updatedAt', 'createdAt'));
     const sig = updatedAtMs ? String(updatedAtMs) : String(agent.timeline?.length || 0);
+    const linkedConvId = agent.conversationId?.trim() || undefined;
+    const linkedConvTitle = linkedConvId ? convTitleById.get(linkedConvId) : undefined;
     const localMatchIds = Array.from(
       new Set(
         [
@@ -451,11 +492,13 @@ export function buildWorkspaceSidebarModel(
         ].filter((v): v is string => Boolean(v && v.trim()))
       )
     );
-    const status = resolveStatusForItem(input, 'agent', agent.id, {
+    const status = resolveStatusForItem(input, 'chat', agent.id, {
       hasError,
       isWorking,
       hasUnseenResult: hasWaiting,
       resultSignature: sig,
+      backingKind: 'agent',
+      conversationId: linkedConvId,
       matchIds: localMatchIds,
     });
 
@@ -468,14 +511,16 @@ export function buildWorkspaceSidebarModel(
 
     pushItem({
       id: agent.id,
-      kind: 'agent',
-      title: canonicalTitle,
+      kind: 'chat',
+      backingKind: 'agent',
+      title: (linkedConvTitle || canonicalTitle).trim(),
       projectId,
       working: status.working,
       signal: status.signal,
       resultSignature: sig,
       subtitle: agent.project?.name || undefined,
       entityId: agent.id,
+      conversationId: linkedConvId,
       cloudId: cloudId ?? null,
       matchIds: localMatchIds,
       isLocal,
@@ -492,7 +537,7 @@ export function buildWorkspaceSidebarModel(
     const convId = readStr(live, 'conversation_id');
     if (convId && (agentConversationIds.has(convId) || isKnownAgentId(convId))) continue;
     // Gateway /v1/agents/live-sessions includes incoming shares of all resource types (project/conversation/account/file):
-    // only real agents belong in the Agents section; shared projects/conversations render in their own sections.
+    // only real agents belong here; shared projects/conversations render in their own sections.
     if (isNonAgentSharedEntry(live, validProjectIds)) continue;
     // Personal 1-on-1 Webbee chats (desktop/web/telegram/ios, even with access.kind='own') belong in Chats, never duplicated as Agents.
     if (isPersonalWebbeeChat(live)) continue;
@@ -552,11 +597,12 @@ export function buildWorkspaceSidebarModel(
     const liveMatchIds = Array.from(
       new Set([id, convId].filter((v): v is string => Boolean(v && v.trim())))
     );
-    const status = resolveStatusForItem(input, 'agent', id, {
+    const status = resolveStatusForItem(input, 'chat', id, {
       hasError,
       isWorking,
-      hasUnseenResult: hasWaiting,
+      hasAttention: hasWaiting,
       resultSignature: sig,
+      backingKind: 'agent',
       matchIds: liveMatchIds,
     });
 
@@ -597,7 +643,8 @@ export function buildWorkspaceSidebarModel(
 
     pushItem({
       id,
-      kind: 'agent',
+      kind: 'chat',
+      backingKind: 'agent',
       title: resolvedTitle,
       projectId,
       working: status.working,
@@ -654,15 +701,29 @@ export function buildWorkspaceSidebarModel(
     const activeRunStatus = readStr(activeRunObj, 'status').toLowerCase();
     const serverRunning =
       readBool(conv, 'is_running') ||
-      (Boolean(activeRunObj) && activeRunStatus !== 'done' && activeRunStatus !== 'idle' && activeRunStatus !== 'failed' && activeRunStatus !== 'error');
-    const isWorking = Boolean(input.streamingConversationIds?.has(conv.id)) || serverRunning;
-    const hasError = readBool(conv, 'has_error', 'failed') || activeRunStatus === 'failed' || activeRunStatus === 'error';
+      (Boolean(activeRunObj) &&
+        activeRunStatus !== 'done' &&
+        activeRunStatus !== 'idle' &&
+        activeRunStatus !== 'failed' &&
+        activeRunStatus !== 'error');
+    const isWorking =
+      Boolean(input.streamingConversationIds?.has(conv.id) || readBool(conv, 'working', 'is_working')) ||
+      serverRunning;
+    const hasError =
+      readBool(conv, 'has_error', 'failed', 'stopped') ||
+      activeRunStatus === 'failed' ||
+      activeRunStatus === 'error';
+    const hasAttention = readBool(conv, 'attention', 'needs_attention', 'waiting');
+    const hasUnseen = readBool(conv, 'unseen', 'has_unseen');
     const updatedAtMs = parseTimestampMs(readStr(conv, 'updated_at', 'last_message_at'));
     const sig = updatedAtMs ? String(updatedAtMs) : String(conv.message_count ?? '');
     const status = resolveStatusForItem(input, 'chat', conv.id, {
       hasError,
       isWorking,
+      hasAttention,
+      hasUnseenResult: hasUnseen,
       resultSignature: sig,
+      backingKind: 'chat',
     });
 
     const parentProjAccess = projectId ? projectAccessById.get(projectId) ?? null : null;
@@ -692,6 +753,7 @@ export function buildWorkspaceSidebarModel(
     pushItem({
       id: conv.id,
       kind: 'chat',
+      backingKind: 'chat',
       title: (conv.title || 'New chat').trim(),
       projectId,
       working: status.working,
@@ -807,7 +869,10 @@ export function buildWorkspaceSidebarModel(
         items: applyManualOrder(bucket, input.prefs.manualOrders[scopeKey]),
       });
     }
-    const projectAgents = buckets.agent;
+    const projectAgents = [
+      ...buckets.agent,
+      ...buckets.chat.filter((i) => i.backingKind === 'agent'),
+    ];
     const projRec = asRec(proj);
     const projAccess = normalizeResourceAccess(
       {
@@ -942,7 +1007,6 @@ export function listAssignableExistingItems(
   const results: WorkspaceAssignableItem[] = [];
   const globalSources: Array<[readonly WorkspaceSidebarItem[], string]> = [
     [model.chats, 'Chats'],
-    [model.agents, 'Agents'],
     [model.automations, 'Routines'],
     [model.orchestra, 'Orchestra'],
   ];
@@ -952,6 +1016,7 @@ export function listAssignableExistingItems(
       if (!include(item.title, source)) continue;
       results.push({
         kind: item.kind,
+        backingKind: item.backingKind,
         id: item.id,
         title: item.title,
         currentProjectId: null,
@@ -968,6 +1033,7 @@ export function listAssignableExistingItems(
         if (!include(item.title, proj.name)) continue;
         results.push({
           kind: item.kind,
+          backingKind: item.backingKind,
           id: item.id,
           title: item.title,
           currentProjectId: proj.id,
@@ -999,9 +1065,13 @@ export function buildWorkspaceBreadcrumbs(
     ];
   }
 
+  const matchesSelection = (item: WorkspaceSidebarItem) =>
+    item.id === selection.id &&
+    (item.kind === selection.kind || Boolean(item.backingKind && item.backingKind === selection.kind));
+
   for (const proj of model.projects) {
     for (const group of proj.groups) {
-      const found = group.items.find((i) => i.kind === selection.kind && i.id === selection.id);
+      const found = group.items.find(matchesSelection);
       if (found) {
         return [
           { label: proj.name, target: { kind: 'project_board', projectId: proj.id } },
@@ -1017,7 +1087,7 @@ export function buildWorkspaceBreadcrumbs(
     ...model.automations,
     ...model.orchestra,
   ];
-  const loose = globals.find((i) => i.kind === selection.kind && i.id === selection.id);
+  const loose = globals.find(matchesSelection);
   if (loose) {
     return [{ label: loose.title, target: selection }];
   }
