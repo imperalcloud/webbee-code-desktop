@@ -56,6 +56,36 @@ export function isZeroTrustRevocationEvent(eventName: string | undefined | null)
   return (ZERO_TRUST_REVOCATION_EVENTS as readonly string[]).includes(clean);
 }
 
+const CHANNEL_B_CONTROL_EVENTS = new Set([
+  'token_expired',
+  'stream_reconnect',
+  'access_revoked',
+  'session_revoked',
+  'stream_revoked',
+  'heartbeat',
+  'ping',
+]);
+
+/**
+ * Validates canonical Gateway SSE cursor IDs for Channel A/B (`v2.<payload>.<sig>`,
+ * Redis stream ID `<digits>-<digits>`, or numeric `<digits>`).
+ * Strictly rejects control sentinels (`"revoked"`) and business IDs (`"app/..."`).
+ */
+export function isValidSyncCursorId(raw: string | null | undefined): boolean {
+  const s = (raw || '').trim();
+  if (!s || s.length > 512 || s.includes('\0')) return false;
+  if (s.toLowerCase() === 'revoked') return false;
+  if (s.startsWith('v2.')) {
+    const rest = s.slice(3);
+    if (!rest || !/^[A-Za-z0-9._-]+$/.test(s)) return false;
+    const parts = rest.split('.');
+    return parts.length >= 2 && parts.every((p) => p.length > 0);
+  }
+  if (/^\d{1,20}-\d{1,10}$/.test(s)) return true;
+  if (/^\d{1,20}$/.test(s)) return true;
+  return false;
+}
+
 /**
  * Detect whether an HTTP 403 ApiRequestError explicitly signals revoked share/access
  * (versus a transient/parameter 403 that must NOT silently purge SQLite or kick to Hub).
@@ -87,7 +117,9 @@ export function unwrapChannelBPayload(payload: ChannelBEventPayload): ChannelBEv
     !rawEv || rawEv === 'message'
       ? asString(rawData.type || rawData.event) || rawEv
       : rawEv;
-  const effectiveId = asString(payload.id) || asString(rawData.id);
+  const rawId = asString(payload.id) || asString(rawData.id);
+  const effectiveId =
+    !CHANNEL_B_CONTROL_EVENTS.has(ev) && isValidSyncCursorId(rawId) ? rawId : '';
 
   let data: Record<string, unknown>;
   if (rawData.data && typeof rawData.data === 'object' && !Array.isArray(rawData.data)) {
@@ -653,10 +685,13 @@ export class RealtimeSyncController {
 
     if (isTauriEnvironment()) {
       const cursor = await localDb.getSyncCursor(`conv:${cleanId}`).catch(() => null);
+      const safeAfter = isValidSyncCursorId(cursor?.last_event_id)
+        ? cursor!.last_event_id.trim()
+        : null;
       await invokeCommand<boolean>('conversation_events_start', {
         conversation_id: cleanId,
         owner_id: cleanOwner,
-        after: cursor?.last_event_id?.trim() || null,
+        after: safeAfter,
         gateway_url: null,
       }).catch(() => false);
     }
@@ -778,7 +813,10 @@ export class RealtimeSyncController {
         await localDb.upsertMessages(mapped);
         const newMaxSeq = Math.max(afterSeq, computeMaxMessageSeq(mapped));
         const curCursor = await localDb.getSyncCursor(`conv:${cid}`).catch(() => null);
-        await localDb.setSyncCursor(`conv:${cid}`, newMaxSeq, curCursor?.last_event_id ?? '');
+        const safeCursorId = isValidSyncCursorId(curCursor?.last_event_id)
+          ? curCursor!.last_event_id.trim()
+          : '';
+        await localDb.setSyncCursor(`conv:${cid}`, newMaxSeq, safeCursorId);
       }
       const latest = await this.refreshMessagesFromDb(cid);
       await this.refreshConversationsFromDb();

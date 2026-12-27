@@ -2,15 +2,15 @@
   "schemaVersion": 2,
   "source": "imperal-auth-gateway OpenAPI + FastAPI route_registry + AST response/SSE/WS contracts",
   "stats": {
-    "normalizedRoutes": 443,
-    "openapiPaths": 439,
-    "registryEntries": 522,
+    "normalizedRoutes": 454,
+    "openapiPaths": 450,
+    "registryEntries": 540,
     "doorTypes": {
-      "rest": 436,
+      "rest": 447,
       "sse": 6,
       "websocket": 1
     },
-    "operationsWithResponseSchema": 301
+    "operationsWithResponseSchema": 305
   },
   "enums": {
     "voice_reply_mode": [
@@ -1702,6 +1702,61 @@
         }
       }
     },
+    "/v1/agent/sessions/{param}/memory-policy": {
+      "path": "/v1/agent/sessions/{session_id}/memory-policy",
+      "doorType": "rest",
+      "methods": [
+        "GET",
+        "PATCH"
+      ],
+      "deps": [],
+      "operations": {
+        "GET": {
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [
+              "memory_access",
+              "ok",
+              "owner_id",
+              "session_id",
+              "source"
+            ],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        },
+        "PATCH": {
+          "requestBody": {
+            "required": [],
+            "properties": [],
+            "additionalProperties": true,
+            "strict": false
+          },
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [
+              "memory_access",
+              "ok",
+              "owner_id",
+              "session_id",
+              "source"
+            ],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
     "/v1/agent/sessions/{param}/mode": {
       "path": "/v1/agent/sessions/{session_id}/mode",
       "doorType": "rest",
@@ -3107,11 +3162,13 @@
               "agency_id",
               "attributes",
               "auth_method",
+              "can_self_delete",
               "cases_user_id",
               "created_at",
               "email",
               "imperal_id",
               "is_active",
+              "is_protected_owner",
               "last_login",
               "org_id",
               "role",
@@ -5946,6 +6003,175 @@
         }
       }
     },
+    "/v1/chat/projects/{param}/notes": {
+      "path": "/v1/chat/projects/{project_id}/notes",
+      "doorType": "rest",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "deps": [],
+      "operations": {
+        "GET": {
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        },
+        "POST": {
+          "requestBody": {
+            "required": [
+              "text"
+            ],
+            "properties": [
+              "citations",
+              "owner_id",
+              "tags",
+              "text"
+            ],
+            "additionalProperties": false,
+            "strict": true
+          },
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
+    "/v1/chat/projects/{param}/notes/{param}": {
+      "path": "/v1/chat/projects/{project_id}/notes/{note_id}",
+      "doorType": "rest",
+      "methods": [
+        "DELETE",
+        "PATCH"
+      ],
+      "deps": [],
+      "operations": {
+        "DELETE": {
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        },
+        "PATCH": {
+          "requestBody": {
+            "required": [],
+            "properties": [
+              "citations",
+              "owner_id",
+              "tags",
+              "text"
+            ],
+            "additionalProperties": false,
+            "strict": true
+          },
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
+    "/v1/chat/projects/{param}/repos": {
+      "path": "/v1/chat/projects/{project_id}/repos",
+      "doorType": "rest",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "deps": [],
+      "operations": {
+        "GET": {
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        },
+        "POST": {
+          "requestBody": {
+            "required": [
+              "repo_key"
+            ],
+            "properties": [
+              "label",
+              "repo_key"
+            ],
+            "additionalProperties": false,
+            "strict": true
+          },
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
+    "/v1/chat/projects/{param}/repos/{param}": {
+      "path": "/v1/chat/projects/{project_id}/repos/{repo_key}",
+      "doorType": "rest",
+      "methods": [
+        "DELETE"
+      ],
+      "deps": [],
+      "operations": {
+        "DELETE": {
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
     "/v1/chat/send": {
       "path": "/v1/chat/send",
       "doorType": "rest",
@@ -6163,7 +6389,8 @@
       "operations": {
         "GET": {
           "responseCodes": [
-            "200"
+            "200",
+            "422"
           ],
           "responseSchema": {
             "properties": [
@@ -6337,9 +6564,7 @@
           "responseSchema": {
             "properties": [
               "confirmation_id",
-              "decided_by",
               "decision",
-              "owner_id",
               "status"
             ],
             "contentTypes": [
@@ -6684,6 +6909,7 @@
           "requestBody": {
             "required": [],
             "properties": [
+              "owner_id",
               "primary_surface",
               "project_id",
               "title"
@@ -13422,6 +13648,45 @@
         }
       }
     },
+    "/v1/memory/authorize": {
+      "path": "/v1/memory/authorize",
+      "doorType": "rest",
+      "methods": [
+        "POST"
+      ],
+      "deps": [],
+      "operations": {
+        "POST": {
+          "requestBody": {
+            "required": [
+              "target_kind"
+            ],
+            "properties": [
+              "agent_session_id",
+              "op",
+              "owner_id",
+              "project_id",
+              "repo_key",
+              "target_kind",
+              "viewer_id"
+            ],
+            "additionalProperties": false,
+            "strict": true
+          },
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
     "/v1/memory/code/contracts": {
       "path": "/v1/memory/code/contracts",
       "doorType": "rest",
@@ -14103,6 +14368,74 @@
         }
       }
     },
+    "/v1/memory/preferences": {
+      "path": "/v1/memory/preferences",
+      "doorType": "rest",
+      "methods": [
+        "GET",
+        "PATCH",
+        "PUT"
+      ],
+      "deps": [],
+      "operations": {
+        "GET": {
+          "responseCodes": [
+            "200"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        },
+        "PATCH": {
+          "requestBody": {
+            "required": [],
+            "properties": [
+              "default_agent_policy",
+              "default_share_policy"
+            ],
+            "additionalProperties": false,
+            "strict": true
+          },
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        },
+        "PUT": {
+          "requestBody": {
+            "required": [],
+            "properties": [
+              "default_agent_policy",
+              "default_share_policy"
+            ],
+            "additionalProperties": false,
+            "strict": true
+          },
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
     "/v1/memory/repo": {
       "path": "/v1/memory/repo",
       "doorType": "rest",
@@ -14193,6 +14526,75 @@
             "properties": [
               "repos"
             ],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
+    "/v1/memory/repos/{param}": {
+      "path": "/v1/memory/repos/{repo_key}",
+      "doorType": "rest",
+      "methods": [
+        "DELETE"
+      ],
+      "deps": [],
+      "operations": {
+        "DELETE": {
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
+    "/v1/memory/repos/{param}/notes/{param}": {
+      "path": "/v1/memory/repos/{repo_key}/notes/{note_ref}",
+      "doorType": "rest",
+      "methods": [
+        "DELETE",
+        "PATCH"
+      ],
+      "deps": [],
+      "operations": {
+        "DELETE": {
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        },
+        "PATCH": {
+          "requestBody": {
+            "required": [],
+            "properties": [
+              "citations",
+              "text"
+            ],
+            "additionalProperties": false,
+            "strict": true
+          },
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -15766,6 +16168,72 @@
             400,
             409
           ],
+          "doorType": "rest"
+        }
+      }
+    },
+    "/v1/users/me": {
+      "path": "/v1/users/me",
+      "doorType": "rest",
+      "methods": [
+        "DELETE"
+      ],
+      "deps": [],
+      "operations": {
+        "DELETE": {
+          "requestBody": {
+            "required": [
+              "confirm_phrase"
+            ],
+            "properties": [
+              "confirm_phrase",
+              "email_code",
+              "password"
+            ],
+            "additionalProperties": false,
+            "strict": false
+          },
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [
+              "deleted",
+              "imperal_id",
+              "permanent",
+              "report"
+            ],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
+    "/v1/users/me/delete-code": {
+      "path": "/v1/users/me/delete-code",
+      "doorType": "rest",
+      "methods": [
+        "POST"
+      ],
+      "deps": [],
+      "operations": {
+        "POST": {
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [
+              "expires_in_seconds",
+              "sent"
+            ],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
           "doorType": "rest"
         }
       }

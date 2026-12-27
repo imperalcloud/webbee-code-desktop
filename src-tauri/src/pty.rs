@@ -130,13 +130,15 @@ pub async fn pty_spawn(
     }
 
     if let Some(ref dir) = cwd {
-        if std::path::Path::new(dir).is_dir() {
-            cmd.cwd(dir);
-        } else if let Some(home) = dirs::home_dir() {
-            cmd.cwd(home);
+        let expanded = crate::os_access::expand_tilde(dir);
+        let normalized = crate::os_access::normalize_fs_path(&expanded);
+        if normalized.is_dir() {
+            cmd.cwd(normalized);
+        } else {
+            cmd.cwd(crate::os_access::default_home_dir());
         }
-    } else if let Some(home) = dirs::home_dir() {
-        cmd.cwd(home);
+    } else {
+        cmd.cwd(crate::os_access::default_home_dir());
     }
 
     let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;

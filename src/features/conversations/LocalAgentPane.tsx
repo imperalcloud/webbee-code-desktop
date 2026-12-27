@@ -2,6 +2,7 @@ import { AgentToolsBanner } from '../../components/AgentToolsBanner';
 import { AgentRightSidebar } from '../../components/AgentRightSidebar';
 import { AttachedResourceRow } from '../../components/AttachedResourceRow';
 import { DesktopComposerIsland } from '../../components/DesktopComposerIsland';
+import { OsFileAccessBanner } from '../../components/OsFileAccessBanner';
 import { PortalPopover } from '../../components/PortalPopover';
 import { TwoStepGateControl } from '../../components/TwoStepGateControl';
 import { WorkspaceBreadcrumb } from '../../components/WorkspaceBreadcrumb';
@@ -34,6 +35,7 @@ import {
   Folder,
   FolderCode,
   FolderOpen,
+  Laptop,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
@@ -564,12 +566,13 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     return !typing || h.getAttribute('data-prompt-field') === 'true';
   };
 
-  // Keyboard parity: Cmd/Ctrl+J toggle embedded PTY (only when a local folder is attached), Ctrl+T new agent session, Ctrl+B / Cmd+B model tier
-  const hasLocalFolder = Boolean(session.project);
+  // Keyboard parity: Cmd/Ctrl+J toggle embedded PTY (works in both Whole computer and folder-scoped local modes), Ctrl+T new agent session, Ctrl+B / Cmd+B model tier
+  const hasLocalFolder = Boolean(session.project?.path);
+  const hasLocalAccess = session.kind === 'local' || hasLocalFolder;
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!paneVisible()) return;
-      if (hasLocalFolder && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
+      if (hasLocalAccess && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
         e.preventDefault();
         setTerminalOpen((v) => !v);
         return;
@@ -602,7 +605,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [hasLocalFolder, session.modelTier, session.mode, session.running, onModeChange, onCreateNewAgent, onTierChange, onStop]);
+  }, [hasLocalAccess, session.modelTier, session.mode, session.running, onModeChange, onCreateNewAgent, onTierChange, onStop]);
 
   const handleSubmit = async (customText?: string) => {
     const text = (customText ?? prompt).trim();
@@ -738,10 +741,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             settings.memory_limit_mb && settings.memory_limit_mb > 0
               ? `${settings.memory_limit_mb} MB`
               : tx('localAgentPane.auto');
+          const scopeTxt = session.project?.path
+            ? `folder (${session.project.path})`
+            : `computer (~)`;
           const lines = [
             `**Webbee Code Session Status**`,
             `- **slot:** \`${session.slotId}\``,
-            `- **cwd:** \`${session.project?.path || (tx('localAgentPane.not_selected'))}\``,
+            `- **scope:** \`${scopeTxt}\``,
+            `- **cwd:** \`${session.project?.path || '~'}\``,
             `- **git:** \`${session.project?.git_branch || '-'}\``,
             `- **mode:** \`${session.mode}\` · **tier:** \`${session.modelTier || 'auto'}\` · **marathon:** \`${session.marathon ? 'on' : 'off'}\``,
             `- **facts:** \`${settings.show_kernel_notes ? 'on' : 'off'}\` · **RAM limit:** \`${ramTxt}\``,
@@ -1029,17 +1036,18 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 setFolderPopoverOpen((v) => !v);
               }}
               title={
-                session.project?.path ||
-                tx('localAgentPane.pick_isolated_working_folder_for')
+                session.project?.path
+                  ? `${session.project.path} · ${tx('osAccess.folder_restricted_desc')}`
+                  : tx('osAccess.whole_computer_desc')
               }
             >
               {hasLocalFolder ? (
                 <FolderCode className="h-3.5 w-3.5 shrink-0" />
               ) : (
-                <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                <Laptop className="h-3.5 w-3.5 shrink-0" />
               )}
               <span className="hidden sm:inline truncate max-w-[140px]">
-                {session.project ? session.project.name : t('chat.pick_folder')}
+                {session.project ? session.project.name : tx('osAccess.whole_computer')}
               </span>
               <ChevronDown className="hidden sm:inline h-3 w-3 opacity-60 shrink-0" />
             </Button>
@@ -1064,7 +1072,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     icon={<FolderCode className="h-3.5 w-3.5 shrink-0" />}
                     label={session.project.name}
                     sublabel={session.project.path}
-                    title={tx('rightSidebar.change_folder')}
+                    title={tx('osAccess.change_folder')}
                     onSelect={() => {
                       setFolderPopoverOpen(false);
                       void onPickFolder();
@@ -1073,39 +1081,39 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       onDetachFolder
                         ? () => {
                             setFolderPopoverOpen(false);
-                            setTerminalOpen(false);
                             setGitDiffPanel(null);
                             onDetachFolder();
                           }
                         : undefined
                     }
                     detachDisabled={session.running}
-                    detachLabel={tx('rightSidebar.detach_folder')}
+                    detachLabel={tx('osAccess.remove_folder_limit')}
                     detachTestId="agent-detach-folder-btn"
                     confirmDetach={{
-                      title: tx('rightSidebar.detach_warning_title'),
-                      body: tx('rightSidebar.detach_warning_body'),
-                      confirmLabel: tx('rightSidebar.detach_confirm'),
+                      title: tx('osAccess.remove_folder_limit_title'),
+                      body: tx('osAccess.remove_folder_limit_body'),
+                      confirmLabel: tx('osAccess.remove_folder_limit_confirm'),
                       cancelLabel: tx('conversationsView.cancel'),
                       confirmTestId: 'agent-detach-folder-confirm',
                       confirmYesTestId: 'agent-detach-folder-confirm-yes',
                     }}
                   />
                   <p className="px-1.5 text-2xs text-muted leading-relaxed">
-                    {tx('rightSidebar.local_folder_hint')}
+                    {tx('osAccess.folder_restricted_desc')}
                   </p>
                 </div>
               ) : (
                 <div className="p-2 flex flex-col gap-2.5">
                   <div className="folder-guide-box p-2.5 flex flex-col gap-1">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-body">
-                      <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-                      <span>{tx('agentControl.attach_explain_title')}</span>
+                      <Laptop className="h-3.5 w-3.5 shrink-0 text-primary" />
+                      <span>{tx('osAccess.new_agent_computer_title')}</span>
                     </div>
                     <p className="text-2xs text-muted leading-relaxed">
-                      {tx('agentControl.attach_explain_body')}
+                      {tx('osAccess.whole_computer_desc')}
                     </p>
                   </div>
+                  <OsFileAccessBanner variant="compact" />
                   <Button
                     size="xs"
                     variant="primary"
@@ -1117,7 +1125,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                     }}
                   >
                     <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-                    <span>{tx('agentControl.choose_folder_btn')}</span>
+                    <span>{tx('osAccess.restrict_to_folder')}</span>
                   </Button>
                 </div>
               )}
@@ -1164,7 +1172,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   />
                 )}
                 items={[
-                  ...(hasLocalFolder
+                  ...(hasLocalAccess
                     ? [{ label: tx('localAgentPane.terminal'), icon: <TerminalIcon className="h-3.5 w-3.5" />, shortcut: '⌘J', onSelect: () => setTerminalOpen((v) => !v) }]
                     : []),
                   ...(orchestraSessionId
@@ -1633,20 +1641,22 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             </div>
             <div className="max-w-md">
               {/* who it is and where it works, said once (owner 12-14: "opensiif.org · opensiif.org", "Isolated agent…") */}
-              <h2 className="text-base font-semibold text-body">{session.project ? session.title : tx('localAgentPane.new_agent')}</h2>
-              <p className="text-xs text-muted mt-1.5 leading-relaxed" title={session.project?.path}>
+              <h2 className="text-base font-semibold text-body">
+                {session.project ? session.title : session.title || tx('osAccess.new_agent_computer_title')}
+              </h2>
+              <p className="text-xs text-muted mt-1.5 leading-relaxed" title={session.project?.path || '~'}>
                 {session.project
                   ? tx('localAgentPane.works_in_the_folder_on', { name: session.project.name })
-                  : tx('localAgentPane.choose_a_folder_the_agent')}
+                  : tx('osAccess.whole_computer_desc')}
               </p>
             </div>
             {!session.project && (
-              <Button variant="primary"
+              <Button
                 onClick={() => void onPickFolder()}
                 className="border text-sm transition-opacity"
               >
                 <FolderOpen className="h-4 w-4" />
-                <span>{t('machine.pick_local_folder')}</span>
+                <span>{tx('osAccess.restrict_to_folder')}</span>
               </Button>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-xl mt-1">
@@ -2000,9 +2010,9 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             ? tx('localAgentPane.type_a_follow_up_arrow')
             : tx('conversationsView.ask_anything')
         }
-        composerMode={hasLocalFolder ? toWorkspaceComposerMode(session.mode) : undefined}
+        composerMode={hasLocalAccess ? toWorkspaceComposerMode(session.mode) : undefined}
         onComposerModeChange={
-          hasLocalFolder
+          hasLocalAccess
             ? (nextMode) => {
                 const mapped = fromWorkspaceComposerMode(nextMode);
                 void onModeChange(mapped.agentMode);
@@ -2060,24 +2070,23 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 testId="composer-settings-folder-row"
                 icon={<FolderCode className="h-3.5 w-3.5 shrink-0" />}
                 label={`${tx('localAgentPane.folder')}: ${session.project.name}`}
-                title={`${session.project.path} · ${tx('rightSidebar.change_folder')}`}
+                title={`${session.project.path} · ${tx('osAccess.change_folder')}`}
                 onSelect={() => void onPickFolder()}
                 onDetach={
                   onDetachFolder
                     ? () => {
-                        setTerminalOpen(false);
                         setGitDiffPanel(null);
                         onDetachFolder();
                       }
                     : undefined
                 }
                 detachDisabled={session.running}
-                detachLabel={tx('rightSidebar.detach_folder')}
+                detachLabel={tx('osAccess.remove_folder_limit')}
                 detachTestId="composer-settings-detach-folder-btn"
                 confirmDetach={{
-                  title: tx('rightSidebar.detach_warning_title'),
-                  body: tx('rightSidebar.detach_warning_body'),
-                  confirmLabel: tx('rightSidebar.detach_confirm'),
+                  title: tx('osAccess.remove_folder_limit_title'),
+                  body: tx('osAccess.remove_folder_limit_body'),
+                  confirmLabel: tx('osAccess.remove_folder_limit_confirm'),
                   cancelLabel: tx('conversationsView.cancel'),
                   confirmTestId: 'composer-settings-detach-confirm',
                   confirmYesTestId: 'composer-settings-detach-confirm-yes',
@@ -2087,11 +2096,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               <Button variant="ghost" size="sm" fullWidth className="justify-between text-left" onClick={() => void onPickFolder()}>
                 <span className="inline-flex items-center gap-2 min-w-0">
                   <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{tx('localAgentPane.pick_working_folder')}</span>
+                  <span className="truncate">{tx('osAccess.restrict_to_folder')}</span>
                 </span>
               </Button>
             )}
-            {hasLocalFolder && (
+            {hasLocalAccess && (
               <Button variant="ghost" size="sm" fullWidth className="justify-between text-left" onClick={() => setTerminalOpen((v) => !v)}>
                 <span className="inline-flex items-center gap-2 min-w-0">
                   <TerminalIcon className="h-3.5 w-3.5 shrink-0" />
@@ -2156,7 +2165,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           ) : null
         }
         leftExtras={
-          hasLocalFolder ? (
+          hasLocalAccess ? (
             <div className="flex flex-wrap items-center gap-1.5 min-w-0 agent-composer-toolbar-enter">
               {/* Visible dedicated Rooms & Roles trigger */}
               <Button
@@ -2464,6 +2473,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         todos={session.todos}
         usageMetrics={agentUsageMetrics}
         project={session.project}
+        workspaceMode={hasLocalFolder ? 'folder' : 'computer'}
         running={session.running}
         inRooms={rightSidebarRooms}
         sharedWith={sharedWith}
@@ -2471,14 +2481,13 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         onDetachFolder={
           hasLocalFolder && onDetachFolder
             ? () => {
-                setTerminalOpen(false);
                 setGitDiffPanel(null);
                 onDetachFolder();
               }
             : undefined
         }
         onOpenChanges={hasLocalFolder ? () => void handleLoadGitDiff() : undefined}
-        onToggleTerminal={hasLocalFolder ? () => setTerminalOpen((v) => !v) : undefined}
+        onToggleTerminal={hasLocalAccess ? () => setTerminalOpen((v) => !v) : undefined}
         terminalOpen={terminalOpen}
         onOpenRooms={() => {
           setRoomPopoverOpen(true);

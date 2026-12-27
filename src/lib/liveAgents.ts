@@ -134,6 +134,12 @@ export interface LiveAgentActivitySnapshot {
  * returned by GET /v1/agents/live-sessions.
  */
 export interface RichLiveAgent extends OrchestraAgentSession {
+  /** Authoritative OSIIF/Redis label from GET /v1/agents/live-sessions (highest display priority). */
+  label?: string;
+  /** Whether the underlying terminal/CLI runtime is currently connected online. */
+  terminal_online?: boolean;
+  /** Current MemoryAccessPolicy configured for this agent session. */
+  memory_access?: Record<string, unknown> | null;
   category?: LiveAgentCategory;
   locality?: LiveAgentLocality;
   is_local_device?: boolean;
@@ -252,9 +258,56 @@ export function isSharedLiveAgent(
 }
 
 /**
+ * Canonical OSIIF agent display name resolver (§6.1):
+ * Priority: live authoritative `label` (excluding raw IDs & gateway fallback `agent:...`)
+ * -> `name` / `title` -> fallback `conversationTitle` -> fallback `shareResourceLabel` -> raw `id`.
+ */
+export function resolveCanonicalAgentName(
+  agent:
+    | (Partial<RichLiveAgent> & {
+        id?: string;
+        session_id?: string;
+        label?: string;
+        name?: string;
+        title?: string;
+      })
+    | null
+    | undefined,
+  opts?: {
+    conversationTitle?: string | null;
+    shareResourceLabel?: string | null;
+    fallbackId?: string | null;
+  }
+): string {
+  const id = (agent?.id || agent?.session_id || opts?.fallbackId || '').trim();
+  const isWeak = (value: string): boolean => {
+    const v = value.trim();
+    if (!v) return true;
+    if (id && v === id) return true;
+    return /^(agent|project|conversation|account|file):[A-Za-z0-9_-]{6,}$/i.test(v);
+  };
+  const liveLabel = (agent?.label || '').trim();
+  if (!isWeak(liveLabel)) return liveLabel;
+
+  const liveName = (agent?.name || '').trim();
+  if (!isWeak(liveName)) return liveName;
+
+  const liveTitle = (agent?.title || '').trim();
+  if (!isWeak(liveTitle)) return liveTitle;
+
+  const convTitle = (opts?.conversationTitle || '').trim();
+  if (!isWeak(convTitle)) return convTitle;
+
+  const shareLabel = (opts?.shareResourceLabel || '').trim();
+  if (!isWeak(shareLabel)) return shareLabel;
+
+  return liveLabel || liveName || liveTitle || convTitle || shareLabel || id || 'Agent';
+}
+
+/**
  * True when a live-sessions row is the user's own regular 1-on-1 Webbee chat
  * (desktop/web-panel/telegram/ios/mobile), rather than a standalone coding/terminal/MCP/tandem/shared agent.
- * Honors gateway's canonical `access.kind` so `access: { kind: 'own', right: 'owner' }` never turns a chat into a Cloud Agent.
+ * Enforces §9.1 Folder-Bound Agent invariant: an ordinary chat without a local folder NEVER becomes an Agent.
  */
 export function isPersonalWebbeeChat(
   session:
@@ -265,13 +318,35 @@ export function isPersonalWebbeeChat(
         surface?: string;
         source?: string;
         mode?: string;
+        cwd?: string;
+        workspace_root?: string;
       })
     | null
     | undefined
 ): boolean {
   if (!session) return false;
   if (session.tandem || isSharedLiveAgent(session)) return false;
+  const sid = (session.id || session.session_id || '').trim().toLowerCase();
+  if (sid.startsWith('mcp-') || sid.startsWith('marathon-') || sid.startsWith('coding-')) {
+    return false;
+  }
   const category = resolveAgentCategory(session);
+  const hasBoundFolder = Boolean(
+    session.device?.cwd?.trim() ||
+      session.projectInfo?.cwd?.trim() ||
+      session.device?.repo_key?.trim() ||
+      session.projectInfo?.repo_key?.trim() ||
+      session.cwd?.trim() ||
+      session.workspace_root?.trim() ||
+      session.kind === 'local'
+  );
+  if (
+    !hasBoundFolder &&
+    (sid.startsWith('conv_') || session.resource_type === 'conversation') &&
+    (category === 'cloud' || category === 'desktop')
+  ) {
+    return true;
+  }
   if (category !== 'cloud') return false;
   return isPersonChat(session as Parameters<typeof isPersonChat>[0]);
 }
@@ -594,12 +669,7 @@ export function buildTrayAgentsPayload(
     seen.add(id);
 
     const loc = classifyAgentLocation(agent, ctx);
-    const label = (
-      (agent as { label?: string }).label ||
-      agent.name ||
-      agent.title ||
-      id
-    ).trim();
+    const label = resolveCanonicalAgentName(agent);
     const explicitlyIdle =
       agent.busy === false || agent.activity_state === 'idle';
     const state: TrayAgentPayload['state'] =

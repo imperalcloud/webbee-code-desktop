@@ -7,6 +7,8 @@ import { parsePinned } from './pinnedApps';
 import { UserAccount, ExtensionApp, MarketplaceCategoryCount, MarketplaceListResponse, MarketplaceReview, CloudByollmConfig, CloudByollmModelsResponse, CloudByollmTestRequest, CloudByollmTestResponse, CloudByollmUpdatePayload, OpenRouterOAuthExchangeResponse, OpenRouterOAuthStartResponse } from '@imperal/ui-kit/work';
 import { filterMarketplaceCatalogApps, filterMarketplaceCategories } from '@imperal/ui-kit/shell';
 
+import type { MemoryAccessPolicy } from './memoryAccessPolicy';
+import { normalizeMemoryAccessPolicy } from './memoryAccessPolicy';
 import { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL, isValidGatewayUrl } from './imperalConfig';
 export { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL };
 
@@ -771,7 +773,13 @@ class ApiClient {
     });
   }
 
-  async getMe(opts?: { silent?: boolean }): Promise<UserAccount & { role?: string }> {
+  async getMe(opts?: { silent?: boolean }): Promise<
+    UserAccount & {
+      role?: string;
+      is_protected_owner?: boolean;
+      can_self_delete?: boolean;
+    }
+  > {
     const me = await this.request<{
       id?: string;
       user_id?: string;
@@ -781,6 +789,8 @@ class ApiClient {
       role?: string;
       roles?: string[];
       is_admin?: boolean;
+      is_protected_owner?: boolean;
+      can_self_delete?: boolean;
       plan?: string;
       plan_status?: string;
       plan_renews?: string;
@@ -813,6 +823,12 @@ class ApiClient {
       email: me.email || '',
       nickname: me.nickname || me.email?.split('@')[0] || 'User',
       ...(normalizedRole ? { role: normalizedRole } : {}),
+      ...(typeof me.is_protected_owner === 'boolean'
+        ? { is_protected_owner: me.is_protected_owner }
+        : {}),
+      ...(typeof me.can_self_delete === 'boolean'
+        ? { can_self_delete: me.can_self_delete }
+        : {}),
       plan: me.plan || 'free',
       plan_status: me.plan_status || 'active',
       plan_renews: me.plan_renews,
@@ -1506,6 +1522,110 @@ class ApiClient {
     } catch {
       return { ok: false, session_id: null, registered: false };
     }
+  }
+
+  /**
+   * Fetch canonical MemoryAccessPolicy for an agent session (§2.4):
+   * `GET /v1/agent/sessions/{session_id}/memory-policy`
+   */
+  async getAgentMemoryPolicy(
+    sessionId: string
+  ): Promise<{ ok: boolean; policy: MemoryAccessPolicy; unsupported?: boolean; error?: string }> {
+    const sid = encodeURIComponent(sessionId.trim());
+    try {
+      const res = await this.request<{
+        memory_access?: unknown;
+        policy?: unknown;
+        mode?: unknown;
+      }>(`/v1/agent/sessions/${sid}/memory-policy`, { silent: true });
+      const raw = res?.memory_access ?? res?.policy ?? res;
+      return {
+        ok: true,
+        policy: normalizeMemoryAccessPolicy(raw),
+      };
+    } catch (err) {
+      if (err instanceof ApiRequestError && [404, 405, 501].includes(err.status)) {
+        return {
+          ok: false,
+          policy: normalizeMemoryAccessPolicy(null),
+          unsupported: true,
+          error: err.message,
+        };
+      }
+      return {
+        ok: false,
+        policy: normalizeMemoryAccessPolicy(null),
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  /**
+   * Update canonical MemoryAccessPolicy for an agent session (§2.4):
+   * `PATCH /v1/agent/sessions/{session_id}/memory-policy`
+   */
+  async updateAgentMemoryPolicy(
+    sessionId: string,
+    policy: MemoryAccessPolicy
+  ): Promise<{ ok: boolean; policy: MemoryAccessPolicy; unsupported?: boolean; error?: string }> {
+    const sid = encodeURIComponent(sessionId.trim());
+    const clean = normalizeMemoryAccessPolicy(policy);
+    try {
+      const res = await this.request<{
+        memory_access?: unknown;
+        policy?: unknown;
+        mode?: unknown;
+      }>(`/v1/agent/sessions/${sid}/memory-policy`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(clean),
+      });
+      const raw = res?.memory_access ?? res?.policy ?? res;
+      return {
+        ok: true,
+        policy: normalizeMemoryAccessPolicy(raw),
+      };
+    } catch (err) {
+      if (err instanceof ApiRequestError && [404, 405, 501].includes(err.status)) {
+        return {
+          ok: false,
+          policy: clean,
+          unsupported: true,
+          error: err.message,
+        };
+      }
+      return {
+        ok: false,
+        policy: clean,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  /**
+   * Permanently delete the current non-owner user's account (§7.3):
+   * `DELETE /v1/users/me` with `{ confirm_phrase, password?, email_code? }`.
+   */
+  async deleteMyAccount(input: {
+    confirm_phrase: string;
+    password?: string;
+    email_code?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const body: Record<string, string> = {
+      confirm_phrase: input.confirm_phrase.trim(),
+    };
+    if (input.password && input.password.trim()) {
+      body.password = input.password;
+    }
+    if (input.email_code && input.email_code.trim()) {
+      body.email_code = input.email_code.trim();
+    }
+    const res = await this.request<{ ok?: boolean; deleted?: boolean }>('/v1/users/me', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return { ok: Boolean(res?.ok ?? res?.deleted ?? true) };
   }
 
   /** Takes back a message the running agent has not picked up yet (POST /v1/agent/sessions/{id}/drop). */

@@ -7,6 +7,11 @@ import {
   loadPersistedAgentSessions,
   savePersistedAgentSessions,
 } from '../agentSessionsStore';
+import {
+  isRemoteCloudConversation,
+  osDisplayName,
+  resolveSessionWorkspaceScope,
+} from '../../../lib/osAccess';
 
 function makeProject(name: string, path: string): WorkspaceProject {
   return {
@@ -114,5 +119,37 @@ describe('universal Agent contract (cloud <-> local folder)', () => {
     expect(restored).toHaveLength(2);
     expect(restored[0].conversationId).toBe('conv_persist_1');
     expect(restored[1].conversationId).toBeNull();
+  });
+
+  it('defaults new Desktop local agents without a folder to Whole computer scope (~) and confines folder-bound agents', () => {
+    const wholeComputer = createLocalAgentSession(1, null, null, 'Desktop Agent');
+    expect(wholeComputer.project).toBeNull();
+    expect(wholeComputer.workspaceScope).toBe('computer');
+    expect(resolveSessionWorkspaceScope(wholeComputer)).toBe('computer');
+
+    const folderBound = createLocalAgentSession(2, null, makeProject('repo', '/Users/dev/repo'), 'Scoped Agent');
+    expect(folderBound.workspaceScope).toBe('folder');
+    expect(resolveSessionWorkspaceScope(folderBound)).toBe('folder');
+
+    savePersistedAgentSessions([wholeComputer, folderBound]);
+    const restored = loadPersistedAgentSessions();
+    expect(restored[0].workspaceScope).toBe('computer');
+    expect(restored[0].project).toBeNull();
+    expect(restored[1].workspaceScope).toBe('folder');
+    expect(restored[1].project?.path).toBe('/Users/dev/repo');
+  });
+
+  it('classifies Telegram/iOS/Web conversations as remote cloud-only until explicitly connected', () => {
+    expect(isRemoteCloudConversation({ surface: 'telegram' })).toBe(true);
+    expect(isRemoteCloudConversation({ surface: 'ios' })).toBe(true);
+    expect(isRemoteCloudConversation({ surface: 'web' })).toBe(true);
+    expect(isRemoteCloudConversation({ surface: '' })).toBe(true);
+    expect(isRemoteCloudConversation({ surface: 'desktop' })).toBe(false);
+    expect(isRemoteCloudConversation({ surface: 'terminal' })).toBe(false);
+    expect(isRemoteCloudConversation(null)).toBe(false);
+
+    expect(osDisplayName('macos')).toBe('macOS');
+    expect(osDisplayName('windows')).toBe('Windows');
+    expect(osDisplayName('linux')).toBe('Linux');
   });
 });

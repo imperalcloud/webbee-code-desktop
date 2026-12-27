@@ -2135,3 +2135,32 @@
   font-size: 12px;
   line-height: 1.4;
 }
+
+/* Unified hover & persistent active/selected highlight across all sidebar lists (chats, agents, projects, nav) */
+.imp-ws-project:hover,
+.imp-ws-row:hover {
+  background: var(--imp-ws-bg-hover);
+}
+
+.imp-ws-project.is-board-active,
+.imp-ws-project.is-board-active:hover,
+.imp-ws-row.is-active,
+.imp-ws-row.is-active:hover {
+  background: var(--imp-ws-bg-selected);
+  color: var(--imp-ws-text-active);
+}
+
+.imp-ws-project.is-board-active .imp-ws-project-name {
+  color: var(--imp-ws-text-active);
+  font-weight: 500;
+}
+
+.sidebar-row:hover {
+  background: var(--imp-ws-bg-hover);
+}
+
+.sidebar-row.state-selected,
+.sidebar-row.state-selected:hover {
+  background: var(--imp-ws-bg-selected);
+  color: var(--imp-ws-text-active);
+}

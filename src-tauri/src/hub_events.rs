@@ -253,8 +253,10 @@ pub(crate) fn agent_lifecycle_event_of(frame: &Value) -> Option<(String, Value)>
             | "session_ended"
             | "session_updated"
             | "state_changed"
+            | "activity"
             | "live_activity"
             | "tool_activity"
+            | "memory_policy_updated"
             | "turn_started"
             | "turn_completed"
     );
@@ -322,10 +324,11 @@ pub(crate) fn collab_event_of(frame: &Value) -> Option<(String, Value)> {
 }
 
 /// Canonical Realtime Chat Sync v1 Channel A conversation event from `GET /v1/events/stream`
-/// (`sha256=24d93225b7ab`, `GET /v1/events/contract`):
-/// `scope="conversation"` with action in:
-/// - `created`, `updated`, `deleted`, `activated`, `message_created`, `message_delivered`
-/// Also accepts flat `action`/`type` already prefixed with `conversation.`.
+/// (`sha256=24d93225b7ab`, `GET /v1/events/contract` + sharing-project-layer-spec-v2 §4.2/§7.1):
+/// `scope="conversation"` (plus plural alias `scope="conversations"` as resilience fallback) with action in:
+/// - `created`, `updated`, `deleted`, `activated`, `message_created`, `message_delivered`,
+///   `turn_started`, `turn_done`, `turn_cancelled`
+/// Also accepts flat `action`/`type` already prefixed with `conversation.` or `conversations.`.
 /// Always returns the canonical dotted event name (`conversation.<action>`) and its `data` payload.
 pub(crate) fn conversation_event_of(frame: &Value) -> Option<(String, Value)> {
     let scope = frame.get("scope").and_then(Value::as_str).unwrap_or("");
@@ -337,7 +340,10 @@ pub(crate) fn conversation_event_of(frame: &Value) -> Option<(String, Value)> {
     if action_raw.is_empty() {
         return None;
     }
-    let bare = action_raw.strip_prefix("conversation.").unwrap_or(action_raw);
+    let bare = action_raw
+        .strip_prefix("conversation.")
+        .or_else(|| action_raw.strip_prefix("conversations."))
+        .unwrap_or(action_raw);
     let valid_bare = matches!(
         bare,
         "created"
@@ -346,12 +352,17 @@ pub(crate) fn conversation_event_of(frame: &Value) -> Option<(String, Value)> {
             | "activated"
             | "message_created"
             | "message_delivered"
+            | "turn_started"
+            | "turn_done"
+            | "turn_cancelled"
     );
     if !valid_bare {
         return None;
     }
-    let has_prefix = action_raw.starts_with("conversation.");
-    if scope != "conversation" && !(scope.is_empty() && has_prefix) {
+    let has_prefix =
+        action_raw.starts_with("conversation.") || action_raw.starts_with("conversations.");
+    let valid_scope = scope == "conversation" || scope == "conversations";
+    if !valid_scope && !(scope.is_empty() && has_prefix) {
         return None;
     }
     let canonical = format!("conversation.{}", bare);
@@ -418,7 +429,7 @@ async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Resul
             crate::local_db::get_sync_cursor_for_current_user("hub:conversations".to_string()).await
         {
             let trimmed = cursor.last_event_id.trim();
-            if !trimmed.is_empty() {
+            if crate::local_db::is_valid_sync_cursor_id(trimmed) {
                 *last_event_id = Some(trimmed.to_string());
             }
         }
@@ -479,7 +490,9 @@ async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Resul
                     let cur_eid = frame_event_id.take();
                     let cur_ev = frame_event_name.take();
                     if let Some(ref eid) = cur_eid {
-                        *last_event_id = Some(eid.clone());
+                        if crate::local_db::is_valid_sync_cursor_id(eid) {
+                            *last_event_id = Some(eid.clone());
+                        }
                     }
                     let parsed = if raw.trim().is_empty() {
                         Ok(serde_json::json!({}))
@@ -520,15 +533,16 @@ async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Resul
                         if raw.trim().is_empty() {
                             continue;
                         }
-                        let effective_eid = cur_eid.or_else(|| {
-                            frame
-                                .get("event_id")
-                                .or_else(|| frame.get("id"))
-                                .and_then(Value::as_str)
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                                .map(String::from)
-                        });
+                        let effective_eid = cur_eid
+                            .filter(|s| crate::local_db::is_valid_sync_cursor_id(s))
+                            .or_else(|| {
+                                frame
+                                    .get("event_id")
+                                    .and_then(Value::as_str)
+                                    .map(str::trim)
+                                    .filter(|s| crate::local_db::is_valid_sync_cursor_id(s))
+                                    .map(String::from)
+                            });
                         if let Some(ref eid) = effective_eid {
                             *last_event_id = Some(eid.clone());
                         }
@@ -619,15 +633,17 @@ async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Resul
                                 serde_json::json!({ "action": action, "data": data }),
                             );
                         } else if let Some(ref eid) = effective_eid {
-                            let eid_db = eid.clone();
-                            tokio::spawn(async move {
-                                crate::local_db::set_sync_cursor_for_current_user(
-                                    "hub:conversations".to_string(),
-                                    0,
-                                    eid_db,
-                                )
-                                .await;
-                            });
+                            if crate::local_db::is_valid_sync_cursor_id(eid) {
+                                let eid_db = eid.clone();
+                                tokio::spawn(async move {
+                                    crate::local_db::set_sync_cursor_for_current_user(
+                                        "hub:conversations".to_string(),
+                                        0,
+                                        eid_db,
+                                    )
+                                    .await;
+                                });
+                            }
                         }
                     }
                 } else {

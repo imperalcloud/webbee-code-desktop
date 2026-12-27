@@ -80,6 +80,10 @@ export interface WorkspaceSidebarItem {
   waitingQuestion?: boolean;
   /** Optional updated timestamp (ms) for tie-breaking when no manual order exists. */
   updatedAtMs?: number;
+  /** Canonical alias identifiers (session_id, conversation_id, remoteSessionId, activeRunId, cloudId) for persistent active selection matching. */
+  matchIds?: string[];
+  /** Human-readable author/creator label (e.g. who created a chat inside a shared project). */
+  authorLabel?: string;
 }
 
 export interface WorkspaceProjectGroup {
@@ -125,6 +129,46 @@ export interface WorkspaceSelection {
   kind: WorkspaceItemKind | 'project_board';
   id: string;
   projectId: string | null;
+  /** Additional canonical IDs for the active selection (e.g. session_id, conversation_id, agentCloudId). */
+  altIds?: string[];
+}
+
+function sidebarIdMatches(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const tailA = a.split('-').pop() || a;
+  const tailB = b.split('-').pop() || b;
+  if (tailA.length >= 8 && b.endsWith(tailA)) return true;
+  if (tailB.length >= 8 && a.endsWith(tailB)) return true;
+  return false;
+}
+
+/**
+ * Canonical SSoT matcher for persistent active/selected highlighting in the sidebar.
+ * Prevents selection highlight from dropping on agents when `session_id`, `conversation_id`,
+ * `remoteSessionId`, `activeRunId`, or `agentCloudId` differ across views.
+ */
+export function matchesWorkspaceSelection(
+  item: Pick<WorkspaceSidebarItem, 'kind' | 'id' | 'entityId' | 'cloudId' | 'matchIds'>,
+  selection: WorkspaceSelection | null | undefined
+): boolean {
+  if (!selection) return false;
+  if (selection.kind !== item.kind) return false;
+  const selIds = [selection.id, ...(selection.altIds ?? [])]
+    .map((v) => (typeof v === 'string' ? v.trim() : ''))
+    .filter(Boolean);
+  if (selIds.length === 0) return false;
+  const itemIds = [item.id, item.entityId, item.cloudId ?? '', ...(item.matchIds ?? [])]
+    .map((v) => (typeof v === 'string' ? v.trim() : ''))
+    .filter(Boolean);
+  for (const sId of selIds) {
+    for (const iId of itemIds) {
+      if (item.kind === 'agent' ? sidebarIdMatches(iId, sId) : iId === sId) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export type WorkspaceComposerMode = 'default' | 'plan' | 'autopilot' | 'no_asking';

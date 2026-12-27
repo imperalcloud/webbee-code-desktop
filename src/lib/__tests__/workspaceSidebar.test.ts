@@ -18,6 +18,7 @@ import {
   insertIdRelative,
   makeOrderScopeKey,
   markItemSignatureSeen,
+  matchesWorkspaceSelection,
   reorderIds,
   resolveItemStatus,
   resolveWorkspaceDropPlan,
@@ -520,5 +521,72 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Projects -> unified C
     expect(imp).toBeDefined();
     expect(imp?.groups.map((g) => g.kind)).toEqual(['chat']);
     expect(imp?.groups[0].items.map((i) => i.id)).toEqual(['conv_own_proj_chat']);
+  });
+
+  it('keeps selected agent persistently highlighted via matchIds/altIds (§9.3), preserves chat authorLabel (§9.2), and reflects live is_running/active_run (§4.2)', () => {
+    const model = buildWorkspaceSidebarModel({
+      projects: [makeProject({ id: 'proj_team', name: 'Imperal Team', shared: true, member_count: 3 })],
+      conversations: [
+        makeConv({
+          id: 'conv_team_live',
+          title: 'Release Sync',
+          project_id: 'proj_team',
+          author_label: 'Ignat',
+          created_by: 'imp_u_ignat',
+          is_running: true,
+          active_run: { turn_id: 'turn_1', status: 'running', actor_label: 'Ignat' },
+        } as Partial<ConversationInfo> & { id: string; title: string }),
+      ],
+      localAgents: [
+        makeLocalAgent({
+          id: 'local_tab_99',
+          title: 'Desktop Lead',
+          remoteSessionId: 'marathon-imp_u_1-s98a5fd',
+          activeRunId: 'marathon-imp_u_1-s98a5fd',
+          project: { path: '/tmp/webbee', name: 'webbee-code-desktop', type: 'local' } as never,
+        }),
+      ],
+      liveAgents: [
+        {
+          id: 'marathon-imp_u_1-s98a5fd',
+          session_id: 'marathon-imp_u_1-s98a5fd',
+          label: 'webbee-desktop-live',
+          state: 'work',
+          category: 'terminal',
+          terminal_online: true,
+          project_id: 'proj_team',
+        } as RichLiveAgent,
+      ],
+      automations: [],
+      orchestraRooms: [],
+      agentProjectMap: { local_tab_99: 'proj_team', 'marathon-imp_u_1-s98a5fd': 'proj_team' },
+      selection: {
+        kind: 'agent',
+        id: 'local_tab_99',
+        altIds: ['marathon-imp_u_1-s98a5fd'],
+        projectId: 'proj_team',
+      },
+      prefs: createDefaultWorkspaceSidebarPrefs(),
+    });
+
+    const team = model.projects.find((p) => p.id === 'proj_team');
+    expect(team).toBeDefined();
+    const chatGroup = team?.groups.find((g) => g.kind === 'chat');
+    const agentGroup = team?.groups.find((g) => g.kind === 'agent');
+    expect(chatGroup?.items[0]).toMatchObject({
+      id: 'conv_team_live',
+      authorLabel: 'Ignat',
+      working: true,
+    });
+    const agentItem = agentGroup?.items[0];
+    expect(agentItem).toBeDefined();
+    expect(agentItem?.title).toBe('webbee-desktop-live');
+    expect(
+      matchesWorkspaceSelection(agentItem!, {
+        kind: 'agent',
+        id: 'marathon-imp_u_1-s98a5fd',
+        projectId: 'proj_team',
+      })
+    ).toBe(true);
   });
 });

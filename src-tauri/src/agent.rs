@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::{oneshot, RwLock};
 use tokio::task::JoinHandle;
 
+use crate::os_access::{self, WorkspaceScope};
 use crate::settings_store;
 use crate::workspace;
 
@@ -56,6 +57,8 @@ pub struct FileRef {
 pub struct StartTurnRequest {
     #[serde(default)]
     pub workspace_root: String,
+    #[serde(default)]
+    pub workspace_scope: Option<String>,
     pub task: String,
     #[serde(default)]
     pub mode: Option<String>,
@@ -101,6 +104,8 @@ pub struct RegisterAgentSessionRequest {
     #[serde(default)]
     pub workspace_root: Option<String>,
     #[serde(default)]
+    pub workspace_scope: Option<String>,
+    #[serde(default)]
     pub slot_id: Option<String>,
     #[serde(default)]
     pub surface: Option<String>,
@@ -125,6 +130,7 @@ pub struct StartTurnResponse {
     pub task_id: String,
     pub repo_key: String,
     pub workspace_root: String,
+    pub workspace_scope: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -138,6 +144,8 @@ pub struct AttachSessionRequest {
     pub session_id: String,
     #[serde(default)]
     pub workspace_root: Option<String>,
+    #[serde(default)]
+    pub workspace_scope: Option<String>,
     #[serde(default)]
     pub mode: Option<String>,
     #[serde(default)]
@@ -1131,6 +1139,7 @@ fn client_clock_fields() -> (String, String) {
 fn merge_coding_context(
     from_runner: Option<Value>,
     workspace_root: &str,
+    scope: WorkspaceScope,
     mode: &str,
     model_tier: &str,
     kernel_notes: bool,
@@ -1142,6 +1151,7 @@ fn merge_coding_context(
         "windows" => "Windows",
         _ => "Linux",
     };
+    let os_access = os_access::inspect_os_file_access();
 
     let mut ctx = match from_runner {
         Some(Value::Object(mut obj)) => {
@@ -1165,16 +1175,25 @@ fn merge_coding_context(
             Value::Object(obj)
         }
         _ => {
-            // Safe minimal fallback only when `webbee tools-serve` is unavailable or pre-0.7.56:
-            // never duplicates Python's tree walk or verify_cmd detection, while still honoring
-            // I-CODING-TIME-CONTRACT (`client_now` + `client_tz_label`).
-            let root_path = workspace::find_repo_root(Path::new(workspace_root));
-            let repo_key = workspace::compute_repo_key(&root_path);
+            // Lightweight context for whole-computer (~) mode or fallback when `webbee tools-serve`
+            // is unavailable/pre-0.7.56: never recursively walks `~` (avoids slow scans & macOS TCC cascades).
+            let (repo_key, repo_root_str, checkouts) = if scope == WorkspaceScope::Computer {
+                let rk = workspace::sha256_hex(workspace_root.as_bytes())[..12].to_string();
+                (rk, workspace_root.to_string(), Vec::new())
+            } else {
+                let root_path = workspace::find_repo_root(Path::new(workspace_root));
+                let rk = workspace::compute_repo_key(&root_path);
+                (
+                    rk,
+                    root_path.to_string_lossy().to_string(),
+                    collect_checkouts(workspace_root),
+                )
+            };
             json!({
                 "cwd": workspace_root,
                 "repo_key": repo_key,
-                "repo_root": root_path.to_string_lossy().to_string(),
-                "checkouts": collect_checkouts(workspace_root),
+                "repo_root": repo_root_str,
+                "checkouts": checkouts,
                 "client_now": client_now,
                 "client_tz_label": client_tz_label,
                 "client_os": client_os,
@@ -1191,6 +1210,29 @@ fn merge_coding_context(
         obj.insert(
             "client_capabilities".to_string(),
             json!(CLIENT_CAPABILITIES),
+        );
+        obj.insert(
+            "workspace_scope".to_string(),
+            Value::String(scope.as_str().to_string()),
+        );
+        obj.insert(
+            "strict_workspace_root".to_string(),
+            Value::Bool(scope == WorkspaceScope::Folder),
+        );
+        obj.insert(
+            "home_dir".to_string(),
+            Value::String(os_access.home_dir.clone()),
+        );
+        obj.insert(
+            "os_access".to_string(),
+            json!({
+                "os": os_access.os,
+                "access_level": os_access.access_level,
+                "home_readable": os_access.home_readable,
+                "full_disk_access": os_access.full_disk_access,
+                "sandbox": os_access.sandbox,
+                "accessible_roots": os_access.accessible_roots,
+            }),
         );
         obj.insert("mode".to_string(), Value::String(mode.to_string()));
         if !model_tier.trim().is_empty() {
@@ -1209,17 +1251,28 @@ fn merge_coding_context(
 
 async fn build_coding_context_json(
     workspace_root: &str,
+    scope: WorkspaceScope,
     mode: &str,
     model_tier: &str,
     kernel_notes: bool,
     runner: Option<&crate::tools_runner::Runner>,
 ) -> Value {
-    let from_runner = match runner {
-        Some(r) => crate::tools_runner::coding_context(r).await,
-        None => None,
+    // In whole-computer mode (~), skip `tools-serve`'s repo-tree coding_context walk so we never
+    // trigger macOS TCC popups across ~/Desktop, ~/Documents, ~/Downloads or stall on huge home trees.
+    let from_runner = match (scope, runner) {
+        (WorkspaceScope::Folder, Some(r)) => crate::tools_runner::coding_context(r).await,
+        _ => None,
     };
     let tools = runner.map(|r| r.tools.as_slice());
-    merge_coding_context(from_runner, workspace_root, mode, model_tier, kernel_notes, tools)
+    merge_coding_context(
+        from_runner,
+        workspace_root,
+        scope,
+        mode,
+        model_tier,
+        kernel_notes,
+        tools,
+    )
 }
 
 async fn post_result_with_retry(
@@ -1487,16 +1540,22 @@ pub async fn register_agent_session(
         .await
         .map_err(|_| "Not signed in to Imperal Cloud. Please sign in first.".to_string())?;
 
-    let raw_ws = req.workspace_root.as_deref().unwrap_or("").trim();
-    let (ws_str, repo_key) = if raw_ws.is_empty() {
-        (String::new(), String::new())
-    } else {
-        let p = Path::new(raw_ws).to_path_buf();
-        let canonical = fs::canonicalize(&p).unwrap_or(p);
-        let ws = canonical.to_string_lossy().to_string();
-        let repo_root = workspace::find_repo_root(&canonical);
-        let rk = workspace::compute_repo_key(&repo_root);
-        (ws, rk)
+    let scope = WorkspaceScope::resolve(
+        req.workspace_scope.as_deref(),
+        req.workspace_root.as_deref(),
+    );
+    let (ws_str, repo_key) = match os_access::resolve_execution_root(scope, req.workspace_root.as_deref()) {
+        Ok(canonical) => {
+            let ws = canonical.to_string_lossy().to_string();
+            let rk = if scope == WorkspaceScope::Computer {
+                workspace::sha256_hex(ws.as_bytes())[..12].to_string()
+            } else {
+                let repo_root = workspace::find_repo_root(&canonical);
+                workspace::compute_repo_key(&repo_root)
+            };
+            (ws, rk)
+        }
+        Err(_) => (String::new(), String::new()),
     };
 
     let reg_surface = req
@@ -1544,11 +1603,19 @@ pub async fn register_agent_session(
             obj.insert("device_name".to_string(), Value::String(dname));
         }
         if !ws_str.is_empty() {
-            obj.insert("cwd".to_string(), Value::String(ws_str));
+            obj.insert("cwd".to_string(), Value::String(ws_str.clone()));
         }
         if !repo_key.is_empty() {
             obj.insert("repo_key".to_string(), Value::String(repo_key));
         }
+        obj.insert(
+            "coding_context".to_string(),
+            json!({
+                "workspace_scope": scope.as_str(),
+                "strict_workspace_root": scope == WorkspaceScope::Folder,
+                "cwd": ws_str,
+            }),
+        );
     }
 
     let url = format!("{}/v1/agent/sessions/register", gateway_url);
@@ -1642,19 +1709,18 @@ pub async fn start_agent_turn(
     let marathon = req.marathon.unwrap_or(settings.marathon_mode);
     let kernel_notes = req.kernel_notes.unwrap_or(settings.show_kernel_notes);
 
-    let raw_ws = req.workspace_root.trim();
-    let effective_ws_path = if raw_ws.is_empty() {
-        dirs::home_dir()
-            .or_else(|| std::env::current_dir().ok())
-            .unwrap_or_else(|| Path::new(".").to_path_buf())
-    } else {
-        Path::new(raw_ws).to_path_buf()
-    };
-    let canonical_ws = fs::canonicalize(&effective_ws_path)
-        .unwrap_or(effective_ws_path);
+    let scope = WorkspaceScope::resolve(
+        req.workspace_scope.as_deref(),
+        Some(req.workspace_root.as_str()),
+    );
+    let canonical_ws = os_access::resolve_execution_root(scope, Some(req.workspace_root.as_str()))?;
     let ws_str = canonical_ws.to_string_lossy().to_string();
-    let repo_root = workspace::find_repo_root(&canonical_ws);
-    let repo_key = workspace::compute_repo_key(&repo_root);
+    let repo_key = if scope == WorkspaceScope::Computer {
+        workspace::sha256_hex(ws_str.as_bytes())[..12].to_string()
+    } else {
+        let repo_root = workspace::find_repo_root(&canonical_ws);
+        workspace::compute_repo_key(&repo_root)
+    };
 
     let client = crate::gateway::sse_http_client()?;
 
@@ -1662,9 +1728,10 @@ pub async fn start_agent_turn(
 
     // the folder's tool runner first: the turn starts with every tool - a first install waits here, and the agent's
     // window shows it ("installing the agent's tools", or the reason with Retry)
-    let runner = crate::tools_runner::for_step(&ws_str, &gateway_url).await;
+    let runner = crate::tools_runner::for_step_scoped(&ws_str, &gateway_url, scope).await;
     let coding_context = build_coding_context_json(
         &ws_str,
+        scope,
         &mode,
         &model_tier,
         kernel_notes,
@@ -1827,7 +1894,7 @@ pub async fn start_agent_turn(
     let handle = tokio::spawn(async move {
         // the folder's runner stays the same for the whole turn: a new set is taken in only between turns (the
         // executor keeps what the agent saw of each file for the turn); ended or stopped, the hold goes with it
-        let _turn = crate::tools_runner::turn_runs(&ws_clone);
+        let _turn = crate::tools_runner::turn_runs_scoped(scope, &ws_clone);
         let was_revoked = run_sse_loop(
             app_clone.clone(),
             client.clone(),
@@ -1836,6 +1903,7 @@ pub async fn start_agent_turn(
             start_id,
             tid_clone,
             ws_clone,
+            scope,
             mode_clone,
             marathon,
             None,
@@ -1870,6 +1938,7 @@ pub async fn start_agent_turn(
         task_id,
         repo_key,
         workspace_root: ws_str,
+        workspace_scope: scope.as_str().to_string(),
     })
 }
 
@@ -1907,6 +1976,7 @@ async fn run_sse_loop(
     initial_last_id: String,
     task_id: String,
     workspace_root: String,
+    workspace_scope: WorkspaceScope,
     mode: Arc<std::sync::RwLock<String>>,
     marathon: bool,
     owner_id: Option<String>,
@@ -1939,6 +2009,7 @@ async fn run_sse_loop(
             "type": "session_started",
             "task_id": task_id,
             "workspace_root": workspace_root,
+            "workspace_scope": workspace_scope.as_str(),
         }),
         &session_id,
     );
@@ -2089,6 +2160,7 @@ async fn run_sse_loop(
                                 &session_id,
                                 &task_id,
                                 &workspace_root,
+                                workspace_scope,
                                 &mode_now,
                                 marathon,
                                 &req_cache,
@@ -2152,6 +2224,7 @@ async fn handle_stream_frame(
     session_id: &str,
     task_id: &str,
     workspace_root: &str,
+    workspace_scope: WorkspaceScope,
     mode: &str,
     marathon: bool,
     req_cache: &Arc<Mutex<ReqCache>>,
@@ -2316,9 +2389,9 @@ async fn handle_stream_frame(
                 // the call's own run time, measured here where it runs (owner 12-15: a step's time is its call's, never
                 // the gap between two frames the window happened to receive -- `ls -la` was shown as 1560.0s)
                 let mut call_ms: Option<u64> = None;
-                let result_val = match crate::tools_runner::for_step(&ws_c, &gw_c).await {
+                let result_val = match crate::tools_runner::for_step_scoped(&ws_c, &gw_c, workspace_scope).await {
                     None => {
-                        let why = crate::tools_runner::why_not(&ws_c).await;
+                        let why = crate::tools_runner::why_not_scoped(&ws_c, workspace_scope).await;
                         json!({
                             "ok": false,
                             "content": if why.is_empty() {
@@ -2342,10 +2415,11 @@ async fn handle_stream_frame(
                         let mut v = if r.changes(&tool) {
                             let _write_guard = lock_c.write().await;
                             let t0 = std::time::Instant::now();
-                            let out = crate::tools_runner::call_with_recovery(
+                            let out = crate::tools_runner::call_with_recovery_scoped(
                                 Arc::clone(&r),
                                 &ws_c,
                                 &gw_c,
+                                workspace_scope,
                                 &tool,
                                 &args,
                                 &sid_c,
@@ -2356,10 +2430,11 @@ async fn handle_stream_frame(
                         } else {
                             let _read_guard = lock_c.read().await;
                             let t0 = std::time::Instant::now();
-                            let out = crate::tools_runner::call_with_recovery(
+                            let out = crate::tools_runner::call_with_recovery_scoped(
                                 Arc::clone(&r),
                                 &ws_c,
                                 &gw_c,
+                                workspace_scope,
                                 &tool,
                                 &args,
                                 &sid_c,
@@ -2371,7 +2446,11 @@ async fn handle_stream_frame(
                         // where a changed file is (repository, branch, path) - for the person's eyes
                         let rel = v.get("path").and_then(|p| p.as_str()).map(str::to_string);
                         if let (Some(rel), Some(o)) = (rel, v.as_object_mut()) {
-                            if let Ok(target) = workspace::resolve_within_workspace(&ws_c, &rel) {
+                            let target_res = match workspace_scope {
+                                WorkspaceScope::Folder => workspace::resolve_within_workspace(&ws_c, &rel),
+                                WorkspaceScope::Computer => os_access::resolve_in_computer_scope(&ws_c, &rel),
+                            };
+                            if let Ok(target) = target_res {
                                 o.insert("place".to_string(), change_place(&target));
                             }
                         }
@@ -2553,18 +2632,19 @@ pub async fn attach_agent_session(
         .to_string();
     let task_id = req.task_id.unwrap_or_default().trim().to_string();
 
-    let raw_ws = req.workspace_root.as_deref().unwrap_or("").trim();
-    let effective_ws_path = if raw_ws.is_empty() {
-        dirs::home_dir()
-            .or_else(|| std::env::current_dir().ok())
-            .unwrap_or_else(|| Path::new(".").to_path_buf())
-    } else {
-        Path::new(raw_ws).to_path_buf()
-    };
-    let canonical_ws = fs::canonicalize(&effective_ws_path).unwrap_or(effective_ws_path);
+    let scope = WorkspaceScope::resolve(
+        req.workspace_scope.as_deref(),
+        req.workspace_root.as_deref(),
+    );
+    let canonical_ws = os_access::resolve_execution_root(scope, req.workspace_root.as_deref())
+        .unwrap_or_else(|_| os_access::default_home_dir());
     let ws_str = canonical_ws.to_string_lossy().to_string();
-    let repo_root = workspace::find_repo_root(&canonical_ws);
-    let repo_key = workspace::compute_repo_key(&repo_root);
+    let repo_key = if scope == WorkspaceScope::Computer {
+        workspace::sha256_hex(ws_str.as_bytes())[..12].to_string()
+    } else {
+        let repo_root = workspace::find_repo_root(&canonical_ws);
+        workspace::compute_repo_key(&repo_root)
+    };
 
     let client = crate::gateway::sse_http_client()?;
 
@@ -2599,7 +2679,7 @@ pub async fn attach_agent_session(
     let handle = tokio::spawn(async move {
         // the folder's runner stays the same for the whole turn: a new set is taken in only between turns (the
         // executor keeps what the agent saw of each file for the turn); ended or stopped, the hold goes with it
-        let _turn = crate::tools_runner::turn_runs(&ws_clone);
+        let _turn = crate::tools_runner::turn_runs_scoped(scope, &ws_clone);
         let is_shared_observe = observe || owner_id_clone.is_some();
         let was_revoked = run_sse_loop(
             app_clone.clone(),
@@ -2609,6 +2689,7 @@ pub async fn attach_agent_session(
             last_id,
             tid_clone,
             ws_clone,
+            scope,
             mode_clone,
             marathon,
             owner_id_clone,
@@ -2642,6 +2723,7 @@ pub async fn attach_agent_session(
         task_id,
         repo_key,
         workspace_root: ws_str,
+        workspace_scope: scope.as_str().to_string(),
     })
 }
 
@@ -2870,7 +2952,87 @@ pub async fn set_agent_session_label(
             return Ok(true);
         }
     }
-    Ok(false)
+    return Ok(false);
+}
+
+/// Fetches the canonical `MemoryAccessPolicy` for an agent session (§2.4):
+/// `GET /v1/agent/sessions/{session_id}/memory-policy`
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_agent_memory_policy(
+    session_id: String,
+    gateway_url: Option<String>,
+) -> Result<Value, String> {
+    let sid = session_id.trim();
+    if sid.is_empty() {
+        return Err("Missing session_id".to_string());
+    }
+    let settings = settings_store::load_settings_sync();
+    let gw = gateway_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| run_endpoint(sid, &settings.gateway_url).0)
+        .trim_end_matches('/')
+        .to_string();
+    crate::gateway::ensure_signed_in(&gw)
+        .await
+        .map_err(|_| "Not signed in to Imperal Cloud.".to_string())?;
+    let client = crate::gateway::http_client_with_timeout(12)?;
+    let url = format!("{}/v1/agent/sessions/{}/memory-policy", gw, sid);
+    let resp = crate::gateway::send_authed_infallible(&gw, || {
+        client.get(&url).header("Accept", "application/json")
+    })
+    .await?;
+    let status = resp.status();
+    let body_text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("HTTP {}: {}", status.as_u16(), body_text));
+    }
+    serde_json::from_str::<Value>(&body_text)
+        .map_err(|e| format!("Invalid memory policy JSON: {}", e))
+}
+
+/// Updates the canonical `MemoryAccessPolicy` for an agent session (§2.4):
+/// `PATCH /v1/agent/sessions/{session_id}/memory-policy`
+#[tauri::command(rename_all = "snake_case")]
+pub async fn update_agent_memory_policy(
+    session_id: String,
+    policy: Value,
+    gateway_url: Option<String>,
+) -> Result<Value, String> {
+    let sid = session_id.trim();
+    if sid.is_empty() {
+        return Err("Missing session_id".to_string());
+    }
+    let settings = settings_store::load_settings_sync();
+    let gw = gateway_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| run_endpoint(sid, &settings.gateway_url).0)
+        .trim_end_matches('/')
+        .to_string();
+    crate::gateway::ensure_signed_in(&gw)
+        .await
+        .map_err(|_| "Not signed in to Imperal Cloud.".to_string())?;
+    let client = crate::gateway::http_client_with_timeout(12)?;
+    let url = format!("{}/v1/agent/sessions/{}/memory-policy", gw, sid);
+    let resp = crate::gateway::send_authed_infallible(&gw, || {
+        client
+            .patch(&url)
+            .header("Accept", "application/json")
+            .json(&policy)
+    })
+    .await?;
+    let status = resp.status();
+    let body_text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("HTTP {}: {}", status.as_u16(), body_text));
+    }
+    serde_json::from_str::<Value>(&body_text)
+        .map_err(|e| format!("Invalid memory policy response JSON: {}", e))
 }
 
 #[cfg(test)]
@@ -3074,6 +3236,7 @@ mod tests {
         let merged = merge_coding_context(
             Some(runner_ctx),
             "/tmp/ws",
+            WorkspaceScope::Folder,
             "autopilot",
             "supersmart",
             true,
@@ -3088,6 +3251,8 @@ mod tests {
         assert!(merged["repo_profile"].get("schemas").is_none());
         assert_eq!(merged["client_version"], CLIENT_VERSION);
         assert_eq!(merged["client_capabilities"], json!(CLIENT_CAPABILITIES));
+        assert_eq!(merged["workspace_scope"], "folder");
+        assert_eq!(merged["strict_workspace_root"], true);
         assert_eq!(merged["mode"], "autopilot");
         assert_eq!(merged["model_tier"], "supersmart");
         assert_eq!(merged["kernel_notes"], true);
@@ -3100,6 +3265,7 @@ mod tests {
         let fallback = merge_coding_context(
             None,
             &tmp.to_string_lossy(),
+            WorkspaceScope::Folder,
             "default",
             "",
             false,
@@ -3112,9 +3278,35 @@ mod tests {
         assert_eq!(fallback["client_version"], CLIENT_VERSION);
         assert_eq!(fallback["client_capabilities"], json!(CLIENT_CAPABILITIES));
         assert_eq!(fallback["client_tools"], json!(["read_file"]));
+        assert_eq!(fallback["workspace_scope"], "folder");
+        assert_eq!(fallback["strict_workspace_root"], true);
         assert_eq!(fallback["mode"], "default");
         assert!(fallback.get("model_tier").is_none());
         assert!(fallback.get("kernel_notes").is_none());
+    }
+
+    #[test]
+    fn test_merge_coding_context_computer_scope_sets_os_access_and_skips_home_checkouts() {
+        let home = os_access::default_home_dir();
+        let tools = vec!["read_file".to_string(), "bash".to_string()];
+        let ctx = merge_coding_context(
+            None,
+            &home.to_string_lossy(),
+            WorkspaceScope::Computer,
+            "autopilot",
+            "",
+            false,
+            Some(&tools),
+        );
+        assert_eq!(ctx["workspace_scope"], "computer");
+        assert_eq!(ctx["strict_workspace_root"], false);
+        assert_eq!(ctx["checkouts"], json!([]));
+        assert!(!ctx["home_dir"].as_str().unwrap_or("").is_empty());
+        assert!(ctx["os_access"].is_object());
+        assert!(matches!(
+            ctx["os_access"]["os"].as_str().unwrap_or(""),
+            "macos" | "windows" | "linux"
+        ));
     }
 
     #[test]

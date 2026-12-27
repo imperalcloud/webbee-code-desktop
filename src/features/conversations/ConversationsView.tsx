@@ -88,7 +88,12 @@ import {
   Users,
   Download,
   Eye,
+  Laptop,
+  ChevronDown,
 } from 'lucide-react';
+import { PortalPopover } from '../../components/PortalPopover';
+import { OsFileAccessBanner } from '../../components/OsFileAccessBanner';
+import { resolveSessionWorkspaceScope } from '../../lib/osAccess';
 import type { CloudAgency, CloudRole, CloudShareRecord, FilePlace, ShareRight } from '@imperal/ui-kit/work';
 import {
   buildPreviewAgencies,
@@ -289,6 +294,7 @@ import {
   dayLabel,
   groupPosition,
   resolveChatMessageAuthor,
+  resolveSteeringAttribution,
   showsAvatar,
   speakerGap,
   toChatMessageSurface,
@@ -1088,6 +1094,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           request: {
             session_id: targetSession.activeRunId,
             workspace_root: targetSession.project?.path || null,
+            workspace_scope: resolveSessionWorkspaceScope(targetSession),
             project_id: targetSession.joinProject?.id || null,
             mode: targetSession.mode,
             marathon: targetSession.marathon,
@@ -1709,6 +1716,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [deployModalMode, setDeployModalMode] = useState<AgentMode>('default');
   // the project a new agent is being made for (its "+"); the agent keeps it (joinProject) until the cloud knows it
   const [deployChatProject, setDeployChatProject] = useState<{ id: string; name: string } | null>(null);
+  const [chatScopePopoverOpen, setChatScopePopoverOpen] = useState(false);
+  const chatScopeBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const handleOpenDeployModal = useCallback((preselectedProject?: WorkspaceProject | null) => {
     setDeployModalFolder(preselectedProject !== undefined ? preselectedProject : activeProject ?? null);
@@ -1736,6 +1745,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       const cleanPid = (projectId || session.joinProject?.id || '').trim() || null;
       const cleanLabel = (session.title || session.project?.name || '').trim() || null;
       const workspaceRoot = (session.project?.path || '').trim() || null;
+      const workspaceScope = resolveSessionWorkspaceScope(session);
       const regPromise = isTauriEnvironment()
         ? invokeCommand<{
             session_id?: string;
@@ -1749,6 +1759,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               surface: clientSurface,
               cwd: workspaceRoot,
               workspace_root: workspaceRoot,
+              workspace_scope: workspaceScope,
               slot_id: session.slotId || null,
             },
           })
@@ -1766,7 +1777,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             if (agentCloudId(s)) return s;
             return {
               ...s,
-              activeRunId: sid,
+              remoteSessionId: s.remoteSessionId || sid,
+              activeRunId: s.activeRunId || sid,
               updatedAt: new Date().toISOString(),
             };
           });
@@ -1780,34 +1792,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   const handleConfirmDeployAgent = useCallback(() => {
     if (!enableLocalCoding) return;
-    // Universal Agent: without a local folder, create a lightweight cloud agent right inside the target project.
-    if (!deployModalFolder) {
-      const targetProj = deployChatProject;
-      const customTitle = deployModalTitle.trim();
-      setDeployChatProject(null);
-      setShowDeployAgentModal(false);
-      setDrawerOpen(false);
-      if (targetProj) {
-        setExpandedProjects((prev) => ({ ...prev, [targetProj.id]: true }));
-        setSelectedProjectId(targetProj.id);
-        setActiveAgentId(null);
-        void handleCreateNewChat(
-          customTitle || tx('conversationsView.chat', { name: targetProj.name }),
-          targetProj.id
-        );
-        return;
-      }
-      setActiveAgentId(null);
-      if (!lockedChatProjectId) setSelectedProjectId(null);
-      setSelectedConv(null);
-      setMessages([]);
-      return;
-    }
+    // Desktop Universal Agent: works immediately in Whole computer mode (~) by default,
+    // or strictly confined inside `deployModalFolder` when a folder is selected.
     const nextSession = createLocalAgentSession(
       agentSessionsRef.current.length + 1,
       { ...effectiveSettings, default_agent_mode: deployModalMode },
       deployModalFolder,
-      deployModalTitle.trim() || undefined
+      deployModalTitle.trim() || undefined,
+      { workspaceScope: deployModalFolder ? 'folder' : 'computer' }
     );
     const targetProjectId = deployChatProject?.id ?? null;
     const targetProjectForReg = deployChatProject;
@@ -1816,53 +1808,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       setExpandedProjects((prev) => ({ ...prev, [targetProjectForReg.id]: true }));
       setDeployChatProject(null);
     }
+    agentSessionsRef.current = [nextSession, ...agentSessionsRef.current];
     setAgentSessions((prev) => [nextSession, ...prev]);
     setActiveAgentId(nextSession.id);
     setShowDeployAgentModal(false);
     setDrawerOpen(false);
-
-    // Coworking & Sharing v2: register local agent session on the gateway BEFORE its 1st turn
-    // (`POST /v1/agent/sessions` with `register_only: true`) so it gets a canonical `session_id` immediately and
-    // can be shared or invited to projects right away without waiting for the first prompt.
-    if (!isPreviewRuntime()) {
-      const registerReq = {
-        project_id: targetProjectForReg?.id ?? null,
-        label: nextSession.title?.trim() || null,
-        workspace_root: deployModalFolder?.path ?? null,
-        slot_id: nextSession.slotId || null,
-      };
-      const regPromise = isTauriEnvironment()
-        ? invokeCommand<{ session_id?: string; label?: string }>('register_agent_session', {
-            request: registerReq,
-          })
-        : api.registerAgentSession({
-            project_id: registerReq.project_id,
-            label: registerReq.label,
-            cwd: registerReq.workspace_root,
-          });
-      void regPromise
-        .then((reg) => {
-          const cloudSid = typeof reg?.session_id === 'string' ? reg.session_id.trim() : '';
-          if (!cloudSid) return;
-          setAgentSessions((prev) =>
-            prev.map((s) =>
-              s.id === nextSession.id && !agentCloudId(s)
-                ? {
-                    ...s,
-                    remoteSessionId: cloudSid,
-                    activeRunId: s.activeRunId || cloudSid,
-                    updatedAt: new Date().toISOString(),
-                  }
-                : s
-            )
-          );
-        })
-        .catch(() => {
-          // Non-fatal: falls back to registration on 1st turn if gateway is temporarily offline or older.
-        });
-    }
     registerLocalAgentInCloud(nextSession, targetProjectId);
-  }, [enableLocalCoding, effectiveSettings, deployModalMode, deployModalFolder, deployModalTitle, deployChatProject, lockedChatProjectId, registerLocalAgentInCloud]);
+  }, [enableLocalCoding, effectiveSettings, deployModalMode, deployModalFolder, deployModalTitle, deployChatProject, registerLocalAgentInCloud]);
 
   const handleDeployNewAgent = useCallback(
     (projectOverride?: WorkspaceProject | null) => {
@@ -1905,31 +1857,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       updateAgentSession(sessionId, (s) => ({
         ...s,
         project: proj,
-        title: s.kind === 'local' ? proj.name : s.title,
+        workspaceScope: 'folder',
+        title: s.kind === 'local' && (!s.title || s.title.startsWith('Agent #')) ? proj.name : s.title,
         updatedAt: new Date().toISOString(),
       }));
     },
     [pickProjectFromOs, updateAgentSession]
   );
 
-  /** Detach the local folder and switch this universal agent back to lightweight cloud mode. */
+  /** Remove folder restriction and return this Desktop agent to Whole computer (~) mode. */
   const handleDetachFolderFromAgent = useCallback(
     (sessionId: string) => {
       const target = agentSessionsRef.current.find((s) => s.id === sessionId);
       if (!target || target.running) return;
       onSelectProject?.(null);
-      if (target.conversationId) {
-        const linked = conversationsRef.current.find((c) => c.id === target.conversationId);
-        if (linked) {
-          setActiveAgentId(null);
-          setSelectedConv(linked);
-          setDrawerOpen(false);
-          return;
-        }
-      }
       updateAgentSession(sessionId, (s) => ({
         ...s,
         project: null,
+        workspaceScope: 'computer',
         updatedAt: new Date().toISOString(),
       }));
     },
@@ -2082,10 +2027,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       }
 
       const boundProject = session.project;
-      const rootPath = boundProject?.path;
-      if (!rootPath) {
-        // Universal Agent without a local folder: route seamlessly through the single cloud agent pipeline
-        // instead of blocking the user with a "select a folder" error or duplicating SSE logic.
+      const rootPath = boundProject?.path?.trim() || null;
+      const workspaceScope = resolveSessionWorkspaceScope(session);
+      if (!rootPath && !enableLocalCoding) {
+        // Non-Desktop fallback (e.g. Mobile without local execution): route through cloud pipeline.
         updateAgentSession(sessionId, (s) => ({
           ...s,
           running: false,
@@ -2119,6 +2064,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         const res = await invokeCommand<{ run_id: string; session_id?: string }>('start_agent_turn', {
           request: {
             workspace_root: rootPath,
+            workspace_scope: workspaceScope,
             task: text,
             mode: session.mode,
             model_tier: session.modelTier || null,
@@ -3295,18 +3241,37 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         }
       };
 
+      const currentUserId = shell?.user?.user_id || shell?.user?.imperal_id || undefined;
+      const currentUserLabel =
+        (shell?.user?.nickname || shell?.user?.email || '').trim() || undefined;
+      const withOptimisticAuthor = (c: ConversationSummary): ConversationSummary => {
+        const rec = c as ConversationSummary & {
+          created_by?: string;
+          author_id?: string;
+          author_label?: string;
+        };
+        return {
+          ...c,
+          ...(rec.created_by ? {} : currentUserId ? { created_by: currentUserId } : {}),
+          ...(rec.author_id ? {} : currentUserId ? { author_id: currentUserId } : {}),
+          ...(rec.author_label ? {} : currentUserLabel ? { author_label: currentUserLabel } : {}),
+        } as ConversationSummary;
+      };
+
       if (isTauriEnvironment()) {
-        const created = await invokeCommand<ConversationSummary>('create_conversation', {
-          title,
-          project_id: targetProjectId ?? undefined,
-        });
+        const created = withOptimisticAuthor(
+          await invokeCommand<ConversationSummary>('create_conversation', {
+            title,
+            project_id: targetProjectId ?? undefined,
+          })
+        );
         attachSelectedProject(created.id);
         await loadConversations(created.id);
         setSelectedConv(created);
         return created;
       }
       const raw = await api.createConversation(title, undefined, targetProjectId);
-      const created: ConversationSummary = {
+      const created: ConversationSummary = withOptimisticAuthor({
         id: String(raw.id || raw.conversation_id || ''),
         title: String(raw.title || title),
         room_id: '',
@@ -3315,7 +3280,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         updated_at: new Date().toISOString(),
         message_count: 0,
         project_id: targetProjectId,
-      };
+      });
       if (!created.id) throw new Error('Server did not return conversation id');
       attachSelectedProject(created.id);
       await loadConversations(created.id);
@@ -3880,6 +3845,55 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       if (!text && readyAttachments.length === 0 && (!attachments || attachments.length === 0)) return;
       if (sending) return;
 
+      // Desktop Universal Agent: every new dialog started on Desktop immediately runs with local OS access
+      // (Whole computer starting at ~, or strictly inside the project's bound folder when set).
+      // Existing cloud chats (from Telegram/iOS/Web) keep their selectedConv and stay cloud-only until connected.
+      if (enableLocalCoding && !selectedConv && !resend && getConnectivity() === 'online') {
+        const targetPid = selectedProjectId || lockedChatProjectId || null;
+        const boundFolder = targetPid ? getProjectFolder(targetPid) : null;
+        const fallbackAttach =
+          readyAttachments.length > 0
+            ? readyAttachments.map((a) => a.name).join(', ')
+            : attachments?.map((a) => a.name).join(', ') ?? '';
+        const outbound = (
+          text || (readyAttachments.length > 0 ? `[Attached: ${fallbackAttach}]` : '')
+        ).trim();
+        const fileRefs: AgentFileRef[] = readyAttachments.map((a) => ({
+          file_id: a.file_id,
+          name: a.name,
+        }));
+        const autoTitle =
+          text.slice(0, 48) ||
+          fallbackAttach.slice(0, 48) ||
+          boundFolder?.name ||
+          undefined;
+        const freshSession = createLocalAgentSession(
+          agentSessionsRef.current.length + 1,
+          effectiveSettings,
+          boundFolder,
+          autoTitle,
+          { workspaceScope: boundFolder ? 'folder' : 'computer' }
+        );
+        if (targetPid) {
+          const projMeta = chatProjectsRef.current.find((p) => p.id === targetPid);
+          if (projMeta) {
+            freshSession.joinProject = { id: projMeta.id, name: projMeta.name, right: 'work' };
+          }
+        }
+        agentSessionsRef.current = [freshSession, ...agentSessionsRef.current];
+        setAgentSessions((prev) => [freshSession, ...prev]);
+        setActiveAgentId(freshSession.id);
+        setUploadedAttachments([]);
+        setAttachOpen(false);
+        setError(null);
+        await handleAgentSendTask(
+          freshSession.id,
+          outbound,
+          fileRefs.length > 0 ? fileRefs : undefined
+        );
+        return;
+      }
+
       setError(null);
       setSending(true);
       setTypingPhase('context');
@@ -4262,6 +4276,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       uploadedAttachments,
       activeProject,
       selectedConv,
+      selectedProjectId,
+      lockedChatProjectId,
+      enableLocalCoding,
+      effectiveSettings,
+      handleAgentSendTask,
       handleCreateNewChat,
       loadMessages,
       voicePref.reply_mode,
@@ -4368,19 +4387,74 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   // the header chip and the attach menu pick a folder through the one picker (no second copy of it)
   // the chat project the person is in now: the open chat's project, else the chosen project
   const currentChatProjectId = (selectedConv ? getConvProjectId(selectedConv) : null) || selectedProjectId || null;
+
+  useEffect(() => {
+    setChatScopePopoverOpen(false);
+  }, [selectedConv?.id, activeAgentId]);
+
+  /** Connect this Desktop computer (Whole computer mode starting at ~) to the current cloud chat or new dialog. */
+  const handleConnectComputer = useCallback(() => {
+    if (!enableLocalCoding) return;
+    setChatScopePopoverOpen(false);
+    const existing = findLocalAgentByConversationId(agentSessionsRef.current, selectedConv?.id);
+    if (existing) {
+      updateAgentSession(existing.id, (s) => ({
+        ...s,
+        project: null,
+        workspaceScope: 'computer',
+        updatedAt: new Date().toISOString(),
+      }));
+      setActiveAgentId(existing.id);
+      setDrawerOpen(false);
+      return;
+    }
+    const upgraded = createLocalAgentSession(
+      agentSessionsRef.current.length + 1,
+      effectiveSettings,
+      null,
+      selectedConv?.title?.trim() || undefined,
+      {
+        conversationId: selectedConv?.id ?? null,
+        timeline: cloudMessagesToTimeline(messages),
+        workspaceScope: 'computer',
+      }
+    );
+    if (currentChatProjectId) {
+      const projMeta = chatProjectsRef.current.find((p) => p.id === currentChatProjectId);
+      if (projMeta) {
+        upgraded.joinProject = { id: projMeta.id, name: projMeta.name, right: 'work' };
+      }
+    }
+    agentSessionsRef.current = [upgraded, ...agentSessionsRef.current];
+    setAgentSessions((prev) => [upgraded, ...prev]);
+    setActiveAgentId(upgraded.id);
+    setDrawerOpen(false);
+    registerLocalAgentInCloud(upgraded, currentChatProjectId || null);
+  }, [
+    enableLocalCoding,
+    selectedConv,
+    effectiveSettings,
+    messages,
+    currentChatProjectId,
+    updateAgentSession,
+    registerLocalAgentInCloud,
+  ]);
+
   const handlePickFolder = async () => {
+    setChatScopePopoverOpen(false);
     const picked = await pickProjectFromOs();
     if (!picked) return;
     // picked inside a project: that becomes the project's folder on this computer (asked once per device)
     if (currentChatProjectId) setProjectFolder(currentChatProjectId, picked);
     if (!enableLocalCoding) return;
-    // Universal Agent progressive disclosure: attaching a local folder seamlessly upgrades this cloud agent
-    // into a full local agent with files, terminal, diff & modes while carrying over conversationId & history.
+    // Universal Agent progressive disclosure: attaching a local folder strictly confines this agent to `picked`
+    // while carrying over conversationId & history.
     const existing = findLocalAgentByConversationId(agentSessionsRef.current, selectedConv?.id);
     if (existing) {
       updateAgentSession(existing.id, (s) => ({
         ...s,
         project: picked,
+        workspaceScope: 'folder',
         updatedAt: new Date().toISOString(),
       }));
       setActiveAgentId(existing.id);
@@ -4395,6 +4469,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       {
         conversationId: selectedConv?.id ?? null,
         timeline: cloudMessagesToTimeline(messages),
+        workspaceScope: 'folder',
       }
     );
     if (currentChatProjectId) {
@@ -4403,6 +4478,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         upgraded.joinProject = { id: projMeta.id, name: projMeta.name, right: 'work' };
       }
     }
+    agentSessionsRef.current = [upgraded, ...agentSessionsRef.current];
     setAgentSessions((prev) => [upgraded, ...prev]);
     setActiveAgentId(upgraded.id);
     setDrawerOpen(false);
@@ -5955,18 +6031,43 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   // Canonical 5-section Sidebar Vlad v4 projection (Chats, Agents, Projects, Automations, Orchestra — no Files)
   const workspaceSelection = useMemo<WorkspaceSelection | null>(() => {
     if (activeAgent) {
-      const pid = projectOfAgent(agentCloudId(activeAgent) || activeAgent.id)?.id ?? null;
-      return { kind: 'agent', id: activeAgent.id, projectId: pid };
+      const cloudId = agentCloudId(activeAgent);
+      const pid = projectOfAgent(cloudId || activeAgent.id)?.id ?? null;
+      const altIds = Array.from(
+        new Set(
+          [
+            activeAgent.id,
+            activeAgent.remoteSessionId,
+            activeAgent.activeRunId,
+            activeAgent.conversationId,
+            cloudId,
+          ]
+            .map((v) => (typeof v === 'string' ? v.trim() : ''))
+            .filter(Boolean)
+        )
+      );
+      return { kind: 'agent', id: activeAgent.id, altIds, projectId: pid };
     }
     if (projectHome) {
       return { kind: 'project_board', id: projectHome.id, projectId: projectHome.id };
     }
     if (selectedConv) {
+      if (observedRemoteAgent) {
+        const pid = observedRemoteAgent.projectId || getConvProjectId(selectedConv) || null;
+        const altIds = Array.from(
+          new Set(
+            [observedRemoteAgent.sessionId, selectedConv.id]
+              .map((v) => (typeof v === 'string' ? v.trim() : ''))
+              .filter(Boolean)
+          )
+        );
+        return { kind: 'agent', id: observedRemoteAgent.sessionId, altIds, projectId: pid };
+      }
       const pid = getConvProjectId(selectedConv) || null;
       return { kind: 'chat', id: selectedConv.id, projectId: pid };
     }
     return null;
-  }, [activeAgent, projectHome, selectedConv, projectOfAgent, getConvProjectId]);
+  }, [activeAgent, projectHome, selectedConv, observedRemoteAgent, projectOfAgent, getConvProjectId]);
 
   const workspaceAgentProjectMap = useMemo<Record<string, string>>(() => {
     const map: Record<string, string> = {};
@@ -6181,9 +6282,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         tokens: observedRemoteAgent?.usage?.tokens,
         tokensIn: observedRemoteAgent?.usage?.tokens_in,
         cache: observedRemoteAgent?.usage?.cache,
+        cacheWrite: observedRemoteAgent?.usage?.cache_write,
         tokensOut: observedRemoteAgent?.usage?.tokens_out,
         steps: observedRemoteAgent?.usage?.steps,
+        toolCalls: observedRemoteAgent?.usage?.tool_calls,
+        turns: observedRemoteAgent?.usage?.turns,
         workedMs: observedRemoteAgent?.usage?.worked_ms,
+        startedAt: observedRemoteAgent?.usage?.started_at,
+        costUsd: observedRemoteAgent?.usage?.cost_usd,
+        byollm: observedRemoteAgent?.usage?.byollm,
+        source: observedRemoteAgent?.usage?.source,
       }),
     [messages, liveActivities.length, turnCreditsUsed, observedRemoteAgent?.usage]
   );
@@ -7248,18 +7356,95 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       />
                     )}
                     {enableLocalCoding && !observedRemoteAgent && (
-                      <Button
-                        data-testid="cloud-agent-attach-folder-btn"
-                        variant="ghost"
-                        onClick={() => void handlePickFolder()}
-                        size="xs"
-                        title={t('chat.no_folder')}
-                      >
-                        <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate ws-topbar-folder-label">
-                          {t('chat.pick_folder')}
-                        </span>
-                      </Button>
+                      <>
+                        <Button
+                          ref={chatScopeBtnRef}
+                          data-testid="cloud-agent-attach-folder-btn"
+                          variant="ghost"
+                          aria-expanded={chatScopePopoverOpen}
+                          className={chatScopePopoverOpen ? 'state-selected' : ''}
+                          onClick={() => setChatScopePopoverOpen((v) => !v)}
+                          size="xs"
+                          title={
+                            selectedConv
+                              ? tx('osAccess.connect_this_computer_desc')
+                              : tx('osAccess.whole_computer_desc')
+                          }
+                        >
+                          {selectedConv ? (
+                            <Cloud className="h-3.5 w-3.5 shrink-0" />
+                          ) : (
+                            <Laptop className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                          <span className="truncate ws-topbar-folder-label">
+                            {selectedConv
+                              ? tx('osAccess.connect_this_computer')
+                              : tx('osAccess.whole_computer')}
+                          </span>
+                          <ChevronDown className="hidden sm:inline h-3 w-3 opacity-60 shrink-0" />
+                        </Button>
+                        <PortalPopover
+                          open={chatScopePopoverOpen}
+                          onOpenChange={setChatScopePopoverOpen}
+                          anchorRef={chatScopeBtnRef}
+                          side="bottom"
+                          align="end"
+                          widthClass="imp-portal-popover-md"
+                          label={
+                            selectedConv
+                              ? tx('osAccess.cloud_only_label')
+                              : tx('osAccess.whole_computer')
+                          }
+                          testId="chat-scope-popover"
+                        >
+                          <div className="p-2 flex flex-col gap-2.5">
+                            <div className="folder-guide-box p-2.5 flex flex-col gap-1">
+                              <div className="flex items-center gap-1.5 text-xs font-semibold text-body">
+                                {selectedConv ? (
+                                  <Cloud className="h-3.5 w-3.5 shrink-0" />
+                                ) : (
+                                  <Laptop className="h-3.5 w-3.5 shrink-0" />
+                                )}
+                                <span>
+                                  {selectedConv
+                                    ? tx('osAccess.cloud_only_label')
+                                    : tx('osAccess.new_agent_computer_title')}
+                                </span>
+                              </div>
+                              <p className="text-2xs text-muted leading-relaxed">
+                                {selectedConv
+                                  ? tx('osAccess.connect_this_computer_desc')
+                                  : tx('osAccess.whole_computer_desc')}
+                              </p>
+                            </div>
+                            <OsFileAccessBanner variant="compact" />
+                            <div className="flex flex-col gap-1.5">
+                              {selectedConv && (
+                                <Button
+                                  size="xs"
+                                  variant="primary"
+                                  className="w-full"
+                                  data-testid="chat-connect-computer-confirm-btn"
+                                  onClick={handleConnectComputer}
+                                >
+                                  <Laptop className="h-3.5 w-3.5 shrink-0" />
+                                  <span>{tx('osAccess.connect_this_computer')}</span>
+                                </Button>
+                              )}
+                              <Button
+                                size="xs"
+                                variant={selectedConv ? 'secondary' : 'primary'}
+                                className="w-full"
+                                data-testid="chat-restrict-folder-confirm-btn"
+                                onClick={() => void handlePickFolder()}
+                              >
+                                <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                                <span>{tx('osAccess.restrict_to_folder')}</span>
+                              </Button>
+                            </div>
+                          </div>
+                        </PortalPopover>
+                      </>
                     )}
                     {selectedConv && (
                       <Button
@@ -7456,13 +7641,26 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             {enableLocalCoding && !observedRemoteAgent && (
               <Button
                 data-testid="cloud-agent-attach-folder-btn"
-                onClick={() => void handlePickFolder()}
+                onClick={() => {
+                  if (selectedConv) handleConnectComputer();
+                  else void handlePickFolder();
+                }}
                 size="xs"
-                title={t('chat.no_folder')}
+                title={
+                  selectedConv
+                    ? tx('osAccess.connect_this_computer_desc')
+                    : tx('osAccess.whole_computer_desc')
+                }
               >
-                <FolderOpen className="h-3 w-3 shrink-0" />
+                {selectedConv ? (
+                  <Cloud className="h-3 w-3 shrink-0" />
+                ) : (
+                  <Laptop className="h-3 w-3 shrink-0" />
+                )}
                 <span className="truncate max-w-[140px]">
-                  {t('chat.pick_folder')}
+                  {selectedConv
+                    ? tx('osAccess.connect_this_computer')
+                    : tx('osAccess.whole_computer')}
                 </span>
               </Button>
             )}
@@ -7767,8 +7965,22 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     : null;
                   const convWhere = convCh ? originPhrase(convCh.kind, convCh.name) : '';
                   const where = msgWhere && msgWhere !== convWhere ? msgWhere : '';
-                  const surfaceBadge = where ? toChatMessageSurface(m.surface) : undefined;
-                  const authorLabel = resolveChatMessageAuthor(m as unknown as Record<string, unknown>, isSharedThread);
+                  const steeringAttr = isUser
+                    ? resolveSteeringAttribution(m as unknown as Record<string, unknown>)
+                    : null;
+                  const surfaceBadge = steeringAttr?.surface
+                    ? steeringAttr.surface
+                    : where
+                      ? toChatMessageSurface(m.surface)
+                      : undefined;
+                  const authorLabel = steeringAttr
+                    ? [
+                        tx(steeringAttr.kind === 'poke' ? 'steering.badge.poke' : 'steering.badge.steer'),
+                        steeringAttr.actorLabel,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : resolveChatMessageAuthor(m as unknown as Record<string, unknown>, isSharedThread);
 
                   return (
                     <ChatBubble
@@ -8130,11 +8342,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     <span className="status-dot status-dot-work shrink-0" />
                   )}
                 </Button>
+                {enableLocalCoding && selectedConv && (
+                  <Button variant="ghost" size="sm" fullWidth className="justify-start text-left" onClick={handleConnectComputer}>
+                    <Laptop className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      {tx('osAccess.connect_this_computer')}
+                    </span>
+                  </Button>
+                )}
                 {enableLocalCoding && (
                   <Button variant="ghost" size="sm" fullWidth className="justify-start text-left" onClick={() => void handlePickFolder()}>
                     <FolderOpen className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">
-                      {tx('conversationsView.attach_workspace_folder')}
+                      {tx('osAccess.restrict_to_folder')}
                     </span>
                   </Button>
                 )}
@@ -8303,6 +8523,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           open={effectiveRightOpen}
           onClose={closeRightSidebar}
           title={selectedConv?.title || t('chat.title')}
+          workspaceMode={enableLocalCoding && !observedRemoteAgent ? (selectedConv ? 'cloud' : 'computer') : 'cloud'}
           running={sending}
           usageMetrics={chatMetrics.hasData ? chatUsageMetrics : undefined}
           activities={sending ? liveActivities : lastTurnActivities}
@@ -8317,6 +8538,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 )?.recipients ?? [])
               : []
           }
+          onConnectComputer={enableLocalCoding && !observedRemoteAgent && selectedConv ? handleConnectComputer : undefined}
           onPickFolder={enableLocalCoding && !observedRemoteAgent ? () => void handlePickFolder() : undefined}
           onOpenShare={
             selectedConv
@@ -8485,27 +8707,43 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   icon={<Folder className="h-4 w-4 shrink-0" />}
                   label={deployModalFolder.name}
                   sublabel={deployModalFolder.path}
-                  title={tx('conversationsView.change_folder')}
+                  title={tx('osAccess.change_folder')}
                   onSelect={async () => {
                     const p = await pickProjectFromOs();
                     if (p) setDeployModalFolder(p);
                   }}
                   onDetach={() => setDeployModalFolder(null)}
-                  detachLabel={tx('rightSidebar.detach_folder')}
+                  detachLabel={tx('osAccess.remove_folder_limit')}
                 />
               ) : (
-                <Button
-                  fullWidth
-                  size="lg"
-                  className="border-dashed text-primary"
-                  leading={<FolderOpen className="h-4 w-4" />}
-                  onClick={async () => {
-                    const p = await pickProjectFromOs();
-                    if (p) setDeployModalFolder(p);
-                  }}
-                >
-                  {tx('conversationsView.choose_folder_on_computer')}
-                </Button>
+                <div className="space-y-2">
+                  <div
+                    data-testid="deploy-modal-computer-scope-box"
+                    className="surface-raised border p-2.5 flex items-start gap-2.5"
+                  >
+                    <Laptop className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="text-xs font-semibold text-body">
+                        {tx('osAccess.new_agent_computer_title')}
+                      </div>
+                      <p className="text-2xs text-muted leading-relaxed">
+                        {tx('osAccess.new_agent_computer_hint')}
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    fullWidth
+                    size="sm"
+                    className="border-dashed text-primary"
+                    leading={<FolderOpen className="h-3.5 w-3.5" />}
+                    onClick={async () => {
+                      const p = await pickProjectFromOs();
+                      if (p) setDeployModalFolder(p);
+                    }}
+                  >
+                    {tx('osAccess.restrict_to_folder')}
+                  </Button>
+                </div>
               )}
             </div>
 

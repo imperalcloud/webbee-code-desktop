@@ -64,6 +64,16 @@ pub struct ConversationSummary {
     pub access: Option<Value>,
     #[serde(default)]
     pub share_summary: Option<ConversationShareSummary>,
+    #[serde(default)]
+    pub created_by: Option<String>,
+    #[serde(default)]
+    pub author_id: Option<String>,
+    #[serde(default)]
+    pub author_label: Option<String>,
+    #[serde(default)]
+    pub is_running: Option<bool>,
+    #[serde(default)]
+    pub active_run: Option<Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -214,6 +224,26 @@ fn parse_conversation(v: &Value) -> Option<ConversationSummary> {
         access.as_ref().and_then(|a| first_non_empty_str(a, &["share_id"]))
     });
     let share_summary = parse_conversation_share_summary(v);
+    let created_by = first_non_empty_str(v, &["created_by", "author_id"]);
+    let author_id = first_non_empty_str(v, &["author_id", "created_by"]);
+    let author_label =
+        first_non_empty_str(v, &["author_label", "created_by_label", "creator_label"]).or_else(
+            || {
+                access
+                    .as_ref()
+                    .and_then(|a| first_non_empty_str(a, &["author_label"]))
+            },
+        );
+    let active_run = v.get("active_run").filter(|x| x.is_object()).cloned();
+    let is_running = v.get("is_running").and_then(|x| x.as_bool()).or_else(|| {
+        active_run.as_ref().and_then(|ar| {
+            let st = first_non_empty_str(ar, &["status"])?.to_ascii_lowercase();
+            Some(!matches!(
+                st.as_str(),
+                "done" | "idle" | "failed" | "error" | "stopped"
+            ))
+        })
+    });
 
     Some(ConversationSummary {
         id,
@@ -237,6 +267,11 @@ fn parse_conversation(v: &Value) -> Option<ConversationSummary> {
         share_id,
         access,
         share_summary,
+        created_by,
+        author_id,
+        author_label,
+        is_running,
+        active_run,
     })
 }
 
@@ -1473,7 +1508,9 @@ pub fn build_conversation_events_url(
         gw.trim_end_matches('/'),
         conversation_id.trim()
     );
-    let clean_after = after.map(str::trim).filter(|s| !s.is_empty());
+    let clean_after = after
+        .map(str::trim)
+        .filter(|s| is_valid_channel_b_after(s));
     let clean_owner = owner_id.map(str::trim).filter(|s| !s.is_empty());
     if clean_after.is_none() && clean_owner.is_none() {
         return base;
@@ -1540,6 +1577,20 @@ pub(crate) fn is_explicit_revocation_403_body(body: &str) -> bool {
     lower.contains("access_revoked") || lower.contains("share_revoked")
 }
 
+/// Channel B control/lifecycle frames whose IDs must never advance `Last-Event-ID` / `sync_cursors`.
+pub(crate) fn is_channel_b_control_event(ev_name: &str) -> bool {
+    matches!(
+        ev_name.trim(),
+        "token_expired"
+            | "stream_reconnect"
+            | "access_revoked"
+            | "session_revoked"
+            | "stream_revoked"
+            | "heartbeat"
+            | "ping"
+    )
+}
+
 /// Unwrap canonical Gateway Channel B SSE frame `{id, type, data}` into
 /// `(event_name, effective_frame_id, payload_data)` while preserving top-level
 /// metadata (`seq`/`_seq`, `conversation_id`, `owner_id`, `turn_id`, `sender_id`).
@@ -1562,18 +1613,22 @@ pub(crate) fn unwrap_channel_b_frame(
         trimmed_raw.to_string()
     };
 
-    let effective_id = frame_id
-        .map(str::trim)
-        .filter(|s| is_valid_channel_b_after(s))
-        .map(String::from)
-        .or_else(|| {
-            data_val
-                .get("id")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| is_valid_channel_b_after(s))
-                .map(String::from)
-        });
+    let effective_id = if is_channel_b_control_event(&ev_name) {
+        None
+    } else {
+        frame_id
+            .map(str::trim)
+            .filter(|s| is_valid_channel_b_after(s))
+            .map(String::from)
+            .or_else(|| {
+                data_val
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| is_valid_channel_b_after(s))
+                    .map(String::from)
+            })
+    };
 
     let mut payload = if let Some(inner) = data_val.get("data").filter(|v| v.is_object()) {
         let mut merged = inner.clone();
@@ -1617,9 +1672,8 @@ pub(crate) fn unwrap_channel_b_frame(
     (ev_name, effective_id, payload)
 }
 
-fn is_valid_channel_b_after(s: &str) -> bool {
-    let trimmed = s.trim();
-    !trimmed.is_empty() && trimmed.len() <= 512 && !trimmed.contains('\0')
+pub(crate) fn is_valid_channel_b_after(s: &str) -> bool {
+    crate::local_db::is_valid_sync_cursor_id(s)
 }
 
 enum ChannelBStepOutcome {
@@ -1797,8 +1851,12 @@ async fn consume_conversation_events_once(
                     // Unwrap canonical Gateway Channel B envelope `{id, type, data}` (plus unnamed frames).
                     let (ev_name, effective_id, data_val) =
                         unwrap_channel_b_frame(&raw_ev_name, frame_id.as_deref(), &raw_data_val);
-                    if let Some(ref eid) = effective_id {
-                        *last_event_id = Some(eid.clone());
+                    if !is_channel_b_control_event(&ev_name) {
+                        if let Some(ref eid) = effective_id {
+                            if is_valid_channel_b_after(eid) {
+                                *last_event_id = Some(eid.clone());
+                            }
+                        }
                     }
 
                     if ev_name == "token_expired" || ev_name == "stream_reconnect" {
@@ -3646,6 +3704,52 @@ pub async fn delete_conversation(
     Ok(true)
 }
 
+/// Permanently delete the current non-owner user account (§7.3):
+/// `DELETE /v1/users/me` with `{ confirm_phrase, password?, email_code? }`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn delete_my_account(
+    confirm_phrase: String,
+    password: Option<String>,
+    email_code: Option<String>,
+    gateway_url: Option<String>,
+) -> Result<Value, String> {
+    let phrase = confirm_phrase.trim().to_string();
+    if phrase.is_empty() {
+        return Err("Confirmation phrase (your email) is required.".to_string());
+    }
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
+    let client = build_http_client()?;
+    let url = format!("{}/v1/users/me", gw);
+    let mut body_map = serde_json::Map::new();
+    body_map.insert("confirm_phrase".to_string(), Value::String(phrase));
+    if let Some(pwd) = password.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        body_map.insert("password".to_string(), Value::String(pwd));
+    }
+    if let Some(code) = email_code.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        body_map.insert("email_code".to_string(), Value::String(code));
+    }
+    let body = Value::Object(body_map);
+    let resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client
+            .delete(&url)
+            .header("Accept", "application/json")
+            .json(&body))
+    })
+    .await
+    .map_err(|e| format!("Failed to delete account: {}", e))?;
+    let status = resp.status();
+    let body_text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        let parsed: Value = serde_json::from_str(&body_text).unwrap_or(Value::Null);
+        let msg = extract_chat_project_error_detail(
+            &parsed,
+            format!("Gateway HTTP {} deleting account", status.as_u16()),
+        );
+        return Err(msg);
+    }
+    Ok(serde_json::from_str::<Value>(&body_text).unwrap_or_else(|_| json!({ "ok": true })))
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn voice_list_voices(gateway_url: Option<String>) -> Result<Value, String> {
     let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
@@ -4590,6 +4694,11 @@ mod tests {
                 via: None,
                 share_id: None,
                 access: None,
+                created_by: None,
+                author_id: None,
+                author_label: None,
+                is_running: None,
+                active_run: None,
             },
             ConversationSummary {
                 id: "c2".into(),
@@ -4613,6 +4722,11 @@ mod tests {
                 via: None,
                 share_id: None,
                 access: None,
+                created_by: None,
+                author_id: None,
+                author_label: None,
+                is_running: None,
+                active_run: None,
             },
             ConversationSummary {
                 id: "c3".into(),
@@ -4636,6 +4750,11 @@ mod tests {
                 via: None,
                 share_id: None,
                 access: None,
+                created_by: None,
+                author_id: None,
+                author_label: None,
+                is_running: None,
+                active_run: None,
             },
             ConversationSummary {
                 id: "c4".into(),
@@ -4659,6 +4778,11 @@ mod tests {
                 via: None,
                 share_id: None,
                 access: None,
+                created_by: None,
+                author_id: None,
+                author_label: None,
+                is_running: None,
+                active_run: None,
             },
             ConversationSummary {
                 id: "c5".into(),
@@ -4682,6 +4806,11 @@ mod tests {
                 via: None,
                 share_id: None,
                 access: None,
+                created_by: None,
+                author_id: None,
+                author_label: None,
+                is_running: None,
+                active_run: None,
             },
         ];
         let rooms = group_conversations_into_rooms(convs);
@@ -5379,6 +5508,60 @@ mod channel_b_contract_tests {
         assert!(!is_explicit_revocation_403_body(r#"{"detail":"Forbidden"}"#));
         assert!(!is_explicit_revocation_403_body(r#"{"error":"scope_mismatch"}"#));
         assert!(!is_explicit_revocation_403_body(""));
+    }
+
+    #[test]
+    fn drops_poisoned_control_frame_ids_and_rejects_non_cursor_after_params() {
+        use super::build_conversation_events_url;
+
+        // Gateway _revoked_sse fallback previously emitted id="revoked" on routine token_expired / stream_reconnect.
+        let tok_exp = json!({
+            "id": "revoked",
+            "type": "token_expired",
+            "data": { "reason": "token_expired" }
+        });
+        let (ev1, id1, _) = unwrap_channel_b_frame("message", Some("revoked"), &tok_exp);
+        assert_eq!(ev1, "token_expired");
+        assert_eq!(id1, None);
+
+        let reconnect = json!({
+            "id": "1766726000999-0",
+            "type": "stream_reconnect",
+            "data": {}
+        });
+        let (ev2, id2, _) = unwrap_channel_b_frame("message", Some("1766726000999-0"), &reconnect);
+        assert_eq!(ev2, "stream_reconnect");
+        assert_eq!(id2, None);
+
+        // Signed v2 cursor on real data frame is preserved.
+        let v2_cursor = "v2.eyJkIjp7ImEiOiIxNzk4MzIyMDUxOTEyLTAifX0.vhFPOUgtvVvZ-VdUnLB9cg";
+        let msg_raw = json!({
+            "id": v2_cursor,
+            "type": "user_message",
+            "data": { "text": "hi" }
+        });
+        let (ev3, id3, _) = unwrap_channel_b_frame("message", Some(v2_cursor), &msg_raw);
+        assert_eq!(ev3, "user_message");
+        assert_eq!(id3.as_deref(), Some(v2_cursor));
+
+        // Poisoned `after` values must never be appended to the Channel B URL.
+        assert_eq!(
+            build_conversation_events_url("https://auth.imperal.io", "conv_1", None, Some("revoked")),
+            "https://auth.imperal.io/v1/conversations/conv_1/events"
+        );
+        assert_eq!(
+            build_conversation_events_url(
+                "https://auth.imperal.io",
+                "conv_1",
+                Some("imp_u_owner"),
+                Some("app/github-connector-extension")
+            ),
+            "https://auth.imperal.io/v1/conversations/conv_1/events?owner_id=imp_u_owner"
+        );
+        assert_eq!(
+            build_conversation_events_url("https://auth.imperal.io", "conv_1", None, Some(v2_cursor)),
+            format!("https://auth.imperal.io/v1/conversations/conv_1/events?after={}", v2_cursor)
+        );
     }
 }
 

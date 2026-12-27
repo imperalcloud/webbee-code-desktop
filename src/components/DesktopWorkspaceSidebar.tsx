@@ -38,6 +38,7 @@ import {
   makeItemKey,
   makeOrderScopeKey,
   makeProjectGroupKey,
+  matchesWorkspaceSelection,
   reorderIds,
   resolveWorkspaceDropPlan,
   toggleProjectClosed,
@@ -368,10 +369,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
 
   const renderItemRow = (item: WorkspaceSidebarItem, scopeKey: string, scopeIds: string[]) => {
     const itemKey = makeItemKey(item.kind, item.id);
-    const isActive =
-      Boolean(selection) &&
-      selection?.kind === item.kind &&
-      selection?.id === item.id;
+    const isActive = matchesWorkspaceSelection(item, selection);
     const isDragging =
       dragPayload?.type === 'item' &&
       dragPayload.kind === item.kind &&
@@ -441,6 +439,8 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
           </span>
         </span>
       ) : undefined;
+    const authorTooltipSuffix =
+      item.kind === 'chat' && item.authorLabel ? item.authorLabel : '';
     const rowTypeTooltip =
       item.kind === 'agent'
         ? `${itemTypeTooltip('agent')} · ${
@@ -450,9 +450,9 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                 ? tx('workspace.sidebar.env_local')
                 : tx('workspace.sidebar.env_cloud')
           }${item.waitingQuestion ? ` · ${tx('unifiedSessionsHub.needs_you')}` : ''}`
-        : sharedTooltipSuffix
-          ? `${itemTypeTooltip(item.kind)} · ${sharedTooltipSuffix}`
-          : itemTypeTooltip(item.kind);
+        : [itemTypeTooltip(item.kind), authorTooltipSuffix, sharedTooltipSuffix]
+            .filter(Boolean)
+            .join(' · ');
     const rowUnseenTooltip = item.waitingQuestion
       ? tx('unifiedSessionsHub.needs_you')
       : tx('workspace.sidebar.unseen');

@@ -3,6 +3,7 @@ import { localDb, type LocalAgentRow } from '../../lib/localDb';
 import { accountTotals, EMPTY_TOTALS, feedWorkMs, type SessionTotals } from '../../lib/sessionTotals';
 import { splitLocalFolderNote, type ShareRight } from '@imperal/ui-kit/work';
 import type { AgentMode, AgentTimelineItem, AgentUsage, ConversationMessage, DesktopSettings, LiveTodoItem, ModelTier, PendingConfirm, WorkspaceProject } from '@imperal/ui-kit/work';
+import type { WorkspaceScope } from '../../lib/osAccess';
 
 export const AGENT_SESSIONS_STORAGE_KEY = 'webbee_desktop_agent_sessions_v1';
 export const AGENT_SESSIONS_CHANGED_EVENT = 'webbee-local-agent-sessions-changed';
@@ -17,8 +18,10 @@ export interface PersistedAgentSession {
   kind: 'local' | 'remote';
   remoteSessionId?: string;
   repoKey?: string;
-  /** Bound local project folder where this session runs exclusively. */
+  /** Bound local project folder where this session is strictly confined (null in whole-computer mode). */
   project: WorkspaceProject | null;
+  /** Execution scope on this Desktop: `'computer'` (whole computer starting at `~`) or `'folder'` (strictly confined to `project.path`). */
+  workspaceScope?: WorkspaceScope;
   mode: AgentMode;
   modelTier: ModelTier;
   marathon: boolean;
@@ -87,6 +90,7 @@ export function createLocalAgentSession(
   opts?: {
     conversationId?: string | null;
     timeline?: AgentTimelineItem[];
+    workspaceScope?: WorkspaceScope;
   }
 ): AgentSessionRuntimeState {
   const rand = Math.random().toString(36).slice(2, 8).replace(/[^0-9a-z]/g, '');
@@ -94,12 +98,18 @@ export function createLocalAgentSession(
   const id = `agent_${Date.now()}_${rand}`;
   const slotId = normalizeAgentSlotId(rand);
   const convId = opts?.conversationId?.trim() || null;
+  const workspaceScope: WorkspaceScope = project?.path?.trim()
+    ? 'folder'
+    : opts?.workspaceScope === 'folder'
+      ? 'folder'
+      : 'computer';
   return {
     id,
     slotId,
     title: customTitle?.trim() || (project ? project.name : `Agent #${index}`),
     kind: 'local',
     project,
+    workspaceScope,
     mode: settings?.default_agent_mode || 'default',
     modelTier: settings?.default_model_tier || '',
     marathon: settings?.marathon_mode ?? true,
@@ -264,6 +274,12 @@ export function loadPersistedAgentSessions(): AgentSessionRuntimeState[] {
           s.project && typeof s.project === 'object' && typeof s.project.path === 'string'
             ? s.project
             : null,
+        workspaceScope:
+          s.project && typeof s.project === 'object' && typeof s.project.path === 'string' && s.project.path.trim()
+            ? 'folder'
+            : s.workspaceScope === 'folder'
+              ? 'folder'
+              : 'computer',
         mode: s.mode === 'plan' || s.mode === 'autopilot' ? s.mode : 'default',
         modelTier:
           s.modelTier === 'webbeesmart' || s.modelTier === 'supersmart' || s.modelTier === 'ultrasmart'
@@ -312,6 +328,11 @@ export function savePersistedAgentSessions(sessions: AgentSessionRuntimeState[])
         remoteSessionId: s.remoteSessionId,
         repoKey: s.repoKey,
         project: s.project,
+        workspaceScope: s.project?.path?.trim()
+          ? 'folder'
+          : s.workspaceScope === 'folder'
+            ? 'folder'
+            : 'computer',
         mode: s.mode,
         modelTier: s.modelTier,
         marathon: s.marathon,
@@ -365,6 +386,12 @@ export async function hydrateCachedAgentSessions(): Promise<AgentSessionRuntimeS
             s.project && typeof s.project === 'object' && typeof s.project.path === 'string'
               ? s.project
               : null,
+          workspaceScope:
+            s.project && typeof s.project === 'object' && typeof s.project.path === 'string' && s.project.path.trim()
+              ? 'folder'
+              : s.workspaceScope === 'folder'
+                ? 'folder'
+                : 'computer',
           mode: s.mode === 'plan' || s.mode === 'autopilot' ? s.mode : 'default',
           modelTier:
             s.modelTier === 'webbeesmart' || s.modelTier === 'supersmart' || s.modelTier === 'ultrasmart'

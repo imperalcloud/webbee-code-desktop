@@ -234,6 +234,86 @@ export function toChatMessageSurface(surface: string | null | undefined): ChatMe
 }
 
 /**
+ * Steering / poke attribution for visible mid-turn steers in chats & agents (§5.1).
+ * Reads canonical `metadata.kind` / `metadata.actor_label` / `metadata.surface` plus
+ * top-level / raw SSE fields so every surface renders a compact attribution badge.
+ */
+export interface SteeringAttribution {
+  kind: 'steer' | 'poke';
+  actorLabel: string;
+  surface?: ChatMessageSurface;
+  rawSurface?: string;
+}
+
+export function resolveSteeringAttribution(
+  msg: {
+    role?: string;
+    type?: string;
+    surface?: string;
+    actor_id?: string;
+    raw?: Record<string, unknown> | null;
+    metadata?: Record<string, unknown> | null;
+  } & Record<string, unknown>
+): SteeringAttribution | null {
+  const raw = msg.raw && typeof msg.raw === 'object' ? msg.raw : null;
+  const meta = msg.metadata && typeof msg.metadata === 'object' ? msg.metadata : null;
+  const rawMeta =
+    raw?.metadata && typeof raw.metadata === 'object' && !Array.isArray(raw.metadata)
+      ? (raw.metadata as Record<string, unknown>)
+      : null;
+
+  const pickStr = (...vals: unknown[]): string => {
+    for (const v of vals) {
+      if (typeof v === 'string' && v.trim()) return v.trim();
+    }
+    return '';
+  };
+
+  const kindRaw = pickStr(
+    meta?.kind,
+    rawMeta?.kind,
+    raw?.kind,
+    msg.kind,
+    msg.type
+  ).toLowerCase();
+
+  if (kindRaw !== 'steer' && kindRaw !== 'poke') {
+    return null;
+  }
+
+  const actorLabel = pickStr(
+    meta?.actor_label,
+    rawMeta?.actor_label,
+    raw?.actor_label,
+    msg.actor_label,
+    meta?.author_label,
+    raw?.author_label,
+    msg.author_label,
+    meta?.sender_label,
+    raw?.sender_label,
+    meta?.actor_id,
+    rawMeta?.actor_id,
+    raw?.actor_id,
+    raw?.sender_id,
+    msg.actor_id
+  );
+
+  const rawSurface = pickStr(
+    meta?.surface,
+    rawMeta?.surface,
+    raw?.surface,
+    msg.surface
+  );
+
+  return {
+    kind: kindRaw,
+    actorLabel,
+    surface: rawSurface ? toChatMessageSurface(rawSurface) : undefined,
+    rawSurface: rawSurface || undefined,
+  };
+}
+
+/**
  * Extracts a human-readable sender label for Coworking v2 shared threads from a gateway message.
  * Returns `undefined` in private/single-owner chats or when no sender metadata is attached.
  */

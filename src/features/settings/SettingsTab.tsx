@@ -3,6 +3,7 @@ import { PAGE_BAR_H } from '@imperal/ui-kit/shell';
 import { AppVersionChip } from '../../components/AppVersionChip';
 import React, { useState, useEffect, useCallback } from 'react';
 import { ServerConnections } from '../../components/ServerConnections';
+import { OsFileAccessBanner } from '../../components/OsFileAccessBanner';
 import { CacheSettingsBlock } from './CacheSettingsBlock';
 import { LOCALES, tx } from '../../lib/i18n';
 import {
@@ -167,6 +168,60 @@ export function SettingsTab({
     kind: 'success' | 'error';
     message: string;
   } | null>(null);
+
+  // Self-service account deletion (§7.3: hidden for protected owners)
+  const [deleteAccountOpen, setDeleteAccountOpen] = useState(false);
+  const [deleteConfirmEmail, setDeleteConfirmEmail] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteEmailCode, setDeleteEmailCode] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
+
+  const userExt = user as (UserAccount & {
+    role?: string;
+    is_protected_owner?: boolean;
+    can_self_delete?: boolean;
+  }) | null;
+  const canDeleteOwnAccount = Boolean(
+    userExt &&
+      String(userExt.role || '').trim().toLowerCase() !== 'owner' &&
+      userExt.is_protected_owner !== true &&
+      userExt.can_self_delete !== false
+  );
+  const deleteEmailMatches = Boolean(
+    userExt?.email &&
+      deleteConfirmEmail.trim().toLowerCase() === userExt.email.trim().toLowerCase()
+  );
+
+  const handleDeleteOwnAccount = async () => {
+    if (!canDeleteOwnAccount || !deleteEmailMatches || deletingAccount) return;
+    setDeletingAccount(true);
+    setDeleteAccountError(null);
+    try {
+      const payload = {
+        confirm_phrase: deleteConfirmEmail.trim(),
+        password: deletePassword.trim() || undefined,
+        email_code: deleteEmailCode.trim() || undefined,
+      };
+      if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+        await invokeCommand('delete_my_account', {
+          confirm_phrase: payload.confirm_phrase,
+          password: payload.password ?? null,
+          email_code: payload.email_code ?? null,
+        });
+      } else {
+        await api.deleteMyAccount(payload);
+      }
+      setDeleteAccountOpen(false);
+      onLogout();
+    } catch (err) {
+      setDeleteAccountError(
+        err instanceof Error ? err.message : tx('settingsTab.delete_account_failed')
+      );
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
 
   // Host Machine Resources (RAM / CPU cores / OS)
   const [sysResources, setSysResources] = useState<SystemResourcesInfo | null>(null);
@@ -745,6 +800,124 @@ export function SettingsTab({
                     </Button>
                   </div>
                 </div>
+
+                {canDeleteOwnAccount && (
+                  <div
+                    className="notice notice-danger p-5 flex flex-col gap-3"
+                    data-testid="settings-delete-account-card"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-semibold text-danger flex items-center gap-2">
+                          <Trash2 className="h-4 w-4 shrink-0" />
+                          <span>{tx('settingsTab.delete_account_title')}</span>
+                        </div>
+                        <p className="text-xs text-muted mt-1 leading-relaxed">
+                          {tx('settingsTab.delete_account_desc')}
+                        </p>
+                      </div>
+                      {!deleteAccountOpen && (
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          data-testid="settings-delete-account-open-btn"
+                          onClick={() => {
+                            setDeleteAccountOpen(true);
+                            setDeleteAccountError(null);
+                          }}
+                          className="shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>{tx('settingsTab.delete_account_btn')}</span>
+                        </Button>
+                      )}
+                    </div>
+
+                    {deleteAccountOpen && (
+                      <div
+                        className="flex flex-col gap-2.5 pt-3 border-t divide-hairline"
+                        data-testid="settings-delete-account-form"
+                      >
+                        <label className="flex flex-col gap-1 text-xs text-muted">
+                          <span>
+                            {tx('settingsTab.delete_account_confirm_email', {
+                              email: userExt?.email || '',
+                            })}
+                          </span>
+                          <Input
+                            type="email"
+                            size="sm"
+                            data-testid="settings-delete-account-email-input"
+                            value={deleteConfirmEmail}
+                            onChange={(e) => setDeleteConfirmEmail(e.target.value)}
+                            placeholder={userExt?.email || 'you@example.com'}
+                            disabled={deletingAccount}
+                          />
+                        </label>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <label className="flex flex-col gap-1 text-xs text-muted">
+                            <span>{tx('settingsTab.delete_account_password_label')}</span>
+                            <Input
+                              type="password"
+                              size="sm"
+                              data-testid="settings-delete-account-password-input"
+                              value={deletePassword}
+                              onChange={(e) => setDeletePassword(e.target.value)}
+                              placeholder={tx('settingsTab.delete_account_password_placeholder')}
+                              disabled={deletingAccount}
+                            />
+                          </label>
+                          <label className="flex flex-col gap-1 text-xs text-muted">
+                            <span>{tx('settingsTab.delete_account_email_code_label')}</span>
+                            <Input
+                              type="text"
+                              size="sm"
+                              data-testid="settings-delete-account-code-input"
+                              value={deleteEmailCode}
+                              onChange={(e) => setDeleteEmailCode(e.target.value)}
+                              placeholder={tx('settingsTab.delete_account_email_code_placeholder')}
+                              disabled={deletingAccount}
+                            />
+                          </label>
+                        </div>
+
+                        {deleteAccountError && (
+                          <div className="text-xs text-danger flex items-center gap-1.5">
+                            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                            <span>{deleteAccountError}</span>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                          <Button
+                            size="xs"
+                            disabled={deletingAccount}
+                            onClick={() => {
+                              setDeleteAccountOpen(false);
+                              setDeleteConfirmEmail('');
+                              setDeletePassword('');
+                              setDeleteEmailCode('');
+                              setDeleteAccountError(null);
+                            }}
+                          >
+                            {tx('settingsTab.cancel')}
+                          </Button>
+                          <Button
+                            variant="danger"
+                            size="xs"
+                            data-testid="settings-delete-account-confirm-btn"
+                            disabled={deletingAccount || !deleteEmailMatches}
+                            onClick={() => void handleDeleteOwnAccount()}
+                          >
+                            {deletingAccount && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                            <span>{tx('settingsTab.delete_account_confirm_btn')}</span>
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </>
             )}
 
@@ -1506,6 +1679,9 @@ export function SettingsTab({
             {/* MACHINE & TERMINAL SECTION */}
             {section === 'machine' && (
               <>
+                {/* Cross-Platform OS File & Folder Access (macOS TCC/FDA, Windows drives/CFA, Linux native/Flatpak/Snap) */}
+                <OsFileAccessBanner variant="card" />
+
                 {/* RAM Limit & Host Resources */}
                 <div className="surface border p-5 flex flex-col gap-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
