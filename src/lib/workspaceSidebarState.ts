@@ -15,6 +15,9 @@
  */
 
 import type { AgentMode, ModelTier } from '@imperal/ui-kit/work';
+import type { ChatProjectRole } from '../features/conversations/chatProjectsStore';
+import type { ResourceAccess } from './accessContract';
+import type { LiveAgentGroup } from './liveAgents';
 
 export type WorkspaceSidebarSectionKey =
   | 'projects'
@@ -62,8 +65,20 @@ export interface WorkspaceSidebarItem {
   entityId: string;
   /** Linked cloud conversation id when this row represents an agent attached to a chat. */
   conversationId?: string;
+  /** Cloud identifier for agents (null when a local agent has not synced with the cloud yet and cannot be shared). */
+  cloudId?: string | null;
   /** Whether this item is backed by a local folder agent on this machine. */
   isLocal?: boolean;
+  /** Canonical 3-group classification for agents (local / cloud / shared). */
+  agentGroup?: LiveAgentGroup;
+  /** True when this item is an incoming shared resource (`access.kind === 'shared_in'`). */
+  isShared?: boolean;
+  /** Human-readable owner label for shared_in items. */
+  ownerLabel?: string;
+  /** Human-readable role badge for shared_in items (e.g. viewer/editor/decider/manager). */
+  roleBadge?: string;
+  /** Canonical server-side access object (Coworking & Sharing v2). */
+  access?: ResourceAccess;
   /** True when the agent is explicitly waiting for a user decision or question reply. */
   waitingQuestion?: boolean;
   /** Optional updated timestamp (ms) for tie-breaking when no manual order exists. */
@@ -85,10 +100,20 @@ export interface WorkspaceSidebarProject {
   groups: WorkspaceProjectGroup[];
   /** True iff the project currently contains at least one Agent (gate for Orchestra creation). */
   hasAgent: boolean;
-  /** Role of current user in this project (owner/editor/viewer). */
-  role?: 'owner' | 'editor' | 'viewer';
+  /** Role of current user in this project (canonical gateway ROLE_OF + owner). */
+  role?: ChatProjectRole;
   /** Whether project is shared with other members. */
   shared?: boolean;
+  /** True when this project is shared INTO the user's account (`access.kind === 'shared_in'`). */
+  isSharedIn?: boolean;
+  /** Owner id for shared projects. */
+  ownerId?: string | null;
+  /** Owner display label for shared_in projects. */
+  ownerLabel?: string;
+  /** Share id if incoming shared project. */
+  shareId?: string | null;
+  /** Canonical server-side access object (Coworking & Sharing v2). */
+  access?: ResourceAccess;
 }
 
 export interface WorkspaceSidebarModel {
@@ -646,7 +671,9 @@ export function resolveWorkspaceDropPlan(
   }
 
   if (target.type === 'global-section') {
-    if (target.kind !== drag.kind) return null;
+    const unifiedChatSection =
+      target.kind === 'chat' && (drag.kind === 'chat' || drag.kind === 'agent');
+    if (target.kind !== drag.kind && !unifiedChatSection) return null;
     if (drag.sourceProjectId === null) return null;
     return {
       action: 'move-item-to-project',
@@ -658,6 +685,37 @@ export function resolveWorkspaceDropPlan(
   }
 
   // target.type === 'item-row'
+  const bothInGlobalChats =
+    target.projectId === null &&
+    drag.sourceProjectId === null &&
+    (target.kind === 'chat' || target.kind === 'agent') &&
+    (drag.kind === 'chat' || drag.kind === 'agent');
+  if (bothInGlobalChats) {
+    if (target.id === drag.id) return null;
+    return {
+      action: 'reorder-item',
+      kind: 'chat',
+      projectId: null,
+      draggedId: drag.id,
+      targetId: target.id,
+      position: target.position,
+    };
+  }
+  const movingToGlobalChatsRow =
+    target.projectId === null &&
+    drag.sourceProjectId !== null &&
+    (target.kind === 'chat' || target.kind === 'agent') &&
+    (drag.kind === 'chat' || drag.kind === 'agent');
+  if (movingToGlobalChatsRow) {
+    return {
+      action: 'move-item-to-project',
+      kind: drag.kind,
+      draggedId: drag.id,
+      targetProjectId: null,
+      anchorItemId: target.id,
+      position: target.position,
+    };
+  }
   if (target.kind !== drag.kind) {
     // Dropping an item onto any row inside a different expanded project moves it into that project.
     if (target.projectId && target.projectId !== drag.sourceProjectId) {

@@ -82,6 +82,40 @@ pub struct StartTurnRequest {
     pub steer_iid: Option<String>,
     #[serde(default)]
     pub surface: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct RegisterAgentSessionRequest {
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub workspace_root: Option<String>,
+    #[serde(default)]
+    pub slot_id: Option<String>,
+    #[serde(default)]
+    pub surface: Option<String>,
+    #[serde(default)]
+    pub gateway_url: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct RegisterAgentSessionResponse {
+    pub session_id: String,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    pub registered: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -114,6 +148,12 @@ pub struct AttachSessionRequest {
     pub last_id: Option<String>,
     #[serde(default)]
     pub task_id: Option<String>,
+    #[serde(default)]
+    pub owner_id: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub observe: Option<bool>,
 }
 
 struct ActiveRun {
@@ -148,6 +188,72 @@ fn run_endpoint(
 fn idle_pollers() -> &'static Mutex<HashMap<String, JoinHandle<()>>> {
     static POLLERS: OnceLock<Mutex<HashMap<String, JoinHandle<()>>>> = OnceLock::new();
     POLLERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn session_labels() -> &'static Mutex<HashMap<String, String>> {
+    static LABELS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    LABELS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn remember_session_label(session_id: &str, label: &str) {
+    let sid = session_id.trim();
+    let clean = label.trim();
+    if sid.is_empty() || clean.is_empty() {
+        return;
+    }
+    if let Ok(mut map) = session_labels().lock() {
+        map.insert(sid.to_string(), clean.chars().take(64).collect());
+    }
+}
+
+pub fn current_session_label(session_id: &str) -> Option<String> {
+    let sid = session_id.trim();
+    if sid.is_empty() {
+        return None;
+    }
+    session_labels()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(sid).cloned())
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn encode_query_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            _ => {
+                out.push_str(&format!("%{:02X}", b));
+            }
+        }
+    }
+    out
+}
+
+pub fn build_pending_steer_url(
+    gateway_url: &str,
+    session_id: &str,
+    ack: u8,
+    reader: &str,
+    caps: &str,
+    label: Option<&str>,
+) -> String {
+    let mut url = format!(
+        "{}/v1/agent/sessions/{}/pending-steer?ack={}&reader={}&caps={}",
+        gateway_url.trim_end_matches('/'),
+        session_id,
+        ack,
+        encode_query_component(reader),
+        encode_query_component(caps),
+    );
+    if let Some(lbl) = label.map(str::trim).filter(|s| !s.is_empty()) {
+        url.push_str("&label=");
+        url.push_str(&encode_query_component(lbl));
+    }
+    url
 }
 
 fn pending_confirms() -> &'static Mutex<HashMap<String, oneshot::Sender<ConfirmResponsePayload>>> {
@@ -432,12 +538,14 @@ async fn poll_inbox_once(
     gateway_url: &str,
     session_id: &str,
 ) -> Result<(bool, Option<Value>, Option<u16>), String> {
-    let url = format!(
-        "{}/v1/agent/sessions/{}/pending-steer?ack=1&reader={}&caps={}",
-        gateway_url.trim_end_matches('/'),
+    let label = current_session_label(session_id);
+    let url = build_pending_steer_url(
+        gateway_url,
         session_id,
-        late_reader(),
-        LATE_FINAL_CAP
+        1,
+        &late_reader(),
+        LATE_FINAL_CAP,
+        label.as_deref(),
     );
     let resp = match crate::gateway::send_authed_infallible(gateway_url, || {
         client.get(&url).header("Accept", "application/json")
@@ -456,6 +564,26 @@ async fn poll_inbox_once(
         return Err(format!("pending-steer HTTP {}", status));
     }
     let got = resp.json::<Value>().await.unwrap_or_else(|_| json!({}));
+    // Authoritative label convergence from gateway `pending-steer` (anti-clobber after remote rename)
+    if let Some(remote_label) = got
+        .get("label")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if label.as_deref() != Some(remote_label) {
+            remember_session_label(session_id, remote_label);
+            emit_agent_frame(
+                app,
+                json!({
+                    "session_id": session_id,
+                    "type": "label_updated",
+                    "label": remote_label,
+                }),
+                session_id,
+            );
+        }
+    }
     let items = got
         .get("items")
         .and_then(|v| v.as_array())
@@ -1222,6 +1350,256 @@ fn emit_agent_frame(app: &AppHandle, mut payload: Value, session_id: &str) {
     let _ = app.emit("agent:frame", &payload);
 }
 
+fn insert_device_meta(
+    obj: &mut serde_json::Map<String, Value>,
+    cwd: Option<&str>,
+    repo_key: Option<&str>,
+) {
+    // Canonical StartRequest top-level device identity fields (OpenAPI POST /v1/agent/sessions).
+    let dev_id = crate::keychain::device_id();
+    if !dev_id.trim().is_empty() {
+        obj.insert("device_id".to_string(), Value::String(dev_id));
+    }
+    if let Some(mid) = crate::desktop::local_machine_id().filter(|s| !s.trim().is_empty()) {
+        obj.insert("machine_id".to_string(), Value::String(mid));
+    }
+    if let Some(host) = crate::desktop::local_hostname().filter(|s| !s.trim().is_empty()) {
+        obj.insert("host".to_string(), Value::String(host));
+    }
+    // Extended device/workspace metadata belongs inside `coding_context` (additionalProperties: true),
+    // never as unknown top-level keys on StartRequest.
+    let mut extra = serde_json::Map::new();
+    if let Some(dname) = crate::desktop::cached_device_name().filter(|s| !s.trim().is_empty()) {
+        extra.insert("device_name".to_string(), Value::String(dname));
+    }
+    extra.insert(
+        "device_kind".to_string(),
+        Value::String(crate::gateway::runtime_surface().to_string()),
+    );
+    if let Some(dir) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
+        extra.insert("cwd".to_string(), Value::String(dir.to_string()));
+        extra.insert("workspace_root".to_string(), Value::String(dir.to_string()));
+    }
+    if let Some(rk) = repo_key.map(str::trim).filter(|s| !s.is_empty()) {
+        extra.insert("repo_key".to_string(), Value::String(rk.to_string()));
+    }
+    if !extra.is_empty() {
+        let ctx_val = obj
+            .entry("coding_context".to_string())
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        if let Some(ctx_obj) = ctx_val.as_object_mut() {
+            for (k, v) in extra {
+                ctx_obj.entry(k).or_insert(v);
+            }
+        }
+    }
+}
+
+fn encode_url_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_' | b'.' | b'~') {
+            out.push(*b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+pub(crate) fn build_agent_stream_url(
+    gateway_url: &str,
+    session_id: &str,
+    owner_id: Option<&str>,
+    project_id: Option<&str>,
+    observe: bool,
+) -> String {
+    let base = format!(
+        "{}/v1/agent/sessions/{}/stream",
+        gateway_url.trim_end_matches('/'),
+        encode_url_component(session_id)
+    );
+    let mut params: Vec<String> = Vec::new();
+    if let Some(oid) = owner_id.map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(format!("owner_id={}", encode_url_component(oid)));
+    }
+    if let Some(pid) = project_id.map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(format!("project_id={}", encode_url_component(pid)));
+    }
+    if observe {
+        params.push("observe=true".to_string());
+    }
+    if params.is_empty() {
+        base
+    } else {
+        format!("{}?{}", base, params.join("&"))
+    }
+}
+
+/// Detect Zero-Trust Stream Security revocation events on `/v1/agent/sessions/{id}/stream`
+/// from either the SSE `event:` header or the JSON frame body.
+pub(crate) fn agent_stream_revocation_event(
+    sse_event: Option<&str>,
+    frame: &Value,
+) -> Option<String> {
+    let is_rev = |s: &str| {
+        matches!(
+            s.trim(),
+            "access_revoked" | "session_revoked" | "stream_revoked"
+        )
+    };
+    if let Some(ev) = sse_event.map(str::trim).filter(|s| is_rev(s)) {
+        return Some(ev.to_string());
+    }
+    frame
+        .get("type")
+        .or_else(|| frame.get("action"))
+        .or_else(|| frame.get("event"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| is_rev(s))
+        .map(String::from)
+}
+
+/// Register a local Desktop agent session on the gateway BEFORE its first turn
+/// (`POST /v1/agent/sessions/register`, `RegisterSessionRequest`) so it immediately gets a
+/// canonical cloud `session_id`, binds its `project_id`, `label`, and machine locality metadata,
+/// and can be shared or invited to projects right away without starting a workflow turn.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn register_agent_session(
+    req: Option<RegisterAgentSessionRequest>,
+    request: Option<RegisterAgentSessionRequest>,
+) -> Result<RegisterAgentSessionResponse, String> {
+    let req = req
+        .or(request)
+        .ok_or_else(|| "Missing register agent session request payload".to_string())?;
+    let settings = settings_store::load_settings_sync();
+    let gateway_url = req
+        .gateway_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&settings.gateway_url)
+        .trim_end_matches('/')
+        .to_string();
+
+    crate::gateway::ensure_signed_in(&gateway_url)
+        .await
+        .map_err(|_| "Not signed in to Imperal Cloud. Please sign in first.".to_string())?;
+
+    let raw_ws = req.workspace_root.as_deref().unwrap_or("").trim();
+    let (ws_str, repo_key) = if raw_ws.is_empty() {
+        (String::new(), String::new())
+    } else {
+        let p = Path::new(raw_ws).to_path_buf();
+        let canonical = fs::canonicalize(&p).unwrap_or(p);
+        let ws = canonical.to_string_lossy().to_string();
+        let repo_root = workspace::find_repo_root(&canonical);
+        let rk = workspace::compute_repo_key(&repo_root);
+        (ws, rk)
+    };
+
+    let reg_surface = req
+        .surface
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| crate::gateway::runtime_surface());
+
+    let client = crate::gateway::http_client_with_timeout(15)?;
+
+    let mut body = json!({
+        "surface": reg_surface,
+        "device_kind": crate::gateway::runtime_surface(),
+    });
+    if let Some(obj) = body.as_object_mut() {
+        if let Some(pid) = req.project_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            obj.insert("project_id".to_string(), Value::String(pid.to_string()));
+        }
+        if let Some(lbl) = req.label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            obj.insert("label".to_string(), Value::String(lbl.to_string()));
+        }
+        if let Some(slot) = req.slot_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let clean_slot: String = slot
+                .to_ascii_lowercase()
+                .chars()
+                .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                .take(8)
+                .collect();
+            if !clean_slot.is_empty() {
+                obj.insert("slot".to_string(), Value::String(clean_slot));
+            }
+        }
+        let dev_id = crate::keychain::device_id();
+        if !dev_id.trim().is_empty() {
+            obj.insert("device_id".to_string(), Value::String(dev_id));
+        }
+        if let Some(mid) = crate::desktop::local_machine_id().filter(|s| !s.trim().is_empty()) {
+            obj.insert("machine_id".to_string(), Value::String(mid));
+        }
+        if let Some(host) = crate::desktop::local_hostname().filter(|s| !s.trim().is_empty()) {
+            obj.insert("host".to_string(), Value::String(host));
+        }
+        if let Some(dname) = crate::desktop::cached_device_name().filter(|s| !s.trim().is_empty()) {
+            obj.insert("device_name".to_string(), Value::String(dname));
+        }
+        if !ws_str.is_empty() {
+            obj.insert("cwd".to_string(), Value::String(ws_str));
+        }
+        if !repo_key.is_empty() {
+            obj.insert("repo_key".to_string(), Value::String(repo_key));
+        }
+    }
+
+    let url = format!("{}/v1/agent/sessions/register", gateway_url);
+    let (status, resp_val) = post_gateway_json(&client, &gateway_url, &url, &body).await?;
+    if !(200..300).contains(&status) {
+        return Err(start_refusal_text(status, &resp_val));
+    }
+
+    let session_id = resp_val
+        .get("session_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Gateway register response missing session_id".to_string())?
+        .to_string();
+    let requested_label = req
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let label = resp_val
+        .get("label")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or(requested_label);
+    if let Some(ref lbl) = label {
+        remember_session_label(&session_id, lbl);
+    }
+    let project_id = resp_val
+        .get("project_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| req.project_id.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from));
+    let registered = resp_val
+        .get("registered")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+
+    Ok(RegisterAgentSessionResponse {
+        session_id,
+        project_id,
+        label,
+        registered,
+    })
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn start_agent_turn(
     app: AppHandle,
@@ -1329,7 +1707,7 @@ pub async fn start_agent_turn(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("desktop");
+        .unwrap_or_else(|| crate::gateway::runtime_surface());
     let mut body = json!({
         "user_id": imperal_id,
         "task": composed_task,
@@ -1340,6 +1718,31 @@ pub async fn start_agent_turn(
     });
 
     if let Some(obj) = body.as_object_mut() {
+        if let Some(sid) = req
+            .session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            obj.insert("session_id".to_string(), Value::String(sid.to_string()));
+        }
+        if let Some(pid) = req
+            .project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            obj.insert("project_id".to_string(), Value::String(pid.to_string()));
+        }
+        if let Some(lbl) = req
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            obj.insert("label".to_string(), Value::String(lbl.to_string()));
+        }
+        insert_device_meta(obj, Some(&ws_str), Some(&repo_key));
         if let Some(cid) = req
             .conversation_id
             .as_deref()
@@ -1391,6 +1794,9 @@ pub async fn start_agent_turn(
         .and_then(|v| v.as_str())
         .ok_or_else(|| "Gateway response missing session_id".to_string())?
         .to_string();
+    if let Some(lbl) = req.label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        remember_session_label(&session_id, lbl);
+    }
     let start_id = resp_val
         .get("last_id")
         .and_then(|v| v.as_str())
@@ -1422,7 +1828,7 @@ pub async fn start_agent_turn(
         // the folder's runner stays the same for the whole turn: a new set is taken in only between turns (the
         // executor keeps what the agent saw of each file for the turn); ended or stopped, the hold goes with it
         let _turn = crate::tools_runner::turn_runs(&ws_clone);
-        run_sse_loop(
+        let was_revoked = run_sse_loop(
             app_clone.clone(),
             client.clone(),
             gw_clone.clone(),
@@ -1432,6 +1838,9 @@ pub async fn start_agent_turn(
             ws_clone,
             mode_clone,
             marathon,
+            None,
+            None,
+            false,
         )
         .await;
 
@@ -1439,7 +1848,9 @@ pub async fn start_agent_turn(
             runs.remove(&sid_clone);
         }
         // Gap #3: keep polling pending-steer in the background for late finals and attach hints while idle
-        spawn_idle_poller(app_clone, client, gw_clone, sid_clone);
+        if !was_revoked {
+            spawn_idle_poller(app_clone, client, gw_clone, sid_clone);
+        }
     });
 
     if let Ok(mut runs) = active_runs().lock() {
@@ -1498,7 +1909,10 @@ async fn run_sse_loop(
     workspace_root: String,
     mode: Arc<std::sync::RwLock<String>>,
     marathon: bool,
-) {
+    owner_id: Option<String>,
+    project_id: Option<String>,
+    observe: bool,
+) -> bool {
     let mut client = client;
     let mut last_id = initial_last_id;
     let req_cache: Arc<Mutex<ReqCache>> = Arc::new(Mutex::new(ReqCache::default()));
@@ -1509,7 +1923,14 @@ async fn run_sse_loop(
     let io_lock = Arc::new(RwLock::new(()));
     let mut child_tasks = AbortTasksOnDrop::new();
     let mut backoff_ms = 1000u64;
-    let stream_url = format!("{}/v1/agent/sessions/{}/stream", gateway_url, session_id);
+    let mut was_revoked = false;
+    let stream_url = build_agent_stream_url(
+        &gateway_url,
+        &session_id,
+        owner_id.as_deref(),
+        project_id.as_deref(),
+        observe,
+    );
 
     emit_agent_frame(
         &app,
@@ -1590,6 +2011,7 @@ async fn run_sse_loop(
         // back after a cut: the stream replays from Last-Event-ID, so nothing said while away is lost
         let mut buffer = String::new();
         let mut current_id: Option<String> = None;
+        let mut current_event: Option<String> = None;
         let mut data_lines: Vec<String> = Vec::new();
 
         // a stream that sends nothing for STREAM_IDLE_SECS is taken as dead (half-open after sleep or a Wi-Fi
@@ -1606,13 +2028,55 @@ async fn run_sse_loop(
 
                 if line.is_empty() {
                     let eid = current_id.take().unwrap_or_default();
+                    let sse_ev = current_event.take();
                     if !eid.is_empty() {
                         last_id = eid.clone();
                     }
-                    if !data_lines.is_empty() {
+                    if !data_lines.is_empty() || sse_ev.is_some() {
                         let raw = data_lines.join("\n");
                         data_lines.clear();
-                        if let Ok(mut frame) = serde_json::from_str::<Value>(&raw) {
+                        let parsed = if raw.trim().is_empty() {
+                            Ok(json!({}))
+                        } else {
+                            serde_json::from_str::<Value>(&raw)
+                        };
+                        if let Ok(mut frame) = parsed {
+                            if let Some(rev_ev) =
+                                agent_stream_revocation_event(sse_ev.as_deref(), &frame)
+                            {
+                                let reason = frame
+                                    .get("reason")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or(rev_ev.as_str())
+                                    .to_string();
+                                emit_agent_frame(
+                                    &app,
+                                    json!({
+                                        "session_id": session_id,
+                                        "type": rev_ev,
+                                        "revoked": true,
+                                        "reason": reason,
+                                        "data": frame,
+                                    }),
+                                    &session_id,
+                                );
+                                if rev_ev == "session_revoked" {
+                                    let _ = app.emit(
+                                        "hub_stream_revoked",
+                                        json!({
+                                            "event": rev_ev,
+                                            "reason": reason,
+                                            "data": frame,
+                                        }),
+                                    );
+                                    crate::keychain::clear_credentials_local_only(&reason).await;
+                                }
+                                was_revoked = true;
+                                break 'outer;
+                            }
+                            if raw.trim().is_empty() {
+                                continue;
+                            }
                             // K2: a late final is acked as "final.<its stream id>" -- the frame carries the id
                             if let (false, Some(obj)) = (eid.is_empty(), frame.as_object_mut()) {
                                 obj.entry("_sse_id".to_string()).or_insert(Value::String(eid.clone()));
@@ -1646,6 +2110,8 @@ async fn run_sse_loop(
 
                 if let Some(rest) = line.strip_prefix("id:") {
                     current_id = Some(rest.trim().to_string());
+                } else if let Some(rest) = line.strip_prefix("event:") {
+                    current_event = Some(rest.trim().to_string());
                 } else if let Some(rest) = line.strip_prefix("data:") {
                     data_lines.push(rest.trim_start().to_string());
                 }
@@ -1662,16 +2128,20 @@ async fn run_sse_loop(
     }
 
     // a final that came after this window had stopped reading waits in the inbox: draw it once now
-    drain_late_answers(&app, &client, &gateway_url, &session_id).await;
+    if !was_revoked {
+        drain_late_answers(&app, &client, &gateway_url, &session_id).await;
+    }
 
     emit_agent_frame(
         &app,
         json!({
             "session_id": session_id,
             "type": "stream_ended",
+            "revoked": was_revoked,
         }),
         &session_id,
     );
+    was_revoked
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2032,7 +2502,7 @@ async fn handle_stream_frame(
 
         "marathon_complete" | "marathon_paused" => true,
         // another window took this session (gateway executor lease): this one stops reading, quietly
-        "superseded" => true,
+        "superseded" | "access_revoked" | "session_revoked" | "stream_revoked" => true,
         "final" => {
             let stopped = frame.get("stopped").and_then(|v| v.as_bool()).unwrap_or(false);
             final_ends_run(marathon, stopped)
@@ -2112,12 +2582,26 @@ pub async fn attach_agent_session(
     let ws_clone = ws_str.clone();
     let mode_cell = Arc::new(std::sync::RwLock::new(mode));
     let mode_clone = Arc::clone(&mode_cell);
+    let owner_id_clone = req
+        .owner_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let project_id_clone = req
+        .project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let observe = req.observe.unwrap_or(false);
 
     let handle = tokio::spawn(async move {
         // the folder's runner stays the same for the whole turn: a new set is taken in only between turns (the
         // executor keeps what the agent saw of each file for the turn); ended or stopped, the hold goes with it
         let _turn = crate::tools_runner::turn_runs(&ws_clone);
-        run_sse_loop(
+        let is_shared_observe = observe || owner_id_clone.is_some();
+        let was_revoked = run_sse_loop(
             app_clone.clone(),
             client.clone(),
             gw_clone.clone(),
@@ -2127,13 +2611,18 @@ pub async fn attach_agent_session(
             ws_clone,
             mode_clone,
             marathon,
+            owner_id_clone,
+            project_id_clone,
+            observe,
         )
         .await;
 
         if let Ok(mut runs) = active_runs().lock() {
             runs.remove(&sid_clone);
         }
-        spawn_idle_poller(app_clone, client, gw_clone, sid_clone);
+        if !was_revoked && !is_shared_observe {
+            spawn_idle_poller(app_clone, client, gw_clone, sid_clone);
+        }
     });
 
     if let Ok(mut runs) = active_runs().lock() {
@@ -2322,6 +2811,66 @@ pub async fn set_agent_tier(
     let url = format!("{}/v1/agent/sessions/{}/tier", gw, sid);
     let (status, _) = post_gateway_json(&client, &gw, &url, &json!({ "tier": tier })).await?;
     Ok((200..300).contains(&status))
+}
+
+/// Syncs a coding/agent session's canonical display label via the authoritative gateway route
+/// `PATCH /v1/agent/sessions/{session_id}/label` (`{"label": "<1..64 chars>"}`) so every
+/// surface (Mac, Linux, Mobile, Web) converges immediately with anti-clobber protection.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_agent_session_label(
+    session_id: Option<String>,
+    run_id: Option<String>,
+    label: String,
+) -> Result<bool, String> {
+    let sid = session_id.or(run_id).unwrap_or_default();
+    let sid = sid.trim().to_string();
+    if sid.is_empty() {
+        return Ok(false);
+    }
+    // Mirror gateway `sanitize_label`: strip control chars, collapse whitespace, enforce 64-char ceiling.
+    let collapsed: String = label
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let clean: String = collapsed.chars().take(64).collect();
+    if clean.is_empty() {
+        return Ok(false);
+    }
+    remember_session_label(&sid, &clean);
+    let settings = settings_store::load_settings_sync();
+    let (gw, _) = run_endpoint(&sid, &settings.gateway_url);
+    if crate::gateway::ensure_signed_in(&gw).await.is_err() {
+        return Ok(false);
+    }
+    let client = crate::gateway::http_client_with_timeout(10)?;
+    let url = format!("{}/v1/agent/sessions/{}/label", gw, sid);
+    let body = json!({ "label": clean });
+    let resp = crate::gateway::send_authed_infallible(&gw, || {
+        client
+            .patch(&url)
+            .header("Accept", "application/json")
+            .json(&body)
+    })
+    .await;
+    if let Ok(r) = resp {
+        if r.status().is_success() {
+            if let Ok(v) = r.json::<Value>().await {
+                if let Some(server_label) = v
+                    .get("label")
+                    .and_then(|x| x.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    remember_session_label(&sid, server_label);
+                }
+            }
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -2729,5 +3278,46 @@ mod tests {
         assert!(!WakeDetector::check_delta(Duration::from_secs(5), Duration::from_secs(5)));
         assert!(!WakeDetector::check_delta(Duration::from_secs(5), Duration::from_secs(12)));
         assert!(WakeDetector::check_delta(Duration::from_secs(2), Duration::from_secs(25)));
+    }
+
+    #[test]
+    fn test_build_agent_stream_url_supports_owner_project_and_observe_header_only_auth() {
+        let own = build_agent_stream_url("https://api.imperal.io/", "sess_1", None, None, false);
+        assert_eq!(own, "https://api.imperal.io/v1/agent/sessions/sess_1/stream");
+
+        let shared = build_agent_stream_url(
+            "https://api.imperal.io",
+            "sess_shared",
+            Some("imp_u_owner"),
+            Some("proj_abc"),
+            true,
+        );
+        assert_eq!(
+            shared,
+            "https://api.imperal.io/v1/agent/sessions/sess_shared/stream?owner_id=imp_u_owner&project_id=proj_abc&observe=true"
+        );
+        assert!(!shared.contains("token="));
+        assert!(!shared.contains("proof="));
+    }
+
+    #[test]
+    fn test_agent_stream_revocation_event_detects_header_and_body() {
+        assert_eq!(
+            agent_stream_revocation_event(Some("access_revoked"), &json!({})).as_deref(),
+            Some("access_revoked")
+        );
+        assert_eq!(
+            agent_stream_revocation_event(Some("session_revoked"), &json!({})).as_deref(),
+            Some("session_revoked")
+        );
+        assert_eq!(
+            agent_stream_revocation_event(Some("stream_revoked"), &json!({})).as_deref(),
+            Some("stream_revoked")
+        );
+        assert_eq!(
+            agent_stream_revocation_event(None, &json!({"type": "stream_revoked"})).as_deref(),
+            Some("stream_revoked")
+        );
+        assert!(agent_stream_revocation_event(Some("message"), &json!({"type": "thinking"})).is_none());
     }
 }

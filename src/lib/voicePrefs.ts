@@ -16,7 +16,12 @@ export interface AccountVoice {
 
 /** PURE. The account's voice fields, when the gateway has them. */
 export function readAccountVoice(settings: Record<string, unknown> | null | undefined): AccountVoice {
-  const s = settings ?? {};
+  const root = settings ?? {};
+  const nested =
+    root.settings && typeof root.settings === 'object' && !Array.isArray(root.settings)
+      ? (root.settings as Record<string, unknown>)
+      : null;
+  const s = nested ? { ...root, ...nested } : root;
   const out: AccountVoice = {};
   const mode = String(s.voice_reply_mode ?? '').toLowerCase();
   if (mode === 'off' || mode === 'always' || mode === 'when_spoken') out.reply_mode = mode;

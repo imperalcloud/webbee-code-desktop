@@ -286,8 +286,56 @@ export function greetNameOf(attrs: Record<string, unknown> | undefined): string 
   return typeof attrs?.display_name === 'string' ? attrs.display_name.trim() : '';
 }
 
+export type AdminOnlyRouteKey = 'tasks/active' | 'agencies' | 'roles';
+
+/** True only when the loaded user profile explicitly carries `role === 'admin'`. */
+export function isAdminUser(user?: { role?: string } | UserAccount | null): boolean {
+  const role = (user as { role?: unknown } | null | undefined)?.role;
+  return typeof role === 'string' && role.trim().toLowerCase() === 'admin';
+}
+
 class ApiClient {
   private baseUrl: string = DEFAULT_GATEWAY_URL;
+  private forbiddenAdminRoutes: Set<AdminOnlyRouteKey> = new Set();
+  private lastAuthUserId: string | null = null;
+  private lastAuthRole: string | null = null;
+
+  /**
+   * Clears per-session 403 latches for admin-only endpoints (/v1/tasks/active, /v1/agencies, /v1/roles).
+   * Called on logout, auth termination, or account switch so a new admin session can fetch normally.
+   * When called with the same userId that `getMe()` just confirmed and no explicit role override,
+   * preserves the already-known `lastAuthRole` instead of reopening pre-profile requests.
+   */
+  resetSessionAccessState(nextUserId: string | null = null, nextRole?: string | null): void {
+    const normalizedUid = nextUserId ? nextUserId.trim() || null : null;
+    const normalizedRole =
+      typeof nextRole === 'string' && nextRole.trim() ? nextRole.trim().toLowerCase() : null;
+    if (normalizedUid === null || normalizedUid !== this.lastAuthUserId) {
+      this.forbiddenAdminRoutes.clear();
+      this.lastAuthUserId = normalizedUid;
+      this.lastAuthRole = normalizedRole;
+      return;
+    }
+    if (normalizedRole !== null) {
+      this.lastAuthRole = normalizedRole;
+    }
+  }
+
+  isAdminRouteLatched(route: AdminOnlyRouteKey): boolean {
+    return this.forbiddenAdminRoutes.has(route);
+  }
+
+  latchAdminRouteForbidden(route: AdminOnlyRouteKey): void {
+    this.forbiddenAdminRoutes.add(route);
+  }
+
+  /**
+   * Returns false once /v1/auth/me has confirmed the current user is not an admin.
+   * Before /v1/auth/me completes (`lastAuthRole === null`), callers must still gate on `isAdminUser(user)`.
+   */
+  canCallAdminRoutes(): boolean {
+    return this.lastAuthRole === null || this.lastAuthRole === 'admin';
+  }
 
   setBaseUrl(url: string) {
     const trimmed = url.trim().replace(/\/+$/, '');
@@ -464,6 +512,151 @@ class ApiClient {
     return { status: 'error', pending: false, error: errCode || `HTTP ${response.status}` };
   }
 
+  /**
+   * Sends a Zero-Trust email recovery verification code for a pending login approval
+   * (`POST /v1/auth/login/recovery/send`).
+   */
+  async sendLoginRecoveryCode(
+    approvalToken: string,
+    deviceId?: string | null
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    email_masked?: string;
+    expires_in?: number;
+    cooldown?: number;
+    retry_after?: number;
+    attempts_remaining?: number;
+    message?: string;
+    code?: string;
+  }> {
+    const cleanToken = approvalToken.trim();
+    if (!cleanToken) {
+      return { ok: false, status: 400, code: 'invalid_token', message: 'Missing approval_token' };
+    }
+    const body: Record<string, unknown> = { approval_token: cleanToken };
+    const cleanDevice = typeof deviceId === 'string' ? deviceId.trim().slice(0, 128) : '';
+    if (cleanDevice) body.device_id = cleanDevice;
+
+    const response = await gatewayFetch(`${this.baseUrl}/v1/auth/login/recovery/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    const detail = data.detail && typeof data.detail === 'object' ? (data.detail as Record<string, unknown>) : null;
+    if (response.ok) {
+      return {
+        ok: true,
+        status: response.status,
+        email_masked: typeof data.email_masked === 'string' ? data.email_masked : undefined,
+        expires_in: typeof data.expires_in === 'number' ? data.expires_in : undefined,
+        cooldown: typeof data.cooldown === 'number' ? data.cooldown : undefined,
+        attempts_remaining: typeof data.attempts_remaining === 'number' ? data.attempts_remaining : undefined,
+        message: typeof data.message === 'string' ? data.message : undefined,
+      };
+    }
+    return {
+      ok: false,
+      status: response.status,
+      code: String(data.code || detail?.code || data.error || detail?.error || `http_${response.status}`),
+      retry_after:
+        typeof data.retry_after === 'number'
+          ? data.retry_after
+          : typeof detail?.retry_after === 'number'
+            ? detail.retry_after
+            : undefined,
+      message:
+        typeof data.message === 'string'
+          ? data.message
+          : typeof detail?.message === 'string'
+            ? detail.message
+            : typeof data.detail === 'string'
+              ? data.detail
+              : undefined,
+    };
+  }
+
+  /**
+   * Verifies a Zero-Trust email recovery code and issues tokens (`POST /v1/auth/login/recovery/verify`).
+   */
+  async verifyLoginRecoveryCode(
+    approvalToken: string,
+    code: string,
+    opts?: { deviceId?: string | null; revokeIntegrations?: boolean }
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    tokens?: AuthTokenResponse;
+    recovered?: boolean;
+    sessions_revoked?: number;
+    attempts_remaining?: number;
+    code?: string;
+    message?: string;
+  }> {
+    const cleanToken = approvalToken.trim();
+    const cleanCode = code.trim();
+    if (!cleanToken) {
+      return { ok: false, status: 400, code: 'invalid_token', message: 'Missing approval_token' };
+    }
+    if (!cleanCode) {
+      return { ok: false, status: 400, code: 'invalid_code', message: 'Missing recovery code' };
+    }
+    const body: Record<string, unknown> = {
+      approval_token: cleanToken,
+      code: cleanCode,
+      revoke_integrations: Boolean(opts?.revokeIntegrations ?? false),
+    };
+    const cleanDevice = typeof opts?.deviceId === 'string' ? opts.deviceId.trim().slice(0, 128) : '';
+    if (cleanDevice) body.device_id = cleanDevice;
+
+    const response = await gatewayFetch(`${this.baseUrl}/v1/auth/login/recovery/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    const detail = data.detail && typeof data.detail === 'object' ? (data.detail as Record<string, unknown>) : null;
+    if (response.ok) {
+      const accessToken =
+        (typeof data.access_token === 'string' && data.access_token.trim()) ||
+        (typeof data.token === 'string' && data.token.trim()) ||
+        '';
+      return {
+        ok: Boolean(accessToken),
+        status: response.status,
+        tokens: accessToken
+          ? {
+              ...(data as unknown as AuthTokenResponse),
+              access_token: accessToken,
+              refresh_token: typeof data.refresh_token === 'string' ? data.refresh_token : '',
+            }
+          : undefined,
+        recovered: data.recovered === true,
+        sessions_revoked: typeof data.sessions_revoked === 'number' ? data.sessions_revoked : undefined,
+      };
+    }
+    return {
+      ok: false,
+      status: response.status,
+      code: String(data.code || detail?.code || data.error || detail?.error || `http_${response.status}`),
+      attempts_remaining:
+        typeof data.attempts_remaining === 'number'
+          ? data.attempts_remaining
+          : typeof detail?.attempts_remaining === 'number'
+            ? detail.attempts_remaining
+            : undefined,
+      message:
+        typeof data.message === 'string'
+          ? data.message
+          : typeof detail?.message === 'string'
+            ? detail.message
+            : typeof data.detail === 'string'
+              ? data.detail
+              : undefined,
+    };
+  }
+
   async startDeviceFlow(account?: string): Promise<DeviceAuthResponse> {
     const { verifier, challenge } = await this.generatePkce();
     // device pairing step 1: the app says what it is, so its session reads "Webbee Desktop" (not "Terminal")
@@ -537,12 +730,27 @@ class ApiClient {
     }
   }
 
-  /** Marks the bell seen: the same mark the panel writes, so seeing it here clears the badge there too. */
-  async markMyNotificationsSeen(): Promise<void> {
+  /** Marks the bell seen (all or specific notification ids) via canonical POST /v1/me/notifications/seen -> { ok, unseen }. */
+  async markMyNotificationsSeen(ids?: string[]): Promise<{ ok: boolean; unseen?: number }> {
+    const cleanIds = Array.isArray(ids)
+      ? ids.map((id) => (typeof id === 'string' ? id.trim() : '')).filter(Boolean)
+      : [];
     try {
-      await this.request('/v1/me/notifications/seen', { method: 'POST', silent: true });
+      const body = await this.request<{ ok?: boolean; unseen?: number }>('/v1/me/notifications/seen', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cleanIds.length > 0 ? { ids: cleanIds } : {}),
+        silent: true,
+      });
+      return {
+        ok: body?.ok !== false,
+        unseen:
+          typeof body?.unseen === 'number' && Number.isFinite(body.unseen)
+            ? Math.max(0, body.unseen)
+            : undefined,
+      };
     } catch (err) {
-      if (err instanceof ApiRequestError && isDoorMissing(err)) return;
+      if (err instanceof ApiRequestError && isDoorMissing(err)) return { ok: false };
       throw err;
     }
   }
@@ -563,13 +771,16 @@ class ApiClient {
     });
   }
 
-  async getMe(opts?: { silent?: boolean }): Promise<UserAccount> {
+  async getMe(opts?: { silent?: boolean }): Promise<UserAccount & { role?: string }> {
     const me = await this.request<{
       id?: string;
       user_id?: string;
       imperal_id?: string;
       email: string;
       nickname?: string;
+      role?: string;
+      roles?: string[];
+      is_admin?: boolean;
       plan?: string;
       plan_status?: string;
       plan_renews?: string;
@@ -579,6 +790,20 @@ class ApiClient {
     }>('/v1/auth/me', { silent: opts?.silent });
 
     const uid = me.user_id || me.imperal_id || me.id || '';
+    const normalizedRole =
+      typeof me.role === 'string' && me.role.trim()
+        ? me.role.trim().toLowerCase()
+        : Array.isArray(me.roles) &&
+            me.roles.some((r) => typeof r === 'string' && r.trim().toLowerCase() === 'admin')
+          ? 'admin'
+          : me.is_admin === true
+            ? 'admin'
+            : undefined;
+
+    if (uid && uid !== this.lastAuthUserId) {
+      this.resetSessionAccessState(uid);
+    }
+    this.lastAuthRole = normalizedRole ?? 'user';
 
     return {
       signed_in: true,
@@ -587,6 +812,7 @@ class ApiClient {
       id: uid,
       email: me.email || '',
       nickname: me.nickname || me.email?.split('@')[0] || 'User',
+      ...(normalizedRole ? { role: normalizedRole } : {}),
       plan: me.plan || 'free',
       plan_status: me.plan_status || 'active',
       plan_renews: me.plan_renews,
@@ -709,20 +935,10 @@ class ApiClient {
     if (cleanPid) {
       body.project_id = cleanPid;
     }
-    try {
-      return await this.request('/v1/conversations', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
-    } catch (err) {
-      if (cleanPid && err instanceof ApiRequestError && err.status === 422) {
-        return this.request('/v1/conversations', {
-          method: 'POST',
-          body: JSON.stringify({ title, primary_surface: getClientSurface() }),
-        });
-      }
-      throw err;
-    }
+    return this.request('/v1/conversations', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   }
 
   async sendChatMessage(params: {
@@ -730,14 +946,22 @@ class ApiClient {
     conversation_id?: string;
     owner_id?: string;
     ext_id?: string;
+    client_msg_id?: string;
     attachments?: unknown[];
     voice_mode?: 'off' | 'live';
   }): Promise<{
     ok: boolean;
+    conversation_id?: string;
     message_id?: string;
+    user_message_id?: string;
     assistant_message_id?: string;
+    client_msg_id?: string | null;
+    user_seq?: number | null;
+    assistant_seq?: number | null;
     workflow_id?: string;
     surface?: string;
+    owner_id?: string | null;
+    acting_as?: string | null;
     ts?: unknown;
   }> {
     const cleanText = String(params.text ?? '').trim();
@@ -752,6 +976,10 @@ class ApiClient {
     const cid = typeof params.conversation_id === 'string' ? params.conversation_id.trim() : '';
     if (cid && /^[A-Za-z0-9_-]{1,128}$/.test(cid)) {
       body.conversation_id = cid;
+    }
+    const cmid = typeof params.client_msg_id === 'string' ? params.client_msg_id.trim() : '';
+    if (cmid && /^[A-Za-z0-9_.:-]{1,128}$/.test(cmid)) {
+      body.client_msg_id = cmid;
     }
     const oid = typeof params.owner_id === 'string' ? params.owner_id.trim() : '';
     const hasOwner = Boolean(oid && /^[A-Za-z0-9_-]{1,128}$/.test(oid));
@@ -829,6 +1057,50 @@ class ApiClient {
 
   async getChatMessages(limit: number = 50): Promise<Record<string, unknown>> {
     return this.request(`/v1/chat/messages?limit=${encodeURIComponent(String(limit))}`);
+  }
+
+  /**
+   * Incremental catch-up / history read for a specific conversation:
+   * `GET /v1/conversations/{conversation_id}/messages?limit=...&after_seq=...&before_seq=...&owner_id=...`
+   */
+  async getConversationMessages(
+    conversationId: string,
+    opts?: {
+      limit?: number;
+      after_seq?: number;
+      before_seq?: number;
+      owner_id?: string | null;
+      silent?: boolean;
+    }
+  ): Promise<Array<Record<string, unknown>>> {
+    const cid = conversationId.trim();
+    if (!cid || !/^[A-Za-z0-9_-]{1,128}$/.test(cid)) {
+      throw new Error('Invalid conversation_id');
+    }
+    const params = new URLSearchParams();
+    const limit = Math.max(1, Math.min(500, Math.floor(opts?.limit ?? 100)));
+    params.set('limit', String(limit));
+    if (typeof opts?.after_seq === 'number' && opts.after_seq > 0) {
+      params.set('after_seq', String(Math.floor(opts.after_seq)));
+    }
+    if (typeof opts?.before_seq === 'number' && opts.before_seq > 0) {
+      params.set('before_seq', String(Math.floor(opts.before_seq)));
+    }
+    const oid = typeof opts?.owner_id === 'string' ? opts.owner_id.trim() : '';
+    if (oid && /^[A-Za-z0-9_-]{1,128}$/.test(oid)) {
+      params.set('owner_id', oid);
+    }
+    const raw = await this.request<unknown>(
+      `/v1/conversations/${encodeURIComponent(cid)}/messages?${params.toString()}`,
+      { silent: opts?.silent }
+    );
+    if (Array.isArray(raw)) return raw as Array<Record<string, unknown>>;
+    if (raw && typeof raw === 'object') {
+      const obj = raw as Record<string, unknown>;
+      const list = obj.messages ?? obj.items ?? obj.data;
+      if (Array.isArray(list)) return list as Array<Record<string, unknown>>;
+    }
+    return [];
   }
 
   async streamChatTurn(
@@ -1122,6 +1394,120 @@ class ApiClient {
     return Boolean(res?.ok);
   }
 
+  /**
+   * Syncs an agent session's canonical display label via `PATCH /v1/agent/sessions/{session_id}/label`
+   * (`SessionLabelPatch`: `{ label: 1..64 printable chars }`) so all surfaces converge immediately.
+   */
+  async setAgentSessionLabel(
+    sessionId: string,
+    label: string
+  ): Promise<{ ok: boolean; session_id: string; label: string; vault_synced?: boolean }> {
+    const sid = sessionId.trim();
+    if (!sid) {
+      throw new Error('session_id is required');
+    }
+    const cleanLabel = label
+      .replace(/[\u0000-\u001F\u007F]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 64);
+    if (!cleanLabel) {
+      throw new Error('label must contain non-empty printable text');
+    }
+    const res = await this.request<{
+      ok?: boolean;
+      session_id?: string;
+      label?: string;
+      vault_synced?: boolean;
+    }>(`/v1/agent/sessions/${encodeURIComponent(sid)}/label`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: cleanLabel }),
+      silent: true,
+    });
+    return {
+      ok: Boolean(res?.ok ?? true),
+      session_id: typeof res?.session_id === 'string' && res.session_id.trim() ? res.session_id.trim() : sid,
+      label: typeof res?.label === 'string' && res.label.trim() ? res.label.trim() : cleanLabel,
+      ...(typeof res?.vault_synced === 'boolean' ? { vault_synced: res.vault_synced } : {}),
+    };
+  }
+
+  /**
+   * Register a local/desktop agent session on the gateway BEFORE its first turn
+   * (`POST /v1/agent/sessions` with `register_only: true`, Coworking & Sharing v2)
+   * so `POST /v1/shares` immediately accepts it without 403/409 and without starting a turn.
+   */
+  async registerAgentSession(input: {
+    session_id?: string | null;
+    project_id?: string | null;
+    label?: string | null;
+    surface?: string | null;
+    slot?: string | null;
+    device_id?: string | null;
+    machine_id?: string | null;
+    host?: string | null;
+    device_name?: string | null;
+    device_kind?: string | null;
+    cwd?: string | null;
+    repo_key?: string | null;
+    goal?: string | null;
+  }): Promise<{
+    ok: boolean;
+    session_id: string | null;
+    project_id?: string | null;
+    label?: string | null;
+    registered: boolean;
+  }> {
+    try {
+      // Strictly canonical RegisterSessionRequest keys (OpenAPI POST /v1/agent/sessions/register).
+      const payload: Record<string, unknown> = {
+        surface: input.surface || getClientSurface(),
+      };
+      for (const k of [
+        'session_id',
+        'project_id',
+        'label',
+        'slot',
+        'device_id',
+        'machine_id',
+        'host',
+        'device_name',
+        'device_kind',
+        'cwd',
+        'repo_key',
+        'goal',
+      ] as const) {
+        const v = input[k];
+        if (typeof v === 'string' && v.trim()) payload[k] = v.trim();
+      }
+      const res = await this.request<{
+        session_id?: string;
+        project_id?: string | null;
+        label?: string | null;
+        registered?: boolean;
+      }>('/v1/agent/sessions/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        silent: true,
+      });
+      const sid = typeof res?.session_id === 'string' && res.session_id.trim() ? res.session_id.trim() : null;
+      const requestedLabel = typeof input.label === 'string' && input.label.trim() ? input.label.trim() : null;
+      const resolvedLabel =
+        (typeof res?.label === 'string' && res.label.trim() ? res.label.trim() : null) || requestedLabel;
+      return {
+        ok: Boolean(sid),
+        session_id: sid,
+        project_id: typeof res?.project_id === 'string' ? res.project_id : null,
+        label: resolvedLabel,
+        registered: Boolean(res?.registered ?? sid),
+      };
+    } catch {
+      return { ok: false, session_id: null, registered: false };
+    }
+  }
+
   /** Takes back a message the running agent has not picked up yet (POST /v1/agent/sessions/{id}/drop). */
   async dropAgentMessage(sessionId: string, steerIid: string): Promise<boolean> {
     const res = await this.request<{ ok?: boolean }>(`/v1/agent/sessions/${encodeURIComponent(sessionId)}/drop`, {
@@ -1253,7 +1639,8 @@ class ApiClient {
       }
     }
 
-    const url = `${this.baseUrl}/v1/agent/sessions/${encodeURIComponent(sessionId)}/message`;
+    const steerIid = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const url = `${this.baseUrl}/v1/agent/sessions/${encodeURIComponent(sessionId)}/inject`;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream, application/json',
@@ -1264,7 +1651,7 @@ class ApiClient {
       const response = await gatewayFetch(url, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ message, stream: true }),
+        body: JSON.stringify({ text: message, steer_iid: steerIid }),
         signal,
       });
 
@@ -1493,13 +1880,16 @@ class ApiClient {
     if (lang) qs.set('lang', lang);
     if (includeAll) qs.set('all', 'true');
     const data = await this.request<
-      MarketplaceCategoryCount[] | { categories?: MarketplaceCategoryCount[] }
+      | MarketplaceCategoryCount[]
+      | { categories?: MarketplaceCategoryCount[]; all_categories?: MarketplaceCategoryCount[] }
     >(`/v1/marketplace/categories?${qs.toString()}`);
     const list = Array.isArray(data)
       ? data
       : Array.isArray(data.categories)
         ? data.categories
-        : [];
+        : Array.isArray(data.all_categories)
+          ? data.all_categories
+          : [];
     return filterMarketplaceCategories(list);
   }
 
@@ -1567,7 +1957,6 @@ class ApiClient {
     }
     const payload: Record<string, unknown> = {
       function: fnOrAction,
-      action: fnOrAction,
       params,
     };
     if (resolvedUserId) {
@@ -1631,13 +2020,20 @@ class ApiClient {
     return this.request('/v1/voice/voices');
   }
 
-  async getVoiceReplyPref(): Promise<{ reply_mode: string; voice?: string }> {
+  async getVoiceReplyPref(): Promise<{ reply_mode: string; voice_reply_mode?: 'off' | 'always' | 'when_spoken' | string; voice?: string }> {
     return this.request('/v1/voice/reply-pref');
   }
 
-  async setVoiceReplyPref(replyMode: string, _voice?: string): Promise<{ reply_mode: string; voice?: string }> {
-    // Gateway VALID_MODES = ("on", "off") — anything else is silently coerced to "off".
-    const gatewayMode = replyMode.trim().toLowerCase() === 'off' ? 'off' : 'on';
+  async setVoiceReplyPref(
+    replyMode: string,
+    _voice?: string
+  ): Promise<{ reply_mode: string; voice_reply_mode?: 'off' | 'always' | 'when_spoken' | string; voice?: string }> {
+    // Gateway PUT /v1/voice/reply-pref accepts on | off | always | when_spoken ("on" aliases "always").
+    const normalized = replyMode.trim().toLowerCase();
+    const gatewayMode =
+      normalized === 'off' || normalized === 'on' || normalized === 'always' || normalized === 'when_spoken'
+        ? normalized
+        : 'off';
     return this.request('/v1/voice/reply-pref', {
       method: 'PUT',
       body: JSON.stringify({ mode: gatewayMode }),
@@ -1771,9 +2167,16 @@ class ApiClient {
     conversationId: string,
     patch: { title?: string; pinned?: boolean; archived?: boolean; project_id?: string | null }
   ): Promise<unknown> {
+    const payload: Record<string, unknown> = {};
+    if (patch.title !== undefined) payload.title = patch.title;
+    if (patch.pinned !== undefined) payload.pinned = patch.pinned;
+    if (patch.archived !== undefined) payload.archived = patch.archived;
+    if (patch.project_id !== undefined) {
+      payload.project_id = patch.project_id === null ? '' : patch.project_id;
+    }
     return this.request(`/v1/conversations/${encodeURIComponent(conversationId)}`, {
       method: 'PATCH',
-      body: JSON.stringify(patch),
+      body: JSON.stringify(payload),
     });
   }
 
@@ -2040,13 +2443,20 @@ class ApiClient {
         .filter((x): x is NonNullable<typeof x> => x !== null);
     };
 
+    if (this.isAdminRouteLatched('tasks/active') || !this.canCallAdminRoutes()) {
+      return [];
+    }
+
     try {
       const raw = await this.request<unknown>('/v1/tasks/active', {
         method: 'GET',
         silent: opts?.silent,
       });
       return parseTasks(raw);
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 403) {
+        this.latchAdminRouteForbidden('tasks/active');
+      }
       return [];
     }
   }
@@ -2306,11 +2716,13 @@ class ApiClient {
   }
 
   async clearStoredCredentials(): Promise<void> {
+    this.resetSessionAccessState(null);
     const { invokeCommand } = await import('./bridge');
     await invokeCommand('clear_credentials');
   }
 
   async logout(): Promise<void> {
+    this.resetSessionAccessState(null);
     await this.clearStoredCredentials();
   }
 
@@ -2361,13 +2773,14 @@ class ApiClient {
     return normalized.sort((a, b) => Number(Boolean(b.is_current)) - Number(Boolean(a.is_current)));
   }
 
-  async revokeAuthSession(sessionId: string): Promise<{ ok: boolean; session_id: string }> {
+  async revokeAuthSession(sessionId: string): Promise<{ ok: boolean; session_id: string; status?: string }> {
     const id = sessionId.trim();
-    const res = await this.request<{ ok?: boolean; session_id?: string }>(
+    const res = await this.request<{ ok?: boolean; status?: string; session_id?: string }>(
       `/v1/auth/sessions/${encodeURIComponent(id)}/revoke`,
       { method: 'POST' }
     );
-    return { ok: res?.ok !== false, session_id: res?.session_id || id };
+    const ok = typeof res?.ok === 'boolean' ? res.ok : res?.status ? res.status === 'revoked' : true;
+    return { ok, session_id: res?.session_id || id, ...(res?.status ? { status: res.status } : {}) };
   }
 
   async revokeOtherAuthSessions(): Promise<{ ok: boolean; revoked_count?: number }> {
@@ -2552,6 +2965,7 @@ class ApiClient {
     right: string;
     constraints?: Record<string, unknown> | null;
     expires_at?: string | null;
+    owner_id?: string | null;
   }): Promise<{
     ok: boolean;
     status: number;
@@ -2678,31 +3092,53 @@ class ApiClient {
   }
 
   async listAgencies(opts?: { silent?: boolean }): Promise<Array<Record<string, unknown>>> {
-    const body = await this.request<unknown>('/v1/agencies', {
-      method: 'GET',
-      silent: opts?.silent,
-    });
-    if (Array.isArray(body)) return body as Array<Record<string, unknown>>;
-    if (body && typeof body === 'object') {
-      const obj = body as Record<string, unknown>;
-      if (Array.isArray(obj.agencies)) return obj.agencies as Array<Record<string, unknown>>;
-      if (Array.isArray(obj.items)) return obj.items as Array<Record<string, unknown>>;
+    if (this.isAdminRouteLatched('agencies') || !this.canCallAdminRoutes()) {
+      return [];
     }
-    return [];
+    try {
+      const body = await this.request<unknown>('/v1/agencies', {
+        method: 'GET',
+        silent: opts?.silent,
+      });
+      if (Array.isArray(body)) return body as Array<Record<string, unknown>>;
+      if (body && typeof body === 'object') {
+        const obj = body as Record<string, unknown>;
+        if (Array.isArray(obj.agencies)) return obj.agencies as Array<Record<string, unknown>>;
+        if (Array.isArray(obj.items)) return obj.items as Array<Record<string, unknown>>;
+      }
+      return [];
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 403) {
+        this.latchAdminRouteForbidden('agencies');
+        return [];
+      }
+      throw err;
+    }
   }
 
   async listRoles(opts?: { silent?: boolean }): Promise<Array<Record<string, unknown>>> {
-    const body = await this.request<unknown>('/v1/roles', {
-      method: 'GET',
-      silent: opts?.silent,
-    });
-    if (Array.isArray(body)) return body as Array<Record<string, unknown>>;
-    if (body && typeof body === 'object') {
-      const obj = body as Record<string, unknown>;
-      if (Array.isArray(obj.roles)) return obj.roles as Array<Record<string, unknown>>;
-      if (Array.isArray(obj.items)) return obj.items as Array<Record<string, unknown>>;
+    if (this.isAdminRouteLatched('roles') || !this.canCallAdminRoutes()) {
+      return [];
     }
-    return [];
+    try {
+      const body = await this.request<unknown>('/v1/roles', {
+        method: 'GET',
+        silent: opts?.silent,
+      });
+      if (Array.isArray(body)) return body as Array<Record<string, unknown>>;
+      if (body && typeof body === 'object') {
+        const obj = body as Record<string, unknown>;
+        if (Array.isArray(obj.roles)) return obj.roles as Array<Record<string, unknown>>;
+        if (Array.isArray(obj.items)) return obj.items as Array<Record<string, unknown>>;
+      }
+      return [];
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 403) {
+        this.latchAdminRouteForbidden('roles');
+        return [];
+      }
+      throw err;
+    }
   }
 }
 

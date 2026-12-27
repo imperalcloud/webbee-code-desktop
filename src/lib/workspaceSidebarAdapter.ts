@@ -6,7 +6,6 @@
  */
 
 import {
-  isPersonChat,
   type AutomationItem,
   type CloudShareRecord,
   type ConversationInfo,
@@ -17,7 +16,16 @@ import {
   type AgentSessionRuntimeState,
 } from '../features/conversations/agentSessionsStore';
 import type { ChatProject } from '../features/conversations/chatProjectsStore';
-import { resolveAgentCategory, type RichLiveAgent } from './liveAgents';
+import {
+  buildLocalMachineContext,
+  classifyAgentLocation,
+  isPersonalWebbeeChat,
+  isSharedLiveAgent,
+  type LocalMachineContext,
+  type RichLiveAgent,
+} from './liveAgents';
+import { isAccessSharedIn, normalizeResourceAccess, type ResourceAccess } from './accessContract';
+import { resolveEffectiveItemAccess } from './scopedDeletion';
 import { parseRoutineDisplay } from './projectRoutines';
 import {
   WORKSPACE_PROJECT_GROUP_ORDER,
@@ -52,6 +60,10 @@ export interface WorkspaceSidebarAdapterInput {
   unseenItemKeys?: ReadonlySet<string>;
   selection?: WorkspaceSelection | null;
   prefs: WorkspaceSidebarPrefs;
+  /** Local machine identity SSoT so live agents classify deterministically into local / cloud / shared. */
+  localMachineContext?: LocalMachineContext | null;
+  /** Current signed-in user id so own SQLite-hydrated conversations with owner_id === currentUserId are never misclassified as shared_in. */
+  currentUserId?: string | null;
 }
 
 export interface WorkspaceSearchHit {
@@ -225,8 +237,7 @@ function inferProjectMemberCount(
 }
 
 function isNonAgentSharedEntry(live: RichLiveAgent, validProjectIds: ReadonlySet<string>): boolean {
-  const isShared = live.category === 'shared' || live.access?.kind === 'shared';
-  if (!isShared) return false;
+  if (!isSharedLiveAgent(live)) return false;
   const rtype = (
     live.resource_type ||
     (typeof live.limits?.resource_type === 'string' ? live.limits.resource_type : '') ||
@@ -267,6 +278,24 @@ export function buildWorkspaceSidebarModel(
   input: WorkspaceSidebarAdapterInput
 ): WorkspaceSidebarModel {
   const validProjectIds = new Set(input.projects.map((p) => p.id));
+  const projectAccessById = new Map<string, ResourceAccess>();
+  for (const proj of input.projects) {
+    const projRec = asRec(proj);
+    const projAccess = normalizeResourceAccess(
+      {
+        access: projRec.access,
+        owner_id: proj.owner_id ?? undefined,
+        owner_label: readStr(proj, 'owner_label') || undefined,
+        my_role: readStr(proj, 'my_role') || proj.role,
+        my_right: readStr(proj, 'my_right') || undefined,
+        share_id: readStr(proj, 'share_id') || undefined,
+        direction: readStr(proj, 'direction') || undefined,
+        shared: proj.shared,
+      },
+      proj.role && proj.role !== 'owner' ? 'shared_in' : proj.shared ? 'shared_out' : 'own'
+    );
+    projectAccessById.set(proj.id, projAccess);
+  }
   const syntheticProjects = new Map<string, ChatProject>();
   const itemsByProject = new Map<string, Record<WorkspaceItemKind, WorkspaceSidebarItem[]>>();
   for (const p of input.projects) {
@@ -300,17 +329,14 @@ export function buildWorkspaceSidebarModel(
   };
 
   const globalChats: WorkspaceSidebarItem[] = [];
-  const globalAgents: WorkspaceSidebarItem[] = [];
   const globalAutomations: WorkspaceSidebarItem[] = [];
   const globalOrchestra: WorkspaceSidebarItem[] = [];
 
   const pushItem = (item: WorkspaceSidebarItem) => {
     if (item.projectId && itemsByProject.has(item.projectId)) {
       itemsByProject.get(item.projectId)![item.kind].push(item);
-    } else if (item.kind === 'chat') {
+    } else if (item.kind === 'chat' || item.kind === 'agent') {
       globalChats.push(item);
-    } else if (item.kind === 'agent') {
-      globalAgents.push(item);
     } else if (item.kind === 'automation') {
       globalAutomations.push(item);
     } else {
@@ -322,6 +348,38 @@ export function buildWorkspaceSidebarModel(
   const seenAgentIds = new Set<string>();
   const seenAgentTails = new Set<string>();
   const agentConversationIds = new Set<string>();
+
+  // Index live gateway agents by every canonical identifier so local desktop agents
+  // stay 100% in sync with gateway-canonical labels (from /v1/agents/live-sessions)
+  // and gateway-resolved project_id across every machine and surface.
+  const liveAgentByKey = new Map<string, RichLiveAgent>();
+  const indexLiveKey = (raw: string | null | undefined, live: RichLiveAgent) => {
+    const trimmed = (raw || '').trim();
+    if (!trimmed) return;
+    if (!liveAgentByKey.has(trimmed)) liveAgentByKey.set(trimmed, live);
+    const tail = trimmed.split('-').pop() || '';
+    if (tail.length >= 8 && tail !== trimmed && !liveAgentByKey.has(tail)) {
+      liveAgentByKey.set(tail, live);
+    }
+  };
+  for (const live of input.liveAgents || []) {
+    indexLiveKey(readStr(live, 'session_id', 'id'), live);
+    indexLiveKey(readStr(live, 'conversation_id'), live);
+  }
+  const findMatchingLiveAgent = (keys: Array<string | null | undefined>): RichLiveAgent | undefined => {
+    for (const raw of keys) {
+      const trimmed = (raw || '').trim();
+      if (!trimmed) continue;
+      const direct = liveAgentByKey.get(trimmed);
+      if (direct) return direct;
+      const tail = trimmed.split('-').pop() || '';
+      if (tail.length >= 8 && tail !== trimmed) {
+        const byTail = liveAgentByKey.get(tail);
+        if (byTail) return byTail;
+      }
+    }
+    return undefined;
+  };
 
   const rememberAgentId = (rawId: string | null | undefined) => {
     const trimmed = (rawId || '').trim();
@@ -346,9 +404,18 @@ export function buildWorkspaceSidebarModel(
       convTitleById.set(conv.id, conv.title.trim());
     }
   }
+  const localMachineCtx: LocalMachineContext =
+    input.localMachineContext ?? buildLocalMachineContext(null, input.localAgents.map((a) => a.id));
 
   for (const agent of input.localAgents) {
     const cloudId = agentCloudId(agent);
+    const matchedLive = findMatchingLiveAgent([
+      cloudId,
+      agent.remoteSessionId,
+      agent.activeRunId,
+      agent.conversationId,
+      agent.id,
+    ]);
     rememberAgentId(agent.id);
     rememberAgentId(agent.remoteSessionId);
     rememberAgentId(agent.activeRunId);
@@ -357,6 +424,18 @@ export function buildWorkspaceSidebarModel(
       agentConversationIds.add(agent.conversationId);
       rememberAgentId(agent.conversationId);
     }
+    if (matchedLive) {
+      const matchedSid = readStr(matchedLive, 'session_id', 'id');
+      const matchedCid = readStr(matchedLive, 'conversation_id');
+      if (matchedSid) {
+        rememberAgentId(matchedSid);
+        agentConversationIds.add(matchedSid);
+      }
+      if (matchedCid) {
+        rememberAgentId(matchedCid);
+        agentConversationIds.add(matchedCid);
+      }
+    }
 
     const projectId = normalizeProjectId(
       input.agentProjectMap?.[agent.id] ||
@@ -364,13 +443,15 @@ export function buildWorkspaceSidebarModel(
         (agent.remoteSessionId ? input.agentProjectMap?.[agent.remoteSessionId] : undefined) ||
         (agent.activeRunId ? input.agentProjectMap?.[agent.activeRunId] : undefined) ||
         (agent.conversationId ? input.conversationProjectMap?.[agent.conversationId] : undefined) ||
-        readStr(agent, 'projectId', 'project_id'),
+        (cloudId ? input.conversationProjectMap?.[cloudId] : undefined) ||
+        readStr(agent, 'projectId', 'project_id') ||
+        (matchedLive ? readStr(matchedLive, 'project_id') : ''),
       validProjectIds
     );
     const isLocal = Boolean(agent.project?.path || agent.kind === 'local');
-    const isWorking = Boolean(agent.running);
     const hasError = Boolean(readStr(agent, 'lastError', 'error'));
     const hasWaiting = Boolean(agent.pendingConfirm);
+    const isWorking = Boolean(agent.running) && !hasWaiting && !hasError;
     const updatedAtMs = parseTimestampMs(readStr(agent, 'updatedAt', 'createdAt'));
     const sig = updatedAtMs ? String(updatedAtMs) : String(agent.timeline?.length || 0);
     const linkedConvId = agent.conversationId?.trim() || undefined;
@@ -384,11 +465,28 @@ export function buildWorkspaceSidebarModel(
       conversationId: linkedConvId,
     });
 
+    // Prefer the canonical gateway label when synced from /v1/agents/live-sessions
+    // so an agent renamed on another surface (Linux, Mac, Mobile) shows the identical name everywhere.
+    const liveCanonicalLabel = matchedLive ? readStr(matchedLive, 'label') : '';
+    const liveMatchedId = matchedLive ? readStr(matchedLive, 'session_id', 'id') : '';
+    const useLiveLabel =
+      Boolean(liveCanonicalLabel) &&
+      liveCanonicalLabel !== liveMatchedId &&
+      liveCanonicalLabel !== agent.id &&
+      !looksLikeGatewayFallbackTitle(liveCanonicalLabel);
+    const canonicalTitle = (
+      (useLiveLabel ? liveCanonicalLabel : '') ||
+      agent.title ||
+      (matchedLive ? readStr(matchedLive, 'title', 'name') : '') ||
+      agent.project?.name ||
+      'Agent'
+    ).trim();
+
     pushItem({
       id: agent.id,
       kind: 'chat',
       backingKind: 'agent',
-      title: (linkedConvTitle || agent.title || agent.project?.name || 'Agent').trim(),
+      title: (linkedConvTitle || canonicalTitle).trim(),
       projectId,
       working: status.working,
       signal: status.signal,
@@ -396,7 +494,10 @@ export function buildWorkspaceSidebarModel(
       subtitle: agent.project?.name || undefined,
       entityId: agent.id,
       conversationId: linkedConvId,
+      cloudId: cloudId ?? null,
       isLocal,
+      agentGroup: isLocal ? 'local' : 'cloud',
+      isShared: false,
       waitingQuestion: hasWaiting,
       updatedAtMs,
     });
@@ -410,15 +511,19 @@ export function buildWorkspaceSidebarModel(
     // Gateway /v1/agents/live-sessions includes incoming shares of all resource types (project/conversation/account/file):
     // only real agents belong here; shared projects/conversations render in their own sections.
     if (isNonAgentSharedEntry(live, validProjectIds)) continue;
-    // Personal 1-on-1 Webbee chats (web/telegram/ios) belong in Chats, never duplicated as Agents.
-    const cat = resolveAgentCategory(live);
-    if (cat === 'cloud' && isPersonChat(live) && !live.tandem && !live.access) continue;
+    // Personal 1-on-1 Webbee chats (desktop/web/telegram/ios, even with access.kind='own') belong in Chats, never duplicated as Agents.
+    if (isPersonalWebbeeChat(live)) continue;
 
     rememberAgentId(id);
+    agentConversationIds.add(id);
     if (convId) agentConversationIds.add(convId);
 
     const incomingShare = resolveIncomingAgentShare(live, id, input.shares);
-    const rawLivePid = readStr(live, 'project_id');
+    const rawLivePid =
+      readStr(live, 'project_id') ||
+      input.conversationProjectMap?.[id] ||
+      (convId ? input.conversationProjectMap?.[convId] : '') ||
+      '';
     const projectId =
       detectLiveAgentProjectId(
         live,
@@ -426,8 +531,8 @@ export function buildWorkspaceSidebarModel(
         input.agentProjectMap,
         validProjectIds
       ) ||
+      normalizeProjectId(rawLivePid, validProjectIds) ||
       (rawLivePid ? ensurePartialProject(rawLivePid, readStr(live.projectInfo, 'name') || undefined) : null);
-    const isWorking = Boolean(live.busy || live.activity_state === 'working' || live.state === 'work');
     const rawStatus = readStr(live, 'status').toLowerCase();
     const hasError =
       live.state === 'fail' ||
@@ -435,10 +540,30 @@ export function buildWorkspaceSidebarModel(
       rawStatus === 'failed' ||
       rawStatus === 'stopped';
     const hasWaiting = Boolean(
-      live.state === 'wait' ||
+      live.needs_user ||
+        live.activity_state === 'waiting' ||
+        live.activity_state === 'waiting_user' ||
+        live.state === 'wait' ||
+        rawStatus === 'parked' ||
         live.need?.trim() ||
         (live as unknown as Record<string, unknown>).pending_consent
     );
+    // Gateway sets busy=true for BOTH running and parked sessions (live_agents.py:397),
+    // and busy=false + activity_state='idle' for open idle terminals/tabs.
+    // An open idle tab or parked/waiting session must never show as actively working.
+    const isExplicitlyWorking =
+      live.activity_state === 'working' || rawStatus === 'running';
+    const isExplicitlyIdle =
+      live.activity_state === 'idle' ||
+      rawStatus === 'idle' ||
+      rawStatus === 'done' ||
+      live.state === 'idle' ||
+      (live.busy === false && !isExplicitlyWorking);
+    const isWorking =
+      !hasWaiting &&
+      !hasError &&
+      !isExplicitlyIdle &&
+      (isExplicitlyWorking || live.state === 'work' || Boolean(live.busy));
     const updatedAtMs = parseTimestampMs(readStr(live, 'updated_at', 'last_active_at'));
     const sig = updatedAtMs ? String(updatedAtMs) : readStr(live, 'step', 'summary', 'need');
     const status = resolveStatusForItem(input, 'chat', id, {
@@ -458,8 +583,34 @@ export function buildWorkspaceSidebarModel(
       id;
     const ownerHint =
       live.owner_label ||
+      live.access?.owner_label ||
       incomingShare?.granted_by_label ||
       undefined;
+    const loc = classifyAgentLocation(live, localMachineCtx);
+    const rawLiveOwnerId = (live.owner_id || live.access?.owner_id || '').trim();
+    const liveCurrentUserId = (input.currentUserId || '').trim();
+    const liveOwnerIsOther = Boolean(
+      rawLiveOwnerId && (!liveCurrentUserId || rawLiveOwnerId !== liveCurrentUserId)
+    );
+    const liveIsSharedHint = loc.isShared || Boolean(incomingShare) || liveOwnerIsOther;
+    const parentProjAccess = projectId ? projectAccessById.get(projectId) ?? null : null;
+    const normAccess = resolveEffectiveItemAccess({
+      rawItem: {
+        access: live.access,
+        owner_id: live.owner_id ?? incomingShare?.granted_by,
+        owner_label: ownerHint,
+        share_id: live.share_id ?? incomingShare?.id,
+        right: live.access?.right ?? (liveIsSharedHint ? incomingShare?.right : undefined),
+        role: live.access?.role,
+        direction: liveIsSharedHint ? 'incoming' : undefined,
+        shared: liveIsSharedHint,
+      },
+      parentProjectAccess: parentProjAccess,
+      currentUserId: liveCurrentUserId || null,
+      isSharedHint: liveIsSharedHint,
+    });
+    const isSharedIn = loc.isShared || isAccessSharedIn(normAccess);
+    const roleBadge = isSharedIn ? normAccess.role : undefined;
 
     pushItem({
       id,
@@ -472,19 +623,42 @@ export function buildWorkspaceSidebarModel(
       resultSignature: sig || undefined,
       subtitle: live.location_label || live.projectInfo?.name || ownerHint || undefined,
       entityId: id,
-      isLocal: Boolean(live.is_local_device && live.locality === 'local'),
+      cloudId: id,
+      isLocal: loc.isLocal,
+      agentGroup: isSharedIn ? 'shared' : loc.group,
+      isShared: isSharedIn,
+      ownerLabel: isSharedIn ? (normAccess.owner_label || ownerHint || undefined) : undefined,
+      roleBadge,
+      access: normAccess,
       waitingQuestion: hasWaiting,
       updatedAtMs,
     });
   }
 
   // 2. Chats (conversations not already represented by an Agent row)
+  const currentUserId = (input.currentUserId || '').trim();
   for (const conv of input.conversations) {
-    if (!conv.id || agentConversationIds.has(conv.id)) continue;
+    if (!conv.id || agentConversationIds.has(conv.id) || isKnownAgentId(conv.id)) continue;
     const rawConvProjectId = input.conversationProjectMap?.[conv.id] || readStr(conv, 'project_id');
+    const convRec = asRec(conv);
+    const convRawAccess =
+      convRec.access && typeof convRec.access === 'object' && !Array.isArray(convRec.access)
+        ? (convRec.access as Record<string, unknown>)
+        : null;
+    const rawOwnerId = readStr(convRawAccess, 'owner_id') || readStr(conv, 'owner_id');
+    const ownerIsOtherUser = Boolean(rawOwnerId && (!currentUserId || rawOwnerId !== currentUserId));
+    const explicitOwnAccess =
+      typeof convRawAccess?.kind === 'string' &&
+      ['own', 'self', 'owner'].includes(convRawAccess.kind.trim().toLowerCase());
+    const explicitSharedInAccess =
+      typeof convRawAccess?.kind === 'string' &&
+      ['shared_in', 'incoming', 'shared'].includes(convRawAccess.kind.trim().toLowerCase());
     const isIncomingSharedConv =
-      conv.share_summary?.direction === 'incoming' ||
-      Boolean(readStr(conv, 'owner_id', 'via', 'share_id'));
+      !explicitOwnAccess &&
+      (explicitSharedInAccess ||
+        conv.share_summary?.direction === 'incoming' ||
+        Boolean(readStr(conv, 'via', 'share_id')) ||
+        ownerIsOtherUser);
     const projectId =
       normalizeProjectId(rawConvProjectId, validProjectIds) ||
       (isIncomingSharedConv && rawConvProjectId
@@ -507,6 +681,25 @@ export function buildWorkspaceSidebarModel(
       backingKind: 'chat',
     });
 
+    const parentProjAccess = projectId ? projectAccessById.get(projectId) ?? null : null;
+    const convAccess = resolveEffectiveItemAccess({
+      rawItem: {
+        access: convRec.access,
+        owner_id: rawOwnerId || undefined,
+        owner_label: readStr(conv, 'owner_label') || undefined,
+        my_role: readStr(conv, 'my_role', 'role') || undefined,
+        my_right: readStr(conv, 'my_right', 'right') || undefined,
+        share_id: readStr(conv, 'share_id') || undefined,
+        via: readStr(conv, 'via') || undefined,
+        direction: conv.share_summary?.direction ?? (isIncomingSharedConv ? 'incoming' : undefined),
+        shared: conv.share_summary?.shared ?? isIncomingSharedConv,
+      },
+      parentProjectAccess: parentProjAccess,
+      currentUserId: currentUserId || null,
+      isSharedHint: isIncomingSharedConv,
+    });
+    const convIsSharedIn = isIncomingSharedConv || isAccessSharedIn(convAccess);
+
     pushItem({
       id: conv.id,
       kind: 'chat',
@@ -517,6 +710,10 @@ export function buildWorkspaceSidebarModel(
       signal: status.signal,
       resultSignature: sig || undefined,
       entityId: conv.id,
+      isShared: convIsSharedIn,
+      ownerLabel: convIsSharedIn ? convAccess.owner_label || undefined : undefined,
+      roleBadge: convIsSharedIn ? convAccess.role : undefined,
+      access: convAccess,
       updatedAtMs,
     });
   }
@@ -625,6 +822,24 @@ export function buildWorkspaceSidebarModel(
       ...buckets.agent,
       ...buckets.chat.filter((i) => i.backingKind === 'agent'),
     ];
+    const projRec = asRec(proj);
+    const projAccess = normalizeResourceAccess(
+      {
+        access: projRec.access,
+        owner_id: proj.owner_id ?? undefined,
+        owner_label: readStr(proj, 'owner_label') || undefined,
+        my_role: readStr(proj, 'my_role') || proj.role,
+        my_right: readStr(proj, 'my_right') || undefined,
+        share_id: readStr(proj, 'share_id') || undefined,
+        direction: readStr(proj, 'direction') || undefined,
+        shared: proj.shared,
+      },
+      proj.role && proj.role !== 'owner' ? 'shared_in' : proj.shared ? 'shared_out' : 'own'
+    );
+    const isSharedIn =
+      isAccessSharedIn(projAccess) ||
+      readStr(proj, 'direction') === 'incoming' ||
+      Boolean(proj.role && proj.role !== 'owner');
     return {
       id: proj.id,
       name: proj.name,
@@ -632,20 +847,25 @@ export function buildWorkspaceSidebarModel(
       memberCount: inferProjectMemberCount(proj, input.projectMemberCounts),
       groups,
       hasAgent: projectAgents.length > 0,
-      role: proj.role,
-      shared: proj.shared,
+      role: proj.role ?? projAccess.role,
+      shared: Boolean(proj.shared || isSharedIn),
+      isSharedIn,
+      ownerId: proj.owner_id ?? (projAccess.owner_id || null),
+      ownerLabel: readStr(proj, 'owner_label') || projAccess.owner_label || undefined,
+      shareId: readStr(proj, 'share_id') || projAccess.share_id || null,
+      access: projAccess,
     };
   });
 
+  // Sort unified global Chats (chats + agents) by most recently active before applying manual order
+  const sortedGlobalChats = [...globalChats].sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0));
+
   return {
     chats: applyManualOrder(
-      globalChats,
+      sortedGlobalChats,
       input.prefs.manualOrders[makeOrderScopeKey({ type: 'global', kind: 'chat' })]
     ),
-    agents: applyManualOrder(
-      globalAgents,
-      input.prefs.manualOrders[makeOrderScopeKey({ type: 'global', kind: 'agent' })]
-    ),
+    agents: [],
     projects,
     automations: applyManualOrder(
       globalAutomations,

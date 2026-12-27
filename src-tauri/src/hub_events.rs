@@ -17,13 +17,22 @@ fn running() -> &'static Mutex<Option<JoinHandle<()>>> {
     RUNNING.get_or_init(|| Mutex::new(None))
 }
 
-/// The frame the window cares about: action usage_charged with a msg_id.
+/// The frame the window cares about: action usage_charged with a msg_id (or session/conversation id).
 pub(crate) fn usage_charged_of(frame: &Value) -> Option<&Value> {
     if frame.get("action").and_then(Value::as_str) != Some("usage_charged") {
         return None;
     }
     let data = frame.get("data")?;
-    data.get("msg_id").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+    let has_target = data
+        .get("msg_id")
+        .or_else(|| data.get("session_id"))
+        .or_else(|| data.get("conversation_id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .is_some();
+    if !has_target {
+        return None;
+    }
     Some(data)
 }
 
@@ -65,6 +74,43 @@ pub(crate) fn notifications_of(frame: &Value) -> Option<(&str, &Value)> {
     Some((action, frame.get("data").unwrap_or(&Value::Null)))
 }
 
+/// Canonical confirmation resolution notification from `GET /v1/events/stream` (Variant B, OpenAPI sha256=e0d40510dd16):
+/// `scope="hub"`, `action="confirmation.confirmed"` | `"confirmation.cancelled"`, `id=confirmation_id`.
+/// Delivered to owner + `actor_id`; for delegated decisions `data` carries `owner_id`, `decided_by`,
+/// and optional `conversation_id`, `project_id`, `session_id`.
+pub(crate) fn confirmation_event_of(frame: &Value) -> Option<(&str, Value)> {
+    let scope = frame.get("scope").and_then(Value::as_str).unwrap_or("");
+    let action_raw = frame
+        .get("action")
+        .or_else(|| frame.get("type"))
+        .and_then(Value::as_str)?
+        .trim();
+    let canonical = match action_raw {
+        "confirmation.confirmed" | "confirmation.cancelled" => action_raw,
+        _ => return None,
+    };
+    if !scope.is_empty() && scope != "hub" {
+        return None;
+    }
+    let data = frame
+        .get("data")
+        .filter(|v| v.is_object())
+        .unwrap_or(frame);
+    let confirmation_id = data
+        .get("confirmation_id")
+        .or_else(|| frame.get("id"))
+        .or_else(|| data.get("id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let mut out = data.clone();
+    if let Some(obj) = out.as_object_mut() {
+        obj.entry("confirmation_id".to_string())
+            .or_insert_with(|| Value::String(confirmation_id.to_string()));
+    }
+    Some((canonical, out))
+}
+
 /// Canonical wake/poke notification from `GET /v1/events/stream` (gateway 710472f, U816):
 /// emitted when a user or sister pokes/wakes a paused or idle session (`scope="agents", action="poke"`
 /// or `action="agents.poke"` / `type="agents.poke"`). Normalizes `session_id` onto the emitted payload
@@ -99,30 +145,393 @@ pub(crate) fn agent_poke_of(frame: &Value) -> Option<Value> {
     Some(out)
 }
 
-async fn read_once(app: &AppHandle) -> Result<(), String> {
+/// Canonical remote rename notification from `GET /v1/events/stream` (`PATCH /v1/agent/sessions/{session_id}/label`):
+/// emitted as `scope="agents", action="label_updated", data={"session_id", "label", "vault_synced"}`.
+pub(crate) fn agent_label_updated_of(frame: &Value) -> Option<Value> {
+    let scope = frame.get("scope").and_then(Value::as_str);
+    let action = frame.get("action").and_then(Value::as_str);
+    let kind = frame.get("type").and_then(Value::as_str);
+    let is_label = (scope == Some("agents") && action == Some("label_updated"))
+        || action == Some("agents.label_updated")
+        || kind == Some("agents.label_updated");
+    if !is_label {
+        return None;
+    }
+    let data = frame
+        .get("data")
+        .filter(|v| v.is_object())
+        .unwrap_or(frame);
+    let session_id = data
+        .get("session_id")
+        .or_else(|| frame.get("id"))
+        .or_else(|| frame.get("session_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let label = data
+        .get("label")
+        .or_else(|| frame.get("label"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let mut out = data.clone();
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("session_id".to_string(), Value::String(session_id.to_string()));
+        obj.insert("label".to_string(), Value::String(label.to_string()));
+    }
+    Some(out)
+}
+
+/// Canonical live usage update from `GET /v1/events/stream` (`scope="agents", action="usage_updated"`
+/// or flat `type="agents.usage_updated"`): emitted for terminal, MCP, Claude, cloud, and shared agents
+/// so Desktop's metrics counter stays live across every surface without waiting for polling.
+pub(crate) fn agent_usage_updated_of(frame: &Value) -> Option<Value> {
+    let scope = frame.get("scope").and_then(Value::as_str).unwrap_or("");
+    let action_raw = frame
+        .get("action")
+        .or_else(|| frame.get("type"))
+        .and_then(Value::as_str)?
+        .trim();
+    let is_usage = (scope == "agents" && action_raw == "usage_updated")
+        || action_raw == "agents.usage_updated";
+    if !is_usage {
+        return None;
+    }
+    let data = frame
+        .get("data")
+        .filter(|v| v.is_object())
+        .unwrap_or(frame);
+    let session_id = data
+        .get("session_id")
+        .or_else(|| data.get("conversation_id"))
+        .or_else(|| data.get("id"))
+        .or_else(|| frame.get("id"))
+        .or_else(|| frame.get("session_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let mut out = data.clone();
+    if let Some(obj) = out.as_object_mut() {
+        obj.entry("session_id".to_string())
+            .or_insert_with(|| Value::String(session_id.to_string()));
+        if !obj.contains_key("conversation_id") {
+            if let Some(cid) = frame
+                .get("conversation_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                obj.insert("conversation_id".to_string(), Value::String(cid.to_string()));
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Canonical lifecycle/status delta events for live agents from `GET /v1/events/stream`
+/// (`scope="agents"`): `session_upserted`, `status_changed`, `session_removed`,
+/// `session_started`, `session_ended`, `session_updated` (plus flat `agents.*` forms).
+/// Normalizes `session_id` onto the emitted payload so Desktop updates SQLite & UI in real time
+/// without waiting for a polling tick.
+pub(crate) fn agent_lifecycle_event_of(frame: &Value) -> Option<(String, Value)> {
+    let scope = frame.get("scope").and_then(Value::as_str).unwrap_or("");
+    let action_raw = frame
+        .get("action")
+        .or_else(|| frame.get("type"))
+        .and_then(Value::as_str)?
+        .trim();
+    if action_raw.is_empty() {
+        return None;
+    }
+    let bare = action_raw.strip_prefix("agents.").unwrap_or(action_raw);
+    let valid_bare = matches!(
+        bare,
+        "session_upserted"
+            | "status_changed"
+            | "session_removed"
+            | "session_started"
+            | "session_ended"
+            | "session_updated"
+            | "state_changed"
+            | "live_activity"
+            | "tool_activity"
+            | "turn_started"
+            | "turn_completed"
+    );
+    if !valid_bare {
+        return None;
+    }
+    let has_prefix = action_raw.starts_with("agents.");
+    if scope != "agents" && !(scope.is_empty() && has_prefix) {
+        return None;
+    }
+    let data = frame
+        .get("data")
+        .filter(|v| v.is_object())
+        .unwrap_or(frame);
+    let session_id = data
+        .get("session_id")
+        .or_else(|| data.get("conversation_id"))
+        .or_else(|| data.get("id"))
+        .or_else(|| frame.get("session_id"))
+        .or_else(|| frame.get("id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let mut out = data.clone();
+    if let Some(obj) = out.as_object_mut() {
+        obj.entry("session_id".to_string())
+            .or_insert_with(|| Value::String(session_id.to_string()));
+    }
+    Some((bare.to_string(), out))
+}
+
+/// Canonical coworking/sharing realtime event from `GET /v1/events/stream` (Coworking & Sharing v2):
+/// `scope="collab"` with action in:
+/// - `share.created`, `share.accepted`, `share.declined`, `share.updated`, `share.revoked`
+/// - `presence.updated`
+/// Also accepts flat `type="share.*"` / `type="presence.updated"` / `type="collab.*"` frames.
+pub(crate) fn collab_event_of(frame: &Value) -> Option<(String, Value)> {
+    let scope = frame.get("scope").and_then(Value::as_str).unwrap_or("");
+    let action_raw = frame
+        .get("action")
+        .or_else(|| frame.get("type"))
+        .and_then(Value::as_str)?
+        .trim();
+    if action_raw.is_empty() {
+        return None;
+    }
+    let normalized = action_raw.strip_prefix("collab.").unwrap_or(action_raw);
+    let canonical = match normalized {
+        "share.created" | "share.accepted" | "share.declined" | "share.updated" | "share.revoked"
+        | "presence.updated" => normalized.to_string(),
+        "created" | "accepted" | "declined" | "updated" | "revoked" if scope == "collab" => {
+            format!("share.{}", normalized)
+        }
+        _ => return None,
+    };
+    if scope != "collab" && !scope.is_empty() && !action_raw.starts_with("collab.") {
+        return None;
+    }
+    let data = frame
+        .get("data")
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or_else(|| frame.clone());
+    Some((canonical, data))
+}
+
+/// Canonical Realtime Chat Sync v1 Channel A conversation event from `GET /v1/events/stream`
+/// (`sha256=24d93225b7ab`, `GET /v1/events/contract`):
+/// `scope="conversation"` with action in:
+/// - `created`, `updated`, `deleted`, `activated`, `message_created`, `message_delivered`
+/// Also accepts flat `action`/`type` already prefixed with `conversation.`.
+/// Always returns the canonical dotted event name (`conversation.<action>`) and its `data` payload.
+pub(crate) fn conversation_event_of(frame: &Value) -> Option<(String, Value)> {
+    let scope = frame.get("scope").and_then(Value::as_str).unwrap_or("");
+    let action_raw = frame
+        .get("action")
+        .or_else(|| frame.get("type"))
+        .and_then(Value::as_str)?
+        .trim();
+    if action_raw.is_empty() {
+        return None;
+    }
+    let bare = action_raw.strip_prefix("conversation.").unwrap_or(action_raw);
+    let valid_bare = matches!(
+        bare,
+        "created"
+            | "updated"
+            | "deleted"
+            | "activated"
+            | "message_created"
+            | "message_delivered"
+    );
+    if !valid_bare {
+        return None;
+    }
+    let has_prefix = action_raw.starts_with("conversation.");
+    if scope != "conversation" && !(scope.is_empty() && has_prefix) {
+        return None;
+    }
+    let canonical = format!("conversation.{}", bare);
+    let data = frame
+        .get("data")
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or_else(|| frame.clone());
+    Some((canonical, data))
+}
+
+/// Zero-Trust Stream Security canonical revocation SSE event names
+/// (`GET /v1/events/stream`, `/v1/conversations/{id}/events`, `/v1/agent/sessions/{id}/stream`).
+pub(crate) const ZERO_TRUST_REVOCATION_EVENTS: [&str; 3] = [
+    "access_revoked",
+    "session_revoked",
+    "stream_revoked",
+];
+
+/// Detect a Zero-Trust stream revocation signal from either the SSE `event:` header
+/// or the JSON frame's `type`/`action`/`event` field.
+pub(crate) fn revocation_event_of(
+    sse_event: Option<&str>,
+    frame: &Value,
+) -> Option<(String, Value)> {
+    let from_header = sse_event
+        .map(str::trim)
+        .filter(|s| ZERO_TRUST_REVOCATION_EVENTS.contains(s));
+    let from_body = frame
+        .get("type")
+        .or_else(|| frame.get("action"))
+        .or_else(|| frame.get("event"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| ZERO_TRUST_REVOCATION_EVENTS.contains(s));
+    let ev = from_header.or(from_body)?;
+    let data = frame
+        .get("data")
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or_else(|| frame.clone());
+    Some((ev.to_string(), data))
+}
+
+/// Parse an SSE `id:` line per WHATWG EventSource rules (ignoring NUL bytes).
+pub(crate) fn parse_sse_id_line(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("id:")?;
+    let val = rest.strip_prefix(' ').unwrap_or(rest).trim();
+    if val.is_empty() || val.contains('\0') {
+        return None;
+    }
+    Some(val.to_string())
+}
+
+enum HubStreamOutcome {
+    Reconnect,
+    Revoked(String),
+}
+
+async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Result<HubStreamOutcome, String> {
+    // Hydrate persisted Last-Event-ID cursor from per-user SQLite on cold start/reconnect.
+    if last_event_id.is_none() {
+        if let Some(cursor) =
+            crate::local_db::get_sync_cursor_for_current_user("hub:conversations".to_string()).await
+        {
+            let trimmed = cursor.last_event_id.trim();
+            if !trimmed.is_empty() {
+                *last_event_id = Some(trimmed.to_string());
+            }
+        }
+    }
+
+    let _ = app.emit(
+        "hub_events_status",
+        serde_json::json!({
+            "state": "connecting",
+            "last_event_id": last_event_id.as_deref(),
+        }),
+    );
+
     let client = build_sse_http_client()?;
+    let cursor_header = last_event_id.clone();
     let mut resp = crate::gateway::send_authed(|gw| {
-        Ok(client
+        let mut req = client
             .get(format!("{}/v1/events/stream", gw))
-            .header("Accept", "text/event-stream"))
+            .header("Accept", "text/event-stream");
+        if let Some(ref eid) = cursor_header {
+            req = req.header("Last-Event-ID", eid.as_str());
+        }
+        Ok(req)
     })
     .await?;
     if !resp.status().is_success() {
+        let _ = app.emit(
+            "hub_events_status",
+            serde_json::json!({
+                "state": "reconnecting",
+                "status": resp.status().as_u16(),
+                "last_event_id": last_event_id.as_deref(),
+            }),
+        );
         return Err(format!("events stream HTTP {}", resp.status().as_u16()));
     }
+    let _ = app.emit(
+        "hub_events_status",
+        serde_json::json!({
+            "state": "connected",
+            "last_event_id": last_event_id.as_deref(),
+        }),
+    );
     let _ = app.emit("hub_events_reconnect", ());
     let mut buffer = String::new();
     let mut data_lines: Vec<String> = Vec::new();
+    let mut frame_event_id: Option<String> = None;
+    let mut frame_event_name: Option<String> = None;
     while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
         buffer.push_str(&String::from_utf8_lossy(&chunk));
         while let Some(pos) = buffer.find('\n') {
             let line = buffer[..pos].trim_end_matches('\r').to_string();
             buffer.drain(..=pos);
             if line.is_empty() {
-                if !data_lines.is_empty() {
+                if !data_lines.is_empty() || frame_event_name.is_some() {
                     let raw = data_lines.join("\n");
                     data_lines.clear();
-                    if let Ok(frame) = serde_json::from_str::<Value>(&raw) {
+                    let cur_eid = frame_event_id.take();
+                    let cur_ev = frame_event_name.take();
+                    if let Some(ref eid) = cur_eid {
+                        *last_event_id = Some(eid.clone());
+                    }
+                    let parsed = if raw.trim().is_empty() {
+                        Ok(serde_json::json!({}))
+                    } else {
+                        serde_json::from_str::<Value>(&raw)
+                    };
+                    if let Ok(frame) = parsed {
+                        if let Some((rev_ev, rev_data)) =
+                            revocation_event_of(cur_ev.as_deref(), &frame)
+                        {
+                            let reason = rev_data
+                                .get("reason")
+                                .and_then(Value::as_str)
+                                .unwrap_or(rev_ev.as_str())
+                                .to_string();
+                            let _ = app.emit(
+                                "hub_stream_revoked",
+                                serde_json::json!({
+                                    "event": rev_ev,
+                                    "reason": reason,
+                                    "data": rev_data,
+                                }),
+                            );
+                            let _ = app.emit(
+                                "hub_events_status",
+                                serde_json::json!({
+                                    "state": "revoked",
+                                    "event": rev_ev,
+                                    "reason": reason,
+                                    "last_event_id": last_event_id.as_deref(),
+                                }),
+                            );
+                            if rev_ev == "session_revoked" {
+                                crate::keychain::clear_credentials_local_only(&reason).await;
+                            }
+                            return Ok(HubStreamOutcome::Revoked(rev_ev));
+                        }
+                        if raw.trim().is_empty() {
+                            continue;
+                        }
+                        let effective_eid = cur_eid.or_else(|| {
+                            frame
+                                .get("event_id")
+                                .or_else(|| frame.get("id"))
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(String::from)
+                        });
+                        if let Some(ref eid) = effective_eid {
+                            *last_event_id = Some(eid.clone());
+                        }
                         if let Some(data) = usage_charged_of(&frame) {
                             let _ = app.emit("hub_usage_charged", data.clone());
                         } else if let Some((action, data)) = sign_in_request_of(&frame) {
@@ -131,20 +540,123 @@ async fn read_once(app: &AppHandle) -> Result<(), String> {
                             let _ = app.emit("hub_device_key", serde_json::json!({ "action": action, "data": data }));
                         } else if let Some((action, data)) = notifications_of(&frame) {
                             let _ = app.emit("hub_notifications", serde_json::json!({ "action": action, "data": data }));
+                        } else if let Some((action, data)) = confirmation_event_of(&frame) {
+                            let _ = app.emit(
+                                "hub_confirmation_event",
+                                serde_json::json!({
+                                    "action": action,
+                                    "data": data,
+                                    "event_id": effective_eid,
+                                }),
+                            );
                         } else if let Some(poke) = agent_poke_of(&frame) {
+                            let data_db = poke.clone();
+                            tokio::spawn(async move {
+                                let _ = crate::local_db::apply_agent_event_for_current_user(
+                                    "poke".to_string(),
+                                    data_db,
+                                )
+                                .await;
+                            });
                             let _ = app.emit("hub_agent_poke", poke);
+                        } else if let Some(label_ev) = agent_label_updated_of(&frame) {
+                            let data_db = label_ev.clone();
+                            tokio::spawn(async move {
+                                let _ = crate::local_db::apply_agent_event_for_current_user(
+                                    "label_updated".to_string(),
+                                    data_db,
+                                )
+                                .await;
+                            });
+                            let _ = app.emit("hub_agent_label_updated", label_ev);
+                        } else if let Some(usage_ev) = agent_usage_updated_of(&frame) {
+                            let _ = app.emit("hub_agent_usage_updated", usage_ev);
+                        } else if let Some((action, data)) = agent_lifecycle_event_of(&frame) {
+                            let action_db = action.clone();
+                            let data_db = data.clone();
+                            tokio::spawn(async move {
+                                let _ = crate::local_db::apply_agent_event_for_current_user(
+                                    action_db, data_db,
+                                )
+                                .await;
+                            });
+                            let _ = app.emit(
+                                "hub_agent_event",
+                                serde_json::json!({
+                                    "action": action,
+                                    "data": data,
+                                    "event_id": effective_eid,
+                                }),
+                            );
+                        } else if let Some((action, data)) = conversation_event_of(&frame) {
+                            let _ = app.emit(
+                                "hub_conversation_event",
+                                serde_json::json!({
+                                    "action": action,
+                                    "data": data,
+                                    "event_id": effective_eid,
+                                }),
+                            );
+                            let action_db = action.clone();
+                            let data_db = data.clone();
+                            let eid_db = effective_eid.clone();
+                            tokio::spawn(async move {
+                                let _ = crate::local_db::apply_conversation_event_for_current_user(
+                                    action_db, data_db, None, eid_db,
+                                )
+                                .await;
+                            });
+                        } else if let Some((action, data)) = collab_event_of(&frame) {
+                            if action == "share.revoked" {
+                                let data_db = data.clone();
+                                tokio::spawn(async move {
+                                    crate::local_db::apply_share_revoked_for_current_user(data_db)
+                                        .await;
+                                });
+                            }
+                            let _ = app.emit(
+                                "hub_collab_event",
+                                serde_json::json!({ "action": action, "data": data }),
+                            );
+                        } else if let Some(ref eid) = effective_eid {
+                            let eid_db = eid.clone();
+                            tokio::spawn(async move {
+                                crate::local_db::set_sync_cursor_for_current_user(
+                                    "hub:conversations".to_string(),
+                                    0,
+                                    eid_db,
+                                )
+                                .await;
+                            });
                         }
                     }
+                } else {
+                    frame_event_id = None;
+                    frame_event_name = None;
                 }
                 continue;
             }
             if let Some(rest) = line.strip_prefix("data:") {
                 data_lines.push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+            } else if let Some(rest) = line.strip_prefix("event:") {
+                let ev = rest.strip_prefix(' ').unwrap_or(rest).trim();
+                if !ev.is_empty() {
+                    frame_event_name = Some(ev.to_string());
+                }
+            } else if let Some(eid) = parse_sse_id_line(&line) {
+                frame_event_id = Some(eid);
             }
-            // comments (heartbeats), id:, event: and retry: lines carry nothing the desktop uses
+            // comments (heartbeats) and retry: lines carry no extra routing state here
         }
     }
-    Ok(())
+    let _ = app.emit(
+        "hub_events_status",
+        serde_json::json!({
+            "state": "reconnecting",
+            "last_event_id": last_event_id.as_deref(),
+        }),
+    );
+    Ok(HubStreamOutcome::Reconnect)
 }
 
 /// Start (or restart) reading the account's event stream. Idempotent: a running reader is replaced.
@@ -152,9 +664,11 @@ async fn read_once(app: &AppHandle) -> Result<(), String> {
 pub async fn hub_events_start(app: AppHandle) -> Result<bool, String> {
     let handle = tokio::spawn(async move {
         let mut backoff = 2u64;
+        let mut last_event_id: Option<String> = None;
         loop {
-            match read_once(&app).await {
-                Ok(()) => backoff = 2,
+            match read_once(&app, &mut last_event_id).await {
+                Ok(HubStreamOutcome::Revoked(_)) => break,
+                Ok(HubStreamOutcome::Reconnect) => backoff = 2,
                 Err(_) => backoff = (backoff * 2).min(60),
             }
             tokio::time::sleep(Duration::from_secs(backoff)).await;
@@ -181,7 +695,222 @@ pub async fn hub_events_stop() -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{agent_poke_of, device_key_pending_of, notifications_of, sign_in_request_of, usage_charged_of};
+    use super::{
+        agent_label_updated_of, agent_lifecycle_event_of, agent_poke_of, agent_usage_updated_of,
+        collab_event_of, confirmation_event_of, conversation_event_of, device_key_pending_of,
+        notifications_of, parse_sse_id_line, revocation_event_of, sign_in_request_of,
+        usage_charged_of,
+    };
+
+    #[test]
+    fn agent_usage_updated_passes_canonical_and_flat_forms() {
+        let scoped = json!({
+            "scope": "agents",
+            "action": "usage_updated",
+            "id": "mcp-u1-abc",
+            "data": {
+                "session_id": "mcp-u1-abc",
+                "surface": "mcp",
+                "usage": {
+                    "steps": 12,
+                    "tool_calls": 28,
+                    "tokens": 45200,
+                    "input_tokens": 39000,
+                    "output_tokens": 6200,
+                    "credits": 150
+                }
+            }
+        });
+        let got = agent_usage_updated_of(&scoped).expect("canonical scope=agents action=usage_updated");
+        assert_eq!(got.get("session_id").and_then(|v| v.as_str()), Some("mcp-u1-abc"));
+        assert_eq!(got.pointer("/usage/steps").and_then(|v| v.as_i64()), Some(12));
+
+        let flat = json!({
+            "type": "agents.usage_updated",
+            "conversation_id": "marathon-u1-xyz",
+            "usage": { "steps": 5, "credits": 25 }
+        });
+        let got2 = agent_usage_updated_of(&flat).expect("flat type=agents.usage_updated");
+        assert_eq!(got2.get("session_id").and_then(|v| v.as_str()), Some("marathon-u1-xyz"));
+
+        assert!(agent_usage_updated_of(&json!({"scope": "agents", "action": "usage_updated", "data": {}})).is_none());
+        assert!(agent_usage_updated_of(&json!({"scope": "hub", "action": "usage_updated", "data": {"session_id": "s1"}})).is_none());
+    }
+
+    #[test]
+    fn zero_trust_revocation_events_detected_from_sse_header_or_body() {
+        for ev in ["access_revoked", "session_revoked", "stream_revoked"] {
+            let from_hdr = revocation_event_of(Some(ev), &json!({"reason": "revoked_now"}))
+                .expect("header revocation");
+            assert_eq!(from_hdr.0, ev);
+            assert_eq!(from_hdr.1["reason"], "revoked_now");
+
+            let from_body =
+                revocation_event_of(Some("message"), &json!({"type": ev, "reason": "body_rev"}))
+                    .expect("body revocation");
+            assert_eq!(from_body.0, ev);
+            assert_eq!(from_body.1["reason"], "body_rev");
+        }
+        assert!(revocation_event_of(Some("message"), &json!({"scope": "conversation"})).is_none());
+    }
+
+    #[test]
+    fn conversation_events_match_canonical_realtime_chat_sync_v1_contract() {
+        for (bare, data) in [
+            (
+                "created",
+                json!({
+                    "conversation": {
+                        "id": "conv_1",
+                        "owner_id": "u1",
+                        "title": "New Chat"
+                    },
+                    "actor_id": "u1"
+                }),
+            ),
+            (
+                "updated",
+                json!({
+                    "conversation_id": "conv_1",
+                    "owner_id": "u1",
+                    "actor_id": "u1",
+                    "patch": { "title": "Renamed", "pinned": true }
+                }),
+            ),
+            (
+                "deleted",
+                json!({
+                    "conversation_id": "conv_1",
+                    "owner_id": "u1",
+                    "actor_id": "u1"
+                }),
+            ),
+            (
+                "activated",
+                json!({
+                    "conversation_id": "conv_1",
+                    "owner_id": "u1",
+                    "actor_id": "u1",
+                    "surface": "web"
+                }),
+            ),
+            (
+                "message_created",
+                json!({
+                    "conversation_id": "conv_1",
+                    "owner_id": "u1",
+                    "user_message_id": "m1",
+                    "client_msg_id": "cli-1",
+                    "user_seq": 1,
+                    "text": "hello"
+                }),
+            ),
+            (
+                "message_delivered",
+                json!({
+                    "conversation_id": "conv_1",
+                    "owner_id": "u1",
+                    "msg_id": "m2",
+                    "preview": "hi back",
+                    "surface": "desktop"
+                }),
+            ),
+        ] {
+            let scoped = json!({
+                "scope": "conversation",
+                "action": bare,
+                "data": data
+            });
+            let (ev, got_data) =
+                conversation_event_of(&scoped).unwrap_or_else(|| panic!("expected {}", bare));
+            assert_eq!(ev, format!("conversation.{}", bare));
+            assert!(got_data.is_object());
+
+            let flat = json!({
+                "type": format!("conversation.{}", bare),
+                "data": data
+            });
+            let (ev2, _) = conversation_event_of(&flat).expect("flat dotted form");
+            assert_eq!(ev2, format!("conversation.{}", bare));
+        }
+
+        // Wrong scope or unknown action must be rejected.
+        assert!(conversation_event_of(&json!({
+            "scope": "hub",
+            "action": "created",
+            "data": {}
+        }))
+        .is_none());
+        assert!(conversation_event_of(&json!({
+            "scope": "conversation",
+            "action": "unknown_event",
+            "data": {}
+        }))
+        .is_none());
+    }
+
+    #[test]
+    fn parse_sse_id_line_follows_whatwg_rules() {
+        assert_eq!(parse_sse_id_line("id: 1735170000-0").as_deref(), Some("1735170000-0"));
+        assert_eq!(parse_sse_id_line("id:42").as_deref(), Some("42"));
+        assert_eq!(parse_sse_id_line("id:   "), None);
+        assert_eq!(parse_sse_id_line("id: bad\0id"), None);
+        assert_eq!(parse_sse_id_line("data: 123"), None);
+    }
+
+    #[test]
+    fn collab_events_pass_share_and_presence_actions() {
+        for action in [
+            "share.created",
+            "share.accepted",
+            "share.declined",
+            "share.updated",
+            "share.revoked",
+            "presence.updated",
+        ] {
+            let frame = json!({
+                "scope": "collab",
+                "action": action,
+                "data": {"share_id": "shr_1", "project_id": "proj_1", "online": true}
+            });
+            let (got_action, got_data) =
+                collab_event_of(&frame).unwrap_or_else(|| panic!("expected {}", action));
+            assert_eq!(got_action, action);
+            assert_eq!(got_data.get("project_id").and_then(|v| v.as_str()), Some("proj_1"));
+        }
+        let flat = json!({"type": "presence.updated", "user_id": "u1", "online": true, "surfaces": ["desktop"]});
+        let (flat_action, flat_data) = collab_event_of(&flat).expect("flat presence.updated");
+        assert_eq!(flat_action, "presence.updated");
+        assert_eq!(flat_data.get("user_id").and_then(|v| v.as_str()), Some("u1"));
+
+        assert!(collab_event_of(&json!({"scope": "hub", "action": "share.created", "data": {}})).is_none());
+        assert!(collab_event_of(&json!({"scope": "collab", "action": "unknown", "data": {}})).is_none());
+    }
+
+    #[test]
+    fn agent_label_updated_passes_canonical_and_flat_forms() {
+        let scoped = json!({
+            "scope": "agents",
+            "action": "label_updated",
+            "id": "coding-u1-abc",
+            "data": {"session_id": "coding-u1-abc", "label": "Frontend Sister", "vault_synced": true}
+        });
+        let got = agent_label_updated_of(&scoped).expect("canonical scope=agents action=label_updated");
+        assert_eq!(got.get("session_id").and_then(|v| v.as_str()), Some("coding-u1-abc"));
+        assert_eq!(got.get("label").and_then(|v| v.as_str()), Some("Frontend Sister"));
+
+        let flat = json!({
+            "type": "agents.label_updated",
+            "id": "mcp-u1-xyz",
+            "label": "Design Tokens"
+        });
+        let got2 = agent_label_updated_of(&flat).expect("flat type=agents.label_updated");
+        assert_eq!(got2.get("session_id").and_then(|v| v.as_str()), Some("mcp-u1-xyz"));
+        assert_eq!(got2.get("label").and_then(|v| v.as_str()), Some("Design Tokens"));
+
+        assert!(agent_label_updated_of(&json!({"scope": "agents", "action": "label_updated", "data": {"session_id": "s1", "label": "   "}})).is_none());
+        assert!(agent_label_updated_of(&json!({"scope": "agents", "action": "poke", "data": {"session_id": "s1", "label": "X"}})).is_none());
+    }
 
     #[test]
     fn agent_poke_passes_canonical_and_flat_forms_with_normalized_session_id() {
@@ -235,6 +964,102 @@ mod tests {
         assert_eq!(sign_in_request_of(&closed).map(|(a, _)| a), Some("sign_in_request_closed"));
         assert!(sign_in_request_of(&json!({"action": "sign_in_request", "data": {}})).is_none());
         assert!(sign_in_request_of(&json!({"action": "usage_charged", "data": {"request_id": "r1"}})).is_none());
+    }
+
+    #[test]
+    fn confirmation_events_preserve_shared_owner_and_decided_by_metadata() {
+        let confirmed = json!({
+            "scope": "hub",
+            "action": "confirmation.confirmed",
+            "id": "cnf_shared_1",
+            "data": {
+                "owner_id": "imp_u_owner",
+                "decided_by": "imp_u_member",
+                "conversation_id": "conv_9",
+                "project_id": "proj_3",
+                "session_id": "sess_7"
+            }
+        });
+        let (act, data) = confirmation_event_of(&confirmed).expect("confirmation.confirmed");
+        assert_eq!(act, "confirmation.confirmed");
+        assert_eq!(data.get("confirmation_id").and_then(|v| v.as_str()), Some("cnf_shared_1"));
+        assert_eq!(data.get("owner_id").and_then(|v| v.as_str()), Some("imp_u_owner"));
+        assert_eq!(data.get("decided_by").and_then(|v| v.as_str()), Some("imp_u_member"));
+        assert_eq!(data.get("conversation_id").and_then(|v| v.as_str()), Some("conv_9"));
+
+        let cancelled = json!({
+            "scope": "hub",
+            "action": "confirmation.cancelled",
+            "id": "cnf_shared_2",
+            "data": { "owner_id": "imp_u_owner", "decided_by": "imp_u_member" }
+        });
+        let (act2, data2) = confirmation_event_of(&cancelled).expect("confirmation.cancelled");
+        assert_eq!(act2, "confirmation.cancelled");
+        assert_eq!(data2.get("confirmation_id").and_then(|v| v.as_str()), Some("cnf_shared_2"));
+
+        assert!(confirmation_event_of(&json!({"scope": "hub", "action": "usage_charged", "id": "cnf_1", "data": {}})).is_none());
+        assert!(confirmation_event_of(&json!({"scope": "hub", "action": "confirmation.confirmed", "data": {}})).is_none());
+    }
+
+    #[test]
+    fn shared_agent_sse_events_preserve_variant_b_member_metadata() {
+        let shared_label = json!({
+            "scope": "agents",
+            "action": "label_updated",
+            "data": {
+                "owner_id": "imp_u_owner",
+                "session_id": "mcp-owner-1",
+                "label": "Shared Worker",
+                "acting_as": "member",
+                "category": "shared",
+                "project_id": "proj_1",
+                "agent_id": "agent_1",
+                "actor_id": "imp_u_owner"
+            }
+        });
+        let got = agent_label_updated_of(&shared_label).expect("shared agents.label_updated");
+        assert_eq!(got.get("owner_id").and_then(|v| v.as_str()), Some("imp_u_owner"));
+        assert_eq!(got.get("acting_as").and_then(|v| v.as_str()), Some("member"));
+        assert_eq!(got.get("category").and_then(|v| v.as_str()), Some("shared"));
+        assert_eq!(got.get("project_id").and_then(|v| v.as_str()), Some("proj_1"));
+
+        let shared_poke = json!({
+            "scope": "agents",
+            "action": "poke",
+            "data": {
+                "owner_id": "imp_u_owner",
+                "session_id": "mcp-owner-1",
+                "acting_as": "member",
+                "category": "shared",
+                "project_id": "proj_1",
+                "actor_id": "imp_u_member",
+                "text": "check status"
+            }
+        });
+        let got_poke = agent_poke_of(&shared_poke).expect("shared agents.poke");
+        assert_eq!(got_poke.get("owner_id").and_then(|v| v.as_str()), Some("imp_u_owner"));
+        assert_eq!(got_poke.get("acting_as").and_then(|v| v.as_str()), Some("member"));
+        assert_eq!(got_poke.get("category").and_then(|v| v.as_str()), Some("shared"));
+
+        for action in ["live_activity", "tool_activity", "turn_started", "turn_completed"] {
+            let frame = json!({
+                "scope": "agents",
+                "action": action,
+                "data": {
+                    "owner_id": "imp_u_owner",
+                    "session_id": "mcp-owner-1",
+                    "acting_as": "member",
+                    "category": "shared",
+                    "project_id": "proj_1",
+                    "activity": "Running checks"
+                }
+            });
+            let (bare, got_life) = agent_lifecycle_event_of(&frame).expect(action);
+            assert_eq!(bare, action);
+            assert_eq!(got_life.get("owner_id").and_then(|v| v.as_str()), Some("imp_u_owner"));
+            assert_eq!(got_life.get("acting_as").and_then(|v| v.as_str()), Some("member"));
+            assert_eq!(got_life.get("activity").and_then(|v| v.as_str()), Some("Running checks"));
+        }
     }
 
     #[test]

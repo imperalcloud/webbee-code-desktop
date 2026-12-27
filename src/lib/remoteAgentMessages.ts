@@ -19,9 +19,25 @@ export interface CleanedRemoteMessage {
   technicalOnly: boolean;
 }
 
+export interface CoalescedFeedItem {
+  /** Primary message represented by this rendered feed item. */
+  message: ConversationMessage;
+  /** Cleaned human-readable prose to display in the bubble (empty when technicalOnly). */
+  cleanText: string;
+  /** Technical steps from immediately preceding technicalOnly messages (before this turn's answer). */
+  precedingSteps: ActivityGroupEntry[];
+  /** Technical steps extracted inline from this message's own body/role. */
+  inlineSteps: ActivityGroupEntry[];
+  /** True when this item is a standalone collapsed group of technicalOnly messages with no following assistant prose. */
+  technicalOnly: boolean;
+  /** Stable key for React rendering. */
+  id: string;
+}
+
 const TOOL_USE_LINE_RE = /^\[tool_use\s+([^\]]+)\](.*)$/i;
 const TOOL_RESULT_LINE_RE = /^\[tool_result(?:\s+[^\]]*)?\](.*)$/i;
 const TOOL_RESULT_XML_RE = /<tool_(?:use|call|result)[^>]*>[\s\S]*?<\/tool_(?:use|call|result)>/gi;
+const CODE_FENCE_RE = /^\s*(```|~~~)/;
 
 function summarizeJsonPayload(raw: string): string {
   const trimmed = raw.trim();
@@ -94,14 +110,19 @@ function looksLikeRawJsonBlob(text: string): boolean {
   return false;
 }
 
+/**
+ * Uniformly normalizes any non-user message (own chat, shared chat, cloud agent,
+ * local/remote CLI/MCP marathon) into clean prose + structured ActivityGroupEntry steps.
+ * Fenced markdown code blocks (``` / ~~~) are preserved verbatim so code examples stay intact.
+ */
 export function cleanRemoteAgentMessage(
   msg: ConversationMessage,
-  isObservedRemote: boolean
+  _isObservedRemote = true
 ): CleanedRemoteMessage {
   const rawContent = String(msg.content || '');
   const role = String(msg.role || 'assistant');
 
-  if (!isObservedRemote && !isPureTechnicalRole(role)) {
+  if (role.trim().toLowerCase() === 'user') {
     return { cleanText: rawContent, steps: [], technicalOnly: false };
   }
 
@@ -144,8 +165,15 @@ export function cleanRemoteAgentMessage(
     return { cleanText: '', steps, technicalOnly: true };
   }
 
-  // 3. Strip inline XML-style <tool_use> / <tool_result> blocks into activity steps
-  let working = rawContent.replace(TOOL_RESULT_XML_RE, (match) => {
+  // 3. Protect fenced markdown blocks before stripping inline XML <tool_use> / <tool_result>
+  const fencedBlocks: string[] = [];
+  const protectedContent = rawContent.replace(/(^|\n)([ \t]*(?:```|~~~)[\s\S]*?\n[ \t]*(?:```|~~~)[ \t]*(?=\n|$))/g, (_m, lead: string, block: string) => {
+    const token = `__WEBBEE_FENCE_${fencedBlocks.length}__`;
+    fencedBlocks.push(block);
+    return `${lead}${token}`;
+  });
+
+  const working = protectedContent.replace(TOOL_RESULT_XML_RE, (match) => {
     const isErr = /\b(error|failed)\b/i.test(match);
     const nameMatch = match.match(/name=["']([^"']+)["']/i);
     steps.push({
@@ -158,10 +186,11 @@ export function cleanRemoteAgentMessage(
     return '';
   });
 
-  // 4. Separate [tool_use ...] and [tool_result] transcript lines from prose
+  // 4. Separate [tool_use ...] and [tool_result] transcript lines from prose (outside code fences)
   const lines = working.split('\n');
   const proseLines: string[] = [];
   let inTranscriptResult = false;
+  let inFence = false;
   let resultBuf: string[] = [];
 
   const flushTranscriptResult = () => {
@@ -190,6 +219,17 @@ export function cleanRemoteAgentMessage(
   };
 
   for (const line of lines) {
+    if (CODE_FENCE_RE.test(line)) {
+      flushTranscriptResult();
+      inFence = !inFence;
+      proseLines.push(line);
+      continue;
+    }
+    if (inFence) {
+      proseLines.push(line);
+      continue;
+    }
+
     const useMatch = line.match(TOOL_USE_LINE_RE);
     if (useMatch) {
       flushTranscriptResult();
@@ -232,7 +272,99 @@ export function cleanRemoteAgentMessage(
   }
   flushTranscriptResult();
 
-  const cleanText = proseLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const restoredProse = proseLines
+    .join('\n')
+    .replace(/__WEBBEE_FENCE_(\d+)__/g, (_m, idxStr: string) => fencedBlocks[Number(idxStr)] ?? '');
+  const cleanText = restoredProse.replace(/\n{3,}/g, '\n\n').trim();
   const technicalOnly = !cleanText && steps.length > 0;
   return { cleanText, steps, technicalOnly };
+}
+
+/**
+ * Coalesces consecutive technical-only tool messages (`role: "tool"` / raw JSON / `[tool_use]`-only)
+ * so they never render as fragmented 1-step bubbles:
+ * - When followed by an assistant prose message, all accumulated steps fold into that reply's
+ *   collapsed steps list in chronological order.
+ * - When followed by a user message or at the end of the feed, they collapse into a single
+ *   grouped activity block.
+ */
+export function coalesceConversationFeedMessages(
+  messages: ConversationMessage[]
+): CoalescedFeedItem[] {
+  const items: CoalescedFeedItem[] = [];
+  let pendingSteps: ActivityGroupEntry[] = [];
+  let pendingFirstMsg: ConversationMessage | null = null;
+
+  const flushPendingAsStandalone = () => {
+    if (pendingSteps.length === 0 || !pendingFirstMsg) {
+      pendingSteps = [];
+      pendingFirstMsg = null;
+      return;
+    }
+    items.push({
+      id: pendingFirstMsg.id || `tech_${items.length}`,
+      message: pendingFirstMsg,
+      cleanText: '',
+      precedingSteps: [],
+      inlineSteps: pendingSteps,
+      technicalOnly: true,
+    });
+    pendingSteps = [];
+    pendingFirstMsg = null;
+  };
+
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    if (msg.role === 'user') {
+      flushPendingAsStandalone();
+      items.push({
+        id: msg.id || `msg_${i}`,
+        message: msg,
+        cleanText: String(msg.content || ''),
+        precedingSteps: [],
+        inlineSteps: [],
+        technicalOnly: false,
+      });
+      continue;
+    }
+
+    const cleaned = cleanRemoteAgentMessage(msg, true);
+    if (cleaned.technicalOnly) {
+      if (cleaned.steps.length > 0) {
+        if (!pendingFirstMsg) pendingFirstMsg = msg;
+        pendingSteps.push(...cleaned.steps);
+      }
+      continue;
+    }
+
+    const hasAttachments = Array.isArray(msg.attachments) && msg.attachments.length > 0;
+    const isEmptyPlaceholder = !cleaned.cleanText.trim() && !hasAttachments && cleaned.steps.length === 0;
+    if (isEmptyPlaceholder) {
+      // Do not consume pendingSteps onto a placeholder bubble that the feed skips.
+      items.push({
+        id: msg.id || `msg_${i}`,
+        message: msg,
+        cleanText: '',
+        precedingSteps: [],
+        inlineSteps: [],
+        technicalOnly: false,
+      });
+      continue;
+    }
+
+    const preceding = pendingSteps;
+    pendingSteps = [];
+    pendingFirstMsg = null;
+    items.push({
+      id: msg.id || `msg_${i}`,
+      message: msg,
+      cleanText: cleaned.cleanText,
+      precedingSteps: preceding,
+      inlineSteps: cleaned.steps,
+      technicalOnly: false,
+    });
+  }
+
+  flushPendingAsStandalone();
+  return items;
 }

@@ -77,8 +77,8 @@ function makeLocalAgent(
   } as AgentSessionRuntimeState;
 }
 
-describe('workspaceSidebarState & workspaceSidebarAdapter (Unified Chats + Agents per port 4173)', () => {
-  it('enforces the unified 4 sections (Projects, Chats, Automations, Orchestra) and 3 project sub-groups', () => {
+describe('workspaceSidebarState & workspaceSidebarAdapter (Projects -> unified Chats -> Routines -> Orchestra)', () => {
+  it('enforces the canonical 4 sections (Projects -> Chats -> Routines -> Orchestra) and 4 project sub-groups without Files', () => {
     expect(WORKSPACE_SIDEBAR_SECTIONS).toEqual([
       'projects',
       'chats',
@@ -204,8 +204,11 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Unified Chats + Agent
       prefs,
     });
 
-    // Global Chats section holds both unassigned chats and unassigned agents (unified like port 4173)
-    expect(model.chats.map((c) => c.id).sort()).toEqual(['ag_loose', 'c_loose']);
+    // Global Chats holds both unassigned chats and unassigned agents (unified as kind='chat', with backingKind='agent'),
+    // while project items never leak into global Chats and agent-owned conversations are never duplicated.
+    expect(model.chats.map((c) => c.id)).toEqual(['c_loose', 'ag_loose']);
+    expect(model.chats.map((c) => c.kind)).toEqual(['chat', 'chat']);
+    expect(model.chats.map((c) => c.backingKind ?? c.kind)).toEqual(['chat', 'agent']);
     expect(model.agents).toEqual([]);
     expect(model.automations.map((a) => a.id)).toEqual(['auto_1']);
     expect(model.orchestra).toEqual([]);
@@ -496,5 +499,46 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Unified Chats + Agent
       backingKind: 'agent',
       working: true,
     });
+  });
+
+  it('keeps the user’s own regular project chat in Chats instead of duplicating it as a Cloud Agent when gateway sends access.kind="own"', () => {
+    const model = buildWorkspaceSidebarModel({
+      projects: [makeProject({ id: 'proj_imp', name: 'Imperal Cloud' })],
+      conversations: [
+        makeConv({
+          id: 'conv_own_proj_chat',
+          title: 'Imperal Cloud chat',
+          project_id: 'proj_imp',
+          surface: 'desktop',
+        }),
+      ],
+      localAgents: [],
+      liveAgents: [
+        {
+          id: 'conv_own_proj_chat',
+          session_id: 'conv_own_proj_chat',
+          name: 'Webbee',
+          state: 'work',
+          category: 'cloud',
+          surface: 'desktop',
+          project_id: 'proj_imp',
+          owner_id: 'imp_u_tE-J9c_NxX',
+          access: {
+            kind: 'own',
+            owner_id: 'imp_u_tE-J9c_NxX',
+            right: 'owner',
+          },
+        } as unknown as RichLiveAgent,
+      ],
+      automations: [],
+      orchestraRooms: [],
+      prefs: createDefaultWorkspaceSidebarPrefs(),
+    });
+
+    expect(model.agents).toEqual([]);
+    const imp = model.projects.find((p) => p.id === 'proj_imp');
+    expect(imp).toBeDefined();
+    expect(imp?.groups.map((g) => g.kind)).toEqual(['chat']);
+    expect(imp?.groups[0].items.map((i) => i.id)).toEqual(['conv_own_proj_chat']);
   });
 });

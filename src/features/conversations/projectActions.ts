@@ -6,11 +6,13 @@
 import {
   createCloudChatProject,
   deleteCloudChatProject,
+  persistProjectsToLocalDb,
   saveChatProjects,
   updateCloudChatProject,
   type ChatProject,
   type CloudProjectsSyncMode,
 } from './chatProjectsStore';
+import { unassignProjectInLocalDb } from '../../lib/scopedDeletion';
 import { isPreviewRuntime } from '../../lib/ui-helpers';
 import type { ShareTarget } from '../coworking/ShareModal';
 import { tx } from '../../lib/i18n';
@@ -20,7 +22,10 @@ type SetProjects = (fn: (prev: ChatProject[]) => ChatProject[]) => void;
 function keep(setProjects: SetProjects, fn: (prev: ChatProject[]) => ChatProject[]) {
   setProjects((prev) => {
     const next = fn(prev);
-    if (!isPreviewRuntime()) saveChatProjects(next);
+    if (!isPreviewRuntime()) {
+      saveChatProjects(next);
+      persistProjectsToLocalDb(next);
+    }
     return next;
   });
 }
@@ -73,12 +78,17 @@ export async function renameProject(projectId: string, name: string, setProjects
 export async function removeProject(projectId: string, setProjects: SetProjects): Promise<ProjectActionResult> {
   keep(setProjects, (prev) => prev.filter((p) => p.id !== projectId));
   if (isPreviewRuntime()) return { mode: 'cloud' };
+  void unassignProjectInLocalDb(projectId).catch(() => {});
   const res = await deleteCloudChatProject(projectId);
   return { mode: res.mode, error: res.error ?? null };
 }
 
 /** What the share window opens with when people or agents are invited into a project - one text everywhere */
-export function projectShareTarget(project: Pick<ChatProject, 'id' | 'name'>, grantee?: 'user' | 'agent'): ShareTarget {
+export function projectShareTarget(
+  project: Pick<ChatProject, 'id' | 'name' | 'owner_id' | 'access'>,
+  grantee?: 'user' | 'agent'
+): ShareTarget {
+  const ownerId = (project.owner_id || project.access?.owner_id || '').trim() || null;
   return {
     resource_type: 'project',
     resource_id: project.id,
@@ -90,5 +100,7 @@ export function projectShareTarget(project: Pick<ChatProject, 'id' | 'name'>, gr
           ? tx('projectActions.the_person_gets_the_project')
           : tx('projectActions.invite_people_and_agents_to'),
     ...(grantee ? { grantee } : {}),
+    ...(ownerId ? { owner_id: ownerId } : {}),
+    ...(project.access ? { access: project.access } : {}),
   };
 }

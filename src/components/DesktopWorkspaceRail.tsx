@@ -60,7 +60,7 @@ import {
   type SessionsHubTab,
 } from '@imperal/ui-kit/work';
 import { Button, IconButton } from '@imperal/ui-kit/controls';
-import { api, ApiRequestError } from '../lib/api';
+import { api, ApiRequestError, isAdminUser } from '../lib/api';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from '../lib/bridge';
 import { useConnectivity } from '../lib/connectivity';
 import { fetchInstalledExtensions } from '../lib/installedApps';
@@ -71,7 +71,12 @@ import { useAppUpdater } from '../lib/updater';
 import { useLiveCenter } from '../features/verification/LiveCenter';
 import { SIGN_IN_NOTIFICATION_KIND } from '../features/verification/useVerificationCenter';
 import { WEBBEE_NOTIFICATION_CLICK_EVENT, type NotificationClickTarget } from '../lib/notifications';
-import { desktopBellSource } from '../lib/bellSource';
+import {
+  applyBellSyncEvent,
+  desktopBellSource,
+  markBellNotificationsSeen,
+  subscribeBellSync,
+} from '../lib/bellSource';
 import { requestOpenAgentsTarget } from '../lib/agentsNavigation';
 import { requestOpenAgentChat } from '../lib/openAgentRequest';
 import { UnifiedSessionsHubDesktop } from './UnifiedSessionsHubDesktop';
@@ -513,6 +518,8 @@ export const DesktopWorkspaceRail: React.FC = () => {
     }
   }, [locale]);
 
+  const canPollActiveTasks = isAdminUser(user);
+
   const loadBackgroundActivity = useCallback(async () => {
     if (isPreviewRuntime()) {
       setActiveTasks(PREVIEW_BACKGROUND_TASKS);
@@ -522,7 +529,7 @@ export const DesktopWorkspaceRail: React.FC = () => {
     setTasksLoading(true);
     try {
       const [tasksRes, sessionsRes] = await Promise.allSettled([
-        api.getActiveTasks({ silent: true }),
+        canPollActiveTasks ? api.getActiveTasks({ silent: true }) : Promise.resolve([]),
         api.getActiveSessions({ silent: true }),
       ]);
       if (tasksRes.status === 'fulfilled') setActiveTasks(tasksRes.value);
@@ -530,7 +537,7 @@ export const DesktopWorkspaceRail: React.FC = () => {
     } finally {
       setTasksLoading(false);
     }
-  }, []);
+  }, [canPollActiveTasks]);
 
   const refreshBell = useCallback(async (): Promise<{ items: BellNotification[]; unseen: number }> => {
     if (!desktopBellSource.enabled) return { items: [], unseen: 0 };
@@ -584,16 +591,41 @@ export const DesktopWorkspaceRail: React.FC = () => {
   }, [acknowledgeViewedNotifications]);
 
   const activeBellItems = useMemo(
-    () => bellItems.filter((item) => !dismissedNotifKeys.has(getBellItemKey(item))),
-    [bellItems, dismissedNotifKeys]
+    () =>
+      bellItems.filter((item) => {
+        const key = getBellItemKey(item);
+        if (dismissedNotifKeys.has(key)) return false;
+        if (item.seen === true) {
+          return openPopover === 'notifications' && viewedInOpenRef.current.includes(key);
+        }
+        return true;
+      }),
+    [bellItems, dismissedNotifKeys, openPopover]
   );
 
   const earlierBellItems = useMemo(
-    () => bellItems.filter((item) => dismissedNotifKeys.has(getBellItemKey(item))),
-    [bellItems, dismissedNotifKeys]
+    () =>
+      bellItems.filter((item) => {
+        const key = getBellItemKey(item);
+        if (dismissedNotifKeys.has(key)) return true;
+        if (item.seen === true) {
+          return !(openPopover === 'notifications' && viewedInOpenRef.current.includes(key));
+        }
+        return false;
+      }),
+    [bellItems, dismissedNotifKeys, openPopover]
   );
 
   const prevPopoverRef = useRef<TopRailPopoverKind>(null);
+  const openPopoverRef = useRef<TopRailPopoverKind>(openPopover);
+  openPopoverRef.current = openPopover;
+  const notificationsSoundRef = useRef<boolean>(settings.notifications_sound !== false);
+  notificationsSoundRef.current = settings.notifications_sound !== false;
+  const bellItemsRef = useRef<BellNotification[]>(bellItems);
+  bellItemsRef.current = bellItems;
+  const bellUnseenRef = useRef<number>(bellUnseen);
+  bellUnseenRef.current = bellUnseen;
+
   useEffect(() => {
     if (prevPopoverRef.current === 'notifications' && openPopover !== 'notifications') {
       acknowledgeViewedNotifications();
@@ -622,12 +654,18 @@ export const DesktopWorkspaceRail: React.FC = () => {
       return next;
     });
     viewedInOpenRef.current = [];
-    if (bellUnseen > 0) {
-      setBellUnseen(0);
-      desktopBellSource.onUnseenChange?.(0);
-      void desktopBellSource.markSeen().catch(() => {});
-    }
-  }, [bellItems, bellUnseen]);
+    setBellItems((prev) => prev.map((item) => ({ ...item, seen: true })));
+    setBellUnseen(0);
+    desktopBellSource.onUnseenChange?.(0);
+    void markBellNotificationsSeen()
+      .then((res) => {
+        if (typeof res.unseen === 'number') {
+          setBellUnseen(res.unseen);
+          desktopBellSource.onUnseenChange?.(res.unseen);
+        }
+      })
+      .catch(() => {});
+  }, [bellItems]);
 
   useEffect(() => {
     if (isPreviewRuntime()) return;
@@ -638,8 +676,53 @@ export const DesktopWorkspaceRail: React.FC = () => {
       void probePlatformConnection();
       void loadBackgroundActivity();
     }, 30_000);
-    const unsubBell = desktopBellSource.subscribe?.(() => {
-      void refreshBell();
+    const unsubBell = subscribeBellSync({
+      onEvent: (ev) => {
+        const next = applyBellSyncEvent(
+          { items: bellItemsRef.current, unseen: bellUnseenRef.current },
+          ev
+        );
+        bellItemsRef.current = next.items;
+        bellUnseenRef.current = next.unseen;
+        setBellItems(next.items);
+        setBellUnseen(next.unseen);
+        desktopBellSource.onUnseenChange?.(next.unseen);
+
+        if (ev.action === 'added') {
+          if (notificationsSoundRef.current && ev.item && ev.item.seen !== true) {
+            desktopBellSource.onNewArrived?.();
+          }
+          if (!ev.item) {
+            void refreshBell();
+          }
+          return;
+        }
+
+        // Cross-device read sync (`action === "seen"`): never play sound, and if the popover is closed
+        // move those server-seen records out of active list immediately.
+        if (openPopoverRef.current !== 'notifications') {
+          const seenIdSet = new Set(ev.ids);
+          setDismissedNotifKeys((prev) => {
+            let changed = false;
+            const updated = new Set(prev);
+            for (const item of next.items) {
+              if (ev.all || (item.id && seenIdSet.has(item.id)) || item.seen === true) {
+                const key = getBellItemKey(item);
+                if (!updated.has(key)) {
+                  updated.add(key);
+                  changed = true;
+                }
+              }
+            }
+            if (!changed) return prev;
+            saveDismissedNotifKeys(updated);
+            return updated;
+          });
+        }
+      },
+      onReconnect: () => {
+        void refreshBell();
+      },
     });
     const onOnline = () => void probePlatformConnection();
     const onFocus = () => void probePlatformConnection();
@@ -1117,6 +1200,8 @@ export const DesktopWorkspaceRail: React.FC = () => {
                 label={tx('workspace.rail.activity')}
                 tooltip={activityTooltip}
                 active={openPopover === 'activity'}
+                badgeCount={activeSessionsCount > 0 ? activeSessionsCount : undefined}
+                badgeVariant="activity"
                 onClick={() => {
                   const next = openPopover === 'activity' ? null : 'activity';
                   openTopPopover(next);
@@ -1146,13 +1231,23 @@ export const DesktopWorkspaceRail: React.FC = () => {
                     return;
                   }
                   setShowEarlierNotifs(false);
+                  viewedInOpenRef.current = activeBellItems.map(getBellItemKey);
                   openTopPopover('notifications');
-                  void refreshBell().then(({ unseen }) => {
+                  void refreshBell().then(({ items, unseen }) => {
+                    for (const item of items) {
+                      if (item.seen !== true) {
+                        const k = getBellItemKey(item);
+                        if (!viewedInOpenRef.current.includes(k)) {
+                          viewedInOpenRef.current.push(k);
+                        }
+                      }
+                    }
                     if (unseen > 0 || bellUnseen > 0) {
-                      void desktopBellSource.markSeen().then(() => {
-                        setBellUnseen(0);
-                        desktopBellSource.onUnseenChange?.(0);
-                      });
+                      void markBellNotificationsSeen().then((res) => {
+                        const nextUnseen = typeof res.unseen === 'number' ? res.unseen : 0;
+                        setBellUnseen(nextUnseen);
+                        desktopBellSource.onUnseenChange?.(nextUnseen);
+                      }).catch(() => {});
                     }
                   });
                 }}
@@ -1460,6 +1555,19 @@ export const DesktopWorkspaceRail: React.FC = () => {
                           saveDismissedNotifKeys(next);
                           return next;
                         });
+                        if (item.id && item.seen !== true) {
+                          setBellItems((prev) =>
+                            prev.map((x) => (x.id === item.id ? { ...x, seen: true } : x))
+                          );
+                          void markBellNotificationsSeen([item.id])
+                            .then((res) => {
+                              if (typeof res.unseen === 'number') {
+                                setBellUnseen(res.unseen);
+                                desktopBellSource.onUnseenChange?.(res.unseen);
+                              }
+                            })
+                            .catch(() => {});
+                        }
                         handleOpenNotificationTarget(item.target);
                       }}
                     >

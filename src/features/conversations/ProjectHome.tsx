@@ -24,6 +24,7 @@ import {
 import { WorkspaceBreadcrumb } from '../../components/WorkspaceBreadcrumb';
 import { ProjectFiles } from '../coworking/ProjectFiles';
 import { roleLabel, useProjectMembers, type ProjectMember } from '../coworking/projectMembers';
+import { hasAccessCapability } from '../../lib/accessContract';
 import { formatIsoShort } from '../../lib/ui-helpers';
 import { useOptionalWorkspaceLayout } from '../../lib/workspaceLayoutContext';
 import {
@@ -41,6 +42,17 @@ interface ProjectChat {
   id: string;
   title?: string;
   updated_at?: string;
+}
+
+export interface ProjectAgentItem {
+  id: string;
+  name: string;
+  state?: 'work' | 'wait' | 'fail' | 'idle';
+  ownerLabel?: string | null;
+  role?: string | null;
+  isShared?: boolean;
+  isLocal?: boolean;
+  surface?: string | null;
 }
 
 function RoutinePresetGlyph({ id }: { id: RoutinePresetId }) {
@@ -71,6 +83,9 @@ export const ProjectHome: React.FC<{
   chats: ProjectChat[];
   /** Routines (automations) attached to this project */
   routines?: AutomationItem[];
+  /** Live and local agent sessions belonging to this project (own + shared_in via project_id) */
+  projectAgents?: ProjectAgentItem[];
+  onOpenAgent?: (agentId: string) => void;
   /** Optional tab to open initially (e.g. 'routines' when clicking a project routine in the sidebar) */
   initialTab?: ProjectHomeTab;
   /** Optional routine ID to visually highlight on the Routines tab */
@@ -98,6 +113,8 @@ export const ProjectHome: React.FC<{
   project,
   chats,
   routines = [],
+  projectAgents = [],
+  onOpenAgent,
   initialTab = 'overview',
   highlightedRoutineId = null,
   sharesVersion,
@@ -125,8 +142,35 @@ export const ProjectHome: React.FC<{
   const members = roster?.members ?? [];
   const people = members.filter((m) => m.kind !== 'agent');
   const agents = members.filter((m) => m.kind === 'agent');
+  const effectiveAccess = roster?.access ?? project.access;
+  const isSharedIn =
+    effectiveAccess?.kind === 'shared_in' ||
+    Boolean(project.shared && project.direction === 'incoming') ||
+    Boolean(project.role && project.role !== 'owner');
+  const sharedOwnerId = isSharedIn
+    ? (effectiveAccess?.owner_id || roster?.ownerId || project.owner_id || null)
+    : null;
+  const sharedOwnerLabel = isSharedIn
+    ? (effectiveAccess?.owner_label || roster?.ownerLabel || project.owner_label || '').trim() || null
+    : null;
+  const effectiveRole = (effectiveAccess?.role || roster?.myRole || project.my_role || project.role || '').trim();
   const canInvite =
-    !project.pending_cloud && (!roster || roster.myRole === 'owner' || roster.myRole === 'manager');
+    !project.pending_cloud &&
+    hasAccessCapability(
+      effectiveAccess,
+      'manage_shares',
+      !roster || roster.myRole === 'owner' || roster.myRole === 'manager'
+    );
+  const canInviteAgent =
+    !project.pending_cloud &&
+    hasAccessCapability(
+      effectiveAccess,
+      'invite_agent',
+      canInvite || effectiveRole === 'editor' || effectiveRole === 'decider'
+    );
+  const canWrite =
+    !project.pending_cloud &&
+    hasAccessCapability(effectiveAccess, 'write', effectiveRole !== 'viewer' && effectiveRole !== 'view');
   const role = roleLabel;
 
   useEffect(() => {
@@ -167,19 +211,42 @@ export const ProjectHome: React.FC<{
 
   const memberRow = (m: ProjectMember, i: number) => (
     <div key={`${m.share_id ?? 'owner'}:${i}`} className="flex items-center gap-3 py-1.5">
-      <HiveCell
-        resident={{
-          id: `${m.kind}${i}${m.label}`,
-          name: m.label,
-          kind: m.kind === 'agent' ? 'agent' : 'person',
-          state: 'idle',
-        }}
-        size={28}
-      />
-      <span className="flex-1 min-w-0 truncate text-sm text-body">
-        {m.label}
-        {m.is_you && <span className="ml-1.5 text-2xs text-subtle">{tx('projectHome.you')}</span>}
-      </span>
+      <div className="relative shrink-0">
+        <HiveCell
+          resident={{
+            id: `${m.kind}${i}${m.label}`,
+            name: m.label,
+            kind: m.kind === 'agent' ? 'agent' : 'person',
+            state: m.online ? 'work' : 'idle',
+          }}
+          size={28}
+        />
+        {m.online && (
+          <span
+            data-testid={`member-online-dot-${i}`}
+            title={tx('projectHome.online')}
+            className="absolute -right-0.5 -bottom-0.5 h-2 w-2 status-dot-work member-online-dot"
+          />
+        )}
+      </div>
+      <div className="flex-1 min-w-0 flex flex-col">
+        <span className="truncate text-sm text-body">
+          {m.label}
+          {m.is_you && <span className="ml-1.5 text-2xs text-subtle">{tx('projectHome.you')}</span>}
+        </span>
+        {m.surfaces && m.surfaces.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1 mt-0.5">
+            {m.surfaces.slice(0, 4).map((surf) => (
+              <span
+                key={surf}
+                className="text-2xs px-1 py-0.25 surface border text-subtle leading-none"
+              >
+                {surf}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
       {m.status === 'pending' && (
         <DBadge
           node={{
@@ -404,14 +471,45 @@ export const ProjectHome: React.FC<{
             },
           ]}
           leftSlot={
-            project.pending_cloud ? (
-              <DBadge
-                node={{
-                  id: 'project-local',
-                  type: 'badge',
-                  props: { label: tx('projectHome.this_device_only'), color: 'yellow' },
-                }}
-              />
+            project.pending_cloud || isSharedIn ? (
+              <div className="flex items-center gap-1.5 min-w-0">
+                {project.pending_cloud && (
+                  <DBadge
+                    node={{
+                      id: 'project-local',
+                      type: 'badge',
+                      props: { label: tx('projectHome.this_device_only'), color: 'yellow' },
+                    }}
+                  />
+                )}
+                {isSharedIn && (
+                  <DBadge
+                    node={{
+                      id: 'project-shared-badge',
+                      type: 'badge',
+                      props: { label: tx('projectHome.shared_project_badge'), color: 'blue' },
+                    }}
+                  />
+                )}
+                {isSharedIn && effectiveRole && (
+                  <DBadge
+                    node={{
+                      id: 'project-shared-role',
+                      type: 'badge',
+                      props: { label: role(effectiveRole), color: 'purple' },
+                    }}
+                  />
+                )}
+                {isSharedIn && sharedOwnerLabel && (
+                  <span
+                    data-testid="project-home-owner-label"
+                    className="hidden sm:inline text-2xs text-muted truncate live-cap-200"
+                    title={tx('projectHome.owner_label', { owner: sharedOwnerLabel })}
+                  >
+                    {tx('projectHome.owner_label', { owner: sharedOwnerLabel })}
+                  </span>
+                )}
+              </div>
             ) : undefined
           }
           rightSlot={
@@ -419,7 +517,7 @@ export const ProjectHome: React.FC<{
               <span className="project-home-summary hidden md:inline text-2xs text-muted truncate">
                 {summary}
               </span>
-              {onCreateRoutine && (
+              {onCreateRoutine && canWrite && (
                 <Button
                   size="xs"
                   variant="ghost"
@@ -503,6 +601,29 @@ export const ProjectHome: React.FC<{
                 }}
               />
             )}
+            {isSharedIn && (
+              <DBadge
+                node={{
+                  id: 'project-shared-badge-fallback',
+                  type: 'badge',
+                  props: { label: tx('projectHome.shared_project_badge'), color: 'blue' },
+                }}
+              />
+            )}
+            {isSharedIn && effectiveRole && (
+              <DBadge
+                node={{
+                  id: 'project-shared-role-fallback',
+                  type: 'badge',
+                  props: { label: role(effectiveRole), color: 'purple' },
+                }}
+              />
+            )}
+            {isSharedIn && sharedOwnerLabel && (
+              <span className="hidden sm:inline text-2xs text-muted truncate live-cap-200">
+                {tx('projectHome.owner_label', { owner: sharedOwnerLabel })}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -571,6 +692,67 @@ export const ProjectHome: React.FC<{
               </section>
 
               <section
+                data-testid="project-overview-agents"
+                className="flex flex-col gap-3 min-w-0 pt-2 border-t divide-hairline"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <DText
+                    node={{
+                      id: 'project-overview-agents-title',
+                      type: 'text',
+                      props: { content: tx('projectHome.agents_section'), variant: 'subheading' },
+                    }}
+                  />
+                  {canInviteAgent && (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      data-testid="project-overview-add-agent"
+                      leading={<Plus className="h-3.5 w-3.5" />}
+                      onClick={onAddAgent}
+                    >
+                      {tx('projectHome.add_an_agent')}
+                    </Button>
+                  )}
+                </div>
+                {projectAgents.length === 0 ? (
+                  <p className="text-xs text-muted">{tx('projectHome.no_project_agents')}</p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {projectAgents.map((ag) => (
+                      <button
+                        key={ag.id}
+                        type="button"
+                        data-testid={`project-agent-card-${ag.id}`}
+                        onClick={() => onOpenAgent?.(ag.id)}
+                        className="surface border px-3 py-2 text-left flex items-center gap-2.5 min-w-0 hover:state-hover cursor-pointer"
+                      >
+                        <HiveCell
+                          resident={{
+                            id: ag.id,
+                            name: ag.name,
+                            kind: 'agent',
+                            state: ag.state ?? 'idle',
+                          }}
+                          size={26}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-medium text-body truncate">{ag.name}</div>
+                          <div className="text-2xs text-muted truncate flex items-center gap-1.5">
+                            {ag.isShared && ag.ownerLabel && (
+                              <span>{tx('liveAgents.shared_by', { owner: ag.ownerLabel })}</span>
+                            )}
+                            {ag.surface && <span>{ag.surface}</span>}
+                            {ag.role && <span>· {role(ag.role)}</span>}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section
                 data-testid="project-overview-routines"
                 className="flex flex-col gap-3 min-w-0 pt-2 border-t divide-hairline"
               >
@@ -582,7 +764,7 @@ export const ProjectHome: React.FC<{
                       props: { content: tx('projectHome.routines_heading'), variant: 'subheading' },
                     }}
                   />
-                  {onCreateRoutine && (
+                  {onCreateRoutine && canWrite && (
                     <Button
                       size="xs"
                       variant="ghost"
@@ -627,7 +809,7 @@ export const ProjectHome: React.FC<{
                 }}
               />
               {membersBlock(6)}
-              {canInvite && (
+              {canInviteAgent && (
                 <KitButton
                   id="project-add-agent"
                   label={tx('projectHome.add_an_agent')}
@@ -638,7 +820,7 @@ export const ProjectHome: React.FC<{
               )}
             </section>
 
-            {(addableAgents.length > 0 || addableChats.length > 0) && (
+            {(canWrite || canInviteAgent) && (addableAgents.length > 0 || addableChats.length > 0) && (
               <section
                 data-testid="project-addable"
                 className="lg:col-span-2 flex flex-col gap-3 pt-2 border-t divide-hairline"
@@ -676,7 +858,7 @@ export const ProjectHome: React.FC<{
                             size={22}
                           />
                           <span className="flex-1 min-w-0 truncate text-sm text-body">{a.name}</span>
-                          {canInvite && (
+                          {canInviteAgent && (
                             <KitButton
                               id={`project-addable-agent-${a.id}`}
                               label={tx('projectHome.add')}
@@ -717,13 +899,15 @@ export const ProjectHome: React.FC<{
                               {formatIsoShort(c.updated_at)}
                             </span>
                           )}
-                          <KitButton
-                            id={`project-addable-chat-${c.id}`}
-                            label={tx('projectHome.add')}
-                            icon="Plus"
-                            variant="ghost"
-                            onPress={() => onAddChat(c.id)}
-                          />
+                          {canWrite && (
+                            <KitButton
+                              id={`project-addable-chat-${c.id}`}
+                              label={tx('projectHome.add')}
+                              icon="Plus"
+                              variant="ghost"
+                              onPress={() => onAddChat(c.id)}
+                            />
+                          )}
                         </div>
                       ))
                     )}
@@ -749,7 +933,7 @@ export const ProjectHome: React.FC<{
                 />
                 <p className="mt-1 text-xs text-muted">{tx('projectHome.routines_subtitle')}</p>
               </div>
-              {onCreateRoutine && (
+              {onCreateRoutine && canWrite && (
                 <Button
                   size="sm"
                   variant="primary"
@@ -780,21 +964,25 @@ export const ProjectHome: React.FC<{
         {tab === 'members' && (
           <div className="mx-auto max-w-2xl flex flex-col gap-3">
             {membersBlock()}
-            {canInvite && (
+            {(canInvite || canInviteAgent) && (
               <div className="flex gap-2">
-                <KitButton
-                  id="project-invite-person"
-                  label={tx('projectHome.invite_a_person')}
-                  icon="UserPlus"
-                  variant="primary"
-                  onPress={onInvite}
-                />
-                <KitButton
-                  id="project-invite-agent"
-                  label={tx('projectHome.add_an_agent')}
-                  icon="Bot"
-                  onPress={onAddAgent}
-                />
+                {canInvite && (
+                  <KitButton
+                    id="project-invite-person"
+                    label={tx('projectHome.invite_a_person')}
+                    icon="UserPlus"
+                    variant="primary"
+                    onPress={onInvite}
+                  />
+                )}
+                {canInviteAgent && (
+                  <KitButton
+                    id="project-invite-agent"
+                    label={tx('projectHome.add_an_agent')}
+                    icon="Bot"
+                    onPress={onAddAgent}
+                  />
+                )}
               </div>
             )}
           </div>
@@ -805,6 +993,8 @@ export const ProjectHome: React.FC<{
             <ProjectFiles
               projectId={project.id}
               projectName={project.name}
+              ownerId={sharedOwnerId}
+              readOnly={!canWrite}
               disabled={project.pending_cloud}
             />
           </div>

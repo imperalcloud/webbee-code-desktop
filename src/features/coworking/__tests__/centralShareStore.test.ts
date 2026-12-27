@@ -282,4 +282,83 @@ describe('centralShareStore — Cloud Granular Share & Coworking Contract v1', (
     expect(deleted.mode).toBe('cloud');
     expect(deleted.error).toBeNull();
   });
+
+  it('refuses local-only unsynced Desktop agent ids in createCloudShare before calling POST /v1/shares', async () => {
+    const createShare = vi.fn();
+    const transport: CentralShareTransport = {
+      listShares: vi.fn(),
+      createShare,
+      updateShare: vi.fn(),
+      deleteShare: vi.fn(),
+      listAgencies: vi.fn().mockResolvedValue([]),
+      listRoles: vi.fn().mockResolvedValue([]),
+    };
+
+    const resAsResource = await createCloudShare(
+      {
+        resource_type: 'agent',
+        resource_id: 'agent_1735050000000_ab12cd',
+        resource_label: 'Fresh Local Agent',
+        grantee_kind: 'user',
+        grantee_id: 'teammate@imperal.io',
+        right: 'work',
+      },
+      transport
+    );
+    expect(resAsResource.mode).toBe('error');
+    expect(resAsResource.error).toBeTruthy();
+    expect(createShare).not.toHaveBeenCalled();
+
+    const resAsGrantee = await createCloudShare(
+      {
+        resource_type: 'project',
+        resource_id: 'proj_1',
+        grantee_kind: 'agent',
+        grantee_id: 'agent_1735050000000_xy98zw',
+        right: 'work',
+      },
+      transport
+    );
+    expect(resAsGrantee.mode).toBe('error');
+    expect(resAsGrantee.error).toBeTruthy();
+    expect(createShare).not.toHaveBeenCalled();
+  });
+
+  it('skips stale local-only agent ids during one-time syncCloudShares migration', async () => {
+    const staleLocalAgentShare: CloudShareRecord = {
+      id: 'shr_local_unsynced',
+      resource_type: 'agent',
+      resource_id: 'agent_1735050000000_ab12cd',
+      resource_label: 'Unsynced Agent',
+      grantee_kind: 'user',
+      grantee_id: 'team@imperal.io',
+      grantee_label: 'Team',
+      right: 'view',
+      direction: 'outgoing',
+      status: 'active',
+    };
+    saveLocalShares([staleLocalAgentShare]);
+
+    const createShare = vi.fn();
+    const transport: CentralShareTransport = {
+      listShares: vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        unsupported: false,
+        version: 1,
+        shares: [],
+      }),
+      createShare,
+      updateShare: vi.fn(),
+      deleteShare: vi.fn(),
+      listAgencies: vi.fn().mockResolvedValue([]),
+      listRoles: vi.fn().mockResolvedValue([]),
+    };
+
+    const res = await syncCloudShares(transport);
+    expect(res.mode).toBe('cloud');
+    expect(res.migratedCount).toBe(0);
+    expect(createShare).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(CENTRAL_SHARES_MIGRATED_V1_KEY)).toBe('1');
+  });
 });

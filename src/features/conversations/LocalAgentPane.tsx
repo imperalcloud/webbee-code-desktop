@@ -20,7 +20,6 @@ import {
 import { WorkspaceSpentControl, WorkspaceTopbar } from '@imperal/ui-kit/workspace';
 import { SocialShareCardModal } from '../../components/SocialShareCardModal';
 import { computeAgentSessionMetrics, toWorkspaceUsageMetrics } from '../../lib/sessionMetrics';
-import { useStickToBottom } from '@imperal/ui-kit/work';
 import { agentCloudId } from './agentSessionsStore';
 import { useExclusivePopover } from '@imperal/ui-kit/work';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -59,7 +58,7 @@ import {
   Bot,
 } from 'lucide-react';
 import { AgentMessageCard } from '@imperal/ui-kit/work';
-import { ChatBubble } from '@imperal/ui-kit/work';
+import { ChatBubble, ChatFeed } from '@imperal/ui-kit/work';
 import { AgentStopNotice } from '../../components/AgentStopNotice';
 import { ChatErrorLine } from '@imperal/ui-kit/work';
 import { AgentMsgFooter } from '../../components/AgentMsgFooter';
@@ -103,7 +102,7 @@ import {
 } from '../code/codeCommands';
 import { TerminalTab } from '../terminal/TerminalTab';
 import { type UnifiedComposerAttachment, type UnifiedTtsReplyMode } from '@imperal/ui-kit/work';
-import { CHAT_COLUMN, type MessageUsageData } from '@imperal/ui-kit/work';
+import { type MessageUsageData } from '@imperal/ui-kit/work';
 import { createAttachmentPreviewUrl } from '@imperal/ui-kit/work';
 import { useVoiceDictation } from '../../hooks/useVoiceDictation';
 import { mobileAudioPlayer } from '../mobile/mobileVoice';
@@ -129,6 +128,8 @@ export interface LocalAgentPaneProps {
   onStop: () => Promise<void>;
   /** opens the one share window for this agent (POST /v1/shares) */
   onShareAgent?: () => void;
+  /** Tooltip/hint shown when this agent cannot be shared yet (e.g., local-only without a cloud id). */
+  shareDisabledReason?: string;
   /** opens the Agents room (the agent is selected there by requestOpenAgent) */
   onOpenAgentsRoom?: () => void;
   /** how many real shares this agent has (the cloud's /v1/shares) */
@@ -172,6 +173,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   onClearQueue,
   onStop,
   onShareAgent,
+  shareDisabledReason,
   onOpenAgentsRoom,
   sharedCount = 0,
   sharedWith = [],
@@ -261,6 +263,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [timelineScrollEl, setTimelineScrollEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => { setTimelineScrollEl(timelineScrollRef.current); }, [session.id, wsLayout]);
   useLenisScroll(timelineScrollEl, {
     enabled: Boolean(wsLayout),
     lerp: 0.1,
@@ -294,7 +297,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   );
 
   const timelineScrollRef = useRef<HTMLDivElement>(null);
-  useStickToBottom(timelineScrollRef, session.id);
 
   useEffect(() => {
     setTitleDraft(session.title);
@@ -309,10 +311,17 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         title: trimmed,
         updatedAt: new Date().toISOString(),
       }));
+      const cloudSid = agentCloudId(session);
+      if (cloudSid) {
+        void invokeCommand('set_agent_session_label', {
+          session_id: cloudSid,
+          label: trimmed,
+        }).catch(() => {});
+      }
     } else {
       setTitleDraft(session.title);
     }
-  }, [titleDraft, session.title, onUpdateSession]);
+  }, [titleDraft, session, onUpdateSession]);
 
   const cancelTitleRename = useCallback(() => {
     setTitleDraft(session.title);
@@ -748,6 +757,13 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               title: slashCmd.name,
               updatedAt: new Date().toISOString(),
             }));
+            const cloudSid = agentCloudId(session);
+            if (cloudSid) {
+              void invokeCommand('set_agent_session_label', {
+                session_id: cloudSid,
+                label: slashCmd.name,
+              }).catch(() => {});
+            }
             appendNote(
               tx('localAgentPane.session_renamed_to', { name: slashCmd.name })
             );
@@ -1280,7 +1296,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               ];
 
           const editableAgentTitleSlot = renamingTitle ? (
-            <div className="inline-flex items-center gap-1.5 min-w-0">
+            <div className="inline-flex items-center gap-1.5 min-w-0" data-macos-no-drag="true">
               <span className="imp-ws-crumb-sep" aria-hidden="true">›</span>
               {renameInputSlot}
             </div>
@@ -1291,9 +1307,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 role="button"
                 tabIndex={0}
                 data-testid="agent-topbar-title"
-                className="ws-topbar-editable-title"
+                data-macos-no-drag="true"
+                className="ws-topbar-editable-title macos-titlebar-no-drag"
                 title={session.title}
-                onDoubleClick={() => {
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
                   setTitleDraft(session.title);
                   setRenamingTitle(true);
                 }}
@@ -1629,63 +1647,102 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           onQuote={handleQuoteSelection}
         />
       )}
-      <div
-        ref={(el) => {
-          (timelineScrollRef as React.MutableRefObject<HTMLDivElement | null>).current = el;
-          setTimelineScrollEl(el);
-        }}
-        data-testid="local-agent-timeline"
+      <ChatFeed
+        testId="local-agent-timeline"
+        layout={wsLayout ? 'workspace' : 'standard'}
+        insetTop={Boolean(wsLayout)}
+        insetBottom={Boolean(wsLayout)}
+        scrollRef={timelineScrollRef}
+        resetKey={session.id}
+        stickToBottom
+        showJumpToBottom={session.timeline.length > 0}
         onScroll={(e) => {
           const next = e.currentTarget.scrollTop > 8;
           setHeaderScrolled((prev) => (prev === next ? prev : next));
         }}
-        className="ws-chat-feed-scroll flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4 select-text"
-      >
-        {/* the agent's chat is the same as every chat (owner 12-18: "it must be one and the same"): one 700 px column */}
-        <div className={`${CHAT_COLUMN} flex flex-col gap-3`}>
-          {session.timeline.length === 0 ? (
-            <div className="py-10 flex flex-col items-center text-center gap-4">
-              <div className="icon-tile icon-tile-primary icon-tile-lg">
-                <Sparkles className="h-6 w-6" />
-              </div>
-              <div className="max-w-md">
-                {/* who it is and where it works, said once (owner 12-14: "opensiif.org · opensiif.org", "Isolated agent…") */}
-                <h2 className="text-base font-semibold text-body">{session.project ? session.title : tx('localAgentPane.new_agent')}</h2>
-                <p className="text-xs text-muted mt-1.5 leading-relaxed" title={session.project?.path}>
-                  {session.project
-                    ? tx('localAgentPane.works_in_the_folder_on', { name: session.project.name })
-                    : tx('localAgentPane.choose_a_folder_the_agent')}
-                </p>
-              </div>
-              {!session.project && (
-                <Button variant="primary"
-                  onClick={() => void onPickFolder()}
-                  className="border text-sm transition-opacity"
-                >
-                  <FolderOpen className="h-4 w-4" />
-                  <span>{t('machine.pick_local_folder')}</span>
-                </Button>
-              )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-xl mt-1">
-                {(['machine.quick_1', 'machine.quick_2', 'machine.quick_3', 'machine.quick_4'] as const).map(
-                  (qKey) => {
-                    const qText = t(qKey);
-                    return (
-                      <Button
-                        key={qKey}
-                        onClick={() => void handleSubmit(qText)}
-                        disabled={session.running}
-                        className="text-sm text-left"
-                      >
-                        {qText}
-                      </Button>
-                    );
-                  }
-                )}
-              </div>
+        className="select-text"
+        emptyState={
+          <div className="py-10 flex flex-col items-center text-center gap-4">
+            <div className="icon-tile icon-tile-primary icon-tile-lg">
+              <Sparkles className="h-6 w-6" />
             </div>
-          ) : (
-            (() => {
+            <div className="max-w-md">
+              {/* who it is and where it works, said once (owner 12-14: "opensiif.org · opensiif.org", "Isolated agent…") */}
+              <h2 className="text-base font-semibold text-body">{session.project ? session.title : tx('localAgentPane.new_agent')}</h2>
+              <p className="text-xs text-muted mt-1.5 leading-relaxed" title={session.project?.path}>
+                {session.project
+                  ? tx('localAgentPane.works_in_the_folder_on', { name: session.project.name })
+                  : tx('localAgentPane.choose_a_folder_the_agent')}
+              </p>
+            </div>
+            {!session.project && (
+              <Button variant="primary"
+                onClick={() => void onPickFolder()}
+                className="border text-sm transition-opacity"
+              >
+                <FolderOpen className="h-4 w-4" />
+                <span>{t('machine.pick_local_folder')}</span>
+              </Button>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-xl mt-1">
+              {(['machine.quick_1', 'machine.quick_2', 'machine.quick_3', 'machine.quick_4'] as const).map(
+                (qKey) => {
+                  const qText = t(qKey);
+                  return (
+                    <Button
+                      key={qKey}
+                      onClick={() => void handleSubmit(qText)}
+                      disabled={session.running}
+                      className="text-sm text-left"
+                    >
+                      {qText}
+                    </Button>
+                  );
+                }
+              )}
+            </div>
+          </div>
+        }
+        footerSlot={
+          <>
+            {session.pendingConfirm && (
+              <div className="notice notice-warning p-4 flex flex-col gap-3">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="h-4 w-4 text-warning shrink-0" />
+                  <div className="text-xs font-semibold text-body">
+                    {t('chat.confirm_title')} · <code className="font-mono">{session.pendingConfirm.tool}</code>
+                  </div>
+                </div>
+                <p className="text-xs text-muted leading-relaxed">
+                  {session.pendingConfirm.summary || t('machine.confirm_desc')}
+                </p>
+                {session.pendingConfirm.args && (
+                  <pre className="p-2.5 surface border text-xs font-mono text-body overflow-x-auto max-h-36">
+                    {JSON.stringify(session.pendingConfirm.args, null, 2)}
+                  </pre>
+                )}
+                <div className="flex items-center gap-2">
+                  <Button variant="primary"
+                    onClick={() => void onRespondConfirm('yes')}
+                    className="border text-sm flex-1"
+                  >
+                    {t('chat.confirm_allow')}
+                  </Button>
+                  <Button
+                    onClick={() => void onRespondConfirm('no')}
+                    className="text-sm flex-1"
+                  >
+                    {t('chat.confirm_deny')}
+                  </Button>
+                </div>
+              </div>
+            )}
+            <div ref={bottomRef} />
+          </>
+        }
+      >
+        {session.timeline.length > 0
+          ? (() => {
               // the agent's chat is the chat (owner 12-18: "exactly the same, no duplicated logic"): one feed from
               // chatFeed - her words and steps before an answer fold into that answer (her words above it, "N steps"
               // under it), and while she works the live turn stands where the answer will land
@@ -1927,44 +1984,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 </div>
               );
             })()
-          )}
-
-          {session.pendingConfirm && (
-            <div className="notice notice-warning p-4 flex flex-col gap-3">
-              <div className="flex items-center gap-2">
-                <ShieldAlert className="h-4 w-4 text-warning shrink-0" />
-                <div className="text-xs font-semibold text-body">
-                  {t('chat.confirm_title')} · <code className="font-mono">{session.pendingConfirm.tool}</code>
-                </div>
-              </div>
-              <p className="text-xs text-muted leading-relaxed">
-                {session.pendingConfirm.summary || t('machine.confirm_desc')}
-              </p>
-              {session.pendingConfirm.args && (
-                <pre className="p-2.5 surface border text-xs font-mono text-body overflow-x-auto max-h-36">
-                  {JSON.stringify(session.pendingConfirm.args, null, 2)}
-                </pre>
-              )}
-              <div className="flex items-center gap-2">
-                <Button variant="primary"
-                  onClick={() => void onRespondConfirm('yes')}
-                  className="border text-sm flex-1"
-                >
-                  {t('chat.confirm_allow')}
-                </Button>
-                <Button
-                  onClick={() => void onRespondConfirm('no')}
-                  className="text-sm flex-1"
-                >
-                  {t('chat.confirm_deny')}
-                </Button>
-              </div>
-            </div>
-          )}
-
-          <div ref={bottomRef} />
-        </div>
-      </div>
+          : null}
+      </ChatFeed>
 
       {/* A command the agent waits for can go to the background (Ctrl+Shift+B / ⌘⇧B, shown when possible) */}
       {(heldHere.length > 0 || backgroundNotes.length > 0) && (
@@ -2057,6 +2078,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           ttsSpeed: agentVoice.ttsSpeed,
           onChangeTtsSpeed: agentVoice.setTtsSpeed,
         }}
+        settingsModeBadge={tx('unifiedPromptComposer.agent')}
         onOpenLiveVoice={
           onOpenLiveVoice
             ? () => {
@@ -2417,11 +2439,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       })
                     )}
                   </div>
-                  {onShareAgent && (
+                  {(onShareAgent || shareDisabledReason) && (
                     <Button
                       variant="primary"
                       data-testid="agent-share-open"
+                      disabled={!onShareAgent}
+                      title={!onShareAgent ? shareDisabledReason : undefined}
                       onClick={() => {
+                        if (!onShareAgent) return;
                         setAccessPopoverOpen(false);
                         onShareAgent();
                       }}
@@ -2431,6 +2456,9 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       <Share2 className="h-3 w-3" />
                       <span>{tx('localAgentPane.give_access_to_someone_else')}</span>
                     </Button>
+                  )}
+                  {!onShareAgent && shareDisabledReason && (
+                    <p className="text-2xs text-muted leading-snug">{shareDisabledReason}</p>
                   )}
                   <div className="pt-2 border-t divide-hairline">
                     <AgentAccessPanel agentId={orchestraSessionId} agentIds={agentIdList} />

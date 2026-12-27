@@ -208,11 +208,22 @@ const ConnectStorageDialog: React.FC<{
  * The project's files (spec 10b): its sources on the left (Imperal files + connected storages), the chosen
  * source's folders and files on the right, all through the gateway's file bus.
  */
-export const ProjectFiles: React.FC<{ projectId: string; projectName: string; disabled?: boolean }> = ({
+export const ProjectFiles: React.FC<{
+  projectId: string;
+  projectName: string;
+  /** Owner id when viewing an incoming shared project (`shared_in`) — sent as `?owner_id=` on all source/file calls. */
+  ownerId?: string | null;
+  /** True when the current user has view-only access to the project (`!capabilities.includes('write')`). */
+  readOnly?: boolean;
+  disabled?: boolean;
+}> = ({
   projectId,
   projectName,
+  ownerId,
+  readOnly = false,
   disabled,
 }) => {
+  const normalizedOwnerId = (ownerId || '').trim() || undefined;
   const [sources, setSources] = useState<ProjectFileSource[] | null | undefined>(undefined);
   const [sourcesError, setSourcesError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -225,11 +236,11 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const active = sources?.find((s) => s.id === activeId) ?? null;
-  const canWrite = active?.rights === 'read_write';
+  const canWrite = !readOnly && active?.rights === 'read_write';
 
   const loadSources = useCallback(async () => {
     try {
-      const list = await listProjectSources(projectId);
+      const list = await listProjectSources(projectId, normalizedOwnerId);
       setSources(list);
       setSourcesError(null);
       if (list && list.length && !list.some((s) => s.id === activeId)) setActiveId(list[0].id);
@@ -237,13 +248,13 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
       setSourcesError(errText(err));
       setSources([]);
     }
-  }, [projectId, activeId]);
+  }, [projectId, normalizedOwnerId, activeId]);
 
   const loadListing = useCallback(async () => {
     if (!active) return;
     setBusy(true);
     try {
-      setListing(await listSourceFiles(projectId, active.id, path));
+      setListing(await listSourceFiles(projectId, active.id, path, normalizedOwnerId));
       setError(null);
     } catch (err) {
       setListing(null);
@@ -251,7 +262,7 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
     } finally {
       setBusy(false);
     }
-  }, [projectId, active, path]);
+  }, [projectId, active, path, normalizedOwnerId]);
 
   useEffect(() => {
     void loadSources();
@@ -265,7 +276,9 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
     setBusy(true);
     setError(null);
     try {
-      for (const f of Array.from(files)) await putSourceFile(projectId, active.id, joinPath(path, f.name), f);
+      for (const f of Array.from(files)) {
+        await putSourceFile(projectId, active.id, joinPath(path, f.name), f, normalizedOwnerId);
+      }
       await loadListing();
     } catch (err) {
       setError(errText(err));
@@ -328,16 +341,18 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
             }
           />
         ))}
-        <Button
-          data-testid="connect-storage-btn"
-          disabled={disabled}
-          onClick={() => setConnectOpen(true)}
-          title={disabled ? (tx('projectFiles.the_project_must_reach_the')) : undefined}
-          className="text-sm mt-1"
-        >
-          <Plug className="h-3.5 w-3.5" />
-          {tx('projectFiles.connect_a_storage_to_this')}
-        </Button>
+        {!readOnly && (
+          <Button
+            data-testid="connect-storage-btn"
+            disabled={disabled}
+            onClick={() => setConnectOpen(true)}
+            title={disabled ? (tx('projectFiles.the_project_must_reach_the')) : undefined}
+            className="text-sm mt-1"
+          >
+            <Plug className="h-3.5 w-3.5" />
+            {tx('projectFiles.connect_a_storage_to_this')}
+          </Button>
+        )}
       </aside>
 
       <section
@@ -370,10 +385,10 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
                 ))}
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                {active.can_manage && active.kind !== 'imperal' && (
+                {!readOnly && active.can_manage && active.kind !== 'imperal' && (
                   <>
                     <Button
-                      onClick={() => void act(async () => { await checkProjectSource(projectId, active.id); await loadSources(); })}
+                      onClick={() => void act(async () => { await checkProjectSource(projectId, active.id, normalizedOwnerId); await loadSources(); })}
                       size="xs"
                       title={tx('projectFiles.check_access_to_this_storage')}
                     >
@@ -384,7 +399,7 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
                         const ok = window.confirm(
                           tx('projectFiles.disconnect_from_the_project_its', { label: active.label })
                         );
-                        if (ok) void act(async () => { await disconnectProjectSource(projectId, active.id); setActiveId(null); await loadSources(); });
+                        if (ok) void act(async () => { await disconnectProjectSource(projectId, active.id, normalizedOwnerId); setActiveId(null); await loadSources(); });
                       }}
                       size="xs"
                     >
@@ -434,7 +449,7 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
                     onClick={() =>
                       e.kind === 'dir'
                         ? setPath(e.path)
-                        : void act(async () => openExternalUrl(await sourceFileLink(projectId, active.id, e.path)))
+                        : void act(async () => openExternalUrl(await sourceFileLink(projectId, active.id, e.path, normalizedOwnerId)))
                     }
                     className="flex-1 min-w-0 justify-start text-left truncate"
                     title={e.kind === 'dir' ? (tx('projectFiles.open_folder')) : tx('projectFiles.open_file')}
@@ -445,7 +460,7 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
                   <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100">
                     {e.kind === 'file' && (
                       <IconButton label={tx('projectFiles.download_file')} icon={<Download className="h-3.5 w-3.5" />}
-                        onClick={() => void act(async () => openExternalUrl(await sourceFileLink(projectId, active.id, e.path)))}
+                        onClick={() => void act(async () => openExternalUrl(await sourceFileLink(projectId, active.id, e.path, normalizedOwnerId)))}
                         size="xs" />
                     )}
                     {canWrite && (
@@ -455,14 +470,14 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
                             const name = window.prompt(tx('projectFiles.new_name'), e.name);
                             if (name && name !== e.name) {
                               const dir = e.path.slice(0, e.path.lastIndexOf('/')) || '/';
-                              void act(() => moveSourceFile(projectId, active.id, e.path, joinPath(dir, name)));
+                              void act(() => moveSourceFile(projectId, active.id, e.path, joinPath(dir, name), normalizedOwnerId));
                             }
                           }}
                           size="xs" />
                         <IconButton label={tx('projectFiles.delete')} icon={<Trash2 className="h-3.5 w-3.5" />}
                           onClick={() => {
                             const ok = window.confirm(tx('projectFiles.delete_from_the_storage', { name: e.name }));
-                            if (ok) void act(() => deleteSourceFile(projectId, active.id, e.path));
+                            if (ok) void act(() => deleteSourceFile(projectId, active.id, e.path, normalizedOwnerId));
                           }}
                           size="xs" />
                       </>
@@ -480,7 +495,7 @@ export const ProjectFiles: React.FC<{ projectId: string; projectName: string; di
           projectName={projectName}
           onClose={() => setConnectOpen(false)}
           onConnect={async (input) => {
-            const src = await connectProjectSource(projectId, input);
+            const src = await connectProjectSource(projectId, input, normalizedOwnerId);
             await loadSources();
             if (src) {
               setActiveId(src.id);

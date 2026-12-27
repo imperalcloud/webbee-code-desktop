@@ -14,8 +14,10 @@
  * non-destructive cache with automatic one-time migration (`migrated_v1`) upon the first 200.
  */
 
-import { api } from '../../lib/api';
+import { api, ApiRequestError } from '../../lib/api';
 import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
+import { localDb, type LocalSharedRow } from '../../lib/localDb';
+import { isLocalOnlyAgentId } from '../conversations/agentSessionsStore';
 import type { CloudAgency, CloudRole, CloudShareRecord, ConversationShareSummary, ShareGranteeKind, ShareRecipientSummary, ShareResourceType, ShareRight } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
 
@@ -56,6 +58,8 @@ export interface CreateShareInput {
   right: ShareRight;
   constraints?: Record<string, unknown> | null;
   expires_at?: string | null;
+  /** Owner id of a shared project when a participant invites their own agent into it (Coworking v2). */
+  owner_id?: string | null;
 }
 
 export interface UpdateShareInput {
@@ -454,6 +458,7 @@ export function getDefaultCentralShareTransport(): CentralShareTransport {
           right: input.right,
           constraints: input.constraints ?? undefined,
           expires_at: input.expires_at ?? undefined,
+          owner_id: input.owner_id ?? undefined,
         }),
       updateShare: (shareId, patch) =>
         invokeCommand<ShareMutationApiResult>('update_share', {
@@ -467,12 +472,60 @@ export function getDefaultCentralShareTransport(): CentralShareTransport {
           share_id: shareId,
         }),
       listAgencies: async () => {
-        const res = await invokeCommand<unknown>('list_agencies');
-        return Array.isArray(res) ? (res as CloudAgency[]) : [];
+        if (api.isAdminRouteLatched('agencies') || !api.canCallAdminRoutes()) return [];
+        try {
+          const res = await invokeCommand<
+            unknown | { ok?: boolean; status?: number; agencies?: CloudAgency[]; error?: string | null }
+          >('list_agencies');
+          if (Array.isArray(res)) return res as CloudAgency[];
+          if (res && typeof res === 'object') {
+            const obj = res as { ok?: boolean; status?: number; agencies?: unknown };
+            if (obj.status === 403) {
+              api.latchAdminRouteForbidden('agencies');
+              return [];
+            }
+            if (Array.isArray(obj.agencies)) return obj.agencies as CloudAgency[];
+          }
+          return [];
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (
+            (err instanceof ApiRequestError && err.status === 403) ||
+            /\b403\b|forbidden/i.test(msg)
+          ) {
+            api.latchAdminRouteForbidden('agencies');
+            return [];
+          }
+          throw err;
+        }
       },
       listRoles: async () => {
-        const res = await invokeCommand<unknown>('list_roles');
-        return Array.isArray(res) ? (res as CloudRole[]) : [];
+        if (api.isAdminRouteLatched('roles') || !api.canCallAdminRoutes()) return [];
+        try {
+          const res = await invokeCommand<
+            unknown | { ok?: boolean; status?: number; roles?: CloudRole[]; error?: string | null }
+          >('list_roles');
+          if (Array.isArray(res)) return res as CloudRole[];
+          if (res && typeof res === 'object') {
+            const obj = res as { ok?: boolean; status?: number; roles?: unknown };
+            if (obj.status === 403) {
+              api.latchAdminRouteForbidden('roles');
+              return [];
+            }
+            if (Array.isArray(obj.roles)) return obj.roles as CloudRole[];
+          }
+          return [];
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (
+            (err instanceof ApiRequestError && err.status === 403) ||
+            /\b403\b|forbidden/i.test(msg)
+          ) {
+            api.latchAdminRouteForbidden('roles');
+            return [];
+          }
+          throw err;
+        }
       },
     };
   }
@@ -554,6 +607,12 @@ export async function syncCloudShares(
     for (const ls of localShares) {
       if (seenIds.has(ls.id) || cloudKeys.has(dedupKey(ls))) continue;
       if (ls.direction === 'incoming') continue;
+      if (
+        (ls.resource_type === 'agent' && isLocalOnlyAgentId(ls.resource_id)) ||
+        (ls.grantee_kind === 'agent' && isLocalOnlyAgentId(ls.grantee_id))
+      ) {
+        continue;
+      }
       try {
         const created = await transport.createShare({
           resource_type: ls.resource_type,
@@ -595,6 +654,7 @@ export async function syncCloudShares(
   }
 
   saveLocalShares(cloudShares);
+  persistSharesToLocalDb(cloudShares);
   return {
     mode: 'cloud',
     shares: cloudShares,
@@ -602,6 +662,41 @@ export async function syncCloudShares(
     version: listRes.version || 1,
     error: null,
   };
+}
+
+function persistSharesToLocalDb(shares: CloudShareRecord[]): void {
+  const now = new Date().toISOString();
+  const rows: LocalSharedRow[] = shares
+    .filter((s) => !['revoked', 'declined', 'expired'].includes(String(s.status || '')))
+    .map((s) => ({
+      id: s.id,
+      resource_type: s.resource_type,
+      resource_id: s.resource_id,
+      owner_id: s.granted_by || '',
+      status: s.status || 'active',
+      updated_at: s.updated_at || s.created_at || now,
+      data_json: JSON.stringify(s),
+    }));
+  void localDb.replaceSharedWithMe(rows).catch(() => {});
+}
+
+export async function hydrateCachedShares(): Promise<CloudShareRecord[]> {
+  try {
+    const rows = await localDb.listSharedWithMe();
+    const out: CloudShareRecord[] = [];
+    for (const r of rows) {
+      try {
+        const parsed = JSON.parse(r.data_json);
+        const norm = normalizeShareRecord(parsed);
+        if (norm) out.push(norm);
+      } catch {
+        // skip malformed cache row
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 export async function createCloudShare(
@@ -625,6 +720,19 @@ export async function createCloudShare(
     created_at: nowIso,
     updated_at: nowIso,
   };
+
+  // Never send a local-only Desktop tab id (`agent_<ts>_<rand>`) to POST /v1/shares:
+  // the cloud gateway rejects unknown local ids with `403 not_your_agent`.
+  if (
+    (input.resource_type === 'agent' && isLocalOnlyAgentId(input.resource_id)) ||
+    (input.grantee_kind === 'agent' && isLocalOnlyAgentId(input.grantee_id))
+  ) {
+    return {
+      mode: 'error',
+      share: fallbackRecord,
+      error: tx('conversationsView.agent_sync_required_for_share'),
+    };
+  }
 
   try {
     const res = await transport.createShare(input);

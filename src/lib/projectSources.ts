@@ -139,13 +139,25 @@ export function joinPath(dir: string, name: string): string {
 
 const base = (pid: string) => `/v1/projects/${encodeURIComponent(pid)}/sources`;
 const one = (pid: string, sid: string) => `${base(pid)}/${encodeURIComponent(sid)}`;
+const withOwner = (url: string, ownerId?: string | null): string => {
+  const oid = (ownerId || '').trim();
+  if (!oid) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}owner_id=${encodeURIComponent(oid)}`;
+};
 const unwrap = (body: unknown) =>
   body && typeof body === 'object' && 'source' in (body as object) ? (body as { source: unknown }).source : body;
 
 /** The sources, or null while the door is not rolled out on this gateway. */
-export async function listProjectSources(projectId: string): Promise<ProjectFileSource[] | null> {
+export async function listProjectSources(
+  projectId: string,
+  ownerId?: string | null
+): Promise<ProjectFileSource[] | null> {
   try {
-    const body = await api.gateway<{ sources?: unknown[] } | unknown[]>(base(projectId), { silent: true });
+    const body = await api.gateway<{ sources?: unknown[] } | unknown[]>(
+      withOwner(base(projectId), ownerId),
+      { silent: true }
+    );
     const list = Array.isArray(body) ? body : Array.isArray(body?.sources) ? body.sources : [];
     return list.map(normalizeProjectFileSource).filter((x): x is ProjectFileSource => x !== null);
   } catch (err) {
@@ -154,50 +166,107 @@ export async function listProjectSources(projectId: string): Promise<ProjectFile
   }
 }
 
-export async function connectProjectSource(projectId: string, input: ConnectSourceInput): Promise<ProjectFileSource | null> {
-  const body = await api.gateway<unknown>(base(projectId), { method: 'POST', body: JSON.stringify(input) });
-  return normalizeProjectFileSource(unwrap(body));
-}
-
-export async function checkProjectSource(projectId: string, sourceId: string): Promise<ProjectFileSource | null> {
-  const body = await api.gateway<unknown>(`${one(projectId, sourceId)}/check`, { method: 'POST' });
-  return normalizeProjectFileSource(unwrap(body));
-}
-
-export async function disconnectProjectSource(projectId: string, sourceId: string): Promise<void> {
-  await api.gateway(one(projectId, sourceId), { method: 'DELETE' });
-}
-
-export async function listSourceFiles(projectId: string, sourceId: string, path: string): Promise<SourceListing> {
-  const body = await api.gateway<unknown>(`${one(projectId, sourceId)}/files?path=${encodeURIComponent(path)}`, {
-    silent: true,
+export async function connectProjectSource(
+  projectId: string,
+  input: ConnectSourceInput,
+  ownerId?: string | null
+): Promise<ProjectFileSource | null> {
+  const body = await api.gateway<unknown>(withOwner(base(projectId), ownerId), {
+    method: 'POST',
+    body: JSON.stringify(input),
   });
+  return normalizeProjectFileSource(unwrap(body));
+}
+
+export async function checkProjectSource(
+  projectId: string,
+  sourceId: string,
+  ownerId?: string | null
+): Promise<ProjectFileSource | null> {
+  const body = await api.gateway<unknown>(withOwner(`${one(projectId, sourceId)}/check`, ownerId), {
+    method: 'POST',
+  });
+  return normalizeProjectFileSource(unwrap(body));
+}
+
+export async function disconnectProjectSource(
+  projectId: string,
+  sourceId: string,
+  ownerId?: string | null
+): Promise<void> {
+  await api.gateway(withOwner(one(projectId, sourceId), ownerId), { method: 'DELETE' });
+}
+
+export async function listSourceFiles(
+  projectId: string,
+  sourceId: string,
+  path: string,
+  ownerId?: string | null
+): Promise<SourceListing> {
+  const body = await api.gateway<unknown>(
+    withOwner(`${one(projectId, sourceId)}/files?path=${encodeURIComponent(path)}`, ownerId),
+    { silent: true }
+  );
   return normalizeSourceListing(body, path);
 }
 
 /** A one-time link of the file bus (minutes) to open or download one file. */
-export async function sourceFileLink(projectId: string, sourceId: string, path: string): Promise<string> {
-  const body = await api.gateway<{ url?: string; signed_url?: string }>(`${one(projectId, sourceId)}/files/signed-url`, {
-    method: 'POST',
-    body: JSON.stringify({ path }),
-  });
+export async function sourceFileLink(
+  projectId: string,
+  sourceId: string,
+  path: string,
+  ownerId?: string | null
+): Promise<string> {
+  const body = await api.gateway<{ url?: string; signed_url?: string }>(
+    withOwner(`${one(projectId, sourceId)}/files/signed-url`, ownerId),
+    {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    }
+  );
   const url = body?.url || body?.signed_url || '';
   if (!url) throw new Error('no link');
   return url.startsWith('http') ? url : `${api.getBaseUrl()}${url}`;
 }
 
-export async function putSourceFile(projectId: string, sourceId: string, path: string, data: Blob): Promise<void> {
-  await api.gateway(`${one(projectId, sourceId)}/files?path=${encodeURIComponent(path)}`, {
-    method: 'PUT',
-    body: data,
-    headers: { 'Content-Type': 'application/octet-stream' },
+export async function putSourceFile(
+  projectId: string,
+  sourceId: string,
+  path: string,
+  data: Blob,
+  ownerId?: string | null
+): Promise<void> {
+  await api.gateway(
+    withOwner(`${one(projectId, sourceId)}/files?path=${encodeURIComponent(path)}`, ownerId),
+    {
+      method: 'PUT',
+      body: data,
+      headers: { 'Content-Type': 'application/octet-stream' },
+    }
+  );
+}
+
+export async function moveSourceFile(
+  projectId: string,
+  sourceId: string,
+  from: string,
+  to: string,
+  ownerId?: string | null
+): Promise<void> {
+  await api.gateway(withOwner(`${one(projectId, sourceId)}/files`, ownerId), {
+    method: 'PATCH',
+    body: JSON.stringify({ from, to }),
   });
 }
 
-export async function moveSourceFile(projectId: string, sourceId: string, from: string, to: string): Promise<void> {
-  await api.gateway(`${one(projectId, sourceId)}/files`, { method: 'PATCH', body: JSON.stringify({ from, to }) });
-}
-
-export async function deleteSourceFile(projectId: string, sourceId: string, path: string): Promise<void> {
-  await api.gateway(`${one(projectId, sourceId)}/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' });
+export async function deleteSourceFile(
+  projectId: string,
+  sourceId: string,
+  path: string,
+  ownerId?: string | null
+): Promise<void> {
+  await api.gateway(
+    withOwner(`${one(projectId, sourceId)}/files?path=${encodeURIComponent(path)}`, ownerId),
+    { method: 'DELETE' }
+  );
 }

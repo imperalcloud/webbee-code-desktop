@@ -6,6 +6,8 @@ node_modules
 dist
 dist-ssr
 *.local
+__pycache__/
+*.py[cod]
 
 # Tauri & Rust build artifacts
 src-tauri/target

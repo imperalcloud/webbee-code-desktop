@@ -112,7 +112,70 @@ function normalizeAgentState(raw: unknown): CanonicalAgentState {
   return 'idle';
 }
 
-export function normalizeConfirmationGate(raw: unknown): ConfirmationGate | null {
+export interface SharedConfirmationAccess {
+  kind: string;
+  right: string;
+  via: string;
+  share_id: string | null;
+  capabilities: string[];
+  acting_as?: string;
+}
+
+export interface SharedConfirmationGate extends ConfirmationGate {
+  /** Owner imperal_id for shared pending confirmations (Variant B, OpenAPI sha256=e0d40510dd16). */
+  owner_id?: string;
+  /** Human-readable owner label when present on shared confirmations. */
+  owner_label?: string;
+  /** Delegated access metadata (`kind: "shared_in"`, `right: "decide" | "read"`, `via`, `share_id`, `capabilities`). */
+  access?: SharedConfirmationAccess;
+}
+
+export interface ActiveConfirmationsOptions {
+  /** Filter pending shared confirmations from a specific owner (`owner_id` query param). */
+  ownerId?: string;
+  /** Include pending shared confirmations from all owners where caller has approve/decide right (`include_shared=true`). */
+  includeShared?: boolean;
+}
+
+export interface DecisionRequestOptionsEx extends DecisionRequestOptions {
+  /** Owner imperal_id for shared confirmations — sent in `POST /v1/confirmations/{id}/decide` body (fail-closed 403 `owner_mismatch` on mismatch). */
+  ownerId?: string;
+}
+
+export interface ConfirmationDecideResponseEx extends ConfirmationDecideResponse {
+  /** Owner imperal_id returned when a shared participant decides a confirmation. */
+  owner_id?: string;
+  /** Actor imperal_id (`decided_by`) returned when a shared participant decides a confirmation. */
+  decided_by?: string;
+}
+
+function normalizeSharedConfirmationAccess(raw: unknown): SharedConfirmationAccess | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const kind = asString(obj.kind);
+  const right = asString(obj.right);
+  const via = asString(obj.via);
+  const acting_as = asString(obj.acting_as);
+  const capabilities = Array.isArray(obj.capabilities)
+    ? obj.capabilities
+        .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+        .map((c) => c.trim())
+    : [];
+  if (!kind && !right && !via && !acting_as && capabilities.length === 0) return undefined;
+  const shareIdRaw = obj.share_id;
+  const share_id =
+    typeof shareIdRaw === 'string' && shareIdRaw.trim().length > 0 ? shareIdRaw.trim() : null;
+  return {
+    kind: kind ?? 'shared_in',
+    right: right ?? 'read',
+    via: via ?? 'direct',
+    share_id,
+    capabilities,
+    ...(acting_as ? { acting_as } : {}),
+  };
+}
+
+export function normalizeConfirmationGate(raw: unknown): SharedConfirmationGate | null {
   const obj = asRecord(raw);
   const confirmationId =
     asString(obj.confirmation_id) ?? asString(obj.id);
@@ -133,6 +196,9 @@ export function normalizeConfirmationGate(raw: unknown): ConfirmationGate | null
     paramsRaw && typeof paramsRaw === 'object' && !Array.isArray(paramsRaw)
       ? (paramsRaw as Record<string, unknown>)
       : undefined;
+  const ownerId = asString(obj.owner_id);
+  const ownerLabel = asString(obj.owner_label);
+  const access = normalizeSharedConfirmationAccess(obj.access);
 
   return {
     confirmation_id: confirmationId,
@@ -143,7 +209,7 @@ export function normalizeConfirmationGate(raw: unknown): ConfirmationGate | null
     code_gate: codeGate || undefined,
     app_id: asString(obj.app_id),
     params,
-    user_id: asString(obj.user_id) ?? '',
+    user_id: asString(obj.user_id) ?? ownerId ?? '',
     status: asString(obj.status) ?? 'pending',
     created_at:
       typeof obj.created_at === 'number' || typeof obj.created_at === 'string'
@@ -160,6 +226,9 @@ export function normalizeConfirmationGate(raw: unknown): ConfirmationGate | null
         ? obj.released_at
         : undefined,
     summary: asString(obj.summary) ?? asString(obj.description),
+    ...(ownerId ? { owner_id: ownerId } : {}),
+    ...(ownerLabel ? { owner_label: ownerLabel } : {}),
+    ...(access ? { access } : {}),
   };
 }
 
@@ -473,14 +542,21 @@ function parseLiveAgentAccess(obj: Record<string, unknown>): LiveAgentAccess | u
     Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((s) => s.trim()) : undefined;
   const scopes = strList(raw.scopes);
   const restrictions = strList(raw.restrictions);
+  const capabilities = strList(raw.capabilities) as LiveAgentAccess['capabilities'];
   const limits =
     raw.limits && typeof raw.limits === 'object' && !Array.isArray(raw.limits)
       ? (raw.limits as Record<string, unknown>)
       : undefined;
+  const shareId = raw.share_id === null ? null : asString(raw.share_id);
   const out: LiveAgentAccess = {
     ...(asString(raw.kind) ? { kind: asString(raw.kind) } : {}),
     ...(asString(raw.owner_id) ? { owner_id: asString(raw.owner_id) } : {}),
+    ...(asString(raw.owner_label) ? { owner_label: asString(raw.owner_label) } : {}),
     ...(asString(raw.right) ? { right: asString(raw.right) } : {}),
+    ...(asString(raw.role) ? { role: asString(raw.role) } : {}),
+    ...(shareId !== undefined ? { share_id: shareId } : {}),
+    ...(asString(raw.via) ? { via: asString(raw.via) } : {}),
+    ...(capabilities && capabilities.length > 0 ? { capabilities } : {}),
     ...(scopes && scopes.length > 0 ? { scopes } : {}),
     ...(restrictions && restrictions.length > 0 ? { restrictions } : {}),
     ...(limits && Object.keys(limits).length > 0 ? { limits } : {}),
@@ -506,10 +582,253 @@ function parseLiveAgentLocality(raw: unknown): LiveAgentLocality | undefined {
 
 function parseLiveAgentActivityState(raw: unknown): LiveAgentActivityState | undefined {
   const s = asString(raw)?.toLowerCase();
-  if (s === 'working' || s === 'waiting_user' || s === 'idle') {
+  if (s === 'working' || s === 'waiting' || s === 'idle') {
     return s;
   }
+  if (s === 'waiting_user') {
+    return 'waiting';
+  }
   return undefined;
+}
+
+function pickNumFromSources(sources: Array<Record<string, unknown> | null>, ...keys: string[]): number | undefined {
+  for (const src of sources) {
+    if (!src) continue;
+    for (const k of keys) {
+      const n = asNumber(src[k]);
+      if (n !== undefined) return n;
+    }
+  }
+  return undefined;
+}
+
+export function parseLiveAgentUsage(obj: Record<string, unknown>): RichLiveAgent['usage'] | undefined {
+  const usageObj =
+    obj.usage && typeof obj.usage === 'object' && !Array.isArray(obj.usage)
+      ? (obj.usage as Record<string, unknown>)
+      : null;
+  const sessionUsageObj =
+    obj.session_usage && typeof obj.session_usage === 'object' && !Array.isArray(obj.session_usage)
+      ? (obj.session_usage as Record<string, unknown>)
+      : null;
+  const metricsObj =
+    obj.metrics && typeof obj.metrics === 'object' && !Array.isArray(obj.metrics)
+      ? (obj.metrics as Record<string, unknown>)
+      : null;
+  const totalsObj =
+    obj.totals && typeof obj.totals === 'object' && !Array.isArray(obj.totals)
+      ? (obj.totals as Record<string, unknown>)
+      : null;
+  const splitObj =
+    usageObj?.session_split && typeof usageObj.session_split === 'object' && !Array.isArray(usageObj.session_split)
+      ? (usageObj.session_split as Record<string, unknown>)
+      : usageObj?.split && typeof usageObj.split === 'object' && !Array.isArray(usageObj.split)
+        ? (usageObj.split as Record<string, unknown>)
+        : null;
+  const sources = [usageObj, sessionUsageObj, metricsObj, totalsObj, splitObj, obj];
+
+  const usageCredits = pickNumFromSources(
+    sources,
+    'credits',
+    'session_credits',
+    'credits_used',
+    'tokens_charged',
+    'total_credits',
+    'billed_credits'
+  );
+  const usageTokens = pickNumFromSources(
+    sources,
+    'tokens',
+    'session_tokens',
+    'total_tokens',
+    'llm_tokens',
+    'tokens_used'
+  );
+  const usageTokensIn = pickNumFromSources(
+    sources,
+    'tokens_in',
+    'input_tokens',
+    'fresh_in',
+    'prompt_tokens'
+  );
+  const usageCacheWrite = pickNumFromSources(
+    sources,
+    'cache_write',
+    'cache_creation_input_tokens',
+    'cache_write_tokens'
+  );
+  const usageCache = pickNumFromSources(
+    sources,
+    'cache',
+    'cache_read',
+    'cached_tokens',
+    'cache_read_input_tokens',
+    'cache_tokens'
+  );
+  const usageTokensOut = pickNumFromSources(
+    sources,
+    'tokens_out',
+    'output_tokens',
+    'out',
+    'completion_tokens'
+  );
+  const usageSteps =
+    pickNumFromSources(sources, 'steps', 'step_count') ??
+    (typeof obj.step === 'number' ? obj.step : undefined);
+  const usageToolCalls = pickNumFromSources(sources, 'tool_calls', 'tools_count');
+  const usageTurns = pickNumFromSources(sources, 'turns', 'turn_count', 'turn_seq');
+  const usageWorkedMs = pickNumFromSources(sources, 'worked_ms', 'duration_ms', 'elapsed_ms');
+  const rawStartedAt =
+    usageObj?.started_at ??
+    sessionUsageObj?.started_at ??
+    obj.started_at ??
+    obj.started;
+  const usageStartedAt =
+    typeof rawStartedAt === 'number' && Number.isFinite(rawStartedAt) && rawStartedAt > 0
+      ? rawStartedAt
+      : typeof rawStartedAt === 'string' && rawStartedAt.trim()
+        ? rawStartedAt.trim()
+        : undefined;
+  const usageCostUsd = pickNumFromSources(sources, 'cost_usd');
+  const byollm =
+    typeof usageObj?.byollm === 'boolean'
+      ? usageObj.byollm
+      : typeof obj.byollm === 'boolean'
+        ? obj.byollm
+        : undefined;
+  const source = asString(usageObj?.source) ?? asString(sessionUsageObj?.source);
+
+  const hasUsage =
+    usageCredits !== undefined ||
+    usageTokens !== undefined ||
+    usageTokensIn !== undefined ||
+    usageCache !== undefined ||
+    usageCacheWrite !== undefined ||
+    usageTokensOut !== undefined ||
+    usageSteps !== undefined ||
+    usageToolCalls !== undefined ||
+    usageTurns !== undefined ||
+    usageWorkedMs !== undefined ||
+    usageStartedAt !== undefined ||
+    usageCostUsd !== undefined ||
+    byollm !== undefined ||
+    source !== undefined;
+  if (!hasUsage) return undefined;
+
+  return {
+    ...(usageCredits !== undefined ? { credits: usageCredits } : {}),
+    ...(usageTokens !== undefined ? { tokens: usageTokens } : {}),
+    ...(usageTokensIn !== undefined ? { tokens_in: usageTokensIn } : {}),
+    ...(usageCache !== undefined ? { cache: usageCache } : {}),
+    ...(usageCacheWrite !== undefined ? { cache_write: usageCacheWrite } : {}),
+    ...(usageTokensOut !== undefined ? { tokens_out: usageTokensOut } : {}),
+    ...(usageSteps !== undefined ? { steps: usageSteps } : {}),
+    ...(usageToolCalls !== undefined ? { tool_calls: usageToolCalls } : {}),
+    ...(usageTurns !== undefined ? { turns: usageTurns } : {}),
+    ...(usageWorkedMs !== undefined ? { worked_ms: usageWorkedMs } : {}),
+    ...(usageStartedAt !== undefined ? { started_at: usageStartedAt } : {}),
+    ...(usageCostUsd !== undefined ? { cost_usd: usageCostUsd } : {}),
+    ...(byollm !== undefined ? { byollm } : {}),
+    ...(source !== undefined ? { source } : {}),
+  };
+}
+
+export function mergeLiveAgentUsage(
+  base?: RichLiveAgent['usage'],
+  incoming?: RichLiveAgent['usage']
+): RichLiveAgent['usage'] | undefined {
+  if (!base && !incoming) return undefined;
+  if (!base) return incoming;
+  if (!incoming) return base;
+  const maxOpt = (a?: number, b?: number): number | undefined => {
+    if (typeof a === 'number' && Number.isFinite(a) && typeof b === 'number' && Number.isFinite(b)) {
+      return Math.max(a, b);
+    }
+    if (typeof b === 'number' && Number.isFinite(b)) return b;
+    if (typeof a === 'number' && Number.isFinite(a)) return a;
+    return undefined;
+  };
+  const credits = maxOpt(base.credits, incoming.credits);
+  const tokens = maxOpt(base.tokens, incoming.tokens);
+  const tokens_in = maxOpt(base.tokens_in, incoming.tokens_in);
+  const cache = maxOpt(base.cache, incoming.cache);
+  const cache_write = maxOpt(base.cache_write, incoming.cache_write);
+  const tokens_out = maxOpt(base.tokens_out, incoming.tokens_out);
+  const steps = maxOpt(base.steps, incoming.steps);
+  const tool_calls = maxOpt(base.tool_calls, incoming.tool_calls);
+  const turns = maxOpt(base.turns, incoming.turns);
+  const worked_ms = maxOpt(base.worked_ms, incoming.worked_ms);
+  const started_at = incoming.started_at ?? base.started_at;
+  const cost_usd = maxOpt(base.cost_usd, incoming.cost_usd);
+  const byollm = incoming.byollm ?? base.byollm;
+  const source = incoming.source ?? base.source;
+  return {
+    ...(credits !== undefined ? { credits } : {}),
+    ...(tokens !== undefined ? { tokens } : {}),
+    ...(tokens_in !== undefined ? { tokens_in } : {}),
+    ...(cache !== undefined ? { cache } : {}),
+    ...(cache_write !== undefined ? { cache_write } : {}),
+    ...(tokens_out !== undefined ? { tokens_out } : {}),
+    ...(steps !== undefined ? { steps } : {}),
+    ...(tool_calls !== undefined ? { tool_calls } : {}),
+    ...(turns !== undefined ? { turns } : {}),
+    ...(worked_ms !== undefined ? { worked_ms } : {}),
+    ...(started_at !== undefined ? { started_at } : {}),
+    ...(cost_usd !== undefined ? { cost_usd } : {}),
+    ...(byollm !== undefined ? { byollm } : {}),
+    ...(source !== undefined ? { source } : {}),
+  };
+}
+
+export function parseLiveAgentActivity(obj: Record<string, unknown>): RichLiveAgent['live_activity'] | undefined {
+  const raw =
+    obj.live_activity && typeof obj.live_activity === 'object' && !Array.isArray(obj.live_activity)
+      ? (obj.live_activity as Record<string, unknown>)
+      : null;
+  if (!raw) return undefined;
+  const pqRaw =
+    raw.pending_question && typeof raw.pending_question === 'object' && !Array.isArray(raw.pending_question)
+      ? (raw.pending_question as Record<string, unknown>)
+      : null;
+  const pqOptions = Array.isArray(pqRaw?.options)
+    ? pqRaw.options
+        .map((entry) => {
+          if (typeof entry === 'string') return entry.trim();
+          if (entry && typeof entry === 'object') {
+            const o = entry as Record<string, unknown>;
+            return String(o.label || o.title || o.value || '').trim();
+          }
+          return '';
+        })
+        .filter(Boolean)
+    : [];
+  const pending_question = pqRaw
+    ? {
+        ...(asString(pqRaw.req_id) || asString(pqRaw.confirmation_id)
+          ? { req_id: asString(pqRaw.req_id) ?? asString(pqRaw.confirmation_id) }
+          : {}),
+        ...(asString(pqRaw.kind) ? { kind: asString(pqRaw.kind) } : {}),
+        ...(asString(pqRaw.question) ?? asString(pqRaw.text)
+          ? { question: asString(pqRaw.question) ?? asString(pqRaw.text) }
+          : {}),
+        ...(asString(pqRaw.summary) ? { summary: asString(pqRaw.summary) } : {}),
+        ...(pqOptions.length > 0 ? { options: pqOptions } : {}),
+      }
+    : raw.pending_question === null
+      ? null
+      : undefined;
+  const out: NonNullable<RichLiveAgent['live_activity']> = {
+    ...(asString(raw.current_thought) ? { current_thought: asString(raw.current_thought) } : {}),
+    ...(asString(raw.current_tool) ? { current_tool: asString(raw.current_tool) } : {}),
+    ...(asString(raw.current_tool_summary) ? { current_tool_summary: asString(raw.current_tool_summary) } : {}),
+    ...(asString(raw.last_git) ? { last_git: asString(raw.last_git) } : {}),
+    ...(pending_question !== undefined ? { pending_question } : {}),
+    ...(asString(raw.last_reply) ? { last_reply: asString(raw.last_reply) } : {}),
+    ...(typeof raw.updated_at === 'string' || typeof raw.updated_at === 'number'
+      ? { updated_at: raw.updated_at }
+      : {}),
+  };
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] {
@@ -566,10 +885,15 @@ export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] 
     const activity_state = parseLiveAgentActivityState(obj.activity_state);
     const current_activity = asString(obj.current_activity);
     let state = normalizeAgentState(obj.state ?? obj.status);
-    if (needs_user === true || activity_state === 'waiting_user') {
+    if (needs_user === true || activity_state === 'waiting' || activity_state === 'waiting_user') {
       state = 'wait';
-    } else if ((busy === true || activity_state === 'working') && state === 'idle') {
+    } else if (
+      activity_state === 'working' ||
+      (busy === true && activity_state !== 'idle' && state === 'idle')
+    ) {
       state = 'work';
+    } else if (activity_state === 'idle' && state === 'work') {
+      state = 'idle';
     }
     const surface = asString(obj.surface) ?? (asString(obj.kind) === 'mcp' ? 'mcp' : undefined);
     const mode = asString(obj.mode) ?? asString(obj.role) ?? tandem?.role ?? asString(obj.kind);
@@ -597,7 +921,7 @@ export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] 
       asString(obj.project_id) ??
       asString(rawProjObj?.id) ??
       asString(rawProjObj?.project_id);
-    const share_id = asString(obj.share_id);
+    const share_id = asString(obj.share_id) ?? (typeof access?.share_id === 'string' ? access.share_id : undefined);
     const resource_type =
       asString(obj.resource_type) ??
       (topLimits && typeof topLimits.resource_type === 'string' && topLimits.resource_type.trim()
@@ -606,6 +930,7 @@ export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] 
     const owner_id = asString(obj.owner_id) ?? access?.owner_id;
     const owner_label =
       asString(obj.owner_label) ??
+      access?.owner_label ??
       asString(obj.owner_email) ??
       asString(obj.granted_by_label);
     const pending_consent =
@@ -631,73 +956,13 @@ export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] 
         return '';
       })
       .filter(Boolean);
-    const usageObj =
-      obj.usage && typeof obj.usage === 'object' && !Array.isArray(obj.usage)
-        ? (obj.usage as Record<string, unknown>)
-        : null;
-    const usageCredits =
-      asNumber(usageObj?.credits) ??
-      asNumber(usageObj?.tokens_charged) ??
-      asNumber(obj.credits) ??
-      asNumber(obj.credits_used) ??
-      asNumber(obj.tokens_charged);
-    const usageTokens =
-      asNumber(usageObj?.tokens) ??
-      asNumber(usageObj?.total_tokens) ??
-      asNumber(usageObj?.llm_tokens) ??
-      asNumber(obj.total_tokens) ??
-      asNumber(obj.llm_tokens) ??
-      asNumber(obj.tokens);
-    const usageTokensIn =
-      asNumber(usageObj?.tokens_in) ??
-      asNumber(usageObj?.input_tokens) ??
-      asNumber(usageObj?.fresh_in) ??
-      asNumber(obj.tokens_in) ??
-      asNumber(obj.input_tokens);
-    const usageCache =
-      asNumber(usageObj?.cache) ??
-      asNumber(usageObj?.cache_read) ??
-      asNumber(usageObj?.cached_tokens) ??
-      asNumber(obj.cache_read);
-    const usageTokensOut =
-      asNumber(usageObj?.tokens_out) ??
-      asNumber(usageObj?.output_tokens) ??
-      asNumber(usageObj?.out) ??
-      asNumber(obj.tokens_out) ??
-      asNumber(obj.output_tokens);
-    const usageSteps =
-      asNumber(usageObj?.steps) ??
-      asNumber(obj.steps) ??
-      (typeof obj.step === 'number' ? obj.step : undefined);
-    const usageWorkedMs =
-      asNumber(usageObj?.worked_ms) ??
-      asNumber(usageObj?.duration_ms) ??
-      asNumber(obj.worked_ms) ??
-      asNumber(obj.duration_ms);
-    const hasUsage =
-      usageCredits !== undefined ||
-      usageTokens !== undefined ||
-      usageTokensIn !== undefined ||
-      usageCache !== undefined ||
-      usageTokensOut !== undefined ||
-      usageSteps !== undefined ||
-      usageWorkedMs !== undefined;
-    const usage = hasUsage
-      ? {
-          ...(usageCredits !== undefined ? { credits: usageCredits } : {}),
-          ...(usageTokens !== undefined ? { tokens: usageTokens } : {}),
-          ...(usageTokensIn !== undefined ? { tokens_in: usageTokensIn } : {}),
-          ...(usageCache !== undefined ? { cache: usageCache } : {}),
-          ...(usageTokensOut !== undefined ? { tokens_out: usageTokensOut } : {}),
-          ...(usageSteps !== undefined ? { steps: usageSteps } : {}),
-          ...(usageWorkedMs !== undefined ? { worked_ms: usageWorkedMs } : {}),
-        }
-      : undefined;
+    const usage = parseLiveAgentUsage(obj);
+    const live_activity = parseLiveAgentActivity(obj);
 
     out.push({
       id,
       name: asString(obj.name) ?? asString(obj.agent_name),
-      title: asString(obj.title) ?? asString(obj.label) ?? asString(obj.about),
+      title: asString(obj.label) ?? asString(obj.title) ?? asString(obj.about),
       surface,
       state,
       task:
@@ -746,6 +1011,7 @@ export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] 
       ...(pending_consent ? { pending_consent } : {}),
       ...(question ? { question } : {}),
       ...(options.length > 0 ? { options } : {}),
+      ...(live_activity ? { live_activity } : {}),
       ...(usage ? { usage } : {}),
     });
   }
@@ -773,18 +1039,20 @@ export function mergeAgentSessions(
     // the live row is the fresher fact (owner 12-13: a working AI agent showed as waiting from its room record):
     // needs_user/wait, working or failed in the live list wins; otherwise the live state fills an idle one
     const mergedState =
-      live.needs_user === true || live.activity_state === "waiting_user"
+      live.needs_user === true || live.activity_state === "waiting"
         ? "wait"
-        : live.state === "work" || live.activity_state === "working"
+        : live.busy === true || live.activity_state === "working" || live.state === "work"
           ? "work"
-          : existing.state === "idle" && live.state !== "idle"
-            ? live.state
-            : existing.state;
+          : live.busy === false || live.activity_state === "idle"
+            ? "idle"
+            : existing.state === "idle" && live.state !== "idle"
+              ? live.state
+              : existing.state;
 
     byId.set(live.id, {
       ...existing,
-      name: existing.name ?? live.name,
-      title: existing.title ?? live.title,
+      name: live.name ?? existing.name,
+      title: live.title ?? existing.title,
       surface: live.surface ?? existing.surface,
       state: mergedState,
       task: live.task ?? existing.task,
@@ -827,7 +1095,8 @@ export function mergeAgentSessions(
       pending_consent: live.pending_consent ?? existing.pending_consent,
       question: live.question ?? existing.question,
       options: live.options?.length ? live.options : existing.options,
-      usage: live.usage ?? existing.usage,
+      live_activity: live.live_activity ?? existing.live_activity,
+      usage: mergeLiveAgentUsage(existing.usage, live.usage),
     });
   }
 
@@ -902,9 +1171,20 @@ export class VerificationApiClient {
     return (await response.json()) as T;
   }
 
-  /** GET /v1/confirmations/active */
-  async listActiveConfirmations(): Promise<ConfirmationGate[]> {
-    const raw = await this.request<unknown>('/v1/confirmations/active', { method: 'GET' });
+  /** GET /v1/confirmations/active (Variant B: optional owner_id & include_shared query params) */
+  async listActiveConfirmations(
+    options?: ActiveConfirmationsOptions
+  ): Promise<SharedConfirmationGate[]> {
+    const qs = new URLSearchParams();
+    if (options?.ownerId?.trim()) {
+      qs.set('owner_id', options.ownerId.trim());
+    }
+    if (options?.includeShared === true) {
+      qs.set('include_shared', 'true');
+    }
+    const query = qs.toString();
+    const path = query ? `/v1/confirmations/active?${query}` : '/v1/confirmations/active';
+    const raw = await this.request<unknown>(path, { method: 'GET' });
     const root = asRecord(raw);
     const list = Array.isArray(raw)
       ? raw
@@ -915,11 +1195,11 @@ export class VerificationApiClient {
           : [];
     return list
       .map(normalizeConfirmationGate)
-      .filter((item): item is ConfirmationGate => item !== null);
+      .filter((item): item is SharedConfirmationGate => item !== null);
   }
 
   /** GET /v1/confirmations/{confirmation_id} */
-  async getConfirmation(confirmationId: string): Promise<ConfirmationGate | null> {
+  async getConfirmation(confirmationId: string): Promise<SharedConfirmationGate | null> {
     const raw = await this.request<unknown>(
       `/v1/confirmations/${encodeURIComponent(confirmationId.trim())}`,
       { method: 'GET' }
@@ -931,17 +1211,17 @@ export class VerificationApiClient {
   /**
    * Decision v1: POST /v1/confirmations/{confirmation_id}/decide
    *
-   * Canonical contract:
+   * Canonical contract (Variant B, OpenAPI sha256=e0d40510dd16):
    * - Idempotency/binding key uses ONLY confirmation_id + action_id/decision (strictly NO `step`).
-   * - Supports `approve`, `reject`, and `answer` (with optional `answer` text and `device_assertion`).
+   * - Supports `approve`, `reject`, and `answer` (with optional `answer` text, `device_assertion`, and `owner_id` for shared confirmations).
    * - Soft fallback to legacy `/v1/confirmations/{id}/{confirm|reject}` when gateway returns 404/405.
-   * - Preserves 409 `already_resolved` and 403 `panel_release_required` semantics cleanly.
+   * - Preserves 409 `already_resolved` and 403 `panel_release_required` / `owner_mismatch` semantics cleanly.
    */
   async decideConfirmation(
     confirmationId: string,
     decision: GateDecision,
-    options?: DecisionRequestOptions
-  ): Promise<ConfirmationDecideResponse> {
+    options?: DecisionRequestOptionsEx
+  ): Promise<ConfirmationDecideResponseEx> {
     const id = confirmationId.trim();
     const canonicalDecision: 'approve' | 'reject' | 'answer' =
       decision === 'answer'
@@ -951,14 +1231,16 @@ export class VerificationApiClient {
           : 'reject';
 
     const payload: Record<string, unknown> = {
-      confirmation_id: id,
       decision: canonicalDecision,
     };
     if (options?.actionId?.trim()) {
       payload.action_id = options.actionId.trim();
     }
+    if (options?.ownerId?.trim()) {
+      payload.owner_id = options.ownerId.trim();
+    }
     if (options?.answer?.trim()) {
-      payload.answer = options.answer.trim();
+      payload.text = options.answer.trim();
     }
     if (options?.deviceAssertion?.trim()) {
       payload.device_assertion = options.deviceAssertion.trim();
@@ -996,6 +1278,8 @@ export class VerificationApiClient {
     }
 
     const obj = asRecord(raw);
+    const ownerId = asString(obj.owner_id);
+    const decidedBy = asString(obj.decided_by);
     return {
       ok: obj.ok !== false,
       confirmation_id: asString(obj.confirmation_id) ?? id,
@@ -1012,6 +1296,8 @@ export class VerificationApiClient {
         typeof obj.released_at === 'number' || typeof obj.released_at === 'string'
           ? obj.released_at
           : undefined,
+      ...(ownerId ? { owner_id: ownerId } : {}),
+      ...(decidedBy ? { decided_by: decidedBy } : {}),
     };
   }
 
@@ -1272,7 +1558,7 @@ export class VerificationApiClient {
   async fetchSnapshot(): Promise<VerificationSnapshot> {
     const errors: VerificationSnapshot['errors'] = {};
     const [confirmationsRes, sessionsRes, agentsRes] = await Promise.allSettled([
-      this.listActiveConfirmations(),
+      this.listActiveConfirmations({ includeShared: true }),
       this.listSessions(),
       this.getAgentsOverview(),
     ]);
@@ -1508,15 +1794,25 @@ export const buildPreviewVerificationSnapshot = createPreviewVerificationSnapsho
  */
 export function withLiveState(agents: RichLiveAgent[], nowSec = Date.now() / 1000): RichLiveAgent[] {
   return agents.map((a) => {
-    if (a.needs_user === true || a.activity_state === 'waiting_user') {
+    const act = a.activity_state as string | undefined;
+    if (a.needs_user === true || act === 'waiting' || act === 'waiting_user') {
       return a.state === 'wait' ? a : { ...a, state: 'wait' };
     }
+    if (a.busy === true || act === 'working') {
+      return a.state === 'work' ? a : { ...a, state: 'work' };
+    }
+    // Canonical gateway rows explicitly set `busy: false` and `activity_state: 'idle'` for open idle tabs
+    // whose registry heartbeat still refreshes `moved_at` every ~4s. Never promote explicitly idle sessions to 'work'.
+    if (a.busy === false || act === 'idle') {
+      return a.state === 'work' ? { ...a, state: 'idle' } : a;
+    }
     const moved = a.moved_at ?? a.updatedAt;
+    const isLegacyMcp = a.surface === 'mcp' || a.id.startsWith('mcp-');
     if (
       a.state === 'idle' &&
-      (a.busy === true ||
-        a.activity_state === 'working' ||
-        (typeof moved === 'number' && nowSec - (moved > 1e12 ? moved / 1000 : moved) < 120))
+      isLegacyMcp &&
+      typeof moved === 'number' &&
+      nowSec - (moved > 1e12 ? moved / 1000 : moved) < 120
     ) {
       return { ...a, state: 'work' };
     }

@@ -191,10 +191,10 @@ describe('VerificationApiClient', () => {
     } catch (err) {
       expect(seenUrl).toBe('https://auth.imperal.io/v1/confirmations/cnf_42/decide');
       expect(seenBody).toEqual({
-        confirmation_id: 'cnf_42',
         decision: 'reject',
         action_id: 'act_9',
       });
+      expect(seenBody).not.toHaveProperty('confirmation_id');
       expect(seenBody).not.toHaveProperty('step');
       expect(err).toBeInstanceOf(VerificationApiError);
       expect((err as VerificationApiError).isAlreadyResolved).toBe(true);
@@ -235,12 +235,13 @@ describe('VerificationApiClient', () => {
     expect(answered.ok).toBe(true);
     expect(answered.status).toBe('answered');
     expect(requests[0].body).toEqual({
-      confirmation_id: 'cnf_ans',
       decision: 'answer',
       action_id: 'act_q1',
-      answer: 'Proceed with main branch',
+      text: 'Proceed with main branch',
       device_assertion: 'dev_sig_macos_1',
     });
+    expect(requests[0].body).not.toHaveProperty('confirmation_id');
+    expect(requests[0].body).not.toHaveProperty('answer');
     expect(requests[0].body).not.toHaveProperty('step');
 
     const fallback = await client.decideConfirmation('cnf_legacy', 'approve');
@@ -604,7 +605,7 @@ describe('enriched GET /v1/agents/live-sessions SSoT contract (locality, activit
       is_local_device: true,
       location_label: 'This Mac',
       state: 'wait',
-      activity_state: 'waiting_user',
+      activity_state: 'waiting',
       current_activity: 'Waiting for deploy approval',
       machine_id: 'a1b2c3d4e5f64789abcd0123456789ef',
       project: 'webbee-code-desktop',
@@ -631,5 +632,149 @@ describe('enriched GET /v1/agents/live-sessions SSoT contract (locality, activit
 
     const promoted = withLiveState([{ id: 's_work', state: 'idle', activity_state: 'working' }]);
     expect(promoted[0].state).toBe('work');
+  });
+});
+
+describe('Variant B shared confirmations wire contract (OpenAPI sha256=e0d40510dd16)', () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it('supports include_shared & owner_id query params on GET /v1/confirmations/active and parses owner_id, owner_label, access', async () => {
+    const urls: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return new Response(
+        JSON.stringify({
+          confirmations: [
+            {
+              confirmation_id: 'cnf_shared_1',
+              action: 'shell.run',
+              app_id: 'coding-remote',
+              user_id: 'imp_u_owner',
+              owner_id: 'imp_u_owner',
+              owner_label: 'Alice',
+              status: 'pending',
+              requires_panel_release: false,
+              access: {
+                kind: 'shared_in',
+                right: 'decide',
+                via: 'project',
+                share_id: 'sh_99',
+                capabilities: ['read', 'approve'],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const client = new VerificationApiClient('https://auth.imperal.io', 'jwt-token-123');
+    const shared = await client.listActiveConfirmations({ includeShared: true });
+    const byOwner = await client.listActiveConfirmations({ ownerId: 'imp_u_owner' });
+
+    expect(urls).toEqual([
+      'https://auth.imperal.io/v1/confirmations/active?include_shared=true',
+      'https://auth.imperal.io/v1/confirmations/active?owner_id=imp_u_owner',
+    ]);
+    expect(shared).toHaveLength(1);
+    expect(shared[0]).toMatchObject({
+      confirmation_id: 'cnf_shared_1',
+      owner_id: 'imp_u_owner',
+      owner_label: 'Alice',
+      access: {
+        kind: 'shared_in',
+        right: 'decide',
+        via: 'project',
+        share_id: 'sh_99',
+        capabilities: ['read', 'approve'],
+      },
+    });
+    expect(byOwner).toHaveLength(1);
+  });
+
+  it('sends owner_id in POST /v1/confirmations/{id}/decide body and parses owner_id + decided_by from response', async () => {
+    let seenUrl = '';
+    let seenBody: Record<string, unknown> = {};
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      seenUrl = String(input);
+      seenBody = JSON.parse(String(init?.body ?? '{}'));
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          confirmation_id: 'cnf_shared_1',
+          status: 'confirmed',
+          decision: 'approve',
+          owner_id: 'imp_u_owner',
+          decided_by: 'imp_u_member',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const client = new VerificationApiClient('https://auth.imperal.io', 'jwt-token-123');
+    const res = await client.decideConfirmation('cnf_shared_1', 'approve', {
+      ownerId: 'imp_u_owner',
+    });
+
+    expect(seenUrl).toBe('https://auth.imperal.io/v1/confirmations/cnf_shared_1/decide');
+    expect(seenBody).toEqual({ decision: 'approve', owner_id: 'imp_u_owner' });
+    expect(res).toMatchObject({
+      ok: true,
+      confirmation_id: 'cnf_shared_1',
+      status: 'confirmed',
+      owner_id: 'imp_u_owner',
+      decided_by: 'imp_u_member',
+    });
+  });
+
+  it('parses shared owner_id and access on GET /v1/confirmations/{id} and requests include_shared=true in fetchSnapshot', async () => {
+    const urls: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.includes('/v1/confirmations/cnf_shared_2')) {
+        return new Response(
+          JSON.stringify({
+            confirmation_id: 'cnf_shared_2',
+            action: 'git.push',
+            app_id: 'github',
+            status: 'pending',
+            owner_id: 'imp_u_owner',
+            access: {
+              kind: 'shared_in',
+              right: 'decide',
+              via: 'account',
+              share_id: null,
+              capabilities: ['approve'],
+              acting_as: 'member',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/v1/confirmations/active')) {
+        return new Response(JSON.stringify({ confirmations: [] }), { status: 200 });
+      }
+      if (url.includes('/v1/auth/sessions')) {
+        return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ nodes: [], rooms: [], sessions: [] }), { status: 200 });
+    }) as typeof fetch;
+
+    const client = new VerificationApiClient('https://auth.imperal.io', 'jwt-token-123');
+    const single = await client.getConfirmation('cnf_shared_2');
+    expect(single).toMatchObject({
+      confirmation_id: 'cnf_shared_2',
+      owner_id: 'imp_u_owner',
+      access: { kind: 'shared_in', right: 'decide', via: 'account', share_id: null, acting_as: 'member' },
+    });
+
+    await client.fetchSnapshot();
+    expect(urls).toContain('https://auth.imperal.io/v1/confirmations/active?include_shared=true');
   });
 });

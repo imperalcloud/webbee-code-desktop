@@ -5,6 +5,7 @@ pub mod gateway;
 pub mod http_proxy;
 pub mod hub_events;
 pub mod keychain;
+pub mod local_db;
 pub mod mobile_bridge;
 pub mod rooms;
 pub mod settings_store;
@@ -76,6 +77,41 @@ pub fn run() {
             keychain::get_session_summary,
             keychain::save_credentials,
             keychain::clear_credentials,
+            local_db::local_db_bootstrap,
+            local_db::local_db_wipe_current_user,
+            local_db::local_db_list_conversations,
+            local_db::local_db_upsert_conversations,
+            local_db::local_db_patch_conversation,
+            local_db::local_db_delete_conversation,
+            local_db::local_db_mark_conversation_read,
+            local_db::local_db_create_draft_conversation,
+            local_db::local_db_promote_draft_conversation,
+            local_db::local_db_list_messages,
+            local_db::local_db_upsert_messages,
+            local_db::local_db_reconcile_optimistic_message,
+            local_db::local_db_set_message_optimistic_state,
+            local_db::local_db_enqueue_outbox,
+            local_db::local_db_list_outbox,
+            local_db::local_db_bump_outbox_attempt,
+            local_db::local_db_remove_outbox,
+            local_db::local_db_replace_projects,
+            local_db::local_db_list_projects,
+            local_db::local_db_replace_shared_with_me,
+            local_db::local_db_list_shared_with_me,
+            local_db::local_db_replace_agents,
+            local_db::local_db_replace_agents_for_category,
+            local_db::local_db_upsert_agents,
+            local_db::local_db_delete_agent,
+            local_db::local_db_list_agents,
+            local_db::local_db_replace_files_meta,
+            local_db::local_db_list_files_meta,
+            local_db::local_db_put_apps_cache,
+            local_db::local_db_get_apps_cache,
+            local_db::local_db_get_sync_cursor,
+            local_db::local_db_set_sync_cursor,
+            local_db::local_db_apply_conversation_event,
+            local_db::local_db_apply_share_revoked,
+            local_db::local_db_purge_revoked_conversation,
             byollm::start_openrouter_oauth_loopback,
             byollm::wait_openrouter_oauth_loopback,
             byollm::cancel_openrouter_oauth_loopback,
@@ -150,6 +186,8 @@ pub fn run() {
             rooms::chat_get_messages,
             rooms::chat_start_turn_stream,
             rooms::chat_stop_turn_stream,
+            rooms::conversation_events_start,
+            rooms::conversation_events_stop,
             rooms::agent_start_session_stream,
             rooms::agent_stop_session_stream,
             hub_events::hub_events_start,
@@ -194,6 +232,7 @@ pub fn run() {
             rooms::get_orchestra_rooms,
             rooms::get_orchestra_session_rooms,
             rooms::act_orchestra_room,
+            agent::register_agent_session,
             agent::start_agent_turn,
             agent::attach_agent_session,
             agent::start_idle_poller,
@@ -202,6 +241,7 @@ pub fn run() {
             agent::stop_agent_turn,
             agent::set_agent_mode,
             agent::set_agent_tier,
+            agent::set_agent_session_label,
         ])
         .setup(|app| {
             keychain::set_app_handle(app.handle().clone());
@@ -254,6 +294,41 @@ pub fn run() {
             keychain::get_session_summary,
             keychain::save_credentials,
             keychain::clear_credentials,
+            local_db::local_db_bootstrap,
+            local_db::local_db_wipe_current_user,
+            local_db::local_db_list_conversations,
+            local_db::local_db_upsert_conversations,
+            local_db::local_db_patch_conversation,
+            local_db::local_db_delete_conversation,
+            local_db::local_db_mark_conversation_read,
+            local_db::local_db_create_draft_conversation,
+            local_db::local_db_promote_draft_conversation,
+            local_db::local_db_list_messages,
+            local_db::local_db_upsert_messages,
+            local_db::local_db_reconcile_optimistic_message,
+            local_db::local_db_set_message_optimistic_state,
+            local_db::local_db_enqueue_outbox,
+            local_db::local_db_list_outbox,
+            local_db::local_db_bump_outbox_attempt,
+            local_db::local_db_remove_outbox,
+            local_db::local_db_replace_projects,
+            local_db::local_db_list_projects,
+            local_db::local_db_replace_shared_with_me,
+            local_db::local_db_list_shared_with_me,
+            local_db::local_db_replace_agents,
+            local_db::local_db_replace_agents_for_category,
+            local_db::local_db_upsert_agents,
+            local_db::local_db_delete_agent,
+            local_db::local_db_list_agents,
+            local_db::local_db_replace_files_meta,
+            local_db::local_db_list_files_meta,
+            local_db::local_db_put_apps_cache,
+            local_db::local_db_get_apps_cache,
+            local_db::local_db_get_sync_cursor,
+            local_db::local_db_set_sync_cursor,
+            local_db::local_db_apply_conversation_event,
+            local_db::local_db_apply_share_revoked,
+            local_db::local_db_purge_revoked_conversation,
             settings_store::get_desktop_settings,
             settings_store::save_desktop_settings,
             settings_store::reset_desktop_settings,
@@ -273,6 +348,8 @@ pub fn run() {
             rooms::chat_get_messages,
             rooms::chat_start_turn_stream,
             rooms::chat_stop_turn_stream,
+            rooms::conversation_events_start,
+            rooms::conversation_events_stop,
             rooms::agent_start_session_stream,
             rooms::agent_stop_session_stream,
             hub_events::hub_events_start,
@@ -322,6 +399,7 @@ pub fn run() {
             if let Ok(data_dir) = app.path().app_data_dir() {
                 let _ = std::fs::create_dir_all(&data_dir);
                 keychain::set_app_data_dir(data_dir.clone());
+                local_db::set_app_data_dir(data_dir.clone());
                 settings_store::set_app_data_dir(data_dir);
             }
             if app.get_webview_window("main").is_none() {
@@ -333,3 +411,6 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running webbee mobile");
 }
+
+#[cfg(test)]
+mod gateway_contracts_test;

@@ -8,12 +8,25 @@
  * - Deterministic local-vs-cloud classification so sessions on THIS computer are NEVER duplicated in Cloud.
  */
 import { useEffect, useMemo, useState } from 'react';
-import type { OrchestraAgentSession } from '@imperal/ui-kit/work';
+import { isPersonChat, type OrchestraAgentSession } from '@imperal/ui-kit/work';
 import { getLocalMachineIdentity, type LocalMachineIdentity } from './deviceInfo';
 import { isTauriEnvironment } from './bridge';
 import { isPreviewRuntime } from './ui-helpers';
 
-export type LiveAgentCategory = 'mcp' | 'terminal' | 'desktop' | 'cloud' | 'shared';
+import { classifyGatewayAgentCategory, type GatewayAgentCategory } from './surfaces';
+import {
+  normalizeAccessKind,
+  type AccessCapability,
+  type AccessKind,
+  type AccessRight,
+  type AccessRole,
+  type AccessVia,
+} from './accessContract';
+
+export type LiveAgentCategory = GatewayAgentCategory;
+
+/** Canonical 3-group agent classification (Coworking & Sharing v2): never mix shared_in into cloud. */
+export type LiveAgentGroup = 'local' | 'cloud' | 'shared';
 
 export const LIVE_AGENT_CATEGORIES: readonly LiveAgentCategory[] = [
   'desktop',
@@ -41,7 +54,7 @@ export interface LiveAgentProjectInfo {
 }
 
 export type LiveAgentLocality = 'local' | 'remote' | 'cloud';
-export type LiveAgentActivityState = 'working' | 'waiting_user' | 'idle';
+export type LiveAgentActivityState = 'working' | 'waiting' | 'waiting_user' | 'idle';
 
 export interface LiveAgentTandemPeer {
   session_id: string;
@@ -68,12 +81,52 @@ export interface LiveAgentActions {
 }
 
 export interface LiveAgentAccess {
-  kind?: string;
+  kind?: AccessKind | string;
   owner_id?: string;
-  right?: string;
+  owner_label?: string;
+  right?: AccessRight | string;
+  role?: AccessRole | string;
+  share_id?: string | null;
+  via?: AccessVia | string;
+  capabilities?: AccessCapability[];
   scopes?: string[];
   restrictions?: string[];
   limits?: Record<string, unknown>;
+}
+
+export interface LiveAgentUsage {
+  credits?: number;
+  tokens?: number;
+  tokens_in?: number;
+  cache?: number;
+  cache_write?: number;
+  tokens_out?: number;
+  steps?: number;
+  tool_calls?: number;
+  turns?: number;
+  worked_ms?: number;
+  started_at?: string | number;
+  cost_usd?: number;
+  byollm?: boolean;
+  source?: 'charged' | 'live' | 'external' | string;
+}
+
+export interface LiveAgentPendingQuestion {
+  req_id?: string;
+  kind?: 'consent' | 'question' | string;
+  question?: string;
+  summary?: string;
+  options?: string[];
+}
+
+export interface LiveAgentActivitySnapshot {
+  current_thought?: string;
+  current_tool?: string;
+  current_tool_summary?: string;
+  last_git?: string;
+  pending_question?: LiveAgentPendingQuestion | null;
+  last_reply?: string;
+  updated_at?: string | number;
 }
 
 /**
@@ -111,16 +164,10 @@ export interface RichLiveAgent extends OrchestraAgentSession {
   pending_consent?: Record<string, unknown> | null;
   question?: string;
   options?: string[];
-  /** Live token/credit/step usage reported by gateway for cloud & remote sessions. */
-  usage?: {
-    credits?: number;
-    tokens?: number;
-    tokens_in?: number;
-    cache?: number;
-    tokens_out?: number;
-    steps?: number;
-    worked_ms?: number;
-  };
+  /** Canonical live activity snapshot for Home Screen cards (thought, tool, git, question, last reply). */
+  live_activity?: LiveAgentActivitySnapshot;
+  /** Live token/credit/step usage reported by gateway for ALL surfaces (terminal, mcp, claude, cloud, desktop, shared). */
+  usage?: LiveAgentUsage;
 }
 
 export interface LocalMachineContext {
@@ -131,10 +178,14 @@ export interface LocalMachineContext {
   localHostname: string | null;
   localDeviceName: string | null;
   localMachineIds?: ReadonlySet<string>;
+  /** Strict hardware machine UUID (without hostname aliases) for unambiguous same-machine matching. */
+  localHardwareMachineId?: string | null;
 }
 
 export interface SessionLocationInfo {
+  group: LiveAgentGroup;
   isLocal: boolean;
+  isShared: boolean;
   category: LiveAgentCategory;
   isOtherMachine: boolean;
   machineLabel: string | null;
@@ -147,7 +198,7 @@ export function normalizeHostName(raw: string | null | undefined): string | null
   return cleaned || null;
 }
 
-/** Resolve any session/agent into one of the 5 canonical categories. */
+/** Resolve any session/agent into one of the 5 canonical categories (SSoT: src/lib/surfaces.ts). */
 export function resolveAgentCategory(session: Partial<RichLiveAgent> & {
   id?: string;
   session_id?: string;
@@ -156,63 +207,73 @@ export function resolveAgentCategory(session: Partial<RichLiveAgent> & {
   source?: string;
   mode?: string;
 }): LiveAgentCategory {
-  const explicit = (session.category || '').toLowerCase().trim();
-  if (
-    explicit === 'mcp' ||
-    explicit === 'terminal' ||
-    explicit === 'desktop' ||
-    explicit === 'cloud' ||
-    explicit === 'shared'
-  ) {
-    return explicit;
+  return classifyGatewayAgentCategory({
+    id: session.id,
+    session_id: session.session_id,
+    category: session.category,
+    surface: session.surface || session.source || session.kind,
+    deviceKind: session.device?.kind,
+    client: session.device?.client,
+    accessKind: session.access?.kind,
+    mode: session.mode,
+  });
+}
+
+/**
+ * True ONLY when a live session row represents a resource shared FROM another account (`access.kind === 'shared_in'`).
+ * Never treats the user's own session (`access.kind === 'own' | 'shared_out'`) as an incoming shared agent.
+ */
+export function isSharedLiveAgent(
+  session:
+    | (Partial<RichLiveAgent> & {
+        share_id?: string;
+        owner_id?: string;
+      })
+    | null
+    | undefined
+): boolean {
+  if (!session) return false;
+  const normKind = normalizeAccessKind(session.access?.kind);
+  if (normKind === 'shared_in') return true;
+  if (normKind === 'own' || normKind === 'shared_out') return false;
+
+  const explicitCat = (session.category || '').toLowerCase().trim();
+  if (explicitCat === 'shared') return true;
+  const rawAccessKind = (session.access?.kind || '').toLowerCase().trim();
+  if (rawAccessKind === 'shared' || rawAccessKind === 'delegated' || rawAccessKind === 'team') {
+    return true;
   }
-
-  const accessKind = (session.access?.kind || '').toLowerCase().trim();
-  if (accessKind === 'shared' || accessKind === 'delegated' || accessKind === 'team') {
-    return 'shared';
+  if ((session.share_id || session.access?.share_id || '').trim()) return true;
+  const right = (session.access?.right || '').toLowerCase().trim();
+  if (right && right !== 'owner') {
+    return Boolean((session.owner_id || session.access?.owner_id || '').trim());
   }
+  return false;
+}
 
-  const id = (session.id || session.session_id || '').toLowerCase();
-  const surface = (session.surface || session.device?.kind || session.kind || '').toLowerCase().trim();
-  const client = (session.device?.client || '').toLowerCase().trim();
-
-  if (
-    id.startsWith('mcp-') ||
-    surface === 'mcp' ||
-    surface.includes('mcp') ||
-    client.includes('mcp') ||
-    client.includes('claude') ||
-    client.includes('cursor')
-  ) {
-    return 'mcp';
-  }
-
-  if (
-    surface.includes('terminal') ||
-    surface === 'cli' ||
-    surface === 'ssh' ||
-    client.includes('webbee-cli') ||
-    client === 'webbee'
-  ) {
-    return 'terminal';
-  }
-
-  if (
-    surface === 'desktop' ||
-    surface.includes('desktop') ||
-    surface === 'macos' ||
-    surface === 'windows' ||
-    surface === 'linux' ||
-    client.includes('desktop')
-  ) {
-    return 'desktop';
-  }
-
-  if (surface === 'shared' || (session.mode || '').toLowerCase() === 'shared') {
-    return 'shared';
-  }
-
-  return 'cloud';
+/**
+ * True when a live-sessions row is the user's own regular 1-on-1 Webbee chat
+ * (desktop/web-panel/telegram/ios/mobile), rather than a standalone coding/terminal/MCP/tandem/shared agent.
+ * Honors gateway's canonical `access.kind` so `access: { kind: 'own', right: 'owner' }` never turns a chat into a Cloud Agent.
+ */
+export function isPersonalWebbeeChat(
+  session:
+    | (Partial<RichLiveAgent> & {
+        id?: string;
+        session_id?: string;
+        kind?: string;
+        surface?: string;
+        source?: string;
+        mode?: string;
+      })
+    | null
+    | undefined
+): boolean {
+  if (!session) return false;
+  if (session.tandem || isSharedLiveAgent(session)) return false;
+  const category = resolveAgentCategory(session);
+  if (category !== 'cloud') return false;
+  return isPersonChat(session as Parameters<typeof isPersonChat>[0]);
 }
 
 const LOCAL_ELIGIBLE_CATEGORIES: ReadonlySet<LiveAgentCategory> = new Set([
@@ -221,21 +282,42 @@ const LOCAL_ELIGIBLE_CATEGORIES: ReadonlySet<LiveAgentCategory> = new Set([
   'mcp',
 ]);
 
+const REMOTE_ONLY_SURFACES: ReadonlySet<string> = new Set([
+  'telegram',
+  'discord',
+  'ios',
+  'ios-phone',
+  'ios-ipad',
+  'ios-watch',
+  'watch',
+  'android',
+  'android-phone',
+  'background',
+  'web-panel',
+  'web',
+]);
+
 /**
- * Pure SSoT classifier: determines whether an agent/session runs on THIS computer.
+ * Pure SSoT classifier (Coworking & Sharing v2): determines whether an agent/session runs on THIS computer.
  *
- * Rules (canonical gateway + owner contract):
- * 1. session_id is in localSessionIds -> LOCAL.
- * 2. session.device.id is in localDeviceIds (Desktop device_id or local CLI/MCP device_id) -> LOCAL.
- * 3. category in ('desktop', 'terminal', 'mcp') AND host/machine matches this computer
- *    (and does not carry a known-foreign device.id) -> LOCAL.
- * 4. Truly cloud/shared/mobile/web/telegram/automation sessions -> CLOUD (false).
- * 5. desktop/terminal/mcp sessions with a foreign device.id or foreign host -> OTHER MACHINE (false -> Cloud with machine label).
+ * Rules:
+ * 1. Incoming shared agents (`access.kind === 'shared_in'`) are NEVER local -> false (they go to Shared Agents).
+ * 2. session_id is in localSessionIds -> LOCAL.
+ * 3. session.device.id is in localDeviceIds (Desktop device_id or local CLI/MCP device_id) -> LOCAL.
+ * 4. Check `machine_id`, server `is_local_device`/`locality === 'local'`, and normalized `host`/`device_name`
+ *    BEFORE `LOCAL_ELIGIBLE_CATEGORIES`, and do NOT discard a CLI/MCP session on THIS machine just because
+ *    it carries a different CLI/MCP `device_id` (only conflicting `wdv2-` Desktop install IDs or conflicting
+ *    hardware `machine_id` indicate another machine).
+ * 5. Truly cloud / mobile / web / telegram / automation sessions -> false (Cloud & Other Devices).
  */
 export function isSessionLocalToThisMachine(
   session: Partial<RichLiveAgent> & { id?: string; session_id?: string; kind?: string },
   ctx: LocalMachineContext
 ): boolean {
+  if (isSharedLiveAgent(session)) {
+    return false;
+  }
+
   const sid = (session.id || session.session_id || '').trim();
   if (sid && ctx.localSessionIds.has(sid)) {
     return true;
@@ -246,32 +328,39 @@ export function isSessionLocalToThisMachine(
     return true;
   }
 
-  const category = resolveAgentCategory(session);
-  if (!LOCAL_ELIGIBLE_CATEGORIES.has(category)) {
+  const rawSurface = (session.surface || '').trim().toLowerCase();
+  if (rawSurface && REMOTE_ONLY_SURFACES.has(rawSurface)) {
     return false;
   }
 
+  // Conflicting Desktop installation ID (`wdv2-...`) guarantees a different Desktop machine.
+  if (isForeignDesktopDeviceId(devId, ctx)) {
+    return false;
+  }
+
+  // Hardware machine_id check BEFORE category filtering — a matching hardware UUID proves this machine
+  // even if a CLI/MCP tool on this machine uses a separate PoP device_id.
   const sessMachineId = (session.machine_id || session.device?.machine_id || '').trim().toLowerCase();
-  if (sessMachineId && ctx.localMachineIds && ctx.localMachineIds.has(sessMachineId)) {
-    // Only trust machine_id match if device.id is not a known conflicting desktop/cli id
-    if (!isForeignDeviceId(devId, ctx)) {
+  if (sessMachineId) {
+    if (ctx.localHardwareMachineId && sessMachineId === ctx.localHardwareMachineId) {
       return true;
+    }
+    if (ctx.localMachineIds && ctx.localMachineIds.has(sessMachineId)) {
+      return true;
+    }
+    if (ctx.localHardwareMachineId && sessMachineId !== ctx.localHardwareMachineId) {
+      return false;
     }
   }
 
-  // If session carries a device.id that conflicts with our known local device IDs of the same class,
-  // it belongs to another machine.
-  if (isForeignDeviceId(devId, ctx)) {
-    return false;
-  }
-
   // Server-computed locality from Auth Gateway `viewer_device` headers (`X-Imperal-Device-Id`,
-  // `X-Imperal-Machine-Id`, `X-Imperal-Host`, `X-Imperal-Device-Name`): trust positive local verdict
-  // unless a foreign device_id contradicted it above.
+  // `X-Imperal-Machine-Id`, `X-Imperal-Host`, `X-Imperal-Device-Name`): checked BEFORE category filtering.
   if (session.is_local_device === true || session.locality === 'local') {
     return true;
   }
 
+  // Normalized host / device_name check BEFORE category filtering — CLI/MCP sessions on the same host
+  // are NOT discarded for having a different CLI/MCP device_id.
   const localHosts = new Set<string>();
   const normHost = normalizeHostName(ctx.localHostname);
   const normName = normalizeHostName(ctx.localDeviceName);
@@ -289,6 +378,11 @@ export function isSessionLocalToThisMachine(
     return false;
   }
 
+  const category = resolveAgentCategory(session);
+  if (!LOCAL_ELIGIBLE_CATEGORIES.has(category)) {
+    return false;
+  }
+
   if (
     session.is_local_device === false ||
     session.locality === 'remote' ||
@@ -300,32 +394,42 @@ export function isSessionLocalToThisMachine(
   return false;
 }
 
-function isForeignDeviceId(devId: string, ctx: LocalMachineContext): boolean {
+function isForeignDesktopDeviceId(devId: string, ctx: LocalMachineContext): boolean {
   if (!devId || ctx.localDeviceIds.size === 0) return false;
   if (ctx.localDeviceIds.has(devId)) return false;
-  // Desktop installation IDs start with `wdv2-`: if we have our desktop device_id and this is a different `wdv2-`,
-  // it is guaranteed to be another Desktop installation.
   if (devId.startsWith('wdv2-')) {
     return Array.from(ctx.localDeviceIds).some((id) => id.startsWith('wdv2-'));
-  }
-  // If we ALSO know this machine's CLI/MCP public device_id (from ~/.imperal/pop.json), then any other
-  // non-matching device_id belongs to a different machine.
-  if (ctx.hasCliDeviceId) {
-    return true;
   }
   return false;
 }
 
-/** Classify a session into local vs cloud vs other-machine with a human-readable machine label. */
+/**
+ * Classify a session strictly into one of the 3 canonical groups (Coworking & Sharing v2):
+ * - `shared`: incoming shared agent (`access.kind === 'shared_in'`), NEVER mixed with cloud.
+ * - `local`: running on THIS computer.
+ * - `cloud`: cloud agent or running on another device (with `machineLabel` when another device).
+ */
 export function classifyAgentLocation(
   session: Partial<RichLiveAgent> & { id?: string; session_id?: string; kind?: string },
   ctx: LocalMachineContext
 ): SessionLocationInfo {
   const category = resolveAgentCategory(session);
+  if (isSharedLiveAgent(session)) {
+    return {
+      group: 'shared',
+      isLocal: false,
+      isShared: true,
+      category: 'shared',
+      isOtherMachine: false,
+      machineLabel: null,
+    };
+  }
   const isLocal = isSessionLocalToThisMachine(session, ctx);
   if (isLocal) {
     return {
+      group: 'local',
       isLocal: true,
+      isShared: false,
       category,
       isOtherMachine: false,
       machineLabel: ctx.localDeviceName || ctx.localHostname || null,
@@ -339,7 +443,9 @@ export function classifyAgentLocation(
     session.device?.host?.trim() ||
     (isOtherMachine ? session.location_label?.trim() || null : null);
   return {
+    group: 'cloud',
     isLocal: false,
+    isShared: false,
     category,
     isOtherMachine,
     machineLabel: isOtherMachine ? rawLabel : null,
@@ -379,7 +485,13 @@ export function deduplicateConnectedSessions<
 export function formatAgentAccessSummary(agent: RichLiveAgent): string | null {
   const parts: string[] = [];
   const access = agent.access;
-  if (access?.right) {
+  const ownerLabel = (agent.owner_label || access?.owner_label || '').trim();
+  if (isSharedLiveAgent(agent) && ownerLabel) {
+    parts.push(ownerLabel);
+  }
+  if (access?.role && access.role !== 'owner') {
+    parts.push(access.role);
+  } else if (access?.right) {
     parts.push(access.right);
   }
   if (Array.isArray(access?.scopes) && access.scopes.length > 0) {
@@ -434,6 +546,7 @@ export function buildLocalMachineContext(
     localHostname: identity?.hostname ?? null,
     localDeviceName: identity?.deviceName ?? null,
     localMachineIds: machineIds,
+    localHardwareMachineId: normMid || null,
   };
 }
 
@@ -444,6 +557,9 @@ export interface TrayAgentPayload {
   category: LiveAgentCategory;
   state: 'work' | 'wait' | 'fail' | 'idle';
   is_local: boolean;
+  is_shared: boolean;
+  owner_label: string | null;
+  right: string | null;
   machine_label: string | null;
   project: string | null;
   task: string | null;
@@ -457,9 +573,14 @@ const TRAY_STATE_ORDER: Record<TrayAgentPayload['state'], number> = {
   idle: 3,
 };
 
+const TRAY_GROUP_ORDER = (row: TrayAgentPayload): number => {
+  if (row.is_shared) return 2;
+  return row.is_local ? 0 : 1;
+};
+
 /**
  * Build a deduplicated, deterministically sorted list of live agents for the native OS system tray.
- * Each session appears ONCE — either local (is_local=true) or cloud/other-machine (is_local=false).
+ * Each session appears ONCE in one of 3 groups: local (is_local=true), cloud/other-devices, or shared (is_shared=true).
  */
 export function buildTrayAgentsPayload(
   agents: ReadonlyArray<RichLiveAgent>,
@@ -473,20 +594,40 @@ export function buildTrayAgentsPayload(
     seen.add(id);
 
     const loc = classifyAgentLocation(agent, ctx);
-    const label = (agent.name || agent.title || id).trim();
+    const label = (
+      (agent as { label?: string }).label ||
+      agent.name ||
+      agent.title ||
+      id
+    ).trim();
+    const explicitlyIdle =
+      agent.busy === false || agent.activity_state === 'idle';
     const state: TrayAgentPayload['state'] =
-      agent.needs_user === true || agent.activity_state === 'waiting_user'
-        ? 'wait'
-        : agent.state === 'work' || agent.state === 'wait' || agent.state === 'fail'
-          ? agent.state
-          : agent.activity_state === 'working' || agent.busy === true
-            ? 'work'
-            : 'idle';
+      agent.state === 'fail'
+        ? 'fail'
+        : agent.needs_user === true ||
+            agent.activity_state === 'waiting' ||
+            agent.activity_state === 'waiting_user' ||
+            agent.state === 'wait'
+          ? 'wait'
+          : explicitlyIdle
+            ? 'idle'
+            : agent.activity_state === 'working' ||
+                agent.busy === true ||
+                agent.state === 'work'
+              ? 'work'
+              : 'idle';
     const project =
       (agent.projectInfo?.name || agent.project || agent.device?.repo_key || '').trim() || null;
     const task =
       (agent.current_activity || agent.step || agent.summary || agent.task || '').trim() || null;
     const room_name = (agent.tandem?.room_name || agent.roomName || '').trim() || null;
+    const owner_label = loc.isShared
+      ? (agent.owner_label || agent.access?.owner_label || '').trim() || null
+      : null;
+    const right = loc.isShared
+      ? (agent.access?.role || agent.access?.right || '').trim() || null
+      : null;
 
     rows.push({
       id,
@@ -494,7 +635,10 @@ export function buildTrayAgentsPayload(
       category: loc.category,
       state,
       is_local: loc.isLocal,
-      machine_label: loc.isLocal ? null : loc.machineLabel,
+      is_shared: loc.isShared,
+      owner_label,
+      right,
+      machine_label: loc.isLocal || loc.isShared ? null : loc.machineLabel,
       project,
       task,
       room_name,
@@ -502,7 +646,8 @@ export function buildTrayAgentsPayload(
   }
 
   rows.sort((a, b) => {
-    if (a.is_local !== b.is_local) return a.is_local ? -1 : 1;
+    const g = TRAY_GROUP_ORDER(a) - TRAY_GROUP_ORDER(b);
+    if (g !== 0) return g;
     const st = TRAY_STATE_ORDER[a.state] - TRAY_STATE_ORDER[b.state];
     if (st !== 0) return st;
     return a.label.localeCompare(b.label);

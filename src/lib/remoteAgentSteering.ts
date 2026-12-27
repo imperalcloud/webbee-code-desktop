@@ -5,16 +5,19 @@
  * a regular 1-on-1 Webbee chat.
  */
 import type { CloudShareRecord, ConfirmationGate, ConversationSummary } from '@imperal/ui-kit/work';
-import { agentDisplayName, agentWhere, gateOptions, isPersonChat } from '@imperal/ui-kit/work';
+import { agentDisplayName, agentWhere, gateOptions } from '@imperal/ui-kit/work';
 import { classifyConversationChannel } from './channelGroups';
 import {
   classifyAgentLocation,
+  isPersonalWebbeeChat,
+  isSharedLiveAgent,
   resolveAgentCategory,
   type LiveAgentCategory,
   type LocalMachineContext,
   type RichLiveAgent,
   type SessionLocationInfo,
 } from './liveAgents';
+import { hasAccessCapability, isAccessSharedIn, parseResourceAccess } from './accessContract';
 import { agentCloudId, type AgentSessionRuntimeState } from '../features/conversations/agentSessionsStore';
 
 export interface ObservedRemoteAgent {
@@ -24,6 +27,8 @@ export interface ObservedRemoteAgent {
   category: LiveAgentCategory;
   location: SessionLocationInfo;
   whereLabel: string;
+  /** Canonical project_id where the agent is working, if known (forwarded to POST /v1/agents/{id}/poke). */
+  projectId?: string;
   /** Project / repo name where the agent is working, if known. */
   projectName?: string;
   /** Machine / host name where the agent runs, if known. */
@@ -47,6 +52,8 @@ export interface ObservedRemoteAgent {
   waitingFor: 'you' | 'other_or_reply' | null;
   canReply: boolean;
   canPoke: boolean;
+  /** Whether the current user holds canonical `approve` capability (owner / manage / decide) on this agent. */
+  canApprove: boolean;
   isLive: boolean;
   /** True when observing an agent shared from another account (gateway forbids cross-account poke/steer). */
   isSharedFromOther?: boolean;
@@ -157,8 +164,7 @@ export function findLiveRemoteAgent(
     if (!idMatches(agent.id, trimmed, tail)) continue;
     // Never hijack shared projects / shared ordinary conversations as remote agents
     if (isNonAgentSharedLiveEntry(agent)) continue;
-    const category = resolveAgentCategory(agent);
-    if (category === 'cloud' && isPersonChat(agent) && !agent.tandem && !agent.access) {
+    if (isPersonalWebbeeChat(agent)) {
       continue;
     }
     return agent;
@@ -194,6 +200,10 @@ export function buildSyntheticAgentConversation(
         ? liveAgent.updatedAt
         : liveAgent.updatedAt * 1000
       : Date.now();
+  const resolvedOwnerId = (liveAgent?.owner_id || liveAgent?.access?.owner_id || '').trim() || undefined;
+  const resolvedOwnerLabel =
+    (liveAgent?.owner_label || liveAgent?.access?.owner_label || '').trim() || undefined;
+  const resolvedProjectId = (liveAgent?.project_id || '').trim() || undefined;
   return {
     id: liveAgent?.id || agentId,
     title,
@@ -202,7 +212,10 @@ export function buildSyntheticAgentConversation(
     surface,
     updated_at: new Date(updatedMs).toISOString(),
     message_count: 0,
-    ...(liveAgent?.owner_id ? { owner_id: liveAgent.owner_id } : {}),
+    ...(resolvedProjectId ? { project_id: resolvedProjectId } : {}),
+    ...(resolvedOwnerId ? { owner_id: resolvedOwnerId } : {}),
+    ...(resolvedOwnerLabel ? { owner_label: resolvedOwnerLabel } : {}),
+    ...(liveAgent?.access ? { access: liveAgent.access } : {}),
   } as ConversationSummary;
 }
 
@@ -280,18 +293,17 @@ export function resolveObservedRemoteAgent(
           (s.resource_type === 'agent' && s.resource_id === matchedLive.id))
     );
     const convOwnerId = (selectedConv as unknown as { owner_id?: string }).owner_id;
-    const ownerId =
-      (matchedLive.owner_id || matchedLive.access?.owner_id || incomingShare?.granted_by || convOwnerId || '').trim() ||
-      undefined;
-    const ownerLabel =
-      (matchedLive.owner_label || incomingShare?.granted_by_label || '').trim() || undefined;
-    const isSharedFromOther = Boolean(
-      matchedLive.category === 'shared' ||
-        matchedLive.access?.kind === 'shared' ||
-        incomingShare ||
-        ownerId
-    );
-    const shareRight = (matchedLive.access?.right || incomingShare?.right || '').trim() || undefined;
+    const isSharedFromOther = Boolean(isSharedLiveAgent(matchedLive) || incomingShare);
+    const ownerId = isSharedFromOther
+      ? (matchedLive.owner_id || matchedLive.access?.owner_id || incomingShare?.granted_by || convOwnerId || '').trim() ||
+        undefined
+      : undefined;
+    const ownerLabel = isSharedFromOther
+      ? (matchedLive.owner_label || incomingShare?.granted_by_label || '').trim() || undefined
+      : undefined;
+    const shareRight = isSharedFromOther
+      ? (matchedLive.access?.right || incomingShare?.right || '').trim() || undefined
+      : undefined;
     const rawName = (
       matchedLive.name ||
       matchedLive.title ||
@@ -306,6 +318,7 @@ export function resolveObservedRemoteAgent(
         : rawName) ||
       incomingShare?.resource_label?.trim() ||
       matchedLive.id;
+    const projectId = (matchedLive.project_id || '').trim() || undefined;
     const projectName = (matchedLive.projectInfo?.name || matchedLive.project || '').trim() || undefined;
     const machineName =
       (matchedLive.device?.name || matchedLive.device?.host || location.machineLabel || '').trim() || undefined;
@@ -319,13 +332,27 @@ export function resolveObservedRemoteAgent(
           ? updatedRaw
           : updatedRaw * 1000
         : undefined;
-    // Gateway forbids cross-account /poke (403); honor explicit actions.can_reply / can_poke.
+    // Honor canonical Coworking v2 access.capabilities (steer/poke/approve) first, falling back to explicit actions.
+    const hasCanonicalAccess = Boolean(matchedLive.access);
+    const accessCanSteer =
+      hasAccessCapability(matchedLive.access, 'steer') ||
+      hasAccessCapability(matchedLive.access, 'poke');
+    const accessCanApprove = hasAccessCapability(matchedLive.access, 'approve', false);
     const canReply = isSharedFromOther
-      ? matchedLive.actions?.can_reply === true
+      ? hasCanonicalAccess
+        ? accessCanSteer
+        : matchedLive.actions?.can_reply === true
       : matchedLive.actions?.can_reply !== false;
     const canPoke = isSharedFromOther
-      ? matchedLive.actions?.can_poke === true
+      ? hasCanonicalAccess
+        ? accessCanSteer
+        : matchedLive.actions?.can_poke === true
       : matchedLive.actions?.can_poke ?? matchedLive.can_poke ?? state !== 'work';
+    const canApprove = isSharedFromOther
+      ? hasCanonicalAccess
+        ? accessCanApprove
+        : shareRight === 'decide' || shareRight === 'manage' || shareRight === 'owner'
+      : true;
 
     return {
       sessionId: matchedLive.id,
@@ -334,6 +361,7 @@ export function resolveObservedRemoteAgent(
       category: location.category,
       location,
       whereLabel,
+      ...(projectId ? { projectId } : {}),
       ...(projectName ? { projectName } : {}),
       ...(machineName ? { machineName } : {}),
       ...(clientName ? { clientName } : {}),
@@ -348,6 +376,7 @@ export function resolveObservedRemoteAgent(
       waitingFor,
       canReply,
       canPoke,
+      canApprove,
       isLive: true,
       ...(isSharedFromOther ? { isSharedFromOther: true } : {}),
       ...(shareRight ? { shareRight } : {}),
@@ -379,6 +408,14 @@ export function resolveObservedRemoteAgent(
       ? String(pendingGate.summary || pendingGate.action || '').trim()
       : '';
     const convOwnerId = ((selectedConv as unknown as { owner_id?: string }).owner_id || '').trim() || undefined;
+    const convAccess = parseResourceAccess(selectedConv);
+    const offlineShared = Boolean(convAccess && isAccessSharedIn(convAccess));
+    const offlineCanReply = offlineShared
+      ? hasAccessCapability(convAccess, 'steer', false) || hasAccessCapability(convAccess, 'poke', false)
+      : true;
+    const offlineCanApprove = offlineShared
+      ? hasAccessCapability(convAccess, 'approve', false)
+      : true;
     return {
       sessionId: convId,
       name: (selectedConv.title || convId).trim(),
@@ -393,9 +430,11 @@ export function resolveObservedRemoteAgent(
       options: gateOpts,
       pendingGate,
       waitingFor: pendingGate ? 'you' : null,
-      canReply: true,
-      canPoke: true,
+      canReply: offlineCanReply,
+      canPoke: offlineCanReply,
+      canApprove: offlineCanApprove,
       isLive: false,
+      ...(offlineShared ? { isSharedFromOther: true, shareRight: convAccess?.right } : {}),
       ...(convOwnerId ? { ownerId: convOwnerId } : {}),
     };
   }

@@ -44,12 +44,9 @@ fn is_auth_refresh_exempt(url: &Url) -> bool {
         || p.starts_with("/v1/auth/forgot-password")
         || p == "/v1/auth/.well-known/auth-config"
         || p == "/v1/auth/cli/device/authorize"
-        || p == "/v1/auth/cli/device/code"
         || p == "/v1/auth/cli/device/token"
-        || p == "/v1/health"
-        || p == "/health"
-        || p == "/v1/healthz"
         || p == "/healthz"
+        || p == "/readyz"
 }
 
 fn origin_from_url(url: &Url) -> String {
@@ -91,21 +88,18 @@ fn build_proxy_request(
 ) -> reqwest::RequestBuilder {
     let mut builder = client.request(method.clone(), url.clone());
     for (k, v) in headers {
-        // Strip host, content-length, and any caller-supplied auth header —
-        // `crate::gateway` is the single place that attaches Bearer tokens.
+        // Strip host, content-length, caller-supplied auth header, and surface headers —
+        // `crate::gateway::attach_standard_headers` is the single canonical source of
+        // Bearer tokens and `X-Imperal-Surface` / `X-Surface` (prevents duplicate headers).
         if k.eq_ignore_ascii_case("host")
             || k.eq_ignore_ascii_case("content-length")
             || k.eq_ignore_ascii_case("authorization")
+            || k.eq_ignore_ascii_case("x-imperal-surface")
+            || k.eq_ignore_ascii_case("x-surface")
         {
             continue;
         }
         builder = builder.header(k.as_str(), v.as_str());
-    }
-    #[cfg(target_os = "ios")]
-    {
-        if !headers.keys().any(|k| k.eq_ignore_ascii_case("x-imperal-surface")) {
-            builder = builder.header("X-Imperal-Surface", "ios");
-        }
     }
     if let Some(bytes) = body_bytes {
         builder = builder.body(bytes.to_vec());
@@ -272,9 +266,8 @@ mod tests {
         for path in [
             "https://auth.imperal.io/healthz",
             "https://auth.imperal.io/healthz/",
-            "https://auth.imperal.io/v1/healthz",
-            "https://auth.imperal.io/health",
-            "https://auth.imperal.io/v1/health",
+            "https://auth.imperal.io/readyz",
+            "https://auth.imperal.io/readyz/",
         ] {
             let url = Url::parse(path).unwrap();
             assert!(is_auth_refresh_exempt(&url), "expected exempt: {}", path);
@@ -288,13 +281,15 @@ mod tests {
         let approve = Url::parse("https://auth.imperal.io/v1/auth/cli/device/approve").unwrap();
         let deny = Url::parse("https://auth.imperal.io/v1/auth/cli/device/deny").unwrap();
         let authorize = Url::parse("https://auth.imperal.io/v1/auth/cli/device/authorize").unwrap();
-        let code = Url::parse("https://auth.imperal.io/v1/auth/cli/device/code").unwrap();
         let token = Url::parse("https://auth.imperal.io/v1/auth/cli/device/token").unwrap();
+        let recovery_send = Url::parse("https://auth.imperal.io/v1/auth/login/recovery/send").unwrap();
+        let recovery_verify = Url::parse("https://auth.imperal.io/v1/auth/login/recovery/verify").unwrap();
 
         assert!(!is_auth_refresh_exempt(&approve));
         assert!(!is_auth_refresh_exempt(&deny));
         assert!(is_auth_refresh_exempt(&authorize));
-        assert!(is_auth_refresh_exempt(&code));
         assert!(is_auth_refresh_exempt(&token));
+        assert!(is_auth_refresh_exempt(&recovery_send));
+        assert!(is_auth_refresh_exempt(&recovery_verify));
     }
 }

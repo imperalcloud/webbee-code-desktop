@@ -243,4 +243,114 @@ describe('remoteAgentSteering SSoT', () => {
     expect(observed?.question).toBe('Deploy v0.2.31 to production?');
     expect(observed?.options).toEqual(['Deploy now', 'Hold']);
   });
+
+  it('never turns the user’s own regular project chat with access.kind="own" into a shared view-only Cloud Agent', () => {
+    const conv = makeConv({
+      id: 'conv_proj_chat_1',
+      title: 'Imperal Cloud chat',
+      surface: 'desktop',
+    });
+    const ownChatLive: RichLiveAgent = {
+      id: 'conv_proj_chat_1',
+      name: 'Webbee',
+      state: 'work',
+      category: 'cloud',
+      surface: 'desktop',
+      owner_id: 'imp_u_tE-J9c_NxX',
+      access: {
+        kind: 'own',
+        owner_id: 'imp_u_tE-J9c_NxX',
+        right: 'owner',
+      },
+      actions: {
+        can_reply: true,
+        can_poke: false,
+      },
+    };
+    expect(findLiveRemoteAgent('conv_proj_chat_1', [ownChatLive])).toBeNull();
+    expect(resolveObservedRemoteAgent(conv, [ownChatLive], makeLocalCtx(), [])).toBeNull();
+  });
+
+  it('never marks the user’s own live terminal/cloud agent with access.kind="own" as shared view-only', () => {
+    const conv = makeConv({
+      id: 'coding-imp_u_tE-J9c_NxX-abcd1234',
+      title: 'My Own Worker',
+      surface: 'terminal',
+    });
+    const ownAgent: RichLiveAgent = {
+      id: 'coding-imp_u_tE-J9c_NxX-abcd1234',
+      name: 'My Own Worker',
+      state: 'work',
+      category: 'terminal',
+      surface: 'terminal',
+      owner_id: 'imp_u_tE-J9c_NxX',
+      access: {
+        kind: 'own',
+        owner_id: 'imp_u_tE-J9c_NxX',
+        right: 'owner',
+      },
+    };
+    const observed = resolveObservedRemoteAgent(conv, [ownAgent], makeLocalCtx(), []);
+    expect(observed).not.toBeNull();
+    expect(observed?.isSharedFromOther).toBeUndefined();
+    expect(observed?.ownerId).toBeUndefined();
+    expect(observed?.shareRight).toBeUndefined();
+    expect(observed?.canReply).toBe(true);
+    expect(observed?.canApprove).toBe(true);
+  });
+
+  it('enforces canonical Coworking v2 canApprove (only owner/manage/decide, never work/view) for shared agents', () => {
+    const baseAgent: Omit<RichLiveAgent, 'access'> = {
+      id: 'ag_shared_collab_1',
+      name: 'Shared Deploy Agent',
+      state: 'wait',
+      category: 'shared',
+      surface: 'mcp',
+      owner_id: 'imp_u_owner',
+      owner_label: 'owner@example.com',
+      share_id: 'sh_collab_1',
+      need: 'Approve migration?',
+    };
+    const conv = makeConv({ id: 'ag_shared_collab_1', surface: 'mcp' });
+
+    const asView = resolveObservedRemoteAgent(
+      conv,
+      [{ ...baseAgent, access: { kind: 'shared_in', owner_id: 'imp_u_owner', right: 'view' } }],
+      makeLocalCtx(),
+      []
+    );
+    expect(asView?.canReply).toBe(false);
+    expect(asView?.canPoke).toBe(false);
+    expect(asView?.canApprove).toBe(false);
+
+    const asWork = resolveObservedRemoteAgent(
+      conv,
+      [{ ...baseAgent, access: { kind: 'shared_in', owner_id: 'imp_u_owner', right: 'work' } }],
+      makeLocalCtx(),
+      []
+    );
+    expect(asWork?.canReply).toBe(true);
+    expect(asWork?.canPoke).toBe(true);
+    expect(asWork?.canApprove).toBe(false);
+
+    const asDecide = resolveObservedRemoteAgent(
+      conv,
+      [{ ...baseAgent, access: { kind: 'shared_in', owner_id: 'imp_u_owner', right: 'decide' } }],
+      makeLocalCtx(),
+      []
+    );
+    expect(asDecide?.canReply).toBe(true);
+    expect(asDecide?.canPoke).toBe(true);
+    expect(asDecide?.canApprove).toBe(true);
+
+    const asManage = resolveObservedRemoteAgent(
+      conv,
+      [{ ...baseAgent, access: { kind: 'shared_in', owner_id: 'imp_u_owner', right: 'manage' } }],
+      makeLocalCtx(),
+      []
+    );
+    expect(asManage?.canReply).toBe(true);
+    expect(asManage?.canPoke).toBe(true);
+    expect(asManage?.canApprove).toBe(true);
+  });
 });
