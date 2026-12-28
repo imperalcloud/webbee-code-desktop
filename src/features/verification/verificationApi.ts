@@ -922,6 +922,16 @@ export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] 
       asString(rawProjObj?.id) ??
       asString(rawProjObj?.project_id);
     const share_id = asString(obj.share_id) ?? (typeof access?.share_id === 'string' ? access.share_id : undefined);
+    const shared =
+      typeof obj.shared === 'boolean'
+        ? obj.shared
+        : typeof obj.is_shared === 'boolean'
+          ? obj.is_shared
+          : undefined;
+    const shared_via =
+      asString(obj.shared_via) ??
+      asString(obj.via) ??
+      (typeof access?.via === 'string' ? access.via : undefined);
     const resource_type =
       asString(obj.resource_type) ??
       (topLimits && typeof topLimits.resource_type === 'string' && topLimits.resource_type.trim()
@@ -1015,6 +1025,8 @@ export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] 
       ...(topLimits ? { limits: topLimits } : {}),
       ...(project_id ? { project_id } : {}),
       ...(share_id ? { share_id } : {}),
+      ...(shared !== undefined ? { shared } : {}),
+      ...(shared_via ? { shared_via } : {}),
       ...(resource_type ? { resource_type } : {}),
       ...(owner_id ? { owner_id } : {}),
       ...(owner_label ? { owner_label } : {}),
@@ -1102,6 +1114,8 @@ export function mergeAgentSessions(
       limits: live.limits ?? existing.limits,
       project_id: live.project_id ?? existing.project_id,
       share_id: live.share_id ?? existing.share_id,
+      shared: live.shared ?? existing.shared,
+      shared_via: live.shared_via ?? existing.shared_via,
       resource_type: live.resource_type ?? existing.resource_type,
       owner_id: live.owner_id ?? existing.owner_id,
       owner_label: live.owner_label ?? existing.owner_label,

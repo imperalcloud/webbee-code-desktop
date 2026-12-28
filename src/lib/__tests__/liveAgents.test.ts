@@ -7,6 +7,7 @@ import {
   formatAgentAccessSummary,
   isPersonalWebbeeChat,
   isSessionLocalToThisMachine,
+  isSharedLiveAgent,
   normalizeHostName,
   resolveAgentCategory,
   resolveCanonicalAgentName,
@@ -383,5 +384,49 @@ describe('liveAgents — canonical categories & local-vs-cloud SSoT', () => {
       THIS_MAC_CTX
     );
     expect(tray[0].label).toBe('webbee-master');
+  });
+
+  it('classifies project-shared live agents (shared: true, shared_via: project, access.kind: shared_in) as shared and never as personal chats', () => {
+    const projectSharedAgent: RichLiveAgent = {
+      id: 'marathon-imp_u_owner-s1',
+      name: 'Owner Desktop Agent',
+      state: 'work',
+      category: 'desktop',
+      surface: 'desktop',
+      project_id: 'proj_shared_1',
+      owner_id: 'imp_u_owner',
+      owner_label: 'Valentin',
+      shared: true,
+      shared_via: 'project',
+      access: {
+        kind: 'shared_in',
+        via: 'project',
+        right: 'operate',
+        role: 'editor',
+        owner_id: 'imp_u_owner',
+        owner_label: 'Valentin',
+        share_id: 'sh_proj_1',
+        capabilities: ['read', 'write', 'poke'],
+      },
+    };
+    expect(isSharedLiveAgent(projectSharedAgent)).toBe(true);
+    expect(isPersonalWebbeeChat(projectSharedAgent)).toBe(false);
+    expect(classifyAgentLocation(projectSharedAgent, THIS_MAC_CTX)).toMatchObject({
+      isShared: true,
+      isLocal: false,
+    });
+
+    const flagOnlyShared: RichLiveAgent = {
+      id: 'coding-imp_u_owner-s2',
+      name: 'Flagged Shared Agent',
+      state: 'idle',
+      category: 'cloud',
+      surface: 'web',
+      project_id: 'proj_shared_1',
+      shared: true,
+      shared_via: 'project',
+    };
+    expect(isSharedLiveAgent(flagOnlyShared)).toBe(true);
+    expect(isPersonalWebbeeChat(flagOnlyShared)).toBe(false);
   });
 });

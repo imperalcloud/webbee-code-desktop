@@ -46,17 +46,26 @@ pub struct ChatAttachment {
     pub size_bytes: Option<u64>,
 }
 
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::deserialize(deserializer)?;
+    Ok(opt.unwrap_or_default())
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct FileRef {
     pub file_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub name: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct StartTurnRequest {
     #[serde(default)]
-    pub workspace_root: String,
+    pub workspace_root: Option<String>,
     #[serde(default)]
     pub workspace_scope: Option<String>,
     pub task: String,
@@ -1711,9 +1720,9 @@ pub async fn start_agent_turn(
 
     let scope = WorkspaceScope::resolve(
         req.workspace_scope.as_deref(),
-        Some(req.workspace_root.as_str()),
+        req.workspace_root.as_deref(),
     );
-    let canonical_ws = os_access::resolve_execution_root(scope, Some(req.workspace_root.as_str()))?;
+    let canonical_ws = os_access::resolve_execution_root(scope, req.workspace_root.as_deref())?;
     let ws_str = canonical_ws.to_string_lossy().to_string();
     let repo_key = if scope == WorkspaceScope::Computer {
         workspace::sha256_hex(ws_str.as_bytes())[..12].to_string()
@@ -3511,5 +3520,69 @@ mod tests {
             Some("stream_revoked")
         );
         assert!(agent_stream_revocation_event(Some("message"), &json!({"type": "thinking"})).is_none());
+    }
+
+    #[test]
+    fn test_start_turn_request_deserializes_null_missing_and_string_workspace_root() {
+        let with_null: StartTurnRequest = serde_json::from_value(json!({
+            "workspace_root": null,
+            "workspace_scope": "computer",
+            "task": "hello desktop",
+            "file_refs": [{ "file_id": "f1", "name": null }]
+        }))
+        .expect("StartTurnRequest must accept workspace_root: null");
+        assert_eq!(with_null.workspace_root, None);
+        assert_eq!(with_null.workspace_scope.as_deref(), Some("computer"));
+        assert_eq!(
+            WorkspaceScope::resolve(
+                with_null.workspace_scope.as_deref(),
+                with_null.workspace_root.as_deref()
+            ),
+            WorkspaceScope::Computer
+        );
+        assert_eq!(with_null.file_refs.as_ref().unwrap()[0].name, "");
+
+        let with_missing: StartTurnRequest = serde_json::from_value(json!({
+            "task": "hello without key"
+        }))
+        .expect("StartTurnRequest must accept missing workspace_root");
+        assert_eq!(with_missing.workspace_root, None);
+        assert_eq!(
+            WorkspaceScope::resolve(
+                with_missing.workspace_scope.as_deref(),
+                with_missing.workspace_root.as_deref()
+            ),
+            WorkspaceScope::Computer
+        );
+
+        let with_folder: StartTurnRequest = serde_json::from_value(json!({
+            "workspace_root": "/tmp/demo-repo",
+            "workspace_scope": "folder",
+            "task": "inspect repo"
+        }))
+        .expect("StartTurnRequest must accept string workspace_root");
+        assert_eq!(with_folder.workspace_root.as_deref(), Some("/tmp/demo-repo"));
+        assert_eq!(
+            WorkspaceScope::resolve(
+                with_folder.workspace_scope.as_deref(),
+                with_folder.workspace_root.as_deref()
+            ),
+            WorkspaceScope::Folder
+        );
+
+        let reg_null: RegisterAgentSessionRequest = serde_json::from_value(json!({
+            "workspace_root": null,
+            "workspace_scope": "computer",
+            "slot_id": "slot_1"
+        }))
+        .expect("RegisterAgentSessionRequest must accept workspace_root: null");
+        assert_eq!(reg_null.workspace_root, None);
+
+        let attach_null: AttachSessionRequest = serde_json::from_value(json!({
+            "session_id": "sess_1",
+            "workspace_root": null
+        }))
+        .expect("AttachSessionRequest must accept workspace_root: null");
+        assert_eq!(attach_null.workspace_root, None);
     }
 }

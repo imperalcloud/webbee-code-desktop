@@ -3687,19 +3687,75 @@ pub async fn list_roles(gateway_url: Option<String>) -> Result<RolesListResult, 
     })
 }
 
+pub fn build_delete_conversation_url(
+    gateway_url: &str,
+    conversation_id: &str,
+    force: Option<bool>,
+) -> String {
+    let base = gateway_url.trim_end_matches('/');
+    if force == Some(true) {
+        format!("{}/v1/conversations/{}?force=true", base, conversation_id)
+    } else {
+        format!("{}/v1/conversations/{}", base, conversation_id)
+    }
+}
+
+pub fn format_delete_conversation_error(status: u16, body: &str) -> String {
+    if let Ok(payload) = serde_json::from_str::<Value>(body) {
+        if let Some(detail) = payload.get("detail") {
+            if let Some(obj) = detail.as_object() {
+                let err_code = obj
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .or_else(|| obj.get("code").and_then(|v| v.as_str()));
+                let msg = obj.get("message").and_then(|v| v.as_str());
+                let active_count = obj.get("active_sessions").and_then(|v| v.as_u64());
+                if let Some(code) = err_code {
+                    return match (msg, active_count) {
+                        (Some(m), Some(n)) => format!(
+                            "Gateway HTTP {} ({}): {} (active_sessions={})",
+                            status, code, m, n
+                        ),
+                        (Some(m), None) => format!("Gateway HTTP {} ({}): {}", status, code, m),
+                        (None, Some(n)) => format!(
+                            "Gateway HTTP {} ({}): active_sessions={}",
+                            status, code, n
+                        ),
+                        (None, None) => format!("Gateway HTTP {} ({})", status, code),
+                    };
+                }
+            }
+            if let Some(s) = detail.as_str().filter(|s| !s.trim().is_empty()) {
+                return format!("Gateway HTTP {} deleting conversation: {}", status, s);
+            }
+        }
+        if let Some(err) = payload
+            .get("error")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            return format!("Gateway HTTP {} deleting conversation: {}", status, err);
+        }
+    }
+    format!("Gateway HTTP {} deleting conversation", status)
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn delete_conversation(
     conversation_id: String,
+    force: Option<bool>,
     gateway_url: Option<String>,
 ) -> Result<bool, String> {
     let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
-    let url = format!("{}/v1/conversations/{}", gw, conversation_id);
+    let url = build_delete_conversation_url(&gw, &conversation_id, force);
     let resp = crate::gateway::send_authed_raw(&gw, || Ok(client.delete(&url)))
         .await
         .map_err(|e| format!("Failed to delete conversation: {}", e))?;
     if !resp.status().is_success() {
-        return Err(format!("Gateway HTTP {} deleting conversation", resp.status()));
+        let status = resp.status().as_u16();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format_delete_conversation_error(status, &body));
     }
     Ok(true)
 }
@@ -5021,7 +5077,7 @@ mod tests {
             .expect("SSE stream timed out before self-closing")
             .expect("SSE stream failed")
         } else {
-            let _ = delete_conversation(conv.id.clone(), None).await;
+            let _ = delete_conversation(conv.id.clone(), None, None).await;
             panic!("send failed or missing assistant_message_id: {:?}", send_res.error);
         };
 
@@ -5100,8 +5156,8 @@ mod tests {
         let live_asst_id = match live_send_res.assistant_message_id.clone() {
             Some(id) => id,
             None => {
-                let _ = delete_conversation(live_conv.id.clone(), None).await;
-                let _ = delete_conversation(conv.id.clone(), None).await;
+                let _ = delete_conversation(live_conv.id.clone(), None, None).await;
+                let _ = delete_conversation(conv.id.clone(), None, None).await;
                 panic!(
                     "/live check send failed or missing assistant_message_id: {:?}",
                     live_send_res.error
@@ -5175,7 +5231,7 @@ mod tests {
                 }
             }
         }
-        let live_delete_res = delete_conversation(live_conv.id.clone(), None).await;
+        let live_delete_res = delete_conversation(live_conv.id.clone(), None, None).await;
         println!(
             "CLEANUP_LIVE_CONV_ID={} RESULT={:?}",
             live_conv.id, live_delete_res
@@ -5247,7 +5303,7 @@ mod tests {
         );
 
         // Cleanup: always delete the temporary test conversation
-        let delete_res = delete_conversation(conv.id.clone(), None).await;
+        let delete_res = delete_conversation(conv.id.clone(), None, None).await;
         println!(
             "CLEANUP_DELETE_CONV_ID={} RESULT={:?}",
             conv.id, delete_res
@@ -5561,6 +5617,38 @@ mod channel_b_contract_tests {
         assert_eq!(
             build_conversation_events_url("https://auth.imperal.io", "conv_1", None, Some(v2_cursor)),
             format!("https://auth.imperal.io/v1/conversations/conv_1/events?after={}", v2_cursor)
+        );
+    }
+
+    #[test]
+    fn delete_conversation_url_supports_force_and_formats_409_active_sessions_running() {
+        use super::{build_delete_conversation_url, format_delete_conversation_error};
+
+        assert_eq!(
+            build_delete_conversation_url("https://auth.imperal.io/", "conv_42", None),
+            "https://auth.imperal.io/v1/conversations/conv_42"
+        );
+        assert_eq!(
+            build_delete_conversation_url("https://auth.imperal.io", "conv_42", Some(false)),
+            "https://auth.imperal.io/v1/conversations/conv_42"
+        );
+        assert_eq!(
+            build_delete_conversation_url("https://auth.imperal.io", "conv_42", Some(true)),
+            "https://auth.imperal.io/v1/conversations/conv_42?force=true"
+        );
+
+        let body_409 = r#"{"detail":{"error":"active_sessions_running","message":"Active Temporal session is running","active_sessions":2,"session_ids":["s1","s2"]}}"#;
+        assert_eq!(
+            format_delete_conversation_error(409, body_409),
+            "Gateway HTTP 409 (active_sessions_running): Active Temporal session is running (active_sessions=2)"
+        );
+        assert_eq!(
+            format_delete_conversation_error(404, r#"{"detail":"Conversation not found"}"#),
+            "Gateway HTTP 404 deleting conversation: Conversation not found"
+        );
+        assert_eq!(
+            format_delete_conversation_error(500, "not-json"),
+            "Gateway HTTP 500 deleting conversation"
         );
     }
 }

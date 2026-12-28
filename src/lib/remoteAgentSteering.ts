@@ -73,10 +73,23 @@ export interface ObservedRemoteAgent {
 }
 
 export function isNonAgentSharedLiveEntry(agent: RichLiveAgent): boolean {
-  const isShared = agent.category === 'shared' || agent.access?.kind === 'shared';
-  if (!isShared) return false;
+  if (!isSharedLiveAgent(agent)) return false;
+  const explicitResourceType = (agent.resource_type || '').trim().toLowerCase();
+  if (
+    explicitResourceType === 'project' ||
+    explicitResourceType === 'conversation' ||
+    explicitResourceType === 'account' ||
+    explicitResourceType === 'file'
+  ) {
+    return true;
+  }
+  const sid = (agent.id || '').trim();
+  const pid = (agent.project_id || '').trim();
+  const via = (agent.shared_via || agent.access?.via || '').trim().toLowerCase();
+  if (via === 'project' && pid && sid && sid !== pid) {
+    return false;
+  }
   const rtype = (
-    agent.resource_type ||
     (typeof agent.limits?.resource_type === 'string' ? agent.limits.resource_type : '') ||
     (typeof agent.access?.limits?.resource_type === 'string' ? agent.access.limits.resource_type : '') ||
     agent.surface ||

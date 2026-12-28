@@ -382,6 +382,7 @@ class ApiClient {
             errDetail = String(rawDetail.message || rawDetail.error || errDetail);
             if (typeof rawDetail.error_code === 'string') errorCode = rawDetail.error_code;
             else if (typeof rawDetail.code === 'string') errorCode = rawDetail.code;
+            else if (typeof rawDetail.error === 'string') errorCode = rawDetail.error;
             if (typeof rawDetail.hint === 'string') hint = rawDetail.hint;
           } else {
             errDetail = String(rawDetail || body?.message || body?.error || errDetail);
@@ -2300,8 +2301,12 @@ class ApiClient {
     });
   }
 
-  async deleteConversation(conversationId: string): Promise<{ ok: boolean }> {
-    await this.request(`/v1/conversations/${encodeURIComponent(conversationId)}`, {
+  async deleteConversation(
+    conversationId: string,
+    opts?: { force?: boolean }
+  ): Promise<{ ok: boolean }> {
+    const qs = opts?.force ? '?force=true' : '';
+    await this.request(`/v1/conversations/${encodeURIComponent(conversationId)}${qs}`, {
       method: 'DELETE',
     });
     return { ok: true };

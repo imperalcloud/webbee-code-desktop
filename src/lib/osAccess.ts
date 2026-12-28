@@ -30,6 +30,80 @@ export interface OsFileAccessStatus {
   guidance_code?: OsAccessGuidanceCode | null;
 }
 
+export interface StartAgentTurnRequestPayload {
+  workspace_root: string;
+  workspace_scope: WorkspaceScope;
+  task: string;
+  mode: string;
+  model_tier: string | null;
+  marathon: boolean;
+  slot_id: string;
+  session_id: string | null;
+  project_id: string | null;
+  conversation_id: string | null;
+  kernel_notes: boolean;
+  file_refs: Array<{ file_id: string; name: string }> | null;
+  surface: string | null;
+  steer_iid: string | null;
+  label: string | null;
+}
+
+/**
+ * Normalizes the payload passed to Tauri `start_agent_turn` so `workspace_root`
+ * is always a string (`""` in computer-wide mode without a folder, never `null`).
+ */
+export function buildStartAgentTurnRequest(input: {
+  workspace_root?: string | null;
+  workspace_scope?: WorkspaceScope | null;
+  task: string;
+  mode: string;
+  model_tier?: string | null;
+  marathon: boolean;
+  slot_id: string;
+  session_id?: string | null;
+  project_id?: string | null;
+  conversation_id?: string | null;
+  kernel_notes: boolean;
+  file_refs?: Array<{ file_id: string; name?: string | null }> | null;
+  surface?: string | null;
+  steer_iid?: string | null;
+  label?: string | null;
+}): StartAgentTurnRequestPayload {
+  const cleanRoot = typeof input.workspace_root === 'string' ? input.workspace_root.trim() : '';
+  const scope: WorkspaceScope = cleanRoot
+    ? input.workspace_scope === 'computer'
+      ? 'computer'
+      : 'folder'
+    : input.workspace_scope === 'folder'
+      ? 'folder'
+      : 'computer';
+  const normalizedRefs =
+    input.file_refs && input.file_refs.length > 0
+      ? input.file_refs.map((ref) => ({
+          file_id: ref.file_id,
+          name: typeof ref.name === 'string' ? ref.name : '',
+        }))
+      : null;
+
+  return {
+    workspace_root: cleanRoot,
+    workspace_scope: scope,
+    task: input.task,
+    mode: input.mode,
+    model_tier: input.model_tier?.trim() || null,
+    marathon: Boolean(input.marathon),
+    slot_id: input.slot_id,
+    session_id: input.session_id?.trim() || null,
+    project_id: input.project_id?.trim() || null,
+    conversation_id: input.conversation_id?.trim() || null,
+    kernel_notes: Boolean(input.kernel_notes),
+    file_refs: normalizedRefs,
+    surface: input.surface?.trim() || null,
+    steer_iid: input.steer_iid?.trim() || null,
+    label: input.label?.trim() || null,
+  };
+}
+
 /**
  * Resolves the effective workspace scope for a Desktop agent session.
  * A bound local folder strictly confines the agent (`'folder'`);

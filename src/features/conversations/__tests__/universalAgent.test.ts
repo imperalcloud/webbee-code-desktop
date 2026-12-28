@@ -8,6 +8,7 @@ import {
   savePersistedAgentSessions,
 } from '../agentSessionsStore';
 import {
+  buildStartAgentTurnRequest,
   isRemoteCloudConversation,
   osDisplayName,
   resolveSessionWorkspaceScope,
@@ -151,5 +152,35 @@ describe('universal Agent contract (cloud <-> local folder)', () => {
     expect(osDisplayName('macos')).toBe('macOS');
     expect(osDisplayName('windows')).toBe('Windows');
     expect(osDisplayName('linux')).toBe('Linux');
+  });
+
+  it('normalizes start_agent_turn payload so workspace_root is never null in computer mode and file_refs names stay strings', () => {
+    const computerReq = buildStartAgentTurnRequest({
+      workspace_root: null,
+      workspace_scope: 'computer',
+      task: 'Проверь ~/Desktop',
+      mode: 'default',
+      marathon: true,
+      slot_id: 'slot_1',
+      kernel_notes: false,
+      file_refs: [{ file_id: 'f_1', name: null }],
+    });
+    expect(computerReq.workspace_root).toBe('');
+    expect(typeof computerReq.workspace_root).toBe('string');
+    expect(computerReq.workspace_scope).toBe('computer');
+    expect(computerReq.file_refs).toEqual([{ file_id: 'f_1', name: '' }]);
+
+    const folderReq = buildStartAgentTurnRequest({
+      workspace_root: '  /Users/dev/project  ',
+      workspace_scope: 'folder',
+      task: 'Запусти тесты',
+      mode: 'autopilot',
+      marathon: false,
+      slot_id: 'slot_2',
+      kernel_notes: true,
+    });
+    expect(folderReq.workspace_root).toBe('/Users/dev/project');
+    expect(folderReq.workspace_scope).toBe('folder');
+    expect(folderReq.file_refs).toBeNull();
   });
 });

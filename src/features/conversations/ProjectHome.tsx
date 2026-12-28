@@ -185,9 +185,21 @@ export const ProjectHome: React.FC<{
     files: tx('projectHome.files'),
   };
 
+  const uniqueAgentCount = (() => {
+    const keys = new Set<string>();
+    for (const ag of projectAgents) {
+      if (ag.id) keys.add(ag.id);
+    }
+    for (const m of agents) {
+      const k = (m.id || m.label || '').trim();
+      if (k) keys.add(k);
+    }
+    return Math.max(keys.size, agents.length, projectAgents.length);
+  })();
+
   const summaryParts = [
     txCount('projectHome.count_people', people.length),
-    txCount('projectHome.count_agents', agents.length),
+    txCount('projectHome.count_agents', uniqueAgentCount),
     txCount('projectHome.count_chats', chats.length),
   ];
   if (routines.length > 0) {

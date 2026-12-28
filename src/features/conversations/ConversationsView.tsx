@@ -105,7 +105,7 @@ import {
 } from 'lucide-react';
 import { PortalPopover } from '../../components/PortalPopover';
 import { OsFileAccessBanner } from '../../components/OsFileAccessBanner';
-import { resolveSessionWorkspaceScope } from '../../lib/osAccess';
+import { buildStartAgentTurnRequest, resolveSessionWorkspaceScope } from '../../lib/osAccess';
 import type { CloudAgency, CloudRole, CloudShareRecord, FilePlace, ShareRight } from '@imperal/ui-kit/work';
 import {
   buildPreviewAgencies,
@@ -180,6 +180,7 @@ import { RemoteAgentSteeringBar } from '../../components/RemoteAgentSteeringBar'
 import {
   buildSyntheticAgentConversation,
   findLiveRemoteAgent,
+  isNonAgentSharedLiveEntry,
   resolveObservedRemoteAgent,
 } from '../../lib/remoteAgentSteering';
 import { coalesceConversationFeedMessages } from '../../lib/remoteAgentMessages';
@@ -2075,7 +2076,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           projectOfAgentRef.current(preRegisteredSessionId || session.id)?.id ||
           null;
         const res = await invokeCommand<{ run_id: string; session_id?: string }>('start_agent_turn', {
-          request: {
+          request: buildStartAgentTurnRequest({
             workspace_root: rootPath,
             workspace_scope: workspaceScope,
             task: text,
@@ -2091,7 +2092,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             surface: opts?.surface || null,
             steer_iid: opts?.steerIid || null,
             label: session.title?.trim() || null,
-          },
+          }),
         });
         const fullRunId = String(res.session_id || res.run_id || '').trim() || null;
         updateAgentSession(sessionId, (s) => ({
@@ -5797,7 +5798,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     // an agent of this computer put here before the cloud knew it (joinProject) is in the project already
     const joining = (a: AgentSessionRuntimeState) => a.joinProject?.id === projectId;
     const liveInProject = (live?.agents ?? []).filter(
-      (g) => !isPersonalWebbeeChat(g) && g.project_id === projectId
+      (g) =>
+        !isPersonalWebbeeChat(g) &&
+        !isNonAgentSharedLiveEntry(g) &&
+        g.project_id === projectId &&
+        g.id !== projectId
     );
     if (!shares.length && !liveInProject.length && !(enableLocalCoding && agentSessions.some(joining))) {
       return { local: [], others: [] };
@@ -5864,6 +5869,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     others: OtherAgent[];
     any: boolean;
   } => {
+    const validProjectIds = new Set(chatProjects.map((p) => p.id));
     const inSomeProject = new Set(chatProjects.flatMap((p) => agentSharesOfProject(p.id).map((sh) => sh.grantee_id)));
     const localTabIds = new Set<string>();
     for (const a of enableLocalCoding ? agentSessions : []) {
@@ -5880,6 +5886,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     const seen = new Set<string>();
     for (const g of live?.agents ?? []) {
       if (!g.id || seen.has(g.id) || localTabIds.has(g.id)) continue;
+      if (isNonAgentSharedLiveEntry(g) || validProjectIds.has(g.id)) continue;
       // Personal 1-on-1 Webbee chats (desktop/web/telegram/ios, even with access.kind='own') are not separate agents; real mcp/terminal/desktop/shared agents always stay
       if (isPersonalWebbeeChat(g)) continue;
       seen.add(g.id);
@@ -5918,7 +5925,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         !(a.joinProject && chatProjects.some((p) => p.id === a.joinProject?.id)) &&
         ![a.remoteSessionId, a.id, a.activeRunId, agentCloudId(a)].some((id) => id && inSomeProject.has(id))
     );
-    const unassignedOthers = allOthers.filter((o) => !inSomeProject.has(o.id));
+    const unassignedOthers = allOthers.filter(
+      (o) => !inSomeProject.has(o.id) && !(o.agent.project_id && validProjectIds.has(o.agent.project_id))
+    );
     const localOthers = unassignedOthers.filter((o) => o.location.isLocal);
     const cloudOthers = unassignedOthers.filter((o) => !o.location.isLocal);
     return {

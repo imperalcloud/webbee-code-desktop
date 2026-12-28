@@ -166,6 +166,9 @@ export interface RichLiveAgent extends OrchestraAgentSession {
   owner_label?: string;
   /** Cloud project id when the agent is assigned to a chat project. */
   project_id?: string;
+  /** Explicit sharing flags returned by GET /v1/agents/live-sessions (e.g. shared: true, shared_via: 'project'). */
+  shared?: boolean;
+  shared_via?: string;
   /** Structured pending consent / question payload from /v1/agents/live-sessions. */
   pending_consent?: Record<string, unknown> | null;
   question?: string;
@@ -242,6 +245,9 @@ export function isSharedLiveAgent(
   const normKind = normalizeAccessKind(session.access?.kind);
   if (normKind === 'shared_in') return true;
   if (normKind === 'own' || normKind === 'shared_out') return false;
+
+  if (session.shared === true) return true;
+  if ((session.shared_via || '').trim()) return true;
 
   const explicitCat = (session.category || '').toLowerCase().trim();
   if (explicitCat === 'shared') return true;

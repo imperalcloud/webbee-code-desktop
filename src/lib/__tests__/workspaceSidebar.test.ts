@@ -612,4 +612,85 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Projects -> unified C
       })
     ).toBe(true);
   });
+
+  it('places project-shared agents (shared: true, access.kind: shared_in, shared_via: project) inside the shared project unified Chats group with backingKind=agent even when inherited limits carry resource_type=project', () => {
+    const model = buildWorkspaceSidebarModel({
+      projects: [
+        makeProject({
+          id: 'proj_shared_ignat',
+          name: 'Imperal Shared',
+          role: 'editor',
+          shared: true,
+          direction: 'incoming',
+          owner_id: 'imp_u_valentin',
+          owner_label: 'Valentin',
+          member_count: 2,
+        }),
+      ],
+      conversations: [
+        makeConv({
+          id: 'conv_shared_1',
+          title: 'Team Sync',
+          project_id: 'proj_shared_ignat',
+        }),
+      ],
+      localAgents: [],
+      liveAgents: [
+        {
+          id: 'marathon-imp_u_valentin-s77',
+          session_id: 'marathon-imp_u_valentin-s77',
+          label: 'Valentin Desktop Agent',
+          state: 'work',
+          category: 'desktop',
+          surface: 'desktop',
+          project_id: 'proj_shared_ignat',
+          owner_id: 'imp_u_valentin',
+          owner_label: 'Valentin',
+          shared: true,
+          shared_via: 'project',
+          limits: { resource_type: 'project' },
+          access: {
+            kind: 'shared_in',
+            via: 'project',
+            right: 'operate',
+            role: 'editor',
+            owner_id: 'imp_u_valentin',
+            owner_label: 'Valentin',
+            limits: { resource_type: 'project' },
+          },
+        } as unknown as RichLiveAgent,
+        // Real non-agent project share record must still be filtered out
+        {
+          id: 'proj_shared_ignat',
+          name: 'Imperal Shared',
+          state: 'idle',
+          category: 'shared',
+          resource_type: 'project',
+          shared: true,
+          access: { kind: 'shared_in', right: 'operate', owner_id: 'imp_u_valentin' },
+        } as unknown as RichLiveAgent,
+      ],
+      automations: [],
+      orchestraRooms: [],
+      currentUserId: 'imp_u_ignat',
+      prefs: createDefaultWorkspaceSidebarPrefs(),
+    });
+
+    expect(model.agents).toEqual([]);
+    const sharedProj = model.projects.find((p) => p.id === 'proj_shared_ignat');
+    expect(sharedProj).toBeDefined();
+    expect(sharedProj?.groups.map((g) => g.kind)).toEqual(['chat']);
+    const chatGroup = sharedProj?.groups.find((g) => g.kind === 'chat');
+    // 1 project-shared agent + 1 chat; non-agent resource_type=project record stays filtered out
+    expect(chatGroup?.items).toHaveLength(2);
+    const sharedAgentItem = chatGroup?.items.find((i) => i.id === 'marathon-imp_u_valentin-s77');
+    expect(sharedAgentItem).toMatchObject({
+      id: 'marathon-imp_u_valentin-s77',
+      backingKind: 'agent',
+      title: 'Valentin Desktop Agent',
+      working: true,
+      isShared: true,
+    });
+    expect(chatGroup?.items.some((i) => i.id === 'proj_shared_ignat')).toBe(false);
+  });
 });

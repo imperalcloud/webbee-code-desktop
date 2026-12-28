@@ -633,6 +633,94 @@ describe('enriched GET /v1/agents/live-sessions SSoT contract (locality, activit
     const promoted = withLiveState([{ id: 's_work', state: 'idle', activity_state: 'working' }]);
     expect(promoted[0].state).toBe('work');
   });
+
+  it('preserves shared, shared_via, project_id, owner_id and access.kind=shared_in for project-shared agents across normalize + merge', async () => {
+    const { normalizeLiveSessionsPayload, mergeAgentSessions } = await import('../verificationApi');
+    const [sharedAgent] = normalizeLiveSessionsPayload({
+      user_id: 'imp_u_ignat',
+      sessions: [
+        {
+          session_id: 'marathon-imp_u_valentin-s77',
+          title: 'Valentin Desktop Agent',
+          category: 'desktop',
+          surface: 'desktop',
+          status: 'running',
+          busy: true,
+          shared: true,
+          shared_via: 'project',
+          owner_id: 'imp_u_valentin',
+          owner_label: 'Valentin',
+          project_id: 'proj_shared_ignat',
+          access: {
+            kind: 'shared_in',
+            via: 'project',
+            right: 'operate',
+            role: 'editor',
+            owner_id: 'imp_u_valentin',
+            owner_label: 'Valentin',
+            share_id: 'sh_proj_1',
+            capabilities: ['read', 'write', 'poke'],
+          },
+        },
+      ],
+    });
+
+    expect(sharedAgent).toMatchObject({
+      id: 'marathon-imp_u_valentin-s77',
+      project_id: 'proj_shared_ignat',
+      owner_id: 'imp_u_valentin',
+      owner_label: 'Valentin',
+      shared: true,
+      shared_via: 'project',
+      access: {
+        kind: 'shared_in',
+        via: 'project',
+        right: 'operate',
+        role: 'editor',
+        owner_id: 'imp_u_valentin',
+        owner_label: 'Valentin',
+      },
+    });
+
+    const merged = mergeAgentSessions([], [sharedAgent]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({
+      id: 'marathon-imp_u_valentin-s77',
+      project_id: 'proj_shared_ignat',
+      shared: true,
+      shared_via: 'project',
+      access: { kind: 'shared_in', via: 'project' },
+    });
+
+    const [gatewayShaped] = normalizeLiveSessionsPayload({
+      user_id: 'imp_u_ignat',
+      sessions: [
+        {
+          session_id: 'marathon-imp_u_valentin-s78',
+          title: 'Valentin Shared via Gateway f1188262',
+          category: 'desktop',
+          surface: 'desktop',
+          status: 'running',
+          busy: true,
+          is_shared: true,
+          via: 'project',
+          owner_id: 'imp_u_valentin',
+          owner_label: 'Valentin',
+          project_id: 'proj_shared_ignat',
+          share_id: 'sh_proj_2',
+        },
+      ],
+    });
+    expect(gatewayShaped).toMatchObject({
+      id: 'marathon-imp_u_valentin-s78',
+      project_id: 'proj_shared_ignat',
+      owner_id: 'imp_u_valentin',
+      owner_label: 'Valentin',
+      share_id: 'sh_proj_2',
+      shared: true,
+      shared_via: 'project',
+    });
+  });
 });
 
 describe('Variant B shared confirmations wire contract (OpenAPI sha256=e0d40510dd16)', () => {

@@ -265,8 +265,28 @@ function inferProjectMemberCount(
 
 function isNonAgentSharedEntry(live: RichLiveAgent, validProjectIds: ReadonlySet<string>): boolean {
   if (!isSharedLiveAgent(live)) return false;
+  const sid = readStr(live, 'session_id', 'conversation_id', 'id');
+  if (sid && validProjectIds.has(sid)) return true;
+
+  const explicitResourceType = (live.resource_type || '').trim().toLowerCase();
+  if (
+    explicitResourceType === 'project' ||
+    explicitResourceType === 'conversation' ||
+    explicitResourceType === 'account' ||
+    explicitResourceType === 'file'
+  ) {
+    return true;
+  }
+
+  // An agent shared *via* a project (`shared_via: 'project'` / `access.via: 'project'` with a distinct agent id)
+  // is a real project agent even if inherited share limits carry `resource_type: 'project'`.
+  const liveProjectId = readStr(live, 'project_id');
+  const via = (live.shared_via || live.access?.via || '').trim().toLowerCase();
+  if (via === 'project' && liveProjectId && sid && sid !== liveProjectId) {
+    return false;
+  }
+
   const rtype = (
-    live.resource_type ||
     (typeof live.limits?.resource_type === 'string' ? live.limits.resource_type : '') ||
     (typeof live.access?.limits?.resource_type === 'string' ? live.access.limits.resource_type : '') ||
     live.surface ||
@@ -277,8 +297,6 @@ function isNonAgentSharedEntry(live: RichLiveAgent, validProjectIds: ReadonlySet
   if (rtype === 'project' || rtype === 'conversation' || rtype === 'account' || rtype === 'file') {
     return true;
   }
-  const sid = readStr(live, 'session_id', 'conversation_id', 'id');
-  if (sid && validProjectIds.has(sid)) return true;
   return false;
 }
 
