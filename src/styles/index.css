@@ -920,6 +920,9 @@ pre,
 .imp-modal-layer {
   z-index: 70;
 }
+.imp-modal-scroll-card {
+  max-height: 85vh;
+}
 .imp-sticky-date {
   position: sticky;
   top: 0;
@@ -2008,6 +2011,21 @@ pre,
 .ws-remote-state-pill.is-wait {
   color: var(--imp-ws-text-primary);
   background: var(--imp-ws-bg-hover-deep);
+}
+
+[data-theme="light"] .ws-remote-state-pill {
+  background: rgba(24, 24, 27, 0.07);
+  color: #3f3f46;
+}
+
+[data-theme="light"] .ws-remote-state-pill.is-work {
+  color: #1e40af;
+  background: rgba(37, 99, 235, 0.12);
+}
+
+[data-theme="light"] .ws-remote-state-pill.is-wait {
+  color: #92400e;
+  background: rgba(217, 119, 6, 0.15);
 }
 
 .ws-remote-meta-row {

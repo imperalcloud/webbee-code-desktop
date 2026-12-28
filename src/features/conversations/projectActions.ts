@@ -6,12 +6,17 @@
 import {
   createCloudChatProject,
   deleteCloudChatProject,
+  makeChatProjectId,
   persistProjectsToLocalDb,
   saveChatProjects,
   updateCloudChatProject,
   type ChatProject,
   type CloudProjectsSyncMode,
 } from './chatProjectsStore';
+import {
+  enqueueLocalMutation,
+  getLocalMutationOwner,
+} from '../../lib/localFirstSync';
 import { unassignProjectInLocalDb } from '../../lib/scopedDeletion';
 import { isPreviewRuntime } from '../../lib/ui-helpers';
 import type { ShareTarget } from '../coworking/ShareModal';
@@ -42,45 +47,103 @@ export async function createProject(
   const trimmed = name.trim();
   if (!trimmed) return { mode: 'cloud', project: null };
   const nowIso = new Date().toISOString();
-  const res = isPreviewRuntime()
-    ? {
-        mode: 'cloud' as const,
-        project: {
-          id: `proj_${Date.now().toString(16)}`,
-          name: trimmed,
-          createdAt: nowIso,
-          created_at: nowIso,
-          updated_at: nowIso,
-          role: 'owner' as const,
-          shared: false,
-          member_count: 1,
-        } as ChatProject,
-        error: null,
-      }
-    : await createCloudChatProject({ name: trimmed });
-  keep(setProjects, (prev) => [res.project, ...prev.filter((p) => p.id !== res.project.id)]);
-  return { mode: res.mode, project: res.project, error: res.error ?? null };
+  const preview = isPreviewRuntime();
+  const localProject: ChatProject = {
+    id: preview ? `proj_${Date.now().toString(16)}` : makeChatProjectId(),
+    name: trimmed,
+    createdAt: nowIso,
+    created_at: nowIso,
+    updated_at: nowIso,
+    role: 'owner',
+    my_role: 'owner',
+    shared: false,
+    member_count: 1,
+    ...(preview ? {} : { pending_cloud: true }),
+  };
+
+  // Local-first: apply to UI + localStorage + SQLite immediately (0 ms)
+  keep(setProjects, (prev) => [localProject, ...prev.filter((p) => p.id !== localProject.id)]);
+
+  if (!preview) {
+    if (getLocalMutationOwner()) {
+      enqueueLocalMutation({
+        kind: 'project_create',
+        tempId: localProject.id,
+        name: trimmed,
+      });
+    } else {
+      // Fallback when called outside an authenticated owner session (e.g. isolated tests)
+      void createCloudChatProject({ name: trimmed })
+        .then((res) => {
+          if (res.mode === 'cloud' && res.project) {
+            keep(setProjects, (prev) => [
+              res.project,
+              ...prev.filter((p) => p.id !== localProject.id && p.id !== res.project.id),
+            ]);
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
+  return { mode: 'cloud', project: localProject, error: null };
 }
 
-export async function renameProject(projectId: string, name: string, setProjects: SetProjects): Promise<ProjectActionResult> {
+export async function renameProject(
+  projectId: string,
+  name: string,
+  setProjects: SetProjects
+): Promise<ProjectActionResult> {
   const trimmed = name.trim();
   if (!trimmed) return { mode: 'cloud' };
-  keep(setProjects, (prev) => prev.map((p) => (p.id === projectId ? { ...p, name: trimmed, updated_at: new Date().toISOString() } : p)));
+  let prevName: string | undefined;
+  // Local-first: apply immediately to UI + localStorage + SQLite (0 ms)
+  keep(setProjects, (prev) =>
+    prev.map((p) => {
+      if (p.id === projectId) {
+        prevName = p.name;
+        return { ...p, name: trimmed, updated_at: new Date().toISOString() };
+      }
+      return p;
+    })
+  );
   if (isPreviewRuntime()) return { mode: 'cloud' };
-  const res = await updateCloudChatProject(projectId, { name: trimmed });
-  if (res.mode === 'cloud' && res.project) {
-    const updated = res.project;
-    keep(setProjects, (prev) => prev.map((p) => (p.id === projectId ? updated : p)));
+
+  if (getLocalMutationOwner()) {
+    enqueueLocalMutation({
+      kind: 'project_rename',
+      projectId,
+      name: trimmed,
+      prevName,
+    });
+  } else {
+    void updateCloudChatProject(projectId, { name: trimmed })
+      .then((res) => {
+        if (res.mode === 'cloud' && res.project) {
+          const updated = res.project;
+          keep(setProjects, (prev) => prev.map((p) => (p.id === projectId ? updated : p)));
+        }
+      })
+      .catch(() => {});
   }
-  return { mode: res.mode, error: res.error ?? null };
+  return { mode: 'cloud', error: null };
 }
 
 export async function removeProject(projectId: string, setProjects: SetProjects): Promise<ProjectActionResult> {
+  // Local-first: remove immediately from UI + localStorage + SQLite (0 ms)
   keep(setProjects, (prev) => prev.filter((p) => p.id !== projectId));
   if (isPreviewRuntime()) return { mode: 'cloud' };
   void unassignProjectInLocalDb(projectId).catch(() => {});
-  const res = await deleteCloudChatProject(projectId);
-  return { mode: res.mode, error: res.error ?? null };
+
+  if (getLocalMutationOwner()) {
+    enqueueLocalMutation({
+      kind: 'project_delete',
+      projectId,
+    });
+  } else {
+    void deleteCloudChatProject(projectId).catch(() => {});
+  }
+  return { mode: 'cloud', error: null };
 }
 
 /** What the share window opens with when people or agents are invited into a project - one text everywhere */

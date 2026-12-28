@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy, Pin, Quote } from 'lucide-react';
+import { tx } from '../lib/i18n';
 
 export interface ChatSelectionPayload {
   text: string;
@@ -427,7 +428,7 @@ export const ChatSelectionToolbar: React.FC<ChatSelectionToolbarProps> = ({
         <div
           ref={toolbarRef}
           role="toolbar"
-          aria-label="Selection actions"
+          aria-label={tx('workspace.selection.ariaSelection')}
           data-testid="chat-selection-toolbar"
           className="ws-4173-selection-toolbar"
           style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
@@ -440,7 +441,7 @@ export const ChatSelectionToolbar: React.FC<ChatSelectionToolbarProps> = ({
             onClick={handleCopy}
           >
             {copiedFlash ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            <span>{copiedFlash ? 'Copied' : 'Copy'}</span>
+            <span>{copiedFlash ? tx('workspace.selection.copied') : tx('workspace.selection.copy')}</span>
           </button>
 
           <button
@@ -450,7 +451,7 @@ export const ChatSelectionToolbar: React.FC<ChatSelectionToolbarProps> = ({
             onClick={handleQuote}
           >
             <Quote className="h-3.5 w-3.5" />
-            <span>Quote</span>
+            <span>{tx('workspace.selection.quote')}</span>
           </button>
 
           {onPinExcerpt && (
@@ -461,7 +462,7 @@ export const ChatSelectionToolbar: React.FC<ChatSelectionToolbarProps> = ({
               onClick={handlePin}
             >
               <Pin className="h-3.5 w-3.5" />
-              <span>Pin</span>
+              <span>{tx('workspace.selection.pin')}</span>
             </button>
           )}
         </div>
@@ -471,7 +472,7 @@ export const ChatSelectionToolbar: React.FC<ChatSelectionToolbarProps> = ({
         <div
           ref={codePopoverRef}
           role="toolbar"
-          aria-label="Inline code actions"
+          aria-label={tx('workspace.selection.ariaInlineCode')}
           data-testid="chat-inline-code-popover"
           className="ws-4173-inline-code-popover"
           style={{ left: `${hoveredCode.pos.left}px`, top: `${hoveredCode.pos.top}px` }}
@@ -493,7 +494,7 @@ export const ChatSelectionToolbar: React.FC<ChatSelectionToolbarProps> = ({
               onClick={handleCodePin}
             >
               <Pin className="h-3.5 w-3.5" />
-              <span>{matchedCodePin ? 'Pinned' : 'Pin'}</span>
+              <span>{matchedCodePin ? tx('workspace.selection.pinned') : tx('workspace.selection.pin')}</span>
             </button>
           )}
 
@@ -504,7 +505,7 @@ export const ChatSelectionToolbar: React.FC<ChatSelectionToolbarProps> = ({
             onClick={handleCodeCopy}
           >
             {codeCopiedFlash ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            <span>{codeCopiedFlash ? 'Copied' : 'Copy'}</span>
+            <span>{codeCopiedFlash ? tx('workspace.selection.copied') : tx('workspace.selection.copy')}</span>
           </button>
 
           <button
@@ -514,7 +515,7 @@ export const ChatSelectionToolbar: React.FC<ChatSelectionToolbarProps> = ({
             onClick={handleCodeQuote}
           >
             <Quote className="h-3.5 w-3.5" />
-            <span>Quote</span>
+            <span>{tx('workspace.selection.quote')}</span>
           </button>
         </div>
       )}

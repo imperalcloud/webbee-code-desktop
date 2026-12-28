@@ -23,12 +23,12 @@ const DEFAULT_TOP_NAV_ORDER: readonly TopNavTabId[] = [
   'myspace',
 ];
 
-const TAB_META: Record<TopNavTabId, { label: string; path: string; isMode: boolean }> = {
-  search: { label: 'Search (⌘K)', path: TOP_NAV_PATHS.search, isMode: false },
-  chats: { label: 'Chats', path: TOP_NAV_PATHS.chats, isMode: true },
-  automations: { label: 'Automations', path: TOP_NAV_PATHS.automations, isMode: true },
-  routines: { label: 'Routines', path: TOP_NAV_PATHS.routines, isMode: true },
-  myspace: { label: 'Space', path: TOP_NAV_PATHS.myspace, isMode: true },
+const TAB_META: Record<TopNavTabId, { labelKey: string; path: string; isMode: boolean }> = {
+  search: { labelKey: 'workspace.topNav.search', path: TOP_NAV_PATHS.search, isMode: false },
+  chats: { labelKey: 'workspace.topNav.chats', path: TOP_NAV_PATHS.chats, isMode: true },
+  automations: { labelKey: 'workspace.topNav.automations', path: TOP_NAV_PATHS.automations, isMode: true },
+  routines: { labelKey: 'workspace.topNav.routines', path: TOP_NAV_PATHS.routines, isMode: true },
+  myspace: { labelKey: 'workspace.topNav.space', path: TOP_NAV_PATHS.myspace, isMode: true },
 };
 
 function loadTopNavOrder(): TopNavTabId[] {
@@ -145,7 +145,7 @@ export const DesktopLeftTopBar: React.FC = () => {
   return (
     <nav
       className="ws-4173-left-top-bar"
-      aria-label="Primary navigation"
+      aria-label={tx('workspace.topNav.primaryNavigation')}
       data-testid="desktop-left-top-bar"
     >
       <div className="ws-4173-top-nav-home-cell">
@@ -168,6 +168,7 @@ export const DesktopLeftTopBar: React.FC = () => {
       <div className="ws-4173-top-nav-tabs">
         {tabOrder.map((tabId) => {
           const meta = TAB_META[tabId];
+          const label = tx(meta.labelKey);
           const active = meta.isMode && activeNav === 'conversation' && !isAtHome && appMode === tabId;
           const isDragging = draggingId === tabId;
           const dropClass =
@@ -183,9 +184,9 @@ export const DesktopLeftTopBar: React.FC = () => {
               draggable
               data-testid={`top-nav-btn-${tabId}`}
               className={`ws-4173-top-nav-btn${meta.isMode ? ' is-mode' : ''}${active ? ' is-active' : ''}${isDragging ? ' is-dragging' : ''}${dropClass}`}
-              aria-label={meta.label}
+              aria-label={label}
               aria-current={active ? 'page' : undefined}
-              title={meta.label}
+              title={label}
               onClick={() => handleTabClick(tabId)}
               onDragStart={(e) => {
                 e.dataTransfer.effectAllowed = 'move';

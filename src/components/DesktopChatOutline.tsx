@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { tx } from '../lib/i18n';
 
 export interface ChatOutlineSection {
   id: string;
@@ -86,7 +87,9 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
       raf = 0;
       if (!scrollEl.isConnected) return;
       const scrollRect = scrollEl.getBoundingClientRect();
-      const anchorY = scrollRect.top + Math.min(180, scrollRect.height * 0.28);
+      // Reading anchor sits right below the 54px translucent topbar + 26px clearance,
+      // matching handleJumpToMessage(topClearance = 76) so clicked and visible sections stay in lockstep.
+      const anchorY = scrollRect.top + Math.min(116, Math.max(82, scrollRect.height * 0.15));
       const tops: number[] = [];
       for (let i = 0; i < sections.length; i += 1) {
         const node = scrollEl.querySelector<HTMLElement>(
@@ -123,9 +126,24 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
     };
     sync();
     scrollEl.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            onScroll();
+          })
+        : null;
+    if (ro) {
+      ro.observe(scrollEl);
+      if (scrollEl.firstElementChild) {
+        ro.observe(scrollEl.firstElementChild);
+      }
+    }
     return () => {
       if (raf) window.cancelAnimationFrame(raf);
       scrollEl.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      ro?.disconnect();
     };
   }, [scrollEl, sections]);
 
@@ -153,7 +171,7 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
       />
       <nav
         className={`ws-4173-chat-outline${activePanel ? ' is-expanded' : ''}`}
-        aria-label="Chat outline and pinned items"
+        aria-label={tx('workspace.outline.aria_nav')}
         data-testid="ws-4173-chat-outline"
       >
         {!activePanel ? (
@@ -164,9 +182,9 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
                   type="button"
                   data-testid="ws-4173-outline-expand-btn"
                   className="ws-4173-outline-icon-btn is-outline-toggle"
-                  aria-label="Expand chat outline"
+                  aria-label={tx('workspace.outline.expand')}
                   aria-expanded={false}
-                  title="Expand chat outline"
+                  title={tx('workspace.outline.expand')}
                   onClick={() => togglePanel('outline')}
                 >
                   <OutlineSvg d={OUTLINE_ICON} />
@@ -177,9 +195,17 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
                 type="button"
                 data-testid="ws-4173-outline-pins-btn"
                 className={`ws-4173-outline-icon-btn is-pins-toggle${pins.length > 0 ? ' has-pins' : ''}`}
-                aria-label={pins.length > 0 ? `Pinned items (${pins.length})` : 'Open pinned items'}
+                aria-label={
+                  pins.length > 0
+                    ? tx('workspace.outline.open_pinned', { count: pins.length })
+                    : tx('workspace.outline.pinned_title')
+                }
                 aria-expanded={false}
-                title={pins.length > 0 ? `Pinned items (${pins.length})` : 'Pinned items'}
+                title={
+                  pins.length > 0
+                    ? tx('workspace.outline.open_pinned', { count: pins.length })
+                    : tx('workspace.outline.pinned_title')
+                }
                 onClick={() => togglePanel('pins')}
               >
                 <OutlineSvg d={PIN_ICON} />
@@ -236,14 +262,14 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
           <div className="ws-4173-outline-panel" data-testid="ws-4173-outline-panel">
             <div className="ws-4173-outline-panel-head">
               <div className="ws-4173-outline-panel-title-wrap">
-                <span className="ws-4173-outline-panel-title">Outline</span>
+                <span className="ws-4173-outline-panel-title">{tx('workspace.outline.title')}</span>
                 <span className="ws-4173-outline-panel-count">{sections.length}</span>
               </div>
               <button
                 type="button"
                 className="ws-4173-outline-close-btn"
-                aria-label="Collapse outline"
-                title="Collapse outline"
+                aria-label={tx('workspace.outline.collapse')}
+                title={tx('workspace.outline.collapse')}
                 onClick={() => setActivePanel(null)}
               >
                 <OutlineSvg d={CLOSE_ICON} />
@@ -275,14 +301,14 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
           <div className="ws-4173-outline-panel" data-testid="ws-4173-pins-panel">
             <div className="ws-4173-outline-panel-head">
               <div className="ws-4173-outline-panel-title-wrap">
-                <span className="ws-4173-outline-panel-title">Pinned</span>
+                <span className="ws-4173-outline-panel-title">{tx('workspace.outline.pinned_title')}</span>
                 <span className="ws-4173-outline-panel-count">{pins.length}</span>
               </div>
               <button
                 type="button"
                 className="ws-4173-outline-close-btn"
-                aria-label="Close pinned items"
-                title="Close pinned items"
+                aria-label={tx('workspace.outline.close_pinned')}
+                title={tx('workspace.outline.close_pinned')}
                 onClick={() => setActivePanel(null)}
               >
                 <OutlineSvg d={CLOSE_ICON} />
@@ -291,7 +317,7 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
             <div className="ws-4173-outline-panel-list">
               {pins.length === 0 ? (
                 <div className="ws-4173-pin-empty">
-                  Нет закреплённых сообщений. Нажмите на иконку булавки под сообщением или выделите фрагмент текста в чате.
+                  {tx('workspace.outline.pinned_empty')}
                 </div>
               ) : (
                 pins.map((pin) => (
@@ -305,8 +331,8 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
                       <button
                         type="button"
                         className="ws-4173-pin-mini-btn"
-                        title="Jump to message"
-                        aria-label="Jump to message"
+                        title={tx('workspace.outline.jump_to_message', { title: pin.text.slice(0, 60) })}
+                        aria-label={tx('workspace.outline.jump_to_message', { title: pin.text.slice(0, 60) })}
                         onClick={(e) => {
                           e.stopPropagation();
                           onJumpToMessage(pin.messageId);
@@ -317,8 +343,8 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
                       <button
                         type="button"
                         className="ws-4173-pin-mini-btn is-danger"
-                        title="Remove pin"
-                        aria-label="Remove pin"
+                        title={tx('workspace.outline.remove_pin')}
+                        aria-label={tx('workspace.outline.remove_pin')}
                         onClick={(e) => {
                           e.stopPropagation();
                           onRemovePin(pin.id);

@@ -33,6 +33,11 @@ import {
   rebindOutboxConversation,
   setOutboxOwner,
 } from './outbox';
+import {
+  applyPendingConversationOverlays,
+  clearLocalMutations,
+  setLocalMutationOwner,
+} from './localFirstSync';
 
 export type HydratedConversation = ReturnType<typeof localConversationToUi>;
 
@@ -462,7 +467,7 @@ export class RealtimeSyncController {
 
   async refreshConversationsFromDb(includeArchived = false): Promise<HydratedConversation[]> {
     const rows = await localDb.listConversations(includeArchived);
-    const hydrated = rows.map(localConversationToUi);
+    const hydrated = applyPendingConversationOverlays(rows.map(localConversationToUi));
     this.emitConversations(hydrated);
     return hydrated;
   }
@@ -574,6 +579,8 @@ export class RealtimeSyncController {
     await this.stopListening();
     clearOutbox();
     setOutboxOwner(null);
+    clearLocalMutations();
+    setLocalMutationOwner(null);
     await localDb.wipeCurrentUser().catch(() => false);
     setLocalDbFallbackUserId(null);
     this.userId = null;

@@ -13,6 +13,7 @@ import { Button, Chip, IconButton, Input } from '@imperal/ui-kit/controls';
 import {
   ROUTINE_PRESETS,
   buildCronFromDraft,
+  composeRoutinePrompt,
   createRoutineOnBackend,
   formatScheduleHuman,
   getPresetCopy,
@@ -22,6 +23,13 @@ import {
   type RoutinePresetId,
   type RoutineScheduleDraft,
 } from '../lib/projectRoutines';
+import type { AutomationItem } from '@imperal/ui-kit/work';
+import {
+  enqueueLocalMutation,
+  getLocalMutationOwner,
+  makeLocalRoutineId,
+} from '../lib/localFirstSync';
+import { isPreviewRuntime } from '../lib/ui-helpers';
 import { tx } from '../lib/i18n';
 
 export interface RoutineProjectOption {
@@ -143,7 +151,7 @@ export const ProjectRoutineModal: React.FC<ProjectRoutineModalProps> = ({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedTitle = title.trim();
     const trimmedInstructions = instructions.trim();
@@ -151,23 +159,49 @@ export const ProjectRoutineModal: React.FC<ProjectRoutineModalProps> = ({
       setError(tx('routines.modal.error_empty'));
       return;
     }
-    setSubmitting(true);
     setError(null);
-    try {
-      const created = await createRoutineOnBackend({
-        projectId: selectedProject?.id ?? null,
-        projectName: selectedProject?.name ?? null,
-        title: trimmedTitle,
-        instructions: trimmedInstructions,
-        scheduleCron: cronExpr,
-        notifyMode,
-      });
-      onCreated(created);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSubmitting(false);
+    const request = {
+      projectId: selectedProject?.id ?? null,
+      projectName: selectedProject?.name ?? null,
+      title: trimmedTitle,
+      instructions: trimmedInstructions,
+      scheduleCron: cronExpr,
+      notifyMode,
+    };
+    const nowIso = new Date().toISOString();
+    const prompt = composeRoutinePrompt({
+      projectName: request.projectName,
+      title: request.title,
+      instructions: request.instructions,
+    });
+    const preview = isPreviewRuntime();
+    const tempId = preview ? `preview_routine_${Date.now()}` : makeLocalRoutineId();
+    const localItem = {
+      id: tempId,
+      name: trimmedTitle,
+      prompt,
+      schedule: cronExpr,
+      event_type: 'system.scheduled',
+      notify_mode: notifyMode,
+      status: 'active',
+      project_id: request.projectId ?? undefined,
+      updated_at: nowIso,
+    } as unknown as AutomationItem;
+
+    // Local-first: add routine immediately and close modal (0 ms), then sync to gateway in background
+    onCreated({ item: localItem, projectId: request.projectId });
+    onClose();
+
+    if (!preview) {
+      if (getLocalMutationOwner()) {
+        enqueueLocalMutation({
+          kind: 'routine_create',
+          tempId,
+          request,
+        });
+      } else {
+        void createRoutineOnBackend(request).catch(() => {});
+      }
     }
   };
 

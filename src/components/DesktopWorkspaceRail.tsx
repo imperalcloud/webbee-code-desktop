@@ -12,6 +12,7 @@ import {
   LogOut,
   Mail,
   Moon,
+  Radio,
   RefreshCw,
   Settings,
   Shield,
@@ -66,6 +67,7 @@ import { useConnectivity } from '../lib/connectivity';
 import { fetchInstalledExtensions } from '../lib/installedApps';
 import { useLocalWork } from '../lib/localJobs';
 import { localRunningCount } from './LocalTasksPanel';
+import { RemoteControlModal } from './RemoteControlModal';
 import { isPreviewRuntime, useI18n } from '../lib/ui-helpers';
 import { useAppUpdater } from '../lib/updater';
 import { useLiveCenter } from '../features/verification/LiveCenter';
@@ -402,6 +404,7 @@ export const DesktopWorkspaceRail: React.FC = () => {
   } = useAppUpdater();
 
   const [openPopover, setOpenPopover] = useState<TopRailPopoverKind>(null);
+  const [remoteControlOpen, setRemoteControlOpen] = useState(false);
   const [selectedByoQuickLabel, setSelectedByoQuickLabel] = useState<string>('Imperal Cloud');
   const [byoManageMode, setByoManageMode] = useState(false);
   const bottomPopover = useWorkspaceHoverPopover<BottomRailPopoverKind>({
@@ -1288,8 +1291,8 @@ export const DesktopWorkspaceRail: React.FC = () => {
               type="button"
               data-testid="rail-add-apps-btn"
               className="ws-4173-rail-add-btn"
-              aria-label="Add apps"
-              title="Add apps"
+              aria-label={t('workspace.rail.add_apps')}
+              title={t('workspace.rail.add_apps')}
               onClick={() => {
                 closeAnyPopover();
                 setActiveNav('apps');
@@ -1713,11 +1716,15 @@ export const DesktopWorkspaceRail: React.FC = () => {
               value={`${Number(balance).toLocaleString()} cr`}
             />
             <WorkspacePopoverMetaRow
-              label="Plan"
-              value={user.plan ? `${user.plan.charAt(0).toUpperCase()}${user.plan.slice(1)} · Monthly` : 'Pro · Monthly'}
+              label={t('workspace.rail.plan')}
+              value={
+                user.plan
+                  ? `${user.plan.charAt(0).toUpperCase()}${user.plan.slice(1)} · ${t('workspace.rail.monthly')}`
+                  : `Pro · ${t('workspace.rail.monthly')}`
+              }
             />
             <WorkspacePopoverMetaRow
-              label="Active routing"
+              label={t('workspace.rail.active_routing')}
               value={isByollmActive ? selectedByoQuickLabel : 'Imperal Cloud'}
             />
           </WorkspacePopoverMeta>
@@ -1730,7 +1737,7 @@ export const DesktopWorkspaceRail: React.FC = () => {
                 openBilling?.();
               }}
             >
-              Top up balance
+              {t('workspace.rail.top_up_balance')}
             </WorkspacePopoverAction>
             <WorkspacePopoverAction
               onClick={() => {
@@ -1738,7 +1745,7 @@ export const DesktopWorkspaceRail: React.FC = () => {
                 openBilling?.();
               }}
             >
-              Usage breakdown
+              {t('workspace.rail.usage_breakdown')}
             </WorkspacePopoverAction>
             <WorkspacePopoverAction
               onClick={() => {
@@ -1764,7 +1771,7 @@ export const DesktopWorkspaceRail: React.FC = () => {
           anchorRef={rootRef}
           exclusiveName="ws-rail-byollm"
           onClose={closeAnyPopover}
-          ariaLabel="Bring your own LLM"
+          ariaLabel={t('workspace.rail.byollm_title')}
           data-testid="header-byollm-popover"
           {...bottomPopover.getPopoverProps('byollm')}
         >
@@ -1772,10 +1779,10 @@ export const DesktopWorkspaceRail: React.FC = () => {
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2 pb-1">
                 <Button size="xs" variant="ghost" onClick={() => setByoManageMode(false)}>
-                  ← Back
+                  ← {t('workspace.rail.back')}
                 </Button>
                 <Button size="xs" variant="ghost" onClick={() => goToSettingsTab('ai')}>
-                  Full AI settings
+                  {t('workspace.rail.full_ai_settings')}
                 </Button>
               </div>
               <ByollmQuickControlDesktop
@@ -1793,10 +1800,10 @@ export const DesktopWorkspaceRail: React.FC = () => {
             </div>
           ) : (
             <>
-              <WorkspacePopoverHeader title="Bring your own LLM" />
+              <WorkspacePopoverHeader title={t('workspace.rail.byollm_title')} />
               <WorkspacePopoverMeta>
                 <WorkspacePopoverMetaRow
-                  label="Active routing"
+                  label={t('workspace.rail.active_routing')}
                   value={isByollmActive ? selectedByoQuickLabel : selectedByoQuickLabel || 'Imperal Cloud'}
                 />
               </WorkspacePopoverMeta>
@@ -1903,6 +1910,16 @@ export const DesktopWorkspaceRail: React.FC = () => {
               {t('settings.nav_devices')}
             </WorkspacePopoverAction>
             <WorkspacePopoverAction
+              data-testid="desktop-rail-remote-control-btn"
+              leading={<Radio className="h-3.5 w-3.5" />}
+              onClick={() => {
+                closeAnyPopover();
+                setRemoteControlOpen(true);
+              }}
+            >
+              {t('localAgentPane.remote_control')}
+            </WorkspacePopoverAction>
+            <WorkspacePopoverAction
               leading={resolvedTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
               onClick={() => onToggleTheme()}
             >
@@ -1929,6 +1946,11 @@ export const DesktopWorkspaceRail: React.FC = () => {
           </WorkspacePopoverActions>
         </WorkspaceRailPopover>
       )}
+      <RemoteControlModal
+        open={remoteControlOpen}
+        onClose={() => setRemoteControlOpen(false)}
+        testId="rail-remote-control-modal"
+      />
     </div>
   );
 };

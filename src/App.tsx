@@ -55,6 +55,13 @@ import { QuitGuard } from './components/QuitGuard';
 import { getRemoteStatus, setRemoteOwner, turnOffEverywhere } from './lib/remoteControl';
 import { SERVER_CONNECTIONS_CHANGED } from './components/ServerConnections';
 import { clearOutbox, isNetworkFailure, setOutboxOwner, startOutboxWorker } from './lib/outbox';
+import {
+  clearLocalMutations,
+  setLocalMutationOwner,
+  startLocalMutationWorker,
+  waitForConversationPromoted,
+} from './lib/localFirstSync';
+import { executeLocalMutation } from './lib/localFirstExecutor';
 import { localDb, makeClientMsgId, type LocalAppCacheRow } from './lib/localDb';
 import { realtimeSync } from './lib/realtimeSync';
 import { getConnectivity, subscribeConnectivity, startConnectivity } from './lib/connectivity';
@@ -231,9 +238,12 @@ function MarketplaceAppIcon({ appId, displayName, className }: AppIconRenderProp
 }
 
 function DesktopWorkspaceFrame() {
-  const { activeNav } = useDesktopShell();
+  const { activeNav, setActiveNav } = useDesktopShell();
   const {
     isAtHome,
+    searchOpen,
+    setSearchOpen,
+    triggerSearch,
     sidebarCollapsed,
     setSidebarCollapsed,
     sidebarWidth,
@@ -247,6 +257,26 @@ function DesktopWorkspaceFrame() {
   const effectiveSidebarCollapsed = !isWorkspaceNav || isAtHome || sidebarCollapsed;
   const effectiveRightCollapsed = !isWorkspaceNav || rightCollapsed;
 
+  // Global Cmd/Ctrl+K or Cmd/Ctrl+Shift+F works from EVERY page (Home, Settings, Apps, collapsed sidebar)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if ((e.metaKey || e.ctrlKey) && ((e.shiftKey && key === 'f') || (!e.shiftKey && key === 'k'))) {
+        e.preventDefault();
+        if (searchOpen) {
+          setSearchOpen(false);
+        } else {
+          if (activeNav !== 'conversation') {
+            setActiveNav('conversation');
+          }
+          triggerSearch();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeNav, searchOpen, setActiveNav, setSearchOpen, triggerSearch]);
+
   return (
     <div
       className={`desktop-window-frame ws-4173-frame text-body${effectiveSidebarCollapsed ? ' is-sidebar-collapsed' : ''}${isAtHome ? ' is-home-mode' : ''}`}
@@ -255,6 +285,12 @@ function DesktopWorkspaceFrame() {
       data-active-nav={activeNav}
       data-home-mode={isAtHome ? 'true' : 'false'}
     >
+      <div
+        className="ws-4173-macos-titlebar"
+        data-testid="macos-window-titlebar"
+        data-tauri-drag-region
+        aria-hidden="true"
+      />
       <DesktopLeftTopBar />
       <WorkspaceShell
         data-testid="workspace-shell"
@@ -653,6 +689,8 @@ export function App() {
       void realtimeSync.handleLogoutOrSwitchUser().catch(() => {});
       clearOutbox();
       setOutboxOwner(null);
+      clearLocalMutations();
+      setLocalMutationOwner(null);
       setRemoteOwner(null);
       api.resetSessionAccessState(null);
       setUser(null);
@@ -917,6 +955,7 @@ export function App() {
   useEffect(() => {
     const account = user?.user_id || user?.imperal_id || null;
     setOutboxOwner(account);
+    setLocalMutationOwner(account);
     setRemoteOwner(account);
     if (account && !isPreviewAuthenticated) {
       void realtimeSync.bootstrapForUser(account).catch(() => {});
@@ -948,24 +987,39 @@ export function App() {
     };
   }, [user?.user_id, user?.imperal_id, isPreviewAuthenticated]);
 
-  // network spec 10c + Realtime Chat Sync v1: one sender of waiting messages for all chats, independent of the open screen
+  // network spec 10c + Realtime Chat Sync v1: one sender of waiting messages & local-first mutations for all chats
   useEffect(() => {
     startConnectivity();
-    return startOutboxWorker(
+    const stopMutations = startLocalMutationWorker(
+      executeLocalMutation,
+      subscribeConnectivity,
+      getConnectivity
+    );
+    const stopOutbox = startOutboxWorker(
       async (entry) => {
         try {
           const isDraft = entry.convId.startsWith('draft-');
           let targetConvId = entry.convId;
           if (isDraft) {
-            const created = isTauriEnvironment()
-              ? await invokeCommand<{ id?: string; title?: string }>('create_conversation', {
-                  title: entry.text.slice(0, 48) || 'Webbee Desktop Chat',
-                })
-              : await api.createConversation(entry.text.slice(0, 48) || 'Webbee Desktop Chat');
-            const realId = String((created as { id?: string; conversation_id?: string })?.id || (created as { conversation_id?: string })?.conversation_id || '').trim();
-            if (!realId) return 'retry';
-            await realtimeSync.promoteDraftToReal(entry.convId, realId, (created as { title?: string })?.title ?? null);
-            targetConvId = realId;
+            const alreadyPromoted = await waitForConversationPromoted(entry.convId, 8_000);
+            if (alreadyPromoted && !alreadyPromoted.startsWith('draft-')) {
+              targetConvId = alreadyPromoted;
+            } else {
+              const created = isTauriEnvironment()
+                ? await invokeCommand<{ id?: string; title?: string }>('create_conversation', {
+                    title: entry.text.slice(0, 48) || 'Webbee Desktop Chat',
+                    project_id: entry.projectId ?? undefined,
+                  })
+                : await api.createConversation(
+                    entry.text.slice(0, 48) || 'Webbee Desktop Chat',
+                    undefined,
+                    entry.projectId ?? null
+                  );
+              const realId = String((created as { id?: string; conversation_id?: string })?.id || (created as { conversation_id?: string })?.conversation_id || '').trim();
+              if (!realId) return 'retry';
+              await realtimeSync.promoteDraftToReal(entry.convId, realId, (created as { title?: string })?.title ?? null);
+              targetConvId = realId;
+            }
           }
           const res = isTauriEnvironment()
             ? await invokeCommand<{
@@ -1004,6 +1058,10 @@ export function App() {
       subscribeConnectivity,
       getConnectivity
     );
+    return () => {
+      stopOutbox();
+      stopMutations();
+    };
   }, []);
 
   const handleSaveSettings = useCallback(async (next: DesktopSettings) => {
@@ -1089,6 +1147,8 @@ export function App() {
     await realtimeSync.handleLogoutOrSwitchUser().catch(() => {});
     clearOutbox();
     setOutboxOwner(null);
+    clearLocalMutations();
+    setLocalMutationOwner(null);
     setRemoteOwner(null);
     await api.logout();
     setActiveSessionId(null);
@@ -1476,7 +1536,7 @@ export function App() {
             >
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-primary" />
-                <span className="text-xs font-semibold">Webbee Desktop Tools</span>
+                <span className="text-xs font-semibold">{L('app.tools.title')}</span>
               </div>
               <SegmentedControl
                 size="sm"
@@ -1488,7 +1548,7 @@ export function App() {
                     ['terminal', L('app.tools.terminal'), TerminalIcon],
                     ['byollm', 'BYOLLM', Cpu],
                     ['mcp', 'MCP', Database],
-                    ['marketplace', 'Marketplace', ShoppingBag],
+                    ['marketplace', L('app.tools.marketplace'), ShoppingBag],
                     ['settings', L('app.tools.settings'), Settings],
                   ] as const
                 ).map(([id, label, Icon]) => ({ value: id, label, icon: <Icon className="h-3.5 w-3.5 text-primary" /> }))}

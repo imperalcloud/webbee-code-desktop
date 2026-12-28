@@ -17,16 +17,19 @@
 :root {
   --macos-traffic-light-inset-left: 0px;
   --macos-titlebar-height: 0px;
+  --ws4173-macos-bar-h: 0px;
 }
 
 :root[data-macos-overlay-titlebar='true'] {
   --macos-traffic-light-inset-left: 82px;
   --macos-titlebar-height: 44px;
+  --ws4173-macos-bar-h: 38px;
 }
 
 :root[data-macos-overlay-titlebar='true'][data-macos-fullscreen='true'] {
   --macos-traffic-light-inset-left: 0px;
   --macos-titlebar-height: 0px;
+  --ws4173-macos-bar-h: 0px;
 }
 
 /* Utility classes for any shell header / sidebar top strip */
@@ -106,4 +109,27 @@
 .desktop-window-frame > * {
   flex: 1 1 auto;
   min-height: 0;
+}
+
+/* Dedicated macOS titlebar strip above the entire 4-zone shell:
+ * keeps the native traffic-light buttons cleanly isolated and symmetrically lowers
+ * Rail, LeftTopBar, Sidebar, Topbar, Chat Canvas, and Right Drawer together. */
+.desktop-window-frame > .ws-4173-macos-titlebar {
+  display: none;
+  flex: 0 0 var(--ws4173-macos-bar-h, 0px);
+  height: var(--ws4173-macos-bar-h, 0px);
+  min-height: var(--ws4173-macos-bar-h, 0px);
+  width: 100%;
+  background: var(--imp-ws-bg-sidebar, var(--imp-color-surface-0));
+  border-bottom: 1px solid var(--imp-ws-divider-subtle, rgba(255, 255, 255, 0.06));
+  -webkit-app-region: drag;
+  user-select: none;
+  position: relative;
+  z-index: 60;
+}
+
+:root[data-macos-overlay-titlebar='true']:not([data-macos-fullscreen='true'])
+  .desktop-window-frame
+  > .ws-4173-macos-titlebar {
+  display: block;
 }

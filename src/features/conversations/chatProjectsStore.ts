@@ -19,6 +19,10 @@ import { api } from '../../lib/api';
 import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
 import { localDb, type LocalProjectRow } from '../../lib/localDb';
 import {
+  applyPendingProjectOverlays,
+  listLocalMutations,
+} from '../../lib/localFirstSync';
+import {
   normalizeAccessRight,
   normalizeAccessRole,
   parseResourceAccess,
@@ -555,9 +559,24 @@ export async function syncCloudChatProjects(
 
   // Projects made here while the cloud refused them are pushed up now; one that still fails stays, marked, with
   // its chats, and the error is returned to be shown -- never wiped by the cloud list (spec 2026-12-12 section 4).
+  // Projects currently queued in localFirstSync are owned by the background mutation worker, so we preserve them
+  // here without double-creating them on the gateway.
+  const pendingMutations = listLocalMutations();
+  const queuedProjectCreateIds = new Set<string>();
+  const queuedProjectDeleteIds = new Set<string>();
+  for (const m of pendingMutations) {
+    if (m.payload.kind === 'project_create') queuedProjectCreateIds.add(m.payload.tempId);
+    else if (m.payload.kind === 'project_delete') queuedProjectDeleteIds.add(m.payload.projectId);
+  }
+
   let pendingError: string | null = null;
   for (const lp of localProjects) {
-    if (!lp.pending_cloud || seenIds.has(lp.id)) continue;
+    if (!lp.pending_cloud || seenIds.has(lp.id) || queuedProjectDeleteIds.has(lp.id)) continue;
+    if (queuedProjectCreateIds.has(lp.id)) {
+      cloudProjects.push(lp);
+      for (const [convId, pid] of Object.entries(localMap)) if (pid === lp.id) nextMap[convId] = lp.id;
+      continue;
+    }
     const sameName = cloudByLowerName.get(lp.name.toLowerCase());
     let cloudId = sameName?.id ?? '';
     if (!cloudId) {
@@ -598,13 +617,22 @@ export async function syncCloudChatProjects(
     }
   }
 
-  saveChatProjects(cloudProjects);
+  const finalProjects = applyPendingProjectOverlays(cloudProjects, {
+    preserveFrom: localProjects,
+  });
+  if (queuedProjectDeleteIds.size > 0) {
+    for (const [convId, pid] of Object.entries(nextMap)) {
+      if (queuedProjectDeleteIds.has(pid)) delete nextMap[convId];
+    }
+  }
+
+  saveChatProjects(finalProjects);
   saveConversationProjectMap(nextMap);
-  persistProjectsToLocalDb(cloudProjects);
+  persistProjectsToLocalDb(finalProjects);
 
   return {
     mode: 'cloud',
-    projects: cloudProjects,
+    projects: finalProjects,
     convProjectMap: nextMap,
     migratedCount,
     version: listRes.version || 1,

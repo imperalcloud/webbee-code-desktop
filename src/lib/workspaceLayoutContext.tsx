@@ -16,6 +16,8 @@ export interface WorkspaceLayoutContextValue {
   setAppMode: (mode: WorkspaceAppMode) => void;
   searchSignal: number;
   triggerSearch: () => void;
+  searchOpen: boolean;
+  setSearchOpen: (open: boolean) => void;
   sidebarCollapsed: boolean;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebar: () => void;
@@ -54,6 +56,7 @@ export const WorkspaceLayoutProvider: React.FC<{ children: React.ReactNode }> = 
   const [prefs, setPrefs] = useState<WorkspaceSidebarPrefs>(() => loadWorkspaceSidebarPrefs());
   const [appMode, setAppMode] = useState<WorkspaceAppMode>('chats');
   const [searchSignal, setSearchSignal] = useState(0);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [sidebarHostEl, setSidebarHostEl] = useState<HTMLDivElement | null>(null);
   const [rightHostEl, setRightHostEl] = useState<HTMLDivElement | null>(null);
   const [homeSignal, setHomeSignal] = useState(0);
@@ -147,6 +150,7 @@ export const WorkspaceLayoutProvider: React.FC<{ children: React.ReactNode }> = 
   }, []);
 
   const triggerSearch = useCallback(() => {
+    setSearchOpen(true);
     setSearchSignal((n) => n + 1);
   }, []);
 
@@ -158,6 +162,8 @@ export const WorkspaceLayoutProvider: React.FC<{ children: React.ReactNode }> = 
       setAppMode,
       searchSignal,
       triggerSearch,
+      searchOpen,
+      setSearchOpen,
       sidebarCollapsed,
       setSidebarCollapsed,
       toggleSidebar,
@@ -182,6 +188,7 @@ export const WorkspaceLayoutProvider: React.FC<{ children: React.ReactNode }> = 
       appMode,
       searchSignal,
       triggerSearch,
+      searchOpen,
       sidebarCollapsed,
       setSidebarCollapsed,
       toggleSidebar,

@@ -186,7 +186,18 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
   const activeAppMode: WorkspaceAppMode = wsLayout?.appMode ?? 'chats';
   const layoutSearchSignal = wsLayout?.searchSignal ?? 0;
 
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [localSearchOpen, setLocalSearchOpen] = useState(false);
+  const searchOpen = wsLayout ? wsLayout.searchOpen : localSearchOpen;
+  const setSearchOpen = useCallback(
+    (next: boolean) => {
+      if (wsLayout) {
+        wsLayout.setSearchOpen(next);
+      } else {
+        setLocalSearchOpen(next);
+      }
+    },
+    [wsLayout]
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [addToProjectId, setAddToProjectId] = useState<string | null>(null);
   const [accessProjectId, setAccessProjectId] = useState<string | null>(null);
@@ -222,27 +233,27 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
     const resolveTip = (el: HTMLElement): { title: string; desc: string } | null => {
       if (el.classList.contains('imp-ws-working')) {
         return {
-          title: 'Идёт работа',
-          desc: 'Агент сейчас выполняет задачу в фоне и формирует ответ в реальном времени.',
+          title: tx('workspace.sidebar.statusTip.workingTitle'),
+          desc: tx('workspace.sidebar.statusTip.workingDesc'),
         };
       }
       if (el.classList.contains('imp-ws-stopped')) {
         return {
-          title: 'Чат остановлен',
-          desc: 'Выполнение прервано из-за ошибки инструмента или остановки — проверьте последний шаг.',
+          title: tx('workspace.sidebar.statusTip.stoppedTitle'),
+          desc: tx('workspace.sidebar.statusTip.stoppedDesc'),
         };
       }
       if (el.classList.contains('imp-ws-unseen')) {
         const row = el.closest('.imp-ws-item');
         if (row && row.classList.contains('ws-4173-signal-attention')) {
           return {
-            title: 'Требуется внимание',
-            desc: 'Агент ждёт вашего подтверждения или ответа на вопрос, чтобы продолжить работу.',
+            title: tx('workspace.sidebar.statusTip.attentionTitle'),
+            desc: tx('workspace.sidebar.statusTip.attentionDesc'),
           };
         }
         return {
-          title: 'Новый ответ',
-          desc: 'В этом чате готов новый ответ от агента, который вы ещё не просмотрели.',
+          title: tx('workspace.sidebar.statusTip.unseenTitle'),
+          desc: tx('workspace.sidebar.statusTip.unseenDesc'),
         };
       }
       return null;
@@ -359,24 +370,32 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
     overscroll: true,
   });
 
+  const prevOpenSearchSignalRef = useRef(openSearchSignal);
+  const prevLayoutSearchSignalRef = useRef(layoutSearchSignal);
+
   useEffect(() => {
-    if (openSearchSignal > 0 || layoutSearchSignal > 0) {
+    const openInc = openSearchSignal > prevOpenSearchSignalRef.current;
+    const layoutInc = layoutSearchSignal > prevLayoutSearchSignalRef.current;
+    prevOpenSearchSignalRef.current = openSearchSignal;
+    prevLayoutSearchSignalRef.current = layoutSearchSignal;
+    if (openInc || layoutInc) {
       setSearchOpen(true);
     }
-  }, [openSearchSignal, layoutSearchSignal]);
+  }, [openSearchSignal, layoutSearchSignal, setSearchOpen]);
 
-  // Global Cmd/Ctrl+K or Cmd/Ctrl+Shift+F shortcut for workspace search (matching 4173)
+  // Global Cmd/Ctrl+K or Cmd/Ctrl+Shift+F shortcut (handled at shell level when wsLayout is active)
   useEffect(() => {
+    if (wsLayout) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase();
       if ((e.metaKey || e.ctrlKey) && ((e.shiftKey && key === 'f') || (!e.shiftKey && key === 'k'))) {
         e.preventDefault();
-        setSearchOpen((prev) => !prev);
+        setSearchOpen(!searchOpen);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [wsLayout, searchOpen, setSearchOpen]);
 
   const anyProjectHasAgent = useMemo(() => canAddAnyOrchestra(model.projects), [model.projects]);
 
@@ -429,6 +448,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
       const rawId = idx >= 0 ? item.id.slice(idx + 1) : item.id;
       setSearchOpen(false);
       setSearchQuery('');
+      wsLayout?.setIsAtHome(false);
       if (rawKind === 'project') {
         onOpenProjectBoard(rawId);
         return;
@@ -447,7 +467,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
       );
       if (match) onSelectItem(match);
     },
-    [model, onOpenProjectBoard, onSelectItem]
+    [model, onOpenProjectBoard, onSelectItem, setSearchOpen, wsLayout]
   );
 
   // Add-to-project modal projection
@@ -1103,24 +1123,29 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         </div>
       </WorkspaceSidebarScroll>
 
-      {/* Workspace Search Modal (all 5 sections + projects) */}
-      <WorkspaceSearchModal
-        open={searchOpen}
-        onClose={() => {
-          setSearchOpen(false);
-          setSearchQuery('');
-        }}
-        title={tx('workspace.sidebar.search')}
-        placeholder={tx('workspace.sidebar.search_placeholder')}
-        query={searchQuery}
-        onQueryChange={setSearchQuery}
-        items={searchItems}
-        onSelectItem={handleSelectSearchItem}
-        emptyLabel={tx('workspace.sidebar.search_empty')}
-        noMatchesLabel={tx('workspace.sidebar.search_no_matches')}
-        closeLabel={tx('localAgentPane.close')}
-        data-testid="ws-search-modal"
-      />
+      {/* Workspace Search Modal (portaled to document.body so it works from Home / collapsed sidebar too) */}
+      {typeof document !== 'undefined'
+        ? createPortal(
+            <WorkspaceSearchModal
+              open={searchOpen}
+              onClose={() => {
+                setSearchOpen(false);
+                setSearchQuery('');
+              }}
+              title={tx('workspace.sidebar.search')}
+              placeholder={tx('workspace.sidebar.search_placeholder')}
+              query={searchQuery}
+              onQueryChange={setSearchQuery}
+              items={searchItems}
+              onSelectItem={handleSelectSearchItem}
+              emptyLabel={tx('workspace.sidebar.search_empty')}
+              noMatchesLabel={tx('workspace.sidebar.search_no_matches')}
+              closeLabel={tx('localAgentPane.close')}
+              data-testid="ws-search-modal"
+            />,
+            document.body
+          )
+        : null}
 
       {/* Add to Project Modal (Create new + Add existing with Orchestra hasAgent gate) */}
       <WorkspaceAddToProjectModal

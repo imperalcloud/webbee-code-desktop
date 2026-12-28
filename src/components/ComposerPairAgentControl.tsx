@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { PortalPopover } from './PortalPopover';
+import { tx, currentLocale } from '../lib/i18n';
 
 export interface PairableAgentOption {
   id: string;
@@ -60,13 +61,7 @@ const EXTRA_PAIR_AGENTS: readonly PairableAgentOption[] = [
   },
 ];
 
-const VOICE_SAMPLES = {
-  task: 'Согласуйте финальную структуру главной страницы и проверьте контраст типографики перед передачей в разработку.',
-  primary: 'Сфокусируйся на UX-структуре, текстах и пользовательских сценариях на первом экране.',
-  paired: 'Проверяй технические ограничения, SEO-метаданные и производительность всех предлагаемых решений.',
-} as const;
-
-type VoiceFieldKey = keyof typeof VOICE_SAMPLES;
+type VoiceFieldKey = 'task' | 'primary' | 'paired';
 
 function loadTandemsMap(): Record<string, ChatTandemConfig> {
   if (typeof window === 'undefined') return {};
@@ -226,7 +221,13 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
       setRecordingField(field);
 
       const baseText = currentValue.trim();
-      const words = VOICE_SAMPLES[field].split(/\s+/);
+      const sampleKey =
+        field === 'task'
+          ? 'workspace.tandem.voiceSampleTask'
+          : field === 'primary'
+            ? 'workspace.tandem.voiceSamplePrimary'
+            : 'workspace.tandem.voiceSamplePaired';
+      const words = tx(sampleKey).split(/\s+/);
       let cursor = 0;
       let gotSpeech = false;
       let speech: { stop: () => void } | null = null;
@@ -285,7 +286,7 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
         const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
         if (SR) {
           const rec = new SR();
-          rec.lang = 'ru-RU';
+          rec.lang = currentLocale() === 'ru' ? 'ru-RU' : 'en-US';
           rec.interimResults = true;
           rec.continuous = true;
           rec.onresult = (ev) => {
@@ -331,7 +332,9 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
         type="button"
         data-testid={`${testIdPrefix}-pair-btn`}
         aria-label={
-          activeTandem ? `Paired agent: ${activeTandem.agentName}` : 'Pair another agent'
+          activeTandem
+            ? tx('workspace.tandem.pairedAria', { name: activeTandem.agentName })
+            : tx('workspace.tandem.pairAnother')
         }
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -343,11 +346,11 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
       >
         {activeTandem ? (
           <>
-            <span className="imp-ws-select-prefix">Pair</span>
+            <span className="imp-ws-select-prefix">{tx('workspace.tandem.pairPrefix')}</span>
             <span className="imp-ws-select-value">{activeTandem.agentName}</span>
           </>
         ) : (
-          <span className="imp-ws-select-prefix">Pair another agent</span>
+          <span className="imp-ws-select-prefix">{tx('workspace.tandem.pairAnother')}</span>
         )}
         <ChevronUp className="h-3.5 w-3.5 shrink-0 opacity-85" />
       </button>
@@ -359,14 +362,14 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
         side="top"
         align="start"
         widthClass="w-[min(400px,calc(100vw-16px))]"
-        label="Pair another agent"
+        label={tx('workspace.tandem.pairAnother')}
         testId={`${testIdPrefix}-pair-popover`}
       >
         <div className="ws-pair-popover-inner">
           <div className="ws-pair-head">
             <div className="ws-pair-title-wrap">
               <Users className="h-3.5 w-3.5 shrink-0 text-primary" />
-              <span className="ws-pair-title">Pair another agent</span>
+              <span className="ws-pair-title">{tx('workspace.tandem.pairAnother')}</span>
             </div>
             {activeTandem && (
               <button
@@ -379,7 +382,7 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
                   onOpenChange(false);
                 }}
               >
-                Unpair
+                {tx('workspace.tandem.unpair')}
               </button>
             )}
           </div>
@@ -390,17 +393,17 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
               ref={searchInputRef}
               type="search"
               className="ws-pair-search-input"
-              placeholder="Search agents by name or role..."
-              aria-label="Search agents"
+              placeholder={tx('workspace.tandem.searchPlaceholder')}
+              aria-label={tx('workspace.tandem.searchAria')}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
 
           <div className="ws-pair-scroll">
-            <div className="ws-pair-agent-list" role="listbox" aria-label="Available agents">
+            <div className="ws-pair-agent-list" role="listbox" aria-label={tx('workspace.tandem.availableAgents')}>
               {filteredAgents.length === 0 ? (
-                <div className="ws-pair-empty">No matching agents</div>
+                <div className="ws-pair-empty">{tx('workspace.tandem.noMatches')}</div>
               ) : (
                 filteredAgents.map((ag) => {
                   const isSel = ag.id === selectedAgent?.id;
@@ -435,7 +438,7 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
                 <div className="ws-pair-field-head">
                   <span className="ws-pair-field-label">
                     <Users className="h-3 w-3 shrink-0" />
-                    <span>Tandem task / brief</span>
+                    <span>{tx('workspace.tandem.taskLabel')}</span>
                   </span>
                   <button
                     type="button"
@@ -445,12 +448,12 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
                     {recordingField === 'task' ? (
                       <>
                         <Square className="h-3 w-3 shrink-0" />
-                        <span>Стоп</span>
+                        <span>{tx('workspace.tandem.voiceStop')}</span>
                       </>
                     ) : (
                       <>
                         <Mic className="h-3 w-3 shrink-0" />
-                        <span>Голосом</span>
+                        <span>{tx('workspace.tandem.voiceStart')}</span>
                       </>
                     )}
                   </button>
@@ -458,7 +461,7 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
                 <textarea
                   rows={2}
                   className="ws-pair-textarea"
-                  placeholder="Общее описание или задача для тандема..."
+                  placeholder={tx('workspace.tandem.taskPlaceholder')}
                   value={draftTask}
                   onChange={(e) => setDraftTask(e.target.value)}
                 />
@@ -469,7 +472,7 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
                   <div className="ws-pair-field-head">
                     <span className="ws-pair-field-label">
                       <MessageSquare className="h-3 w-3 shrink-0" />
-                      <span className="truncate">Instruction · {chatName}</span>
+                      <span className="truncate">{tx('workspace.tandem.instructionFor', { name: chatName })}</span>
                     </span>
                     <button
                       type="button"
@@ -481,12 +484,12 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
                       {recordingField === 'primary' ? (
                         <>
                           <Square className="h-3 w-3 shrink-0" />
-                          <span>Стоп</span>
+                          <span>{tx('workspace.tandem.voiceStop')}</span>
                         </>
                       ) : (
                         <>
                           <Mic className="h-3 w-3 shrink-0" />
-                          <span>Голосом</span>
+                          <span>{tx('workspace.tandem.voiceStart')}</span>
                         </>
                       )}
                     </button>
@@ -494,7 +497,7 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
                   <textarea
                     rows={2}
                     className="ws-pair-textarea"
-                    placeholder={`Индивидуальная инструкция для чата «${chatName}»...`}
+                    placeholder={tx('workspace.tandem.primaryPlaceholder', { name: chatName })}
                     value={draftPrimaryInstr}
                     onChange={(e) => setDraftPrimaryInstr(e.target.value)}
                   />
@@ -505,7 +508,9 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
                     <span className="ws-pair-field-label">
                       <Users className="h-3 w-3 shrink-0" />
                       <span className="truncate">
-                        Instruction · {selectedAgent?.name || 'Agent'}
+                        {tx('workspace.tandem.instructionFor', {
+                          name: selectedAgent?.name || tx('workspace.tandem.agentFallback'),
+                        })}
                       </span>
                     </span>
                     <button
@@ -518,12 +523,12 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
                       {recordingField === 'paired' ? (
                         <>
                           <Square className="h-3 w-3 shrink-0" />
-                          <span>Стоп</span>
+                          <span>{tx('workspace.tandem.voiceStop')}</span>
                         </>
                       ) : (
                         <>
                           <Mic className="h-3 w-3 shrink-0" />
-                          <span>Голосом</span>
+                          <span>{tx('workspace.tandem.voiceStart')}</span>
                         </>
                       )}
                     </button>
@@ -531,7 +536,9 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
                   <textarea
                     rows={2}
                     className="ws-pair-textarea"
-                    placeholder={`Индивидуальная инструкция для агента «${selectedAgent?.name || 'Agent'}»...`}
+                    placeholder={tx('workspace.tandem.pairedPlaceholder', {
+                      name: selectedAgent?.name || tx('workspace.tandem.agentFallback'),
+                    })}
                     value={draftPairedInstr}
                     onChange={(e) => setDraftPairedInstr(e.target.value)}
                   />
@@ -546,7 +553,7 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
               className="ws-pair-cancel-btn"
               onClick={() => onOpenChange(false)}
             >
-              Cancel
+              {tx('common.cancel')}
             </button>
             <button
               type="button"
@@ -554,7 +561,7 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
               data-testid={`${testIdPrefix}-pair-save`}
               onClick={handleSave}
             >
-              {activeTandem ? 'Save tandem' : 'Pair agent'}
+              {activeTandem ? tx('workspace.tandem.saveTandem') : tx('workspace.tandem.pairAgent')}
             </button>
           </div>
         </div>
@@ -582,7 +589,9 @@ export const ComposerTandemBar: React.FC<ComposerTandemBarProps> = ({
     (tandem.primaryInstruction ? 1 : 0) + (tandem.pairedInstruction ? 1 : 0);
   if (instrCount > 0) {
     parts.push(
-      instrCount === 1 ? '1 individual instruction' : `${instrCount} individual instructions`
+      instrCount === 1
+        ? tx('workspace.tandem.instructionCountOne')
+        : tx('workspace.tandem.instructionCountMany', { count: instrCount })
     );
   }
 
@@ -604,8 +613,8 @@ export const ComposerTandemBar: React.FC<ComposerTandemBarProps> = ({
       <button
         type="button"
         className="ws-composer-tandem-clear"
-        title="Unpair agent"
-        aria-label="Unpair agent"
+        title={tx('workspace.tandem.unpairAgent')}
+        aria-label={tx('workspace.tandem.unpairAgent')}
         data-testid={`${testIdPrefix}-tandem-clear`}
         onClick={(e) => {
           e.stopPropagation();

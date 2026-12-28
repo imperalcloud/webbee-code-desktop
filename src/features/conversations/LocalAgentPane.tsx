@@ -22,12 +22,13 @@ import { WorkspaceSpentControl, WorkspaceTopbar } from '@imperal/ui-kit/workspac
 import { SocialShareCardModal } from '../../components/SocialShareCardModal';
 import { computeAgentSessionMetrics, toWorkspaceUsageMetrics } from '../../lib/sessionMetrics';
 import { agentCloudId } from './agentSessionsStore';
+import { enqueueLocalMutation, getLocalMutationOwner } from '../../lib/localFirstSync';
 import { useExclusivePopover } from '@imperal/ui-kit/work';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sendToBackground, sinceText, useLocalWork } from '../../lib/localJobs';
 import { KeyCaps } from '@imperal/ui-kit/shell';
 import { requestOpenAgent } from '../../lib/openAgentRequest';
-import { RemoteControlPanel } from '../../components/RemoteControlPanel';
+import { RemoteControlModal } from '../../components/RemoteControlModal';
 import { useRemoteStatus } from '../../lib/remoteControl';
 import {
   MoreHorizontal,
@@ -214,6 +215,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const [agentAttachments, setAgentAttachments] = useState<
     Array<UnifiedComposerAttachment & { textContent?: string; rawFile?: File }>
   >([]);
+  const [agentAttachmentsPreparing, setAgentAttachmentsPreparing] = useState(false);
+  const agentAttachPrepCountRef = useRef(0);
   const [rightSidebarOpen, setRightSidebarOpen] = useState(false);
   const [composerNoAsking, setComposerNoAsking] = useState(false);
   const effectiveRightOpen = wsLayout ? !wsLayout.rightCollapsed : rightSidebarOpen;
@@ -315,10 +318,18 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       }));
       const cloudSid = agentCloudId(session);
       if (cloudSid) {
-        void invokeCommand('set_agent_session_label', {
-          session_id: cloudSid,
-          label: trimmed,
-        }).catch(() => {});
+        if (getLocalMutationOwner()) {
+          enqueueLocalMutation({
+            kind: 'agent_rename',
+            sessionId: cloudSid,
+            label: trimmed,
+          });
+        } else {
+          void invokeCommand('set_agent_session_label', {
+            session_id: cloudSid,
+            label: trimmed,
+          }).catch(() => {});
+        }
       }
     } else {
       setTitleDraft(session.title);
@@ -649,10 +660,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const handleSubmit = async (customText?: string) => {
     const text = (customText ?? prompt).trim();
     const hasPendingAttachments = !customText && agentAttachments.length > 0;
-    if (!text && !hasPendingAttachments) return;
+    if (!text && !hasPendingAttachments && !agentAttachmentsPreparing) return;
     if (
-      hasPendingAttachments &&
-      agentAttachments.some((a) => a.status === 'uploading' || a.status === 'queued')
+      agentAttachmentsPreparing ||
+      (hasPendingAttachments &&
+        agentAttachments.some((a) => a.status === 'uploading' || a.status === 'queued'))
     ) {
       appendNote(t('chat.attach_waiting'), 'note');
       return;
@@ -762,10 +774,18 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             }));
             const cloudSid = agentCloudId(session);
             if (cloudSid) {
-              void invokeCommand('set_agent_session_label', {
-                session_id: cloudSid,
-                label: slashCmd.name,
-              }).catch(() => {});
+              if (getLocalMutationOwner()) {
+                enqueueLocalMutation({
+                  kind: 'agent_rename',
+                  sessionId: cloudSid,
+                  label: slashCmd.name,
+                });
+              } else {
+                void invokeCommand('set_agent_session_label', {
+                  session_id: cloudSid,
+                  label: slashCmd.name,
+                }).catch(() => {});
+              }
             }
             appendNote(
               tx('localAgentPane.session_renamed_to', { name: slashCmd.name })
@@ -912,38 +932,47 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     async (files: FileList | File[]) => {
       const incoming = Array.from(files).slice(0, 10);
       if (incoming.length === 0) return;
-      const prepared = await Promise.all(
-        incoming.map(async (file) => {
-          let textContent: string | undefined;
-          const isTextLike =
-            file.type.startsWith('text/') ||
-            /\.(ts|tsx|js|jsx|json|md|txt|rs|py|css|html|yml|yaml|toml|sh|sql|csv|xml|svg)$/i.test(
-              file.name
-            );
-          if (isTextLike && file.size <= 32 * 1024) {
-            try {
-              textContent = await file.text();
-            } catch {
-              textContent = undefined;
+      agentAttachPrepCountRef.current += 1;
+      setAgentAttachmentsPreparing(true);
+      try {
+        const prepared = await Promise.all(
+          incoming.map(async (file) => {
+            let textContent: string | undefined;
+            const isTextLike =
+              file.type.startsWith('text/') ||
+              /\.(ts|tsx|js|jsx|json|md|txt|rs|py|css|html|yml|yaml|toml|sh|sql|csv|xml|svg)$/i.test(
+                file.name
+              );
+            if (isTextLike && file.size <= 32 * 1024) {
+              try {
+                textContent = await file.text();
+              } catch {
+                textContent = undefined;
+              }
             }
-          }
-          const previewUrl = await createAttachmentPreviewUrl(file);
-          return {
-            id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            name: file.name,
-            size: file.size,
-            mimeType: file.type || undefined,
-            status: 'queued' as const,
-            progress: 0,
-            previewUrl,
-            textContent,
-            rawFile: file,
-          };
-        })
-      );
-      setAgentAttachments((prev) => [...prev, ...prepared].slice(0, 20));
-      for (const item of prepared) {
-        void uploadSingleAgentFile(item.id, item.rawFile);
+            const previewUrl = await createAttachmentPreviewUrl(file);
+            return {
+              id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              name: file.name,
+              size: file.size,
+              mimeType: file.type || undefined,
+              status: 'queued' as const,
+              progress: 0,
+              previewUrl,
+              textContent,
+              rawFile: file,
+            };
+          })
+        );
+        setAgentAttachments((prev) => [...prev, ...prepared].slice(0, 20));
+        for (const item of prepared) {
+          void uploadSingleAgentFile(item.id, item.rawFile);
+        }
+      } finally {
+        agentAttachPrepCountRef.current = Math.max(0, agentAttachPrepCountRef.current - 1);
+        if (agentAttachPrepCountRef.current === 0) {
+          setAgentAttachmentsPreparing(false);
+        }
       }
     },
     [uploadSingleAgentFile]
@@ -1222,6 +1251,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       }]
                     : []),
                   {
+                    label: `${tx('unifiedSessionsHub.remote_control').replace(/:\s*$/, '')}${remoteOn ? tx('localAgentPane.remote_control_on_now') : ''}`,
+                    icon: <MonitorSmartphone className="h-3.5 w-3.5" />,
+                    onSelect: () => setRemoteOpen(true),
+                  },
+                  {
                     label: tx('localAgentPane.start_over'),
                     icon: <RotateCcw className="h-3.5 w-3.5" />,
                     onSelect: () => setConfirmingClear(true),
@@ -1229,24 +1263,13 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   },
                 ]}
               />
-              <PortalPopover
+              <RemoteControlModal
                 open={remoteOpen}
-                onOpenChange={setRemoteOpen}
-                anchorRef={moreRootRef}
-                side="bottom"
-                align="end"
-                widthClass="imp-portal-popover-wide"
-                label="Remote Control"
-                testId="agent-remote-control-popover"
-              >
-                <div className="p-1.5">
-                  <RemoteControlPanel
-                    sessionId={orchestraSessionId}
-                    sessionTitle={session.title || session.project?.name}
-                    onDone={() => setRemoteOpen(false)}
-                  />
-                </div>
-              </PortalPopover>
+                onClose={() => setRemoteOpen(false)}
+                sessionId={orchestraSessionId}
+                sessionTitle={session.title || session.project?.name}
+                testId="agent-remote-control-modal"
+              />
             </div>
 
             {confirmingClear && (
@@ -1507,7 +1530,9 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       })()}
 
       {/* Collapsible Enhanced Git Diff Panel (unstaged / staged / untracked + color-coded unified diff) */}
-      <AgentToolsBanner />
+      <div className={wsLayout ? 'shrink-0 relative z-20 ws-4173-error-banner-slot' : 'shrink-0 relative z-20'}>
+        <AgentToolsBanner />
+      </div>
       {gitDiffPanel && (() => {
         const { repos, pick, diff } = gitDiffPanel;
         const diffLines = diff ? diff.split('\n') : [];
@@ -1661,6 +1686,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         insetTop={Boolean(wsLayout)}
         insetBottom={Boolean(wsLayout)}
         scrollRef={timelineScrollRef}
+        scrollClassName={wsLayout ? 'ws-chat-feed-scroll' : undefined}
         resetKey={session.id}
         stickToBottom
         showJumpToBottom={session.timeline.length > 0}
@@ -2063,6 +2089,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         pairChatName={session.title || session.project?.name || 'Agent'}
         pairableAgents={pairableAgents}
         attachments={agentAttachments}
+        attachmentsUploading={agentAttachmentsPreparing}
         onRemoveAttachment={(id) =>
           setAgentAttachments((prev) => prev.filter((item) => item.id !== id))
         }
@@ -2158,12 +2185,12 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               fullWidth
               data-testid="composer-settings-remote-control-btn"
               className="justify-between text-left"
-              onClick={() => setRemoteOpen((v) => !v)}
+              onClick={() => setRemoteOpen(true)}
             >
               <span className="inline-flex items-center gap-2 min-w-0">
                 <MonitorSmartphone className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">
-                  {`Remote Control${remoteOn ? tx('localAgentPane.remote_control_on_now') : ''}`}
+                  {`${tx('unifiedSessionsHub.remote_control').replace(/:\s*$/, '')}${remoteOn ? tx('localAgentPane.remote_control_on_now') : ''}`}
                 </span>
               </span>
               {remoteOn && <span className="status-dot status-dot-work shrink-0" />}

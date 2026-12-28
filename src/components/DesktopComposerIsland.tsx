@@ -89,6 +89,7 @@ export interface DesktopComposerIslandProps {
   onComposerModelChange?: (model: WorkspaceComposerModel) => void;
   /** Attachments & file picker */
   attachments?: DesktopComposerAttachment[];
+  attachmentsUploading?: boolean;
   onAttachFiles?: (files: FileList | File[]) => void;
   onRemoveAttachment?: (id: string) => void;
   onRetryAttachment?: (id: string) => void;
@@ -147,6 +148,7 @@ export const DesktopComposerIsland: React.FC<DesktopComposerIslandProps> = ({
   composerModel,
   onComposerModelChange,
   attachments = [],
+  attachmentsUploading = false,
   onAttachFiles,
   onRemoveAttachment,
   onRetryAttachment,
@@ -210,18 +212,22 @@ export const DesktopComposerIsland: React.FC<DesktopComposerIslandProps> = ({
       {
         id: 'auto',
         label: tx('workspace.composer.model_auto'),
+        description: tx('workspace.composer.model_auto_desc'),
       },
       {
         id: 'smart',
         label: tx('workspace.composer.model_smart'),
+        description: tx('workspace.composer.model_smart_desc'),
       },
       {
         id: 'super',
         label: tx('workspace.composer.model_super'),
+        description: tx('workspace.composer.model_super_desc'),
       },
       {
         id: 'ultra',
         label: tx('workspace.composer.model_ultra'),
+        description: tx('workspace.composer.model_ultra_desc'),
       },
     ];
   }, [onComposerModelChange]);
@@ -254,6 +260,15 @@ export const DesktopComposerIsland: React.FC<DesktopComposerIslandProps> = ({
     [onAttachFiles]
   );
 
+  const hasReadyAttachment = attachments.some((a) => !a.status || a.status === 'ready');
+  const hasUploadingAttachment =
+    attachmentsUploading ||
+    attachments.some((a) => a.status === 'uploading' || a.status === 'queued');
+  const canSend =
+    !disabled &&
+    !hasUploadingAttachment &&
+    (value.trim().length > 0 || hasReadyAttachment);
+
   const handleKeyDown = useCallback<React.KeyboardEventHandler<HTMLTextAreaElement>>(
     (e) => {
       onKeyDown?.(e);
@@ -263,21 +278,14 @@ export const DesktopComposerIsland: React.FC<DesktopComposerIslandProps> = ({
         const shouldSend = modOnly ? e.metaKey || e.ctrlKey : !e.shiftKey && !e.altKey;
         if (shouldSend) {
           e.preventDefault();
-          onSubmit();
+          if (canSend) {
+            onSubmit();
+          }
         }
       }
     },
-    [onKeyDown, onSubmit, preferences?.sendShortcut]
+    [canSend, onKeyDown, onSubmit, preferences?.sendShortcut]
   );
-
-  const hasReadyAttachment = attachments.some((a) => !a.status || a.status === 'ready');
-  const hasUploadingAttachment = attachments.some(
-    (a) => a.status === 'uploading' || a.status === 'queued'
-  );
-  const canSend =
-    !disabled &&
-    !hasUploadingAttachment &&
-    (value.trim().length > 0 || hasReadyAttachment);
 
   const voiceState = useMemo<WorkspaceComposerVoiceState | undefined>(() => {
     if (!voice) return undefined;

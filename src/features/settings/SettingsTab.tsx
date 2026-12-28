@@ -3,6 +3,7 @@ import { PAGE_BAR_H } from '@imperal/ui-kit/shell';
 import { AppVersionChip } from '../../components/AppVersionChip';
 import React, { useState, useEffect, useCallback } from 'react';
 import { ServerConnections } from '../../components/ServerConnections';
+import { RemoteControlPanel } from '../../components/RemoteControlPanel';
 import { OsFileAccessBanner } from '../../components/OsFileAccessBanner';
 import { CacheSettingsBlock } from './CacheSettingsBlock';
 import { LOCALES, tx } from '../../lib/i18n';
@@ -945,6 +946,14 @@ export function SettingsTab({
                     <span>{t('chat.refresh')}</span>
                   </Button>
                 </div>
+
+                <section
+                  data-testid="settings-remote-control-card"
+                  aria-label={tx('localAgentPane.remote_control')}
+                  className="surface border p-4 sm:p-5"
+                >
+                  <RemoteControlPanel />
+                </section>
 
                 {sessionsError && (
                   <div className="notice notice-danger px-4 py-3 text-xs text-danger flex items-center gap-2">

@@ -102,8 +102,10 @@ import {
   Laptop,
   ChevronDown,
   Users,
+  MonitorSmartphone,
 } from 'lucide-react';
 import { PortalPopover } from '../../components/PortalPopover';
+import { RemoteControlModal } from '../../components/RemoteControlModal';
 import { OsFileAccessBanner } from '../../components/OsFileAccessBanner';
 import { buildStartAgentTurnRequest, resolveSessionWorkspaceScope } from '../../lib/osAccess';
 import type { CloudAgency, CloudRole, CloudShareRecord, FilePlace, ShareRight } from '@imperal/ui-kit/work';
@@ -289,6 +291,17 @@ import {
   parseResourceAccess,
 } from '../../lib/accessContract';
 import { computeSafeAfterSeq, realtimeSync } from '../../lib/realtimeSync';
+import {
+  applyPendingConversationOverlays,
+  applyPendingRoutineOverlays,
+  enqueueLocalMutation,
+  getDeletedConversationTombstones,
+  getLocalMutationOwner,
+  getPendingLocalConversationIds,
+  subscribeIdPromotions,
+  subscribeMutationRejections,
+  waitForConversationPromoted,
+} from '../../lib/localFirstSync';
 import {
   mobileAudioPlayer,
   sanitizeSpeakText,
@@ -986,6 +999,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const isMobileSurface = clientSurface === 'ios' || clientSurface === 'android-phone';
   const autoOpenedChatRef = useRef(false);
   const [telegramModalOpen, setTelegramModalOpen] = useState(false);
+  const [remoteControlModalOpen, setRemoteControlModalOpen] = useState(false);
   const [telegramLinked, setTelegramLinked] = useState<boolean | null>(null);
   const [telegramDeepLink, setTelegramDeepLink] = useState<string | null>(null);
   const [telegramBusy, setTelegramBusy] = useState(false);
@@ -2296,17 +2310,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       const sorted = Array.from(dedup.values()).sort((a, b) =>
         (b.updated_at || '').localeCompare(a.updated_at || '')
       );
-      setConversations(sorted);
+      const overlaid = applyPendingConversationOverlays(sorted, {
+        preserveFrom: conversationsRef.current,
+      });
+      setConversations(overlaid);
       const currentOwner = shell?.user?.user_id || shell?.user?.imperal_id || '';
-      const serverIdSet = new Set(sorted.map((c) => c.id));
+      const deletedTombstones = getDeletedConversationTombstones();
+      const pendingDraftIds = getPendingLocalConversationIds();
+      const serverIdSet = new Set(overlaid.map((c) => c.id));
+      for (const draftId of pendingDraftIds) serverIdSet.add(draftId);
+      const persistable = overlaid.filter((c) => !deletedTombstones.has(c.id));
       void localDb
-        .upsertConversations(sorted.map((c) => uiConversationToLocal(c, currentOwner)))
+        .upsertConversations(persistable.map((c) => uiConversationToLocal(c, currentOwner)))
         .then(() => pruneDeletedConversationsFromLocalDb(serverIdSet))
         .catch(() => {});
       setConvProjectMap((prev) => {
         let changed = false;
         const next = { ...prev };
-        for (const item of sorted) {
+        for (const item of overlaid) {
           if (item.project_id) {
             if (next[item.id] !== item.project_id) {
               next[item.id] = item.project_id;
@@ -2314,6 +2335,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             }
           } else if (projectsSyncModeRef.current === 'cloud' && item.id in next) {
             delete next[item.id];
+            changed = true;
+          }
+        }
+        for (const deadId of deletedTombstones) {
+          if (deadId in next) {
+            delete next[deadId];
             changed = true;
           }
         }
@@ -2331,8 +2358,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       // inside a project only its own chats can be opened (owner 12-14: an empty project showed another project's chat)
       const localProjectMap = lockedChatProjectId ? loadConversationProjectMap() : {};
       const pool = lockedChatProjectId
-        ? sorted.filter((c) => c.project_id === lockedChatProjectId || localProjectMap[c.id] === lockedChatProjectId)
-        : sorted;
+        ? overlaid.filter((c) => c.project_id === lockedChatProjectId || localProjectMap[c.id] === lockedChatProjectId)
+        : overlaid;
       setSelectedConv((prev) => {
         if (targetSelectId) {
           const matched = pool.find((c) => c.id === targetSelectId);
@@ -2890,7 +2917,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     const unsubscribe = realtimeSync.subscribe({
       onConversationsChanged: (list) => {
         if (cancelled) return;
-        const nextList = list as unknown as ConversationSummary[];
+        const nextList = applyPendingConversationOverlays(
+          list as unknown as ConversationSummary[],
+          { preserveFrom: conversationsRef.current }
+        );
         setConversations(nextList);
         setSelectedConv((prev) => {
           if (!prev) return prev;
@@ -3194,7 +3224,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           ? await invokeCommand<unknown>('list_automations')
           : await api.listAutomations();
         if (!cancelled) {
-          setSidebarAutomations(extractAutomationsList(raw));
+          const incoming = extractAutomationsList(raw);
+          setSidebarAutomations((prev) =>
+            applyPendingRoutineOverlays(
+              incoming as unknown as Record<string, unknown>[],
+              { preserveFrom: prev as unknown as Record<string, unknown>[] }
+            ) as unknown as AutomationItem[]
+          );
         }
       } catch {
         // non-fatal: Automations section stays quietly empty if service is unreachable
@@ -3236,29 +3272,193 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     };
   }, []);
 
+  // Reconcile background local-first ID promotions (draft-* -> real conv id, local proj -> cloud proj, local routine -> real routine)
+  // and roll back server-rejected (403) optimistic changes cleanly without blocking the UI.
+  useEffect(() => {
+    const unsubPromo = subscribeIdPromotions((ev) => {
+      if (ev.entity === 'conversation') {
+        const { tempId, realId } = ev;
+        setConversations((prev) => {
+          const tempItem = prev.find((c) => c.id === tempId);
+          const realItem = prev.find((c) => c.id === realId);
+          if (!tempItem && realItem) return prev;
+          const merged: ConversationSummary = {
+            ...(realItem || {}),
+            ...(tempItem || {}),
+            id: realId,
+            title: tempItem?.title || realItem?.title || ev.title || '',
+          } as ConversationSummary;
+          const rest = prev.filter((c) => c.id !== tempId && c.id !== realId);
+          return [merged, ...rest];
+        });
+        setSelectedConv((prev) => {
+          if (!prev || prev.id !== tempId) return prev;
+          if (latestConvIdRef.current === tempId) {
+            latestConvIdRef.current = realId;
+          }
+          return { ...prev, id: realId };
+        });
+        setConvProjectMap((prev) => {
+          if (!(tempId in prev)) return prev;
+          const next = { ...prev };
+          const pid = next[tempId];
+          delete next[tempId];
+          if (pid && !next[realId]) next[realId] = pid;
+          if (!isPreviewRuntime()) saveConversationProjectMap(next);
+          return next;
+        });
+        setPinnedMap((prev) => {
+          if (!(tempId in prev)) return prev;
+          const next = { ...prev };
+          const pinned = next[tempId];
+          delete next[tempId];
+          if (!(realId in next)) next[realId] = pinned;
+          if (!isPreviewRuntime()) savePinnedConversationMap(next);
+          return next;
+        });
+        const cachedMsgs = messageCacheRef.current.get(tempId);
+        if (cachedMsgs) {
+          messageCacheRef.current.delete(tempId);
+          if (!messageCacheRef.current.has(realId)) {
+            messageCacheRef.current.set(realId, cachedMsgs);
+          }
+        }
+        return;
+      }
+
+      if (ev.entity === 'project') {
+        const { tempId, realId, entityData } = ev;
+        const promotedProj =
+          entityData && typeof entityData === 'object' ? (entityData as ChatProject) : null;
+        setChatProjects((prev) => {
+          const tempItem = prev.find((p) => p.id === tempId);
+          const realItem = prev.find((p) => p.id === realId);
+          const nextProj: ChatProject = {
+            ...(realItem || {}),
+            ...(promotedProj || {}),
+            ...(tempItem
+              ? {
+                  name: tempItem.name || promotedProj?.name || realItem?.name || '',
+                }
+              : {}),
+            id: realId,
+            pending_cloud: undefined,
+          } as ChatProject;
+          return [nextProj, ...prev.filter((p) => p.id !== tempId && p.id !== realId)];
+        });
+        setSelectedProjectId((prev) => (prev === tempId ? realId : prev));
+        setExpandedProjects((prev) => {
+          if (!(tempId in prev)) return prev;
+          const next = { ...prev };
+          next[realId] = next[tempId];
+          delete next[tempId];
+          return next;
+        });
+        setConvProjectMap((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const [cid, pid] of Object.entries(next)) {
+            if (pid === tempId) {
+              next[cid] = realId;
+              changed = true;
+            }
+          }
+          if (changed && !isPreviewRuntime()) saveConversationProjectMap(next);
+          return changed ? next : prev;
+        });
+        setConversations((prev) =>
+          prev.map((c) => (c.project_id === tempId ? { ...c, project_id: realId } : c))
+        );
+        if (wsLayout) {
+          wsLayout.setPrefs((prev) => {
+            let changed = false;
+            const nextAuto = { ...prev.automationProjectMap };
+            for (const [aid, pid] of Object.entries(nextAuto)) {
+              if (pid === tempId) {
+                nextAuto[aid] = realId;
+                changed = true;
+              }
+            }
+            const nextOrch = { ...prev.orchestraProjectMap };
+            for (const [oid, pid] of Object.entries(nextOrch)) {
+              if (pid === tempId) {
+                nextOrch[oid] = realId;
+                changed = true;
+              }
+            }
+            return changed
+              ? { ...prev, automationProjectMap: nextAuto, orchestraProjectMap: nextOrch }
+              : prev;
+          });
+        }
+        return;
+      }
+
+      if (ev.entity === 'routine') {
+        const { tempId, realId } = ev;
+        setSidebarAutomations((prev) => {
+          const tempItem = prev.find(
+            (a) => String((a as unknown as Record<string, unknown>).id || '') === tempId
+          );
+          if (!tempItem) return prev;
+          const updated = { ...tempItem, id: realId } as AutomationItem;
+          return prev
+            .filter((a) => String((a as unknown as Record<string, unknown>).id || '') !== realId)
+            .map((a) =>
+              String((a as unknown as Record<string, unknown>).id || '') === tempId ? updated : a
+            );
+        });
+        setHighlightedRoutineId((prev) => (prev === tempId ? realId : prev));
+        if (wsLayout) {
+          wsLayout.setPrefs((prev) => {
+            const pid = prev.automationProjectMap[tempId];
+            if (!pid) return prev;
+            const nextMap = { ...prev.automationProjectMap };
+            delete nextMap[tempId];
+            nextMap[realId] = pid;
+            return { ...prev, automationProjectMap: nextMap };
+          });
+        }
+      }
+    });
+
+    const unsubRej = subscribeMutationRejections((ev) => {
+      const p = ev.entry.payload;
+      if (p.kind === 'conv_assign_project' && ev.forbidden) {
+        const prevProjectId = p.prevProjectId ?? null;
+        setConvProjectMap((prev) => {
+          const next = { ...prev };
+          if (prevProjectId) next[p.convId] = prevProjectId;
+          else delete next[p.convId];
+          if (!isPreviewRuntime()) saveConversationProjectMap(next);
+          return next;
+        });
+        setConversations((prev) =>
+          prev.map((c) => (c.id === p.convId ? { ...c, project_id: prevProjectId } : c))
+        );
+        void localDb.patchConversation(p.convId, { project_id: prevProjectId }).catch(() => {});
+      } else if (p.kind === 'project_rename' && ev.forbidden && p.prevName) {
+        const rollbackName = p.prevName;
+        setChatProjects((prev) =>
+          prev.map((proj) => (proj.id === p.projectId ? { ...proj, name: rollbackName } : proj))
+        );
+      }
+      if (ev.error) {
+        setError(ev.error);
+      }
+    });
+
+    return () => {
+      unsubPromo();
+      unsubRej();
+    };
+  }, [wsLayout]);
+
   const handleCreateNewChat = useCallback(
     async (initialTitle?: string, overrideProjectId?: string | null): Promise<ConversationSummary | null> => {
       const targetProjectId = overrideProjectId !== undefined ? overrideProjectId : selectedProjectId;
       const brandTitle = isMobileSurface ? 'Webbee Mobile' : 'Webbee Desktop';
       const title = (initialTitle || '').trim() || `${brandTitle} · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-      const attachSelectedProject = (convId: string) => {
-        if (!targetProjectId || !convId) return;
-        setConvProjectMap((prev) => {
-          const next = { ...prev, [convId]: targetProjectId };
-          if (!isPreviewRuntime()) saveConversationProjectMap(next);
-          return next;
-        });
-        if (isPreviewRuntime()) return;
-        if (isTauriEnvironment()) {
-          void invokeCommand('update_conversation', {
-            conversation_id: convId,
-            project_id: targetProjectId,
-          }).catch(() => {});
-        } else {
-          void api.updateConversation(convId, { project_id: targetProjectId }).catch(() => {});
-        }
-      };
-
       const currentUserId = shell?.user?.user_id || shell?.user?.imperal_id || undefined;
       const currentUserLabel =
         (shell?.user?.nickname || shell?.user?.email || '').trim() || undefined;
@@ -3276,36 +3476,92 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         } as ConversationSummary;
       };
 
-      if (isTauriEnvironment()) {
-        const created = withOptimisticAuthor(
-          await invokeCommand<ConversationSummary>('create_conversation', {
-            title,
-            project_id: targetProjectId ?? undefined,
-          })
-        );
-        attachSelectedProject(created.id);
-        await loadConversations(created.id);
-        setSelectedConv(created);
-        return created;
-      }
-      const raw = await api.createConversation(title, undefined, targetProjectId);
+      const nowIso = new Date().toISOString();
+      const draftId = isPreviewRuntime()
+        ? `preview_chat_${Date.now().toString(36)}`
+        : `draft-${
+            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+              ? crypto.randomUUID()
+              : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+          }`;
+
       const created: ConversationSummary = withOptimisticAuthor({
-        id: String(raw.id || raw.conversation_id || ''),
-        title: String(raw.title || title),
+        id: draftId,
+        title,
         room_id: '',
         room_name: '',
-        surface: String(raw.primary_surface || raw.surface || clientSurface),
-        updated_at: new Date().toISOString(),
+        surface: clientSurface,
+        updated_at: nowIso,
         message_count: 0,
-        project_id: targetProjectId,
+        project_id: targetProjectId ?? null,
       });
-      if (!created.id) throw new Error('Server did not return conversation id');
-      attachSelectedProject(created.id);
-      await loadConversations(created.id);
+
+      // Local-first: appear immediately in sidebar & active view (0 ms), persist locally, sync in background
+      if (targetProjectId) {
+        setConvProjectMap((prev) => {
+          const next = { ...prev, [created.id]: targetProjectId };
+          if (!isPreviewRuntime()) saveConversationProjectMap(next);
+          return next;
+        });
+      }
+      setConversations((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
       setSelectedConv(created);
+      setMessages([]);
+      setError(null);
+
+      if (!isPreviewRuntime()) {
+        const ownerId = currentUserId || '';
+        void localDb
+          .upsertConversations([uiConversationToLocal(created, ownerId)])
+          .catch(() => {});
+
+        if (getLocalMutationOwner()) {
+          enqueueLocalMutation({
+            kind: 'conv_create',
+            tempId: created.id,
+            title,
+            projectId: targetProjectId ?? null,
+            surface: clientSurface,
+          });
+        } else {
+          // Fallback outside authenticated owner session (e.g. isolated tests)
+          const createPromise = isTauriEnvironment()
+            ? invokeCommand<ConversationSummary>('create_conversation', {
+                title,
+                project_id: targetProjectId ?? undefined,
+              })
+            : api.createConversation(title, undefined, targetProjectId).then((raw) => ({
+                ...created,
+                id: String(raw.id || raw.conversation_id || ''),
+                title: String(raw.title || title),
+                surface: String(raw.primary_surface || raw.surface || clientSurface),
+              }));
+          void Promise.resolve(createPromise)
+            .then(async (serverConv) => {
+              const realId = String(serverConv?.id || '').trim();
+              if (!realId) return;
+              await realtimeSync
+                .promoteDraftToReal(created.id, realId, serverConv.title || title)
+                .catch(() => null);
+              const finalized = withOptimisticAuthor({
+                ...created,
+                ...serverConv,
+                id: realId,
+                project_id: targetProjectId ?? serverConv.project_id ?? null,
+              });
+              setConversations((prev) => [
+                finalized,
+                ...prev.filter((c) => c.id !== created.id && c.id !== realId),
+              ]);
+              setSelectedConv((prev) => (prev?.id === created.id ? finalized : prev));
+            })
+            .catch(() => {});
+        }
+      }
+
       return created;
     },
-    [loadConversations, selectedProjectId]
+    [clientSurface, isMobileSurface, selectedProjectId, shell?.user?.email, shell?.user?.imperal_id, shell?.user?.nickname, shell?.user?.user_id]
   );
 
   const isConvPinned = useCallback(
@@ -3615,6 +3871,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
     if (isPreviewRuntime()) return;
     void localDb.patchConversation(conv.id, { pinned: nextPinned }).catch(() => {});
+    if (getLocalMutationOwner()) {
+      enqueueLocalMutation({
+        kind: 'conv_pin',
+        convId: conv.id,
+        pinned: nextPinned,
+      });
+      return;
+    }
     try {
       if (isTauriEnvironment()) {
         await invokeCommand('update_conversation', {
@@ -3642,9 +3906,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     setConversations((prev) =>
       prev.map((c) => (c.id === convId ? { ...c, project_id: projectId } : c))
     );
+    if (selectedConv?.id === convId) {
+      setSelectedConv((prev) => (prev ? { ...prev, project_id: projectId } : null));
+    }
     if (isPreviewRuntime()) return;
     // Local-First SQLite patch so unassign/re-assign NEVER resurrects the old project_id
     void localDb.patchConversation(convId, { project_id: projectId }).catch(() => {});
+    if (getLocalMutationOwner()) {
+      enqueueLocalMutation({
+        kind: 'conv_assign_project',
+        convId,
+        projectId,
+        prevProjectId,
+      });
+      return;
+    }
     try {
       if (isTauriEnvironment()) {
         await invokeCommand('update_conversation', {
@@ -3679,23 +3955,31 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     if (!nextTitle) {
       return;
     }
+    // Local-first: update UI & local SQLite immediately (0 ms), sync to gateway asynchronously
+    setConversations((prev) =>
+      prev.map((c) => (c.id === convId ? { ...c, title: nextTitle } : c))
+    );
+    if (selectedConv?.id === convId) {
+      setSelectedConv((prev) => (prev ? { ...prev, title: nextTitle } : null));
+    }
+    if (isPreviewRuntime()) return;
+    void localDb.patchConversation(convId, { title: nextTitle }).catch(() => {});
+    if (getLocalMutationOwner()) {
+      enqueueLocalMutation({
+        kind: 'conv_rename',
+        convId,
+        title: nextTitle,
+      });
+      return;
+    }
     try {
-      if (!isPreviewRuntime()) {
-        if (isTauriEnvironment()) {
-          await invokeCommand('rename_conversation', {
-            conversation_id: convId,
-            title: nextTitle,
-          });
-        } else {
-          await api.renameConversation(convId, nextTitle);
-        }
-        void localDb.patchConversation(convId, { title: nextTitle }).catch(() => {});
-      }
-      setConversations((prev) =>
-        prev.map((c) => (c.id === convId ? { ...c, title: nextTitle } : c))
-      );
-      if (selectedConv?.id === convId) {
-        setSelectedConv((prev) => (prev ? { ...prev, title: nextTitle } : null));
+      if (isTauriEnvironment()) {
+        await invokeCommand('rename_conversation', {
+          conversation_id: convId,
+          title: nextTitle,
+        });
+      } else {
+        await api.renameConversation(convId, nextTitle);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -3703,45 +3987,46 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   };
 
   const handleDeleteConversation = async (convId: string) => {
+    // Local-first: remove immediately from UI, caches & SQLite (0 ms), sync DELETE in background
+    setConversations((prev) => prev.filter((c) => c.id !== convId));
+    setPinnedMap((prev) => {
+      if (!(convId in prev)) return prev;
+      const next = { ...prev };
+      delete next[convId];
+      if (!isPreviewRuntime()) savePinnedConversationMap(next);
+      return next;
+    });
+    setConvProjectMap((prev) => {
+      if (!(convId in prev)) return prev;
+      const next = { ...prev };
+      delete next[convId];
+      if (!isPreviewRuntime()) saveConversationProjectMap(next);
+      return next;
+    });
+    if (selectedConv?.id === convId) {
+      setSelectedConv(null);
+      setMessages([]);
+    }
+    if (isPreviewRuntime()) return;
+    messageCacheRef.current.delete(convId);
+    void localDb.deleteConversation(convId).catch(() => {});
+    if (getLocalMutationOwner()) {
+      enqueueLocalMutation({
+        kind: 'conv_delete',
+        convId,
+      });
+      return;
+    }
     try {
-      if (!isPreviewRuntime()) {
-        try {
-          if (isTauriEnvironment()) {
-            await invokeCommand('delete_conversation', { conversation_id: convId });
-          } else {
-            await api.deleteConversation(convId);
-          }
-        } catch (err) {
-          // 404 = already deleted on another device -> idempotent local cleanup
-          if (!isHttpNotFoundError(err)) {
-            throw err;
-          }
-        }
-        // Purge local SQLite + in-memory cache so deleted conversation NEVER resurrects
-        await localDb.deleteConversation(convId).catch(() => {});
-        messageCacheRef.current.delete(convId);
-      }
-      setConversations((prev) => prev.filter((c) => c.id !== convId));
-      setPinnedMap((prev) => {
-        if (!(convId in prev)) return prev;
-        const next = { ...prev };
-        delete next[convId];
-        if (!isPreviewRuntime()) savePinnedConversationMap(next);
-        return next;
-      });
-      setConvProjectMap((prev) => {
-        if (!(convId in prev)) return prev;
-        const next = { ...prev };
-        delete next[convId];
-        if (!isPreviewRuntime()) saveConversationProjectMap(next);
-        return next;
-      });
-      if (selectedConv?.id === convId) {
-        setSelectedConv(null);
-        setMessages([]);
+      if (isTauriEnvironment()) {
+        await invokeCommand('delete_conversation', { conversation_id: convId });
+      } else {
+        await api.deleteConversation(convId);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (!isHttpNotFoundError(err)) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     }
   };
 
@@ -3974,14 +4259,44 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           }
           carryIntoNewChatRef.current = { at: Date.now(), messages: [optimisticUserMsg] };
           conv = await handleCreateNewChat(newTitle);
-        } else if (isDraftConversationId(conv.id)) {
+        }
+        if (conv && isDraftConversationId(conv.id)) {
           const draftId = conv.id;
-          const promoted = await handleCreateNewChat(conv.title || newTitle);
-          if (!promoted?.id) {
+          if (getConnectivity() !== 'online') {
+            sendConvId = draftId;
+            await realtimeSync.recordOptimisticSend({
+              clientMsgId: sendKey,
+              conversationId: draftId,
+              ownerId: currentOwner,
+              text: outboundText,
+              surface: clientSurface,
+              optimisticState: 'queued',
+            });
+            throw new Error('Failed to fetch: offline');
+          }
+          let promotedId = await waitForConversationPromoted(draftId);
+          if (!promotedId) {
+            // Draft was created while offline without a queued conv_create: promote directly now
+            const rawCreated = isTauriEnvironment()
+              ? await invokeCommand<{ id?: string; conversation_id?: string; title?: string }>('create_conversation', {
+                  title: conv.title || newTitle,
+                  project_id: conv.project_id ?? selectedProjectId ?? undefined,
+                })
+              : await api.createConversation(conv.title || newTitle, undefined, conv.project_id ?? selectedProjectId);
+            promotedId = String(rawCreated?.id || rawCreated?.conversation_id || '').trim() || null;
+            if (promotedId) {
+              const promotedTitle =
+                (typeof rawCreated?.title === 'string' && rawCreated.title.trim()) ||
+                conv.title ||
+                newTitle;
+              await realtimeSync.promoteDraftToReal(draftId, promotedId, promotedTitle);
+            }
+          }
+          if (!promotedId) {
             throw new Error('Could not promote draft conversation');
           }
-          await realtimeSync.promoteDraftToReal(draftId, promoted.id, promoted.title);
-          conv = promoted;
+          conv = { ...conv, id: promotedId };
+          setSelectedConv((prev) => (prev?.id === draftId ? { ...prev, id: promotedId! } : prev));
         }
         if (!conv?.id) {
           throw new Error('Could not resolve active conversation');
@@ -4978,6 +5293,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     [locale, uploadSingleBase64Attachment, upsertAttachmentEntry]
   );
 
+  const activeBrowserUploadBatchesRef = useRef(0);
+
   const handleUploadBrowserFiles = useCallback(
     async (fileList: FileList | File[]) => {
       const files = Array.from(fileList);
@@ -4991,32 +5308,40 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         return;
       }
       const batch = files.slice(0, Math.min(10, remainingSlots));
-      const prepared = await Promise.all(
-        batch.map(async (f) => {
-          const clientId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-          const previewUrl = await createAttachmentPreviewUrl(f);
-          return { clientId, file: f, previewUrl };
-        })
-      );
-
-      for (const item of prepared) {
-        upsertAttachmentEntry(item.clientId, {
-          file_id: '',
-          name: item.file.name || 'attachment',
-          size: item.file.size,
-          mime_type: item.file.type || 'application/octet-stream',
-          status: 'queued',
-          progress: 0,
-          previewUrl: item.previewUrl,
-          fileObj: item.file,
-        });
-      }
-
+      // Mark uploading synchronously BEFORE awaiting preview generation so Enter cannot race ahead of files.
+      activeBrowserUploadBatchesRef.current += 1;
       setUploadingFiles(true);
-      for (const item of prepared) {
-        await uploadSingleBrowserFile(item.clientId, item.file);
+      try {
+        const prepared = await Promise.all(
+          batch.map(async (f) => {
+            const clientId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+            const previewUrl = await createAttachmentPreviewUrl(f);
+            return { clientId, file: f, previewUrl };
+          })
+        );
+
+        for (const item of prepared) {
+          upsertAttachmentEntry(item.clientId, {
+            file_id: '',
+            name: item.file.name || 'attachment',
+            size: item.file.size,
+            mime_type: item.file.type || 'application/octet-stream',
+            status: 'queued',
+            progress: 0,
+            previewUrl: item.previewUrl,
+            fileObj: item.file,
+          });
+        }
+
+        for (const item of prepared) {
+          await uploadSingleBrowserFile(item.clientId, item.file);
+        }
+      } finally {
+        activeBrowserUploadBatchesRef.current = Math.max(0, activeBrowserUploadBatchesRef.current - 1);
+        if (activeBrowserUploadBatchesRef.current === 0) {
+          setUploadingFiles(false);
+        }
       }
-      setUploadingFiles(false);
     },
     [t, uploadedAttachments.length, uploadSingleBrowserFile, upsertAttachmentEntry]
   );
@@ -5259,8 +5584,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     async (overrideText?: string) => {
       const raw = overrideText !== undefined ? overrideText : draftText;
       const trimmed = raw.trim();
-      if (!trimmed && uploadedAttachments.length === 0) return;
-      if (chatVoice.transcribing || uploadingFiles) return;
+      const hasPendingAttachments = uploadedAttachments.some(
+        (a) => a.status === 'uploading' || a.status === 'queued'
+      );
+      const hasReadyAttachments = uploadedAttachments.some((a) => a.status === 'ready');
+      // Strictly block sending while any attachment is still uploading or queued, preserving draftText.
+      if (chatVoice.transcribing || uploadingFiles || hasPendingAttachments) return;
+      if (!trimmed && !hasReadyAttachments) return;
       if (overrideText === undefined) {
         setDraftText('');
         if (composerTextareaRef.current) {
@@ -5283,7 +5613,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       }
       await handleSendText(trimmed, undefined, false);
     },
-    [draftText, uploadedAttachments.length, sending, chatVoice.transcribing, uploadingFiles, handleSendText]
+    [draftText, uploadedAttachments, sending, chatVoice.transcribing, uploadingFiles, handleSendText]
   );
 
   // Auto-dispatch queued cloud chat messages FIFO as soon as the current turn completes
@@ -6017,7 +6347,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   const handleToggleRoutinePause = useCallback(
     async (automationId: string, currentlyPaused: boolean) => {
-      const nextStatus = await toggleRoutinePauseOnBackend(automationId, currentlyPaused);
+      const nextStatus: 'active' | 'paused' = currentlyPaused ? 'active' : 'paused';
+      // Local-first: toggle status immediately in UI (0 ms), sync to gateway in background
       setSidebarAutomations((prev) =>
         prev.map((a) =>
           String((a as unknown as Record<string, unknown>).id || '') === automationId
@@ -6025,13 +6356,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             : a
         )
       );
+      if (isPreviewRuntime()) return;
+      if (getLocalMutationOwner()) {
+        enqueueLocalMutation({
+          kind: 'routine_pause',
+          automationId,
+          currentlyPaused,
+          nextStatus,
+        });
+        return;
+      }
+      await toggleRoutinePauseOnBackend(automationId, currentlyPaused).catch(() => {});
     },
     []
   );
 
   const handleDeleteRoutine = useCallback(
     async (automationId: string) => {
-      await deleteRoutineOnBackend(automationId);
+      // Local-first: remove immediately in UI (0 ms), sync DELETE to gateway in background
       setSidebarAutomations((prev) =>
         prev.filter((a) => String((a as unknown as Record<string, unknown>).id || '') !== automationId)
       );
@@ -6044,6 +6386,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         });
       }
       setHighlightedRoutineId((prev) => (prev === automationId ? null : prev));
+      if (isPreviewRuntime()) return;
+      if (getLocalMutationOwner()) {
+        enqueueLocalMutation({
+          kind: 'routine_delete',
+          automationId,
+        });
+        return;
+      }
+      await deleteRoutineOnBackend(automationId).catch(() => {});
     },
     [wsLayout]
   );
@@ -6633,11 +6984,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         `[data-chat-msg-id="${CSS.escape(msgId)}"]`
       );
       if (target) {
+        // Always leave clear breathing room below the 54px translucent topbar + breadcrumbs
+        const topClearance = 76;
         if (feedLenisRef.current) {
           feedLenisRef.current.resize();
-          feedLenisRef.current.scrollTo(target, { offset: -96, duration: 0.72 });
+          feedLenisRef.current.scrollTo(target, { offset: -topClearance, duration: 0.72 });
         } else {
-          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const containerRect = container.getBoundingClientRect();
+          const targetRect = target.getBoundingClientRect();
+          const nextTop = Math.max(
+            0,
+            container.scrollTop + (targetRect.top - containerRect.top) - topClearance
+          );
+          container.scrollTo({ top: nextTop, behavior: 'smooth' });
         }
         setFlashedMsgId(msgId);
         window.setTimeout(() => {
@@ -6647,11 +7006,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     },
     []
   );
-  const setFeedScrollNode = useCallback((el: HTMLDivElement | null) => {
-    (feedScrollRef as React.MutableRefObject<HTMLDivElement | null>).current = el;
-  useEffect(() => { setFeedScrollNode(feedScrollRef.current); }, [selectedConv?.id, activeAgentId, wsLayout, setFeedScrollNode]);
-    setFeedScrollEl(el);
-  }, []);
+  useEffect(() => {
+    if (feedScrollRef.current && feedScrollRef.current !== feedScrollEl) {
+      setFeedScrollEl(feedScrollRef.current);
+    }
+  }, [selectedConv?.id, activeAgentId, wsLayout, messages.length, feedScrollEl]);
 
   return (
     <div className="flex h-full min-h-0 w-full pane-app overflow-hidden relative">
@@ -6725,18 +7084,26 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   updatedAt: new Date().toISOString(),
                 }));
                 const cloudSid = existing ? agentCloudId(existing) : (item.cloudId || null);
-                if (cloudSid) {
-                  const syncPromise = isTauriEnvironment()
-                    ? invokeCommand('set_agent_session_label', {
-                        session_id: cloudSid,
-                        label: nextTitle,
+                if (cloudSid && !isPreviewRuntime()) {
+                  if (getLocalMutationOwner()) {
+                    enqueueLocalMutation({
+                      kind: 'agent_rename',
+                      sessionId: cloudSid,
+                      label: nextTitle,
+                    });
+                  } else {
+                    const syncPromise = isTauriEnvironment()
+                      ? invokeCommand('set_agent_session_label', {
+                          session_id: cloudSid,
+                          label: nextTitle,
+                        })
+                      : api.setAgentSessionLabel(cloudSid, nextTitle);
+                    void Promise.resolve(syncPromise)
+                      .then(() => {
+                        void live?.refresh?.();
                       })
-                    : api.setAgentSessionLabel(cloudSid, nextTitle);
-                  void Promise.resolve(syncPromise)
-                    .then(() => {
-                      void live?.refresh?.();
-                    })
-                    .catch(() => {});
+                      .catch(() => {});
+                  }
                 }
               }
             }}
@@ -7561,21 +7928,31 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       if (trimmed && trimmed !== selectedConv.title) {
                         if (observedRemoteAgent?.sessionId) {
                           const sid = observedRemoteAgent.sessionId;
-                          const syncPromise = isTauriEnvironment()
-                            ? invokeCommand('set_agent_session_label', {
-                                session_id: sid,
-                                label: trimmed,
-                              })
-                            : api.setAgentSessionLabel(sid, trimmed);
-                          void Promise.resolve(syncPromise)
-                            .then(() => {
-                              void live?.refresh?.();
-                            })
-                            .catch(() => {});
                           setSelectedConv((prev) => (prev ? { ...prev, title: trimmed } : null));
                           setConversations((prev) =>
                             prev.map((c) => (c.id === selectedConv.id ? { ...c, title: trimmed } : c))
                           );
+                          if (!isPreviewRuntime()) {
+                            if (getLocalMutationOwner()) {
+                              enqueueLocalMutation({
+                                kind: 'agent_rename',
+                                sessionId: sid,
+                                label: trimmed,
+                              });
+                            } else {
+                              const syncPromise = isTauriEnvironment()
+                                ? invokeCommand('set_agent_session_label', {
+                                    session_id: sid,
+                                    label: trimmed,
+                                  })
+                                : api.setAgentSessionLabel(sid, trimmed);
+                              void Promise.resolve(syncPromise)
+                                .then(() => {
+                                  void live?.refresh?.();
+                                })
+                                .catch(() => {});
+                            }
+                          }
                         }
                         if (!selectedConv.id.startsWith('mcp-') && !observedRemoteAgent?.sessionId) {
                           void handleRenameConversation(selectedConv.id, trimmed);
@@ -8092,6 +8469,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         <div className="flex-1 min-h-0 flex overflow-hidden">
         <div className={`flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden ws-4173-chat-stage-wrap${outlineExpanded ? ' is-outline-open' : ''}`}>
 
+        <div className={`ws-4173-feed-region${wsLayout && selectedConv && messages.length > 0 ? ' has-outline' : ''}`}>
         {wsLayout && selectedConv && messages.length > 0 && (
           <>
             <DesktopChatOutline
@@ -8113,7 +8491,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         )}
 
         {error && (
-          <div className="mx-4 mt-2 shrink-0">
+          <div
+            data-testid="chat-error-banner-slot"
+            className={
+              wsLayout
+                ? 'mx-4 shrink-0 relative z-20 ws-4173-error-banner-slot'
+                : 'mx-4 mt-2 shrink-0 relative z-20'
+            }
+          >
             <ChatErrorLine
               text={error}
               inFeed={false}
@@ -8141,6 +8526,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           insetBottom={Boolean(wsLayout && !observedRemoteAgent && !isSharedViewOnlyConv)}
           safeArea={isMobileSurface}
           scrollRef={feedScrollRef}
+          scrollClassName={wsLayout ? 'ws-chat-feed-scroll' : undefined}
           resetKey={selectedConv?.id ?? activeAgentId ?? null}
           stickToBottom={Boolean(selectedConv || activeAgentId || messages.length > 0)}
           showJumpToBottom={messages.length > 0}
@@ -8587,6 +8973,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             );
           })() : null}
         </ChatFeed>
+        </div>
 
         {/* Remote / external agent: explicit observation & steering bar; otherwise Floating Composer Island (Desktop) or Unified Prompt Composer (mobile) */}
         {observedRemoteAgent ? (
@@ -8721,6 +9108,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               previewUrl: att.previewUrl,
               error: att.error,
             }))}
+            attachmentsUploading={uploadingFiles}
             onRemoveAttachment={handleRemoveUploadedAttachment}
             onRetryAttachment={(id) => void handleRetryAttachment(id)}
             onAttachFiles={(files) => void handleUploadBrowserFiles(files)}
@@ -8826,6 +9214,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     </span>
                   </Button>
                 )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  fullWidth
+                  data-testid="composer-settings-remote-control-btn"
+                  className="justify-between text-left"
+                  onClick={() => setRemoteControlModalOpen(true)}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <MonitorSmartphone className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      {tx('unifiedSessionsHub.remote_control').replace(/:\s*$/, '')}
+                    </span>
+                  </span>
+                </Button>
                 <Button variant="ghost" size="sm" fullWidth className="justify-start text-left" onClick={() => setAttachOpen((v) => !v)}>
                   <Paperclip className="h-3.5 w-3.5 shrink-0" />
                   <span className="truncate">
@@ -9032,6 +9435,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         </div>
       </div>
       )}
+
+      {/* Remote Control Modal (portal-mounted on z-70 modal layer) */}
+      <RemoteControlModal
+        open={remoteControlModalOpen}
+        onClose={() => setRemoteControlModalOpen(false)}
+        testId="chat-remote-control-modal"
+      />
 
       {/* Telegram Quick Connect Modal (1-to-1 with Panel /v1/connectors/telegram/*) */}
       {telegramModalOpen && (

@@ -348,30 +348,33 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
       {/* Tab Content */}
       {activeTab === 'agents' && (
         <div className="flex flex-col gap-2 min-w-0">
-          {/* Account-wide Remote Control (only shown when explicitly opened via tray-open-remote, avoiding top-bar clutter/duplication) */}
-          {onManageServers && remoteOpen && (
-            <div className="surface border px-3 py-2 flex flex-col gap-2 min-w-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <Radio className="h-3.5 w-3.5 shrink-0" />
-                <span className="text-xs text-body truncate flex-1">
-                  {tx('unifiedSessionsHub.remote_control')}
-                  <span className="font-medium">
-                    {remoteAccountSummary ?? tx('unifiedSessionsHub.set_up')}
-                  </span>
+          {/* Account-wide Remote Control row: always accessible from Activity Hub */}
+          <div className="surface border px-2.5 py-2 flex flex-col gap-2 min-w-0" data-testid="hub-remote-control-card">
+            <div className="flex items-center gap-2 min-w-0">
+              <Radio className="h-3.5 w-3.5 shrink-0 text-primary" />
+              <span className="text-xs text-body truncate flex-1">
+                {tx('unifiedSessionsHub.remote_control')}
+                <span className="font-medium">
+                  {remoteAccountSummary ?? tx('unifiedSessionsHub.set_up')}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setRemoteOpen(false)}
-                  data-size="xs"
-                  className="button-base button-secondary shrink-0"
-                  title={tx('unifiedSessionsHub.remote_control_of_every_session')}
-                >
-                  {tx('unifiedSessionsHub.hide')}
-                </button>
-              </div>
-              <RemoteControlPanel compact onDone={() => setRemoteOpen(false)} />
+              </span>
+              <button
+                type="button"
+                data-testid="hub-remote-control-toggle"
+                onClick={() => setRemoteOpen((v) => !v)}
+                data-size="xs"
+                className="button-base button-secondary shrink-0"
+                title={tx('unifiedSessionsHub.remote_control_of_every_session')}
+              >
+                {remoteOpen
+                  ? tx('unifiedSessionsHub.hide')
+                  : tx('unifiedSessionsHub.configure')}
+              </button>
             </div>
-          )}
+            {remoteOpen && (
+              <RemoteControlPanel compact onDone={() => setRemoteOpen(false)} />
+            )}
+          </div>
 
           {/* Quick State Filter Strip */}
           {totalLiveSessions > 0 && (
