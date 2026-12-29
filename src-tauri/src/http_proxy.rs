@@ -79,6 +79,21 @@ fn refresh_gateway_url_for(url: &Url) -> String {
     }
 }
 
+pub(crate) fn is_stripped_proxy_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("host")
+        || name.eq_ignore_ascii_case("content-length")
+        || name.eq_ignore_ascii_case("authorization")
+        || name.eq_ignore_ascii_case("x-imperal-surface")
+        || name.eq_ignore_ascii_case("x-client-surface")
+        || name.eq_ignore_ascii_case("x-surface")
+        || name.eq_ignore_ascii_case("x-imperal-device-id")
+        || name.eq_ignore_ascii_case("x-imperal-device-type")
+        || name.eq_ignore_ascii_case("x-imperal-os-name")
+        || name.eq_ignore_ascii_case("x-imperal-device-name")
+        || name.eq_ignore_ascii_case("x-imperal-app-version")
+        || name.eq_ignore_ascii_case("x-imperal-auth-protocol")
+}
+
 fn build_proxy_request(
     client: &Client,
     method: &Method,
@@ -88,15 +103,12 @@ fn build_proxy_request(
 ) -> reqwest::RequestBuilder {
     let mut builder = client.request(method.clone(), url.clone());
     for (k, v) in headers {
-        // Strip host, content-length, caller-supplied auth header, and surface headers —
-        // `crate::gateway::attach_standard_headers` is the single canonical source of
-        // Bearer tokens and `X-Imperal-Surface` / `X-Surface` (prevents duplicate headers).
-        if k.eq_ignore_ascii_case("host")
-            || k.eq_ignore_ascii_case("content-length")
-            || k.eq_ignore_ascii_case("authorization")
-            || k.eq_ignore_ascii_case("x-imperal-surface")
-            || k.eq_ignore_ascii_case("x-surface")
-        {
+        // Strip host, content-length, any caller-supplied Authorization header,
+        // and canonical Imperal identity/surface headers (in parity with webbee-ios):
+        // `crate::gateway::attach_standard_headers` is the sole authoritative
+        // emitter of surface/device headers and Bearer tokens (prevents duplicates
+        // or stale WebView surface tags leaking to the gateway).
+        if is_stripped_proxy_header(k) {
             continue;
         }
         builder = builder.header(k.as_str(), v.as_str());
@@ -291,5 +303,53 @@ mod tests {
         assert!(is_auth_refresh_exempt(&token));
         assert!(is_auth_refresh_exempt(&recovery_send));
         assert!(is_auth_refresh_exempt(&recovery_verify));
+    }
+
+    #[test]
+    fn build_proxy_request_strips_canonical_identity_and_surface_headers() {
+        let client = Client::new();
+        let url = Url::parse("https://auth.imperal.io/v1/auth/me").unwrap();
+        let mut headers = HashMap::new();
+        for stripped in [
+            "Host",
+            "Content-Length",
+            "Authorization",
+            "X-Imperal-Surface",
+            "X-Client-Surface",
+            "X-Surface",
+            "X-Imperal-Device-Id",
+            "X-Imperal-Device-Type",
+            "X-Imperal-OS-Name",
+            "X-Imperal-Device-Name",
+            "X-Imperal-App-Version",
+            "X-Imperal-Auth-Protocol",
+        ] {
+            headers.insert(stripped.to_string(), "spoofed".to_string());
+        }
+        headers.insert("Accept".to_string(), "application/json".to_string());
+        headers.insert("If-None-Match".to_string(), "W/\"abc\"".to_string());
+
+        let req = build_proxy_request(&client, &Method::GET, &url, &headers, None)
+            .build()
+            .unwrap();
+        let h = req.headers();
+        for stripped in [
+            "host",
+            "content-length",
+            "authorization",
+            "x-imperal-surface",
+            "x-client-surface",
+            "x-surface",
+            "x-imperal-device-id",
+            "x-imperal-device-type",
+            "x-imperal-os-name",
+            "x-imperal-device-name",
+            "x-imperal-app-version",
+            "x-imperal-auth-protocol",
+        ] {
+            assert!(!h.contains_key(stripped), "header {} must be stripped", stripped);
+        }
+        assert_eq!(h.get("accept").and_then(|v| v.to_str().ok()), Some("application/json"));
+        assert_eq!(h.get("if-none-match").and_then(|v| v.to_str().ok()), Some("W/\"abc\""));
     }
 }

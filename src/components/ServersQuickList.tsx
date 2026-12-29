@@ -1,32 +1,37 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Loader2, Plus, Settings2, Zap } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ServersQuickList as KitServersQuickList,
+  type ServerQuickAddInput,
+  type ServerQuickItem,
+} from '@imperal/ui-kit/work';
+import {
+  addServerConnection,
   connectionErrorText,
-  connectionStatusTone,
   listServerConnections,
+  loadCachedServerConnections,
+  removeServerConnection,
   testServerConnection,
   type ServerConnection,
 } from '../lib/serverConnections';
-import { AddServerForm, SERVER_CONNECTIONS_CHANGED } from './ServerConnections';
+import { SERVER_CONNECTIONS_CHANGED } from './ServerConnections';
 import { tx } from '../lib/i18n';
-import { Button } from '@imperal/ui-kit/controls';
+
+function announceChanged(): void {
+  try {
+    window.dispatchEvent(new CustomEvent(SERVER_CONNECTIONS_CHANGED));
+  } catch {
+    // no DOM events outside the app
+  }
+}
 
 /**
- * Every SSH server at a glance in the app's own Sessions & Agents window (owner 12-13: "not only in the computer's
- * tray, in ours too"): status in fixed colours, address, check one / check all; managing them opens Settings.
+ * Every SSH server at a glance in the app's own Sessions & Agents window (owner 12-13):
+ * thin Desktop host adapter over canonical `@imperal/ui-kit/work` `ServersQuickList`.
  */
-const DOT: Record<'ok' | 'wait' | 'bad', string> = {
-  ok: 'status-dot-work',
-  wait: 'status-dot-wait',
-  bad: 'status-dot-fail',
-};
-
 export const ServersQuickList: React.FC<{ onManage?: () => void }> = ({ onManage }) => {
   const [items, setItems] = useState<ServerConnection[]>([]);
   const [state, setState] = useState<'loading' | 'ok' | 'not_on_plan' | 'error'>('loading');
-  const [testing, setTesting] = useState<Record<string, boolean>>({});
   const [results, setResults] = useState<Record<string, string>>({});
-  const [adding, setAdding] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -39,8 +44,29 @@ export const ServersQuickList: React.FC<{ onManage?: () => void }> = ({ onManage
         setState('ok');
       }
     } catch {
-      setState('error');
+      const cached = await loadCachedServerConnections().catch(() => []);
+      if (cached.length > 0) {
+        setItems((prev) => (prev.length > 0 ? prev : cached));
+        setState('ok');
+      } else {
+        setState('error');
+      }
     }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadCachedServerConnections()
+      .then((cached) => {
+        if (!cancelled && cached.length > 0) {
+          setItems((prev) => (prev.length > 0 ? prev : cached));
+          setState('ok');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -49,115 +75,84 @@ export const ServersQuickList: React.FC<{ onManage?: () => void }> = ({ onManage
     return () => window.removeEventListener(SERVER_CONNECTIONS_CHANGED, load);
   }, [load]);
 
-  const check = async (id: string) => {
-    setTesting((t) => ({ ...t, [id]: true }));
-    try {
-      const r = await testServerConnection(id);
-      setResults((x) => ({ ...x, [id]: r.ok ? (tx('serversQuickList.answers')) : connectionErrorText(r.code, r.detail) }));
-    } catch {
-      setResults((x) => ({ ...x, [id]: tx('serversQuickList.does_not_answer') }));
-    } finally {
-      setTesting((t) => ({ ...t, [id]: false }));
-      void load();
-      try {
-        window.dispatchEvent(new CustomEvent(SERVER_CONNECTIONS_CHANGED));
-      } catch {
-        // no DOM events outside the app
-      }
-    }
-  };
+  const kitItems: ServerQuickItem[] = useMemo(
+    () =>
+      items.map((c) => ({
+        id: c.id,
+        label: c.label,
+        endpoint: c.endpoint,
+        username: c.username,
+        status: c.status,
+        lastError:
+          c.status === 'error' ? connectionErrorText(c.last_error_code, c.last_error) : null,
+      })),
+    [items]
+  );
 
-  if (state === 'loading') {
-    return (
-      <div className="flex items-center gap-2 text-xs text-muted px-1 py-3">
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        {tx('serversQuickList.loading_servers')}
-      </div>
-    );
-  }
+  const handleTest = useCallback(
+    async (id: string) => {
+      try {
+        const r = await testServerConnection(id);
+        const detail = r.ok ? tx('serversQuickList.answers') : connectionErrorText(r.code, r.detail);
+        setResults((prev) => ({ ...prev, [id]: detail }));
+        return { ok: r.ok, detail };
+      } catch {
+        const detail = tx('serversQuickList.does_not_answer');
+        setResults((prev) => ({ ...prev, [id]: detail }));
+        return { ok: false, detail };
+      } finally {
+        void load();
+        announceChanged();
+      }
+    },
+    [load]
+  );
+
+  const handleRemove = useCallback(
+    async (id: string) => {
+      try {
+        await removeServerConnection(id);
+        void load();
+        announceChanged();
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    [load]
+  );
+
+  const handleAdd = useCallback(
+    async (input: ServerQuickAddInput) => {
+      try {
+        await addServerConnection({
+          label: input.label,
+          endpoint: input.endpoint || (input.port && input.port !== 22 ? `${input.host}:${input.port}` : input.host),
+          username: input.username,
+          auth_mode: input.authMode,
+          signInSecret: input.secret,
+        });
+        void load();
+        announceChanged();
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    [load]
+  );
 
   return (
-    <div className="flex flex-col gap-1.5 min-w-0" data-testid="servers-quick-list">
-      {state === 'not_on_plan' && (
-        <div className="notice notice-warning px-3 py-2 text-xs text-warning">
-          {tx('serversQuickList.your_own_servers_are_not')}
-        </div>
-      )}
-      {state === 'error' && (
-        <div className="notice notice-danger px-3 py-2 text-xs text-danger">
-          {tx('serversQuickList.could_not_load_your_servers')}
-        </div>
-      )}
-      {state === 'ok' && items.length === 0 && (
-        <div className="card-shape border-dashed divide-hairline px-3 py-4 text-center text-xs text-muted">
-          {tx('serversQuickList.no_servers_yet_add_one')}
-        </div>
-      )}
-      <div className="flex flex-col gap-1.5 max-h-[300px] overflow-y-auto overflow-x-hidden pr-0.5 min-w-0">
-        {items.map((c) => {
-          const tone = connectionStatusTone(c.status);
-          return (
-            <div
-              key={c.id}
-              className="w-full min-w-0 shrink-0 surface border px-3 py-2 flex items-center gap-2"
-            >
-              <span className={`status-dot shrink-0 ${DOT[tone]}`} />
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-medium text-body truncate">{c.label || c.endpoint}</div>
-                <div className="text-2xs font-mono text-muted truncate">
-                  {c.username ? `${c.username}@` : ''}
-                  {c.endpoint}
-                  {results[c.id] ? ` · ${results[c.id]}` : c.status === 'error' ? ` · ${connectionErrorText(c.last_error_code, c.last_error)}` : ''}
-                </div>
-              </div>
-              <Button
-                onClick={() => void check(c.id)}
-                disabled={testing[c.id]}
-                title={tx('serversQuickList.check_the_connection_to_this')}
-                size="xs" className="shrink-0"
-              >
-                {testing[c.id] ? <Loader2 className="h-3 w-3 animate-spin" /> : <Zap className="h-3 w-3" />}
-                {tx('serversQuickList.check')}
-              </Button>
-            </div>
-          );
-        })}
-      </div>
-      {/* add right here - a short form, the key or password goes once to Imperal Vault */}
-      {adding && (
-        <AddServerForm
-          onClose={() => setAdding(false)}
-          onAdded={() => {
-            setAdding(false);
-            void load();
-            try {
-              window.dispatchEvent(new CustomEvent(SERVER_CONNECTIONS_CHANGED));
-            } catch {
-              // no DOM events outside the app
-            }
-          }}
-        />
-      )}
-      {state !== 'not_on_plan' && (
-        <div className="grid grid-cols-2 gap-1.5 pt-1">
-          <Button
-            size="sm"
-            fullWidth
-            onClick={() => setAdding((v) => !v)}
-            leading={<Plus className="h-3.5 w-3.5 text-primary" />}
-          >
-            {tx('serversQuickList.add_a_server')}
-          </Button>
-          <Button
-            size="sm"
-            fullWidth
-            onClick={() => onManage?.()}
-            leading={<Settings2 className="h-3.5 w-3.5 text-primary" />}
-          >
-            {tx('serversQuickList.manage_servers')}
-          </Button>
-        </div>
-      )}
-    </div>
+    <KitServersQuickList
+      items={kitItems}
+      state={state}
+      testResults={results}
+      onTest={handleTest}
+      onRemove={handleRemove}
+      onAdd={handleAdd}
+      onManage={onManage}
+      onRetry={() => void load()}
+      testId="servers-quick-list"
+    />
   );
 };

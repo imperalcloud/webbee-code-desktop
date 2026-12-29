@@ -54,6 +54,9 @@ import {
   extractUsageFallbackFromObject,
   formatCompactCredits,
   formatCompactTokens,
+  getPersistedSessionUsage,
+  mergeSessionUsageFallbacks,
+  recordPersistedSessionUsage,
 } from '../lib/sessionMetrics';
 import { isPreviewRuntime } from '../lib/ui-helpers';
 import { tx } from '../lib/i18n';
@@ -298,10 +301,14 @@ export function buildHomeActiveAgentCards(
         return tail.length >= 8 && (sid.endsWith(tail) || (convId && convId.endsWith(tail)));
       });
     });
+    const mergedLocalFallback = mergeSessionUsageFallbacks(
+      extractUsageFallbackFromObject(matchingLive),
+      getPersistedSessionUsage(...localMatchKeys)
+    );
     const metrics = computeAgentSessionMetrics(
       sess,
       nowMs,
-      extractUsageFallbackFromObject(matchingLive)
+      mergedLocalFallback
     );
 
     const pendingQuestion: HomeActiveAgentQuestion | undefined = sess.pendingConfirm
@@ -471,6 +478,37 @@ export function buildHomeActiveAgentCards(
     const lastGit = normalizeText(la?.last_git, 160);
     const lastReply = normalizeText(la?.last_reply || agent.summary, 220);
 
+    const remoteConvId = ((agent as { conversation_id?: string }).conversation_id || '').trim();
+    const remoteMetricKeys = [agent.id, remoteConvId].filter(Boolean);
+    const remoteUsageFromServer = extractUsageFallbackFromObject(agent);
+    if (remoteUsageFromServer && remoteMetricKeys.length > 0) {
+      recordPersistedSessionUsage(remoteMetricKeys, remoteUsageFromServer);
+    }
+    const mergedRemoteUsage = mergeSessionUsageFallbacks(
+      remoteUsageFromServer,
+      getPersistedSessionUsage(...remoteMetricKeys)
+    );
+    const remoteCardUsage = mergedRemoteUsage
+      ? {
+          steps: Math.max(0, Math.round(mergedRemoteUsage.steps ?? 0)),
+          tokens: Math.max(
+            0,
+            Math.round(
+              mergedRemoteUsage.tokens ??
+                (mergedRemoteUsage.tokensIn ?? 0) +
+                  (mergedRemoteUsage.cache ?? 0) +
+                  (mergedRemoteUsage.tokensOut ?? 0)
+            )
+          ),
+          credits: Math.max(0, Number(mergedRemoteUsage.credits ?? 0)),
+        }
+      : extractUsageSummary(agent.usage);
+    const effectiveRemoteUsage =
+      remoteCardUsage &&
+      (remoteCardUsage.steps > 0 || remoteCardUsage.tokens > 0 || remoteCardUsage.credits > 0)
+        ? remoteCardUsage
+        : undefined;
+
     cards.push({
       id: `remote:${agent.id}`,
       sessionId: agent.id,
@@ -496,7 +534,7 @@ export function buildHomeActiveAgentCards(
       lastGit,
       lastReply,
       updatedAtMs: toTimestampMs(la?.updated_at ?? agent.moved_at ?? agent.updatedAt),
-      usage: extractUsageSummary(agent.usage),
+      usage: effectiveRemoteUsage,
       pendingQuestion,
       canReply,
       canApprove,

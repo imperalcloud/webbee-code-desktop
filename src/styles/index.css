@@ -1507,16 +1507,16 @@ pre,
   background: transparent;
   border: 0;
   pointer-events: none;
-  /* Monochrome dark/light adaptation that preserves visibility for currentColor (black), white-stroke (e.g. mail), and multi-tone SVGs (e.g. tasks) */
-  filter: grayscale(1) invert(0.62) brightness(1.45);
-  opacity: 0.86;
+  /* Extension icons in the left rail preserve original brand/SVG colors (UI Kit v0.20.2 canon). */
+  filter: none;
+  opacity: 0.92;
   transition: opacity 140ms ease, transform 140ms ease;
 }
 
 [data-theme="light"] .ws-rail-app-img,
 [data-theme="light"] .imp-ws-rail-apps .imp-ws-rail-btn img.ws-rail-app-img {
-  filter: grayscale(1) invert(0.35) brightness(0.62);
-  opacity: 0.88;
+  filter: none;
+  opacity: 0.94;
 }
 
 .imp-ws-rail-btn:hover .ws-rail-app-icon,
@@ -2905,4 +2905,20 @@ pre,
 .sidebar-row.state-selected:hover {
   background: var(--imp-ws-bg-selected);
   color: var(--imp-ws-text-active);
+}
+
+/* Adaptive GPU compositing fallback for WebKitGTK / WebView2 safe-compositing or software profiles
+   (NVIDIA / AMD Radeon Wayland DMABUF-disabled or WEBBEE_GPU_PROFILE=safe-compositing|software).
+   Eliminates per-frame backdrop-filter readback stalls while preserving surface readability. */
+[data-gpu-reduced-effects="true"] .imp-portal-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: var(--imp-ws-bg-elevated, var(--imp-color-surface-card));
+}
+
+[data-gpu-reduced-effects="true"] .chat-dynamic-header,
+[data-gpu-reduced-effects="true"] .chat-dynamic-header-scrolled {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: var(--imp-ws-bg-canvas, var(--imp-bg-panel));
 }

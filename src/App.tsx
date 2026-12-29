@@ -835,7 +835,7 @@ export function App() {
           setApps(list);
           const now = new Date().toISOString();
           const cacheRows: LocalAppCacheRow[] = list.map((app) => ({
-            id: app.app_id,
+            id: `installed:${app.app_id}`,
             bucket: 'installed',
             updated_at: now,
             data_json: JSON.stringify(app),

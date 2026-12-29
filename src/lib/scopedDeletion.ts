@@ -261,20 +261,55 @@ export async function unassignProjectInLocalDb(projectId: string): Promise<numbe
 }
 
 /**
+ * Identify conversation buckets (`""` for unassigned chats, or `project_id`) whose server response
+ * hit the gateway per-request ceiling (`bucketLimit`, default 200). A saturated bucket is truncated
+ * by the server and MUST NOT prune locally cached conversations that simply fell past the top-N window.
+ */
+export function computeSaturatedConversationBuckets(
+  conversations: ReadonlyArray<{ project_id?: string | null; access?: unknown; share_summary?: unknown }>,
+  bucketLimit = 200
+): Set<string> {
+  const counts = new Map<string, number>();
+  for (const conv of conversations) {
+    if (!conv) continue;
+    const access = parseResourceAccess(conv);
+    if (access && isAccessSharedIn(access)) continue;
+    const bucketKey = (conv.project_id || '').trim();
+    counts.set(bucketKey, (counts.get(bucketKey) || 0) + 1);
+  }
+  const saturated = new Set<string>();
+  const threshold = Math.max(1, Math.floor(bucketLimit));
+  for (const [bucketKey, count] of counts.entries()) {
+    if (count >= threshold) {
+      saturated.add(bucketKey);
+    }
+  }
+  return saturated;
+}
+
+/**
  * Reconcile authoritative server conversation IDs against local SQLite:
  * prunes non-draft, non-archived conversations that were deleted on another device
  * so local SQLite stays 1:1 with cloud state and never resurrects deleted chats.
+ *
+ * When `opts.saturatedBuckets` is provided (e.g. a project or unassigned list hit the gateway's
+ * 200-item ceiling), rows in those saturated buckets are preserved instead of erroneously pruned
+ * (explicit local deletions still remove them immediately via `localDb.deleteConversation`).
  */
 export async function pruneDeletedConversationsFromLocalDb(
   authoritativeServerIds: ReadonlySet<string>,
-  preserveIds?: ReadonlySet<string>
+  preserveIds?: ReadonlySet<string>,
+  opts?: { saturatedBuckets?: ReadonlySet<string> }
 ): Promise<string[]> {
   const rows = await localDb.listConversations(false).catch(() => []);
+  const saturatedBuckets = opts?.saturatedBuckets;
   const pruned: string[] = [];
   for (const row of rows) {
     if (!row.id || row.is_draft || isDraftConversationId(row.id) || row.archived) continue;
     if (authoritativeServerIds.has(row.id)) continue;
     if (preserveIds?.has(row.id)) continue;
+    const bucketKey = (row.project_id || '').trim();
+    if (saturatedBuckets?.has(bucketKey)) continue;
     const deleted = await localDb.deleteConversation(row.id).catch(() => false);
     if (deleted) pruned.push(row.id);
   }

@@ -25,6 +25,8 @@ pub mod byollm;
 #[cfg(desktop)]
 pub mod desktop;
 #[cfg(desktop)]
+pub mod gpu_profile;
+#[cfg(desktop)]
 pub mod macos_notifications;
 #[cfg(desktop)]
 pub mod macos_window;
@@ -50,6 +52,7 @@ fn greet(name: &str) -> String {
 
 #[cfg(desktop)]
 pub fn run() {
+    gpu_profile::apply_startup_gpu_optimizations();
     desktop::apply_linux_runtime_optimizations();
     desktop::ensure_linux_desktop_identity();
 
@@ -114,6 +117,7 @@ pub fn run() {
             local_db::local_db_apply_conversation_event,
             local_db::local_db_apply_share_revoked,
             local_db::local_db_purge_revoked_conversation,
+            local_db::local_db_message_bounds,
             byollm::start_openrouter_oauth_loopback,
             byollm::wait_openrouter_oauth_loopback,
             byollm::cancel_openrouter_oauth_loopback,
@@ -176,6 +180,7 @@ pub fn run() {
             workspace::git_log,
             rooms::list_rooms_and_conversations,
             rooms::get_conversation_messages,
+            rooms::get_conversation_messages_page,
             rooms::create_conversation,
             rooms::chat_send_message,
             chat_files::files_upload_bytes,
@@ -336,11 +341,13 @@ pub fn run() {
             local_db::local_db_apply_conversation_event,
             local_db::local_db_apply_share_revoked,
             local_db::local_db_purge_revoked_conversation,
+            local_db::local_db_message_bounds,
             settings_store::get_desktop_settings,
             settings_store::save_desktop_settings,
             settings_store::reset_desktop_settings,
             rooms::list_rooms_and_conversations,
             rooms::get_conversation_messages,
+            rooms::get_conversation_messages_page,
             rooms::create_conversation,
             rooms::chat_send_message,
             chat_files::files_upload_bytes,

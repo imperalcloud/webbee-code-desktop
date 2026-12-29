@@ -1,21 +1,18 @@
-import React, { useState } from 'react';
-import { Check, HelpCircle, Loader2, Send, ShieldCheck, X } from 'lucide-react';
+import React from 'react';
 import {
+  AgentReplyBox as KitAgentReplyBox,
   gateOptions,
-  needsDeviceRelease,
   type ConfirmationGate,
   type DecisionRequestOptions,
   type GateDecision,
 } from '@imperal/ui-kit/work';
 import { api } from '../lib/api';
 import { tx } from '../lib/i18n';
-import { Button, Input } from '@imperal/ui-kit/controls';
 
 /**
  * Answer or wake an agent directly from its card (owner 12-13, gateway 710472f / U816):
  * uses canonical `POST /v1/agents/{session_id}/poke` (`{ reason: "user_poke", text, iid }`),
- * which wakes paused/idle sessions AND injects the reply cleanly, with graceful fallback to
- * legacy `/v1/agent/sessions/{id}/inject` if talking to an older gateway build.
+ * which wakes paused/idle sessions AND injects the reply cleanly.
  */
 export async function pokeAgent(
   sessionId: string,
@@ -34,25 +31,12 @@ export async function pokeAgent(
   if (cleanOwner) payload.owner_id = cleanOwner;
   const cleanProject = typeof projectId === 'string' ? projectId.trim() : '';
   if (cleanProject) payload.project_id = cleanProject;
-  try {
-    const res = await api.gateway<{ ok?: boolean }>(`/v1/agents/${encodeURIComponent(sid)}/poke`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    return Boolean(res?.ok !== false);
-  } catch (err) {
-    const status = (err as { status?: number })?.status;
-    if ((status === 404 || status === 405) && trimmed) {
-      const legacy = await api.gateway<{ ok?: boolean }>(`/v1/agent/sessions/${encodeURIComponent(sid)}/inject`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: trimmed, steer_iid: iid, ...(cleanOwner ? { owner_id: cleanOwner } : {}) }),
-      });
-      return Boolean(legacy?.ok);
-    }
-    throw err;
-  }
+  const res = await api.gateway<{ ok?: boolean }>(`/v1/agents/${encodeURIComponent(sid)}/poke`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return Boolean(res?.ok !== false);
 }
 
 export async function sendToAgent(
@@ -116,17 +100,17 @@ export const AgentReplyBox: React.FC<AgentReplyBoxProps> = ({
   readOnlyReason,
   onAfterReply,
 }) => {
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const effectiveGate = canApprove ? pendingGate ?? null : null;
+  const gateOpts = effectiveGate ? gateOptions(effectiveGate) : [];
+  const resolvedWaitingFor = waitingFor ?? (pendingGate ? 'you' : null);
 
-  const gateOpts = pendingGate ? gateOptions(pendingGate) : [];
-  const resolvedOptions =
-    gateOpts.length > 0
-      ? gateOpts.slice(0, 6)
-      : options && options.length > 0
-        ? options.slice(0, 6)
-        : [];
+  const waitingHeadline =
+    resolvedWaitingFor === 'you'
+      ? tx('remoteSteering.waiting_for_you')
+      : resolvedWaitingFor === 'other_or_reply'
+        ? tx('remoteSteering.waiting_for_reply_or_other')
+        : '';
+
   const resolvedQuestion = (
     question ||
     pendingGate?.summary ||
@@ -135,177 +119,54 @@ export const AgentReplyBox: React.FC<AgentReplyBoxProps> = ({
       : '') ||
     ''
   ).trim();
-  const isGateBusy = Boolean(pendingGate && busyGateId === pendingGate.confirmation_id);
-  const isBusy = busy || isGateBusy;
-  const isPersonOnlyGate = Boolean(pendingGate && needsDeviceRelease(pendingGate));
-  const resolvedWaitingFor = waitingFor ?? (pendingGate ? 'you' : null);
 
-  const decideGate = async (decision: GateDecision, answer?: string) => {
-    if (!pendingGate || !onDecide || !canApprove || isBusy) return;
-    setBusy(true);
-    setNote(null);
-    try {
-      const res = await onDecide(pendingGate.confirmation_id, decision, {
-        actionId: pendingGate.action_id,
-        answer,
-      });
-      if (res.ok) {
-        setText('');
-        setNote({ ok: true, text: tx('agentReplyBox.sent_to_the_agent') });
-        onAfterReply?.();
-      } else if (res.alreadyResolved) {
-        setNote({ ok: true, text: tx('remoteSteering.already_resolved') });
-        onAfterReply?.();
-      } else {
-        setNote({ ok: false, text: res.error || tx('agentReplyBox.the_agent_did_not_take') });
-      }
-    } catch (e) {
-      setNote({
-        ok: false,
-        text: `${tx('agentReplyBox.not_sent')}${e instanceof Error ? e.message : String(e)}`,
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
+  const waitingBanner = resolvedQuestion || waitingHeadline || null;
 
-  const send = async (raw: string) => {
-    if (!canPoke) return;
+  const handleSend = async (raw: string) => {
     const body = raw.trim();
-    if (!body || isBusy) return;
-    if (pendingGate && onDecide && canApprove && gateOpts.length > 0) {
-      await decideGate('answer', body);
-      return;
+    if (!body || !canPoke) return { ok: false };
+    if (effectiveGate && onDecide && gateOpts.length > 0) {
+      const res = await onDecide(effectiveGate.confirmation_id, 'answer', {
+        actionId: effectiveGate.action_id,
+        answer: body,
+      });
+      if (res.ok) return { ok: true, message: tx('agentReplyBox.sent_to_the_agent') };
+      if (res.alreadyResolved) return { ok: true, message: tx('remoteSteering.already_resolved') };
+      return { ok: false, error: res.error || tx('agentReplyBox.the_agent_did_not_take') };
     }
-    setBusy(true);
-    setNote(null);
     try {
       const ok = await sendToAgent(sessionId, body, ownerId, projectId);
-      setNote(
-        ok
-          ? { ok: true, text: tx('agentReplyBox.sent_to_the_agent') }
-          : { ok: false, text: tx('agentReplyBox.the_agent_did_not_take') }
-      );
-      if (ok) {
-        setText('');
-        onAfterReply?.();
-      }
+      return ok
+        ? { ok: true, message: tx('agentReplyBox.sent_to_the_agent') }
+        : { ok: false, error: tx('agentReplyBox.the_agent_did_not_take') };
     } catch (e) {
       const status = (e as { status?: number })?.status;
-      setNote({
+      return {
         ok: false,
-        text:
+        error:
           status === 403 || status === 404
             ? tx('agentReplyBox.this_agent_does_not_take')
             : tx('agentReplyBox.not_sent') + (e instanceof Error ? e.message : String(e)),
-      });
-    } finally {
-      setBusy(false);
+      };
     }
   };
 
   return (
-    <div className="flex flex-col gap-2 min-w-0" data-testid="agent-reply-box" onClick={(e) => e.stopPropagation()}>
-      {(resolvedQuestion || resolvedWaitingFor) && (
-        <div className="agent-question-card p-2.5 flex flex-col gap-1.5" data-testid="agent-question-card">
-          {resolvedWaitingFor && (
-            <div className="flex items-center gap-1.5 text-2xs font-medium text-muted">
-              {resolvedWaitingFor === 'you' ? (
-                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-              ) : (
-                <HelpCircle className="h-3.5 w-3.5 shrink-0" />
-              )}
-              <span>
-                {resolvedWaitingFor === 'you'
-                  ? tx('remoteSteering.waiting_for_you')
-                  : tx('remoteSteering.waiting_for_reply_or_other')}
-              </span>
-            </div>
-          )}
-          {resolvedQuestion && (
-            <div className="text-xs text-body leading-snug break-words">{resolvedQuestion}</div>
-          )}
-        </div>
-      )}
-
-      {pendingGate && onDecide && canApprove && resolvedOptions.length === 0 && (
-        <div className="flex flex-wrap gap-1.5" data-testid="agent-gate-actions">
-          <Button
-            size="xs"
-            variant="primary"
-            disabled={isBusy || (isPersonOnlyGate && !canReleaseHere)}
-            onClick={() => void decideGate('approve')}
-            leading={<Check className="h-3 w-3" />}
-          >
-            {tx('chat.confirm_allow')}
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost-danger"
-            disabled={isBusy}
-            onClick={() => void decideGate('reject')}
-            leading={<X className="h-3 w-3" />}
-          >
-            {tx('chat.confirm_deny')}
-          </Button>
-        </div>
-      )}
-
-      {resolvedOptions.length > 0 && (pendingGate ? canApprove : canPoke) && (
-        <div className="flex flex-wrap gap-1.5" data-testid="agent-real-options">
-          {resolvedOptions.map((opt) => (
-            <Button
-              key={opt}
-              size="xs"
-              variant="secondary"
-              disabled={isBusy}
-              onClick={() =>
-                pendingGate && onDecide
-                  ? void decideGate('answer', opt)
-                  : void send(opt)
-              }
-              title={tx('agentReplyBox.answer_the_agent', { q: opt })}
-            >
-              {opt}
-            </Button>
-          ))}
-        </div>
-      )}
-
-      {canPoke ? (
-        <div className="flex items-center gap-1.5 min-w-0">
-          <Input
-            type="text"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void send(text);
-            }}
-            placeholder={tx('agentReplyBox.your_answer_to_the_agent')}
-            size="sm"
-            className="flex-1 min-w-0"
-          />
-          <Button
-            variant="primary"
-            disabled={isBusy || !text.trim()}
-            onClick={() => void send(text)}
-            title={tx('agentReplyBox.send_to_the_agent')}
-            size="xs"
-            className="border shrink-0"
-          >
-            {isBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
-            {tx('agentReplyBox.answer')}
-          </Button>
-        </div>
-      ) : (
-        <div
-          data-testid="agent-reply-readonly"
-          className="text-2xs text-muted px-2 py-1.5 surface border"
-        >
-          {readOnlyReason || tx('agentReplyBox.this_agent_does_not_take')}
-        </div>
-      )}
-      {note && <div className={`text-2xs ${note.ok ? 'text-success' : 'text-danger'}`}>{note.text}</div>}
-    </div>
+    <KitAgentReplyBox
+      sessionId={sessionId}
+      waitingFor={waitingBanner}
+      options={effectiveGate ? gateOpts : options}
+      pendingGate={effectiveGate}
+      onDecideGate={effectiveGate && onDecide ? onDecide : undefined}
+      canReleaseHere={canReleaseHere}
+      busy={Boolean(effectiveGate && busyGateId === effectiveGate.confirmation_id)}
+      readOnly={!canPoke}
+      readOnlyReason={readOnlyReason || tx('agentReplyBox.this_agent_does_not_take')}
+      placeholder={tx('agentReplyBox.your_answer_to_the_agent')}
+      sendLabel={tx('agentReplyBox.answer')}
+      onSend={handleSend}
+      onSent={onAfterReply}
+      testId="agent-reply-box"
+    />
   );
 };

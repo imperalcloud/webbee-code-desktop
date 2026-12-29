@@ -475,5 +475,77 @@ describe('localFirstSync queue, coalescing, overlays, and background promotion',
     expect(remaining.some((e) => e.payload.kind === 'conv_create')).toBe(false);
     expect(isConversationCreateTracked('draft-ext-1')).toBe(true);
   });
+
+  it('keeps post-delete tombstones after DELETE completes so stale GET/SSE snapshots never resurrect deleted chats, and clears on 403 reject', async () => {
+    stopWorker = startLocalMutationWorker(
+      async (entry) => {
+        if (entry.payload.kind === 'conv_delete' && entry.payload.convId === 'c_forbidden') {
+          return { status: 'reject', error: '403 Forbidden', forbidden: true };
+        }
+        return { status: 'done' };
+      },
+      () => () => {},
+      () => 'online'
+    );
+
+    enqueueLocalMutation({ kind: 'conv_delete', convId: 'c_dup_1' });
+    enqueueLocalMutation({ kind: 'conv_delete', convId: 'c_forbidden' });
+    await triggerLocalMutationDrain();
+
+    // Queue is completely drained
+    expect(listLocalMutations()).toHaveLength(0);
+
+    // Stale GET /v1/conversations arriving right after DELETE still cannot resurrect c_dup_1,
+    // while c_forbidden (rejected by server) is no longer hidden.
+    const overlaid = applyPendingConversationOverlays([
+      { id: 'c_dup_1', title: 'Deleted Duplicate', pinned: false, project_id: 'p1' },
+      { id: 'c_forbidden', title: 'Shared Chat', pinned: false, project_id: 'p1' },
+      { id: 'c_alive', title: 'Active Chat', pinned: false, project_id: 'p1' },
+    ]);
+    expect(overlaid.map((c) => c.id)).toEqual(['c_forbidden', 'c_alive']);
+  });
+
+  it('honors retryAfterMs backoff on HTTP 429 during bulk deletes and resumes draining automatically', async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const deletedIds: string[] = [];
+
+      stopWorker = startLocalMutationWorker(
+        async (entry) => {
+          calls += 1;
+          if (entry.payload.kind === 'conv_delete') {
+            if (calls === 2) {
+              return { status: 'retry', error: 'API Error [429]: Too Many Requests', retryAfterMs: 120 };
+            }
+            deletedIds.push(entry.payload.convId);
+          }
+          return { status: 'done' };
+        },
+        () => () => {},
+        () => 'online'
+      );
+
+      enqueueLocalMutation({ kind: 'conv_delete', convId: 'c_bulk_1' });
+      enqueueLocalMutation({ kind: 'conv_delete', convId: 'c_bulk_2' });
+      enqueueLocalMutation({ kind: 'conv_delete', convId: 'c_bulk_3' });
+
+      // Flush initial microtask drain: c_bulk_1 succeeds, c_bulk_2 hits 429 and schedules 120ms backoff
+      await vi.advanceTimersByTimeAsync(10);
+      expect(deletedIds).toEqual(['c_bulk_1']);
+      expect(listLocalMutations()).toHaveLength(2);
+
+      // Calling triggerLocalMutationDrain during backoff window does not hammer the gateway
+      await triggerLocalMutationDrain();
+      expect(calls).toBe(2);
+
+      // Once Retry-After elapses, scheduled timer resumes and drains the remaining deletes
+      await vi.advanceTimersByTimeAsync(150);
+      expect(deletedIds).toEqual(['c_bulk_1', 'c_bulk_2', 'c_bulk_3']);
+      expect(listLocalMutations()).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 

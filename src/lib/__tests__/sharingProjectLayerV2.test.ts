@@ -6,6 +6,7 @@ import {
   applyMemoryAccessMode,
   defaultMemoryAccessForShare,
   enforceMemoryAccessInvariants,
+  extractAgentMemoryPolicyResponse,
   extractShareMemoryAccessPolicy,
   isValidRepoKey,
   makePresetMemoryAccessPolicy,
@@ -175,6 +176,51 @@ describe('sharing-project-layer-spec-v2 — MemoryAccessPolicy (§2.1, §2.4, §
       repo_keys: [],
       allow_write_project_memory: false,
     });
+  });
+
+  it('extracts canonical memory_access from Gateway GET/PATCH /v1/agent/sessions/{id}/memory-policy responses', () => {
+    // Canonical Gateway AgentMemoryPolicyResponse shape (app/agent_sessions/remote_router.py)
+    expect(
+      extractAgentMemoryPolicyResponse({
+        ok: true,
+        session_id: 'marathon-imp_u_owner-rabc',
+        owner_id: 'imp_u_owner',
+        memory_access: {
+          mode: 'full_read',
+          share_project_memory: true,
+          share_project_repos: true,
+          share_personal_memory: true,
+          repo_keys: [],
+          allow_write_project_memory: true,
+        },
+        source: 'vault',
+      })
+    ).toEqual({
+      mode: 'full_read',
+      share_project_memory: true,
+      share_project_repos: true,
+      share_personal_memory: true,
+      repo_keys: [],
+      allow_write_project_memory: true,
+    });
+
+    // Legacy / wrapped shapes and flat shape remain supported
+    expect(
+      extractAgentMemoryPolicyResponse({
+        memory_policy: { mode: 'selected_repos', repo_keys: ['repo-a'] },
+      })
+    ).toEqual({
+      mode: 'selected_repos',
+      share_project_memory: true,
+      share_project_repos: true,
+      share_personal_memory: false,
+      repo_keys: ['repo-a'],
+      allow_write_project_memory: false,
+    });
+
+    expect(extractAgentMemoryPolicyResponse({ policy: { mode: 'project_only' } }).mode).toBe('project_only');
+    expect(extractAgentMemoryPolicyResponse({ mode: 'full_read' }).share_personal_memory).toBe(true);
+    expect(extractAgentMemoryPolicyResponse(null).mode).toBe('none');
   });
 });
 

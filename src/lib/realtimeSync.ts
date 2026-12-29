@@ -36,8 +36,14 @@ import {
 import {
   applyPendingConversationOverlays,
   clearLocalMutations,
+  getDeletedConversationTombstones,
   setLocalMutationOwner,
 } from './localFirstSync';
+import {
+  hydratePersistedSessionMetrics,
+  resetPersistedSessionMetricsCache,
+} from './sessionMetrics';
+import { resetOrchestraRoomsCache } from './orchestraRooms';
 
 export type HydratedConversation = ReturnType<typeof localConversationToUi>;
 
@@ -495,7 +501,10 @@ export class RealtimeSyncController {
 
     const snapshot = await localDb.bootstrap(includeArchived);
     await hydrateOutboxFromLocalDb(snapshot.outbox);
-    this.emitConversations(snapshot.conversations.map(localConversationToUi));
+    await hydratePersistedSessionMetrics().catch(() => 0);
+    this.emitConversations(
+      applyPendingConversationOverlays(snapshot.conversations.map(localConversationToUi))
+    );
 
     if (isTauriEnvironment()) {
       await this.startListening();
@@ -583,6 +592,8 @@ export class RealtimeSyncController {
     setOutboxOwner(null);
     clearLocalMutations();
     setLocalMutationOwner(null);
+    resetPersistedSessionMetricsCache();
+    resetOrchestraRoomsCache();
     await localDb.wipeCurrentUser().catch(() => false);
     setLocalDbFallbackUserId(null);
     this.userId = null;
@@ -605,6 +616,11 @@ export class RealtimeSyncController {
     const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
     if (!action) return;
 
+    const cid = asString(data.conversation_id || (data.conversation as Record<string, unknown> | undefined)?.id);
+    if (cid && action !== 'conversation.deleted' && getDeletedConversationTombstones().has(cid)) {
+      return;
+    }
+
     await localDb.applyConversationEvent(
       action,
       data,
@@ -612,7 +628,6 @@ export class RealtimeSyncController {
       payload.event_id ?? null
     );
 
-    const cid = asString(data.conversation_id || (data.conversation as Record<string, unknown> | undefined)?.id);
     if (action === 'conversation.deleted' && cid && cid === this.activeConversationId) {
       await this.deactivateRevokedConversation(cid, 'conversation_deleted', false);
     }

@@ -7,6 +7,7 @@ import {
   HOST_KEY_CHANGED,
   connectionErrorText,
   listServerConnections,
+  loadCachedServerConnections,
   SERVER_TRAY_ACTION_EVENT,
   takeServerTrayAction,
   removeServerConnection,
@@ -59,10 +60,29 @@ export const ServerConnections: React.FC = () => {
         setItems(res.items);
       }
     } catch {
+      const cached = await loadCachedServerConnections().catch(() => []);
+      if (cached.length > 0) {
+        setItems((prev) => (prev.length > 0 ? prev : cached));
+      }
       setError(tx('serverConnections.could_not_load_your_servers'));
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadCachedServerConnections()
+      .then((cached) => {
+        if (!cancelled && cached.length > 0) {
+          setItems((prev) => (prev.length > 0 ? prev : cached));
+          setLoading(false);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {

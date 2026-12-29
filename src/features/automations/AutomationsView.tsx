@@ -7,7 +7,13 @@ import type { AutomationItem } from '@imperal/ui-kit/work';
 import { tx } from '../../lib/i18n';
 import { Button } from '@imperal/ui-kit/controls';
 
-import { extractAutomationsList } from '../../lib/projectRoutines';
+import {
+  extractAutomationsList,
+  loadCachedRoutines,
+  removeCachedRoutine,
+  saveCachedRoutines,
+  updateCachedRoutineStatus,
+} from '../../lib/projectRoutines';
 
 interface AutomationsViewProps {
   onOpenConversation?: () => void;
@@ -47,10 +53,17 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
             tx('automationsView.service_unavailable_connect_to_imperal', { error: obj.error }),
         });
       } else {
-        setItems(parseAutomationsPayload(raw));
+        const parsed = parseAutomationsPayload(raw);
+        setItems(parsed);
+        void saveCachedRoutines(parsed).catch(() => 0);
       }
     } catch (err) {
-      setItems([]);
+      const cached = await loadCachedRoutines().catch(() => []);
+      if (cached.length > 0) {
+        setItems((prev) => (prev.length > 0 ? prev : cached));
+      } else {
+        setItems([]);
+      }
       setStatusNote({
         kind: 'error',
         text: err instanceof Error ? err.message : String(err),
@@ -59,6 +72,21 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
       setLoading(false);
     }
   }, [locale]);
+
+  useEffect(() => {
+    if (isPreviewRuntime()) return;
+    let cancelled = false;
+    void loadCachedRoutines()
+      .then((cached) => {
+        if (!cancelled && cached.length > 0) {
+          setItems((prev) => (prev.length > 0 ? prev : cached));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     void fetchAutomations();
@@ -78,11 +106,13 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
       } else {
         await api.pauseAutomation(item.id);
       }
+      const nextStatus = isPaused ? 'active' : 'paused';
       setItems((prev) =>
         prev.map((a) =>
-          a.id === item.id ? { ...a, status: isPaused ? 'active' : 'paused' } : a
+          a.id === item.id ? { ...a, status: nextStatus } : a
         )
       );
+      void updateCachedRoutineStatus(item.id, nextStatus).catch(() => {});
     } catch (err) {
       setStatusNote({
         kind: 'error',
@@ -104,6 +134,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({ onOpenConversa
       }
       setItems((prev) => prev.filter((a) => a.id !== id));
       setConfirmDeleteId(null);
+      void removeCachedRoutine(id).catch(() => {});
     } catch (err) {
       setStatusNote({
         kind: 'error',

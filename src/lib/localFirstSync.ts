@@ -108,7 +108,7 @@ export interface LocalMutationEntry {
 
 export type LocalMutationExecResult =
   | { status: 'done'; promotedId?: string; promotedTitle?: string | null; promotedEntity?: unknown }
-  | { status: 'retry'; error?: string }
+  | { status: 'retry'; error?: string; retryAfterMs?: number }
   | { status: 'reject'; error: string; forbidden?: boolean };
 
 export interface LocalMutationIdPromotion {
@@ -130,15 +130,102 @@ export type LocalMutationExecutor = (
 ) => Promise<LocalMutationExecResult>;
 
 const STORAGE_KEY = 'webbee_desktop_local_mutations_v1';
-const MAX_ENTRIES = 400;
+const MAX_ENTRIES = 5000;
 const MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 const MAX_NON_IDEMPOTENT_CREATE_ATTEMPTS = 3;
+const POST_DELETE_TOMBSTONE_TTL_MS = 60_000;
 
 let activeOwner: string | null = null;
 let workerStarted = false;
 let activeDrainPromise: Promise<void> | null = null;
 let activeExecutor: LocalMutationExecutor | null = null;
 let activeConnectivityGetter: (() => string) | null = null;
+let retryNotBeforeMs = 0;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+// Post-delete tombstone window per account owner so an in-flight GET /v1/conversations or stale SSE frame
+// arriving right after a DELETE finishes can NEVER resurrect a locally deleted chat/project/routine.
+type TombstoneEntity = 'conversation' | 'project' | 'routine';
+const recentlyDeletedTombstones = new Map<string, Map<string, number>>();
+
+function tombstoneKey(owner: string, entity: TombstoneEntity): string {
+  return `${owner}::${entity}`;
+}
+
+function recordPostDeleteTombstone(entity: TombstoneEntity, id: string, ttlMs = POST_DELETE_TOMBSTONE_TTL_MS): void {
+  const cleanId = id.trim();
+  if (!activeOwner || !cleanId) return;
+  const key = tombstoneKey(activeOwner, entity);
+  let bucket = recentlyDeletedTombstones.get(key);
+  if (!bucket) {
+    bucket = new Map<string, number>();
+    recentlyDeletedTombstones.set(key, bucket);
+  }
+  bucket.set(cleanId, Date.now() + ttlMs);
+}
+
+function collectActiveTombstones(entity: TombstoneEntity): Set<string> {
+  const out = new Set<string>();
+  if (!activeOwner) return out;
+  const key = tombstoneKey(activeOwner, entity);
+  const bucket = recentlyDeletedTombstones.get(key);
+  if (!bucket || bucket.size === 0) return out;
+  const now = Date.now();
+  for (const [id, expiresAt] of bucket.entries()) {
+    if (expiresAt > now) {
+      out.add(id);
+    } else {
+      bucket.delete(id);
+    }
+  }
+  if (bucket.size === 0) {
+    recentlyDeletedTombstones.delete(key);
+  }
+  return out;
+}
+
+function clearPostDeleteTombstone(entity: TombstoneEntity, id: string): void {
+  const cleanId = id.trim();
+  if (!activeOwner || !cleanId) return;
+  const key = tombstoneKey(activeOwner, entity);
+  const bucket = recentlyDeletedTombstones.get(key);
+  if (!bucket) return;
+  bucket.delete(cleanId);
+  if (bucket.size === 0) {
+    recentlyDeletedTombstones.delete(key);
+  }
+}
+
+function clearRetryBackoff(): void {
+  retryNotBeforeMs = 0;
+  if (retryTimer !== null) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+}
+
+function scheduleRetryDrain(delayMs: number): void {
+  const bounded = Math.max(50, Math.min(Math.round(delayMs), 120_000));
+  retryNotBeforeMs = Date.now() + bounded;
+  if (retryTimer !== null) {
+    clearTimeout(retryTimer);
+  }
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    retryNotBeforeMs = 0;
+    void triggerLocalMutationDrain();
+  }, bounded);
+}
+
+function clearTombstonesForOwner(owner: string | null): void {
+  if (!owner) {
+    recentlyDeletedTombstones.clear();
+    return;
+  }
+  for (const entity of ['conversation', 'project', 'routine'] as const) {
+    recentlyDeletedTombstones.delete(tombstoneKey(owner, entity));
+  }
+}
 
 // Authoritative in-memory mirror of the mutation queue (synced per window.localStorage instance).
 // Prevents WebKit QuotaExceededError (e.g. when localStorage hits 5 MB) from silently failing
@@ -316,6 +403,7 @@ function writeOwn(own: LocalMutationEntry[]): void {
 export function setLocalMutationOwner(ownerId: string | null): void {
   const clean = (ownerId || '').trim() || null;
   if (activeOwner !== clean) {
+    clearRetryBackoff();
     resolvedIdMap.clear();
     settledCreateTempIds.clear();
     for (const [k, resolve] of inFlightResolvers.entries()) {
@@ -336,6 +424,8 @@ export function getLocalMutationOwner(): string | null {
 }
 
 export function clearLocalMutations(): void {
+  clearRetryBackoff();
+  clearTombstonesForOwner(activeOwner);
   if (activeOwner) {
     writeOwn([]);
   } else {
@@ -661,6 +751,7 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
         )
     );
   } else if (payload.kind === 'conv_delete') {
+    recordPostDeleteTombstone('conversation', payload.convId);
     const unsentCreate = own.find(
       (e) =>
         e.id !== inFlightEntryId &&
@@ -735,6 +826,7 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
         )
     );
   } else if (payload.kind === 'project_delete') {
+    recordPostDeleteTombstone('project', payload.projectId);
     const unsentCreate = own.find(
       (e) =>
         e.id !== inFlightEntryId &&
@@ -800,6 +892,7 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
         )
     );
   } else if (payload.kind === 'routine_delete') {
+    recordPostDeleteTombstone('routine', payload.automationId);
     const unsentCreate = own.find(
       (e) =>
         e.id !== inFlightEntryId &&
@@ -858,6 +951,7 @@ function bumpEntryAttempts(entryId: string): void {
 export async function triggerLocalMutationDrain(): Promise<void> {
   if (!activeExecutor || !activeOwner) return;
   if (activeConnectivityGetter && activeConnectivityGetter() !== 'online') return;
+  if (retryNotBeforeMs > Date.now()) return;
   if (activeDrainPromise) {
     return activeDrainPromise;
   }
@@ -914,7 +1008,10 @@ export async function triggerLocalMutationDrain(): Promise<void> {
             });
             continue;
           }
-          // Stop draining until next online event, interval tick, or explicit retry
+          if (typeof res.retryAfterMs === 'number' && Number.isFinite(res.retryAfterMs) && res.retryAfterMs > 0) {
+            scheduleRetryDrain(res.retryAfterMs);
+          }
+          // Stop draining until next online event, backoff timer, interval tick, or explicit retry
           break;
         }
 
@@ -922,6 +1019,16 @@ export async function triggerLocalMutationDrain(): Promise<void> {
           settledCreateTempIds.add(createTempId);
         }
         removeEntryById(entry.id);
+
+        if (res.status === 'done') {
+          if (entry.payload.kind === 'conv_delete') {
+            recordPostDeleteTombstone('conversation', entry.payload.convId);
+          } else if (entry.payload.kind === 'project_delete') {
+            recordPostDeleteTombstone('project', entry.payload.projectId);
+          } else if (entry.payload.kind === 'routine_delete') {
+            recordPostDeleteTombstone('routine', entry.payload.automationId);
+          }
+        }
 
         if (res.status === 'done' && res.promotedId) {
           if (entry.payload.kind === 'conv_create') {
@@ -953,6 +1060,13 @@ export async function triggerLocalMutationDrain(): Promise<void> {
             });
           }
         } else if (res.status === 'reject') {
+          if (entry.payload.kind === 'conv_delete') {
+            clearPostDeleteTombstone('conversation', entry.payload.convId);
+          } else if (entry.payload.kind === 'project_delete') {
+            clearPostDeleteTombstone('project', entry.payload.projectId);
+          } else if (entry.payload.kind === 'routine_delete') {
+            clearPostDeleteTombstone('routine', entry.payload.automationId);
+          }
           notifyRejection({
             entry,
             error: res.error,
@@ -996,6 +1110,7 @@ export function startLocalMutationWorker(
   return () => {
     unsub();
     clearInterval(timer);
+    clearRetryBackoff();
     workerStarted = false;
     activeExecutor = null;
     activeConnectivityGetter = null;
@@ -1017,7 +1132,7 @@ export function getPendingLocalConversationIds(): Set<string> {
 }
 
 export function getDeletedConversationTombstones(): Set<string> {
-  const out = new Set<string>();
+  const out = collectActiveTombstones('conversation');
   for (const e of readOwn()) {
     if (e.payload.kind === 'conv_delete') out.add(e.payload.convId);
   }
@@ -1037,9 +1152,10 @@ export function applyPendingConversationOverlays<
   opts?: { preserveFrom?: readonly T[] }
 ): T[] {
   const queue = readOwn();
-  if (queue.length === 0) return [...incoming];
+  const activeTombstones = collectActiveTombstones('conversation');
+  if (queue.length === 0 && activeTombstones.size === 0) return [...incoming];
 
-  const deleted = new Set<string>();
+  const deleted = new Set<string>(activeTombstones);
   const renames = new Map<string, string>();
   const pins = new Map<string, boolean>();
   const projects = new Map<string, string | null>();
@@ -1113,9 +1229,10 @@ export function applyPendingProjectOverlays<
   opts?: { preserveFrom?: readonly T[] }
 ): T[] {
   const queue = readOwn();
-  if (queue.length === 0) return [...incoming];
+  const activeTombstones = collectActiveTombstones('project');
+  if (queue.length === 0 && activeTombstones.size === 0) return [...incoming];
 
-  const deleted = new Set<string>();
+  const deleted = new Set<string>(activeTombstones);
   const renames = new Map<string, string>();
   const pendingCreates = new Set<string>();
 
@@ -1164,9 +1281,10 @@ export function applyPendingRoutineOverlays<T extends Record<string, unknown>>(
   opts?: { preserveFrom?: readonly T[] }
 ): T[] {
   const queue = readOwn();
-  if (queue.length === 0) return [...incoming];
+  const activeTombstones = collectActiveTombstones('routine');
+  if (queue.length === 0 && activeTombstones.size === 0) return [...incoming];
 
-  const deleted = new Set<string>();
+  const deleted = new Set<string>(activeTombstones);
   const statuses = new Map<string, 'active' | 'paused'>();
   const pendingCreates = new Set<string>();
 

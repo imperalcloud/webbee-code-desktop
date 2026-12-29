@@ -9,8 +9,8 @@ import { api } from '../lib/api';
 import { invokeCommand, isTauriEnvironment } from '../lib/bridge';
 import {
   enforceMemoryAccessInvariants,
+  extractAgentMemoryPolicyResponse,
   makePresetMemoryAccessPolicy,
-  normalizeMemoryAccessPolicy,
   validateMemoryAccessPolicy,
   type MemoryAccessPolicy,
 } from '../lib/memoryAccessPolicy';
@@ -102,15 +102,7 @@ export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[] }
     const fetchPolicy: Promise<MemoryAccessPolicy> = isTauriEnvironment()
       ? invokeCommand<Record<string, unknown>>('get_agent_memory_policy', {
           session_id: cloudSessionId,
-        }).then((raw) => {
-          const inner =
-            raw && typeof raw === 'object' && raw.memory_policy && typeof raw.memory_policy === 'object'
-              ? raw.memory_policy
-              : raw && typeof raw === 'object' && raw.policy && typeof raw.policy === 'object'
-                ? raw.policy
-                : raw;
-          return normalizeMemoryAccessPolicy(inner);
-        })
+        }).then((raw) => extractAgentMemoryPolicyResponse(raw))
       : api.getAgentMemoryPolicy(cloudSessionId).then((res) => res.policy);
 
     void fetchPolicy
@@ -154,15 +146,7 @@ export const AgentAccessPanel: React.FC<{ agentId: string; agentIds?: string[] }
         ? await invokeCommand<Record<string, unknown>>('update_agent_memory_policy', {
             session_id: cloudSessionId,
             policy: normalized,
-          }).then((raw) => {
-            const inner =
-              raw && typeof raw === 'object' && raw.memory_policy && typeof raw.memory_policy === 'object'
-                ? raw.memory_policy
-                : raw && typeof raw === 'object' && raw.policy && typeof raw.policy === 'object'
-                  ? raw.policy
-                  : raw;
-            return normalizeMemoryAccessPolicy(inner);
-          })
+          }).then((raw) => extractAgentMemoryPolicyResponse(raw))
         : await api.updateAgentMemoryPolicy(cloudSessionId, normalized).then((res) => {
             if (!res.ok) {
               throw new Error(res.error || tx('agentAccessPanel.memory_policy_save_failed'));

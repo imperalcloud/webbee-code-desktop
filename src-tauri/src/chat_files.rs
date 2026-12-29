@@ -7,10 +7,6 @@
 // - GET    /v1/files/{id}/content    (download bytes as base64)
 // - POST   /v1/files/{id}/signed-url (short-lived signed download URL)
 // - DELETE /v1/files/{id}            (delete file)
-//
-// Soft fallback: while the gateway returns 404/405/501 on `/v1/files`,
-// uploads transparently fall back to legacy `/v1/extensions/file-reader/call`
-// (`receive_files`) and return a normalized `FileRef` with `mode = "legacy"`.
 
 use crate::gateway::{
     b64_decode, b64_encode, http_client as build_http_client,

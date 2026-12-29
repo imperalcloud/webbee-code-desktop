@@ -105,6 +105,17 @@ pub struct ConversationMessage {
     pub raw: Option<Value>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ConversationMessagesPage {
+    pub messages: Vec<ConversationMessage>,
+    #[serde(default)]
+    pub has_more: bool,
+    #[serde(default)]
+    pub next_before_seq: Option<i64>,
+    #[serde(default)]
+    pub last_seq: Option<i64>,
+}
+
 /// Epoch milliseconds -> "YYYY-MM-DDTHH:MM:SS.mmmZ" (UTC), without a date library (civil-from-days).
 pub fn epoch_ms_to_iso(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
@@ -443,6 +454,88 @@ pub fn group_conversations_into_rooms(conversations: Vec<ConversationSummary>) -
     rooms_map.into_values().collect()
 }
 
+/// Builds canonical query parameters for `GET /v1/conversations` per gateway OpenAPI contract:
+/// - `limit` clamped to `1..=200` (gateway hard ceiling `le=200`)
+/// - `project_id`: `Some("")` fetches unassigned/general chats outside any project;
+///   `Some(pid)` fetches that specific project's chats; `None` fetches across all buckets.
+pub fn build_list_conversations_query(
+    limit: u32,
+    project_id: Option<&str>,
+    include_archived: bool,
+) -> Vec<(&'static str, String)> {
+    let lim = limit.clamp(1, 200);
+    let mut params: Vec<(&'static str, String)> = vec![("limit", lim.to_string())];
+    if include_archived {
+        params.push(("include_archived", "true".to_string()));
+    }
+    if let Some(pid) = project_id {
+        let trimmed = pid.trim();
+        if trimmed.is_empty() {
+            params.push(("project_id", String::new()));
+        } else if trimmed.len() <= 64
+            && trimmed
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            params.push(("project_id", trimmed.to_string()));
+        }
+    }
+    params
+}
+
+/// Merges conversation buckets (primary top-N, unassigned `project_id=''`, per-project buckets,
+/// and incoming shared chats) with deterministic deduplication by `id` and newest-first ordering.
+pub fn merge_conversation_buckets(
+    buckets: Vec<Vec<ConversationSummary>>,
+) -> Vec<ConversationSummary> {
+    let mut merged: Vec<ConversationSummary> = Vec::new();
+    let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for bucket in buckets {
+        for conv in bucket {
+            if seen_ids.insert(conv.id.clone()) {
+                merged.push(conv);
+            }
+        }
+    }
+    merged.sort_by(|a, b| {
+        let b_ts = b.updated_at.as_deref().unwrap_or("");
+        let a_ts = a.updated_at.as_deref().unwrap_or("");
+        b_ts.cmp(a_ts).then_with(|| a.id.cmp(&b.id))
+    });
+    merged
+}
+
+fn extract_conversations_array(raw: &Value) -> Vec<Value> {
+    raw.as_array()
+        .or_else(|| raw.get("conversations").and_then(|v| v.as_array()))
+        .or_else(|| raw.get("items").and_then(|v| v.as_array()))
+        .or_else(|| raw.get("data").and_then(|v| v.as_array()))
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn is_incoming_shared_project(proj: &ChatProject) -> bool {
+    if proj
+        .direction
+        .as_deref()
+        .map(|d| d.eq_ignore_ascii_case("incoming"))
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    if let Some(kind) = proj
+        .access
+        .as_ref()
+        .and_then(|a| a.get("kind"))
+        .and_then(|v| v.as_str())
+    {
+        if kind.eq_ignore_ascii_case("shared_in") || kind.eq_ignore_ascii_case("incoming") {
+            return true;
+        }
+    }
+    false
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn list_rooms_and_conversations(
     gateway_url: Option<String>,
@@ -451,10 +544,14 @@ pub async fn list_rooms_and_conversations(
     let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
     let client = build_http_client()?;
     let lim = limit.unwrap_or(200).clamp(1, 200);
-    let url = format!("{}/v1/conversations?limit={}", gw, lim);
+    let base_url = format!("{}/v1/conversations", gw);
+    let primary_params = build_list_conversations_query(lim, None, false);
 
     let resp = crate::gateway::send_authed_infallible(&gw, || {
-        client.get(&url).header("Accept", "application/json")
+        client
+            .get(&base_url)
+            .query(&primary_params)
+            .header("Accept", "application/json")
     })
     .await
     .map_err(|e| format!("Failed to fetch conversations: {}", e))?;
@@ -464,40 +561,124 @@ pub async fn list_rooms_and_conversations(
     }
 
     let raw: Value = resp.json().await.map_err(|e| e.to_string())?;
-    let arr = raw
-        .as_array()
-        .or_else(|| raw.get("conversations").and_then(|v| v.as_array()))
-        .or_else(|| raw.get("items").and_then(|v| v.as_array()))
-        .or_else(|| raw.get("data").and_then(|v| v.as_array()))
-        .cloned()
-        .unwrap_or_default();
+    let arr = extract_conversations_array(&raw);
+    let primary_saturated = arr.len() >= lim as usize;
+    let primary_parsed: Vec<ConversationSummary> = arr.iter().filter_map(parse_conversation).collect();
 
-    let mut parsed: Vec<ConversationSummary> = arr.iter().filter_map(parse_conversation).collect();
+    let mut all_buckets: Vec<Vec<ConversationSummary>> = vec![primary_parsed];
+
+    // Gateway caps GET /v1/conversations at limit<=200. When the global top-N bucket is saturated
+    // (for instance, one busy project holds hundreds of chats), fetch the unassigned bucket
+    // (`project_id=''`) AND each own project's bucket (`project_id={id}`) so regular standalone
+    // chats and other projects are never crowded out of Desktop.
+    if primary_saturated {
+        let unassigned_params = build_list_conversations_query(lim, Some(""), false);
+        if let Ok(unassigned_resp) = crate::gateway::send_authed_infallible(&gw, || {
+            client
+                .get(&base_url)
+                .query(&unassigned_params)
+                .header("Accept", "application/json")
+        })
+        .await
+        {
+            if unassigned_resp.status().is_success() {
+                if let Ok(unassigned_raw) = unassigned_resp.json::<Value>().await {
+                    let unassigned_arr = extract_conversations_array(&unassigned_raw);
+                    let unassigned_parsed: Vec<ConversationSummary> = unassigned_arr
+                        .iter()
+                        .filter_map(parse_conversation)
+                        .collect();
+                    all_buckets.push(unassigned_parsed);
+                }
+            }
+        }
+
+        let projects_url = format!("{}/v1/chat/projects", gw);
+        if let Ok(proj_resp) = crate::gateway::send_authed_infallible(&gw, || {
+            client
+                .get(&projects_url)
+                .query(&[("include_archived", "false")])
+                .header("Accept", "application/json")
+        })
+        .await
+        {
+            if proj_resp.status().is_success() {
+                if let Ok(proj_raw) = proj_resp.json::<Value>().await {
+                    let raw_projects = proj_raw
+                        .get("projects")
+                        .and_then(|v| v.as_array())
+                        .or_else(|| proj_raw.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    let own_project_ids: Vec<String> = raw_projects
+                        .iter()
+                        .filter_map(parse_chat_project)
+                        .filter(|p| !p.archived && !is_incoming_shared_project(p))
+                        .map(|p| p.id)
+                        .take(40)
+                        .collect();
+
+                    for pid in own_project_ids {
+                        let proj_params = build_list_conversations_query(lim, Some(&pid), false);
+                        let bucket_resp = match crate::gateway::send_authed_infallible(&gw, || {
+                            client
+                                .get(&base_url)
+                                .query(&proj_params)
+                                .header("Accept", "application/json")
+                        })
+                        .await
+                        {
+                            Ok(r) => r,
+                            Err(_) => continue,
+                        };
+                        if bucket_resp.status().as_u16() == 429 {
+                            // Stop fan-out gracefully on rate limit; keep already collected buckets.
+                            break;
+                        }
+                        if !bucket_resp.status().is_success() {
+                            continue;
+                        }
+                        if let Ok(bucket_raw) = bucket_resp.json::<Value>().await {
+                            let bucket_arr = extract_conversations_array(&bucket_raw);
+                            let bucket_parsed: Vec<ConversationSummary> = bucket_arr
+                                .iter()
+                                .filter_map(parse_conversation)
+                                .map(|mut c| {
+                                    if c.project_id.is_none() {
+                                        c.project_id = Some(pid.clone());
+                                    }
+                                    c
+                                })
+                                .collect();
+                            all_buckets.push(bucket_parsed);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     // Also include incoming shared conversations (individual chats, shared-project chats, and
     // account-scoped shares) from GET /v1/conversations/shared (gateway aab2116).
-    let shared_url = format!("{}/v1/conversations/shared?limit={}", gw, lim);
+    let shared_url = format!("{}/v1/conversations/shared", gw);
+    let shared_params = build_list_conversations_query(lim, None, false);
     if let Ok(shared_resp) = crate::gateway::send_authed_infallible(&gw, || {
-        client.get(&shared_url).header("Accept", "application/json")
+        client
+            .get(&shared_url)
+            .query(&shared_params)
+            .header("Accept", "application/json")
     })
     .await
     {
         if shared_resp.status().is_success() {
             if let Ok(shared_raw) = shared_resp.json::<Value>().await {
-                let shared_arr = shared_raw
-                    .as_array()
-                    .or_else(|| shared_raw.get("conversations").and_then(|v| v.as_array()))
-                    .or_else(|| shared_raw.get("items").and_then(|v| v.as_array()))
-                    .or_else(|| shared_raw.get("data").and_then(|v| v.as_array()))
-                    .cloned()
-                    .unwrap_or_default();
+                let shared_arr = extract_conversations_array(&shared_raw);
                 let top_owner_id = first_non_empty_str(&shared_raw, &["owner_id"]);
                 let top_owner_label = first_non_empty_str(&shared_raw, &["owner_label"]);
                 let top_my_role = first_non_empty_str(&shared_raw, &["my_role", "role"]);
                 let top_my_right = first_non_empty_str(&shared_raw, &["my_right", "right"]);
                 let top_access = shared_raw.get("access").filter(|x| x.is_object()).cloned();
-                let mut seen_ids: std::collections::HashSet<String> =
-                    parsed.iter().map(|c| c.id.clone()).collect();
+                let mut shared_parsed: Vec<ConversationSummary> = Vec::new();
                 for item in &shared_arr {
                     if let Some(mut conv) = parse_conversation(item) {
                         if conv.owner_id.is_none() {
@@ -523,16 +704,16 @@ pub async fn list_rooms_and_conversations(
                                 recipients: Vec::new(),
                             });
                         }
-                        if seen_ids.insert(conv.id.clone()) {
-                            parsed.push(conv);
-                        }
+                        shared_parsed.push(conv);
                     }
                 }
+                all_buckets.push(shared_parsed);
             }
         }
     }
 
-    Ok(group_conversations_into_rooms(parsed))
+    let merged = merge_conversation_buckets(all_buckets);
+    Ok(group_conversations_into_rooms(merged))
 }
 
 pub fn is_agent_session_id(conversation_id: &str) -> bool {
@@ -679,78 +860,7 @@ pub fn parse_agent_thread_messages(raw: &Value, session_id: &str) -> Vec<Convers
         .collect()
 }
 
-#[tauri::command(rename_all = "snake_case")]
-pub async fn get_conversation_messages(
-    conversation_id: String,
-    gateway_url: Option<String>,
-    limit: Option<u32>,
-    owner_id: Option<String>,
-    after_seq: Option<i64>,
-    before_seq: Option<i64>,
-) -> Result<Vec<ConversationMessage>, String> {
-    validate_safe_id(&conversation_id, "conversation_id")?;
-    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
-    let client = build_http_client()?;
-    let lim = limit.unwrap_or(100).clamp(1, 500);
-    let url = format!("{}/v1/conversations/{}/messages", gw, conversation_id);
-    let clean_owner_id = owner_id
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let mut query_params: Vec<(&str, String)> = vec![("limit", lim.to_string())];
-    if let Some(a) = after_seq.filter(|&v| v > 0) {
-        query_params.push(("after_seq", a.to_string()));
-    }
-    if let Some(b) = before_seq.filter(|&v| v > 0) {
-        query_params.push(("before_seq", b.to_string()));
-    }
-    if let Some(ref oid) = clean_owner_id {
-        query_params.push(("owner_id", oid.clone()));
-    }
-
-    let resp = crate::gateway::send_authed_infallible(&gw, || {
-        client
-            .get(&url)
-            .query(&query_params)
-            .header("Accept", "application/json")
-    })
-    .await
-    .map_err(|e| format!("Failed to fetch conversation messages: {}", e))?;
-
-    if resp.status().as_u16() == 404 && is_agent_session_id(&conversation_id) {
-        let thread_url = build_agent_session_thread_url(
-            &gw,
-            &conversation_id,
-            clean_owner_id.as_deref(),
-            after_seq,
-        );
-        let thread_resp = crate::gateway::send_authed_infallible(&gw, || {
-            client
-                .get(&thread_url)
-                .header("Accept", "application/json")
-        })
-        .await
-        .map_err(|e| format!("Failed to fetch agent session thread: {}", e))?;
-
-        if thread_resp.status().is_success() {
-            let raw: Value = thread_resp.json().await.map_err(|e| e.to_string())?;
-            return Ok(parse_agent_thread_messages(&raw, &conversation_id));
-        }
-        return Err(format!(
-            "Gateway HTTP {} loading agent thread for {}",
-            thread_resp.status(),
-            conversation_id
-        ));
-    }
-
-    if !resp.status().is_success() {
-        return Err(format!(
-            "Gateway HTTP {} loading messages for {}",
-            resp.status(),
-            conversation_id
-        ));
-    }
-
-    let raw: Value = resp.json().await.map_err(|e| e.to_string())?;
+pub fn parse_conversation_messages_page(raw: &Value) -> ConversationMessagesPage {
     let arr = raw
         .as_array()
         .or_else(|| raw.get("messages").and_then(|v| v.as_array()))
@@ -758,6 +868,12 @@ pub async fn get_conversation_messages(
         .or_else(|| raw.get("data").and_then(|v| v.as_array()))
         .cloned()
         .unwrap_or_default();
+
+    let top_usage = raw
+        .get("session_usage")
+        .or_else(|| raw.get("usage"))
+        .filter(|v| v.is_object())
+        .cloned();
 
     let messages = arr
         .iter()
@@ -806,6 +922,20 @@ pub async fn get_conversation_messages(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(String::from);
+            let metadata = match (m.get("metadata"), top_usage.as_ref()) {
+                (Some(Value::Object(obj)), Some(u)) => {
+                    let mut next = obj.clone();
+                    next.entry("session_usage".to_string())
+                        .or_insert_with(|| u.clone());
+                    Some(Value::Object(next))
+                }
+                (None, Some(u)) => {
+                    let mut next = serde_json::Map::new();
+                    next.insert("session_usage".to_string(), u.clone());
+                    Some(Value::Object(next))
+                }
+                (other, _) => other.cloned(),
+            };
             ConversationMessage {
                 id,
                 role,
@@ -817,7 +947,7 @@ pub async fn get_conversation_messages(
                     .or_else(|| m.get("model_tier"))
                     .and_then(|v| v.as_str())
                     .map(String::from),
-                metadata: m.get("metadata").cloned(),
+                metadata,
                 seq,
                 client_msg_id,
                 raw: Some(m.clone()),
@@ -825,7 +955,118 @@ pub async fn get_conversation_messages(
         })
         .collect();
 
-    Ok(messages)
+    ConversationMessagesPage {
+        messages,
+        has_more: raw.get("has_more").and_then(|v| v.as_bool()).unwrap_or(false),
+        next_before_seq: raw.get("next_before_seq").and_then(|v| v.as_i64()),
+        last_seq: raw.get("last_seq").and_then(|v| v.as_i64()),
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_conversation_messages_page(
+    conversation_id: String,
+    gateway_url: Option<String>,
+    limit: Option<u32>,
+    owner_id: Option<String>,
+    after_seq: Option<i64>,
+    before_seq: Option<i64>,
+) -> Result<ConversationMessagesPage, String> {
+    validate_safe_id(&conversation_id, "conversation_id")?;
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
+    let client = build_http_client()?;
+    let lim = limit.unwrap_or(200).clamp(1, 500);
+    let url = format!("{}/v1/conversations/{}/messages", gw, conversation_id);
+    let clean_owner_id = owner_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut query_params: Vec<(&str, String)> = vec![("limit", lim.to_string())];
+    if let Some(a) = after_seq.filter(|&v| v > 0) {
+        query_params.push(("after_seq", a.to_string()));
+    }
+    if let Some(b) = before_seq.filter(|&v| v > 0) {
+        query_params.push(("before_seq", b.to_string()));
+    }
+    if let Some(ref oid) = clean_owner_id {
+        query_params.push(("owner_id", oid.clone()));
+    }
+
+    let resp = crate::gateway::send_authed_infallible(&gw, || {
+        client
+            .get(&url)
+            .query(&query_params)
+            .header("Accept", "application/json")
+    })
+    .await
+    .map_err(|e| format!("Failed to fetch conversation messages: {}", e))?;
+
+    if resp.status().as_u16() == 404 && is_agent_session_id(&conversation_id) {
+        let thread_url = build_agent_session_thread_url(
+            &gw,
+            &conversation_id,
+            clean_owner_id.as_deref(),
+            after_seq,
+        );
+        let thread_resp = crate::gateway::send_authed_infallible(&gw, || {
+            client
+                .get(&thread_url)
+                .header("Accept", "application/json")
+        })
+        .await
+        .map_err(|e| format!("Failed to fetch agent session thread: {}", e))?;
+
+        if thread_resp.status().is_success() {
+            let raw: Value = thread_resp.json().await.map_err(|e| e.to_string())?;
+            let msgs = parse_agent_thread_messages(&raw, &conversation_id);
+            let last_seq = raw
+                .get("last_seq")
+                .and_then(|v| v.as_i64())
+                .or_else(|| msgs.iter().filter_map(|m| m.seq).max());
+            return Ok(ConversationMessagesPage {
+                messages: msgs,
+                has_more: false,
+                next_before_seq: None,
+                last_seq,
+            });
+        }
+        return Err(format!(
+            "Gateway HTTP {} loading agent thread for {}",
+            thread_resp.status(),
+            conversation_id
+        ));
+    }
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Gateway HTTP {} loading messages for {}",
+            resp.status(),
+            conversation_id
+        ));
+    }
+
+    let raw: Value = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(parse_conversation_messages_page(&raw))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_conversation_messages(
+    conversation_id: String,
+    gateway_url: Option<String>,
+    limit: Option<u32>,
+    owner_id: Option<String>,
+    after_seq: Option<i64>,
+    before_seq: Option<i64>,
+) -> Result<Vec<ConversationMessage>, String> {
+    let page = get_conversation_messages_page(
+        conversation_id,
+        gateway_url,
+        limit,
+        owner_id,
+        after_seq,
+        before_seq,
+    )
+    .await?;
+    Ok(page.messages)
 }
 
 pub fn validate_safe_id(value: &str, field: &str) -> Result<(), String> {
@@ -3927,8 +4168,22 @@ pub async fn delete_conversation(
         .map_err(|e| format!("Failed to delete conversation: {}", e))?;
     if !resp.status().is_success() {
         let status = resp.status().as_u16();
+        let retry_after_ms = if status == 429 {
+            resp.headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .filter(|secs| secs.is_finite() && *secs > 0.0)
+                .map(|secs| ((secs * 1000.0).round() as u64).min(120_000))
+        } else {
+            None
+        };
         let body = resp.text().await.unwrap_or_default();
-        return Err(format_delete_conversation_error(status, &body));
+        let mut formatted = format_delete_conversation_error(status, &body);
+        if let Some(ms) = retry_after_ms {
+            formatted.push_str(&format!(" (retry_after_ms={})", ms));
+        }
+        return Err(formatted);
     }
     Ok(true)
 }
@@ -5886,6 +6141,141 @@ mod channel_b_contract_tests {
                 .and_then(|u| u.get("steps"))
                 .and_then(|v| v.as_i64()),
             Some(12)
+        );
+    }
+
+    #[test]
+    fn list_conversations_query_and_bucket_merge_preserve_unassigned_chats() {
+        use super::{
+            build_list_conversations_query, merge_conversation_buckets, ConversationSummary,
+        };
+
+        // Clamps limit strictly to gateway OpenAPI bounds 1..=200
+        assert_eq!(
+            build_list_conversations_query(500, None, false),
+            vec![("limit", "200".to_string())]
+        );
+        assert_eq!(
+            build_list_conversations_query(0, Some(""), true),
+            vec![
+                ("limit", "1".to_string()),
+                ("include_archived", "true".to_string()),
+                ("project_id", String::new()),
+            ]
+        );
+        assert_eq!(
+            build_list_conversations_query(120, Some("proj_abc_123"), false),
+            vec![
+                ("limit", "120".to_string()),
+                ("project_id", "proj_abc_123".to_string()),
+            ]
+        );
+        // Rejects unsafe project_id characters
+        assert_eq!(
+            build_list_conversations_query(50, Some("../bad/id"), false),
+            vec![("limit", "50".to_string())]
+        );
+
+        let make_conv = |id: &str, project_id: Option<&str>, updated_at: &str| ConversationSummary {
+            id: id.to_string(),
+            title: id.to_string(),
+            room_id: None,
+            room_name: None,
+            surface: Some("desktop".to_string()),
+            kind: None,
+            updated_at: Some(updated_at.to_string()),
+            created_at: None,
+            message_count: Some(1),
+            unread: None,
+            preview: None,
+            pinned: None,
+            project_id: project_id.map(String::from),
+            owner_id: None,
+            owner_label: None,
+            my_role: None,
+            my_right: None,
+            via: None,
+            share_id: None,
+            access: None,
+            share_summary: None,
+            created_by: None,
+            author_id: None,
+            author_label: None,
+            is_running: None,
+            active_run: None,
+        };
+
+        let primary = vec![
+            make_conv("conv_dup_1", Some("proj_spam"), "2026-12-29T12:00:00Z"),
+            make_conv("conv_dup_2", Some("proj_spam"), "2026-12-29T11:00:00Z"),
+        ];
+        let unassigned = vec![
+            make_conv("conv_regular_1", None, "2026-12-28T10:00:00Z"),
+            make_conv("conv_dup_1", Some("proj_spam"), "2026-12-29T12:00:00Z"),
+        ];
+        let other_project = vec![make_conv("conv_proj_2", Some("proj_other"), "2026-12-29T11:30:00Z")];
+
+        let merged = merge_conversation_buckets(vec![primary, unassigned, other_project]);
+        let ids: Vec<&str> = merged.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["conv_dup_1", "conv_proj_2", "conv_dup_2", "conv_regular_1"]
+        );
+    }
+
+    #[test]
+    fn parse_conversation_messages_page_preserves_cursors_and_session_usage() {
+        use super::parse_conversation_messages_page;
+        let payload = serde_json::json!({
+            "messages": [
+                {
+                    "id": "m_151",
+                    "seq": 151,
+                    "role": "user",
+                    "content": "First in window",
+                    "created_at": "2026-12-29T10:00:00Z"
+                },
+                {
+                    "id": "m_250",
+                    "seq": 250,
+                    "role": "assistant",
+                    "content": "Latest in window",
+                    "created_at": "2026-12-29T10:05:00Z",
+                    "metadata": { "kind": "answer" }
+                }
+            ],
+            "has_more": true,
+            "next_before_seq": 151,
+            "last_seq": 250,
+            "session_usage": {
+                "steps": 9,
+                "total_tokens": 12000
+            }
+        });
+
+        let page = parse_conversation_messages_page(&payload);
+        assert!(page.has_more);
+        assert_eq!(page.next_before_seq, Some(151));
+        assert_eq!(page.last_seq, Some(250));
+        assert_eq!(page.messages.len(), 2);
+        assert_eq!(page.messages[0].seq, Some(151));
+        assert_eq!(page.messages[1].seq, Some(250));
+        assert_eq!(
+            page.messages[1]
+                .metadata
+                .as_ref()
+                .and_then(|m| m.get("session_usage"))
+                .and_then(|u| u.get("steps"))
+                .and_then(|v| v.as_i64()),
+            Some(9)
+        );
+        assert_eq!(
+            page.messages[1]
+                .metadata
+                .as_ref()
+                .and_then(|m| m.get("kind"))
+                .and_then(|v| v.as_str()),
+            Some("answer")
         );
     }
 }

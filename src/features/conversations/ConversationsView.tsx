@@ -3,6 +3,7 @@ import { DEFAULT_DESKTOP_SETTINGS } from '../../lib/imperalConfig';
 import { AgentReplyBox } from '../../components/AgentReplyBox';
 import { TwoStepGateControl } from '../../components/TwoStepGateControl';
 import {
+  computeSaturatedConversationBuckets,
   isHttpForbiddenError,
   isHttpNotFoundError,
   pruneDeletedConversationsFromLocalDb,
@@ -33,7 +34,12 @@ import {
 import {
   computeChatSessionMetrics,
   extractUsageFallbackFromObject,
+  getPersistedSessionUsage,
+  hydratePersistedSessionMetrics,
   mergeSessionUsageFallbacks,
+  recordPersistedSessionUsage,
+  snapshotToUsageFallback,
+  subscribeSessionMetrics,
   toWorkspaceUsageMetrics,
 } from '../../lib/sessionMetrics';
 import { DesktopWorkspaceSidebar } from '../../components/DesktopWorkspaceSidebar';
@@ -65,7 +71,7 @@ import {
   type WorkspaceSidebarItem,
 } from '../../lib/workspaceSidebarState';
 import { buildWorkspaceSidebarModel } from '../../lib/workspaceSidebarAdapter';
-import { fetchOrchestraRooms } from '../../lib/orchestraRooms';
+import { fetchOrchestraRooms, loadCachedOrchestraRooms } from '../../lib/orchestraRooms';
 import {
   DFileUpload,
   type UIAction,
@@ -155,7 +161,9 @@ import { SocialShareCardModal } from '../../components/SocialShareCardModal';
 import {
   deleteRoutineOnBackend,
   extractAutomationsList,
+  loadCachedRoutines,
   parseRoutineDisplay,
+  saveCachedRoutines,
   toggleRoutinePauseOnBackend,
   type CreateRoutineResult,
   type RoutinePresetId,
@@ -296,6 +304,14 @@ import {
   parseResourceAccess,
 } from '../../lib/accessContract';
 import { computeSafeAfterSeq, realtimeSync } from '../../lib/realtimeSync';
+import {
+  EMPTY_HISTORY_PAGINATION,
+  HISTORY_PAGE_SIZE,
+  deriveHistoryPaginationState,
+  loadOlderConversationMessagesPage,
+  type ConversationMessagesPagePayload,
+  type HistoryPaginationState,
+} from '../../lib/conversationHistoryPagination';
 import {
   applyPendingConversationOverlays,
   applyPendingRoutineOverlays,
@@ -895,6 +911,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const [remoteLiveActivities, setRemoteLiveActivities] = useState<ActivityGroupEntry[]>([]);
   const remoteLiveActivitiesRef = useRef<ActivityGroupEntry[]>([]);
   const loadedFullHistoryIdsRef = useRef<Set<string>>(new Set());
+  const reachedHistoryStartIdsRef = useRef<Set<string>>(new Set());
+  const historyPaginationByConvRef = useRef<Map<string, HistoryPaginationState>>(new Map());
+  const loadingOlderConvRef = useRef<Set<string>>(new Set());
+  const [historyPagination, setHistoryPagination] = useState<HistoryPaginationState>(EMPTY_HISTORY_PAGINATION);
   // the one answer whose steps are unfolded under it (owner 12-18: no box of steps above an answer)
   const [openStepsMsgId, setOpenStepsMsgId] = useState<string | null>(null);
   const [turnActivitiesByMsgId, setTurnActivitiesByMsgId] = useState<Record<string, ActivityGroupEntry[]>>({});
@@ -2343,9 +2363,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       const serverIdSet = new Set(overlaid.map((c) => c.id));
       for (const draftId of pendingDraftIds) serverIdSet.add(draftId);
       const persistable = overlaid.filter((c) => !deletedTombstones.has(c.id));
+      const saturatedBuckets = computeSaturatedConversationBuckets(overlaid, 200);
       void localDb
         .upsertConversations(persistable.map((c) => uiConversationToLocal(c, currentOwner)))
-        .then(() => pruneDeletedConversationsFromLocalDb(serverIdSet))
+        .then(() =>
+          pruneDeletedConversationsFromLocalDb(serverIdSet, undefined, { saturatedBuckets })
+        )
         .catch(() => {});
       setConvProjectMap((prev) => {
         let changed = false;
@@ -2557,28 +2580,31 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           baselineRows,
           loadedFullHistoryIdsRef.current.has(convId)
         );
-        const list = await invokeCommand<ConversationMessage[]>('get_conversation_messages', {
+        const page = await invokeCommand<ConversationMessagesPagePayload>('get_conversation_messages_page', {
           conversation_id: convId,
-          limit: localAfterSeq > 0 ? 200 : 100,
+          limit: localAfterSeq > 0 ? 200 : HISTORY_PAGE_SIZE,
           ...(localAfterSeq > 0 ? { after_seq: localAfterSeq } : {}),
           ...(cleanOwnerId ? { owner_id: cleanOwnerId } : {}),
         });
+        const list = Array.isArray(page?.messages) ? page.messages : [];
         if (localAfterSeq === 0) {
           loadedFullHistoryIdsRef.current.add(convId);
         }
         // an answer with no words and no files is the placeholder the server makes when a message is sent: it is never
         // shown - the live turn stands for it, and the answer appears in that one place (owner 12-18: an empty answer
         // with copy and time above "thinking", then the answer jumped up into it)
-        const deltaList = (Array.isArray(list) ? list : []).filter(
-          (m) =>
-            m.role === 'user' ||
-            Boolean((m.content || '').trim()) ||
-            (Array.isArray(m.attachments) && m.attachments.length > 0) ||
-            isFailedKind(messageKind(m.raw ?? (m as unknown as Record<string, unknown>)))
-        );
+        const filterVisible = (items: ConversationMessage[]) =>
+          items.filter(
+            (m) =>
+              m.role === 'user' ||
+              Boolean((m.content || '').trim()) ||
+              (Array.isArray(m.attachments) && m.attachments.length > 0) ||
+              isFailedKind(messageKind(m.raw ?? (m as unknown as Record<string, unknown>)))
+          );
+        const deltaList = filterVisible(list);
         const defaultOwner = cleanOwnerId || shell?.user?.user_id || shell?.user?.imperal_id || '';
         if (deltaList.length > 0) {
-          void localDb
+          await localDb
             .upsertMessages(
               deltaList.map((m) => uiMessageToLocal(m as HydratedConversationMessage, convId, defaultOwner))
             )
@@ -2591,6 +2617,25 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                 deltaList as HydratedConversationMessage[]
               ) as ConversationMessage[])
             : deltaList;
+        const localBounds = await localDb.messageBounds(convId).catch(() => null);
+        const derivedPage = deriveHistoryPaginationState({
+          messages: safeList as HydratedConversationMessage[],
+          serverHasMore: Boolean(page?.has_more),
+          serverNextBeforeSeq: typeof page?.next_before_seq === 'number' ? page.next_before_seq : null,
+          serverLastSeq: typeof page?.last_seq === 'number' ? page.last_seq : undefined,
+          wasIncrementalDelta: localAfterSeq > 0,
+          reachedHistoryStart: reachedHistoryStartIdsRef.current.has(convId),
+          localBounds,
+        });
+        if (derivedPage.reachedStartNow) {
+          reachedHistoryStartIdsRef.current.add(convId);
+        } else {
+          reachedHistoryStartIdsRef.current.delete(convId);
+        }
+        historyPaginationByConvRef.current.set(convId, derivedPage.state);
+        if (latestConvIdRef.current === convId) {
+          setHistoryPagination(derivedPage.state);
+        }
         messageCacheRef.current.set(convId, safeList);
         if (messageCacheRef.current.size > 40) {
           const oldest = messageCacheRef.current.keys().next().value;
@@ -2650,6 +2695,96 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       }
     },
     [locale]
+  );
+
+  const loadOlderMessages = useCallback(
+    async (convId: string, ownerId?: string | null) => {
+      const cleanId = convId.trim();
+      if (!cleanId || isPreviewRuntime() || isDraftConversationId(cleanId)) return;
+      if (loadingOlderConvRef.current.has(cleanId)) return;
+      const curState = historyPaginationByConvRef.current.get(cleanId);
+      if (!curState?.hasMore || !curState.nextBeforeSeq || curState.nextBeforeSeq <= 1) return;
+
+      loadingOlderConvRef.current.add(cleanId);
+      const loadingState: HistoryPaginationState = { ...curState, loadingOlder: true };
+      historyPaginationByConvRef.current.set(cleanId, loadingState);
+      if (latestConvIdRef.current === cleanId) {
+        setHistoryPagination(loadingState);
+      }
+
+      const scrollEl = feedScrollRef.current;
+      const prevScrollHeight = scrollEl ? scrollEl.scrollHeight : 0;
+      const prevScrollTop = scrollEl ? scrollEl.scrollTop : 0;
+
+      const cleanOwnerId =
+        typeof ownerId === 'string' && ownerId.trim() ? ownerId.trim() : undefined;
+      const defaultOwner = cleanOwnerId || shell?.user?.user_id || shell?.user?.imperal_id || '';
+      const existing = (messageCacheRef.current.get(cleanId) ?? []) as HydratedConversationMessage[];
+
+      try {
+        const result = await loadOlderConversationMessagesPage({
+          conversationId: cleanId,
+          beforeSeq: curState.nextBeforeSeq,
+          existingMessages: existing,
+          defaultOwnerId: defaultOwner,
+          pageSize: HISTORY_PAGE_SIZE,
+          db: localDb,
+          fetchServerPage: (beforeSeq, limit) =>
+            invokeCommand<ConversationMessagesPagePayload>('get_conversation_messages_page', {
+              conversation_id: cleanId,
+              before_seq: beforeSeq,
+              limit,
+              ...(cleanOwnerId ? { owner_id: cleanOwnerId } : {}),
+            }),
+          filterVisible: (items) =>
+            items.filter(
+              (m) =>
+                m.role === 'user' ||
+                Boolean((m.content || '').trim()) ||
+                (Array.isArray(m.attachments) && m.attachments.length > 0) ||
+                isFailedKind(messageKind(m.raw ?? (m as unknown as Record<string, unknown>)))
+            ),
+        });
+
+        if (result.reachedStart) {
+          reachedHistoryStartIdsRef.current.add(cleanId);
+        }
+        historyPaginationByConvRef.current.set(cleanId, result.pagination);
+        const mergedVisible = result.mergedMessages as ConversationMessage[];
+        messageCacheRef.current.set(cleanId, mergedVisible);
+
+        if (latestConvIdRef.current === cleanId) {
+          setHistoryPagination(result.pagination);
+          setMessages((prev) => {
+            const currentBelongs = renderedMessagesConvIdRef.current === cleanId;
+            const prevHydrated = (currentBelongs ? prev : []) as HydratedConversationMessage[];
+            return mergeMessagesDeduplicated(
+              result.mergedMessages,
+              prevHydrated
+            ) as ConversationMessage[];
+          });
+          if (scrollEl && result.addedCount > 0) {
+            requestAnimationFrame(() => {
+              if (!scrollEl.isConnected || latestConvIdRef.current !== cleanId) return;
+              const delta = scrollEl.scrollHeight - prevScrollHeight;
+              if (delta > 0) {
+                scrollEl.scrollTop = prevScrollTop + delta;
+              }
+            });
+          }
+        }
+      } catch (err) {
+        const restoredState: HistoryPaginationState = { ...curState, loadingOlder: false };
+        historyPaginationByConvRef.current.set(cleanId, restoredState);
+        if (latestConvIdRef.current === cleanId) {
+          setHistoryPagination(restoredState);
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        loadingOlderConvRef.current.delete(cleanId);
+      }
+    },
+    [shell?.user?.imperal_id, shell?.user?.user_id, setError]
   );
 
   // Ensure every persisted/idle local agent session with a known cloud session id polls /pending-steer
@@ -3195,6 +3330,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       const targetId = selectedConv.id;
       const isSwitching = renderedMessagesConvIdRef.current !== targetId;
       latestConvIdRef.current = targetId;
+      setHistoryPagination(historyPaginationByConvRef.current.get(targetId) ?? EMPTY_HISTORY_PAGINATION);
       if (isSwitching) {
         const cached = messageCacheRef.current.get(targetId);
         const carry = carryIntoNewChatRef.current;
@@ -3227,6 +3363,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       }
       setMessages([]);
       setLoadingMessages(false);
+      setHistoryPagination(EMPTY_HISTORY_PAGINATION);
     }
   }, [selectedConv?.id, selectedConvOwnerId, loadMessages]);
 
@@ -3292,6 +3429,26 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   useEffect(() => {
     if (!wsLayout || isPreviewRuntime()) return;
     let cancelled = false;
+    void loadCachedRoutines()
+      .then((cached) => {
+        if (!cancelled && cached.length > 0) {
+          setSidebarAutomations((prev) =>
+            prev.length > 0
+              ? prev
+              : (applyPendingRoutineOverlays(
+                  cached as unknown as Record<string, unknown>[]
+                ) as unknown as AutomationItem[])
+          );
+        }
+      })
+      .catch(() => {});
+    void loadCachedOrchestraRooms()
+      .then((cached) => {
+        if (!cancelled && cached.rooms.length > 0) {
+          setSidebarOrchestraRooms((prev) => (prev.length > 0 ? prev : cached.rooms));
+        }
+      })
+      .catch(() => {});
     const loadExtraSidebarFeeds = async () => {
       try {
         const raw = isTauriEnvironment()
@@ -3299,6 +3456,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           : await api.listAutomations();
         if (!cancelled) {
           const incoming = extractAutomationsList(raw);
+          void saveCachedRoutines(incoming).catch(() => 0);
           setSidebarAutomations((prev) =>
             applyPendingRoutineOverlays(
               incoming as unknown as Record<string, unknown>[],
@@ -3307,7 +3465,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           );
         }
       } catch {
-        // non-fatal: Automations section stays quietly empty if service is unreachable
+        // non-fatal: keep SQLite-hydrated automations when offline
       }
       try {
         const res = await fetchOrchestraRooms();
@@ -3315,7 +3473,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           setSidebarOrchestraRooms(res.rooms);
         }
       } catch {
-        // non-fatal: Orchestra section stays quietly empty if gateway is unreachable
+        // non-fatal: keep SQLite-hydrated orchestra rooms when offline
       }
     };
     void loadExtraSidebarFeeds();
@@ -6119,6 +6277,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     return { ...activeAgent, title: canonicalTitle };
   }, [activeAgent, live?.agents, conversations]);
 
+  const [sessionMetricsRev, setSessionMetricsRev] = useState(0);
+  useEffect(() => {
+    void hydratePersistedSessionMetrics();
+    return subscribeSessionMetrics(() => setSessionMetricsRev((v) => v + 1));
+  }, []);
+
   const activeAgentServerUsageFallback = useMemo(() => {
     if (!activeAgent) return null;
     const cloudId = agentCloudId(activeAgent);
@@ -6143,9 +6307,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       : null;
     return mergeSessionUsageFallbacks(
       extractUsageFallbackFromObject(matchedLive),
-      extractUsageFallbackFromObject(linkedConv)
+      extractUsageFallbackFromObject(linkedConv),
+      getPersistedSessionUsage(...keys)
     );
-  }, [activeAgent, live?.agents, conversations]);
+  }, [activeAgent, live?.agents, conversations, sessionMetricsRev]);
 
   const activeAgentCloudComposer = useMemo<CloudComposerSnapshot | null>(() => {
     if (!activeAgent) return null;
@@ -7058,6 +7223,22 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   const [socialShareOpen, setSocialShareOpen] = useState(false);
 
+  const chatMetricKeys = useMemo(() => {
+    const selectedId = selectedConv?.id?.trim() || '';
+    const matchedLiveForConv = selectedId
+      ? (live?.agents ?? []).find((a) => {
+          const sid = (a.id || '').trim();
+          const cid = ((a as { conversation_id?: string }).conversation_id || '').trim();
+          if (sid === selectedId || (cid && cid === selectedId)) return true;
+          const tail = selectedId.split('-').pop() || '';
+          return tail.length >= 8 && (sid.endsWith(tail) || (cid && cid.endsWith(tail)));
+        }) ?? null
+      : null;
+    return [selectedId, matchedLiveForConv?.id, observedRemoteAgent?.sessionId].filter(
+      (v): v is string => Boolean(v && v.trim())
+    );
+  }, [selectedConv?.id, live?.agents, observedRemoteAgent?.sessionId]);
+
   const chatMetrics = useMemo(() => {
     const selectedId = selectedConv?.id?.trim() || '';
     const liveConvRow = selectedId
@@ -7081,7 +7262,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         : null,
       typeof turnCreditsUsed === 'number' && turnCreditsUsed > 0
         ? { credits: turnCreditsUsed }
-        : null
+        : null,
+      getPersistedSessionUsage(...chatMetricKeys)
     );
     return computeChatSessionMetrics(messages, liveActivities.length, mergedFallback);
   }, [
@@ -7092,7 +7274,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     selectedConv,
     conversations,
     live?.agents,
+    chatMetricKeys,
+    sessionMetricsRev,
   ]);
+  useEffect(() => {
+    if (!chatMetrics.hasData || chatMetricKeys.length === 0) return;
+    recordPersistedSessionUsage(chatMetricKeys, snapshotToUsageFallback(chatMetrics));
+  }, [chatMetricKeys, chatMetrics]);
   const chatUsageMetrics = useMemo(
     () => toWorkspaceUsageMetrics(chatMetrics),
     [chatMetrics]
@@ -8870,7 +9058,19 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           resetKey={selectedConv?.id ?? activeAgentId ?? null}
           stickToBottom={Boolean(selectedConv || activeAgentId || messages.length > 0)}
           showJumpToBottom={messages.length > 0}
-          onScroll={(e) => setChatHeaderScrolled(e.currentTarget.scrollTop > 8)}
+          onScroll={(e) => {
+            const top = e.currentTarget.scrollTop;
+            setChatHeaderScrolled(top > 8);
+            if (
+              top <= 140 &&
+              selectedConv?.id &&
+              historyPagination.hasMore &&
+              !historyPagination.loadingOlder &&
+              !loadingMessages
+            ) {
+              void loadOlderMessages(selectedConv.id, selectedConvOwnerId);
+            }
+          }}
           loading={loadingMessages && messages.length === 0}
           emptyState={(() => {
             // Never bounce an opened conversation (including shared-project chats with 0 messages or a load error)
@@ -9007,6 +9207,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             const feedItems = coalesceConversationFeedMessages(messages);
             return (
               <div className={CHAT_FEED}>
+                {selectedConv?.id && (historyPagination.hasMore || historyPagination.loadingOlder) && (
+                  <div className="flex justify-center py-2">
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      data-testid="load-older-messages-btn"
+                      disabled={historyPagination.loadingOlder}
+                      onClick={() => void loadOlderMessages(selectedConv.id, selectedConvOwnerId)}
+                    >
+                      {historyPagination.loadingOlder
+                        ? tx('conversationsView.loading_older_messages')
+                        : tx('conversationsView.load_older_messages')}
+                    </Button>
+                  </div>
+                )}
                 {feedItems.map((item, idx) => {
                   const m = item.message;
                   // a day line where the day changes: the date once, the time under each message (owner 12-14)

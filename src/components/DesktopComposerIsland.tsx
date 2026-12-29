@@ -508,6 +508,7 @@ export const DesktopComposerIsland: React.FC<DesktopComposerIslandProps> = ({
       )}
 
       <WorkspaceComposerIsland
+        placement="docked"
         value={value}
         onChange={onChange}
         onSubmit={onSubmit}

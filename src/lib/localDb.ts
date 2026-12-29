@@ -123,6 +123,12 @@ export interface LocalSyncCursor {
   updated_at: string;
 }
 
+export interface LocalMessageBounds {
+  count: number;
+  min_seq: number;
+  max_seq: number;
+}
+
 export interface LocalBootstrapSnapshot {
   user_id: string;
   schema_version: number;
@@ -1008,12 +1014,13 @@ export const localDb = {
 
   async listMessages(
     conversationId: string,
-    opts?: { after_seq?: number | null; limit?: number | null }
+    opts?: { after_seq?: number | null; before_seq?: number | null; limit?: number | null }
   ): Promise<LocalMessage[]> {
     if (isTauriEnvironment()) {
       return invokeCommand<LocalMessage[]>('local_db_list_messages', {
         conversation_id: conversationId,
         after_seq: opts?.after_seq ?? null,
+        before_seq: opts?.before_seq ?? null,
         limit: opts?.limit ?? null,
       });
     }
@@ -1021,11 +1028,31 @@ export const localDb = {
     let list = [...(store.messages.get(conversationId) ?? [])];
     if (typeof opts?.after_seq === 'number' && opts.after_seq > 0) {
       list = list.filter((m) => m.seq > opts.after_seq! || m.seq === 0);
+    } else if (typeof opts?.before_seq === 'number' && opts.before_seq > 0) {
+      list = list.filter((m) => m.seq > 0 && m.seq < opts.before_seq!);
     }
     if (typeof opts?.limit === 'number' && opts.limit > 0 && list.length > opts.limit) {
       list = list.slice(-opts.limit);
     }
     return list;
+  },
+
+  async messageBounds(conversationId: string): Promise<LocalMessageBounds> {
+    if (isTauriEnvironment()) {
+      return invokeCommand<LocalMessageBounds>('local_db_message_bounds', {
+        conversation_id: conversationId,
+      });
+    }
+    const list = getMemoryStore().messages.get(conversationId) ?? [];
+    let minSeq = 0;
+    let maxSeq = 0;
+    for (const m of list) {
+      if (m.seq > 0) {
+        if (minSeq === 0 || m.seq < minSeq) minSeq = m.seq;
+        if (m.seq > maxSeq) maxSeq = m.seq;
+      }
+    }
+    return { count: list.length, min_seq: minSeq, max_seq: maxSeq };
   },
 
   async upsertMessages(items: LocalMessage[]): Promise<number> {
@@ -1397,3 +1424,5 @@ export const localDb = {
     });
   },
 };
+
+export type LocalDbClient = typeof localDb;

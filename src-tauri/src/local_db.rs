@@ -291,6 +291,13 @@ pub struct LocalSyncCursor {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LocalMessageBounds {
+    pub count: i64,
+    pub min_seq: i64,
+    pub max_seq: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalBootstrapSnapshot {
     pub user_id: String,
@@ -1063,8 +1070,18 @@ impl UserDb {
         after_seq: Option<i64>,
         limit: Option<i64>,
     ) -> Result<Vec<LocalMessage>, String> {
+        self.list_messages_paged(conversation_id, after_seq, None, limit)
+    }
+
+    pub fn list_messages_paged(
+        &self,
+        conversation_id: &str,
+        after_seq: Option<i64>,
+        before_seq: Option<i64>,
+        limit: Option<i64>,
+    ) -> Result<Vec<LocalMessage>, String> {
         let lim = limit.unwrap_or(200).clamp(1, 2000);
-        if let Some(after) = after_seq {
+        if let Some(after) = after_seq.filter(|&v| v > 0) {
             let mut stmt = self
                 .conn
                 .prepare(
@@ -1079,6 +1096,29 @@ impl UserDb {
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map(params![conversation_id, after, lim], row_to_message)
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        } else if let Some(before) = before_seq.filter(|&v| v > 0) {
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT id, client_msg_id, conversation_id, owner_id, seq, role, content,
+                            status, msg_type, surface, actor_id, attachments_json, meta_json,
+                            ts, optimistic_state, raw_json
+                     FROM (
+                         SELECT id, client_msg_id, conversation_id, owner_id, seq, role, content,
+                                status, msg_type, surface, actor_id, attachments_json, meta_json,
+                                ts, optimistic_state, raw_json
+                         FROM messages
+                         WHERE conversation_id = ?1 AND seq > 0 AND seq < ?2
+                         ORDER BY seq DESC, ts DESC, id DESC
+                         LIMIT ?3
+                     )
+                     ORDER BY seq ASC, ts ASC, id ASC",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![conversation_id, before, lim], row_to_message)
                 .map_err(|e| e.to_string())?;
             rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
         } else {
@@ -1105,6 +1145,26 @@ impl UserDb {
                 .map_err(|e| e.to_string())?;
             rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
         }
+    }
+
+    pub fn message_bounds(&self, conversation_id: &str) -> Result<LocalMessageBounds, String> {
+        self.conn
+            .query_row(
+                "SELECT COUNT(*),
+                        COALESCE(MIN(CASE WHEN seq > 0 THEN seq END), 0),
+                        COALESCE(MAX(CASE WHEN seq > 0 THEN seq END), 0)
+                 FROM messages
+                 WHERE conversation_id = ?1",
+                params![conversation_id],
+                |row| {
+                    Ok(LocalMessageBounds {
+                        count: row.get(0)?,
+                        min_seq: row.get(1)?,
+                        max_seq: row.get(2)?,
+                    })
+                },
+            )
+            .map_err(|e| e.to_string())
     }
 
     /// Upserts messages with 0% duplication by matching on `client_msg_id` (reconciling any
@@ -2940,9 +3000,15 @@ pub async fn local_db_promote_draft_conversation(
 pub async fn local_db_list_messages(
     conversation_id: String,
     after_seq: Option<i64>,
+    before_seq: Option<i64>,
     limit: Option<i64>,
 ) -> Result<Vec<LocalMessage>, String> {
-    run_db(move |db| db.list_messages(&conversation_id, after_seq, limit)).await
+    run_db(move |db| db.list_messages_paged(&conversation_id, after_seq, before_seq, limit)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn local_db_message_bounds(conversation_id: String) -> Result<LocalMessageBounds, String> {
+    run_db(move |db| db.message_bounds(&conversation_id)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -3546,6 +3612,84 @@ mod tests {
                 .last_event_id,
             "v2.eyJkIjp7fX0.sig_ok-1"
         );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn list_messages_paged_before_seq_and_message_bounds_preserve_full_history() {
+        let root = std::env::temp_dir().join(format!(
+            "webbee_local_db_history_paging_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let mut db = UserDb::open_in(&root, "imp_u_paging").unwrap();
+        let conv_id = "conv_hist_250";
+
+        let batch: Vec<LocalMessage> = (1..=250)
+            .map(|seq| LocalMessage {
+                id: format!("m_{}", seq),
+                client_msg_id: None,
+                conversation_id: conv_id.to_string(),
+                owner_id: "imp_u_paging".to_string(),
+                seq,
+                role: if seq % 2 == 1 { "user" } else { "assistant" }.to_string(),
+                content: format!("Message #{}", seq),
+                status: "delivered".to_string(),
+                msg_type: "message".to_string(),
+                surface: "desktop".to_string(),
+                actor_id: "imp_u_paging".to_string(),
+                attachments_json: None,
+                meta_json: None,
+                ts: format!("2026-12-29T10:{:02}:{:02}Z", (seq / 60) % 60, seq % 60),
+                optimistic_state: None,
+                raw_json: None,
+            })
+            .collect();
+        db.upsert_messages(&batch).unwrap();
+
+        let bounds = db.message_bounds(conv_id).unwrap();
+        assert_eq!(
+            bounds,
+            LocalMessageBounds {
+                count: 250,
+                min_seq: 1,
+                max_seq: 250,
+            }
+        );
+
+        // Default tail window returns newest 100 messages in ascending seq order.
+        let latest_100 = db.list_messages(conv_id, None, Some(100)).unwrap();
+        assert_eq!(latest_100.len(), 100);
+        assert_eq!(latest_100.first().unwrap().seq, 151);
+        assert_eq!(latest_100.last().unwrap().seq, 250);
+
+        // First older page (before_seq = 151) returns seq 51..=150 ascending.
+        let older_page_1 = db
+            .list_messages_paged(conv_id, None, Some(151), Some(100))
+            .unwrap();
+        assert_eq!(older_page_1.len(), 100);
+        assert_eq!(older_page_1.first().unwrap().seq, 51);
+        assert_eq!(older_page_1.last().unwrap().seq, 150);
+
+        // Second older page (before_seq = 51) returns seq 1..=50 ascending.
+        let older_page_2 = db
+            .list_messages_paged(conv_id, None, Some(51), Some(100))
+            .unwrap();
+        assert_eq!(older_page_2.len(), 50);
+        assert_eq!(older_page_2.first().unwrap().seq, 1);
+        assert_eq!(older_page_2.last().unwrap().seq, 50);
+
+        // Before seq 1 yields empty slice.
+        let before_start = db
+            .list_messages_paged(conv_id, None, Some(1), Some(100))
+            .unwrap();
+        assert!(before_start.is_empty());
+
+        // Incremental delta (after_seq = 248) returns seq 249..=250 ascending.
+        let delta = db.list_messages(conv_id, Some(248), Some(100)).unwrap();
+        assert_eq!(delta.len(), 2);
+        assert_eq!(delta[0].seq, 249);
+        assert_eq!(delta[1].seq, 250);
 
         let _ = std::fs::remove_dir_all(&root);
     }

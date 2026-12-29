@@ -7,9 +7,13 @@ import { registerAllComponents } from '@imperal/ui-kit';
 import App from './App';
 import './styles/index.css';
 import { Button } from '@imperal/ui-kit/controls';
+import { initDesktopGpuProfile } from './lib/deviceInfo';
 
 // Ensure all Imperal UI Kit declarative components are registered
 registerAllComponents();
+
+// Apply native GPU vendor/compositing attributes once on startup (NVIDIA / AMD Radeon / Intel / Apple)
+void initDesktopGpuProfile();
 
 interface RootBoundaryState {
   error: Error | null;

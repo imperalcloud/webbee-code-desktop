@@ -8,7 +8,8 @@ import type { WorkspaceScope } from '../../lib/osAccess';
 export const AGENT_SESSIONS_STORAGE_KEY = 'webbee_desktop_agent_sessions_v1';
 export const AGENT_SESSIONS_CHANGED_EVENT = 'webbee-local-agent-sessions-changed';
 const MAX_PERSISTED_SESSIONS = 24;
-const MAX_PERSISTED_TIMELINE_ITEMS = 200;
+/** Full local agent timeline retention in per-user SQLite (localStorage mirror remains strictly bounded under 350 KB). */
+const MAX_PERSISTED_TIMELINE_ITEMS = 5000;
 
 export interface PersistedAgentSession {
   id: string;

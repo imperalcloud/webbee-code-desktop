@@ -192,7 +192,7 @@ export function MarketplaceTab({
         if (page === 1 && visibleApps.length > 0) {
           const now = new Date().toISOString();
           const cacheRows: LocalAppCacheRow[] = visibleApps.map((app) => ({
-            id: app.app_id,
+            id: `marketplace:${app.app_id}`,
             bucket: 'marketplace',
             updated_at: now,
             data_json: JSON.stringify(app),

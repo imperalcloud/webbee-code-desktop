@@ -5,6 +5,7 @@
  */
 import { api } from './api';
 import { tx } from './i18n';
+import { localDb, type LocalAppCacheRow } from './localDb';
 
 export interface ServerConnection {
   id: string;
@@ -23,12 +24,54 @@ export interface ServerConnection {
 
 export type ServerConnectionsResult = { state: 'ok'; items: ServerConnection[] } | { state: 'not_on_plan' };
 
+const SERVER_CONNECTIONS_BUCKET = 'server_connections';
+const SERVER_CONNECTIONS_ID_PREFIX = 'server_connections:';
+
+export async function loadCachedServerConnections(): Promise<ServerConnection[]> {
+  const rows = await localDb.getAppsCache(SERVER_CONNECTIONS_BUCKET).catch(() => []);
+  const items: ServerConnection[] = [];
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(row.data_json) as ServerConnection;
+      if (parsed && typeof parsed.id === 'string' && parsed.id.trim()) {
+        items.push(parsed);
+      }
+    } catch {
+      // skip malformed cached row
+    }
+  }
+  return items;
+}
+
+export async function saveCachedServerConnections(items: readonly ServerConnection[]): Promise<number> {
+  const now = new Date().toISOString();
+  const rows: LocalAppCacheRow[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const id = String(item?.id ?? '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    rows.push({
+      id: `${SERVER_CONNECTIONS_ID_PREFIX}${id}`,
+      bucket: SERVER_CONNECTIONS_BUCKET,
+      updated_at: item.last_ok_at || item.created_at || now,
+      data_json: JSON.stringify(item),
+    });
+  }
+  return localDb.putAppsCache(SERVER_CONNECTIONS_BUCKET, rows).catch(() => 0);
+}
+
 export async function listServerConnections(): Promise<ServerConnectionsResult> {
   try {
     const data = await api.gateway<{ connections?: ServerConnection[] }>('/v1/connections', { method: 'GET', silent: true });
-    return { state: 'ok', items: Array.isArray(data?.connections) ? data.connections : [] };
+    const items = Array.isArray(data?.connections) ? data.connections : [];
+    await saveCachedServerConnections(items).catch(() => 0);
+    return { state: 'ok', items };
   } catch (err) {
-    if ((err as { status?: number })?.status === 403) return { state: 'not_on_plan' };
+    if ((err as { status?: number })?.status === 403) {
+      await saveCachedServerConnections([]).catch(() => 0);
+      return { state: 'not_on_plan' };
+    }
     throw err;
   }
 }

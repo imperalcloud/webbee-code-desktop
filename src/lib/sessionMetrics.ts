@@ -9,6 +9,7 @@
 import { readMessageMeta, type ConversationMessage } from '@imperal/ui-kit/work';
 import type { AgentSessionRuntimeState } from '../features/conversations/agentSessionsStore';
 import { extractPersistedMessageSteps } from '../features/conversations/chatStreamSteps';
+import { localDb, type LocalAppCacheRow } from './localDb';
 import { feedWorkMs, totalsNow } from './sessionTotals';
 
 export interface SessionMetricsSnapshot {
@@ -678,4 +679,222 @@ export function computeChatSessionMetrics(
     creditsLabel: formatCompactCredits(credits),
     hasData: steps > 0 || totalTokens > 0 || credits > 0 || workedMs > 0,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Persistent per-user SQLite session metrics store (Local-First + Cross-Window SSOT)
+// ---------------------------------------------------------------------------
+
+const SESSION_METRICS_BUCKET = 'session_metrics';
+const SESSION_METRICS_ID_PREFIX = 'session_metrics:';
+const MAX_PERSISTED_SESSION_METRICS = 400;
+
+interface PersistedSessionMetricsRecord {
+  key: string;
+  usage: SessionUsageFallback;
+  updatedAt: string;
+}
+
+const persistedSessionMetrics = new Map<string, PersistedSessionMetricsRecord>();
+const sessionMetricsListeners = new Set<() => void>();
+let sessionMetricsHydrated = false;
+let sessionMetricsFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function notifySessionMetricsListeners(): void {
+  for (const listener of sessionMetricsListeners) {
+    try {
+      listener();
+    } catch {
+      // isolate subscriber errors
+    }
+  }
+}
+
+export function subscribeSessionMetrics(listener: () => void): () => void {
+  sessionMetricsListeners.add(listener);
+  return () => {
+    sessionMetricsListeners.delete(listener);
+  };
+}
+
+export function snapshotToUsageFallback(snapshot: SessionMetricsSnapshot): SessionUsageFallback | null {
+  if (!snapshot.hasData) return null;
+  return {
+    ...(snapshot.credits > 0 ? { credits: snapshot.credits } : {}),
+    ...(snapshot.totalTokens > 0 ? { tokens: snapshot.totalTokens } : {}),
+    ...(snapshot.tokensIn > 0 ? { tokensIn: snapshot.tokensIn } : {}),
+    ...(snapshot.cache > 0 ? { cache: snapshot.cache } : {}),
+    ...(snapshot.tokensOut > 0 ? { tokensOut: snapshot.tokensOut } : {}),
+    ...(snapshot.steps > 0 ? { steps: snapshot.steps } : {}),
+    ...(snapshot.workedMs > 0 ? { workedMs: snapshot.workedMs } : {}),
+  };
+}
+
+function hasAnyUsageMetric(u: SessionUsageFallback | null | undefined): boolean {
+  if (!u) return false;
+  return (
+    (u.credits ?? 0) > 0 ||
+    (u.tokens ?? 0) > 0 ||
+    (u.tokensIn ?? 0) > 0 ||
+    (u.cache ?? 0) > 0 ||
+    (u.tokensOut ?? 0) > 0 ||
+    (u.steps ?? 0) > 0 ||
+    (u.workedMs ?? 0) > 0
+  );
+}
+
+function sameUsageFallback(
+  a: SessionUsageFallback | null | undefined,
+  b: SessionUsageFallback | null | undefined
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    (a.credits ?? 0) === (b.credits ?? 0) &&
+    (a.tokens ?? 0) === (b.tokens ?? 0) &&
+    (a.tokensIn ?? 0) === (b.tokensIn ?? 0) &&
+    (a.cache ?? 0) === (b.cache ?? 0) &&
+    (a.tokensOut ?? 0) === (b.tokensOut ?? 0) &&
+    (a.steps ?? 0) === (b.steps ?? 0) &&
+    (a.workedMs ?? 0) === (b.workedMs ?? 0)
+  );
+}
+
+function normalizeMetricKeys(keys: string | Array<string | null | undefined>): string[] {
+  const arr = Array.isArray(keys) ? keys : [keys];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of arr) {
+    const k = typeof raw === 'string' ? raw.trim() : '';
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(k);
+  }
+  return out;
+}
+
+export async function flushPersistedSessionMetrics(): Promise<number> {
+  if (sessionMetricsFlushTimer) {
+    clearTimeout(sessionMetricsFlushTimer);
+    sessionMetricsFlushTimer = null;
+  }
+  const entries = Array.from(persistedSessionMetrics.values())
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, MAX_PERSISTED_SESSION_METRICS);
+  if (entries.length < persistedSessionMetrics.size) {
+    persistedSessionMetrics.clear();
+    for (const e of entries) persistedSessionMetrics.set(e.key, e);
+  }
+  const rows: LocalAppCacheRow[] = entries.map((entry) => ({
+    id: `${SESSION_METRICS_ID_PREFIX}${entry.key}`,
+    bucket: SESSION_METRICS_BUCKET,
+    updated_at: entry.updatedAt,
+    data_json: JSON.stringify(entry),
+  }));
+  return localDb.putAppsCache(SESSION_METRICS_BUCKET, rows).catch(() => 0);
+}
+
+function scheduleSessionMetricsFlush(): void {
+  if (sessionMetricsFlushTimer) return;
+  sessionMetricsFlushTimer = setTimeout(() => {
+    sessionMetricsFlushTimer = null;
+    void flushPersistedSessionMetrics();
+  }, 150);
+}
+
+/** Hydrate all per-user lifetime session metrics from SQLite (`apps_cache` bucket `session_metrics`). */
+export async function hydratePersistedSessionMetrics(force = false): Promise<number> {
+  if (sessionMetricsHydrated && !force) return persistedSessionMetrics.size;
+  sessionMetricsHydrated = true;
+  const rows = await localDb.getAppsCache(SESSION_METRICS_BUCKET).catch(() => []);
+  let changed = false;
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(row.data_json) as Partial<PersistedSessionMetricsRecord>;
+      const key =
+        typeof parsed?.key === 'string' && parsed.key.trim()
+          ? parsed.key.trim()
+          : row.id.startsWith(SESSION_METRICS_ID_PREFIX)
+            ? row.id.slice(SESSION_METRICS_ID_PREFIX.length).trim()
+            : '';
+      if (!key || !parsed?.usage || !hasAnyUsageMetric(parsed.usage)) continue;
+      const prev = persistedSessionMetrics.get(key);
+      const merged = mergeSessionUsageFallbacks(prev?.usage, parsed.usage);
+      if (!merged || !hasAnyUsageMetric(merged)) continue;
+      if (!prev || !sameUsageFallback(prev.usage, merged)) {
+        persistedSessionMetrics.set(key, {
+          key,
+          usage: merged,
+          updatedAt: parsed.updatedAt || row.updated_at || new Date().toISOString(),
+        });
+        changed = true;
+      }
+    } catch {
+      // skip malformed cache row
+    }
+  }
+  if (changed) notifySessionMetricsListeners();
+  return persistedSessionMetrics.size;
+}
+
+/** Read monotonically merged lifetime usage across one or more session/conversation aliases. */
+export function getPersistedSessionUsage(
+  ...keys: Array<string | null | undefined>
+): SessionUsageFallback | null {
+  const normalized = normalizeMetricKeys(keys);
+  if (normalized.length === 0) return null;
+  const parts: Array<SessionUsageFallback | null> = [];
+  for (const key of normalized) {
+    const rec = persistedSessionMetrics.get(key);
+    if (rec) parts.push(rec.usage);
+  }
+  return parts.length > 0 ? mergeSessionUsageFallbacks(...parts) : null;
+}
+
+/**
+ * Monotonically merges and persists lifetime usage counters for one or more session aliases
+ * into per-user SQLite (`apps_cache` bucket `session_metrics`).
+ * No-ops cleanly when counters did not advance (safe inside React effects).
+ */
+export function recordPersistedSessionUsage(
+  keys: string | Array<string | null | undefined>,
+  usage: SessionUsageFallback | null | undefined
+): SessionUsageFallback | null {
+  const normalized = normalizeMetricKeys(keys);
+  if (normalized.length === 0 || !hasAnyUsageMetric(usage)) return null;
+
+  const existingMerged = getPersistedSessionUsage(...normalized);
+  const nextMerged = mergeSessionUsageFallbacks(existingMerged, usage);
+  if (!nextMerged || !hasAnyUsageMetric(nextMerged)) return null;
+
+  const now = new Date().toISOString();
+  let changed = false;
+  for (const key of normalized) {
+    const prev = persistedSessionMetrics.get(key);
+    if (!prev || !sameUsageFallback(prev.usage, nextMerged)) {
+      persistedSessionMetrics.set(key, {
+        key,
+        usage: nextMerged,
+        updatedAt: now,
+      });
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    scheduleSessionMetricsFlush();
+    notifySessionMetricsListeners();
+  }
+  return nextMerged;
+}
+
+/** Zero-Trust in-memory cache reset on logout or account switch. */
+export function resetPersistedSessionMetricsCache(): void {
+  if (sessionMetricsFlushTimer) {
+    clearTimeout(sessionMetricsFlushTimer);
+    sessionMetricsFlushTimer = null;
+  }
+  persistedSessionMetrics.clear();
+  sessionMetricsHydrated = false;
+  notifySessionMetricsListeners();
 }

@@ -241,6 +241,17 @@ export async function invokeCommand<T = unknown>(
     case 'get_conversation_messages':
       return [] as unknown as T;
 
+    case 'get_conversation_messages_page':
+      return {
+        messages: [],
+        has_more: false,
+        next_before_seq: null,
+        last_seq: null,
+      } as unknown as T;
+
+    case 'local_db_message_bounds':
+      return { count: 0, min_seq: 0, max_seq: 0 } as unknown as T;
+
     case 'create_conversation':
       throw new Error(tx('bridge.create_chat'));
 

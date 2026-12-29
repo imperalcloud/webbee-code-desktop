@@ -12,20 +12,79 @@ import { normalizeMemoryAccessPolicy } from './memoryAccessPolicy';
 import { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL, isValidGatewayUrl } from './imperalConfig';
 export { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL };
 
+const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
+const VOICE_HTTP_TIMEOUT_MS = 60_000;
+
+/**
+ * Composes an optional caller AbortSignal with a bounded AbortSignal.timeout(timeoutMs)
+ * so no non-streaming gateway HTTP call can hang indefinitely.
+ */
+function composeTimeoutSignal(
+  callerSignal?: AbortSignal | null,
+  timeoutMs: number = DEFAULT_HTTP_TIMEOUT_MS
+): AbortSignal | undefined {
+  if (typeof AbortSignal === 'undefined' || typeof AbortSignal.timeout !== 'function' || timeoutMs <= 0) {
+    return callerSignal ?? undefined;
+  }
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!callerSignal) return timeoutSignal;
+  if (typeof AbortSignal.any === 'function') {
+    return AbortSignal.any([callerSignal, timeoutSignal]);
+  }
+  const controller = new AbortController();
+  const forward = (src: AbortSignal) => {
+    if (!controller.signal.aborted) {
+      controller.abort(src.reason);
+    }
+  };
+  if (callerSignal.aborted) {
+    forward(callerSignal);
+  } else {
+    callerSignal.addEventListener('abort', () => forward(callerSignal), { once: true });
+    timeoutSignal.addEventListener('abort', () => forward(timeoutSignal), { once: true });
+  }
+  return controller.signal;
+}
+
 export class ApiRequestError extends Error {
   status: number;
   detail: string;
   errorCode?: string;
   hint?: string;
+  retryAfterMs?: number;
 
-  constructor(status: number, detail: string, errorCode?: string, hint?: string) {
+  constructor(
+    status: number,
+    detail: string,
+    errorCode?: string,
+    hint?: string,
+    retryAfterMs?: number
+  ) {
     super(`API Error [${status}]: ${detail}`);
     this.name = 'ApiRequestError';
     this.status = status;
     this.detail = detail;
     this.errorCode = errorCode;
     this.hint = hint;
+    if (typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
+      this.retryAfterMs = retryAfterMs;
+    }
   }
+}
+
+export function parseRetryAfterMs(raw: string | null | undefined): number | undefined {
+  const s = (raw || '').trim();
+  if (!s) return undefined;
+  const secs = Number(s);
+  if (Number.isFinite(secs) && secs > 0) {
+    return Math.min(Math.round(secs * 1000), 120_000);
+  }
+  const dateMs = Date.parse(s);
+  if (Number.isFinite(dateMs)) {
+    const delta = dateMs - Date.now();
+    if (delta > 0) return Math.min(delta, 120_000);
+  }
+  return undefined;
 }
 
 /**
@@ -369,6 +428,7 @@ class ApiClient {
       const response = await gatewayFetch(url, {
         ...fetchOptions,
         headers,
+        signal: composeTimeoutSignal(fetchOptions.signal, DEFAULT_HTTP_TIMEOUT_MS),
       });
 
       if (!response.ok) {
@@ -392,7 +452,8 @@ class ApiClient {
         } catch {
           // fallback to status text
         }
-        throw new ApiRequestError(response.status, errDetail, errorCode, hint);
+        const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after'));
+        throw new ApiRequestError(response.status, errDetail, errorCode, hint, retryAfterMs);
       }
 
       return response.json() as Promise<T>;
@@ -457,6 +518,7 @@ class ApiClient {
     const response = await gatewayFetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      signal: composeTimeoutSignal(undefined, DEFAULT_HTTP_TIMEOUT_MS),
       body: JSON.stringify({ approval_token: cleanToken }),
     });
 
@@ -545,6 +607,7 @@ class ApiClient {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(body),
+      signal: composeTimeoutSignal(undefined, DEFAULT_HTTP_TIMEOUT_MS),
     });
     const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     const detail = data.detail && typeof data.detail === 'object' ? (data.detail as Record<string, unknown>) : null;
@@ -617,6 +680,7 @@ class ApiClient {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(body),
+      signal: composeTimeoutSignal(undefined, DEFAULT_HTTP_TIMEOUT_MS),
     });
     const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     const detail = data.detail && typeof data.detail === 'object' ? (data.detail as Record<string, unknown>) : null;
@@ -689,6 +753,7 @@ class ApiClient {
         device_code: deviceCode,
         code_verifier: codeVerifier,
       }),
+      signal: composeTimeoutSignal(undefined, DEFAULT_HTTP_TIMEOUT_MS),
     });
 
     const data = await response.json().catch(() => ({}));
@@ -1165,7 +1230,7 @@ class ApiClient {
     };
   }
 
-  async getConversationMessages(
+  async getConversationMessagesPage(
     conversationId: string,
     opts?: {
       limit?: number;
@@ -1174,13 +1239,18 @@ class ApiClient {
       owner_id?: string | null;
       silent?: boolean;
     }
-  ): Promise<Array<Record<string, unknown>>> {
+  ): Promise<{
+    messages: Array<Record<string, unknown>>;
+    has_more: boolean;
+    next_before_seq: number | null;
+    last_seq: number | null;
+  }> {
     const cid = conversationId.trim();
     if (!cid || !/^[A-Za-z0-9_-]{1,128}$/.test(cid)) {
       throw new Error('Invalid conversation_id');
     }
     const params = new URLSearchParams();
-    const limit = Math.max(1, Math.min(500, Math.floor(opts?.limit ?? 100)));
+    const limit = Math.max(1, Math.min(500, Math.floor(opts?.limit ?? 200)));
     params.set('limit', String(limit));
     if (typeof opts?.after_seq === 'number' && opts.after_seq > 0) {
       params.set('after_seq', String(Math.floor(opts.after_seq)));
@@ -1209,11 +1279,23 @@ class ApiClient {
           owner_id: opts?.owner_id,
           silent: opts?.silent,
         });
-        return thread.messages;
+        return {
+          messages: thread.messages,
+          has_more: false,
+          next_before_seq: null,
+          last_seq: typeof thread.last_seq === 'number' ? thread.last_seq : null,
+        };
       }
       throw err;
     }
-    if (Array.isArray(raw)) return raw as Array<Record<string, unknown>>;
+    if (Array.isArray(raw)) {
+      return {
+        messages: raw as Array<Record<string, unknown>>,
+        has_more: false,
+        next_before_seq: null,
+        last_seq: null,
+      };
+    }
     if (raw && typeof raw === 'object') {
       const obj = raw as Record<string, unknown>;
       const list = obj.messages ?? obj.items ?? obj.data;
@@ -1223,22 +1305,43 @@ class ApiClient {
           : obj.usage && typeof obj.usage === 'object'
             ? (obj.usage as Record<string, unknown>)
             : null);
-      if (Array.isArray(list)) {
-        if (!topUsage) return list as Array<Record<string, unknown>>;
-        return (list as Array<Record<string, unknown>>).map((m) => {
-          if (!m || typeof m !== 'object') return m;
-          const existingMeta =
-            m.metadata && typeof m.metadata === 'object'
-              ? { ...(m.metadata as Record<string, unknown>) }
-              : {};
-          if (!existingMeta.session_usage) {
-            existingMeta.session_usage = topUsage;
-          }
-          return { ...m, metadata: existingMeta };
-        });
-      }
+      const messages = Array.isArray(list)
+        ? !topUsage
+          ? (list as Array<Record<string, unknown>>)
+          : (list as Array<Record<string, unknown>>).map((m) => {
+              if (!m || typeof m !== 'object') return m;
+              const existingMeta =
+                m.metadata && typeof m.metadata === 'object'
+                  ? { ...(m.metadata as Record<string, unknown>) }
+                  : {};
+              if (!existingMeta.session_usage) {
+                existingMeta.session_usage = topUsage;
+              }
+              return { ...m, metadata: existingMeta };
+            })
+        : [];
+      return {
+        messages,
+        has_more: Boolean(obj.has_more),
+        next_before_seq: typeof obj.next_before_seq === 'number' ? obj.next_before_seq : null,
+        last_seq: typeof obj.last_seq === 'number' ? obj.last_seq : null,
+      };
     }
-    return [];
+    return { messages: [], has_more: false, next_before_seq: null, last_seq: null };
+  }
+
+  async getConversationMessages(
+    conversationId: string,
+    opts?: {
+      limit?: number;
+      after_seq?: number;
+      before_seq?: number;
+      owner_id?: string | null;
+      silent?: boolean;
+    }
+  ): Promise<Array<Record<string, unknown>>> {
+    const page = await this.getConversationMessagesPage(conversationId, opts);
+    return page.messages;
   }
 
   async streamChatTurn(
@@ -2363,6 +2466,7 @@ class ApiClient {
       method: 'POST',
       headers,
       body: form,
+      signal: composeTimeoutSignal(undefined, VOICE_HTTP_TIMEOUT_MS),
     });
     if (!response.ok) {
       const txt = await response.text().catch(() => '');
@@ -2427,6 +2531,7 @@ class ApiClient {
       headers,
       body: JSON.stringify(isLive ? livePayload : basePayload),
       responseBase64: true,
+      signal: composeTimeoutSignal(undefined, VOICE_HTTP_TIMEOUT_MS),
     });
 
     if (isLive && (response.status === 404 || response.status === 405)) {
@@ -2435,6 +2540,7 @@ class ApiClient {
         headers,
         body: JSON.stringify(basePayload),
         responseBase64: true,
+        signal: composeTimeoutSignal(undefined, VOICE_HTTP_TIMEOUT_MS),
       });
     }
 
@@ -2778,6 +2884,7 @@ class ApiClient {
     const response = await gatewayFetch(`${this.baseUrl}/v1/agents/rooms`, {
       method: 'GET',
       headers,
+      signal: composeTimeoutSignal(undefined, DEFAULT_HTTP_TIMEOUT_MS),
     });
     const status = response.status;
     let body: Record<string, unknown> = {};
@@ -2830,6 +2937,7 @@ class ApiClient {
       {
         method: 'GET',
         headers,
+        signal: composeTimeoutSignal(undefined, DEFAULT_HTTP_TIMEOUT_MS),
       }
     );
     const status = response.status;
@@ -2904,6 +3012,7 @@ class ApiClient {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
+      signal: composeTimeoutSignal(undefined, DEFAULT_HTTP_TIMEOUT_MS),
     });
     const status = response.status;
     let respBody: Record<string, unknown> = {};

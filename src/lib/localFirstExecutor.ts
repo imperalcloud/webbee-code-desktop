@@ -165,6 +165,33 @@ export function extractCreatedConversation(raw: unknown): {
   return { id, title, projectId, surface, entity: nestedConv };
 }
 
+function extractRetryAfterMs(err: unknown, msg: string): number | undefined {
+  if (err && typeof err === 'object' && 'retryAfterMs' in err) {
+    const v = (err as { retryAfterMs?: unknown }).retryAfterMs;
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+      return Math.min(Math.round(v), 120_000);
+    }
+  }
+  const matchMs = msg.match(/retry_after_ms\s*=\s*(\d+)/i);
+  if (matchMs) {
+    const n = Number(matchMs[1]);
+    if (Number.isFinite(n) && n > 0) return Math.min(n, 120_000);
+  }
+  const matchSec = msg.match(/retry[_-]?after\s*[=:]\s*(\d+(?:\.\d+)?)/i);
+  if (matchSec) {
+    const n = Number(matchSec[1]);
+    if (Number.isFinite(n) && n > 0) return Math.min(Math.round(n * 1000), 120_000);
+  }
+  return undefined;
+}
+
+function isHttpRateLimitError(err: unknown, msg: string): boolean {
+  if (err && typeof err === 'object' && 'status' in err && (err as { status?: unknown }).status === 429) {
+    return true;
+  }
+  return /\bHTTP\s*429\b|\b429\b|too\s+many\s+requests|rate[\s_-]*limit/i.test(msg);
+}
+
 function classifyError(
   err: unknown,
   opts?: { treat404AsDone?: boolean; nonIdempotentCreate?: boolean }
@@ -175,6 +202,10 @@ function classifyError(
   const msg = errMsg(err);
   if (isHttpForbiddenError(err)) {
     return { status: 'reject', error: msg, forbidden: true };
+  }
+  if (isHttpRateLimitError(err, msg)) {
+    const retryAfterMs = extractRetryAfterMs(err, msg) ?? 2_500;
+    return { status: 'retry', error: msg, retryAfterMs };
   }
   if (isNetworkFailure(msg)) {
     return { status: 'retry', error: msg };
@@ -200,6 +231,10 @@ function classifyProjectError(
   }
   if (/\b403\b|forbidden|permission\s+denied/i.test(msg)) {
     return { status: 'reject', error: msg, forbidden: true };
+  }
+  if (isHttpRateLimitError(null, msg)) {
+    const retryAfterMs = extractRetryAfterMs(null, msg) ?? 2_500;
+    return { status: 'retry', error: msg, retryAfterMs };
   }
   if (isNetworkFailure(msg) || /\bHTTP\s*5\d\d\b|\b50[0234]\b/i.test(msg)) {
     return { status: 'retry', error: msg };

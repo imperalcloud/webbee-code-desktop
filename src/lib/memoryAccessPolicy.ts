@@ -259,3 +259,25 @@ export function extractShareMemoryAccessPolicy(
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   return normalizeMemoryAccessPolicy(raw);
 }
+
+/**
+ * Extracts and normalizes canonical `MemoryAccessPolicy` from Gateway
+ * `GET/PATCH /v1/agent/sessions/{session_id}/memory-policy` responses.
+ * Gateway returns `{ ok, session_id, owner_id, memory_access: {...}, source }`;
+ * also supports legacy/wrapped `{ memory_policy }`, `{ policy }`, or flat policy shapes.
+ */
+export function extractAgentMemoryPolicyResponse(raw: unknown): MemoryAccessPolicy {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return makePresetMemoryAccessPolicy('none');
+  }
+  const rec = raw as Record<string, unknown>;
+  const inner =
+    rec.memory_access && typeof rec.memory_access === 'object' && !Array.isArray(rec.memory_access)
+      ? rec.memory_access
+      : rec.memory_policy && typeof rec.memory_policy === 'object' && !Array.isArray(rec.memory_policy)
+        ? rec.memory_policy
+        : rec.policy && typeof rec.policy === 'object' && !Array.isArray(rec.policy)
+          ? rec.policy
+          : rec;
+  return normalizeMemoryAccessPolicy(inner);
+}

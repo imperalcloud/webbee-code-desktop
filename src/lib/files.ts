@@ -8,10 +8,6 @@
  * - GET    /v1/files/{id}/content       (download bytes as base64)
  * - POST   /v1/files/{id}/signed-url    (create short-lived signed download URL)
  * - DELETE /v1/files/{id}               (delete file)
- *
- * Soft fallback: while the gateway returns 404/405/501 on `/v1/files`, uploads fall back
- * transparently to legacy `/v1/extensions/file-reader/call` (`receive_files`) and still
- * return a normalized `FileRef` so chat attachments and cross-extension transfers work seamlessly.
  */
 
 import { api, ApiRequestError } from './api';

@@ -21,6 +21,7 @@ import {
   actOrchestraRoomWithRetry,
   createInitialOrchestraRoomState,
   formatOrchestraRoomChip,
+  loadCachedOrchestraRoomState,
   orchestraRoleLabel,
   orchestraStrings,
   refreshOrchestraRoomState,
@@ -102,10 +103,25 @@ export const OrchestraRoomFooter: React.FC<OrchestraRoomFooterProps> = ({
   }, [sessionId, disableAutoLoad]);
 
   // Initial load on mount / sessionId change only — NO polling timer (matches terminal s1c01bf).
+  // Hydrate immediately from per-user SQLite cache before network refresh completes.
   useEffect(() => {
     if (disableAutoLoad || initialState) return;
+    let cancelled = false;
+    void loadCachedOrchestraRoomState(sessionId)
+      .then((cached) => {
+        if (cancelled || !cached) return;
+        setState((prev) =>
+          prev.available === null && prev.rooms.length === 0 && prev.inRooms.length === 0
+            ? { ...cached, sessionId }
+            : prev
+        );
+      })
+      .catch(() => {});
     void reload();
-  }, [reload, disableAutoLoad, initialState]);
+    return () => {
+      cancelled = true;
+    };
+  }, [reload, sessionId, disableAutoLoad, initialState]);
 
   const chip = formatOrchestraRoomChip(state, language);
 

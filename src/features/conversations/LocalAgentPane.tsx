@@ -22,6 +22,12 @@ import { WorkspaceSpentControl, WorkspaceTopbar } from '@imperal/ui-kit/workspac
 import { SocialShareCardModal } from '../../components/SocialShareCardModal';
 import {
   computeAgentSessionMetrics,
+  getPersistedSessionUsage,
+  hydratePersistedSessionMetrics,
+  mergeSessionUsageFallbacks,
+  recordPersistedSessionUsage,
+  snapshotToUsageFallback,
+  subscribeSessionMetrics,
   toWorkspaceUsageMetrics,
   type SessionUsageFallback,
 } from '../../lib/sessionMetrics';
@@ -1251,7 +1257,12 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   }, [roomState.rooms, roomState.inRooms]);
 
   const [metricsNow, setMetricsNow] = useState(() => Date.now());
+  const [metricsRev, setMetricsRev] = useState(0);
   const [socialShareOpen, setSocialShareOpen] = useState(false);
+  useEffect(() => {
+    void hydratePersistedSessionMetrics();
+    return subscribeSessionMetrics(() => setMetricsRev((v) => v + 1));
+  }, []);
   useEffect(() => {
     setMetricsNow(Date.now());
     if (!session.running) return;
@@ -1259,10 +1270,35 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     return () => window.clearInterval(id);
   }, [session.running, session.updatedAt]);
 
-  const agentMetrics = useMemo(
-    () => computeAgentSessionMetrics(session, metricsNow, serverUsageFallback),
-    [session, metricsNow, serverUsageFallback]
+  const agentMetricKeys = useMemo(
+    () =>
+      [
+        agentCloudId(session),
+        session.remoteSessionId,
+        session.activeRunId,
+        session.conversationId,
+        session.id,
+      ].filter((v): v is string => Boolean(v && v.trim())),
+    [session]
   );
+
+  const effectiveAgentUsageFallback = useMemo(
+    () =>
+      mergeSessionUsageFallbacks(
+        serverUsageFallback,
+        getPersistedSessionUsage(...agentMetricKeys)
+      ),
+    [serverUsageFallback, agentMetricKeys, metricsRev]
+  );
+
+  const agentMetrics = useMemo(
+    () => computeAgentSessionMetrics(session, metricsNow, effectiveAgentUsageFallback),
+    [session, metricsNow, effectiveAgentUsageFallback]
+  );
+  useEffect(() => {
+    if (!agentMetrics.hasData || agentMetricKeys.length === 0) return;
+    recordPersistedSessionUsage(agentMetricKeys, snapshotToUsageFallback(agentMetrics));
+  }, [agentMetricKeys, agentMetrics]);
   const agentUsageMetrics = useMemo(
     () => toWorkspaceUsageMetrics(agentMetrics),
     [agentMetrics]

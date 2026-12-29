@@ -1,15 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { ConversationMessage } from '@imperal/ui-kit/work';
 import type { AgentSessionRuntimeState } from '../../features/conversations/agentSessionsStore';
+import { localDb, setLocalDbFallbackUserId } from '../localDb';
 import {
   computeAgentSessionMetrics,
   computeChatSessionMetrics,
   extractUsageFallbackFromObject,
+  flushPersistedSessionMetrics,
   formatCompactCount,
   formatCompactCredits,
   formatCompactTokens,
   formatWorkedDuration,
+  getPersistedSessionUsage,
+  hydratePersistedSessionMetrics,
   mergeSessionUsageFallbacks,
+  recordPersistedSessionUsage,
+  resetPersistedSessionMetricsCache,
 } from '../sessionMetrics';
 
 describe('sessionMetrics formatting', () => {
@@ -258,5 +264,64 @@ describe('computeChatSessionMetrics', () => {
     expect(localView.credits).toBe(chatView.credits);
     expect(localView.creditsLabel).toBe(chatView.creditsLabel);
     expect(localView.workedMs).toBe(chatView.workedMs);
+  });
+});
+
+describe('persisted SQLite sessionMetrics store', () => {
+  afterEach(async () => {
+    resetPersistedSessionMetricsCache();
+    await localDb.wipeCurrentUser().catch(() => false);
+    setLocalDbFallbackUserId(null);
+  });
+
+  it('persists lifetime usage monotonically across alias keys and rehydrates from per-user localDb', async () => {
+    setLocalDbFallbackUserId('imp_u_metrics_alice');
+    resetPersistedSessionMetricsCache();
+
+    recordPersistedSessionUsage(
+      ['conv_shared_1', 'marathon-imp_u_metrics_alice-abc12345'],
+      {
+        steps: 14,
+        tokensIn: 10_000,
+        cache: 25_000,
+        tokensOut: 3_000,
+        tokens: 38_000,
+        credits: 42.5,
+        workedMs: 90_000,
+      }
+    );
+
+    // Lower partial value from another view must never regress stored lifetime max
+    recordPersistedSessionUsage('conv_shared_1', {
+      steps: 3,
+      tokens: 1_200,
+      credits: 4.0,
+      workedMs: 12_000,
+    });
+
+    const flushed = await flushPersistedSessionMetrics();
+    expect(flushed).toBeGreaterThanOrEqual(2);
+
+    // Simulate cold restart: clear in-memory cache and rehydrate from SQLite localDb
+    resetPersistedSessionMetricsCache();
+    expect(getPersistedSessionUsage('conv_shared_1')).toBeNull();
+
+    await hydratePersistedSessionMetrics(true);
+    const rehydrated = getPersistedSessionUsage('marathon-imp_u_metrics_alice-abc12345');
+    expect(rehydrated).toMatchObject({
+      steps: 14,
+      tokensIn: 10_000,
+      cache: 25_000,
+      tokensOut: 3_000,
+      tokens: 38_000,
+      credits: 42.5,
+      workedMs: 90_000,
+    });
+
+    // Zero-Trust isolation: switching user must not see Alice's counters
+    resetPersistedSessionMetricsCache();
+    setLocalDbFallbackUserId('imp_u_metrics_bob');
+    await hydratePersistedSessionMetrics(true);
+    expect(getPersistedSessionUsage('conv_shared_1')).toBeNull();
   });
 });

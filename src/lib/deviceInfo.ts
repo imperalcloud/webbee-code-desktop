@@ -36,6 +36,18 @@ export function osFromUserAgent(ua: string): { kind: PairingKind; os_name?: stri
   return { kind: 'desktop' };
 }
 
+export interface GpuRuntimeProfile {
+  vendor: 'nvidia' | 'amd' | 'intel' | 'apple' | 'other' | 'unknown' | string;
+  vendors?: string[];
+  is_hybrid?: boolean;
+  display_server?: 'wayland' | 'x11' | 'windows' | 'macos' | 'unknown' | string;
+  mode: 'hardware' | 'safe-compositing' | 'software' | string;
+  dmabuf_disabled?: boolean;
+  reduced_effects: boolean;
+  backend?: string;
+  reason?: string;
+}
+
 interface NativeIdentity {
   os_name?: string;
   os_version?: string;
@@ -44,6 +56,7 @@ interface NativeIdentity {
   hostname?: string;
   cli_device_id?: string;
   machine_id?: string;
+  gpu_profile?: GpuRuntimeProfile | null;
 }
 
 export interface LocalMachineIdentity {
@@ -52,6 +65,35 @@ export interface LocalMachineIdentity {
   machineId: string | null;
   deviceName: string | null;
   hostname: string | null;
+  gpuProfile?: GpuRuntimeProfile | null;
+}
+
+/**
+ * Apply the resolved Rust GPU profile to the document root so CSS can adapt
+ * expensive compositing effects (e.g. heavy backdrop-filter blur) when running
+ * in safe-compositing or software mode on Radeon/NVIDIA Wayland or fallback GPUs.
+ */
+export function applyGpuProfileToDocument(
+  profile: GpuRuntimeProfile | null | undefined,
+  doc?: Pick<Document, 'documentElement'> | null
+): void {
+  const targetDoc = doc ?? (typeof document !== 'undefined' ? document : null);
+  const root = targetDoc?.documentElement;
+  if (!root || !profile) return;
+  const cleanAttr = (value: unknown, fallback: string) => {
+    const raw = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    return raw ? raw.replace(/[^a-z0-9_-]+/g, '-').slice(0, 32) : fallback;
+  };
+  root.setAttribute('data-gpu-vendor', cleanAttr(profile.vendor, 'unknown'));
+  root.setAttribute('data-gpu-mode', cleanAttr(profile.mode, 'hardware'));
+  if (profile.backend) {
+    root.setAttribute('data-gpu-backend', cleanAttr(profile.backend, 'webview'));
+  }
+  if (profile.reduced_effects) {
+    root.setAttribute('data-gpu-reduced-effects', 'true');
+  } else {
+    root.removeAttribute('data-gpu-reduced-effects');
+  }
 }
 
 let cachedMachineIdentityPromise: Promise<LocalMachineIdentity> | null = null;
@@ -67,23 +109,50 @@ export function getLocalMachineIdentity(): Promise<LocalMachineIdentity> {
           null as (NativeIdentity & { mode?: string }) | null
         );
         if (!info) {
-          return { deviceId: null, cliDeviceId: null, machineId: null, deviceName: null, hostname: null };
+          return {
+            deviceId: null,
+            cliDeviceId: null,
+            machineId: null,
+            deviceName: null,
+            hostname: null,
+            gpuProfile: null,
+          };
         }
         const clean = (v: unknown, max: number) =>
           typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null;
+        const gpuProfile =
+          info.gpu_profile && typeof info.gpu_profile === 'object'
+            ? info.gpu_profile
+            : null;
+        applyGpuProfileToDocument(gpuProfile);
         return {
           deviceId: clean(info.device_id, 128),
           cliDeviceId: clean(info.cli_device_id, 128),
           machineId: clean(info.machine_id, 64),
           deviceName: clean(info.device_name, 80),
           hostname: clean(info.hostname, 128),
+          gpuProfile,
         };
       } catch {
-        return { deviceId: null, cliDeviceId: null, machineId: null, deviceName: null, hostname: null };
+        return {
+          deviceId: null,
+          cliDeviceId: null,
+          machineId: null,
+          deviceName: null,
+          hostname: null,
+          gpuProfile: null,
+        };
       }
     })();
   }
   return cachedMachineIdentityPromise;
+}
+
+/** One-shot startup hook that reads the native GPU profile and applies data-gpu-* attributes. */
+export async function initDesktopGpuProfile(): Promise<GpuRuntimeProfile | null> {
+  const identity = await getLocalMachineIdentity();
+  applyGpuProfileToDocument(identity.gpuProfile);
+  return identity.gpuProfile ?? null;
 }
 
 /** Reset cached machine identity (tests only). */

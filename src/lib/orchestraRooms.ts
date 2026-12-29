@@ -23,6 +23,7 @@ import type { LanguageMode, OrchestraRole, OrchestraRoom, OrchestraRoomActPayloa
 import { api } from './api';
 import { invokeCommand, isTauriRuntime } from './bridge';
 import { resolveLocaleCode, textGroup } from './i18n';
+import { localDb, type LocalAppCacheRow } from './localDb';
 
 export const ORCHESTRA_ROLES: readonly OrchestraRole[] = [
   'master',
@@ -206,6 +207,150 @@ export function createInitialOrchestraRoomState(sessionId: string = ''): Orchest
   };
 }
 
+// ---------------------------------------------------------------------------
+// Offline-first SQLite cache for Orchestra rooms & session memberships
+// ---------------------------------------------------------------------------
+
+const ORCHESTRA_ROOMS_BUCKET = 'orchestra_rooms';
+const ORCHESTRA_ALL_ROW_ID = 'orchestra_rooms:all';
+const ORCHESTRA_SESSION_PREFIX = 'orchestra_rooms:session:';
+const MAX_CACHED_SESSION_ROOM_ENTRIES = 120;
+
+interface CachedRoomsPayload {
+  version: number;
+  rooms: OrchestraRoom[];
+  updatedAt: string;
+}
+
+interface CachedSessionRoomsPayload {
+  sessionId: string;
+  version: number;
+  in: OrchestraSessionRoomEntry[];
+  updatedAt: string;
+}
+
+let cachedRoomsAll: CachedRoomsPayload | null = null;
+const cachedSessionRooms = new Map<string, CachedSessionRoomsPayload>();
+let orchestraCacheHydrated = false;
+
+export function resetOrchestraRoomsCache(): void {
+  cachedRoomsAll = null;
+  cachedSessionRooms.clear();
+  orchestraCacheHydrated = false;
+}
+
+async function ensureOrchestraCacheHydrated(): Promise<void> {
+  if (orchestraCacheHydrated) return;
+  orchestraCacheHydrated = true;
+  const rows = await localDb.getAppsCache(ORCHESTRA_ROOMS_BUCKET).catch(() => []);
+  for (const row of rows) {
+    try {
+      if (row.id === ORCHESTRA_ALL_ROW_ID) {
+        const parsed = JSON.parse(row.data_json) as Partial<CachedRoomsPayload>;
+        if (Array.isArray(parsed?.rooms)) {
+          cachedRoomsAll = {
+            version: Number(parsed.version || 0),
+            rooms: parsed.rooms,
+            updatedAt: parsed.updatedAt || row.updated_at || new Date().toISOString(),
+          };
+        }
+      } else if (row.id.startsWith(ORCHESTRA_SESSION_PREFIX)) {
+        const parsed = JSON.parse(row.data_json) as Partial<CachedSessionRoomsPayload>;
+        const sid = String(parsed?.sessionId || row.id.slice(ORCHESTRA_SESSION_PREFIX.length)).trim();
+        if (sid && Array.isArray(parsed?.in)) {
+          cachedSessionRooms.set(sid, {
+            sessionId: sid,
+            version: Number(parsed.version || 0),
+            in: parsed.in,
+            updatedAt: parsed.updatedAt || row.updated_at || new Date().toISOString(),
+          });
+        }
+      }
+    } catch {
+      // ignore malformed cache rows
+    }
+  }
+}
+
+async function persistOrchestraCacheToDb(): Promise<void> {
+  const rows: LocalAppCacheRow[] = [];
+  if (cachedRoomsAll) {
+    rows.push({
+      id: ORCHESTRA_ALL_ROW_ID,
+      bucket: ORCHESTRA_ROOMS_BUCKET,
+      updated_at: cachedRoomsAll.updatedAt,
+      data_json: JSON.stringify(cachedRoomsAll),
+    });
+  }
+  const sessions = Array.from(cachedSessionRooms.values())
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, MAX_CACHED_SESSION_ROOM_ENTRIES);
+  for (const entry of sessions) {
+    rows.push({
+      id: `${ORCHESTRA_SESSION_PREFIX}${entry.sessionId}`,
+      bucket: ORCHESTRA_ROOMS_BUCKET,
+      updated_at: entry.updatedAt,
+      data_json: JSON.stringify(entry),
+    });
+  }
+  await localDb.putAppsCache(ORCHESTRA_ROOMS_BUCKET, rows).catch(() => 0);
+}
+
+async function saveCachedOrchestraRooms(version: number, rooms: OrchestraRoom[]): Promise<void> {
+  await ensureOrchestraCacheHydrated();
+  cachedRoomsAll = {
+    version,
+    rooms: [...rooms],
+    updatedAt: new Date().toISOString(),
+  };
+  await persistOrchestraCacheToDb();
+}
+
+async function saveCachedOrchestraSessionRooms(
+  sessionId: string,
+  version: number,
+  inRooms: OrchestraSessionRoomEntry[]
+): Promise<void> {
+  const sid = sessionId.trim();
+  if (!sid) return;
+  await ensureOrchestraCacheHydrated();
+  cachedSessionRooms.set(sid, {
+    sessionId: sid,
+    version,
+    in: [...inRooms],
+    updatedAt: new Date().toISOString(),
+  });
+  await persistOrchestraCacheToDb();
+}
+
+export async function loadCachedOrchestraRooms(): Promise<{
+  version: number;
+  rooms: OrchestraRoom[];
+}> {
+  await ensureOrchestraCacheHydrated();
+  return {
+    version: cachedRoomsAll?.version ?? 0,
+    rooms: cachedRoomsAll ? [...cachedRoomsAll.rooms] : [],
+  };
+}
+
+export async function loadCachedOrchestraRoomState(
+  sessionId: string
+): Promise<OrchestraRoomState | null> {
+  await ensureOrchestraCacheHydrated();
+  const sid = String(sessionId || '').trim();
+  const sess = sid ? cachedSessionRooms.get(sid) : undefined;
+  if (!cachedRoomsAll && !sess) return null;
+  return {
+    sessionId: sid,
+    available: null,
+    version: Math.max(cachedRoomsAll?.version ?? 0, sess?.version ?? 0),
+    rooms: cachedRoomsAll ? [...cachedRoomsAll.rooms] : [],
+    inRooms: sess ? [...sess.in] : [],
+    error: '',
+  };
+}
+
 export async function fetchOrchestraRooms(
   transport: OrchestraRoomsTransport = defaultTransport
 ): Promise<{ ok: boolean; version: number; rooms: OrchestraRoom[] }> {
@@ -218,10 +363,13 @@ export async function fetchOrchestraRooms(
         res.detail
       );
     }
+    const version = Number(res.version || 0);
+    const rooms = Array.isArray(res.rooms) ? res.rooms : [];
+    await saveCachedOrchestraRooms(version, rooms).catch(() => {});
     return {
       ok: true,
-      version: Number(res.version || 0),
-      rooms: Array.isArray(res.rooms) ? res.rooms : [],
+      version,
+      rooms,
     };
   } catch (err) {
     if (err instanceof OrchestraRoomError) throw err;
@@ -246,10 +394,13 @@ export async function fetchOrchestraSessionRooms(
         res.detail
       );
     }
+    const version = Number(res.version || 0);
+    const inRooms = Array.isArray(res.in) ? res.in : [];
+    await saveCachedOrchestraSessionRooms(sid, version, inRooms).catch(() => {});
     return {
       ok: true,
-      version: Number(res.version || 0),
-      in: Array.isArray(res.in) ? res.in : [],
+      version,
+      in: inRooms,
     };
   } catch (err) {
     if (err instanceof OrchestraRoomError) throw err;
@@ -298,10 +449,13 @@ export async function actOrchestraRoom(
   try {
     const res = await transport.actRoom(strictPayload);
     if (res.ok && res.status === 200) {
+      const version = Number(res.version || 0);
+      const rooms = Array.isArray(res.rooms) ? res.rooms : [];
+      await saveCachedOrchestraRooms(version, rooms).catch(() => {});
       return {
         ok: true,
-        version: Number(res.version || 0),
-        rooms: Array.isArray(res.rooms) ? res.rooms : [],
+        version,
+        rooms,
       };
     }
     throw new OrchestraRoomError(
@@ -343,7 +497,7 @@ export async function actOrchestraRoomWithRetry(
 /**
  * Load both GET /v1/agents/rooms and GET /v1/agents/rooms/of/{session_id}.
  * Never confuses a gateway/auth/network error with "not in orchestra":
- * any failure sets `available = false`.
+ * any failure sets `available = false` while preserving last cached rooms from SQLite.
  */
 export async function refreshOrchestraRoomState(
   sessionId: string,
@@ -366,8 +520,12 @@ export async function refreshOrchestraRoomState(
       error: '',
     };
   } catch (err) {
+    const cached = await loadCachedOrchestraRoomState(sid).catch(() => null);
     return {
       ...base,
+      version: base.version || cached?.version || 0,
+      rooms: base.rooms.length > 0 ? base.rooms : cached?.rooms ?? [],
+      inRooms: base.inRooms.length > 0 ? base.inRooms : cached?.inRooms ?? [],
       available: false,
       error: err instanceof Error ? err.message : String(err),
     };

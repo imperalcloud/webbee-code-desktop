@@ -11,6 +11,7 @@
 import type { AutomationItem } from '@imperal/ui-kit/work';
 import { api } from './api';
 import { invokeCommand, isTauriRuntime } from './bridge';
+import { localDb, type LocalAppCacheRow } from './localDb';
 import { isPreviewRuntime } from './ui-helpers';
 import { tx } from './i18n';
 
@@ -370,6 +371,7 @@ export async function createRoutineOnBackend(req: CreateRoutineRequest): Promise
     updated_at: nowIso,
   } as unknown as AutomationItem;
 
+  await upsertCachedRoutine(item).catch(() => {});
   return { item, projectId: req.projectId };
 }
 
@@ -388,7 +390,9 @@ export async function toggleRoutinePauseOnBackend(
       await api.pauseAutomation(automationId);
     }
   }
-  return currentlyPaused ? 'active' : 'paused';
+  const nextStatus = currentlyPaused ? 'active' : 'paused';
+  await updateCachedRoutineStatus(automationId, nextStatus).catch(() => {});
+  return nextStatus;
 }
 
 export async function deleteRoutineOnBackend(automationId: string): Promise<void> {
@@ -398,5 +402,89 @@ export async function deleteRoutineOnBackend(automationId: string): Promise<void
     } else {
       await api.deleteAutomation(automationId);
     }
+  }
+  await removeCachedRoutine(automationId).catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
+// Offline-first SQLite cache for Project Routines / Automations
+// ---------------------------------------------------------------------------
+
+const ROUTINES_CACHE_BUCKET = 'routines';
+const ROUTINES_ID_PREFIX = 'routines:';
+
+export async function loadCachedRoutines(): Promise<AutomationItem[]> {
+  const rows = await localDb.getAppsCache(ROUTINES_CACHE_BUCKET).catch(() => []);
+  const items: AutomationItem[] = [];
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(row.data_json) as AutomationItem;
+      if (parsed && typeof parsed.id === 'string' && parsed.id.trim()) {
+        items.push(parsed);
+      }
+    } catch {
+      // skip malformed cached row
+    }
+  }
+  return items;
+}
+
+export async function saveCachedRoutines(items: readonly AutomationItem[]): Promise<number> {
+  const now = new Date().toISOString();
+  const rows: LocalAppCacheRow[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const id = String(item?.id ?? '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const updatedAt =
+      typeof (item as unknown as { updated_at?: unknown }).updated_at === 'string'
+        ? String((item as unknown as { updated_at?: unknown }).updated_at)
+        : now;
+    rows.push({
+      id: `${ROUTINES_ID_PREFIX}${id}`,
+      bucket: ROUTINES_CACHE_BUCKET,
+      updated_at: updatedAt,
+      data_json: JSON.stringify(item),
+    });
+  }
+  return localDb.putAppsCache(ROUTINES_CACHE_BUCKET, rows).catch(() => 0);
+}
+
+export async function upsertCachedRoutine(item: AutomationItem): Promise<void> {
+  const id = String(item?.id ?? '').trim();
+  if (!id) return;
+  const existing = await loadCachedRoutines();
+  const next = [item, ...existing.filter((r) => r.id !== id)];
+  await saveCachedRoutines(next);
+}
+
+export async function updateCachedRoutineStatus(
+  automationId: string,
+  status: 'active' | 'paused'
+): Promise<void> {
+  const id = automationId.trim();
+  if (!id) return;
+  const existing = await loadCachedRoutines();
+  let found = false;
+  const next = existing.map((r) => {
+    if (r.id === id) {
+      found = true;
+      return { ...r, status };
+    }
+    return r;
+  });
+  if (found) {
+    await saveCachedRoutines(next);
+  }
+}
+
+export async function removeCachedRoutine(automationId: string): Promise<void> {
+  const id = automationId.trim();
+  if (!id) return;
+  const existing = await loadCachedRoutines();
+  const next = existing.filter((r) => r.id !== id);
+  if (next.length !== existing.length) {
+    await saveCachedRoutines(next);
   }
 }

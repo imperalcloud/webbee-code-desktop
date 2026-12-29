@@ -45,6 +45,9 @@ pub struct DesktopInfo {
     /// `/etc/machine-id` on Linux, `MachineGuid` on Windows) for deterministic local-vs-remote dedup.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine_id: Option<String>,
+    /// Active cross-platform GPU vendor and WebView rendering optimization profile (NVIDIA / AMD Radeon / Intel / Apple).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_profile: Option<crate::gpu_profile::GpuRuntimeProfile>,
 }
 
 /// One short line of a command's stdout, or nothing (missing tool, error, empty answer).
@@ -570,18 +573,9 @@ pub fn apply_linux_runtime_optimizations() {
             }
         }
 
-        // 2. Mitigate WebKitGTK NVIDIA DMA-BUF sync_file FD leak & 100% CPU spin.
-        let has_nvidia = std::path::Path::new("/dev/nvidiactl").exists()
-            || std::path::Path::new("/proc/driver/nvidia/version").exists();
-        let existing_dmabuf = std::env::var("WEBKIT_DISABLE_DMABUF_RENDERER").ok();
-        let allow_override = std::env::var("WEBBEE_ENABLE_DMABUF").ok();
-        if should_disable_webkit_dmabuf(
-            has_nvidia,
-            existing_dmabuf.as_deref(),
-            allow_override.as_deref(),
-        ) {
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-        }
+        // 2. Apply unified GPU vendor/display-server profile (NVIDIA, AMD Radeon, Intel)
+        //    before GTK/WebKitGTK initializes.
+        let _ = crate::gpu_profile::apply_startup_gpu_optimizations();
     }
 }
 
@@ -649,10 +643,15 @@ pub fn create_main_panel_window(app: &App) -> tauri::Result<()> {
             .hidden_title(true);
     }
 
+    builder = crate::gpu_profile::configure_webview_builder(builder);
+
     let window = builder.build()?;
     crate::macos_window::attach_main_window_lifecycle(&window, saved_geometry.as_ref());
     #[cfg(target_os = "linux")]
-    allow_microphone_on_linux(&window);
+    {
+        allow_microphone_on_linux(&window);
+        crate::gpu_profile::configure_linux_webview_settings(&window);
+    }
     Ok(())
 }
 
@@ -899,6 +898,7 @@ pub fn get_desktop_info() -> DesktopInfo {
         hostname: local_hostname(),
         cli_device_id: local_cli_device_id(),
         machine_id: local_machine_id(),
+        gpu_profile: Some(crate::gpu_profile::active_gpu_profile()),
     }
 }
 
@@ -919,16 +919,21 @@ pub fn open_desktop_tools(app: AppHandle, tab: Option<String>) -> Result<(), Str
         safe_tab
     )));
 
-    let builder = WebviewWindowBuilder::new(&app, TOOLS_WINDOW_LABEL, url)
-        .title("Webbee Desktop — Tools")
-        .inner_size(1080.0, 720.0)
-        .min_inner_size(760.0, 500.0)
-        .resizable(true)
-        .center();
+    let builder = crate::gpu_profile::configure_webview_builder(
+        WebviewWindowBuilder::new(&app, TOOLS_WINDOW_LABEL, url)
+            .title("Webbee Desktop — Tools")
+            .inner_size(1080.0, 720.0)
+            .min_inner_size(760.0, 500.0)
+            .resizable(true)
+            .center(),
+    );
 
-    builder
+    let win = builder
         .build()
         .map_err(|e| format!("Failed to open Desktop Tools window: {}", e))?;
+    #[cfg(target_os = "linux")]
+    crate::gpu_profile::configure_linux_webview_settings(&win);
+    let _ = win;
 
     Ok(())
 }
@@ -959,16 +964,21 @@ pub fn open_offline_fallback(app: AppHandle) -> Result<(), String> {
     }
 
     let url = WebviewUrl::App(PathBuf::from("index.html?mode=offline"));
-    let builder = WebviewWindowBuilder::new(&app, OFFLINE_WINDOW_LABEL, url)
-        .title("Webbee Desktop — Offline Fallback")
-        .inner_size(1180.0, 780.0)
-        .min_inner_size(800.0, 560.0)
-        .resizable(true)
-        .center();
+    let builder = crate::gpu_profile::configure_webview_builder(
+        WebviewWindowBuilder::new(&app, OFFLINE_WINDOW_LABEL, url)
+            .title("Webbee Desktop — Offline Fallback")
+            .inner_size(1180.0, 780.0)
+            .min_inner_size(800.0, 560.0)
+            .resizable(true)
+            .center(),
+    );
 
-    builder
+    let win = builder
         .build()
         .map_err(|e| format!("Failed to open Offline Fallback window: {}", e))?;
+    #[cfg(target_os = "linux")]
+    crate::gpu_profile::configure_linux_webview_settings(&win);
+    let _ = win;
 
     Ok(())
 }

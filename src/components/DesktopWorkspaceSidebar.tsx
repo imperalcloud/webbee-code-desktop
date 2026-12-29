@@ -186,7 +186,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
   selection,
   prefs,
   onUpdatePrefs,
-  onStartNew,
+  onStartNew: _onStartNew,
   onCreateChat,
   onCreateAgent,
   onCreateProject,
@@ -1157,10 +1157,8 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
     >
       {!wsLayout && (
         <WorkspaceSidebarHeader
-          startLabel={tx('workspace.sidebar.start_new')}
           searchLabel={tx('workspace.sidebar.search')}
           searchTooltip={tx('workspace.sidebar.search')}
-          onStartNew={onStartNew}
           onSearch={() => setSearchOpen(true)}
           data-testid="ws-sidebar-header"
         />

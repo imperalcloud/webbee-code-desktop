@@ -1,14 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   canDeleteResource,
   canManageResourceShares,
   canMoveItemToProject,
   canRenameResource,
   canUnassignFromProject,
+  computeSaturatedConversationBuckets,
   isHttpForbiddenError,
   isHttpNotFoundError,
+  pruneDeletedConversationsFromLocalDb,
   resolveEffectiveItemAccess,
 } from '../scopedDeletion';
+import { localDb } from '../localDb';
 import type { ResourceAccess } from '../accessContract';
 
 const SHARED_VIEW_PROJECT: ResourceAccess = {
@@ -163,5 +166,102 @@ describe('scopedDeletion — Coworking & Sharing v2 scope enforcement', () => {
     expect(isHttpForbiddenError({ status: 403 })).toBe(true);
     expect(isHttpForbiddenError(new Error('HTTP 403 Forbidden: permission denied'))).toBe(true);
     expect(isHttpForbiddenError(new Error('404 Not Found'))).toBe(false);
+  });
+
+  it('identifies saturated conversation buckets and preserves local rows in saturated buckets during pruning', async () => {
+    const busyProjectConvs = Array.from({ length: 3 }, (_, i) => ({
+      id: `conv_busy_${i}`,
+      project_id: 'proj_busy',
+    }));
+    const regularConvs = [{ id: 'conv_reg_1', project_id: '' }];
+    const sharedConvs = [
+      {
+        id: 'conv_shared_1',
+        project_id: '',
+        access: SHARED_VIEW_PROJECT,
+      },
+    ];
+
+    const saturated = computeSaturatedConversationBuckets(
+      [...busyProjectConvs, ...regularConvs, ...sharedConvs],
+      3
+    );
+    expect(saturated.has('proj_busy')).toBe(true);
+    expect(saturated.has('')).toBe(false);
+
+    const listSpy = vi.spyOn(localDb, 'listConversations').mockResolvedValue([
+      {
+        id: 'conv_busy_old',
+        owner_id: 'u1',
+        project_id: 'proj_busy',
+        title: 'Older in busy project',
+        title_generated: true,
+        kind: 'chat',
+        primary_surface: 'desktop',
+        pinned: false,
+        archived: false,
+        message_count: 1,
+        preview: '',
+        last_seq: 1,
+        local_read_seq: 1,
+        unread_count: 0,
+        updated_at: '2026-12-28T00:00:00Z',
+        created_at: '2026-12-28T00:00:00Z',
+        is_draft: false,
+      },
+      {
+        id: 'conv_reg_deleted',
+        owner_id: 'u1',
+        project_id: null,
+        title: 'Deleted regular chat',
+        title_generated: true,
+        kind: 'chat',
+        primary_surface: 'desktop',
+        pinned: false,
+        archived: false,
+        message_count: 1,
+        preview: '',
+        last_seq: 1,
+        local_read_seq: 1,
+        unread_count: 0,
+        updated_at: '2026-12-28T00:00:00Z',
+        created_at: '2026-12-28T00:00:00Z',
+        is_draft: false,
+      },
+      {
+        id: 'conv_reg_1',
+        owner_id: 'u1',
+        project_id: null,
+        title: 'Kept regular chat',
+        title_generated: true,
+        kind: 'chat',
+        primary_surface: 'desktop',
+        pinned: false,
+        archived: false,
+        message_count: 1,
+        preview: '',
+        last_seq: 1,
+        local_read_seq: 1,
+        unread_count: 0,
+        updated_at: '2026-12-29T00:00:00Z',
+        created_at: '2026-12-29T00:00:00Z',
+        is_draft: false,
+      },
+    ]);
+    const deleteSpy = vi.spyOn(localDb, 'deleteConversation').mockResolvedValue(true);
+
+    try {
+      const pruned = await pruneDeletedConversationsFromLocalDb(
+        new Set(['conv_reg_1', 'conv_busy_0', 'conv_busy_1', 'conv_busy_2']),
+        undefined,
+        { saturatedBuckets: saturated }
+      );
+      expect(pruned).toEqual(['conv_reg_deleted']);
+      expect(deleteSpy).toHaveBeenCalledTimes(1);
+      expect(deleteSpy).toHaveBeenCalledWith('conv_reg_deleted');
+    } finally {
+      listSpy.mockRestore();
+      deleteSpy.mockRestore();
+    }
   });
 });
