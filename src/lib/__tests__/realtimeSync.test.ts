@@ -507,4 +507,116 @@ describe('realtimeSync — Realtime Chat Sync v1 controller (Channels A/B/C)', (
     expect(cur?.last_seq).toBe(1);
     expect(cur?.last_event_id).toBe('');
   });
+
+  it('ignores stale activation hydration when switching conversations rapidly (activationSeq)', async () => {
+    await localDb.upsertConversations([
+      {
+        id: 'conv_fast_a',
+        owner_id: 'imp_u_val',
+        title: 'Chat A',
+        title_generated: false,
+        kind: 'chat',
+        primary_surface: 'desktop',
+        pinned: false,
+        archived: false,
+        unread_count: 0,
+        message_count: 1,
+        preview: 'Msg A',
+        last_seq: 1,
+        local_read_seq: 1,
+        project_id: null,
+        updated_at: '2026-12-28T10:00:00Z',
+        created_at: '2026-12-28T10:00:00Z',
+        is_draft: false,
+      },
+      {
+        id: 'conv_fast_b',
+        owner_id: 'imp_u_val',
+        title: 'Chat B',
+        title_generated: false,
+        kind: 'chat',
+        primary_surface: 'desktop',
+        pinned: false,
+        archived: false,
+        unread_count: 0,
+        message_count: 1,
+        preview: 'Msg B',
+        last_seq: 1,
+        local_read_seq: 1,
+        project_id: null,
+        updated_at: '2026-12-28T10:01:00Z',
+        created_at: '2026-12-28T10:01:00Z',
+        is_draft: false,
+      },
+    ]);
+    await localDb.upsertMessages([
+      {
+        id: 'msg_a_1',
+        client_msg_id: null,
+        conversation_id: 'conv_fast_a',
+        owner_id: 'imp_u_val',
+        seq: 1,
+        role: 'user',
+        content: 'Message from Chat A',
+        status: 'delivered',
+        type: 'message',
+        surface: 'desktop',
+        actor_id: 'imp_u_val',
+        attachments_json: null,
+        meta_json: null,
+        ts: '2026-12-28T10:00:01Z',
+        optimistic_state: null,
+        raw_json: null,
+      },
+      {
+        id: 'msg_b_1',
+        client_msg_id: null,
+        conversation_id: 'conv_fast_b',
+        owner_id: 'imp_u_val',
+        seq: 1,
+        role: 'user',
+        content: 'Message from Chat B',
+        status: 'delivered',
+        type: 'message',
+        surface: 'desktop',
+        actor_id: 'imp_u_val',
+        attachments_json: null,
+        meta_json: null,
+        ts: '2026-12-28T10:01:01Z',
+        optimistic_state: null,
+        raw_json: null,
+      },
+    ]);
+
+    const origListMessages = localDb.listMessages.bind(localDb);
+    let releaseA: () => void = () => {};
+    const gateA = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    vi.spyOn(localDb, 'listMessages').mockImplementation(async (convId: string) => {
+      if (convId === 'conv_fast_a') {
+        await gateA;
+      }
+      return origListMessages(convId);
+    });
+
+    const emitted: Array<{ convId: string; ids: string[] }> = [];
+    const unsub = realtimeSync.subscribe({
+      onMessagesChanged: (convId, msgs) => {
+        emitted.push({ convId, ids: msgs.map((m) => m.id) });
+      },
+    });
+
+    const pA = realtimeSync.activateConversation('conv_fast_a', 'imp_u_val');
+    const pB = realtimeSync.activateConversation('conv_fast_b', 'imp_u_val');
+    await pB;
+    releaseA();
+    const resA = await pA;
+
+    expect(resA).toEqual([]);
+    expect(realtimeSync.getActiveConversationId()).toBe('conv_fast_b');
+    expect(emitted.some((e) => e.convId === 'conv_fast_a')).toBe(false);
+    expect(emitted.some((e) => e.convId === 'conv_fast_b' && e.ids.includes('msg_b_1'))).toBe(true);
+    unsub();
+  });
 });

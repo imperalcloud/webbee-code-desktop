@@ -4,27 +4,37 @@ import type { AgentSessionRuntimeState } from '../../features/conversations/agen
 import {
   computeAgentSessionMetrics,
   computeChatSessionMetrics,
+  extractUsageFallbackFromObject,
+  formatCompactCount,
   formatCompactCredits,
   formatCompactTokens,
   formatWorkedDuration,
+  mergeSessionUsageFallbacks,
 } from '../sessionMetrics';
 
 describe('sessionMetrics formatting', () => {
-  it('formats compact tokens cleanly', () => {
+  it('formats compact tokens cleanly without rollover artifacts', () => {
     expect(formatCompactTokens(0)).toBe('0');
     expect(formatCompactTokens(842)).toBe('842');
     expect(formatCompactTokens(6_200)).toBe('6.2k');
     expect(formatCompactTokens(142_800)).toBe('142.8k');
+    expect(formatCompactTokens(999_950)).toBe('1M');
     expect(formatCompactTokens(1_200_000)).toBe('1.2M');
     expect(formatCompactTokens(2_000_000)).toBe('2M');
+    expect(formatCompactTokens(4_683_100)).toBe('4.7M');
+    expect(formatCompactTokens(1_250_000_000)).toBe('1.3B');
   });
 
-  it('formats compact credits cleanly', () => {
+  it('formats compact credits cleanly across k / M / B (never emits 4683.1k)', () => {
     expect(formatCompactCredits(0)).toBe('0');
     expect(formatCompactCredits(12.4)).toBe('12.4');
     expect(formatCompactCredits(184.6)).toBe('184.6');
     expect(formatCompactCredits(25)).toBe('25');
     expect(formatCompactCredits(12_500)).toBe('12.5k');
+    expect(formatCompactCredits(999_950)).toBe('1M');
+    expect(formatCompactCredits(4_683_100)).toBe('4.7M');
+    expect(formatCompactCredits(2_500_000_000)).toBe('2.5B');
+    expect(formatCompactCount(4_683_100)).toBe('4.7M');
   });
 
   it('formats worked duration cleanly', () => {
@@ -175,5 +185,78 @@ describe('computeChatSessionMetrics', () => {
     expect(metrics.workedMs).toBe(45_000);
     expect(metrics.workedLabel).toBe('45s');
     expect(metrics.hasData).toBe(true);
+  });
+
+  it('keeps lifetime totals identical across local agent, thread history, remote device and shared viewer via session_usage fallback', () => {
+    const lifetimeGatewayUsage = {
+      session_credits: 4_683_100,
+      session_tokens: 18_420_000,
+      tokens_in: 4_100_000,
+      cache_read: 13_200_000,
+      tokens_out: 1_120_000,
+      steps: 87,
+      worked_ms: 4_200_000,
+    };
+
+    // 1. Thread history / shared viewer receiving gateway metadata.session_usage on messages
+    const historyMessages = [
+      {
+        id: 'm1',
+        role: 'user',
+        content: 'Start marathon',
+        created_at: '2026-12-28T10:00:00Z',
+        metadata: { session_usage: lifetimeGatewayUsage },
+      },
+      {
+        id: 'm2',
+        role: 'assistant',
+        content: 'Finished',
+        created_at: '2026-12-28T10:05:00Z',
+        metadata: { session_usage: lifetimeGatewayUsage },
+      },
+    ] as unknown as ConversationMessage[];
+
+    const chatView = computeChatSessionMetrics(historyMessages, 0);
+
+    // 2. Local agent on another machine (partial local timeline, full serverUsageFallback)
+    const partialLocalSession = {
+      id: 'agent_sync_1',
+      slotId: 'desk3',
+      title: 'Synced Agent',
+      kind: 'local',
+      project: null,
+      mode: 'autopilot',
+      modelTier: 'supersmart',
+      marathon: true,
+      running: false,
+      pendingConfirm: null,
+      queuedMessages: [],
+      activeRunId: null,
+      createdAt: '2026-12-28T10:00:00Z',
+      updatedAt: '2026-12-28T10:05:00Z',
+      todos: [],
+      timeline: [{ id: 't1', kind: 'tool', text: 'read_file', timestamp: 1000 }],
+      usage: { tokens: 12_000, credits: 5 },
+    } as unknown as AgentSessionRuntimeState;
+
+    const extracted = extractUsageFallbackFromObject({ session_usage: lifetimeGatewayUsage });
+    const merged = mergeSessionUsageFallbacks(extracted, { steps: 12, credits: 50 });
+    const localView = computeAgentSessionMetrics(partialLocalSession, 1_700_000_000_000, merged);
+
+    expect(chatView.steps).toBe(87);
+    expect(chatView.totalTokens).toBe(18_420_000);
+    expect(chatView.credits).toBe(4_683_100);
+    expect(chatView.creditsLabel).toBe('4.7M');
+    expect(chatView.workedMs).toBe(4_200_000);
+
+    // Exact parity between chat/history/shared viewer and local agent view
+    expect(localView.steps).toBe(chatView.steps);
+    expect(localView.tokensIn).toBe(chatView.tokensIn);
+    expect(localView.cache).toBe(chatView.cache);
+    expect(localView.tokensOut).toBe(chatView.tokensOut);
+    expect(localView.totalTokens).toBe(chatView.totalTokens);
+    expect(localView.credits).toBe(chatView.credits);
+    expect(localView.creditsLabel).toBe(chatView.creditsLabel);
+    expect(localView.workedMs).toBe(chatView.workedMs);
   });
 });

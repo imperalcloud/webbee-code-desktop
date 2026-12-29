@@ -2,7 +2,13 @@ import { AgentToolsBanner } from '../../components/AgentToolsBanner';
 import { AgentRightSidebar } from '../../components/AgentRightSidebar';
 import { AttachedResourceRow } from '../../components/AttachedResourceRow';
 import { DesktopComposerIsland } from '../../components/DesktopComposerIsland';
+import {
+  DesktopChatOutline,
+  type ChatOutlineSection,
+  type ChatPinnedItem,
+} from '../../components/DesktopChatOutline';
 import { ChatSelectionToolbar, type ChatSelectionPayload } from '../../components/ChatSelectionToolbar';
+import { buildAgentTimelineOutlineSections } from '../../lib/chatOutline';
 import { useLenisScroll } from '../../lib/useLenisScroll';
 import type { PairableAgentOption } from '../../components/ComposerPairAgentControl';
 import { OsFileAccessBanner } from '../../components/OsFileAccessBanner';
@@ -12,17 +18,24 @@ import { WorkspaceBreadcrumb } from '../../components/WorkspaceBreadcrumb';
 import { MAX_FILE_BUS_UPLOAD_BYTES, MAX_FILE_MB } from '../../lib/fileLimits';
 import { AgentAccessPanel } from '../../components/AgentAccessPanel';
 import { useOptionalWorkspaceLayout } from '../../lib/workspaceLayoutContext';
-import {
-  fromWorkspaceComposerMode,
-  fromWorkspaceComposerModel,
-  toWorkspaceComposerMode,
-  toWorkspaceComposerModel,
-} from '../../lib/workspaceSidebarState';
 import { WorkspaceSpentControl, WorkspaceTopbar } from '@imperal/ui-kit/workspace';
 import { SocialShareCardModal } from '../../components/SocialShareCardModal';
-import { computeAgentSessionMetrics, toWorkspaceUsageMetrics } from '../../lib/sessionMetrics';
+import {
+  computeAgentSessionMetrics,
+  toWorkspaceUsageMetrics,
+  type SessionUsageFallback,
+} from '../../lib/sessionMetrics';
 import { agentCloudId } from './agentSessionsStore';
 import { enqueueLocalMutation, getLocalMutationOwner } from '../../lib/localFirstSync';
+import {
+  applyComposerModeChange,
+  applyComposerModelChange,
+  hydrateComposerPrefsFromLocalDb,
+  resolveComposerSessionSettings,
+  subscribeComposerPrefs,
+  syncComposerTandemWithRooms,
+  type CloudComposerSnapshot,
+} from '../../lib/composerSync';
 import { useExclusivePopover } from '@imperal/ui-kit/work';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sendToBackground, sinceText, useLocalWork } from '../../lib/localJobs';
@@ -45,6 +58,7 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Pin,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -155,6 +169,10 @@ export interface LocalAgentPaneProps {
   onChangeVoiceReplyMode?: (mode: UnifiedTtsReplyMode) => void;
   onOpenLiveVoice?: () => void;
   pairableAgents?: readonly PairableAgentOption[];
+  /** Optional gateway/conversation lifetime usage fallback so totals stay unified across devices and history. */
+  serverUsageFallback?: SessionUsageFallback | null;
+  /** Optional authoritative cloud composer snapshot (mode, model tier, tandem room, access) for cross-device sync. */
+  cloudComposerSnapshot?: CloudComposerSnapshot | null;
 }
 
 const MODE_ORDER: AgentMode[] = ['default', 'plan', 'autopilot'];
@@ -196,6 +214,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   onChangeVoiceReplyMode,
   onOpenLiveVoice,
   pairableAgents,
+  serverUsageFallback = null,
+  cloudComposerSnapshot = null,
 }) => {
   const { t, locale } = useI18n();
   const wsLayout = useOptionalWorkspaceLayout();
@@ -219,6 +239,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const agentAttachPrepCountRef = useRef(0);
   const [rightSidebarOpen, setRightSidebarOpen] = useState(false);
   const [composerNoAsking, setComposerNoAsking] = useState(false);
+  const [composerPrefsRev, setComposerPrefsRev] = useState(0);
   const effectiveRightOpen = wsLayout ? !wsLayout.rightCollapsed : rightSidebarOpen;
   const toggleRightSidebar = useCallback(() => {
     if (wsLayout) wsLayout.toggleRight();
@@ -252,6 +273,60 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const [roomState, setRoomState] = useState<OrchestraRoomState>(() =>
     createInitialOrchestraRoomState(orchestraSessionId)
   );
+  const composerScopeKey = `agent:${orchestraSessionId}`;
+  useEffect(() => {
+    void hydrateComposerPrefsFromLocalDb(composerScopeKey);
+    return subscribeComposerPrefs((changedKey) => {
+      if (changedKey === composerScopeKey) {
+        setComposerPrefsRev((v) => v + 1);
+      }
+    });
+  }, [composerScopeKey]);
+
+  const primaryRoomEntry = roomState.inRooms[0] ?? null;
+  const resolvedAgentComposer = useMemo(
+    () =>
+      resolveComposerSessionSettings({
+        scopeKey: composerScopeKey,
+        cloud: {
+          sessionIds: [
+            agentCloudId(session),
+            session.remoteSessionId,
+            session.id,
+            ...(cloudComposerSnapshot?.sessionIds ?? []),
+          ],
+          mode: cloudComposerSnapshot?.mode ?? null,
+          modelTier: cloudComposerSnapshot?.modelTier ?? null,
+          workingModel: cloudComposerSnapshot?.workingModel ?? null,
+          roomId: primaryRoomEntry?.room ?? cloudComposerSnapshot?.roomId ?? null,
+          roomName: cloudComposerSnapshot?.roomName ?? null,
+          roomRole: primaryRoomEntry?.role ?? cloudComposerSnapshot?.roomRole ?? null,
+          access: cloudComposerSnapshot?.access ?? null,
+          isSharedFromOther: cloudComposerSnapshot?.isSharedFromOther,
+        },
+        rooms: roomState.rooms,
+        defaults: {
+          agentMode: session.mode,
+          noAsking: composerNoAsking,
+          modelTier: session.modelTier,
+        },
+      }),
+    [
+      composerScopeKey,
+      composerPrefsRev,
+      session.id,
+      session.remoteSessionId,
+      session.activeRunId,
+      session.conversationId,
+      session.mode,
+      session.modelTier,
+      composerNoAsking,
+      primaryRoomEntry?.room,
+      primaryRoomEntry?.role,
+      roomState.rooms,
+      cloudComposerSnapshot,
+    ]
+  );
   const [roomLoading, setRoomLoading] = useState(false);
   const [roomPopoverOpen, setRoomPopoverOpen] = useState(false);
   const [roomCreateMode, setRoomCreateMode] = useState(false);
@@ -268,14 +343,176 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [timelineScrollEl, setTimelineScrollEl] = useState<HTMLDivElement | null>(null);
-  useEffect(() => { setTimelineScrollEl(timelineScrollRef.current); }, [session.id, wsLayout]);
-  useLenisScroll(timelineScrollEl, {
+  const timelineLenisRef = useLenisScroll(timelineScrollEl, {
     enabled: Boolean(wsLayout),
     lerp: 0.1,
     wheelMultiplier: 0.95,
     touchMultiplier: 1.1,
     overscroll: true,
   });
+  const [outlineExpanded, setOutlineExpanded] = useState(false);
+  const [flashedMsgId, setFlashedMsgId] = useState<string | null>(null);
+  const [pinnedByAgent, setPinnedByAgent] = useState<Record<string, string[]>>(() => {
+    try {
+      const raw = window.localStorage.getItem('webbee_chat_pins_v1');
+      return raw ? (JSON.parse(raw) as Record<string, string[]>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [pinnedExcerptsByAgent, setPinnedExcerptsByAgent] = useState<
+    Record<string, Array<{ id: string; messageId: string; author: string; text: string }>>
+  >(() => {
+    try {
+      const raw = window.localStorage.getItem('webbee_chat_pin_excerpts_v1');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const activeAgentPinKey = orchestraSessionId || session.id;
+  const pinnedMsgIds = useMemo(
+    () => (activeAgentPinKey ? pinnedByAgent[activeAgentPinKey] || [] : []),
+    [activeAgentPinKey, pinnedByAgent]
+  );
+  const pinnedExcerpts = useMemo(
+    () => (activeAgentPinKey ? pinnedExcerptsByAgent[activeAgentPinKey] || [] : []),
+    [activeAgentPinKey, pinnedExcerptsByAgent]
+  );
+  const togglePinMessage = useCallback(
+    (pinId: string) => {
+      if (!activeAgentPinKey || !pinId) return;
+      if (pinId.startsWith('excerpt:')) {
+        setPinnedExcerptsByAgent((prev) => {
+          const cur = prev[activeAgentPinKey] || [];
+          const next = { ...prev, [activeAgentPinKey]: cur.filter((item) => item.id !== pinId) };
+          try {
+            window.localStorage.setItem('webbee_chat_pin_excerpts_v1', JSON.stringify(next));
+          } catch {
+            /* ignore storage quota */
+          }
+          return next;
+        });
+        return;
+      }
+      setPinnedByAgent((prev) => {
+        const cur = prev[activeAgentPinKey] || [];
+        const nextList = cur.includes(pinId) ? cur.filter((id) => id !== pinId) : [...cur, pinId];
+        const next = { ...prev, [activeAgentPinKey]: nextList };
+        try {
+          window.localStorage.setItem('webbee_chat_pins_v1', JSON.stringify(next));
+        } catch {
+          /* ignore storage quota */
+        }
+        return next;
+      });
+    },
+    [activeAgentPinKey]
+  );
+  const handlePinSelectionExcerpt = useCallback(
+    (payload: ChatSelectionPayload) => {
+      if (!activeAgentPinKey || !payload.text.trim()) return;
+      const excerptId = `excerpt:${payload.messageId || 'msg'}:${Date.now()}`;
+      setPinnedExcerptsByAgent((prev) => {
+        const cur = prev[activeAgentPinKey] || [];
+        if (cur.some((item) => item.messageId === payload.messageId && item.text === payload.text)) {
+          return prev;
+        }
+        const next = {
+          ...prev,
+          [activeAgentPinKey]: [
+            ...cur,
+            {
+              id: excerptId,
+              messageId: payload.messageId,
+              author: payload.author,
+              text: payload.text.slice(0, 240),
+            },
+          ],
+        };
+        try {
+          window.localStorage.setItem('webbee_chat_pin_excerpts_v1', JSON.stringify(next));
+        } catch {
+          /* ignore storage quota */
+        }
+        return next;
+      });
+    },
+    [activeAgentPinKey]
+  );
+  const formatTimelineTime = useCallback((ts: number | string): string | undefined => {
+    const d = typeof ts === 'number' ? new Date(ts) : new Date(ts);
+    if (Number.isNaN(d.getTime())) return undefined;
+    try {
+      return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return undefined;
+    }
+  }, []);
+  const agentOutlineSections = useMemo<ChatOutlineSection[]>(
+    () =>
+      buildAgentTimelineOutlineSections(session.timeline, {
+        isAgentMessage,
+        formatTime: formatTimelineTime,
+      }),
+    [session.timeline, formatTimelineTime]
+  );
+  const agentPinnedItems = useMemo<ChatPinnedItem[]>(() => {
+    if (pinnedMsgIds.length === 0 && pinnedExcerpts.length === 0) return [];
+    const byId = new Map(session.timeline.map((item) => [item.id, item]));
+    const items: ChatPinnedItem[] = [];
+    for (const id of pinnedMsgIds) {
+      const item = byId.get(id);
+      if (!item) continue;
+      items.push({
+        id,
+        messageId: id,
+        author: item.kind === 'user' ? 'You' : 'Webbee',
+        ...(item.timestamp !== undefined ? { time: formatTimelineTime(item.timestamp) } : {}),
+        text: (item.text || '').replace(/\s+/g, ' ').trim().slice(0, 180),
+      });
+    }
+    for (const ex of pinnedExcerpts) {
+      items.push({
+        id: ex.id,
+        messageId: ex.messageId,
+        author: ex.author,
+        text: ex.text,
+      });
+    }
+    return items;
+  }, [session.timeline, pinnedMsgIds, pinnedExcerpts, formatTimelineTime]);
+  const handleJumpToMessage = useCallback((msgId: string) => {
+    const container = timelineScrollRef.current;
+    if (!container) return;
+    const target = container.querySelector<HTMLElement>(
+      `[data-chat-msg-id="${CSS.escape(msgId)}"]`
+    );
+    if (target) {
+      const topClearance = 76;
+      if (timelineLenisRef.current) {
+        timelineLenisRef.current.resize();
+        timelineLenisRef.current.scrollTo(target, { offset: -topClearance, duration: 0.72 });
+      } else {
+        const containerRect = container.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const nextTop = Math.max(
+          0,
+          container.scrollTop + (targetRect.top - containerRect.top) - topClearance
+        );
+        container.scrollTo({ top: nextTop, behavior: 'smooth' });
+      }
+      setFlashedMsgId(msgId);
+      window.setTimeout(() => {
+        setFlashedMsgId((cur) => (cur === msgId ? null : cur));
+      }, 1450);
+    }
+  }, []);
+  useEffect(() => {
+    if (timelineScrollRef.current && timelineScrollRef.current !== timelineScrollEl) {
+      setTimelineScrollEl(timelineScrollRef.current);
+    }
+  }, [session.id, wsLayout, session.timeline.length, timelineScrollEl]);
   const handleQuoteSelection = useCallback(
     (payload: ChatSelectionPayload) => {
       const clean = String(payload.text || '').replace(/\s+/g, ' ').trim();
@@ -1023,8 +1260,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   }, [session.running, session.updatedAt]);
 
   const agentMetrics = useMemo(
-    () => computeAgentSessionMetrics(session, metricsNow),
-    [session, metricsNow]
+    () => computeAgentSessionMetrics(session, metricsNow, serverUsageFallback),
+    [session, metricsNow, serverUsageFallback]
   );
   const agentUsageMetrics = useMemo(
     () => toWorkspaceUsageMetrics(agentMetrics),
@@ -1049,7 +1286,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       data-testid="local-agent-pane"
       data-session-slot={session.slotId}
     >
-      <div className="relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+      <div className={`relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden ws-4173-chat-stage-wrap${outlineExpanded ? ' is-outline-open' : ''}`}>
       {/* Dynamic Translucent Session Header Bar (4-zone WorkspaceTopbar or legacy fallback) */}
       {(() => {
         const renameInputSlot = renamingTitle ? (
@@ -1674,11 +1911,25 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       })()}
 
       {/* Agent Execution Timeline */}
-      {wsLayout && (
-        <ChatSelectionToolbar
-          containerEl={timelineScrollEl}
-          onQuote={handleQuoteSelection}
-        />
+      <div className={`ws-4173-feed-region${wsLayout && agentOutlineSections.length > 0 ? ' has-outline' : ''}`}>
+      {wsLayout && session.timeline.length > 0 && (
+        <>
+          <DesktopChatOutline
+            sections={agentOutlineSections}
+            pins={agentPinnedItems}
+            scrollEl={timelineScrollEl}
+            onJumpToMessage={handleJumpToMessage}
+            onRemovePin={togglePinMessage}
+            onExpandedChange={setOutlineExpanded}
+          />
+          <ChatSelectionToolbar
+            containerEl={timelineScrollEl}
+            onQuote={handleQuoteSelection}
+            onPinExcerpt={handlePinSelectionExcerpt}
+            onUnpinExcerpt={togglePinMessage}
+            pinnedExcerpts={pinnedExcerpts}
+          />
+        </>
       )}
       <ChatFeed
         testId="local-agent-timeline"
@@ -1897,9 +2148,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   // her words while she worked are among the steps, never a paragraph above the answer (owner 12-18)
                   const work = turnSteps(block.steps);
                   const open = openStepsId === item.id;
+                  const isPinnedMsg = pinnedMsgIds.includes(item.id);
                   return (
-                    <ChatBubble
+                    <div
                       key={item.id}
+                      data-chat-msg-id={item.id}
+                      className={`ws-4173-msg-anchor${flashedMsgId === item.id ? ' ws-4173-msg-flash' : ''}`}
+                    >
+                    <ChatBubble
                       role="assistant"
                       content={item.text ?? ''}
                       radiusClass={bubbleRadius('assistant', pos)}
@@ -1910,6 +2166,22 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       speaking={speakingMsgId === item.id}
                       onSpeak={onSpeakMessage ? () => void onSpeakMessage(item.id, item.text || '') : undefined}
                       speakLabel={t('chat.voice_speak')}
+                      actionsExtra={
+                        wsLayout ? (
+                          <button
+                            type="button"
+                            data-testid={`msg-pin-btn-${item.id}`}
+                            data-action="pin"
+                            className={`ws-4173-msg-pin-btn${isPinnedMsg ? ' is-pinned' : ''}`}
+                            aria-label={isPinnedMsg ? tx('workspace.outline.remove_pin') : tx('workspace.outline.pinned_title')}
+                            aria-pressed={isPinnedMsg}
+                            title={isPinnedMsg ? tx('workspace.outline.remove_pin') : tx('workspace.outline.pinned_title')}
+                            onClick={() => togglePinMessage(item.id)}
+                          >
+                            <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        ) : undefined
+                      }
                       onHoverChange={(h) => setHoveredItemId((cur) => (h ? item.id : cur === item.id ? null : cur))}
                       extra={
                         open && work.length > 0 ? (
@@ -1939,6 +2211,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                         />
                       }
                     />
+                    </div>
                   );
                 }
                 if (item.stopReason) {
@@ -1964,9 +2237,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                 }
                 if (item.kind === 'user') {
                   // the same bubble as every chat (components/ChatBubble)
+                  const isPinnedMsg = pinnedMsgIds.includes(item.id);
                   return (
-                    <ChatBubble
+                    <div
                       key={item.id}
+                      data-chat-msg-id={item.id}
+                      className={`ws-4173-msg-anchor${flashedMsgId === item.id ? ' ws-4173-msg-flash' : ''}`}
+                    >
+                    <ChatBubble
                       role="user"
                       content={item.text || ''}
                       radiusClass={bubbleRadius('user', pos)}
@@ -1974,6 +2252,22 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       speaking={speakingMsgId === item.id}
                       onSpeak={onSpeakMessage ? () => void onSpeakMessage(item.id, item.text || '') : undefined}
                       speakLabel={t('chat.voice_speak')}
+                      actionsExtra={
+                        wsLayout ? (
+                          <button
+                            type="button"
+                            data-testid={`msg-pin-btn-${item.id}`}
+                            data-action="pin"
+                            className={`ws-4173-msg-pin-btn${isPinnedMsg ? ' is-pinned' : ''}`}
+                            aria-label={isPinnedMsg ? tx('workspace.outline.remove_pin') : tx('workspace.outline.pinned_title')}
+                            aria-pressed={isPinnedMsg}
+                            title={isPinnedMsg ? tx('workspace.outline.remove_pin') : tx('workspace.outline.pinned_title')}
+                            onClick={() => togglePinMessage(item.id)}
+                          >
+                            <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        ) : undefined
+                      }
                       onHoverChange={(h) => setHoveredItemId((cur) => (h ? item.id : cur === item.id ? null : cur))}
                       footer={
                         <div className="flex flex-col items-end">
@@ -1986,6 +2280,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                         </div>
                       }
                     />
+                    </div>
                   );
                 }
                 if (item.kind === 'error') {
@@ -2022,6 +2317,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             })()
           : null}
       </ChatFeed>
+      </div>
 
       {/* A command the agent waits for can go to the background (Ctrl+Shift+B / ⌘⇧B, shown when possible) */}
       {(heldHere.length > 0 || backgroundNotes.length > 0) && (
@@ -2071,23 +2367,66 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             ? tx('localAgentPane.type_a_follow_up_arrow')
             : tx('conversationsView.ask_anything')
         }
-        composerMode={hasLocalAccess ? toWorkspaceComposerMode(session.mode, composerNoAsking) : undefined}
+        composerMode={hasLocalAccess ? resolvedAgentComposer.mode : undefined}
         onComposerModeChange={
-          hasLocalAccess
+          hasLocalAccess && resolvedAgentComposer.permissions.canChangeMode
             ? (nextMode) => {
-                const mapped = fromWorkspaceComposerMode(nextMode);
-                setComposerNoAsking(mapped.noAsking);
-                void onModeChange(mapped.agentMode);
+                const res = applyComposerModeChange({
+                  scopeKey: composerScopeKey,
+                  mode: nextMode,
+                  cloudSessionId: agentCloudId(session),
+                  access: cloudComposerSnapshot?.access ?? null,
+                  isSharedFromOther: cloudComposerSnapshot?.isSharedFromOther,
+                });
+                setComposerNoAsking(res.noAsking);
+                void onModeChange(res.agentMode);
               }
             : undefined
         }
-        composerModel={toWorkspaceComposerModel(session.modelTier)}
-        onComposerModelChange={(nextModel) => {
-          void onTierChange(fromWorkspaceComposerModel(nextModel));
-        }}
-        pairChatKey={`agent:${session.id}`}
+        composerModel={resolvedAgentComposer.model}
+        onComposerModelChange={
+          resolvedAgentComposer.permissions.canChangeModel
+            ? (nextModel) => {
+                const res = applyComposerModelChange({
+                  scopeKey: composerScopeKey,
+                  model: nextModel,
+                  cloudSessionId: agentCloudId(session),
+                  access: cloudComposerSnapshot?.access ?? null,
+                  isSharedFromOther: cloudComposerSnapshot?.isSharedFromOther,
+                });
+                void onTierChange(res.modelTier);
+              }
+            : undefined
+        }
+        pairChatKey={composerScopeKey}
         pairChatName={session.title || session.project?.name || 'Agent'}
         pairableAgents={pairableAgents}
+        tandem={resolvedAgentComposer.tandem}
+        canEditTandem={resolvedAgentComposer.permissions.canEditRoom}
+        onSaveTandem={(cfg) => {
+          void syncComposerTandemWithRooms({
+            scopeKey: composerScopeKey,
+            tandem: cfg,
+            primarySessionId: agentCloudId(session),
+            previousRoomId: resolvedAgentComposer.tandem?.roomId ?? primaryRoomEntry?.room ?? null,
+            access: cloudComposerSnapshot?.access ?? null,
+            isSharedFromOther: cloudComposerSnapshot?.isSharedFromOther,
+          }).then((r) => {
+            if (r.syncedToCloud) void reloadOrchestraRooms();
+          });
+        }}
+        onClearTandem={() => {
+          void syncComposerTandemWithRooms({
+            scopeKey: composerScopeKey,
+            tandem: null,
+            primarySessionId: agentCloudId(session),
+            previousRoomId: resolvedAgentComposer.tandem?.roomId ?? primaryRoomEntry?.room ?? null,
+            access: cloudComposerSnapshot?.access ?? null,
+            isSharedFromOther: cloudComposerSnapshot?.isSharedFromOther,
+          }).then((r) => {
+            if (r.syncedToCloud) void reloadOrchestraRooms();
+          });
+        }}
         attachments={agentAttachments}
         attachmentsUploading={agentAttachmentsPreparing}
         onRemoveAttachment={(id) =>

@@ -9,8 +9,51 @@ export interface UseLenisScrollOptions {
   overscroll?: boolean;
 }
 
-const LENIS_PREVENT_SELECTOR =
-  'dialog, [role="dialog"], [role="menu"], [role="listbox"], .composerPopover, .imp-ws-rail-popover, .ws-4173-outline-panel, .chatOutlinePanel, .chatPinsPanel';
+export const LENIS_PREVENT_SELECTOR =
+  '[data-lenis-prevent], dialog, [role="dialog"], [role="menu"], [role="listbox"], .composerPopover, .imp-ws-rail-popover, .ws-4173-outline-panel, .chatOutlinePanel, .chatPinsPanel';
+
+const SCROLLABLE_OVERFLOW_VALUES = new Set(['auto', 'scroll', 'overlay']);
+
+/**
+ * Determines whether Lenis should stand aside for a wheel/touch event starting at `node`
+ * inside `wrapperEl`:
+ * 1. Explicit opt-outs (dialogs, menus, popovers, outline panels, `[data-lenis-prevent]`).
+ * 2. Any nested vertically scrollable container between `node` and `wrapperEl` (exclusive),
+ *    such as the marathon/agent activity steps panel (`[data-testid="codex-activity-body"]`),
+ *    tool output blocks, or diff views when their content actually overflows vertically.
+ */
+export function shouldPreventLenisScroll(
+  node: HTMLElement | null | undefined,
+  wrapperEl: HTMLElement | null | undefined
+): boolean {
+  if (!node || node === wrapperEl) return false;
+  if (typeof node.closest === 'function' && node.closest(LENIS_PREVENT_SELECTOR)) {
+    return true;
+  }
+
+  let cur: HTMLElement | null = node;
+  while (cur && cur !== wrapperEl) {
+    const scrollHeight = cur.scrollHeight ?? 0;
+    const clientHeight = cur.clientHeight ?? 0;
+    if (scrollHeight > clientHeight + 1) {
+      let overflowY = '';
+      if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+        try {
+          overflowY = window.getComputedStyle(cur).overflowY || '';
+        } catch {
+          overflowY = cur.style?.overflowY || '';
+        }
+      } else {
+        overflowY = cur.style?.overflowY || '';
+      }
+      if (SCROLLABLE_OVERFLOW_VALUES.has(overflowY.trim().toLowerCase())) {
+        return true;
+      }
+    }
+    cur = cur.parentElement;
+  }
+  return false;
+}
 
 /**
  * Attaches a Lenis smooth-scroll instance to a scrollable container element
@@ -58,10 +101,7 @@ export function useLenisScroll(
         touchMultiplier,
         overscroll,
         autoResize: true,
-        prevent: (node: HTMLElement) => {
-          if (!node || node === wrapperEl) return false;
-          return Boolean(node.closest && node.closest(LENIS_PREVENT_SELECTOR));
-        },
+        prevent: (node: HTMLElement) => shouldPreventLenisScroll(node, wrapperEl),
       });
     } catch {
       lenisRef.current = null;

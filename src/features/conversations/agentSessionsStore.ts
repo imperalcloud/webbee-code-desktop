@@ -315,6 +315,64 @@ export function loadPersistedAgentSessions(): AgentSessionRuntimeState[] {
   }
 }
 
+const MAX_LOCALSTORAGE_AGENT_BYTES = 350_000;
+const MAX_LOCALSTORAGE_TIMELINE_ITEMS = 24;
+const MAX_LOCALSTORAGE_TEXT_CHARS = 1200;
+
+/**
+ * Compact mirror of agent sessions for `window.localStorage` (sync 0ms boot fallback).
+ * Full timelines (up to 200 items, untruncated) live in per-user SQLite (`local_db`).
+ * Keeping localStorage strictly under ~350 KB prevents WebKit's 5 MB QuotaExceededError
+ * from breaking `localFirstSync`, `outbox`, and `conv_project_map` persistence.
+ */
+export function compactAgentSessionsForLocalStorage(
+  sessions: PersistedAgentSession[]
+): PersistedAgentSession[] {
+  const shrink = (
+    list: PersistedAgentSession[],
+    maxTimeline: number,
+    maxText: number
+  ): PersistedAgentSession[] =>
+    list.map((s) => ({
+      ...s,
+      timeline: maxTimeline <= 0
+        ? []
+        : s.timeline.slice(-maxTimeline).map((item) => {
+            const compact: AgentTimelineItem = {
+              id: item.id,
+              kind: item.kind,
+              text:
+                typeof item.text === 'string' && item.text.length > maxText
+                  ? `${item.text.slice(0, maxText)}…`
+                  : item.text,
+              timestamp: item.timestamp,
+              streaming: false,
+            };
+            if (item.tool) compact.tool = item.tool;
+            if (item.phase) compact.phase = item.phase;
+            if (item.ok !== undefined) compact.ok = item.ok;
+            if (item.durationMs !== undefined) compact.durationMs = item.durationMs;
+            if (item.serverId) compact.serverId = item.serverId;
+            if (item.stopReason) compact.stopReason = item.stopReason;
+            return compact;
+          }),
+    }));
+
+  const tiers: Array<[number, number]> = [
+    [MAX_LOCALSTORAGE_TIMELINE_ITEMS, MAX_LOCALSTORAGE_TEXT_CHARS],
+    [8, 400],
+    [2, 200],
+    [0, 0],
+  ];
+  for (const [maxItems, maxText] of tiers) {
+    const candidate = shrink(sessions, maxItems, maxText);
+    if (JSON.stringify(candidate).length <= MAX_LOCALSTORAGE_AGENT_BYTES) {
+      return candidate;
+    }
+  }
+  return shrink(sessions.slice(0, 12), 0, 0);
+}
+
 export function savePersistedAgentSessions(sessions: AgentSessionRuntimeState[]): void {
   if (typeof window === 'undefined') return;
   try {
@@ -346,7 +404,20 @@ export function savePersistedAgentSessions(sessions: AgentSessionRuntimeState[])
         createdAt: s.createdAt,
         updatedAt: s.updatedAt,
       }));
-    window.localStorage.setItem(AGENT_SESSIONS_STORAGE_KEY, JSON.stringify(payload));
+    const compactMirror = compactAgentSessionsForLocalStorage(payload);
+    try {
+      window.localStorage.setItem(AGENT_SESSIONS_STORAGE_KEY, JSON.stringify(compactMirror));
+    } catch {
+      // Fallback: strip timelines completely from localStorage mirror (full timeline is in SQLite)
+      try {
+        window.localStorage.setItem(
+          AGENT_SESSIONS_STORAGE_KEY,
+          JSON.stringify(compactAgentSessionsForLocalStorage(payload.slice(0, 8)).map((s) => ({ ...s, timeline: [] })))
+        );
+      } catch {
+        // ignore quota errors
+      }
+    }
     window.dispatchEvent(new CustomEvent(AGENT_SESSIONS_CHANGED_EVENT));
     const now = new Date().toISOString();
     const agentRows: LocalAgentRow[] = payload.map((s) => ({

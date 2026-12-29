@@ -71,6 +71,16 @@ export type LocalMutationPayload =
       label: string;
     }
   | {
+      kind: 'agent_mode';
+      sessionId: string;
+      mode: string;
+    }
+  | {
+      kind: 'agent_tier';
+      sessionId: string;
+      tier: string;
+    }
+  | {
       kind: 'routine_create';
       tempId: string;
       request: CreateRoutineRequest;
@@ -122,12 +132,19 @@ export type LocalMutationExecutor = (
 const STORAGE_KEY = 'webbee_desktop_local_mutations_v1';
 const MAX_ENTRIES = 400;
 const MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+const MAX_NON_IDEMPOTENT_CREATE_ATTEMPTS = 3;
 
 let activeOwner: string | null = null;
 let workerStarted = false;
 let activeDrainPromise: Promise<void> | null = null;
 let activeExecutor: LocalMutationExecutor | null = null;
 let activeConnectivityGetter: (() => string) | null = null;
+
+// Authoritative in-memory mirror of the mutation queue (synced per window.localStorage instance).
+// Prevents WebKit QuotaExceededError (e.g. when localStorage hits 5 MB) from silently failing
+// removeEntryById() and causing completed `conv_create` entries to replay every 15 seconds forever.
+let memoryQueue: LocalMutationEntry[] | null = null;
+let memoryQueueStorageRef: Storage | null = null;
 
 const changeListeners = new Set<() => void>();
 const promotionListeners = new Set<(event: LocalMutationIdPromotion) => void>();
@@ -138,6 +155,8 @@ const inFlightPromotions = new Map<string, Promise<string | null>>();
 const inFlightResolvers = new Map<string, (realId: string | null) => void>();
 // Resolved tempId -> realId cache for current session (handles late callers cleanly)
 const resolvedIdMap = new Map<string, string>();
+// TempIds whose non-idempotent create was already settled (promoted or permanently rejected) this session
+const settledCreateTempIds = new Set<string>();
 // IDs currently being executed in drain loop (prevents coalescing from cancelling an already-sent create)
 let inFlightEntryId: string | null = null;
 
@@ -214,14 +233,29 @@ function notifyRejection(ev: LocalMutationRejection): void {
 }
 
 function readAllRaw(): LocalMutationEntry[] {
-  if (typeof window === 'undefined' || !window.localStorage) return [];
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+  const storage = typeof window !== 'undefined' ? window.localStorage ?? null : null;
+  if (memoryQueue !== null && memoryQueueStorageRef === storage) {
     const now = Date.now();
-    return parsed.filter(
+    return memoryQueue.filter((e) => now - Date.parse(e.createdAt || '') < MAX_AGE_MS);
+  }
+  memoryQueueStorageRef = storage;
+  if (!storage) {
+    memoryQueue = [];
+    return [];
+  }
+  try {
+    const raw = storage.getItem(STORAGE_KEY);
+    if (!raw) {
+      memoryQueue = [];
+      return [];
+    }
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      memoryQueue = [];
+      return [];
+    }
+    const now = Date.now();
+    const valid = parsed.filter(
       (e): e is LocalMutationEntry =>
         Boolean(
           e &&
@@ -234,7 +268,10 @@ function readAllRaw(): LocalMutationEntry[] {
             now - Date.parse(e.createdAt || '') < MAX_AGE_MS
         )
     );
+    memoryQueue = valid;
+    return valid;
   } catch {
+    memoryQueue = [];
     return [];
   }
 }
@@ -245,11 +282,26 @@ function readOwn(): LocalMutationEntry[] {
 }
 
 function writeAll(entries: LocalMutationEntry[]): void {
-  if (typeof window !== 'undefined' && window.localStorage) {
+  const bounded = entries.slice(-MAX_ENTRIES);
+  const storage = typeof window !== 'undefined' ? window.localStorage ?? null : null;
+  memoryQueueStorageRef = storage;
+  memoryQueue = bounded;
+  if (storage) {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(entries.slice(-MAX_ENTRIES)));
+      if (bounded.length === 0) {
+        // Removing the key never hits QuotaExceededError and guarantees no stale conv_create survives restart
+        storage.removeItem(STORAGE_KEY);
+      } else {
+        storage.setItem(STORAGE_KEY, JSON.stringify(bounded));
+      }
     } catch {
-      // ignore storage quota errors
+      // Storage quota exceeded (e.g. WebKit 5 MB cap): remove stale persisted queue so completed
+      // conv_create entries can NEVER replay on next tick or restart; authoritative queue stays in memory.
+      try {
+        storage.removeItem(STORAGE_KEY);
+      } catch {
+        // ignore
+      }
     }
   }
   notifyChange();
@@ -265,6 +317,7 @@ export function setLocalMutationOwner(ownerId: string | null): void {
   const clean = (ownerId || '').trim() || null;
   if (activeOwner !== clean) {
     resolvedIdMap.clear();
+    settledCreateTempIds.clear();
     for (const [k, resolve] of inFlightResolvers.entries()) {
       resolve(null);
       inFlightResolvers.delete(k);
@@ -285,13 +338,37 @@ export function getLocalMutationOwner(): string | null {
 export function clearLocalMutations(): void {
   if (activeOwner) {
     writeOwn([]);
+  } else {
+    memoryQueue = [];
   }
   resolvedIdMap.clear();
+  settledCreateTempIds.clear();
   for (const [k, resolve] of inFlightResolvers.entries()) {
     resolve(null);
     inFlightResolvers.delete(k);
     inFlightPromotions.delete(k);
   }
+}
+
+export function recordExternalPromotion(
+  entity: 'conversation' | 'project' | 'routine',
+  tempId: string,
+  realId: string,
+  title?: string | null
+): void {
+  const t = tempId.trim();
+  const r = realId.trim();
+  if (!t || !r) return;
+  settledCreateTempIds.add(t);
+  remapQueuedEntries(entity, t, r);
+  const own = readOwn().filter((e) => {
+    if (entity === 'conversation' && e.payload.kind === 'conv_create' && e.payload.tempId === t) return false;
+    if (entity === 'project' && e.payload.kind === 'project_create' && e.payload.tempId === t) return false;
+    if (entity === 'routine' && e.payload.kind === 'routine_create' && e.payload.tempId === t) return false;
+    return true;
+  });
+  writeOwn(own);
+  notifyPromotion({ entity, tempId: t, realId: r, title: title ?? undefined });
 }
 
 export function listLocalMutations(): LocalMutationEntry[] {
@@ -300,6 +377,20 @@ export function listLocalMutations(): LocalMutationEntry[] {
 
 export function resolvePromotedId(id: string): string {
   return resolvedIdMap.get(id) ?? id;
+}
+
+/**
+ * True when `tempId` already has a pending, in-flight, or settled `conv_create` mutation
+ * (either promoted to a real ID or permanently failed/settled). Callers MUST NOT fire a
+ * second raw `POST /v1/conversations` when this returns true.
+ */
+export function isConversationCreateTracked(tempId: string): boolean {
+  const t = tempId.trim();
+  if (!t) return false;
+  if (resolvedIdMap.has(t) || settledCreateTempIds.has(t) || inFlightPromotions.has(t)) {
+    return true;
+  }
+  return readOwn().some((e) => e.payload.kind === 'conv_create' && e.payload.tempId === t);
 }
 
 export function subscribeLocalMutations(fn: () => void): () => void {
@@ -454,10 +545,43 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
 
   // --- Coalescing rules ---
   if (payload.kind === 'conv_create') {
+    if (resolvedIdMap.has(payload.tempId) || settledCreateTempIds.has(payload.tempId)) {
+      return null;
+    }
+    const existingCreate = own.find(
+      (e) => e.payload.kind === 'conv_create' && e.payload.tempId === payload.tempId
+    );
+    if (existingCreate) {
+      ensureInFlightPromise(payload.tempId);
+      void triggerLocalMutationDrain();
+      return existingCreate;
+    }
     ensureInFlightPromise(payload.tempId);
   } else if (payload.kind === 'project_create') {
+    if (resolvedIdMap.has(payload.tempId) || settledCreateTempIds.has(payload.tempId)) {
+      return null;
+    }
+    const existingCreate = own.find(
+      (e) => e.payload.kind === 'project_create' && e.payload.tempId === payload.tempId
+    );
+    if (existingCreate) {
+      ensureInFlightPromise(payload.tempId);
+      void triggerLocalMutationDrain();
+      return existingCreate;
+    }
     ensureInFlightPromise(payload.tempId);
   } else if (payload.kind === 'routine_create') {
+    if (resolvedIdMap.has(payload.tempId) || settledCreateTempIds.has(payload.tempId)) {
+      return null;
+    }
+    const existingCreate = own.find(
+      (e) => e.payload.kind === 'routine_create' && e.payload.tempId === payload.tempId
+    );
+    if (existingCreate) {
+      ensureInFlightPromise(payload.tempId);
+      void triggerLocalMutationDrain();
+      return existingCreate;
+    }
     ensureInFlightPromise(payload.tempId);
   } else if (payload.kind === 'conv_rename') {
     // If conv_create for this draft is still queued (not yet in flight), fold title right into it!
@@ -648,6 +772,24 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
           e.payload.sessionId === payload.sessionId
         )
     );
+  } else if (payload.kind === 'agent_mode') {
+    own = own.filter(
+      (e) =>
+        !(
+          e.id !== inFlightEntryId &&
+          e.payload.kind === 'agent_mode' &&
+          e.payload.sessionId === payload.sessionId
+        )
+    );
+  } else if (payload.kind === 'agent_tier') {
+    own = own.filter(
+      (e) =>
+        !(
+          e.id !== inFlightEntryId &&
+          e.payload.kind === 'agent_tier' &&
+          e.payload.sessionId === payload.sessionId
+        )
+    );
   } else if (payload.kind === 'routine_pause') {
     own = own.filter(
       (e) =>
@@ -731,7 +873,18 @@ export async function triggerLocalMutationDrain(): Promise<void> {
         const queue = readOwn();
         if (queue.length === 0) break;
         const entry = queue[0];
+        const createTempId =
+          entry.payload.kind === 'conv_create' ||
+          entry.payload.kind === 'project_create' ||
+          entry.payload.kind === 'routine_create'
+            ? entry.payload.tempId
+            : null;
+        if (createTempId && (resolvedIdMap.has(createTempId) || settledCreateTempIds.has(createTempId))) {
+          removeEntryById(entry.id);
+          continue;
+        }
         inFlightEntryId = entry.id;
+        const nextAttempts = entry.attempts + 1;
         bumpEntryAttempts(entry.id);
         let res: LocalMutationExecResult;
         try {
@@ -750,10 +903,24 @@ export async function triggerLocalMutationDrain(): Promise<void> {
         }
 
         if (res.status === 'retry') {
+          if (createTempId && nextAttempts >= MAX_NON_IDEMPOTENT_CREATE_ATTEMPTS) {
+            // Hard safety ceiling: never loop non-idempotent POST creates forever on 15s timer
+            settledCreateTempIds.add(createTempId);
+            removeEntryById(entry.id);
+            notifyRejection({
+              entry: { ...entry, attempts: nextAttempts },
+              error: res.error || 'Create mutation exceeded max retry attempts',
+              forbidden: false,
+            });
+            continue;
+          }
           // Stop draining until next online event, interval tick, or explicit retry
           break;
         }
 
+        if (createTempId) {
+          settledCreateTempIds.add(createTempId);
+        }
         removeEntryById(entry.id);
 
         if (res.status === 'done' && res.promotedId) {
@@ -1044,4 +1211,146 @@ export function applyPendingRoutineOverlays<T extends Record<string, unknown>>(
   }
 
   return result;
+}
+
+/**
+ * Returns pending local-first agent renames keyed by exact sessionId and (>=8-char) tail
+ * so sidebar, Home cards, topbar and steering bar immediately agree on the new name
+ * before the background `set_agent_session_label` finishes syncing.
+ */
+export function getPendingAgentRenames(): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const e of readOwn()) {
+    if (e.payload.kind !== 'agent_rename') continue;
+    const sid = e.payload.sessionId.trim();
+    const label = e.payload.label.trim();
+    if (!sid || !label) continue;
+    out.set(sid, label);
+    const tail = sid.split('-').pop() || '';
+    if (tail.length >= 8 && tail !== sid) {
+      out.set(tail, label);
+    }
+  }
+  return out;
+}
+
+export function getPendingAgentRename(
+  ...candidateIds: Array<string | null | undefined>
+): string | undefined {
+  const renames = getPendingAgentRenames();
+  if (renames.size === 0) return undefined;
+  for (const raw of candidateIds) {
+    const id = (raw || '').trim();
+    if (!id) continue;
+    const exact = renames.get(id);
+    if (exact) return exact;
+    const tail = id.split('-').pop() || '';
+    if (tail.length >= 8 && tail !== id) {
+      const byTail = renames.get(tail);
+      if (byTail) return byTail;
+    }
+  }
+  return undefined;
+}
+
+function collectPendingAgentField(
+  kind: 'agent_mode' | 'agent_tier'
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const e of readOwn()) {
+    if (e.payload.kind !== kind) continue;
+    const sid = e.payload.sessionId.trim();
+    if (!sid) continue;
+    const val =
+      e.payload.kind === 'agent_mode'
+        ? e.payload.mode.trim()
+        : e.payload.tier.trim();
+    if (kind === 'agent_mode' && !val) continue;
+    out.set(sid, val);
+    const tail = sid.split('-').pop() || '';
+    if (tail.length >= 8 && tail !== sid) {
+      out.set(tail, val);
+    }
+  }
+  return out;
+}
+
+export function getPendingAgentMode(
+  ...candidateIds: Array<string | null | undefined>
+): string | undefined {
+  const modes = collectPendingAgentField('agent_mode');
+  if (modes.size === 0) return undefined;
+  for (const raw of candidateIds) {
+    const id = (raw || '').trim();
+    if (!id) continue;
+    if (modes.has(id)) return modes.get(id);
+    const tail = id.split('-').pop() || '';
+    if (tail.length >= 8 && tail !== id && modes.has(tail)) {
+      return modes.get(tail);
+    }
+  }
+  return undefined;
+}
+
+export function getPendingAgentTier(
+  ...candidateIds: Array<string | null | undefined>
+): string | undefined {
+  const tiers = collectPendingAgentField('agent_tier');
+  if (tiers.size === 0) return undefined;
+  for (const raw of candidateIds) {
+    const id = (raw || '').trim();
+    if (!id) continue;
+    if (tiers.has(id)) return tiers.get(id);
+    const tail = id.split('-').pop() || '';
+    if (tail.length >= 8 && tail !== id && tiers.has(tail)) {
+      return tiers.get(tail);
+    }
+  }
+  return undefined;
+}
+
+export function applyPendingAgentOverlays<
+  T extends {
+    id?: string;
+    session_id?: string;
+    conversation_id?: string;
+    label?: string;
+    name?: string;
+    title?: string;
+    mode?: string;
+    model_tier?: string;
+  },
+>(incoming: readonly T[]): T[] {
+  const renames = getPendingAgentRenames();
+  const modes = collectPendingAgentField('agent_mode');
+  const tiers = collectPendingAgentField('agent_tier');
+  if (renames.size === 0 && modes.size === 0 && tiers.size === 0) return [...incoming];
+  const lookup = (map: Map<string, string>, candidates: Array<string | undefined>): string | undefined => {
+    if (map.size === 0) return undefined;
+    for (const raw of candidates) {
+      const id = (raw || '').trim();
+      if (!id) continue;
+      if (map.has(id)) return map.get(id);
+      const tail = id.split('-').pop() || '';
+      if (tail.length >= 8 && tail !== id && map.has(tail)) {
+        return map.get(tail);
+      }
+    }
+    return undefined;
+  };
+  return incoming.map((item) => {
+    const candidates = [item.id, item.session_id, item.conversation_id];
+    const renamed = lookup(renames, candidates);
+    const pendingMode = lookup(modes, candidates);
+    const pendingTier = lookup(tiers, candidates);
+    if (renamed === undefined && pendingMode === undefined && pendingTier === undefined) {
+      return item;
+    }
+    return {
+      ...item,
+      ...(renamed !== undefined ? { label: renamed, name: renamed } : {}),
+      ...(pendingMode !== undefined ? { mode: pendingMode } : {}),
+      ...(pendingTier !== undefined ? { model_tier: pendingTier } : {}),
+    };
+  });
 }

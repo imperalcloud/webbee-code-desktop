@@ -373,6 +373,7 @@ export class RealtimeSyncController {
   private userId: string | null = null;
   private activeConversationId: string | null = null;
   private activeOwnerId: string | null = null;
+  private activationSeq = 0;
   private channelAState: RealtimeConnectionState = 'disconnected';
   private channelBState: RealtimeConnectionState = 'disconnected';
   private readonly listeners = new Set<RealtimeSyncListener>();
@@ -576,6 +577,7 @@ export class RealtimeSyncController {
    * and clears active in-memory state.
    */
   async handleLogoutOrSwitchUser(): Promise<void> {
+    this.activationSeq += 1;
     await this.stopListening();
     clearOutbox();
     setOutboxOwner(null);
@@ -663,6 +665,7 @@ export class RealtimeSyncController {
   ): Promise<HydratedConversationMessage[]> {
     const cleanId = conversationId?.trim() || null;
     const cleanOwner = ownerId?.trim() || null;
+    const seq = ++this.activationSeq;
     this.activeConversationId = cleanId;
     this.activeOwnerId = cleanOwner;
 
@@ -672,13 +675,27 @@ export class RealtimeSyncController {
           conversation_id: null,
         }).catch(() => false);
       }
-      this.channelBState = 'disconnected';
+      if (this.activationSeq === seq && this.activeConversationId === null) {
+        this.channelBState = 'disconnected';
+      }
       return [];
     }
 
-    const hydrated = await this.refreshMessagesFromDb(cleanId);
+    const rows = await localDb.listMessages(cleanId);
+    if (this.activationSeq !== seq || this.activeConversationId !== cleanId) {
+      return [];
+    }
+    const hydrated = rows.map(localMessageToUi);
+    this.emitMessages(cleanId, hydrated);
+
     await localDb.markConversationRead(cleanId);
+    if (this.activationSeq !== seq || this.activeConversationId !== cleanId) {
+      return hydrated;
+    }
     await this.refreshConversationsFromDb();
+    if (this.activationSeq !== seq || this.activeConversationId !== cleanId) {
+      return hydrated;
+    }
 
     if (isDraftConversationId(cleanId)) {
       if (isTauriEnvironment()) {
@@ -686,12 +703,17 @@ export class RealtimeSyncController {
           conversation_id: null,
         }).catch(() => false);
       }
-      this.setChannelBState(cleanId, 'disconnected');
+      if (this.activationSeq === seq && this.activeConversationId === cleanId) {
+        this.setChannelBState(cleanId, 'disconnected');
+      }
       return hydrated;
     }
 
     if (isTauriEnvironment()) {
       const cursor = await localDb.getSyncCursor(`conv:${cleanId}`).catch(() => null);
+      if (this.activationSeq !== seq || this.activeConversationId !== cleanId) {
+        return hydrated;
+      }
       const safeAfter = isValidSyncCursorId(cursor?.last_event_id)
         ? cursor!.last_event_id.trim()
         : null;

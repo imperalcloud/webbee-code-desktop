@@ -138,6 +138,19 @@ function applyLiveAgentDelta(
     : typeof data.title === 'string' && data.title.trim()
       ? data.title.trim()
       : undefined;
+  const nextMode = typeof data.mode === 'string' && data.mode.trim()
+    ? data.mode.trim()
+    : undefined;
+  const nextModelTier = typeof data.model_tier === 'string'
+    ? data.model_tier.trim()
+    : typeof data.tier === 'string'
+      ? data.tier.trim()
+      : undefined;
+  const nextWorkingModel = typeof data.working_model === 'string' && data.working_model.trim()
+    ? data.working_model.trim()
+    : typeof data.model === 'string' && data.model.trim()
+      ? data.model.trim()
+      : undefined;
   const nextStep = typeof data.step === 'string' ? data.step : undefined;
   const nextSummary = typeof data.summary === 'string' ? data.summary : undefined;
   const nextActivity =
@@ -197,6 +210,9 @@ function applyLiveAgentDelta(
     ...(nextBusy !== undefined ? { busy: nextBusy } : {}),
     ...(nextNeedsUser !== undefined ? { needs_user: nextNeedsUser } : {}),
     ...(nextLabel ? { name: nextLabel, title: nextLabel } : {}),
+    ...(nextMode ? { mode: nextMode } : {}),
+    ...(nextModelTier !== undefined ? { model_tier: nextModelTier } : {}),
+    ...(nextWorkingModel ? { working_model: nextWorkingModel } : {}),
     ...(nextStep !== undefined ? { step: nextStep } : {}),
     ...(nextSummary !== undefined ? { summary: nextSummary } : {}),
     ...(nextActivity !== undefined ? { current_activity: nextActivity } : {}),

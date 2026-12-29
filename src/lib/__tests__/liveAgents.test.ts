@@ -11,6 +11,7 @@ import {
   normalizeHostName,
   resolveAgentCategory,
   resolveCanonicalAgentName,
+  resolveCanonicalConversationTitle,
   type LocalMachineContext,
   type RichLiveAgent,
 } from '../liveAgents';
@@ -428,5 +429,51 @@ describe('liveAgents — canonical categories & local-vs-cloud SSoT', () => {
     };
     expect(isSharedLiveAgent(flagOnlyShared)).toBe(true);
     expect(isPersonalWebbeeChat(flagOnlyShared)).toBe(false);
+  });
+
+  it('resolves canonical conversation title consistently across sidebar, header/breadcrumbs, remote agent and shared-user views', () => {
+    // 1. Pending local rename always wins for instant local-first consistency
+    expect(
+      resolveCanonicalConversationTitle(
+        { id: 'conv_abc', title: 'Old Server Title' },
+        {
+          pendingTitle: 'Fresh Local Title',
+          observedAgentName: 'Remote Agent Label',
+          shareResourceLabel: 'Shared Label',
+        }
+      )
+    ).toBe('Fresh Local Title');
+
+    // 2. Observed remote agent canonical name overrides raw technical conversation id/title
+    expect(
+      resolveCanonicalConversationTitle(
+        { id: 'cli-u1-deadbeef', title: 'agent:cli-u1-deadbeef' },
+        { observedAgentName: 'Gateway Release Runner' }
+      )
+    ).toBe('Gateway Release Runner');
+
+    // 3. Incoming shared chat with generic/default title falls back to share resource_label
+    expect(
+      resolveCanonicalConversationTitle(
+        { id: 'conv_shared_1', title: 'New chat' },
+        { shareResourceLabel: 'Production Incident Thread', fallbackTitle: 'New chat' }
+      )
+    ).toBe('Production Incident Thread');
+
+    // 4. Meaningful conversation title takes precedence over stale share resource_label
+    expect(
+      resolveCanonicalConversationTitle(
+        { id: 'conv_shared_2', title: 'Renamed Production Thread' },
+        { shareResourceLabel: 'Old Share Label', fallbackTitle: 'New chat' }
+      )
+    ).toBe('Renamed Production Thread');
+
+    // 5. Technical weak title falls back to share label or clean fallback
+    expect(
+      resolveCanonicalConversationTitle(
+        { id: 'conv_xyz12345', title: 'conversation:conv_xyz12345' },
+        { fallbackTitle: 'New chat' }
+      )
+    ).toBe('New chat');
   });
 });

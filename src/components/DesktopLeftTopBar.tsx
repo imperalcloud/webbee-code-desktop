@@ -95,8 +95,23 @@ export const DesktopLeftTopBar: React.FC = () => {
     saveTopNavOrder(tabOrder);
   }, [tabOrder]);
 
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 980px)').matches
+      : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(max-width: 980px)');
+    const onChange = (e: MediaQueryListEvent) => setIsCompactViewport(e.matches);
+    setIsCompactViewport(mql.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+
   const homeActive = activeNav === 'conversation' && isAtHome;
-  const isStacked = isAtHome || sidebarCollapsed || (typeof window !== 'undefined' && window.innerWidth <= 980);
+  const isStacked = activeNav !== 'conversation' || isAtHome || sidebarCollapsed || isCompactViewport;
 
   const handleTabClick = useCallback(
     (id: TopNavTabId) => {

@@ -4,24 +4,30 @@ import type { AgentSessionRuntimeState } from '../../features/conversations/agen
 import type { ChatProject } from '../../features/conversations/chatProjectsStore';
 import type { RichLiveAgent } from '../liveAgents';
 import {
+  WORKSPACE_CHAT_CATEGORY_ORDER,
   WORKSPACE_PROJECT_GROUP_ORDER,
   WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
   WORKSPACE_SIDEBAR_SECTIONS,
   applyManualOrder,
+  applySidebarMultiSelect,
   canAddAnyOrchestra,
   canAddOrchestraToProject,
   clampSidebarWidth,
+  classifyWorkspaceChatCategory,
   createDefaultWorkspaceSidebarPrefs,
   ensureProjectAndGroupOpen,
   fromWorkspaceComposerMode,
   fromWorkspaceComposerModel,
+  groupChatsByCategory,
   insertIdRelative,
   makeOrderScopeKey,
   markItemSignatureSeen,
   matchesWorkspaceSelection,
+  pruneSidebarMultiSelect,
   reorderIds,
   resolveItemStatus,
   resolveWorkspaceDropPlan,
+  shouldShowChatCategoryHeaders,
   toWorkspaceComposerMode,
   toWorkspaceComposerModel,
   toggleProjectClosed,
@@ -692,5 +698,150 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Projects -> unified C
       isShared: true,
     });
     expect(chatGroup?.items.some((i) => i.id === 'proj_shared_ignat')).toBe(false);
+  });
+
+  it('categorizes folder agents, cloud chats, and regular chats cleanly with canonical divider ordering', () => {
+    expect(WORKSPACE_CHAT_CATEGORY_ORDER).toEqual(['folder_agent', 'cloud_chat', 'chat']);
+
+    const model = buildWorkspaceSidebarModel({
+      projects: [],
+      conversations: [
+        makeConv({ id: 'c_panel', title: 'Web Panel Strategy', surface: 'web-panel', updated_at: '2026-12-23T12:00:00Z' }),
+        makeConv({ id: 'c_desktop', title: 'Regular Desktop Chat', surface: 'desktop', updated_at: '2026-12-23T11:00:00Z' }),
+        makeConv({ id: 'c_tg', title: 'Telegram Quick Ask', surface: 'telegram', updated_at: '2026-12-23T10:00:00Z' }),
+      ],
+      localAgents: [
+        makeLocalAgent({
+          id: 'ag_folder_1',
+          title: 'Local Repo Agent',
+          project: { path: '/Users/dev/app', name: 'app', type: 'local' } as never,
+        }),
+      ],
+      liveAgents: [
+        {
+          id: 'ag_cloud_1',
+          session_id: 'ag_cloud_1',
+          label: 'Cloud Worker',
+          state: 'idle',
+          locality: 'cloud',
+          busy: false,
+        } as RichLiveAgent,
+      ],
+      automations: [],
+      orchestraRooms: [],
+      prefs: createDefaultWorkspaceSidebarPrefs(),
+    });
+
+    const byId = new Map(model.chats.map((item) => [item.id, item]));
+    expect(classifyWorkspaceChatCategory(byId.get('ag_folder_1')!)).toBe('folder_agent');
+    expect(classifyWorkspaceChatCategory(byId.get('ag_cloud_1')!)).toBe('cloud_chat');
+    expect(classifyWorkspaceChatCategory(byId.get('c_panel')!)).toBe('cloud_chat');
+    expect(classifyWorkspaceChatCategory(byId.get('c_desktop')!)).toBe('chat');
+    expect(classifyWorkspaceChatCategory(byId.get('c_tg')!)).toBe('chat');
+
+    const grouped = groupChatsByCategory(model.chats);
+    expect(grouped.map((g) => g.category)).toEqual(['folder_agent', 'cloud_chat', 'chat']);
+    expect(grouped[0].items.map((i) => i.id)).toEqual(['ag_folder_1']);
+    expect(grouped[1].items.map((i) => i.id).sort()).toEqual(['ag_cloud_1', 'c_panel']);
+    expect(grouped[2].items.map((i) => i.id)).toEqual(['c_desktop', 'c_tg']);
+    expect(shouldShowChatCategoryHeaders(grouped)).toBe(true);
+
+    // Pure regular chat list does not clutter with a redundant single "Chats" subheader
+    const onlyRegular = groupChatsByCategory([byId.get('c_desktop')!, byId.get('c_tg')!]);
+    expect(shouldShowChatCategoryHeaders(onlyRegular)).toBe(false);
+
+    // Single specialized group (e.g. only folder agents) still displays its category divider
+    const onlyFolder = groupChatsByCategory([byId.get('ag_folder_1')!]);
+    expect(shouldShowChatCategoryHeaders(onlyFolder)).toBe(true);
+  });
+
+  it('supports Shift-range and Cmd/Ctrl-toggle multi-selection and prunes stale keys cleanly', () => {
+    const visible = ['chat:c1', 'chat:c2', 'chat:c3', 'chat:c4', 'chat:c5'];
+
+    // Plain click sets anchor and delegates to normal single-item navigation
+    const plain = applySidebarMultiSelect({
+      currentSelected: ['chat:c1', 'chat:c2'],
+      anchorKey: 'chat:c1',
+      activeKey: 'chat:c1',
+      clickedKey: 'chat:c2',
+      visibleOrder: visible,
+      shiftKey: false,
+      toggleKey: false,
+    });
+    expect(plain).toEqual({ selectedKeys: [], anchorKey: 'chat:c2', handled: false });
+
+    // Shift+Click from active item selects contiguous visible range
+    const shiftDown = applySidebarMultiSelect({
+      currentSelected: [],
+      anchorKey: null,
+      activeKey: 'chat:c2',
+      clickedKey: 'chat:c4',
+      visibleOrder: visible,
+      shiftKey: true,
+      toggleKey: false,
+    });
+    expect(shiftDown).toEqual({
+      selectedKeys: ['chat:c2', 'chat:c3', 'chat:c4'],
+      anchorKey: 'chat:c2',
+      handled: true,
+    });
+
+    // Shift+Click upward from anchor selects reverse range in visible order
+    const shiftUp = applySidebarMultiSelect({
+      currentSelected: shiftDown.selectedKeys,
+      anchorKey: shiftDown.anchorKey,
+      activeKey: 'chat:c2',
+      clickedKey: 'chat:c1',
+      visibleOrder: visible,
+      shiftKey: true,
+      toggleKey: false,
+    });
+    expect(shiftUp).toEqual({
+      selectedKeys: ['chat:c1', 'chat:c2'],
+      anchorKey: 'chat:c2',
+      handled: true,
+    });
+
+    // Cmd/Ctrl+Click adds and removes individual items while preserving visible order
+    const toggleAdd = applySidebarMultiSelect({
+      currentSelected: shiftUp.selectedKeys,
+      anchorKey: shiftUp.anchorKey,
+      activeKey: 'chat:c2',
+      clickedKey: 'chat:c5',
+      visibleOrder: visible,
+      shiftKey: false,
+      toggleKey: true,
+    });
+    expect(toggleAdd).toEqual({
+      selectedKeys: ['chat:c1', 'chat:c2', 'chat:c5'],
+      anchorKey: 'chat:c5',
+      handled: true,
+    });
+
+    const toggleRemove = applySidebarMultiSelect({
+      currentSelected: toggleAdd.selectedKeys,
+      anchorKey: toggleAdd.anchorKey,
+      activeKey: 'chat:c2',
+      clickedKey: 'chat:c2',
+      visibleOrder: visible,
+      shiftKey: false,
+      toggleKey: true,
+    });
+    expect(toggleRemove).toEqual({
+      selectedKeys: ['chat:c1', 'chat:c5'],
+      anchorKey: 'chat:c2',
+      handled: true,
+    });
+
+    // Pruning drops deleted or filtered-out keys and keeps valid ones intact
+    expect(pruneSidebarMultiSelect(['chat:c1', 'chat:deleted', 'chat:c5'], visible)).toEqual([
+      'chat:c1',
+      'chat:c5',
+    ]);
+    expect(pruneSidebarMultiSelect(['chat:c1', 'chat:c5'], new Set(visible))).toEqual([
+      'chat:c1',
+      'chat:c5',
+    ]);
+    expect(pruneSidebarMultiSelect([], visible)).toEqual([]);
   });
 });

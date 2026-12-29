@@ -27,6 +27,14 @@ export type WorkspaceSidebarSectionKey =
 
 export type WorkspaceItemKind = 'agent' | 'automation' | 'chat' | 'orchestra';
 
+export type WorkspaceChatCategory = 'folder_agent' | 'cloud_chat' | 'chat';
+
+export const WORKSPACE_CHAT_CATEGORY_ORDER: readonly WorkspaceChatCategory[] = [
+  'folder_agent',
+  'cloud_chat',
+  'chat',
+] as const;
+
 export const WORKSPACE_SIDEBAR_SECTIONS: readonly WorkspaceSidebarSectionKey[] = [
   'projects',
   'chats',
@@ -51,6 +59,10 @@ export interface WorkspaceSidebarItem {
   kind: WorkspaceItemKind;
   /** Underlying runtime kind when agents are unified into 'chat' rows (like port 4173). */
   backingKind?: WorkspaceItemKind;
+  /** Explicit visual category for chat/agent rows (folder agents, cloud chats, regular chats). */
+  chatCategory?: WorkspaceChatCategory;
+  /** Canonical gateway surface group (panel, desktop, telegram, ios, terminal, etc.). */
+  surfaceGroup?: string;
   title: string;
   projectId: string | null;
   /** True when actively executing (renders the 3 green wave dots on the right). */
@@ -812,4 +824,169 @@ export function updateManualOrder(
       [scopeKey]: nextOrder,
     },
   };
+}
+
+export interface WorkspaceChatCategoryGroup {
+  category: WorkspaceChatCategory;
+  items: WorkspaceSidebarItem[];
+}
+
+/**
+ * Classifies a unified sidebar chat/agent row into its explicit visual category:
+ * - `folder_agent`: local Desktop/folder agent with OS workspace access
+ * - `cloud_chat`: cloud chat created in web panel or remote/cloud agent
+ * - `chat`: regular Desktop / mobile / Telegram chat
+ */
+export function classifyWorkspaceChatCategory(
+  item: Pick<WorkspaceSidebarItem, 'kind' | 'backingKind' | 'chatCategory' | 'isLocal' | 'agentGroup' | 'surfaceGroup'>
+): WorkspaceChatCategory {
+  if (item.chatCategory) return item.chatCategory;
+  const effectiveKind = item.backingKind ?? item.kind;
+  if (effectiveKind === 'agent') {
+    return item.isLocal || item.agentGroup === 'local' ? 'folder_agent' : 'cloud_chat';
+  }
+  if (item.surfaceGroup === 'panel' || item.surfaceGroup === 'terminal' || item.surfaceGroup === 'agents') {
+    return 'cloud_chat';
+  }
+  return 'chat';
+}
+
+/**
+ * Groups unified chat/agent rows by category in strict canonical order
+ * (`folder_agent` -> `cloud_chat` -> `chat`), preserving relative order within each group.
+ */
+export function groupChatsByCategory(
+  items: readonly WorkspaceSidebarItem[]
+): WorkspaceChatCategoryGroup[] {
+  const buckets: Record<WorkspaceChatCategory, WorkspaceSidebarItem[]> = {
+    folder_agent: [],
+    cloud_chat: [],
+    chat: [],
+  };
+  for (const item of items) {
+    buckets[classifyWorkspaceChatCategory(item)].push(item);
+  }
+  const result: WorkspaceChatCategoryGroup[] = [];
+  for (const category of WORKSPACE_CHAT_CATEGORY_ORDER) {
+    if (buckets[category].length > 0) {
+      result.push({ category, items: buckets[category] });
+    }
+  }
+  return result;
+}
+
+/**
+ * Shows subtle category dividers whenever a list mixes multiple chat types
+ * or consists solely of specialized items (`folder_agent` / `cloud_chat`).
+ */
+export function shouldShowChatCategoryHeaders(
+  groups: readonly WorkspaceChatCategoryGroup[]
+): boolean {
+  if (groups.length > 1) return true;
+  if (groups.length === 1 && groups[0].category !== 'chat') return true;
+  return false;
+}
+
+export interface SidebarMultiSelectParams {
+  currentSelected: readonly string[];
+  anchorKey: string | null;
+  activeKey?: string | null;
+  clickedKey: string;
+  visibleOrder: readonly string[];
+  shiftKey: boolean;
+  toggleKey: boolean;
+}
+
+export interface SidebarMultiSelectResult {
+  selectedKeys: string[];
+  anchorKey: string | null;
+  handled: boolean;
+}
+
+/**
+ * Pure Shift-range & Cmd/Ctrl-toggle multi-selection reducer for sidebar items.
+ * - Shift+Click selects the contiguous visible range between anchor (falling back to the currently open item) and clickedKey.
+ * - Cmd/Ctrl+Click toggles clickedKey in the selection set (preserving existing selection or seeding with clickedKey).
+ * - Plain click clears multi-selection and delegates to normal single-item navigation (`handled: false`).
+ */
+export function applySidebarMultiSelect(
+  params: SidebarMultiSelectParams
+): SidebarMultiSelectResult {
+  const {
+    currentSelected,
+    anchorKey,
+    activeKey = null,
+    clickedKey,
+    visibleOrder,
+    shiftKey,
+    toggleKey,
+  } = params;
+
+  if (!clickedKey) {
+    return { selectedKeys: [...currentSelected], anchorKey, handled: false };
+  }
+
+  if (shiftKey) {
+    const effectiveAnchor =
+      (anchorKey && visibleOrder.includes(anchorKey) ? anchorKey : null) ??
+      (activeKey && visibleOrder.includes(activeKey) ? activeKey : null) ??
+      clickedKey;
+    const startIdx = visibleOrder.indexOf(effectiveAnchor);
+    const endIdx = visibleOrder.indexOf(clickedKey);
+    if (startIdx >= 0 && endIdx >= 0) {
+      const from = Math.min(startIdx, endIdx);
+      const to = Math.max(startIdx, endIdx);
+      const range = visibleOrder.slice(from, to + 1);
+      const nextSet = toggleKey ? new Set<string>(currentSelected) : new Set<string>();
+      for (const key of range) nextSet.add(key);
+      const ordered = visibleOrder.filter((key) => nextSet.has(key));
+      return {
+        selectedKeys: ordered,
+        anchorKey: effectiveAnchor,
+        handled: true,
+      };
+    }
+    const nextSet = new Set<string>(currentSelected);
+    nextSet.add(clickedKey);
+    return {
+      selectedKeys: Array.from(nextSet),
+      anchorKey: effectiveAnchor,
+      handled: true,
+    };
+  }
+
+  if (toggleKey) {
+    const nextSet = new Set<string>(currentSelected);
+    if (nextSet.has(clickedKey)) {
+      nextSet.delete(clickedKey);
+    } else {
+      nextSet.add(clickedKey);
+    }
+    const ordered =
+      visibleOrder.length > 0
+        ? visibleOrder.filter((key) => nextSet.has(key))
+        : Array.from(nextSet);
+    return {
+      selectedKeys: ordered,
+      anchorKey: nextSet.size > 0 ? clickedKey : null,
+      handled: true,
+    };
+  }
+
+  return {
+    selectedKeys: [],
+    anchorKey: clickedKey,
+    handled: false,
+  };
+}
+
+/** Removes any selected keys that are no longer present in the current sidebar model. */
+export function pruneSidebarMultiSelect(
+  selectedKeys: readonly string[],
+  validKeys: ReadonlySet<string> | readonly string[]
+): string[] {
+  if (selectedKeys.length === 0) return [];
+  const allowed = validKeys instanceof Set ? validKeys : new Set(validKeys);
+  const next = selectedKeys.filter((k) => allowed.has(k));
+  return next.length === selectedKeys.length ? [...selectedKeys] : next;
 }

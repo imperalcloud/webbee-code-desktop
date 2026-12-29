@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Cloud,
   Folder,
   FolderMinus,
   LayoutDashboard,
+  MessageSquare,
   Pencil,
   Share2,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import {
   WorkspaceAddToProjectModal,
@@ -32,18 +35,23 @@ import {
 import { Button } from '@imperal/ui-kit/controls';
 import { PortalPopover } from './PortalPopover';
 import {
+  applySidebarMultiSelect,
   canAddAnyOrchestra,
   ensureProjectAndGroupOpen,
+  groupChatsByCategory,
   insertIdRelative,
   makeItemKey,
   makeOrderScopeKey,
   makeProjectGroupKey,
   matchesWorkspaceSelection,
+  pruneSidebarMultiSelect,
   reorderIds,
+  shouldShowChatCategoryHeaders,
   toggleProjectClosed,
   toggleProjectGroupClosed,
   toggleSectionClosed,
   updateManualOrder,
+  type WorkspaceChatCategory,
   type WorkspaceDropPlan,
   type WorkspaceItemKind,
   type WorkspaceSelection,
@@ -149,6 +157,20 @@ function itemTypeTooltip(kind: WorkspaceItemKind): string {
   return tx(`workspace.sidebar.type_${kind}`);
 }
 
+function chatCategoryLabel(category: WorkspaceChatCategory): string {
+  return tx(`workspace.sidebar.chatCategory.${category}`);
+}
+
+function renderChatCategoryIcon(category: WorkspaceChatCategory): React.ReactNode {
+  if (category === 'folder_agent') {
+    return <Folder className="h-3 w-3" aria-hidden="true" />;
+  }
+  if (category === 'cloud_chat') {
+    return <Cloud className="h-3 w-3" aria-hidden="true" />;
+  }
+  return <MessageSquare className="h-3 w-3" aria-hidden="true" />;
+}
+
 /**
  * Zone 2: Canonical Sidebar Vlad v4 (5 sections without Files):
  *   1. Chats
@@ -206,6 +228,17 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
   const settingsAnchorRef = useRef<HTMLElement | null>(null);
   settingsAnchorRef.current = settingsMenu?.anchorEl ?? null;
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [multiSelectedKeys, setMultiSelectedKeys] = useState<string[]>([]);
+  const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const bulkMoveAnchorRef = useRef<HTMLButtonElement | null>(null);
+  const multiSelectAnchorRef = useRef<string | null>(null);
+  const pendingModifierClickRef = useRef<{
+    key: string;
+    shiftKey: boolean;
+    toggleKey: boolean;
+    at: number;
+  } | null>(null);
   const [orchestraHint, setOrchestraHint] = useState(false);
   const sidebarHostRef = useRef<HTMLDivElement | null>(null);
   const [sidebarScrollEl, setSidebarScrollEl] = useState<HTMLElement | null>(null);
@@ -517,6 +550,191 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
     return map;
   }, [model]);
 
+  const visibleItemKeys = useMemo(() => {
+    const ordered: string[] = [];
+    const sections: WorkspaceSidebarSectionKey[] =
+      activeAppMode === 'automations'
+        ? ['projects', 'orchestra']
+        : activeAppMode === 'routines'
+          ? ['projects', 'automations']
+          : ['projects', 'chats'];
+
+    for (const sec of sections) {
+      if (prefs.closedSections[sec]) continue;
+      if (sec === 'projects') {
+        for (const proj of model.projects) {
+          if (prefs.closedProjects[proj.id]) continue;
+          const modeGroups = proj.groups.filter((g) => {
+            if (activeAppMode === 'automations') return g.kind === 'orchestra';
+            if (activeAppMode === 'routines') return g.kind === 'automation';
+            return g.kind === 'chat';
+          });
+          for (const grp of modeGroups) {
+            const grpOpen =
+              modeGroups.length === 1 || !prefs.closedGroups[makeProjectGroupKey(proj.id, grp.kind)];
+            if (!grpOpen) continue;
+            const grpItems =
+              grp.kind === 'chat'
+                ? groupChatsByCategory(grp.items).flatMap((g) => g.items)
+                : grp.items;
+            for (const item of grpItems) ordered.push(makeItemKey(item.kind, item.id));
+          }
+        }
+        continue;
+      }
+      const list =
+        sec === 'chats'
+          ? groupChatsByCategory(model.chats).flatMap((g) => g.items)
+          : sec === 'automations'
+            ? model.automations
+            : model.orchestra;
+      for (const item of list) ordered.push(makeItemKey(item.kind, item.id));
+    }
+    return ordered;
+  }, [activeAppMode, model, prefs.closedGroups, prefs.closedProjects, prefs.closedSections]);
+
+  const activeVisibleKey = useMemo(() => {
+    for (const key of visibleItemKeys) {
+      const item = allSidebarItemsById.get(key);
+      if (item && matchesWorkspaceSelection(item, selection)) return key;
+    }
+    return null;
+  }, [allSidebarItemsById, selection, visibleItemKeys]);
+
+  const multiSelectedSet = useMemo(() => new Set(multiSelectedKeys), [multiSelectedKeys]);
+
+  const selectedBulkItems = useMemo(() => {
+    const items: WorkspaceSidebarItem[] = [];
+    for (const key of multiSelectedKeys) {
+      const found = allSidebarItemsById.get(key);
+      if (found) items.push(found);
+    }
+    return items;
+  }, [allSidebarItemsById, multiSelectedKeys]);
+
+  const clearMultiSelection = useCallback(() => {
+    setMultiSelectedKeys([]);
+    setBulkMoveOpen(false);
+    setConfirmBulkDelete(false);
+  }, []);
+
+  useEffect(() => {
+    setMultiSelectedKeys((prev) => pruneSidebarMultiSelect(prev, visibleItemKeys));
+  }, [visibleItemKeys]);
+
+  useEffect(() => {
+    if (multiSelectedKeys.length === 0) {
+      setBulkMoveOpen(false);
+      setConfirmBulkDelete(false);
+    }
+  }, [multiSelectedKeys.length]);
+
+  useEffect(() => {
+    if (multiSelectedKeys.length === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        clearMultiSelection();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [clearMultiSelection, multiSelectedKeys.length]);
+
+  const bulkDeletableItems = useMemo(
+    () =>
+      selectedBulkItems.filter((item) =>
+        canDeleteResource(item.access, { isSharedIn: item.isShared })
+      ),
+    [selectedBulkItems]
+  );
+
+  const bulkUnassignableItems = useMemo(
+    () =>
+      selectedBulkItems.filter((item) => {
+        if (!item.projectId) return false;
+        const parentProj = model.projects.find((p) => p.id === item.projectId);
+        return canUnassignFromProject({
+          itemAccess: item.access,
+          itemIsShared: item.isShared,
+          parentProjectAccess: parentProj?.access,
+          parentProjectIsShared: parentProj?.isSharedIn,
+        });
+      }),
+    [model.projects, selectedBulkItems]
+  );
+
+  const bulkTargetProjects = useMemo(
+    () =>
+      model.projects.filter((p) =>
+        selectedBulkItems.some(
+          (item) =>
+            item.projectId !== p.id &&
+            canMoveItemToProject({
+              itemKind: item.backingKind ?? item.kind,
+              itemAccess: item.access,
+              itemIsShared: item.isShared,
+              targetProjectAccess: p.access,
+              targetProjectIsShared: p.isSharedIn,
+            })
+        )
+      ),
+    [model.projects, selectedBulkItems]
+  );
+
+  const handleBulkMoveToProject = useCallback(
+    (targetProjectId: string | null) => {
+      if (targetProjectId === null) {
+        for (const item of bulkUnassignableItems) {
+          onAssignItemToProject(item.backingKind ?? item.kind, item.id, null);
+        }
+        clearMultiSelection();
+        return;
+      }
+      const targetProj = model.projects.find((p) => p.id === targetProjectId);
+      if (!targetProj) return;
+      const movedKinds = new Set<WorkspaceItemKind>();
+      for (const item of selectedBulkItems) {
+        if (item.projectId === targetProjectId) continue;
+        const effectiveKind = item.backingKind ?? item.kind;
+        const allowed = canMoveItemToProject({
+          itemKind: effectiveKind,
+          itemAccess: item.access,
+          itemIsShared: item.isShared,
+          targetProjectAccess: targetProj.access,
+          targetProjectIsShared: targetProj.isSharedIn,
+        });
+        if (!allowed) continue;
+        onAssignItemToProject(effectiveKind, item.id, targetProjectId);
+        movedKinds.add(item.kind);
+      }
+      if (movedKinds.size > 0) {
+        onUpdatePrefs((prev) => {
+          let next = prev;
+          for (const k of movedKinds) {
+            next = ensureProjectAndGroupOpen(next, targetProjectId, k);
+          }
+          return next;
+        });
+      }
+      clearMultiSelection();
+    },
+    [
+      bulkUnassignableItems,
+      clearMultiSelection,
+      model.projects,
+      onAssignItemToProject,
+      onUpdatePrefs,
+      selectedBulkItems,
+    ]
+  );
+
+  const handleBulkDelete = useCallback(() => {
+    for (const item of bulkDeletableItems) {
+      onDeleteItem(item);
+    }
+    clearMultiSelection();
+  }, [bulkDeletableItems, clearMultiSelection, onDeleteItem]);
+
   const executeDropPlan = useCallback(
     (plan: WorkspaceDropPlan | null, targetScopeIds?: readonly string[]) => {
       if (!plan) return;
@@ -723,7 +941,9 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         ? item.isLocal
           ? <WorkspaceMonitorIcon size={14} />
           : <WorkspaceCloudIcon size={14} />
-        : undefined;
+        : item.chatCategory === 'cloud_chat'
+          ? <WorkspaceCloudIcon size={14} />
+          : undefined;
     const authorTooltipSuffix =
       item.kind === 'chat' && item.authorLabel ? item.authorLabel : '';
     const rowTypeTooltip =
@@ -735,13 +955,27 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                 ? tx('workspace.sidebar.env_local')
                 : tx('workspace.sidebar.env_cloud')
           }${item.waitingQuestion ? ` · ${tx('unifiedSessionsHub.needs_you')}` : ''}`
-        : [itemTypeTooltip(item.kind), authorTooltipSuffix, sharedTooltipSuffix]
+        : [
+            item.chatCategory === 'cloud_chat'
+              ? chatCategoryLabel('cloud_chat')
+              : itemTypeTooltip(item.kind),
+            authorTooltipSuffix,
+            sharedTooltipSuffix,
+          ]
             .filter(Boolean)
             .join(' · ');
     const rowUnseenTooltip =
       item.signal === 'attention' || item.waitingQuestion
         ? tx('unifiedSessionsHub.needs_you')
         : tx('workspace.sidebar.unseen');
+
+    const isMultiSelected = multiSelectedSet.has(itemKey);
+    const rowClassNames = [
+      item.signal === 'attention' ? 'ws-4173-signal-attention' : '',
+      isMultiSelected ? 'ws-4173-item-multi-selected' : '',
+    ]
+      .filter(Boolean)
+      .join(' ') || undefined;
 
     return (
       <WorkspaceItemRow
@@ -753,8 +987,36 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         active={isActive}
         status={mapItemStatus(item)}
         working={item.working}
-        className={item.signal === 'attention' ? 'ws-4173-signal-attention' : undefined}
-        onSelect={() => onSelectItem(item)}
+        className={rowClassNames}
+        onSelect={() => {
+          const pending = pendingModifierClickRef.current;
+          pendingModifierClickRef.current = null;
+          const isMod =
+            Boolean(pending) &&
+            pending!.key === itemKey &&
+            Date.now() - pending!.at < 1500 &&
+            (pending!.shiftKey || pending!.toggleKey);
+          if (isMod && pending) {
+            const res = applySidebarMultiSelect({
+              currentSelected: multiSelectedKeys,
+              anchorKey: multiSelectAnchorRef.current,
+              activeKey: activeVisibleKey,
+              clickedKey: itemKey,
+              visibleOrder: visibleItemKeys,
+              shiftKey: pending.shiftKey,
+              toggleKey: pending.toggleKey,
+            });
+            setMultiSelectedKeys(res.selectedKeys);
+            multiSelectAnchorRef.current = res.anchorKey;
+            setConfirmBulkDelete(false);
+            return;
+          }
+          if (multiSelectedKeys.length > 0) {
+            clearMultiSelection();
+          }
+          multiSelectAnchorRef.current = itemKey;
+          onSelectItem(item);
+        }}
         onOpenSettings={
           hasAnyItemSetting
             ? (e) => {
@@ -787,7 +1049,21 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
         errorTooltip={tx('workspace.sidebar.error')}
         renameLabel={tx('workspace.sidebar.rename')}
         onPointerDown={(e) => {
-          if (editingKey || !canMoveItem) return;
+          if (e.button === 0 && (e.shiftKey || e.metaKey || e.ctrlKey)) {
+            if (e.shiftKey) {
+              // Prevent accidental browser text-range highlighting during Shift multi-select
+              e.preventDefault();
+            }
+            pendingModifierClickRef.current = {
+              key: itemKey,
+              shiftKey: e.shiftKey,
+              toggleKey: e.metaKey || e.ctrlKey,
+              at: Date.now(),
+            };
+            return;
+          }
+          pendingModifierClickRef.current = null;
+          if (editingKey || !canMoveItem || multiSelectedKeys.length > 0) return;
           startWorkspacePointerDrag({
             event: e,
             rowEl: e.currentTarget,
@@ -840,6 +1116,38 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
     );
   };
 
+  const renderCategorizedChatItems = (
+    items: readonly WorkspaceSidebarItem[],
+    scopeKey: string,
+    scopeIds: string[],
+    testIdPrefix: string
+  ): React.ReactNode => {
+    const grouped = groupChatsByCategory(items);
+    if (!shouldShowChatCategoryHeaders(grouped)) {
+      return items.map((item) => renderItemRow(item, scopeKey, scopeIds));
+    }
+    const orderedIds = grouped.flatMap((g) => g.items.map((entry) => entry.id));
+    return grouped.map((group) => (
+      <React.Fragment key={`${testIdPrefix}:${group.category}`}>
+        <div
+          className="ws-4173-chat-cat-divider"
+          role="separator"
+          aria-label={chatCategoryLabel(group.category)}
+          data-testid={`ws-chat-cat-${testIdPrefix}-${group.category}`}
+        >
+          <span className="ws-4173-chat-cat-divider-icon">
+            {renderChatCategoryIcon(group.category)}
+          </span>
+          <span className="ws-4173-chat-cat-divider-label">
+            {chatCategoryLabel(group.category)}
+          </span>
+          <span className="ws-4173-chat-cat-divider-line" aria-hidden="true" />
+        </div>
+        {group.items.map((item) => renderItemRow(item, scopeKey, orderedIds))}
+      </React.Fragment>
+    ));
+  };
+
   return (
     <div
       ref={sidebarHostRef}
@@ -865,6 +1173,136 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
           className="px-3 py-1.5 text-2xs text-muted"
         >
           {tx('workspace.sidebar.orchestra_needs_agent')}
+        </div>
+      )}
+
+      {selectedBulkItems.length > 0 && (
+        <div
+          role="toolbar"
+          aria-label={tx('workspace.sidebar.bulk.toolbar_aria')}
+          data-testid="ws-sidebar-bulk-bar"
+          className="ws-4173-bulk-bar"
+        >
+          <div className="ws-4173-bulk-bar-top">
+            <span className="ws-4173-bulk-count" data-testid="ws-bulk-selected-count">
+              {tx('workspace.sidebar.bulk.selected', { count: selectedBulkItems.length })}
+            </span>
+            <Button
+              variant="ghost"
+              size="xs"
+              data-testid="ws-bulk-clear-btn"
+              aria-label={tx('workspace.sidebar.bulk.clear')}
+              title={tx('workspace.sidebar.bulk.clear')}
+              onClick={clearMultiSelection}
+            >
+              <X className="h-3.5 w-3.5 shrink-0" />
+            </Button>
+          </div>
+          <div className="ws-4173-bulk-actions">
+            {(bulkTargetProjects.length > 0 || bulkUnassignableItems.length > 0) && (
+              <Button
+                ref={bulkMoveAnchorRef}
+                variant="secondary"
+                size="xs"
+                data-testid="ws-bulk-move-btn"
+                onClick={() => {
+                  setConfirmBulkDelete(false);
+                  setBulkMoveOpen((v) => !v);
+                }}
+              >
+                <Folder className="h-3.5 w-3.5 shrink-0" />
+                <span>{tx('workspace.sidebar.bulk.move')}</span>
+              </Button>
+            )}
+            {bulkDeletableItems.length > 0 &&
+              (confirmBulkDelete ? (
+                <>
+                  <Button
+                    variant="danger"
+                    size="xs"
+                    data-testid="ws-bulk-delete-confirm-btn"
+                    onClick={handleBulkDelete}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      {tx('workspace.sidebar.bulk.confirm_delete', {
+                        count: bulkDeletableItems.length,
+                      })}
+                    </span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    data-testid="ws-bulk-delete-cancel-btn"
+                    onClick={() => setConfirmBulkDelete(false)}
+                  >
+                    {tx('conversationsView.cancel')}
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="text-danger"
+                  data-testid="ws-bulk-delete-btn"
+                  onClick={() => {
+                    setBulkMoveOpen(false);
+                    setConfirmBulkDelete(true);
+                  }}
+                >
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>{tx('workspace.sidebar.bulk.delete')}</span>
+                </Button>
+              ))}
+          </div>
+          <PortalPopover
+            open={bulkMoveOpen}
+            anchorRef={bulkMoveAnchorRef}
+            onOpenChange={setBulkMoveOpen}
+            align="start"
+            widthClass="w-56"
+            testId="ws-bulk-move-popover"
+          >
+            <div className="p-1.5 flex flex-col gap-0.5">
+              <div className="px-2 py-0.5 text-2xs font-medium text-muted">
+                {tx('workspace.sidebar.bulk.move_title')}
+              </div>
+              {bulkUnassignableItems.length > 0 && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  fullWidth
+                  className="justify-start"
+                  data-testid="ws-bulk-move-unassign"
+                  onClick={() => handleBulkMoveToProject(null)}
+                >
+                  <FolderMinus className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    {tx('workspace.sidebar.bulk.remove_from_project')}
+                  </span>
+                </Button>
+              )}
+              {bulkTargetProjects.map((p) => (
+                <Button
+                  key={p.id}
+                  variant="ghost"
+                  size="xs"
+                  fullWidth
+                  className="justify-start"
+                  data-testid={`ws-bulk-move-project-${p.id}`}
+                  onClick={() => handleBulkMoveToProject(p.id)}
+                >
+                  <Folder className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{p.name}</span>
+                </Button>
+              ))}
+              {bulkTargetProjects.length === 0 && bulkUnassignableItems.length === 0 && (
+                <div className="px-2 py-1 text-2xs text-muted">
+                  {tx('workspace.sidebar.bulk.no_projects')}
+                </div>
+              )}
+            </div>
+          </PortalPopover>
         </div>
       )}
 
@@ -1049,7 +1487,9 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                             kind: group.kind,
                           });
                           const scopeIds = group.items.map((entry) => entry.id);
-                          return group.items.map((item) => renderItemRow(item, scopeKey, scopeIds));
+                          return group.kind === 'chat'
+                            ? renderCategorizedChatItems(group.items, scopeKey, scopeIds, `proj-${proj.id}`)
+                            : group.items.map((item) => renderItemRow(item, scopeKey, scopeIds));
                         }
                         return modeGroups.map((group) => {
                           const groupKey = makeProjectGroupKey(proj.id, group.kind);
@@ -1074,7 +1514,9 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
                                 data-testid={`ws-subgroup-${proj.id}-${group.kind}`}
                               />
                               {groupOpen &&
-                                group.items.map((item) => renderItemRow(item, scopeKey, scopeIds))}
+                                (group.kind === 'chat'
+                                  ? renderCategorizedChatItems(group.items, scopeKey, scopeIds, `proj-${proj.id}`)
+                                  : group.items.map((item) => renderItemRow(item, scopeKey, scopeIds)))}
                             </React.Fragment>
                           );
                         });
@@ -1115,7 +1557,9 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
               emptyLabel={items.length === 0 ? tx('workspace.sidebar.empty_section') : undefined}
               data-testid={`ws-section-${sectionKey}`}
             >
-              {items.map((item) => renderItemRow(item, scopeKey, scopeIds))}
+              {sectionKey === 'chats'
+                ? renderCategorizedChatItems(items, scopeKey, scopeIds, 'global')
+                : items.map((item) => renderItemRow(item, scopeKey, scopeIds))}
             </WorkspaceSidebarSection>
           );
           });

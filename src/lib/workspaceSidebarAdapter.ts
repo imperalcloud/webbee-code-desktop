@@ -22,12 +22,14 @@ import {
   isPersonalWebbeeChat,
   isSharedLiveAgent,
   resolveCanonicalAgentName,
+  resolveCanonicalConversationTitle,
   type LocalMachineContext,
   type RichLiveAgent,
 } from './liveAgents';
 import { isAccessSharedIn, normalizeResourceAccess, type ResourceAccess } from './accessContract';
 import { resolveEffectiveItemAccess } from './scopedDeletion';
 import { parseRoutineDisplay } from './projectRoutines';
+import { classifySurfaceGroup } from './surfaces';
 import {
   WORKSPACE_PROJECT_GROUP_ORDER,
   applyManualOrder,
@@ -45,6 +47,7 @@ import {
   type WorkspaceSidebarPrefs,
   type WorkspaceSidebarProject,
 } from './workspaceSidebarState';
+import { getPendingAgentRename } from './localFirstSync';
 
 export interface WorkspaceSidebarAdapterInput {
   projects: readonly ChatProject[];
@@ -315,6 +318,21 @@ function resolveIncomingAgentShare(
   );
 }
 
+function resolveIncomingConversationShare(
+  convId: string,
+  shareIdRaw: string,
+  shares: readonly CloudShareRecord[] | undefined
+): CloudShareRecord | undefined {
+  if (!shares?.length) return undefined;
+  const shareId = shareIdRaw.trim();
+  return shares.find(
+    (s) =>
+      s.direction === 'incoming' &&
+      !['revoked', 'declined', 'expired'].includes(String(s.status || '')) &&
+      ((shareId && s.id === shareId) || (s.resource_type === 'conversation' && s.resource_id === convId))
+  );
+}
+
 export function buildWorkspaceSidebarModel(
   input: WorkspaceSidebarAdapterInput
 ): WorkspaceSidebarModel {
@@ -520,10 +538,19 @@ export function buildWorkspaceSidebarModel(
       matchIds: localMatchIds,
     });
 
-    // Prefer the canonical OSIIF gateway label when synced from /v1/agents/live-sessions
-    // so an agent renamed on another surface (Linux, Mac, Mobile) shows the identical name everywhere.
+    // Prefer pending local-first rename, then canonical OSIIF gateway label from /v1/agents/live-sessions,
+    // then the local tab title, and only then conversation/project fallbacks so every surface agrees on the name.
+    const pendingLabel = getPendingAgentRename(
+      cloudId,
+      agent.remoteSessionId,
+      agent.activeRunId,
+      agent.conversationId,
+      agent.id
+    );
     const canonicalTitle = resolveCanonicalAgentName(matchedLive, {
-      conversationTitle: agent.title || agent.project?.name || null,
+      pendingLabel,
+      localTitle: agent.title || null,
+      conversationTitle: linkedConvTitle || agent.project?.name || null,
       fallbackId: agent.title || agent.project?.name || 'Agent',
     });
 
@@ -531,7 +558,9 @@ export function buildWorkspaceSidebarModel(
       id: agent.id,
       kind: 'chat',
       backingKind: 'agent',
-      title: (linkedConvTitle || canonicalTitle).trim(),
+      chatCategory: isLocal ? 'folder_agent' : 'cloud_chat',
+      surfaceGroup: isLocal ? 'desktop' : 'panel',
+      title: canonicalTitle.trim(),
       projectId,
       working: status.working,
       signal: status.signal,
@@ -625,6 +654,8 @@ export function buildWorkspaceSidebarModel(
     });
 
     const resolvedTitle = resolveCanonicalAgentName(live, {
+      pendingLabel: getPendingAgentRename(id, convId),
+      conversationTitle: (convId ? convTitleById.get(convId) : undefined) ?? convTitleById.get(id) ?? null,
       shareResourceLabel: incomingShare?.resource_label ?? null,
       fallbackId: id,
     });
@@ -663,6 +694,8 @@ export function buildWorkspaceSidebarModel(
       id,
       kind: 'chat',
       backingKind: 'agent',
+      chatCategory: loc.isLocal ? 'folder_agent' : 'cloud_chat',
+      surfaceGroup: loc.isLocal ? 'desktop' : 'panel',
       title: resolvedTitle,
       projectId,
       working: status.working,
@@ -768,11 +801,37 @@ export function buildWorkspaceSidebarModel(
       (convIsSharedIn ? convAccess.owner_label || '' : '') ||
       undefined;
 
+    const incomingConvShare = resolveIncomingConversationShare(
+      conv.id,
+      readStr(conv, 'share_id'),
+      input.shares
+    );
+    const canonicalConvTitle = resolveCanonicalConversationTitle(conv, {
+      shareResourceLabel: incomingConvShare?.resource_label ?? null,
+      fallbackTitle: 'New chat',
+    });
+
+    const convSurfaceGroup = classifySurfaceGroup(
+      readStr(conv, 'surface', 'primary_surface', 'source'),
+      {
+        conversationId: conv.id,
+        kind: readStr(conv, 'kind', 'type'),
+      }
+    );
+    const convChatCategory =
+      convSurfaceGroup === 'panel' ||
+      convSurfaceGroup === 'terminal' ||
+      convSurfaceGroup === 'agents'
+        ? 'cloud_chat'
+        : 'chat';
+
     pushItem({
       id: conv.id,
       kind: 'chat',
       backingKind: 'chat',
-      title: (conv.title || 'New chat').trim(),
+      chatCategory: convChatCategory,
+      surfaceGroup: convSurfaceGroup,
+      title: canonicalConvTitle,
       projectId,
       working: status.working,
       signal: status.signal,

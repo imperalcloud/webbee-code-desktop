@@ -29,19 +29,145 @@ import {
 import { realtimeSync } from './realtimeSync';
 import { isHttpForbiddenError, isHttpNotFoundError } from './scopedDeletion';
 import {
+  isConversationCreateTracked,
   isLocalRoutineId,
+  recordExternalPromotion,
+  resolvePromotedId,
+  waitForConversationPromoted,
   type LocalMutationEntry,
   type LocalMutationExecResult,
 } from './localFirstSync';
 import { isDraftConversationId, localDb } from './localDb';
 
+const singleFlightDraftPromotions = new Map<string, Promise<string | null>>();
+
+/**
+ * Single-flight, idempotent draft -> canonical conversation promoter shared by
+ * `ConversationsView.handleSendText` and `App.tsx` outbox worker.
+ *
+ * Guarantees at most ONE `POST /v1/conversations` per `draft-*` ID even under
+ * concurrent calls from the UI send path, outbox drain, and localFirstSync worker.
+ */
+export async function promoteDraftConversationOnce(
+  draftId: string,
+  opts: {
+    title: string;
+    projectId?: string | null;
+    waitTimeoutMs?: number;
+  }
+): Promise<string | null> {
+  const cleanDraft = draftId.trim();
+  if (!cleanDraft) return null;
+  if (!isDraftConversationId(cleanDraft)) return cleanDraft;
+
+  const alreadyResolved = resolvePromotedId(cleanDraft);
+  if (alreadyResolved && !isDraftConversationId(alreadyResolved)) {
+    return alreadyResolved;
+  }
+
+  const existingPromise = singleFlightDraftPromotions.get(cleanDraft);
+  if (existingPromise) return existingPromise;
+
+  const run = (async (): Promise<string | null> => {
+    try {
+      const waited = await waitForConversationPromoted(cleanDraft, opts.waitTimeoutMs ?? 20_000);
+      if (waited && !isDraftConversationId(waited)) {
+        return waited;
+      }
+
+      const resolvedAfterWait = resolvePromotedId(cleanDraft);
+      if (resolvedAfterWait && !isDraftConversationId(resolvedAfterWait)) {
+        return resolvedAfterWait;
+      }
+
+      // If localFirstSync already owns or settled this draft's conv_create, NEVER issue a second POST.
+      if (isConversationCreateTracked(cleanDraft)) {
+        return null;
+      }
+
+      const cleanPid = opts.projectId?.trim() || null;
+      const cleanTitle = opts.title.trim() || 'Webbee Desktop Chat';
+      const rawResp = isTauriEnvironment()
+        ? await invokeCommand<unknown>('create_conversation', {
+            title: cleanTitle,
+            project_id: cleanPid ?? undefined,
+          })
+        : await api.createConversation(cleanTitle, undefined, cleanPid);
+
+      const extracted = extractCreatedConversation(rawResp);
+      if (!extracted.id) {
+        return null;
+      }
+      const createdTitle = extracted.title || cleanTitle;
+      await realtimeSync.promoteDraftToReal(cleanDraft, extracted.id, createdTitle).catch(() => null);
+      if (cleanPid) {
+        await localDb.patchConversation(extracted.id, { project_id: cleanPid }).catch(() => {});
+      }
+      remapLocalConvProjectMapForConv(cleanDraft, extracted.id, cleanPid);
+      recordExternalPromotion('conversation', cleanDraft, extracted.id, createdTitle);
+      return extracted.id;
+    } finally {
+      singleFlightDraftPromotions.delete(cleanDraft);
+    }
+  })();
+
+  singleFlightDraftPromotions.set(cleanDraft, run);
+  return run;
+}
+
 function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/**
+ * Extract canonical conversation metadata from any gateway `POST /v1/conversations` shape:
+ * `{ active_id, conversation: { id, title, project_id, ... } }`, `{ data: { id, ... } }`, or flat `{ id, ... }`.
+ */
+export function extractCreatedConversation(raw: unknown): {
+  id: string;
+  title: string | null;
+  projectId: string | null;
+  surface: string | null;
+  entity: Record<string, unknown> | null;
+} {
+  if (!raw || typeof raw !== 'object') {
+    return { id: '', title: null, projectId: null, surface: null, entity: null };
+  }
+  const obj = raw as Record<string, unknown>;
+  const nestedConv =
+    obj.conversation && typeof obj.conversation === 'object'
+      ? (obj.conversation as Record<string, unknown>)
+      : obj.data && typeof obj.data === 'object'
+        ? (obj.data as Record<string, unknown>)
+        : obj;
+  const pickStr = (...vals: unknown[]): string => {
+    for (const v of vals) {
+      if (typeof v === 'string' && v.trim()) return v.trim();
+    }
+    return '';
+  };
+  const id = pickStr(
+    nestedConv.id,
+    nestedConv.conversation_id,
+    obj.id,
+    obj.conversation_id,
+    obj.active_id
+  );
+  const title = pickStr(nestedConv.title, nestedConv.name, obj.title, obj.name) || null;
+  const projectId = pickStr(nestedConv.project_id, obj.project_id) || null;
+  const surface =
+    pickStr(
+      nestedConv.primary_surface,
+      nestedConv.surface,
+      obj.primary_surface,
+      obj.surface
+    ) || null;
+  return { id, title, projectId, surface, entity: nestedConv };
+}
+
 function classifyError(
   err: unknown,
-  opts?: { treat404AsDone?: boolean }
+  opts?: { treat404AsDone?: boolean; nonIdempotentCreate?: boolean }
 ): LocalMutationExecResult {
   if (opts?.treat404AsDone && isHttpNotFoundError(err)) {
     return { status: 'done' };
@@ -54,6 +180,11 @@ function classifyError(
     return { status: 'retry', error: msg };
   }
   if (/\bHTTP\s*5\d\d\b|\b50[0234]\b/i.test(msg)) {
+    // Non-idempotent POST creates (e.g. POST /v1/conversations) must NOT infinite-retry on 500
+    // if the gateway already persisted the row before failing; allow localFirstSync's bounded cap only for 502/503/504.
+    if (opts?.nonIdempotentCreate && /\bHTTP\s*500\b|\b500\b/i.test(msg)) {
+      return { status: 'reject', error: msg, forbidden: false };
+    }
     return { status: 'retry', error: msg };
   }
   return { status: 'reject', error: msg, forbidden: false };
@@ -159,32 +290,26 @@ export async function executeLocalMutation(
     case 'conv_create': {
       try {
         const cleanPid = p.projectId?.trim() || null;
-        let realId = '';
-        let createdTitle: string | null = p.title;
-        let createdEntity: unknown = null;
+        let rawResp: unknown;
 
         if (isTauriEnvironment()) {
-          const created = await invokeCommand<{
-            id?: string;
-            conversation_id?: string;
-            title?: string;
-            project_id?: string | null;
-          }>('create_conversation', {
+          rawResp = await invokeCommand<unknown>('create_conversation', {
             title: p.title,
             project_id: cleanPid ?? undefined,
           });
-          realId = String(created?.id || created?.conversation_id || '').trim();
-          createdTitle = created?.title?.trim() || p.title;
-          createdEntity = created;
         } else {
-          const raw = await api.createConversation(p.title, undefined, cleanPid);
-          realId = String(raw?.id || raw?.conversation_id || '').trim();
-          createdTitle = (typeof raw?.title === 'string' && raw.title.trim()) || p.title;
-          createdEntity = raw;
+          rawResp = await api.createConversation(p.title, undefined, cleanPid);
         }
 
+        const extracted = extractCreatedConversation(rawResp);
+        const realId = extracted.id;
+        const createdTitle = extracted.title || p.title;
+        const createdEntity = extracted.entity ?? rawResp;
+
         if (!realId) {
-          return { status: 'retry', error: 'Server did not return conversation id' };
+          // Server accepted the request (2xx) without returning a parseable ID:
+          // NEVER return 'retry' here — retrying a 2xx POST every 15s replicates chats infinitely!
+          return { status: 'reject', error: 'Server did not return conversation id', forbidden: false };
         }
 
         await realtimeSync
@@ -202,7 +327,7 @@ export async function executeLocalMutation(
           promotedEntity: createdEntity,
         };
       } catch (err) {
-        return classifyError(err);
+        return classifyError(err, { nonIdempotentCreate: true });
       }
     }
 
@@ -344,6 +469,38 @@ export async function executeLocalMutation(
           });
         } else {
           await api.setAgentSessionLabel(p.sessionId, p.label);
+        }
+        return { status: 'done' };
+      } catch (err) {
+        return classifyError(err, { treat404AsDone: true });
+      }
+    }
+
+    case 'agent_mode': {
+      try {
+        if (isTauriEnvironment()) {
+          await invokeCommand('set_agent_mode', {
+            session_id: p.sessionId,
+            mode: p.mode,
+          });
+        } else {
+          await api.setAgentSessionMode(p.sessionId, p.mode);
+        }
+        return { status: 'done' };
+      } catch (err) {
+        return classifyError(err, { treat404AsDone: true });
+      }
+    }
+
+    case 'agent_tier': {
+      try {
+        if (isTauriEnvironment()) {
+          await invokeCommand('set_agent_tier', {
+            session_id: p.sessionId,
+            tier: p.tier,
+          });
+        } else {
+          await api.setAgentSessionTier(p.sessionId, p.tier);
         }
         return { status: 'done' };
       } catch (err) {

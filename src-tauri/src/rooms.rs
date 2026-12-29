@@ -535,6 +535,150 @@ pub async fn list_rooms_and_conversations(
     Ok(group_conversations_into_rooms(parsed))
 }
 
+pub fn is_agent_session_id(conversation_id: &str) -> bool {
+    let lower = conversation_id.trim().to_ascii_lowercase();
+    lower.starts_with("marathon-") || lower.starts_with("coding-") || lower.starts_with("mcp-")
+}
+
+pub fn build_agent_session_thread_url(
+    gw: &str,
+    session_id: &str,
+    owner_id: Option<&str>,
+    after_seq: Option<i64>,
+) -> String {
+    let base = format!(
+        "{}/v1/agent/sessions/{}/thread",
+        gw.trim_end_matches('/'),
+        session_id.trim()
+    );
+    let clean_after = after_seq.filter(|&v| v > 0);
+    let clean_owner = owner_id.map(str::trim).filter(|s| !s.is_empty());
+    if clean_after.is_none() && clean_owner.is_none() {
+        return base;
+    }
+    let mut parsed = match url::Url::parse(&base) {
+        Ok(u) => u,
+        Err(_) => return base,
+    };
+    {
+        let mut qp = parsed.query_pairs_mut();
+        if let Some(a) = clean_after {
+            qp.append_pair("after_seq", &a.to_string());
+        }
+        if let Some(oid) = clean_owner {
+            qp.append_pair("owner_id", oid);
+        }
+    }
+    parsed.into()
+}
+
+pub fn parse_agent_thread_messages(raw: &Value, session_id: &str) -> Vec<ConversationMessage> {
+    let arr = raw
+        .get("messages")
+        .and_then(|v| v.as_array())
+        .or_else(|| raw.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let usage = raw.get("usage").cloned();
+    let working_model = raw
+        .get("working_model")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+
+    arr.iter()
+        .enumerate()
+        .map(|(idx, m)| {
+            let seq = m.get("seq").and_then(|v| v.as_i64());
+            let id = m
+                .get("id")
+                .or_else(|| m.get("message_id"))
+                .and_then(|v| match v {
+                    Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+                    Value::Number(n) => Some(n.to_string()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| match seq {
+                    Some(s) => format!("{}_seq_{}", session_id, s),
+                    None => format!("{}_msg_{}", session_id, idx),
+                });
+            let role = m
+                .get("role")
+                .or_else(|| m.get("sender"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("assistant")
+                .to_string();
+            let content = match m
+                .get("content")
+                .or_else(|| m.get("text"))
+                .or_else(|| m.get("body"))
+            {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Array(blocks)) => blocks
+                    .iter()
+                    .filter_map(|b| match b {
+                        Value::String(s) => Some(s.as_str()),
+                        Value::Object(obj) => obj
+                            .get("text")
+                            .or_else(|| obj.get("content"))
+                            .and_then(|v| v.as_str()),
+                        _ => None,
+                    })
+                    .filter(|s| !s.trim().is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
+                _ => String::new(),
+            };
+            let client_msg_id = m
+                .get("client_msg_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            let mut meta_obj = m
+                .get("metadata")
+                .and_then(|v| v.as_object())
+                .cloned()
+                .unwrap_or_default();
+            if let Some(kind) = m.get("kind").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                meta_obj.entry("kind".to_string()).or_insert_with(|| Value::String(kind.to_string()));
+            }
+            if let Some(actor_id) = m.get("actor_id").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                meta_obj.entry("actor_id".to_string()).or_insert_with(|| Value::String(actor_id.to_string()));
+            }
+            if let Some(ref u) = usage {
+                if !u.is_null() {
+                    meta_obj.entry("session_usage".to_string()).or_insert_with(|| u.clone());
+                }
+            }
+            let metadata = if meta_obj.is_empty() {
+                None
+            } else {
+                Some(Value::Object(meta_obj))
+            };
+            ConversationMessage {
+                id,
+                role,
+                content,
+                created_at: message_time(m),
+                surface: m.get("surface").and_then(|v| v.as_str()).map(String::from),
+                model: m
+                    .get("model")
+                    .or_else(|| m.get("model_tier"))
+                    .and_then(|v| v.as_str())
+                    .map(String::from)
+                    .or_else(|| working_model.clone()),
+                metadata,
+                seq,
+                client_msg_id,
+                raw: Some(m.clone()),
+            }
+        })
+        .collect()
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_conversation_messages(
     conversation_id: String,
@@ -549,6 +693,9 @@ pub async fn get_conversation_messages(
     let client = build_http_client()?;
     let lim = limit.unwrap_or(100).clamp(1, 500);
     let url = format!("{}/v1/conversations/{}/messages", gw, conversation_id);
+    let clean_owner_id = owner_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let mut query_params: Vec<(&str, String)> = vec![("limit", lim.to_string())];
     if let Some(a) = after_seq.filter(|&v| v > 0) {
         query_params.push(("after_seq", a.to_string()));
@@ -556,8 +703,8 @@ pub async fn get_conversation_messages(
     if let Some(b) = before_seq.filter(|&v| v > 0) {
         query_params.push(("before_seq", b.to_string()));
     }
-    if let Some(oid) = owner_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
-        query_params.push(("owner_id", oid));
+    if let Some(ref oid) = clean_owner_id {
+        query_params.push(("owner_id", oid.clone()));
     }
 
     let resp = crate::gateway::send_authed_infallible(&gw, || {
@@ -568,6 +715,32 @@ pub async fn get_conversation_messages(
     })
     .await
     .map_err(|e| format!("Failed to fetch conversation messages: {}", e))?;
+
+    if resp.status().as_u16() == 404 && is_agent_session_id(&conversation_id) {
+        let thread_url = build_agent_session_thread_url(
+            &gw,
+            &conversation_id,
+            clean_owner_id.as_deref(),
+            after_seq,
+        );
+        let thread_resp = crate::gateway::send_authed_infallible(&gw, || {
+            client
+                .get(&thread_url)
+                .header("Accept", "application/json")
+        })
+        .await
+        .map_err(|e| format!("Failed to fetch agent session thread: {}", e))?;
+
+        if thread_resp.status().is_success() {
+            let raw: Value = thread_resp.json().await.map_err(|e| e.to_string())?;
+            return Ok(parse_agent_thread_messages(&raw, &conversation_id));
+        }
+        return Err(format!(
+            "Gateway HTTP {} loading agent thread for {}",
+            thread_resp.status(),
+            conversation_id
+        ));
+    }
 
     if !resp.status().is_success() {
         return Err(format!(
@@ -5649,6 +5822,70 @@ mod channel_b_contract_tests {
         assert_eq!(
             format_delete_conversation_error(500, "not-json"),
             "Gateway HTTP 500 deleting conversation"
+        );
+    }
+
+    #[test]
+    fn agent_session_thread_fallback_url_and_parser() {
+        use super::{
+            build_agent_session_thread_url, is_agent_session_id, parse_agent_thread_messages,
+        };
+        use serde_json::json;
+
+        assert!(is_agent_session_id("marathon-imp_u_tE-J9c_NxX-r63405f9012a1-sgra8uo"));
+        assert!(is_agent_session_id("coding-abc123"));
+        assert!(is_agent_session_id("mcp-xyz789"));
+        assert!(!is_agent_session_id("conv_123456"));
+        assert!(!is_agent_session_id("draft-123"));
+
+        assert_eq!(
+            build_agent_session_thread_url(
+                "https://auth.imperal.io/",
+                "marathon-imp_u_owner-r1-s1",
+                Some("imp_u_owner"),
+                Some(4779)
+            ),
+            "https://auth.imperal.io/v1/agent/sessions/marathon-imp_u_owner-r1-s1/thread?after_seq=4779&owner_id=imp_u_owner"
+        );
+        assert_eq!(
+            build_agent_session_thread_url(
+                "https://auth.imperal.io",
+                "marathon-imp_u_owner-r1-s1",
+                None,
+                Some(0)
+            ),
+            "https://auth.imperal.io/v1/agent/sessions/marathon-imp_u_owner-r1-s1/thread"
+        );
+
+        let raw = json!({
+            "messages": [
+                {
+                    "seq": 4780,
+                    "role": "assistant",
+                    "content": "Shared marathon step complete",
+                    "surface": "terminal",
+                    "created_at": "2026-12-28T23:00:00Z",
+                    "actor_id": "imp_u_owner"
+                }
+            ],
+            "working_model": "claude-sonnet-4",
+            "usage": { "steps": 12, "total_tokens": 5000 }
+        });
+        let parsed = parse_agent_thread_messages(&raw, "marathon-imp_u_owner-r1-s1");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].seq, Some(4780));
+        assert_eq!(parsed[0].role, "assistant");
+        assert_eq!(parsed[0].content, "Shared marathon step complete");
+        assert_eq!(parsed[0].surface.as_deref(), Some("terminal"));
+        assert_eq!(parsed[0].model.as_deref(), Some("claude-sonnet-4"));
+        assert_eq!(
+            parsed[0]
+                .metadata
+                .as_ref()
+                .and_then(|m| m.get("session_usage"))
+                .and_then(|u| u.get("steps"))
+                .and_then(|v| v.as_i64()),
+            Some(12)
         );
     }
 }

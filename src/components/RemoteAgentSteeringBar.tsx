@@ -26,7 +26,7 @@ import {
   type GateDecision,
 } from '@imperal/ui-kit/work';
 import { pokeAgent, sendToAgent } from './AgentReplyBox';
-import type { PairableAgentOption } from './ComposerPairAgentControl';
+import type { ChatTandemConfig, PairableAgentOption } from './ComposerPairAgentControl';
 import {
   DesktopComposerIsland,
   type DesktopComposerPreferences,
@@ -38,6 +38,7 @@ import type {
   WorkspaceComposerMode,
   WorkspaceComposerModel,
 } from '../lib/workspaceSidebarState';
+import { formatCompactCredits } from '../lib/sessionMetrics';
 import { isPreviewRuntime } from '../lib/ui-helpers';
 import { tx } from '../lib/i18n';
 
@@ -50,6 +51,10 @@ export interface RemoteAgentUnifiedComposerProps {
   pairChatKey?: string;
   pairChatName?: string;
   pairableAgents?: readonly PairableAgentOption[];
+  tandem?: ChatTandemConfig | null;
+  onSaveTandem?: (config: ChatTandemConfig) => void;
+  onClearTandem?: () => void;
+  canEditTandem?: boolean;
   voice?: DesktopComposerVoiceControls;
   preferences?: DesktopComposerPreferences;
   onOpenLiveVoice?: () => void;
@@ -104,12 +109,6 @@ function formatRelativeActivity(tsMs?: number): string {
   const hrs = Math.floor(mins / 60);
   if (hrs < 24) return `${hrs}h`;
   return `${Math.floor(hrs / 24)}d`;
-}
-
-function formatCompactCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
-  return String(Math.round(n));
 }
 
 function shortenPath(raw: string): string {
@@ -462,6 +461,10 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
           pairChatKey={unifiedComposer.pairChatKey || `agent:${agent.sessionId}`}
           pairChatName={unifiedComposer.pairChatName || agent.name}
           pairableAgents={unifiedComposer.pairableAgents}
+          tandem={unifiedComposer.tandem}
+          onSaveTandem={unifiedComposer.onSaveTandem}
+          onClearTandem={unifiedComposer.onClearTandem}
+          canEditTandem={unifiedComposer.canEditTandem}
           voice={unifiedComposer.voice}
           preferences={unifiedComposer.preferences}
           onOpenLiveVoice={unifiedComposer.onOpenLiveVoice}
@@ -611,7 +614,7 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
 
           {typeof agent.usage?.credits === 'number' && agent.usage.credits > 0 && (
             <span className="ws-remote-meta-chip font-mono">
-              <span>{formatCompactCount(agent.usage.credits)} cr</span>
+              <span>{formatCompactCredits(agent.usage.credits)} cr</span>
             </span>
           )}
         </div>

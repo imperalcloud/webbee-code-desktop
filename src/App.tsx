@@ -59,9 +59,9 @@ import {
   clearLocalMutations,
   setLocalMutationOwner,
   startLocalMutationWorker,
-  waitForConversationPromoted,
 } from './lib/localFirstSync';
-import { executeLocalMutation } from './lib/localFirstExecutor';
+import { resetComposerPrefsCache } from './lib/composerSync';
+import { executeLocalMutation, promoteDraftConversationOnce } from './lib/localFirstExecutor';
 import { localDb, makeClientMsgId, type LocalAppCacheRow } from './lib/localDb';
 import { realtimeSync } from './lib/realtimeSync';
 import { getConnectivity, subscribeConnectivity, startConnectivity } from './lib/connectivity';
@@ -691,6 +691,7 @@ export function App() {
       setOutboxOwner(null);
       clearLocalMutations();
       setLocalMutationOwner(null);
+      resetComposerPrefsCache();
       setRemoteOwner(null);
       api.resetSessionAccessState(null);
       setUser(null);
@@ -956,6 +957,7 @@ export function App() {
     const account = user?.user_id || user?.imperal_id || null;
     setOutboxOwner(account);
     setLocalMutationOwner(account);
+    resetComposerPrefsCache();
     setRemoteOwner(account);
     if (account && !isPreviewAuthenticated) {
       void realtimeSync.bootstrapForUser(account).catch(() => {});
@@ -1001,25 +1003,13 @@ export function App() {
           const isDraft = entry.convId.startsWith('draft-');
           let targetConvId = entry.convId;
           if (isDraft) {
-            const alreadyPromoted = await waitForConversationPromoted(entry.convId, 8_000);
-            if (alreadyPromoted && !alreadyPromoted.startsWith('draft-')) {
-              targetConvId = alreadyPromoted;
-            } else {
-              const created = isTauriEnvironment()
-                ? await invokeCommand<{ id?: string; title?: string }>('create_conversation', {
-                    title: entry.text.slice(0, 48) || 'Webbee Desktop Chat',
-                    project_id: entry.projectId ?? undefined,
-                  })
-                : await api.createConversation(
-                    entry.text.slice(0, 48) || 'Webbee Desktop Chat',
-                    undefined,
-                    entry.projectId ?? null
-                  );
-              const realId = String((created as { id?: string; conversation_id?: string })?.id || (created as { conversation_id?: string })?.conversation_id || '').trim();
-              if (!realId) return 'retry';
-              await realtimeSync.promoteDraftToReal(entry.convId, realId, (created as { title?: string })?.title ?? null);
-              targetConvId = realId;
-            }
+            const promotedId = await promoteDraftConversationOnce(entry.convId, {
+              title: entry.text.slice(0, 48) || 'Webbee Desktop Chat',
+              projectId: entry.projectId ?? null,
+              waitTimeoutMs: 10_000,
+            });
+            if (!promotedId || promotedId.startsWith('draft-')) return 'retry';
+            targetConvId = promotedId;
           }
           const res = isTauriEnvironment()
             ? await invokeCommand<{
@@ -1149,6 +1139,7 @@ export function App() {
     setOutboxOwner(null);
     clearLocalMutations();
     setLocalMutationOwner(null);
+    resetComposerPrefsCache();
     setRemoteOwner(null);
     await api.logout();
     setActiveSessionId(null);

@@ -636,4 +636,80 @@ describe('ApiClient Subsystem — OpenAPI Contract & Device Flow', () => {
       voice: 'nova',
     });
   });
+
+  it('falls back to /v1/agent/sessions/{id}/thread on 404 for shared marathon sessions and preserves owner_id + after_seq', async () => {
+    const requestedUrls: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url) => {
+      const u = String(url);
+      requestedUrls.push(u);
+      if (u.includes('/v1/conversations/marathon-imp_u_owner-r1-s1/messages')) {
+        return new Response(JSON.stringify({ detail: 'conversation not found' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (u.includes('/v1/agent/sessions/marathon-imp_u_owner-r1-s1/thread')) {
+        return new Response(
+          JSON.stringify({
+            messages: [
+              {
+                seq: 4780,
+                role: 'assistant',
+                content: 'Shared marathon replay message',
+                surface: 'terminal',
+                created_at: '2026-12-28T23:00:00Z',
+                actor_id: 'imp_u_owner',
+              },
+            ],
+            working_model: 'claude-sonnet-4',
+            last_seq: 4780,
+            owner_id: 'imp_u_owner',
+            usage: { steps: 14, total_tokens: 12000 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('Unexpected', { status: 500 });
+    });
+
+    const msgs = await api.getConversationMessages('marathon-imp_u_owner-r1-s1', {
+      limit: 200,
+      after_seq: 4779,
+      owner_id: 'imp_u_owner',
+      silent: true,
+    });
+
+    expect(requestedUrls).toEqual([
+      `${DEFAULT_GATEWAY_URL}/v1/conversations/marathon-imp_u_owner-r1-s1/messages?limit=200&after_seq=4779&owner_id=imp_u_owner`,
+      `${DEFAULT_GATEWAY_URL}/v1/agent/sessions/marathon-imp_u_owner-r1-s1/thread?after_seq=4779&owner_id=imp_u_owner`,
+    ]);
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0].seq).toBe(4780);
+    expect(msgs[0].role).toBe('assistant');
+    expect(msgs[0].content).toBe('Shared marathon replay message');
+    expect(msgs[0].model).toBe('claude-sonnet-4');
+    expect((msgs[0].metadata as Record<string, unknown>)?.session_usage).toEqual({
+      steps: 14,
+      total_tokens: 12000,
+    });
+  });
+
+  it('does not fall back to /v1/agent/sessions/{id}/thread on 404 for regular conv_ conversations', async () => {
+    const requestedUrls: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url) => {
+      requestedUrls.push(String(url));
+      return new Response(JSON.stringify({ detail: 'conversation not found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    await expect(
+      api.getConversationMessages('conv_regular_123', { limit: 50, silent: true })
+    ).rejects.toMatchObject({ status: 404 });
+
+    expect(requestedUrls).toEqual([
+      `${DEFAULT_GATEWAY_URL}/v1/conversations/conv_regular_123/messages?limit=50`,
+    ]);
+  });
 });

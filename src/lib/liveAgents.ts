@@ -136,6 +136,10 @@ export interface LiveAgentActivitySnapshot {
 export interface RichLiveAgent extends OrchestraAgentSession {
   /** Authoritative OSIIF/Redis label from GET /v1/agents/live-sessions (highest display priority). */
   label?: string;
+  /** Authoritative model tier reported by gateway ('' | 'webbeesmart' | 'supersmart' | 'ultrasmart'). */
+  model_tier?: string;
+  /** Working LLM model reported by gateway for this live session. */
+  working_model?: string;
   /** Whether the underlying terminal/CLI runtime is currently connected online. */
   terminal_online?: boolean;
   /** Current MemoryAccessPolicy configured for this agent session. */
@@ -280,6 +284,10 @@ export function resolveCanonicalAgentName(
     | null
     | undefined,
   opts?: {
+    /** Highest-priority optimistic local rename currently queued in localFirstSync. */
+    pendingLabel?: string | null;
+    /** Local Desktop agent tab title (preferred over stale generic conversation titles when gateway has no explicit label). */
+    localTitle?: string | null;
     conversationTitle?: string | null;
     shareResourceLabel?: string | null;
     fallbackId?: string | null;
@@ -292,8 +300,19 @@ export function resolveCanonicalAgentName(
     if (id && v === id) return true;
     return /^(agent|project|conversation|account|file):[A-Za-z0-9_-]{6,}$/i.test(v);
   };
+  const pendingLabel = (opts?.pendingLabel || '').trim();
+  if (!isWeak(pendingLabel)) return pendingLabel;
+
   const liveLabel = (agent?.label || '').trim();
   if (!isWeak(liveLabel)) return liveLabel;
+
+  const localTitle = (opts?.localTitle || '').trim();
+  if (!isWeak(localTitle)) return localTitle;
+
+  // For incoming shared agents without an explicit gateway live label, honor the share's
+  // human resource_label over generic client names (e.g. "Claude Code MCP").
+  const shareLabel = (opts?.shareResourceLabel || '').trim();
+  if (agent && isSharedLiveAgent(agent) && !isWeak(shareLabel)) return shareLabel;
 
   const liveName = (agent?.name || '').trim();
   if (!isWeak(liveName)) return liveName;
@@ -304,10 +323,57 @@ export function resolveCanonicalAgentName(
   const convTitle = (opts?.conversationTitle || '').trim();
   if (!isWeak(convTitle)) return convTitle;
 
-  const shareLabel = (opts?.shareResourceLabel || '').trim();
   if (!isWeak(shareLabel)) return shareLabel;
 
-  return liveLabel || liveName || liveTitle || convTitle || shareLabel || id || 'Agent';
+  return pendingLabel || liveLabel || localTitle || liveName || liveTitle || convTitle || shareLabel || id || 'Agent';
+}
+
+/**
+ * Canonical conversation/chat title SSoT shared across the left sidebar, chat topbar/breadcrumbs,
+ * right inspector sidebar, and shared-user views so every surface renders the exact same title.
+ */
+export function resolveCanonicalConversationTitle(
+  conv: { id?: string | null; title?: string | null } | null | undefined,
+  opts?: {
+    /** Highest-priority optimistic local rename currently queued or applied. */
+    pendingTitle?: string | null;
+    /** Canonical name resolved for an observed remote/live agent backing this thread. */
+    observedAgentName?: string | null;
+    /** Incoming share resource_label when viewing as a shared collaborator. */
+    shareResourceLabel?: string | null;
+    /** Fallback title when no non-weak title is available. */
+    fallbackTitle?: string | null;
+  }
+): string {
+  const id = (conv?.id || '').trim();
+  const isWeak = (value: string): boolean => {
+    const v = value.trim();
+    if (!v) return true;
+    if (id && v === id) return true;
+    return /^(agent|project|conversation|account|file):[A-Za-z0-9_-]{6,}$/i.test(v);
+  };
+  const isGenericDefault = (value: string): boolean => {
+    const lower = value.trim().toLowerCase();
+    return lower === 'new chat' || lower === 'новый чат' || lower === 'untitled';
+  };
+
+  const pendingTitle = (opts?.pendingTitle || '').trim();
+  if (!isWeak(pendingTitle)) return pendingTitle;
+
+  const observedAgentName = (opts?.observedAgentName || '').trim();
+  if (!isWeak(observedAgentName)) return observedAgentName;
+
+  const convTitle = (conv?.title || '').trim();
+  const shareLabel = (opts?.shareResourceLabel || '').trim();
+
+  if (!isWeak(convTitle) && !isGenericDefault(convTitle)) return convTitle;
+  if (!isWeak(shareLabel)) return shareLabel;
+  if (!isWeak(convTitle)) return convTitle;
+
+  const fallback = (opts?.fallbackTitle ?? '').trim();
+  if (fallback) return fallback;
+  if (opts?.fallbackTitle !== undefined) return '';
+  return 'New chat';
 }
 
 /**

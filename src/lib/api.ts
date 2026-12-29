@@ -1076,10 +1076,95 @@ class ApiClient {
     return this.request(`/v1/chat/messages?limit=${encodeURIComponent(String(limit))}`);
   }
 
-  /**
+    /**
    * Incremental catch-up / history read for a specific conversation:
    * `GET /v1/conversations/{conversation_id}/messages?limit=...&after_seq=...&before_seq=...&owner_id=...`
+   * Falls back to `GET /v1/agent/sessions/{session_id}/thread` on 404 for marathon-/coding-/mcp- agent sessions.
    */
+  async getAgentSessionThread(
+    sessionId: string,
+    opts?: {
+      after_seq?: number;
+      owner_id?: string | null;
+      silent?: boolean;
+    }
+  ): Promise<{
+    messages: Array<Record<string, unknown>>;
+    working_model?: string;
+    last_seq?: number;
+    folded_seq?: number;
+    owner_id?: string;
+    usage?: Record<string, unknown> | null;
+  }> {
+    const sid = sessionId.trim();
+    if (!sid || !/^[A-Za-z0-9_-]{1,128}$/.test(sid)) {
+      throw new Error('Invalid session_id');
+    }
+    const params = new URLSearchParams();
+    if (typeof opts?.after_seq === 'number' && opts.after_seq > 0) {
+      params.set('after_seq', String(Math.floor(opts.after_seq)));
+    }
+    const oid = typeof opts?.owner_id === 'string' ? opts.owner_id.trim() : '';
+    if (oid && /^[A-Za-z0-9_-]{1,128}$/.test(oid)) {
+      params.set('owner_id', oid);
+    }
+    const qs = params.toString();
+    const basePath = `/v1/agent/sessions/${encodeURIComponent(sid)}/thread`;
+    const raw = await this.request<Record<string, unknown>>(
+      qs ? `${basePath}?${qs}` : basePath,
+      { silent: opts?.silent }
+    );
+    const workingModel =
+      typeof raw?.working_model === 'string' && raw.working_model.trim()
+        ? raw.working_model.trim()
+        : undefined;
+    const usage =
+      raw?.usage && typeof raw.usage === 'object'
+        ? (raw.usage as Record<string, unknown>)
+        : null;
+    const rawMessages = Array.isArray(raw?.messages) ? raw.messages : [];
+    const messages = rawMessages
+      .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+      .map((m, idx) => {
+        const seq = typeof m.seq === 'number' ? m.seq : undefined;
+        const id =
+          typeof m.id === 'string' && m.id.trim()
+            ? m.id
+            : seq !== undefined
+              ? `${sid}_seq_${seq}`
+              : `${sid}_msg_${idx}`;
+        const existingMeta =
+          m.metadata && typeof m.metadata === 'object'
+            ? { ...(m.metadata as Record<string, unknown>) }
+            : {};
+        if (typeof m.kind === 'string' && m.kind.trim() && !existingMeta.kind) {
+          existingMeta.kind = m.kind;
+        }
+        if (typeof m.actor_id === 'string' && m.actor_id.trim() && !existingMeta.actor_id) {
+          existingMeta.actor_id = m.actor_id;
+        }
+        if (usage && !existingMeta.session_usage) {
+          existingMeta.session_usage = usage;
+        }
+        return {
+          ...m,
+          id,
+          role: typeof m.role === 'string' && m.role.trim() ? m.role : 'assistant',
+          content: typeof m.content === 'string' ? m.content : String(m.text ?? ''),
+          ...(workingModel && !m.model ? { model: workingModel } : {}),
+          ...(Object.keys(existingMeta).length > 0 ? { metadata: existingMeta } : {}),
+        };
+      });
+    return {
+      messages,
+      working_model: workingModel,
+      last_seq: typeof raw?.last_seq === 'number' ? raw.last_seq : undefined,
+      folded_seq: typeof raw?.folded_seq === 'number' ? raw.folded_seq : undefined,
+      owner_id: typeof raw?.owner_id === 'string' ? raw.owner_id : undefined,
+      usage,
+    };
+  }
+
   async getConversationMessages(
     conversationId: string,
     opts?: {
@@ -1107,15 +1192,51 @@ class ApiClient {
     if (oid && /^[A-Za-z0-9_-]{1,128}$/.test(oid)) {
       params.set('owner_id', oid);
     }
-    const raw = await this.request<unknown>(
-      `/v1/conversations/${encodeURIComponent(cid)}/messages?${params.toString()}`,
-      { silent: opts?.silent }
-    );
+    let raw: unknown;
+    try {
+      raw = await this.request<unknown>(
+        `/v1/conversations/${encodeURIComponent(cid)}/messages?${params.toString()}`,
+        { silent: opts?.silent }
+      );
+    } catch (err) {
+      if (
+        err instanceof ApiRequestError &&
+        err.status === 404 &&
+        /^(marathon|coding|mcp)-/i.test(cid)
+      ) {
+        const thread = await this.getAgentSessionThread(cid, {
+          after_seq: opts?.after_seq,
+          owner_id: opts?.owner_id,
+          silent: opts?.silent,
+        });
+        return thread.messages;
+      }
+      throw err;
+    }
     if (Array.isArray(raw)) return raw as Array<Record<string, unknown>>;
     if (raw && typeof raw === 'object') {
       const obj = raw as Record<string, unknown>;
       const list = obj.messages ?? obj.items ?? obj.data;
-      if (Array.isArray(list)) return list as Array<Record<string, unknown>>;
+      const topUsage =
+        (obj.session_usage && typeof obj.session_usage === 'object'
+          ? (obj.session_usage as Record<string, unknown>)
+          : obj.usage && typeof obj.usage === 'object'
+            ? (obj.usage as Record<string, unknown>)
+            : null);
+      if (Array.isArray(list)) {
+        if (!topUsage) return list as Array<Record<string, unknown>>;
+        return (list as Array<Record<string, unknown>>).map((m) => {
+          if (!m || typeof m !== 'object') return m;
+          const existingMeta =
+            m.metadata && typeof m.metadata === 'object'
+              ? { ...(m.metadata as Record<string, unknown>) }
+              : {};
+          if (!existingMeta.session_usage) {
+            existingMeta.session_usage = topUsage;
+          }
+          return { ...m, metadata: existingMeta };
+        });
+      }
     }
     return [];
   }
@@ -1448,6 +1569,59 @@ class ApiClient {
       label: typeof res?.label === 'string' && res.label.trim() ? res.label.trim() : cleanLabel,
       ...(typeof res?.vault_synced === 'boolean' ? { vault_synced: res.vault_synced } : {}),
     };
+  }
+
+  /**
+   * Syncs an agent session's execution mode via `POST /v1/agent/sessions/{session_id}/mode`
+   * (`{ mode }` — strict contract: additionalProperties false) so all devices and shared views stay aligned.
+   */
+  async setAgentSessionMode(
+    sessionId: string,
+    mode: string
+  ): Promise<{ ok: boolean; session_id: string; mode: string }> {
+    const sid = sessionId.trim();
+    if (!sid) {
+      throw new Error('session_id is required');
+    }
+    const cleanMode = mode.trim().toLowerCase();
+    if (!cleanMode) {
+      throw new Error('mode is required');
+    }
+    await this.request<Record<string, unknown>>(
+      `/v1/agent/sessions/${encodeURIComponent(sid)}/mode`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: cleanMode }),
+        silent: true,
+      }
+    );
+    return { ok: true, session_id: sid, mode: cleanMode };
+  }
+
+  /**
+   * Syncs an agent session's model tier via `POST /v1/agent/sessions/{session_id}/tier`
+   * (`{ tier }` — strict contract: additionalProperties false) so all devices and shared views stay aligned.
+   */
+  async setAgentSessionTier(
+    sessionId: string,
+    tier: string
+  ): Promise<{ ok: boolean; session_id: string; tier: string }> {
+    const sid = sessionId.trim();
+    if (!sid) {
+      throw new Error('session_id is required');
+    }
+    const cleanTier = tier.trim().toLowerCase();
+    await this.request<Record<string, unknown>>(
+      `/v1/agent/sessions/${encodeURIComponent(sid)}/tier`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tier: cleanTier }),
+        silent: true,
+      }
+    );
+    return { ok: true, session_id: sid, tier: cleanTier };
   }
 
   /**

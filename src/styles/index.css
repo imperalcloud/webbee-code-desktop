@@ -1605,15 +1605,8 @@ pre,
   background: var(--imp-ws-bg-canvas);
 }
 
-/* Align floating WorkspaceTopbar vertically with Sidebar's "Start new" button (top 14px, height 36px, center 32px) */
-.imp-ws-stage {
-  --imp-ws-topbar-h: 64px;
-}
-
+/* WorkspaceTopbar height & vertical alignment are owned canonically by workspace-4173.css (54px). */
 .imp-ws-stage .imp-ws-topbar {
-  height: var(--imp-ws-topbar-h, 64px);
-  padding-top: 14px;
-  padding-bottom: 14px;
   align-items: center;
 }
 

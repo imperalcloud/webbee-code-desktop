@@ -37,17 +37,24 @@ import {
   isAccessSharedIn,
   parseResourceAccess,
 } from '../lib/accessContract';
+import { getPendingAgentRename } from '../lib/localFirstSync';
 import {
   classifyAgentLocation,
   isPersonalWebbeeChat,
   isSharedLiveAgent,
   resolveAgentCategory,
+  resolveCanonicalAgentName,
   type LiveAgentCategory,
   type LiveAgentUsage,
   type LocalMachineContext,
   type RichLiveAgent,
 } from '../lib/liveAgents';
-import { computeAgentSessionMetrics, formatCompactCredits, formatCompactTokens } from '../lib/sessionMetrics';
+import {
+  computeAgentSessionMetrics,
+  extractUsageFallbackFromObject,
+  formatCompactCredits,
+  formatCompactTokens,
+} from '../lib/sessionMetrics';
 import { isPreviewRuntime } from '../lib/ui-helpers';
 import { tx } from '../lib/i18n';
 import { sendToAgent } from './AgentReplyBox';
@@ -275,7 +282,27 @@ export function buildHomeActiveAgentCards(
       .reverse()
       .find((i) => i.kind === 'assistant' || i.kind === 'status');
     const latestUser = [...sess.timeline].reverse().find((i) => i.kind === 'user');
-    const metrics = computeAgentSessionMetrics(sess, nowMs);
+    const localMatchKeys = [
+      cid,
+      sess.remoteSessionId,
+      sess.activeRunId,
+      sess.conversationId,
+      sess.id,
+    ].filter((v): v is string => Boolean(v && v.trim()));
+    const matchingLive = liveAgents.find((a) => {
+      const sid = (a.id || '').trim();
+      const convId = ((a as { conversation_id?: string }).conversation_id || '').trim();
+      return localMatchKeys.some((k) => {
+        if (k === sid || (convId && k === convId)) return true;
+        const tail = k.split('-').pop() || '';
+        return tail.length >= 8 && (sid.endsWith(tail) || (convId && convId.endsWith(tail)));
+      });
+    });
+    const metrics = computeAgentSessionMetrics(
+      sess,
+      nowMs,
+      extractUsageFallbackFromObject(matchingLive)
+    );
 
     const pendingQuestion: HomeActiveAgentQuestion | undefined = sess.pendingConfirm
       ? {
@@ -294,7 +321,12 @@ export function buildHomeActiveAgentCards(
       sessionId: cid || sess.id,
       localSessionId: sess.id,
       source: 'local',
-      name: sess.title || sess.project?.name || 'Webbee Agent',
+      name: resolveCanonicalAgentName(null, {
+        pendingLabel: getPendingAgentRename(cid, sess.remoteSessionId, sess.activeRunId, sess.conversationId, sess.id),
+        localTitle: sess.title || null,
+        conversationTitle: sess.project?.name || null,
+        fallbackId: 'Webbee Agent',
+      }),
       category: 'desktop',
       state: isWaiting ? 'wait' : 'work',
       deviceLabel: localDeviceFallback,
@@ -423,9 +455,12 @@ export function buildHomeActiveAgentCards(
           ? tx('remoteSteering.cloud_runtime')
           : tx('remoteSteering.remote_machine'));
 
-    const displayName =
-      (matchingShare?.resource_label && matchingShare.resource_label.trim()) ||
-      agentDisplayName(agent);
+    const displayName = resolveCanonicalAgentName(agent, {
+      pendingLabel: getPendingAgentRename(agent.id),
+      conversationTitle: agentDisplayName(agent) || null,
+      shareResourceLabel: matchingShare?.resource_label ?? null,
+      fallbackId: agent.id,
+    });
 
     const currentThought = normalizeText(
       la?.current_thought || (!la?.current_tool ? agent.current_activity || agent.step : undefined),

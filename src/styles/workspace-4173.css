@@ -290,7 +290,8 @@ body,
   box-shadow: inset 0 -2px 0 var(--ws4173-accent);
 }
 
-.ws-4173-frame.is-sidebar-collapsed .imp-ws-rail {
+.ws-4173-frame.is-sidebar-collapsed .imp-ws-app.ws-4173-shell .imp-ws-rail,
+.ws-4173-frame.is-home-mode .imp-ws-app.ws-4173-shell .imp-ws-rail {
   padding-top: 274px;
 }
 
@@ -298,17 +299,26 @@ body,
   padding: 2px 0;
 }
 
-/* Sidebar occupies col 2 — offset below LeftTopBar, zero outer padding */
+/* Sidebar occupies col 2 — offset below LeftTopBar, zero outer padding.
+ * Keep inner width pinned to --ws4173-sidebar-w on desktop so collapsing col 2 from 346px -> 0px
+ * cleanly clips/fades instead of reflowing and wrapping every row mid-animation. */
 .imp-ws-app.ws-4173-shell > .imp-ws-sidebar {
   grid-row: 1;
   width: 100%;
+  min-width: 0;
   max-width: none;
   height: 100%;
   padding: var(--ws4173-topbar-h) 0 0 0;
   box-shadow: none;
+  overflow: hidden;
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 140ms ease, visibility 0s linear 0s;
 }
 
 .ws-4173-frame .imp-ws-sidebar-inner {
+  width: var(--ws4173-sidebar-w, 346px);
+  min-width: var(--ws4173-sidebar-w, 346px);
   padding: 0;
   border: 0;
   outline: 0;
@@ -342,6 +352,9 @@ body,
   border-right-color: transparent;
   pointer-events: none;
   overflow: hidden;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 110ms ease, visibility 0s linear 160ms;
 }
 
 .ws-4173-frame.is-home-mode .imp-ws-resizer {
@@ -351,6 +364,9 @@ body,
 
 /* ========================================================================
  * Left Top Navigation Bar (Zone 1 Header — 54px high over Rail + Sidebar)
+ * No width transition: flex-direction switches instantaneously between row (396x54)
+ * and stacked column (50xauto), so transitioning width caused a 396x268 flash artifact
+ * on collapse, squeezed icons on expand, and lag during sidebar drag-resize.
  * ======================================================================== */
 .ws-4173-left-top-bar {
   position: fixed;
@@ -361,9 +377,11 @@ body,
   align-items: stretch;
   height: var(--ws4173-topbar-h);
   width: calc(var(--ws4173-rail-w) + var(--ws4173-sidebar-w, 346px));
+  box-sizing: border-box;
+  overflow: hidden;
   background: var(--ws4173-bg-sidebar);
   user-select: none;
-  transition: width 160ms ease;
+  transition: none;
 }
 
 .ws-4173-top-nav-home-cell {
@@ -931,7 +949,7 @@ body,
 
 .ws-4173-frame .imp-ws-topbar {
   height: var(--ws4173-topbar-h);
-  z-index: 6;
+  z-index: 20;
   padding: 0 20px 0 14px;
 }
 
@@ -2074,9 +2092,18 @@ body,
     bottom: 0;
     left: var(--ws4173-rail-w);
     width: min(var(--ws4173-sidebar-w, 346px), calc(100vw - var(--ws4173-rail-w)));
+    height: auto;
     z-index: 50;
     padding-top: 0;
     box-shadow: var(--ws4173-sidebar-shadow);
+  }
+  .ws-4173-frame .imp-ws-sidebar-inner {
+    width: 100%;
+    min-width: 0;
+  }
+  .ws-4173-frame.is-sidebar-collapsed .imp-ws-app.ws-4173-shell > .imp-ws-sidebar,
+  .ws-4173-frame.is-home-mode .imp-ws-app.ws-4173-shell > .imp-ws-sidebar {
+    display: none;
   }
   .ws-4173-left-top-bar {
     width: var(--ws4173-rail-w);
@@ -2108,11 +2135,13 @@ body,
     width: 32px;
     height: 32px;
   }
-  .ws-4173-frame .imp-ws-rail {
+  .ws-4173-frame .imp-ws-app.ws-4173-shell .imp-ws-rail,
+  .ws-4173-frame.is-sidebar-collapsed .imp-ws-app.ws-4173-shell .imp-ws-rail,
+  .ws-4173-frame.is-home-mode .imp-ws-app.ws-4173-shell .imp-ws-rail {
     padding-top: 256px;
     border-right: 0;
   }
-  .ws-4173-frame:not(.is-sidebar-collapsed):not(.is-home-mode) .imp-ws-rail {
+  .ws-4173-frame:not(.is-sidebar-collapsed):not(.is-home-mode) .imp-ws-app.ws-4173-shell .imp-ws-rail {
     border-right: 1px solid var(--ws4173-divider-subtle);
   }
   .ws-4173-frame .imp-ws-topbar {
@@ -2635,4 +2664,149 @@ body,
 @keyframes ws4173HelpFadeIn {
   from { opacity: 0; transform: translateY(2px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+/* ============================================================================
+ * Marathon / Agent Activity Steps Section (Independent Scroll & Visual Frame)
+ * ============================================================================ */
+.ws-4173-frame [data-testid="codex-activity-group"] {
+  background: var(--ws4173-code-bg);
+  border: 1px solid var(--ws4173-divider-subtle);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+
+:root[data-theme="light"] .ws-4173-frame [data-testid="codex-activity-group"] {
+  background: var(--ws4173-code-bg);
+  border-color: var(--ws4173-code-border);
+  box-shadow: 0 1px 6px rgba(15, 23, 42, 0.06);
+}
+
+.ws-4173-frame [data-testid="codex-activity-group"] > button:first-child {
+  background: var(--ws4173-code-head-bg);
+  transition: background-color 140ms ease;
+}
+
+.ws-4173-frame [data-testid="codex-activity-group"] > button:first-child:hover {
+  background: var(--ws4173-bg-hover);
+}
+
+.ws-4173-frame [data-testid="codex-activity-body"] {
+  max-height: min(320px, 42vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  background: var(--ws4173-code-bg);
+  border-top: 1px solid var(--ws4173-divider-subtle);
+  scrollbar-width: thin;
+  scrollbar-color: var(--ws4173-scrollbar-thumb) transparent;
+}
+
+.ws-4173-frame [data-testid="codex-activity-body"]::-webkit-scrollbar {
+  display: block;
+  width: 6px;
+  height: 6px;
+}
+
+.ws-4173-frame [data-testid="codex-activity-body"]::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ws-4173-frame [data-testid="codex-activity-body"]::-webkit-scrollbar-thumb {
+  background: var(--ws4173-scrollbar-thumb);
+  border-radius: 999px;
+}
+
+.ws-4173-frame [data-testid="codex-activity-body"]::-webkit-scrollbar-thumb:hover {
+  background: var(--ws4173-text-faint);
+}
+
+/* ============================================================================
+ * Sidebar Chat Category Dividers (Folder agents / Cloud chats / Chats)
+ * ============================================================================ */
+.ws-4173-chat-cat-divider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 6px 3px 6px;
+  color: var(--ws4173-text-faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+.ws-4173-chat-cat-divider:first-child {
+  padding-top: 2px;
+}
+
+.ws-4173-chat-cat-divider-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+
+.ws-4173-chat-cat-divider-label {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ws-4173-chat-cat-divider-line {
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--ws4173-divider-subtle);
+  min-width: 12px;
+}
+
+/* ============================================================================
+ * Sidebar Shift Multi-Selection & Compact Bulk Actions Toolbar
+ * ============================================================================ */
+.ws-4173-frame .imp-ws-row.imp-ws-item.ws-4173-item-multi-selected {
+  background: var(--ws4173-pin-active-bg);
+  color: var(--ws4173-text-strong);
+  box-shadow: inset 2px 0 0 var(--ws4173-accent);
+}
+
+.ws-4173-frame .imp-ws-row.imp-ws-item.ws-4173-item-multi-selected:hover {
+  background: var(--ws4173-pin-active-bg-strong);
+}
+
+.ws-4173-bulk-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 12px 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--ws4173-bg-elevated);
+  border: 1px solid var(--ws4173-divider-subtle);
+  flex-shrink: 0;
+}
+
+.ws-4173-bulk-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ws-4173-bulk-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ws4173-text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-4173-bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
 }

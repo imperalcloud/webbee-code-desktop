@@ -12,11 +12,13 @@ import {
   isPersonalWebbeeChat,
   isSharedLiveAgent,
   resolveAgentCategory,
+  resolveCanonicalAgentName,
   type LiveAgentCategory,
   type LocalMachineContext,
   type RichLiveAgent,
   type SessionLocationInfo,
 } from './liveAgents';
+import { getPendingAgentRename } from './localFirstSync';
 import { hasAccessCapability, isAccessSharedIn, parseResourceAccess } from './accessContract';
 import { agentCloudId, type AgentSessionRuntimeState } from '../features/conversations/agentSessionsStore';
 
@@ -39,6 +41,15 @@ export interface ObservedRemoteAgent {
   cwd?: string;
   /** Orchestra / tandem room name, if part of a room. */
   roomName?: string;
+  /** Orchestra / tandem room id & role reported by gateway. */
+  roomId?: string;
+  roomRole?: string;
+  /** Authoritative cloud mode & model tier for cross-device composer sync. */
+  mode?: string;
+  modelTier?: string;
+  workingModel?: string;
+  /** Canonical server-side access object for composer permissions. */
+  access?: RichLiveAgent['access'];
   task: string;
   step: string;
   need: string;
@@ -201,12 +212,11 @@ export function buildSyntheticAgentConversation(
   const surface =
     liveAgent?.surface ||
     (category === 'terminal' ? 'terminal' : category === 'mcp' ? 'mcp' : 'agent');
-  const title = (
-    liveAgent?.name ||
-    liveAgent?.title ||
-    (liveAgent ? agentDisplayName(liveAgent) : '') ||
-    agentId
-  ).trim();
+  const title = resolveCanonicalAgentName(liveAgent, {
+    pendingLabel: getPendingAgentRename(liveAgent?.id, agentId),
+    conversationTitle: liveAgent ? agentDisplayName(liveAgent) : null,
+    fallbackId: agentId,
+  });
   const updatedMs =
     typeof liveAgent?.updatedAt === 'number' && Number.isFinite(liveAgent.updatedAt)
       ? liveAgent.updatedAt > 1e12
@@ -317,20 +327,12 @@ export function resolveObservedRemoteAgent(
     const shareRight = isSharedFromOther
       ? (matchedLive.access?.right || incomingShare?.right || '').trim() || undefined
       : undefined;
-    const rawName = (
-      matchedLive.name ||
-      matchedLive.title ||
-      agentDisplayName(matchedLive) ||
-      selectedConv.title ||
-      matchedLive.id
-    ).trim();
-    const isFallbackLabel = /^(agent|project|conversation):[A-Za-z0-9_-]{6,}$/i.test(rawName);
-    const resolvedName =
-      (incomingShare?.resource_label && isFallbackLabel
-        ? incomingShare.resource_label.trim()
-        : rawName) ||
-      incomingShare?.resource_label?.trim() ||
-      matchedLive.id;
+    const resolvedName = resolveCanonicalAgentName(matchedLive, {
+      pendingLabel: getPendingAgentRename(matchedLive.id, convId),
+      conversationTitle: selectedConv.title || agentDisplayName(matchedLive) || null,
+      shareResourceLabel: incomingShare?.resource_label ?? null,
+      fallbackId: matchedLive.id,
+    });
     const projectId = (matchedLive.project_id || '').trim() || undefined;
     const projectName = (matchedLive.projectInfo?.name || matchedLive.project || '').trim() || undefined;
     const machineName =
@@ -338,6 +340,11 @@ export function resolveObservedRemoteAgent(
     const clientName = (matchedLive.device?.client || '').trim() || undefined;
     const cwd = (matchedLive.projectInfo?.cwd || matchedLive.device?.cwd || '').trim() || undefined;
     const roomName = (matchedLive.tandem?.room_name || matchedLive.roomName || '').trim() || undefined;
+    const roomId = (matchedLive.tandem?.room_id || '').trim() || undefined;
+    const roomRole = (matchedLive.tandem?.role || '').trim() || undefined;
+    const liveMode = (matchedLive.mode || '').trim() || undefined;
+    const liveModelTier = (matchedLive.model_tier || '').trim() || undefined;
+    const liveWorkingModel = (matchedLive.working_model || '').trim() || undefined;
     const updatedRaw = matchedLive.moved_at ?? matchedLive.updatedAt;
     const updatedAtMs =
       typeof updatedRaw === 'number' && Number.isFinite(updatedRaw) && updatedRaw > 0
@@ -380,6 +387,12 @@ export function resolveObservedRemoteAgent(
       ...(clientName ? { clientName } : {}),
       ...(cwd ? { cwd } : {}),
       ...(roomName ? { roomName } : {}),
+      ...(roomId ? { roomId } : {}),
+      ...(roomRole ? { roomRole } : {}),
+      ...(liveMode ? { mode: liveMode } : {}),
+      ...(liveModelTier ? { modelTier: liveModelTier } : {}),
+      ...(liveWorkingModel ? { workingModel: liveWorkingModel } : {}),
+      ...(matchedLive.access ? { access: matchedLive.access } : {}),
       task: (matchedLive.task || '').trim(),
       step: (matchedLive.current_activity || matchedLive.step || matchedLive.summary || '').trim(),
       need: needText,
@@ -431,7 +444,11 @@ export function resolveObservedRemoteAgent(
       : true;
     return {
       sessionId: convId,
-      name: (selectedConv.title || convId).trim(),
+      name: resolveCanonicalAgentName(null, {
+        pendingLabel: getPendingAgentRename(convId),
+        conversationTitle: selectedConv.title,
+        fallbackId: convId,
+      }),
       state: pendingGate ? 'wait' : 'idle',
       category,
       location,
@@ -453,4 +470,27 @@ export function resolveObservedRemoteAgent(
   }
 
   return null;
+}
+
+/**
+ * Pure SSoT decision: determines whether sending a message from Desktop should
+ * run natively through the local Desktop agent engine (providing uniform OS/folder
+ * capabilities for both new dialogs and existing own cloud chats from web-panel/mobile),
+ * while keeping shared-in cross-account threads and observed remote agents on their routes.
+ */
+export function shouldAutoUpgradeChatToNativeDesktop(input: {
+  enableLocalCoding: boolean;
+  isOnline: boolean;
+  isResend?: boolean;
+  observedRemoteAgent?: ObservedRemoteAgent | null;
+  isSharedViewOnly?: boolean;
+  isSharedIn?: boolean;
+}): boolean {
+  if (!input.enableLocalCoding) return false;
+  if (!input.isOnline) return false;
+  if (input.isResend) return false;
+  if (input.observedRemoteAgent) return false;
+  if (input.isSharedViewOnly) return false;
+  if (input.isSharedIn) return false;
+  return true;
 }

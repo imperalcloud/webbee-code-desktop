@@ -19,6 +19,7 @@ import {
   ComposerPairAgentButton,
   ComposerTandemBar,
   useChatTandem,
+  type ChatTandemConfig,
   type PairableAgentOption,
 } from './ComposerPairAgentControl';
 import { tx } from '../lib/i18n';
@@ -115,6 +116,12 @@ export interface DesktopComposerIslandProps {
   pairChatKey?: string;
   pairChatName?: string;
   pairableAgents?: readonly PairableAgentOption[];
+  /** Synced tandem/room state managed via composerSync (localDb + cloud rooms). */
+  tandem?: ChatTandemConfig | null;
+  onSaveTandem?: (config: ChatTandemConfig) => void;
+  onClearTandem?: () => void;
+  /** False for incoming shared views where gateway restricts room mutations to owner sign-in. */
+  canEditTandem?: boolean;
   /** Labels & test ids */
   sendLabel?: string;
   stopLabel?: string;
@@ -169,6 +176,10 @@ export const DesktopComposerIsland: React.FC<DesktopComposerIslandProps> = ({
   pairChatKey,
   pairChatName,
   pairableAgents,
+  tandem,
+  onSaveTandem,
+  onClearTandem,
+  canEditTandem = true,
   sendLabel,
   stopLabel,
   testId = 'ws-composer-island',
@@ -176,7 +187,26 @@ export const DesktopComposerIsland: React.FC<DesktopComposerIslandProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const previewComposerMode = useMemo(() => getPreviewComposerMode(), []);
   const [pairOpen, setPairOpen] = useState(false);
-  const { activeTandem, setTandem } = useChatTandem(pairChatKey || 'default');
+  const localTandemState = useChatTandem(pairChatKey || 'default');
+  const isControlledTandem = tandem !== undefined || Boolean(onSaveTandem);
+  const activeTandem = isControlledTandem ? (tandem ?? null) : localTandemState.activeTandem;
+  const handleSaveTandem = useCallback(
+    (cfg: ChatTandemConfig) => {
+      if (onSaveTandem) {
+        onSaveTandem(cfg);
+      } else {
+        localTandemState.setTandem(cfg);
+      }
+    },
+    [onSaveTandem, localTandemState]
+  );
+  const handleClearTandem = useCallback(() => {
+    if (onClearTandem) {
+      onClearTandem();
+    } else if (!isControlledTandem) {
+      localTandemState.setTandem(null);
+    }
+  }, [onClearTandem, isControlledTandem, localTandemState]);
   const showPairControl = Boolean(pairChatKey);
 
   const modes = useMemo<WorkspaceModeOption[] | undefined>(() => {
@@ -362,11 +392,16 @@ export const DesktopComposerIsland: React.FC<DesktopComposerIslandProps> = ({
         {showPairControl && activeTandem && (
           <ComposerTandemBar
             tandem={activeTandem}
-            onEdit={() => setPairOpen(true)}
-            onClear={() => {
-              setPairOpen(false);
-              setTandem(null);
-            }}
+            readOnly={!canEditTandem}
+            onEdit={canEditTandem ? () => setPairOpen(true) : undefined}
+            onClear={
+              canEditTandem
+                ? () => {
+                    setPairOpen(false);
+                    handleClearTandem();
+                  }
+                : undefined
+            }
             testIdPrefix={testId}
           />
         )}
@@ -512,12 +547,12 @@ export const DesktopComposerIsland: React.FC<DesktopComposerIslandProps> = ({
         settingsModeBadge={settingsModeBadge}
         leftExtras={
           <>
-            {showPairControl && (
+            {showPairControl && canEditTandem && (
               <ComposerPairAgentButton
                 chatName={pairChatName || 'Current chat'}
                 activeTandem={activeTandem}
-                onSaveTandem={(cfg) => setTandem(cfg)}
-                onClearTandem={() => setTandem(null)}
+                onSaveTandem={handleSaveTandem}
+                onClearTandem={handleClearTandem}
                 workspaceAgents={pairableAgents}
                 open={pairOpen}
                 onOpenChange={setPairOpen}

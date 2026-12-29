@@ -1,4 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  computeActiveOutlinePosition,
+  computeOutlineAutoScrollTop,
+} from '../lib/chatOutline';
 import { tx } from '../lib/i18n';
 
 export interface ChatOutlineSection {
@@ -7,6 +11,7 @@ export interface ChatOutlineSection {
   level: 1 | 2;
   time?: string;
   messageId: string;
+  messageNumber?: number;
   baseLen: number;
 }
 
@@ -60,6 +65,10 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
   const [activeIdx, setActiveIdx] = useState(0);
   const [activeFloatIdx, setActiveFloatIdx] = useState(0);
   const [hoveredIdx, setHoveredIdx] = useState(-1);
+  const barsListRef = useRef<HTMLDivElement | null>(null);
+  const panelListRef = useRef<HTMLDivElement | null>(null);
+  const activeBarBtnRef = useRef<HTMLButtonElement | null>(null);
+  const activePanelRowRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     onExpandedChange?.(activePanel !== null);
@@ -81,6 +90,16 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
   }, [activePanel, sections.length]);
 
   useEffect(() => {
+    if (sections.length === 0) {
+      setActiveIdx(0);
+      setActiveFloatIdx(0);
+      return;
+    }
+    setActiveIdx((prev) => Math.min(prev, sections.length - 1));
+    setActiveFloatIdx((prev) => Math.min(prev, sections.length - 1));
+  }, [sections.length]);
+
+  useEffect(() => {
     if (!scrollEl || sections.length === 0) return;
     let raf = 0;
     const sync = () => {
@@ -98,24 +117,12 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
         tops.push(node ? node.getBoundingClientRect().top : Number.POSITIVE_INFINITY);
       }
 
-      let act = 0;
-      for (let i = 0; i < tops.length; i += 1) {
-        if (tops[i] <= anchorY + 12) act = i;
-      }
-
-      let floatIdx = act;
-      if (act < tops.length - 1 && Number.isFinite(tops[act]) && Number.isFinite(tops[act + 1])) {
-        const span = tops[act + 1] - tops[act];
-        if (span > 1) {
-          const t = Math.max(0, Math.min(1, (anchorY - tops[act]) / span));
-          floatIdx = act + t;
-        }
-      }
-
-      if (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 28) {
-        act = sections.length - 1;
-        floatIdx = act;
-      }
+      const isAtBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 28;
+      const { activeIdx: act, activeFloatIdx: floatIdx } = computeActiveOutlinePosition(
+        tops,
+        anchorY,
+        isAtBottom
+      );
 
       setActiveIdx((prev) => (prev === act ? prev : act));
       setActiveFloatIdx((prev) => (Math.abs(prev - floatIdx) < 0.01 ? prev : floatIdx));
@@ -139,13 +146,66 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
         ro.observe(scrollEl.firstElementChild);
       }
     }
+    const mo =
+      typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(() => {
+            onScroll();
+          })
+        : null;
+    mo?.observe(scrollEl, { childList: true, subtree: true });
     return () => {
       if (raf) window.cancelAnimationFrame(raf);
       scrollEl.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onScroll);
       ro?.disconnect();
+      mo?.disconnect();
     };
   }, [scrollEl, sections]);
+
+  // Keep the active outline tick / row automatically scrolled into view as the conversation scrolls
+  // or receives new messages, without hijacking manual pointer hover over the compact dock.
+  useEffect(() => {
+    if (sections.length === 0) return;
+    const isLastItem = activeIdx >= sections.length - 1;
+    const raf = window.requestAnimationFrame(() => {
+      if (!activePanel && hoveredIdx < 0) {
+        const list = barsListRef.current;
+        const item = activeBarBtnRef.current;
+        if (list && item) {
+          const nextTop = computeOutlineAutoScrollTop({
+            containerScrollTop: list.scrollTop,
+            containerClientHeight: list.clientHeight,
+            containerScrollHeight: list.scrollHeight,
+            itemOffsetTop: item.offsetTop,
+            itemOffsetHeight: item.offsetHeight,
+            isLastItem,
+            edgePadding: 28,
+          });
+          if (nextTop !== null) {
+            list.scrollTo({ top: nextTop, behavior: 'smooth' });
+          }
+        }
+      } else if (activePanel === 'outline') {
+        const list = panelListRef.current;
+        const item = activePanelRowRef.current;
+        if (list && item) {
+          const nextTop = computeOutlineAutoScrollTop({
+            containerScrollTop: list.scrollTop,
+            containerClientHeight: list.clientHeight,
+            containerScrollHeight: list.scrollHeight,
+            itemOffsetTop: item.offsetTop,
+            itemOffsetHeight: item.offsetHeight,
+            isLastItem,
+            edgePadding: 36,
+          });
+          if (nextTop !== null) {
+            list.scrollTo({ top: nextTop, behavior: 'smooth' });
+          }
+        }
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeIdx, activePanel, hoveredIdx, sections.length]);
 
   if (sections.length === 0 && pins.length === 0) return null;
 
@@ -214,6 +274,7 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
 
             {sections.length > 0 && (
               <div
+                ref={barsListRef}
                 className="ws-4173-outline-bars"
                 onPointerLeave={() => setHoveredIdx(-1)}
               >
@@ -229,9 +290,12 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
                   return (
                     <button
                       key={sec.id}
+                      ref={isActive ? activeBarBtnRef : undefined}
                       type="button"
+                      data-outline-msg-id={sec.messageId}
+                      data-message-number={sec.messageNumber ?? idx + 1}
                       className={`ws-4173-outline-bar-btn${isActive ? ' is-active' : ''}${isHovered ? ' is-hovered' : ''}${sec.level === 2 ? ' is-sub' : ''}`}
-                      aria-label={sec.title}
+                      aria-label={sec.messageNumber ? `#${sec.messageNumber} ${sec.title}` : sec.title}
                       aria-current={isActive ? 'location' : undefined}
                       style={
                         {
@@ -275,13 +339,16 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
                 <OutlineSvg d={CLOSE_ICON} />
               </button>
             </div>
-            <div className="ws-4173-outline-panel-list">
+            <div ref={panelListRef} className="ws-4173-outline-panel-list">
               {sections.map((sec, idx) => {
                 const isActive = idx === activeIdx;
                 return (
                   <button
                     key={sec.id}
+                    ref={isActive ? activePanelRowRef : undefined}
                     type="button"
+                    data-outline-msg-id={sec.messageId}
+                    data-message-number={sec.messageNumber ?? idx + 1}
                     className={`ws-4173-outline-row${isActive ? ' is-active' : ''}${sec.level === 2 ? ' is-sub' : ''}`}
                     aria-current={isActive ? 'location' : undefined}
                     onClick={() => handleJump(idx, sec.messageId)}

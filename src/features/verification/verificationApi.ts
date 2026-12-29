@@ -39,6 +39,7 @@ import { normalizeDeviceUserCode } from '@imperal/ui-kit/work';
 export { DEFAULT_PANEL_URL, normalizeDeviceUserCode, normalizeDeviceCode, formatDeviceCodeInput } from '@imperal/ui-kit/work';
 
 import { DEFAULT_GATEWAY_URL } from '../../lib/imperalConfig';
+import { applyPendingAgentOverlays } from '../../lib/localFirstSync';
 
 export const DEFAULT_VERIFICATION_GATEWAY_URL = DEFAULT_GATEWAY_URL;
 
@@ -969,6 +970,8 @@ export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] 
     const usage = parseLiveAgentUsage(obj);
     const live_activity = parseLiveAgentActivity(obj);
     const label = asString(obj.label);
+    const model_tier = asString(obj.model_tier) ?? asString(obj.tier);
+    const working_model = asString(obj.working_model) ?? asString(obj.model);
     const terminal_online =
       typeof obj.terminal_online === 'boolean' ? obj.terminal_online : undefined;
     const memory_access =
@@ -979,6 +982,8 @@ export function normalizeLiveSessionsPayload(payload: unknown): RichLiveAgent[] 
     out.push({
       id,
       ...(label ? { label } : {}),
+      ...(model_tier !== undefined ? { model_tier } : {}),
+      ...(working_model ? { working_model } : {}),
       ...(terminal_online !== undefined ? { terminal_online } : {}),
       ...(memory_access ? { memory_access } : {}),
       name: asString(obj.name) ?? asString(obj.agent_name),
@@ -1074,6 +1079,8 @@ export function mergeAgentSessions(
     byId.set(live.id, {
       ...existing,
       label: live.label ?? existing.label,
+      model_tier: live.model_tier ?? existing.model_tier,
+      working_model: live.working_model ?? existing.working_model,
       terminal_online: live.terminal_online ?? existing.terminal_online,
       memory_access: live.memory_access ?? existing.memory_access,
       name: live.name ?? existing.name,
@@ -1092,7 +1099,7 @@ export function mergeAgentSessions(
       moved_at: mergedUpdatedAt,
       updatedAt: mergedUpdatedAt,
       online: live.online ?? existing.online,
-      mode: existing.mode ?? live.mode,
+      mode: live.mode ?? existing.mode,
       source: "merged",
       category: live.category ?? existing.category,
       locality: live.locality ?? existing.locality,
@@ -1500,7 +1507,7 @@ export class VerificationApiClient {
   async listLiveAgentSessions(): Promise<RichLiveAgent[]> {
     try {
       const raw = await this.request<unknown>('/v1/agents/live-sessions', { method: 'GET' });
-      return normalizeLiveSessionsPayload(raw);
+      return applyPendingAgentOverlays(normalizeLiveSessionsPayload(raw));
     } catch (err) {
       if (err instanceof VerificationApiError && (err.status === 404 || err.status === 405)) {
         return [];
@@ -1565,7 +1572,7 @@ export class VerificationApiClient {
     const live = liveRes.status === 'fulfilled' ? liveRes.value : [];
 
     return {
-      agents: withLiveState(mergeAgentSessions(graph.agents, live)),
+      agents: applyPendingAgentOverlays(withLiveState(mergeAgentSessions(graph.agents, live))),
       rooms: graph.rooms,
     };
   }

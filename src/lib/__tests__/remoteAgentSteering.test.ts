@@ -4,6 +4,7 @@ import {
   buildSyntheticAgentConversation,
   findLiveRemoteAgent,
   resolveObservedRemoteAgent,
+  shouldAutoUpgradeChatToNativeDesktop,
 } from '../remoteAgentSteering';
 import type { LocalMachineContext, RichLiveAgent } from '../liveAgents';
 import { createLocalAgentSession } from '../../features/conversations/agentSessionsStore';
@@ -352,5 +353,61 @@ describe('remoteAgentSteering SSoT', () => {
     expect(asManage?.canReply).toBe(true);
     expect(asManage?.canPoke).toBe(true);
     expect(asManage?.canApprove).toBe(true);
+  });
+});
+
+describe('shouldAutoUpgradeChatToNativeDesktop', () => {
+  it('enables native Desktop execution for own cloud/new chats when local coding is enabled and online', () => {
+    expect(
+      shouldAutoUpgradeChatToNativeDesktop({
+        enableLocalCoding: true,
+        isOnline: true,
+      })
+    ).toBe(true);
+  });
+
+  it('keeps offline, resend, non-desktop, observed remote agent, and shared-in threads on their existing routes', () => {
+    expect(
+      shouldAutoUpgradeChatToNativeDesktop({
+        enableLocalCoding: false,
+        isOnline: true,
+      })
+    ).toBe(false);
+    expect(
+      shouldAutoUpgradeChatToNativeDesktop({
+        enableLocalCoding: true,
+        isOnline: false,
+      })
+    ).toBe(false);
+    expect(
+      shouldAutoUpgradeChatToNativeDesktop({
+        enableLocalCoding: true,
+        isOnline: true,
+        isResend: true,
+      })
+    ).toBe(false);
+    expect(
+      shouldAutoUpgradeChatToNativeDesktop({
+        enableLocalCoding: true,
+        isOnline: true,
+        isSharedViewOnly: true,
+      })
+    ).toBe(false);
+    expect(
+      shouldAutoUpgradeChatToNativeDesktop({
+        enableLocalCoding: true,
+        isOnline: true,
+        isSharedIn: true,
+      })
+    ).toBe(false);
+    expect(
+      shouldAutoUpgradeChatToNativeDesktop({
+        enableLocalCoding: true,
+        isOnline: true,
+        observedRemoteAgent: {
+          sessionId: 'mcp-remote-1',
+        } as never,
+      })
+    ).toBe(false);
   });
 });

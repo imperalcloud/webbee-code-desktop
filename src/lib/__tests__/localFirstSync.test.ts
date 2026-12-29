@@ -5,8 +5,10 @@ import {
   applyPendingRoutineOverlays,
   clearLocalMutations,
   enqueueLocalMutation,
+  isConversationCreateTracked,
   listLocalMutations,
   makeLocalRoutineId,
+  recordExternalPromotion,
   setLocalMutationOwner,
   startLocalMutationWorker,
   subscribeIdPromotions,
@@ -16,6 +18,11 @@ import {
   type LocalMutationIdPromotion,
   type LocalMutationRejection,
 } from '../localFirstSync';
+import {
+  extractCreatedConversation,
+  promoteDraftConversationOnce,
+} from '../localFirstExecutor';
+import { api } from '../api';
 
 class MemoryStorage {
   private map = new Map<string, string>();
@@ -288,4 +295,185 @@ describe('localFirstSync queue, coalescing, overlays, and background promotion',
     setLocalMutationOwner('user_bob');
     expect(listLocalMutations()).toHaveLength(1);
   });
+
+  it('extractCreatedConversation unwraps gateway { active_id, conversation: { id, title, project_id } } contract', () => {
+    const res = extractCreatedConversation({
+      active_id: 'conv_wrapped_1',
+      conversation: {
+        id: 'conv_wrapped_1',
+        title: 'Project Chat',
+        project_id: 'proj_77',
+        primary_surface: 'desktop',
+      },
+    });
+    expect(res.id).toBe('conv_wrapped_1');
+    expect(res.title).toBe('Project Chat');
+    expect(res.projectId).toBe('proj_77');
+    expect(res.surface).toBe('desktop');
+
+    const flat = extractCreatedConversation({
+      conversation_id: 'conv_flat_2',
+      title: 'Flat Chat',
+    });
+    expect(flat.id).toBe('conv_flat_2');
+    expect(flat.title).toBe('Flat Chat');
+
+    const activeOnly = extractCreatedConversation({
+      active_id: 'conv_active_3',
+    });
+    expect(activeOnly.id).toBe('conv_active_3');
+  });
+
+  it('never replays a completed conv_create when localStorage throws QuotaExceededError', async () => {
+    let createCalls = 0;
+    const quotaStorage = {
+      map: new Map<string, string>(),
+      getItem(key: string) {
+        return this.map.get(key) ?? null;
+      },
+      setItem(key: string, val: string) {
+        // Persist the initial enqueue, then simulate WebKit 5MB QuotaExceededError on subsequent writes
+        if (this.map.has(key)) {
+          throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+        }
+        this.map.set(key, val);
+      },
+      removeItem(key: string) {
+        this.map.delete(key);
+      },
+      clear() {
+        this.map.clear();
+      },
+    };
+    vi.stubGlobal('window', {
+      localStorage: quotaStorage,
+      dispatchEvent: vi.fn(),
+    });
+    setLocalMutationOwner('user_quota');
+
+    stopWorker = startLocalMutationWorker(
+      async (entry) => {
+        if (entry.payload.kind === 'conv_create') {
+          createCalls += 1;
+          return {
+            status: 'done',
+            promotedId: `conv_quota_${createCalls}`,
+            promotedTitle: entry.payload.title,
+          };
+        }
+        return { status: 'done' };
+      },
+      () => () => {},
+      () => 'online'
+    );
+
+    enqueueLocalMutation({
+      kind: 'conv_create',
+      tempId: 'draft-quota-1',
+      title: 'Project Chat',
+      projectId: 'proj_1',
+      surface: 'desktop',
+    });
+
+    await triggerLocalMutationDrain();
+    await triggerLocalMutationDrain();
+    await triggerLocalMutationDrain();
+
+    expect(createCalls).toBe(1);
+    expect(listLocalMutations()).toHaveLength(0);
+    expect(quotaStorage.getItem('webbee_desktop_local_mutations_v1')).toBeNull();
+  });
+
+  it('caps non-idempotent conv_create retries so transient errors never replicate chats forever', async () => {
+    let attempts = 0;
+    const rejections: LocalMutationRejection[] = [];
+    const unsubRej = subscribeMutationRejections((ev) => rejections.push(ev));
+
+    stopWorker = startLocalMutationWorker(
+      async () => {
+        attempts += 1;
+        return { status: 'retry', error: 'Gateway HTTP 503' };
+      },
+      () => () => {},
+      () => 'online'
+    );
+
+    enqueueLocalMutation({
+      kind: 'conv_create',
+      tempId: 'draft-cap-1',
+      title: 'Bounded Create',
+      projectId: 'proj_cap',
+      surface: 'desktop',
+    });
+
+    for (let i = 0; i < 6; i += 1) {
+      await triggerLocalMutationDrain();
+    }
+
+    expect(attempts).toBe(3);
+    expect(listLocalMutations()).toHaveLength(0);
+    expect(rejections).toHaveLength(1);
+    unsubRej();
+  });
+
+  it('promoteDraftConversationOnce is strictly single-flight across concurrent callers (no 3x duplicate chats)', async () => {
+    const createSpy = vi.spyOn(api, 'createConversation').mockImplementation(async (title, _r, projectId) => {
+      await new Promise((r) => setTimeout(r, 20));
+      return {
+        active_id: 'conv_single_flight_1',
+        conversation: {
+          id: 'conv_single_flight_1',
+          title,
+          project_id: projectId ?? null,
+          primary_surface: 'desktop',
+        },
+      };
+    });
+
+    try {
+      const [idA, idB, idC] = await Promise.all([
+        promoteDraftConversationOnce('draft-race-1', {
+          title: 'First message',
+          projectId: 'proj_race',
+        }),
+        promoteDraftConversationOnce('draft-race-1', {
+          title: 'First message',
+          projectId: 'proj_race',
+        }),
+        promoteDraftConversationOnce('draft-race-1', {
+          title: 'First message',
+          projectId: 'proj_race',
+        }),
+      ]);
+
+      expect(idA).toBe('conv_single_flight_1');
+      expect(idB).toBe('conv_single_flight_1');
+      expect(idC).toBe('conv_single_flight_1');
+      expect(createSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
+  it('recordExternalPromotion cancels queued conv_create and remaps dependent mutations', () => {
+    enqueueLocalMutation({
+      kind: 'conv_create',
+      tempId: 'draft-ext-1',
+      title: 'External Draft',
+      projectId: 'proj_2',
+      surface: 'desktop',
+    });
+    enqueueLocalMutation({
+      kind: 'conv_rename',
+      convId: 'draft-ext-1',
+      title: 'Updated Before Sync',
+    });
+
+    recordExternalPromotion('conversation', 'draft-ext-1', 'conv_real_77', 'Updated Before Sync');
+
+    const remaining = listLocalMutations();
+    expect(remaining.some((e) => e.payload.kind === 'conv_create')).toBe(false);
+    expect(isConversationCreateTracked('draft-ext-1')).toBe(true);
+  });
 });
+

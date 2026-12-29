@@ -30,6 +30,7 @@ export interface ChatTandemConfig {
   task: string;
   primaryInstruction: string;
   pairedInstruction: string;
+  roomId?: string;
 }
 
 const STORAGE_KEY = 'webbee_desktop_chat_tandems_v1';
@@ -321,6 +322,9 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
       task: draftTask.trim(),
       primaryInstruction: draftPrimaryInstr.trim(),
       pairedInstruction: draftPairedInstr.trim(),
+      ...(activeTandem?.roomId && selectedAgent.id === activeTandem.agentId
+        ? { roomId: activeTandem.roomId }
+        : {}),
     });
     onOpenChange(false);
   };
@@ -572,8 +576,9 @@ export const ComposerPairAgentButton: React.FC<ComposerPairAgentButtonProps> = (
 
 export interface ComposerTandemBarProps {
   tandem: ChatTandemConfig;
-  onEdit: () => void;
-  onClear: () => void;
+  onEdit?: () => void;
+  onClear?: () => void;
+  readOnly?: boolean;
   testIdPrefix?: string;
 }
 
@@ -581,6 +586,7 @@ export const ComposerTandemBar: React.FC<ComposerTandemBarProps> = ({
   tandem,
   onEdit,
   onClear,
+  readOnly = false,
   testIdPrefix = 'composer',
 }) => {
   const parts: string[] = [];
@@ -600,7 +606,10 @@ export const ComposerTandemBar: React.FC<ComposerTandemBarProps> = ({
       <button
         type="button"
         className="ws-composer-tandem-info"
-        onClick={onEdit}
+        disabled={readOnly || !onEdit}
+        onClick={() => {
+          if (!readOnly && onEdit) onEdit();
+        }}
       >
         <Users className="h-3.5 w-3.5 shrink-0 text-primary" />
         <span className="ws-composer-tandem-text">
@@ -610,19 +619,21 @@ export const ComposerTandemBar: React.FC<ComposerTandemBarProps> = ({
           )}
         </span>
       </button>
-      <button
-        type="button"
-        className="ws-composer-tandem-clear"
-        title={tx('workspace.tandem.unpairAgent')}
-        aria-label={tx('workspace.tandem.unpairAgent')}
-        data-testid={`${testIdPrefix}-tandem-clear`}
-        onClick={(e) => {
-          e.stopPropagation();
-          onClear();
-        }}
-      >
-        <X className="h-3.5 w-3.5" />
-      </button>
+      {!readOnly && onClear && (
+        <button
+          type="button"
+          className="ws-composer-tandem-clear"
+          title={tx('workspace.tandem.unpairAgent')}
+          aria-label={tx('workspace.tandem.unpairAgent')}
+          data-testid={`${testIdPrefix}-tandem-clear`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onClear();
+          }}
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      )}
     </div>
   );
 };
