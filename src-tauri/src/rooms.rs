@@ -1662,24 +1662,21 @@ where
         let mut reopen_requested: Option<String> = None;
         let mut failed_reopen = false;
         let mut saw_done = false;
+        let mut saw_revoked: Option<(String, String)> = None;
+        let mut control_reconnect: Option<(String, bool)> = None;
         let mut stream_read_error: Option<String> = None;
 
         let mut dispatch_event = |cur_id: &mut Option<String>,
                                   cur_event: &mut Option<String>,
                                   data_lines: &mut Vec<String>,
-                                  saw_done: &mut bool| {
+                                  saw_done: &mut bool,
+                                  saw_revoked: &mut Option<(String, String)>,
+                                  control_reconnect: &mut Option<(String, bool)>| {
             if data_lines.is_empty() && cur_event.is_none() {
                 cur_id.take();
                 return;
             }
-            let eid = cur_id.take().unwrap_or_else(|| after.clone());
-            if is_valid_sse_after(&eid) {
-                after = eid.clone();
-            }
-            let ev_type = cur_event.take().unwrap_or_else(|| "message".to_string());
-            if ev_type == "done" {
-                *saw_done = true;
-            }
+            let raw_ev_type = cur_event.take().unwrap_or_else(|| "message".to_string());
             let raw_data = data_lines.join("\n");
             data_lines.clear();
             let data_val: Value = if raw_data.trim().is_empty() {
@@ -1687,6 +1684,51 @@ where
             } else {
                 serde_json::from_str(&raw_data).unwrap_or_else(|_| json!({ "raw": raw_data }))
             };
+            let ev_type = if raw_ev_type == "message" {
+                data_val
+                    .get("type")
+                    .or_else(|| data_val.get("event"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .unwrap_or(raw_ev_type)
+            } else {
+                raw_ev_type
+            };
+
+            if ev_type == "token_expired" || ev_type == "stream_reconnect" {
+                cur_id.take();
+                let reset_cursor = ev_type == "stream_reconnect"
+                    && crate::hub_events::should_reset_cursor_on_reconnect(&data_val);
+                *control_reconnect = Some((ev_type, reset_cursor));
+                return;
+            }
+
+            let is_revocation = is_zero_trust_revocation_event(&ev_type);
+            let eid = if is_revocation || is_channel_b_control_event(&ev_type) {
+                cur_id.take();
+                String::new()
+            } else {
+                let candidate = cur_id.take().unwrap_or_else(|| after.clone());
+                if is_valid_sse_after(&candidate) {
+                    after = candidate.clone();
+                }
+                candidate
+            };
+            if ev_type == "done" {
+                *saw_done = true;
+            }
+            if is_revocation {
+                let reason = data_val
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(ev_type.as_str())
+                    .to_string();
+                *saw_revoked = Some((ev_type.clone(), reason));
+            }
             let elapsed_ms = started.elapsed().as_millis() as u64;
             if ev_type == "status" && first_status_ms.is_none() {
                 first_status_ms = Some(elapsed_ms);
@@ -1720,7 +1762,12 @@ where
                                 &mut cur_event,
                                 &mut data_lines,
                                 &mut saw_done,
+                                &mut saw_revoked,
+                                &mut control_reconnect,
                             );
+                            if saw_revoked.is_some() || control_reconnect.is_some() {
+                                break;
+                            }
                             continue;
                         }
                         if let Some(comment) = line.strip_prefix(':') {
@@ -1743,6 +1790,9 @@ where
                             data_lines.push(rest.trim_start().to_string());
                         }
                     }
+                    if saw_revoked.is_some() || control_reconnect.is_some() {
+                        break;
+                    }
                 }
                 Ok(None) => {
                     break;
@@ -1757,12 +1807,41 @@ where
             }
         }
 
-        if !data_lines.is_empty() || cur_event.is_some() {
-            dispatch_event(&mut cur_id, &mut cur_event, &mut data_lines, &mut saw_done);
+        if saw_revoked.is_none()
+            && control_reconnect.is_none()
+            && (!data_lines.is_empty() || cur_event.is_some())
+        {
+            dispatch_event(
+                &mut cur_id,
+                &mut cur_event,
+                &mut data_lines,
+                &mut saw_done,
+                &mut saw_revoked,
+                &mut control_reconnect,
+            );
         }
 
+        if let Some((rev_ev, rev_reason)) = saw_revoked {
+            if rev_ev == "session_revoked" {
+                crate::keychain::clear_credentials_local_only(&rev_reason).await;
+            }
+            break;
+        }
         if saw_done {
             closed_by_eof = true;
+            break;
+        }
+        if let Some((ctrl_ev, reset_cursor)) = control_reconnect {
+            if reopened_count < 8 {
+                if ctrl_ev == "token_expired" {
+                    let _ = crate::keychain::refresh_credentials_if_needed(gw, true).await;
+                } else if reset_cursor {
+                    after = "0-0".to_string();
+                }
+                reopened_count += 1;
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                continue;
+            }
             break;
         }
         if let Some(next_after) = reopen_requested {
@@ -2274,8 +2353,21 @@ async fn consume_conversation_events_once(
                     }
 
                     if ev_name == "token_expired" || ev_name == "stream_reconnect" {
+                        let ctrl_reason = data_val
+                            .get("reason")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(ev_name.as_str())
+                            .to_string();
                         if ev_name == "token_expired" {
                             let _ = crate::keychain::refresh_credentials_if_needed(gw, true).await;
+                        } else if crate::hub_events::should_reset_cursor_on_reconnect(&data_val) {
+                            *last_event_id = None;
+                            crate::local_db::clear_sync_cursor_for_current_user(
+                                cursor_scope.clone(),
+                            )
+                            .await;
                         }
                         let _ = app.emit(
                             "conversation_events_status",
@@ -2283,11 +2375,12 @@ async fn consume_conversation_events_once(
                                 "conversation_id": conversation_id,
                                 "owner_id": owner_id,
                                 "state": "reconnecting",
-                                "reason": ev_name,
+                                "event": ev_name,
+                                "reason": ctrl_reason,
                                 "last_event_id": last_event_id.as_deref(),
                             }),
                         );
-                        reconnect_reason = Some(ev_name);
+                        reconnect_reason = Some(ctrl_reason);
                         break;
                     }
 
@@ -4756,6 +4849,47 @@ pub async fn call_extension_action(
         return Err(match detail {
             Some(msg) => format!("Gateway HTTP {} calling {}: {}", status, app_id, msg),
             None => format!("Gateway HTTP {} calling {}", status, app_id),
+        });
+    }
+    resp.json::<Value>().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn call_extension_batch(
+    app_id: String,
+    calls: Vec<Value>,
+    gateway_url: Option<String>,
+) -> Result<Value, String> {
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
+    let user_id = resolve_user_id_for_gateway(&gw).await?;
+    let client = build_http_client()?;
+    let url = format!("{}/v1/extensions/{}/batch", gw, app_id);
+    let body = json!({
+        "user_id": user_id,
+        "calls": calls,
+    });
+    let resp = crate::gateway::send_authed_raw(&gw, || Ok(client.post(&url).json(&body)))
+        .await
+        .map_err(|e| format!("Failed to batch call extension {}: {}", app_id, e))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let raw_text = resp.text().await.unwrap_or_default();
+        let detail = serde_json::from_str::<Value>(&raw_text)
+            .ok()
+            .and_then(|v| {
+                v.get("detail")
+                    .or_else(|| v.get("message"))
+                    .or_else(|| v.get("error"))
+                    .map(|x| {
+                        x.as_str()
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| x.to_string())
+                    })
+            })
+            .filter(|s| !s.trim().is_empty());
+        return Err(match detail {
+            Some(msg) => format!("Gateway HTTP {} batch calling {}: {}", status, app_id, msg),
+            None => format!("Gateway HTTP {} batch calling {}", status, app_id),
         });
     }
     resp.json::<Value>().await.map_err(|e| e.to_string())

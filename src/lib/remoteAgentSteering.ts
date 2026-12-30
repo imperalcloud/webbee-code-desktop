@@ -494,3 +494,47 @@ export function shouldAutoUpgradeChatToNativeDesktop(input: {
   if (input.isSharedIn) return false;
   return true;
 }
+
+/**
+ * Determines whether a currently selected conversation that is absent from
+ * `/v1/conversations` list sync should still be preserved (not evicted to null).
+ *
+ * Keeps:
+ * - local instant drafts (`draft-*`)
+ * - explicit agent room threads (`surface === 'agent'` / `room_id === 'agents'`)
+ * - cross-account shared threads (`owner_id` differs from current user)
+ * - active remote/CLI/MCP/cloud agent threads (same owner on another device or live agent)
+ */
+export function shouldPreserveSelectedConversationOnListSync(input: {
+  selected: ConversationSummary;
+  currentUserId?: string | null;
+  liveAgents?: RichLiveAgent[];
+  isDraft?: boolean;
+}): boolean {
+  const { selected, currentUserId, liveAgents = [], isDraft = false } = input;
+  if (isDraft) return true;
+  if (selected.surface === 'agent' || selected.room_id === 'agents') return true;
+
+  const myId = (currentUserId || '').trim();
+  const selMeta = selected as unknown as {
+    owner_id?: string;
+    access?: { owner_id?: string };
+  };
+  const selOwner = (selMeta.owner_id || selMeta.access?.owner_id || '').trim();
+  if (selOwner && myId && selOwner !== myId) return true;
+
+  const ch = classifyConversationChannel(selected as Partial<ConversationSummary> & Record<string, unknown>);
+  if (
+    ch.kind === 'terminal' ||
+    ch.kind === 'agents' ||
+    selected.surface === 'terminal' ||
+    selected.surface === 'mcp'
+  ) {
+    return true;
+  }
+
+  const liveMatch = findLiveRemoteAgent(selected.id, liveAgents);
+  if (liveMatch) return true;
+
+  return false;
+}

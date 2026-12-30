@@ -619,4 +619,42 @@ describe('realtimeSync — Realtime Chat Sync v1 controller (Channels A/B/C)', (
     expect(emitted.some((e) => e.convId === 'conv_fast_b' && e.ids.includes('msg_b_1'))).toBe(true);
     unsub();
   });
+
+  it('exports canonical Gateway SSE control_events and stream_reconnect_reasons matching /v1/events/contract', async () => {
+    const mod = await import('../realtimeSync');
+    expect([...mod.SSE_CONTROL_EVENTS]).toEqual([
+      'access_revoked',
+      'session_revoked',
+      'stream_revoked',
+      'token_expired',
+      'stream_reconnect',
+    ]);
+    expect([...mod.STREAM_RECONNECT_REASONS]).toEqual([
+      'revocation_check_failed',
+      'cursor_expired',
+      'queue_overflow',
+    ]);
+
+    // Control frames on Channel B must never produce a persisted sync cursor ID
+    const ctrl = unwrapChannelBPayload({
+      conversation_id: 'conv_ctrl_1',
+      owner_id: 'imp_u_val',
+      id: 'v2.eyJhIjoiMTc2NjcyNjAwMDAwMC0wIn0.sig123',
+      event: 'stream_reconnect',
+      data: { reason: 'queue_overflow' },
+    });
+    expect(ctrl.event).toBe('stream_reconnect');
+    expect(ctrl.id).toBe('');
+    expect(ctrl.data.reason).toBe('queue_overflow');
+
+    const tok = unwrapChannelBPayload({
+      conversation_id: 'conv_ctrl_1',
+      owner_id: 'imp_u_val',
+      id: '1766726000002-0',
+      event: 'token_expired',
+      data: { reason: 'token_expired' },
+    });
+    expect(tok.event).toBe('token_expired');
+    expect(tok.id).toBe('');
+  });
 });

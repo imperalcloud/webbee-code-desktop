@@ -2109,9 +2109,6 @@ async fn run_sse_loop(
                 if line.is_empty() {
                     let eid = current_id.take().unwrap_or_default();
                     let sse_ev = current_event.take();
-                    if !eid.is_empty() {
-                        last_id = eid.clone();
-                    }
                     if !data_lines.is_empty() || sse_ev.is_some() {
                         let raw = data_lines.join("\n");
                         data_lines.clear();
@@ -2153,6 +2150,41 @@ async fn run_sse_loop(
                                 }
                                 was_revoked = true;
                                 break 'outer;
+                            }
+                            if let Some((ctrl_ev, ctrl_data)) =
+                                crate::hub_events::stream_control_event_of(sse_ev.as_deref(), &frame)
+                            {
+                                let reason = ctrl_data
+                                    .get("reason")
+                                    .and_then(|v| v.as_str())
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or(ctrl_ev.as_str())
+                                    .to_string();
+                                if ctrl_ev == "token_expired" {
+                                    let _ = crate::gateway::force_refresh_session(Some(
+                                        gateway_url.as_str(),
+                                    ))
+                                    .await;
+                                } else if crate::hub_events::should_reset_cursor_on_reconnect(
+                                    &ctrl_data,
+                                ) {
+                                    last_id.clear();
+                                }
+                                emit_agent_frame(
+                                    &app,
+                                    json!({
+                                        "session_id": session_id,
+                                        "type": "reconnecting",
+                                        "event": ctrl_ev,
+                                        "reason": reason,
+                                    }),
+                                    &session_id,
+                                );
+                                break;
+                            }
+                            if !eid.is_empty() && crate::local_db::is_valid_sync_cursor_id(&eid) {
+                                last_id = eid.clone();
                             }
                             if raw.trim().is_empty() {
                                 continue;

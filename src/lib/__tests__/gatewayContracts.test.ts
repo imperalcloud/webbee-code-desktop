@@ -394,7 +394,24 @@ describe('Gateway API contracts — canonical snapshot integrity (v2: REST + SSE
     expect(sseChat).toBeDefined();
     expect(sseChat.doorType).toBe('sse');
     expect(sseChat.operations.GET?.serverEvents).toEqual(
-      expect.arrayContaining(['status', 'guide', 'thinking', 'tool', 'plan', 'activity', 'token', 'done', 'error']),
+      expect.arrayContaining([
+        'status',
+        'guide',
+        'thinking',
+        'tool',
+        'plan',
+        'activity',
+        'token',
+        'done',
+        'error',
+      ]),
+    );
+
+    const sseGuest = snapshot.routes['/v1/chat/guest/turn/{param}/stream'];
+    expect(sseGuest).toBeDefined();
+    expect(sseGuest.doorType).toBe('sse');
+    expect(sseGuest.operations.GET?.serverEvents).toEqual(
+      expect.arrayContaining(['status', 'token', 'done', 'error', 'next_steps']),
     );
 
     const sseHub = snapshot.routes['/v1/events/stream'];
@@ -403,6 +420,7 @@ describe('Gateway API contracts — canonical snapshot integrity (v2: REST + SSE
     expect(sseHub.operations.GET?.serverEvents).toEqual(
       expect.arrayContaining([
         'connected',
+        'state_changed',
         'usage_charged',
         'sign_in_request',
         'device_key_pending',
@@ -421,7 +439,18 @@ describe('Gateway API contracts — canonical snapshot integrity (v2: REST + SSE
         'conversation.message_created',
         'conversation.message_delivered',
         'hub.message_delivered',
+        'session_revoked',
+        'stream_revoked',
+        'token_expired',
+        'stream_reconnect',
       ]),
+    );
+
+    const sseAdmin = snapshot.routes['/v1/events/admin/stream'];
+    expect(sseAdmin).toBeDefined();
+    expect(sseAdmin.doorType).toBe('sse');
+    expect(sseAdmin.operations.GET?.serverEvents).toEqual(
+      expect.arrayContaining(['connected', 'state_changed']),
     );
 
     const sseConversation = snapshot.routes['/v1/conversations/{param}/events'];
@@ -442,6 +471,11 @@ describe('Gateway API contracts — canonical snapshot integrity (v2: REST + SSE
         'error',
         'guide',
         'access_revoked',
+        'session_revoked',
+        'token_expired',
+        'stream_reconnect',
+        'tool_activity',
+        'usage',
       ]),
     );
 
@@ -449,8 +483,34 @@ describe('Gateway API contracts — canonical snapshot integrity (v2: REST + SSE
     expect(sseAgent).toBeDefined();
     expect(sseAgent.doorType).toBe('sse');
     expect(sseAgent.operations.GET?.serverEvents).toEqual(
-      expect.arrayContaining(['tool_request', 'confirm_request', 'status', 'token', 'final', 'superseded', 'error']),
+      expect.arrayContaining([
+        'tool_request',
+        'confirm_request',
+        'status',
+        'token',
+        'final',
+        'superseded',
+        'error',
+        'access_revoked',
+        'session_revoked',
+        'stream_revoked',
+        'token_expired',
+        'stream_reconnect',
+      ]),
     );
+
+    expect(snapshot.enums?.sse_control_event).toEqual([
+      'access_revoked',
+      'session_revoked',
+      'stream_revoked',
+      'token_expired',
+      'stream_reconnect',
+    ]);
+    expect(snapshot.enums?.stream_reconnect_reason).toEqual([
+      'revocation_check_failed',
+      'cursor_expired',
+      'queue_overflow',
+    ]);
   });
 
   it('includes core auth, Zero-Trust recovery, sharing, chat, voice, agent, and health contracts with response schemas', () => {
@@ -527,7 +587,17 @@ describe('Gateway API contracts — canonical snapshot integrity (v2: REST + SSE
       [
         '/v1/events/contract',
         'GET',
-        ['version', 'account_sse_path', 'conversation_sse_path', 'catchup_messages_path', 'conversation_actions', 'stream_event_types'],
+        [
+          'version',
+          'account_sse_path',
+          'conversation_sse_path',
+          'catchup_messages_path',
+          'conversation_actions',
+          'stream_event_types',
+          'control_events',
+          'stream_reconnect_reasons',
+          'sse_doors',
+        ],
       ],
       ['/v1/chat/send', 'POST', ['ok', 'assistant_message_id', 'message_id', 'user_message_id', 'client_msg_id', 'user_seq', 'assistant_seq']],
       ['/v1/shares', 'GET', ['shares']],

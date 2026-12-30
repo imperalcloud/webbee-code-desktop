@@ -942,28 +942,93 @@ class ApiClient {
     };
   }
 
+  async getBillingPaymentProviders(): Promise<{
+    default_provider: string;
+    providers: Array<{
+      id: string;
+      display_name: string;
+      kind: string;
+      flow: string;
+      enabled: boolean;
+      configured: boolean;
+      capabilities: Record<string, boolean>;
+    }>;
+  }> {
+    return this.request('/v1/billing/payment-providers', { silent: true });
+  }
+
+  async createBillingTopUp(params: {
+    tokens: number;
+    price_cents: number;
+    provider?: string;
+    save_payment_method?: boolean;
+    off_session?: boolean;
+    purchase_key?: string;
+  }): Promise<{
+    provider?: string;
+    flow?: string;
+    succeeded?: boolean;
+    checkout_url?: string;
+    url?: string;
+    client_secret?: string;
+    payment_intent_id?: string;
+    status?: string;
+    message?: string;
+  }> {
+    const payload: Record<string, unknown> = {
+      tokens: params.tokens,
+      price_cents: params.price_cents,
+      save_payment_method: params.save_payment_method !== false,
+      off_session: Boolean(params.off_session),
+    };
+    if (params.provider && params.provider.trim()) {
+      payload.provider = params.provider.trim().toLowerCase();
+    }
+    if (params.purchase_key && params.purchase_key.trim()) {
+      payload.purchase_key = params.purchase_key.trim();
+    }
+    return this.request('/v1/billing/topup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
   async createBillingCheckoutSession(
     plan: string,
-    period: string = 'monthly'
-  ): Promise<{ checkout_url?: string; url?: string; client_secret?: string; session_id?: string }> {
-    const payload = { plan: plan.trim().toLowerCase(), period: period.trim().toLowerCase() || 'monthly' };
+    period: string = 'monthly',
+    opts?: { provider?: string; purchaseKey?: string }
+  ): Promise<{
+    provider?: string;
+    flow?: string;
+    succeeded?: boolean;
+    checkout_url?: string;
+    url?: string;
+    client_secret?: string;
+    payment_intent_id?: string;
+    session_id?: string;
+    message?: string;
+  }> {
+    const payload: Record<string, unknown> = {
+      plan: plan.trim().toLowerCase(),
+      period: period.trim().toLowerCase() || 'monthly',
+    };
+    if (opts?.provider && opts.provider.trim()) {
+      payload.provider = opts.provider.trim().toLowerCase();
+    }
+    if (opts?.purchaseKey && opts.purchaseKey.trim()) {
+      payload.purchase_key = opts.purchaseKey.trim();
+    }
     try {
-      return await this.request<{ checkout_url?: string; url?: string; client_secret?: string; session_id?: string }>(
-        '/v1/billing/checkout',
-        {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        }
-      );
+      return await this.request('/v1/billing/checkout', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
     } catch (err) {
       if (err instanceof ApiRequestError && (err.status === 404 || err.status === 405)) {
-        return await this.request<{ checkout_url?: string; url?: string; client_secret?: string; session_id?: string }>(
-          '/v1/billing/subscribe',
-          {
-            method: 'POST',
-            body: JSON.stringify(payload),
-          }
-        );
+        return await this.request('/v1/billing/subscribe', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
       }
       throw err;
     }
@@ -1496,14 +1561,15 @@ class ApiClient {
         let dataLines: string[] = [];
         let reopenAfter: string | null = null;
         let failedReopen = false;
+        let controlReconnect = false;
+        let revokedControl = false;
 
         const dispatch = () => {
           if (dataLines.length === 0 && !curId && curEvent === 'message') return;
-          const eid = curId || after;
-          if (afterPattern.test(eid)) after = eid;
           const raw = dataLines.join('\n');
           dataLines = [];
           const evType = curEvent || 'message';
+          const frameId = curId;
           curEvent = 'message';
           curId = '';
 
@@ -1515,11 +1581,48 @@ class ApiClient {
               parsed = { raw };
             }
           }
-          if (evType === 'done') {
+          const effectiveEv =
+            evType === 'message' && typeof parsed.type === 'string' && parsed.type.trim()
+              ? parsed.type.trim()
+              : evType;
+
+          if (
+            effectiveEv === 'access_revoked' ||
+            effectiveEv === 'session_revoked' ||
+            effectiveEv === 'stream_revoked'
+          ) {
+            revokedControl = true;
+            seenEvents.push(effectiveEv);
+            onEvent?.({ id: '', event: effectiveEv, data: parsed });
+            return;
+          }
+          if (effectiveEv === 'token_expired' || effectiveEv === 'stream_reconnect') {
+            controlReconnect = true;
+            const reasonRaw =
+              typeof parsed.reason === 'string'
+                ? parsed.reason
+                : parsed.data && typeof parsed.data === 'object' && typeof (parsed.data as Record<string, unknown>).reason === 'string'
+                  ? String((parsed.data as Record<string, unknown>).reason)
+                  : '';
+            const reason = reasonRaw.trim().toLowerCase();
+            if (
+              effectiveEv === 'stream_reconnect' &&
+              (reason === 'cursor_expired' || reason === 'invalid_cursor' || reason === 'cursor_invalid')
+            ) {
+              after = '0-0';
+            }
+            seenEvents.push(effectiveEv);
+            onEvent?.({ id: '', event: effectiveEv, data: parsed });
+            return;
+          }
+
+          const eid = frameId || after;
+          if (afterPattern.test(eid)) after = eid;
+          if (effectiveEv === 'done') {
             sawDone = true;
           }
-          seenEvents.push(evType);
-          onEvent?.({ id: eid, event: evType, data: parsed });
+          seenEvents.push(effectiveEv);
+          onEvent?.({ id: eid, event: effectiveEv, data: parsed });
         };
 
         const abortHandler = () => {
@@ -1545,6 +1648,7 @@ class ApiClient {
 
               if (!line) {
                 dispatch();
+                if (revokedControl || controlReconnect) break;
                 continue;
               }
               if (line.startsWith(':')) {
@@ -1565,8 +1669,14 @@ class ApiClient {
                 dataLines.push(line.slice(5).trimStart());
               }
             }
+            if (revokedControl || controlReconnect) {
+              await reader.cancel().catch(() => {});
+              break;
+            }
           }
-          dispatch();
+          if (!revokedControl && !controlReconnect) {
+            dispatch();
+          }
         } catch (err: unknown) {
           if (signal?.aborted) {
             throw err;
@@ -1580,6 +1690,14 @@ class ApiClient {
         if (sawDone) {
           closedByEof = true;
           break;
+        }
+        if (revokedControl) {
+          break;
+        }
+        if (controlReconnect && reopened < 8) {
+          reopened += 1;
+          await new Promise((r) => setTimeout(r, 200));
+          continue;
         }
         if (reopenAfter && reopened < 8) {
           reopened += 1;
@@ -2343,7 +2461,13 @@ class ApiClient {
       });
   }
 
-  async callExtension(appId: string, fnOrAction: string, params: Record<string, unknown> = {}, userId?: string): Promise<unknown> {
+  async callExtension(
+    appId: string,
+    fnOrAction: string,
+    params: Record<string, unknown> = {},
+    userId?: string,
+    opts?: { signal?: AbortSignal; silent?: boolean }
+  ): Promise<unknown> {
     let resolvedUserId = userId?.trim() || '';
     if (!resolvedUserId) {
       try {
@@ -2363,6 +2487,40 @@ class ApiClient {
     return this.request(`/v1/extensions/${encodeURIComponent(appId)}/call`, {
       method: 'POST',
       body: JSON.stringify(payload),
+      signal: opts?.signal,
+      silent: opts?.silent,
+    });
+  }
+
+  async callExtensionBatch(
+    appId: string,
+    calls: Array<{ function: string; params?: Record<string, unknown> }>,
+    userId?: string,
+    opts?: { signal?: AbortSignal; silent?: boolean }
+  ): Promise<unknown> {
+    let resolvedUserId = userId?.trim() || '';
+    if (!resolvedUserId) {
+      try {
+        const me = await this.getMe();
+        resolvedUserId = String(me.user_id || me.imperal_id || me.id || '').trim();
+      } catch {
+        // leave empty if unauthenticated
+      }
+    }
+    const payload: Record<string, unknown> = {
+      calls: calls.map((c) => ({
+        function: c.function,
+        params: c.params ?? {},
+      })),
+    };
+    if (resolvedUserId) {
+      payload.user_id = resolvedUserId;
+    }
+    return this.request(`/v1/extensions/${encodeURIComponent(appId)}/batch`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal: opts?.signal,
+      silent: opts?.silent,
     });
   }
 

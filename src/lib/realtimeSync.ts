@@ -44,6 +44,7 @@ import {
   resetPersistedSessionMetricsCache,
 } from './sessionMetrics';
 import { resetOrchestraRoomsCache } from './orchestraRooms';
+import { clearExtPanelCache, setExtPanelCacheOwner } from './extPanelCache';
 
 export type HydratedConversation = ReturnType<typeof localConversationToUi>;
 
@@ -60,7 +61,23 @@ export const ZERO_TRUST_REVOCATION_EVENTS = [
   'stream_revoked',
 ] as const;
 
+export const SSE_CONTROL_EVENTS = [
+  'access_revoked',
+  'session_revoked',
+  'stream_revoked',
+  'token_expired',
+  'stream_reconnect',
+] as const;
+
+export const STREAM_RECONNECT_REASONS = [
+  'revocation_check_failed',
+  'cursor_expired',
+  'queue_overflow',
+] as const;
+
 export type ZeroTrustRevocationEvent = (typeof ZERO_TRUST_REVOCATION_EVENTS)[number];
+export type SseControlEvent = (typeof SSE_CONTROL_EVENTS)[number];
+export type StreamReconnectReason = (typeof STREAM_RECONNECT_REASONS)[number];
 
 export function isZeroTrustRevocationEvent(eventName: string | undefined | null): eventName is ZeroTrustRevocationEvent {
   const clean = (eventName || '').trim();
@@ -498,6 +515,7 @@ export class RealtimeSyncController {
     this.userId = cleanUid || null;
     setLocalDbFallbackUserId(this.userId);
     setOutboxOwner(this.userId);
+    setExtPanelCacheOwner(this.userId);
 
     const snapshot = await localDb.bootstrap(includeArchived);
     await hydrateOutboxFromLocalDb(snapshot.outbox);
@@ -541,8 +559,17 @@ export class RealtimeSyncController {
 
     const u5 = await listenEvent<ChannelBStatusPayload>('conversation_events_status', (payload) => {
       if (!payload || !payload.conversation_id) return;
+      const prevState = this.channelBState;
       const state = normalizeConnectionState(payload.state);
       this.setChannelBState(payload.conversation_id, state, payload.reason ?? null);
+      if (
+        prevState === 'reconnecting' &&
+        state === 'connected' &&
+        payload.conversation_id === this.activeConversationId &&
+        !isDraftConversationId(payload.conversation_id)
+      ) {
+        void this.catchUpConversation(payload.conversation_id, this.activeOwnerId);
+      }
     });
 
     const u6 = await listenEvent<ChannelBEventPayload>('conversation_stream_event', (payload) => {
@@ -594,6 +621,8 @@ export class RealtimeSyncController {
     setLocalMutationOwner(null);
     resetPersistedSessionMetricsCache();
     resetOrchestraRoomsCache();
+    clearExtPanelCache();
+    setExtPanelCacheOwner(null);
     await localDb.wipeCurrentUser().catch(() => false);
     setLocalDbFallbackUserId(null);
     this.userId = null;

@@ -960,6 +960,7 @@
   "deviceVerifyCard.this_code_is_not_known": "This code is not known or has expired.",
   "extAppView.a_2_step_confirmation_request": "A 2-step confirmation request was created — approve it in the top 2-step tray.",
   "extAppView.action_completed": "Action completed",
+  "extAppView.action_failed": "Action failed",
   "extAppView.analytics": "Analytics",
   "extAppView.apps": "Extensions",
   "extAppView.available_tools": "Available tools ({toolsCount})",

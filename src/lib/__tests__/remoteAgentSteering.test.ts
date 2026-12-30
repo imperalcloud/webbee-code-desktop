@@ -5,6 +5,7 @@ import {
   findLiveRemoteAgent,
   resolveObservedRemoteAgent,
   shouldAutoUpgradeChatToNativeDesktop,
+  shouldPreserveSelectedConversationOnListSync,
 } from '../remoteAgentSteering';
 import type { LocalMachineContext, RichLiveAgent } from '../liveAgents';
 import { createLocalAgentSession } from '../../features/conversations/agentSessionsStore';
@@ -20,7 +21,9 @@ function makeLocalCtx(overrides: Partial<LocalMachineContext> = {}): LocalMachin
   };
 }
 
-function makeConv(overrides: Partial<ConversationSummary> = {}): ConversationSummary {
+function makeConv(
+  overrides: Partial<ConversationSummary> & Record<string, unknown> = {}
+): ConversationSummary {
   return {
     id: 'conv_default',
     title: 'General chat',
@@ -30,7 +33,7 @@ function makeConv(overrides: Partial<ConversationSummary> = {}): ConversationSum
     updated_at: '2026-12-22T08:00:00Z',
     message_count: 2,
     ...overrides,
-  };
+  } as ConversationSummary;
 }
 
 describe('remoteAgentSteering SSoT', () => {
@@ -409,5 +412,98 @@ describe('shouldAutoUpgradeChatToNativeDesktop', () => {
         } as never,
       })
     ).toBe(false);
+  });
+});
+
+describe('shouldPreserveSelectedConversationOnListSync', () => {
+  it('preserves synthetic remote terminal/MCP/cloud agent conversations of the same owner when absent from /v1/conversations', () => {
+    const remoteCli = makeConv({
+      id: 'coding-imp_u_me-linux9999',
+      title: 'Linux Agent',
+      surface: 'terminal',
+      owner_id: 'imp_u_me',
+    });
+    expect(
+      shouldPreserveSelectedConversationOnListSync({
+        selected: remoteCli,
+        currentUserId: 'imp_u_me',
+        liveAgents: [],
+      })
+    ).toBe(true);
+
+    const remoteMcp = makeConv({
+      id: 'mcp-imp_u_me-1234',
+      title: 'MCP Session',
+      surface: 'mcp',
+      owner_id: 'imp_u_me',
+    });
+    expect(
+      shouldPreserveSelectedConversationOnListSync({
+        selected: remoteMcp,
+        currentUserId: 'imp_u_me',
+        liveAgents: [],
+      })
+    ).toBe(true);
+
+    const matchedLiveOnly = makeConv({
+      id: 'ag_remote_custom_1',
+      title: 'Remote Worker',
+      surface: 'desktop',
+      owner_id: 'imp_u_me',
+    });
+    const liveAgent: RichLiveAgent = {
+      id: 'ag_remote_custom_1',
+      name: 'Remote Worker',
+      state: 'work',
+      category: 'terminal',
+      surface: 'terminal',
+      owner_id: 'imp_u_me',
+    };
+    expect(
+      shouldPreserveSelectedConversationOnListSync({
+        selected: matchedLiveOnly,
+        currentUserId: 'imp_u_me',
+        liveAgents: [liveAgent],
+      })
+    ).toBe(true);
+  });
+
+  it('preserves drafts, explicit agent rooms, and foreign-owner shared threads, but allows normal deleted own chats to clear', () => {
+    const ownNormalChat = makeConv({
+      id: 'conv_deleted_1',
+      title: 'Old Chat',
+      surface: 'desktop',
+      owner_id: 'imp_u_me',
+    });
+    expect(
+      shouldPreserveSelectedConversationOnListSync({
+        selected: ownNormalChat,
+        currentUserId: 'imp_u_me',
+        liveAgents: [],
+      })
+    ).toBe(false);
+
+    expect(
+      shouldPreserveSelectedConversationOnListSync({
+        selected: ownNormalChat,
+        currentUserId: 'imp_u_me',
+        liveAgents: [],
+        isDraft: true,
+      })
+    ).toBe(true);
+
+    const sharedFromOther = makeConv({
+      id: 'conv_shared_9',
+      title: 'Colleague Chat',
+      surface: 'desktop',
+      owner_id: 'imp_u_other',
+    });
+    expect(
+      shouldPreserveSelectedConversationOnListSync({
+        selected: sharedFromOther,
+        currentUserId: 'imp_u_me',
+        liveAgents: [],
+      })
+    ).toBe(true);
   });
 });

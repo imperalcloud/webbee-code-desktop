@@ -195,6 +195,7 @@ import {
   isNonAgentSharedLiveEntry,
   resolveObservedRemoteAgent,
   shouldAutoUpgradeChatToNativeDesktop,
+  shouldPreserveSelectedConversationOnListSync,
 } from '../../lib/remoteAgentSteering';
 import { coalesceConversationFeedMessages } from '../../lib/remoteAgentMessages';
 import {
@@ -2432,16 +2433,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         if (prev) {
           const matched = pool.find((c) => c.id === prev.id);
           if (matched) return matched;
-          const prevHasForeignOwner = Boolean(
-            (prev as unknown as { owner_id?: string }).owner_id &&
-              (prev as unknown as { owner_id?: string }).owner_id !== currentOwner
-          );
           if (
             !lockedChatProjectId &&
-            (isDraftConversationId(prev.id) ||
-              prev.surface === 'agent' ||
-              prev.room_id === 'agents' ||
-              prevHasForeignOwner)
+            shouldPreserveSelectedConversationOnListSync({
+              selected: prev,
+              currentUserId: currentOwner,
+              liveAgents: liveAgentsRef.current,
+              isDraft: isDraftConversationId(prev.id),
+            })
           ) {
             return prev;
           }

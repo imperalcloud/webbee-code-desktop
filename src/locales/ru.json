@@ -960,6 +960,7 @@
   "deviceVerifyCard.this_code_is_not_known": "Такой код не найден или срок его действия вышел.",
   "extAppView.a_2_step_confirmation_request": "Создан запрос 2-step подтверждения — подтвердите его в верхнем трее «2-step».",
   "extAppView.action_completed": "Действие выполнено",
+  "extAppView.action_failed": "Не удалось выполнить действие",
   "extAppView.analytics": "Аналитика",
   "extAppView.apps": "Расширения",
   "extAppView.available_tools": "Доступные инструменты ({toolsCount})",

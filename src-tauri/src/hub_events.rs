@@ -536,11 +536,6 @@ async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Resul
                     data_lines.clear();
                     let cur_eid = frame_event_id.take();
                     let cur_ev = frame_event_name.take();
-                    if let Some(ref eid) = cur_eid {
-                        if crate::local_db::is_valid_sync_cursor_id(eid) {
-                            *last_event_id = Some(eid.clone());
-                        }
-                    }
                     let parsed = if raw.trim().is_empty() {
                         Ok(serde_json::json!({}))
                     } else {

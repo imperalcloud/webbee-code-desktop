@@ -6,7 +6,6 @@
 @import "@imperal/ui-kit/workspace.css" layer(uikit);
 @import "./workspace-4173.css";
 @source "../../node_modules/@imperal/ui-kit/dist";
-@source "../../../design-system-preview/imperal-ui-kit/dist";
 
 @layer base {
   :root {

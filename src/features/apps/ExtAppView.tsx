@@ -6,11 +6,18 @@ import {
   PanelLeft,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   Wrench,
   X,
 } from 'lucide-react';
-import { DeclarativeRenderer, type UIAction, type UINode } from '@imperal/ui-kit';
+import {
+  DeclarativeRenderer,
+  ViewSkeleton,
+  type OnLoadDeferredFn,
+  type UIAction,
+  type UINode,
+  type UploadFilesContext,
+  type UploadedFileRef,
+} from '@imperal/ui-kit';
 import { api } from '../../lib/api';
 import { DEFAULT_PANEL_URL } from '../../lib/imperalConfig';
 import { invokeCommand, isTauriRuntime, openExternalUrl } from '../../lib/bridge';
@@ -21,6 +28,21 @@ import {
   type ExtensionRuntimeMeta,
   type ResolvedExtensionPanels,
 } from '../../lib/extensionPanels';
+import {
+  extractBatchCallResponses,
+  getCachedExtPanel,
+  invalidateExtPanelCache,
+  mergeDeclarativeActionParams,
+  resolveSlotSkeletonHint,
+  setCachedExtPanel,
+  setExtPanelCacheOwner,
+  uploadDeclarativeFiles,
+} from '../../lib/extPanelCache';
+import {
+  executeDesktopBillingCheckout,
+  executeDesktopBillingTopUp,
+  isBillingClientPaymentAction,
+} from '../../lib/billingPayments';
 import { beginGlobalLoading } from '../../lib/globalLoading';
 import { buildExtensionFileTransferParams, normalizeFileRef } from '../../lib/files';
 import { extractDeclarativeUiNode } from '@imperal/ui-kit/shell';
@@ -124,6 +146,17 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
     params: appId === 'billing' ? { section: 'account' } : {},
   });
   const lastLeftCallRef = useRef<LastPanelCall | null>(null);
+  const loadSeqRef = useRef(0);
+
+  const cacheOwnerId =
+    userId?.trim() ||
+    shell?.user?.imperal_id?.trim() ||
+    shell?.user?.id?.trim() ||
+    null;
+
+  useEffect(() => {
+    setExtPanelCacheOwner(cacheOwnerId);
+  }, [cacheOwnerId]);
 
   const handleDeclarativeConfirm = useCallback((message: string): Promise<boolean> => {
     return new Promise<boolean>((resolve) => {
@@ -156,8 +189,12 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
   }, [pendingConfirm, settleConfirm]);
 
   const callExtensionRaw = useCallback(
-    async (fnName: string, params: Record<string, unknown> = {}) => {
-      const endLoading = beginGlobalLoading();
+    async (
+      fnName: string,
+      params: Record<string, unknown> = {},
+      opts?: { signal?: AbortSignal; silent?: boolean }
+    ) => {
+      const endLoading = opts?.silent ? () => {} : beginGlobalLoading();
       try {
         return (isTauriRuntime()
           ? await invokeCommand<Record<string, unknown>>('call_extension_action', {
@@ -165,7 +202,31 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
               function: fnName,
               params,
             })
-          : await api.callExtension(appId, fnName, params, userId)) as Record<string, unknown>;
+          : await api.callExtension(appId, fnName, params, userId, opts)) as Record<string, unknown>;
+      } finally {
+        endLoading();
+      }
+    },
+    [appId, userId]
+  );
+
+  const callExtensionBatchRaw = useCallback(
+    async (
+      calls: Array<{ function: string; params: Record<string, unknown> }>,
+      opts?: { silent?: boolean }
+    ): Promise<Array<Record<string, unknown>> | null> => {
+      if (calls.length === 0) return [];
+      const endLoading = opts?.silent ? () => {} : beginGlobalLoading();
+      try {
+        const raw = isTauriRuntime()
+          ? await invokeCommand<unknown>('call_extension_batch', {
+              app_id: appId,
+              calls,
+            })
+          : await api.callExtensionBatch(appId, calls, userId, { silent: true });
+        return extractBatchCallResponses(raw, calls.length);
+      } catch {
+        return null;
       } finally {
         endLoading();
       }
@@ -188,27 +249,41 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
   }, [appId]);
 
   const loadRightPanel = useCallback(
-    async (fnOverride?: string, params: Record<string, unknown> = {}) => {
+    async (fnOverride?: string, params: Record<string, unknown> = {}, opts?: { bypassCache?: boolean }) => {
       const rightSlot = panelsRef.current.right;
       const fnName = fnOverride || rightSlot?.fnName;
       if (!fnName) return;
-      setRightLoading(true);
+      const cached = opts?.bypassCache
+        ? null
+        : getCachedExtPanel(appId, fnName, params, { ownerId: cacheOwnerId });
+      if (cached) {
+        setRightUi(cached.node);
+        if (cached.fresh) {
+          setRightLoading(false);
+          return;
+        }
+      } else {
+        setRightLoading(true);
+      }
       try {
-        const res = await callExtensionRaw(fnName, params);
+        const res = await callExtensionRaw(fnName, params, { silent: Boolean(cached) });
         const ui = extractDeclarativeUiNode(res);
         if (ui) {
+          setCachedExtPanel(appId, fnName, params, ui, { ownerId: cacheOwnerId });
           setRightUi(ui);
-        } else {
+        } else if (!cached) {
           const errMsg = extractResponseError(res);
           if (errMsg) setError(errMsg);
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        if (!cached) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
       } finally {
         setRightLoading(false);
       }
     },
-    [callExtensionRaw]
+    [appId, cacheOwnerId, callExtensionRaw]
   );
 
   // the app list is re-read every few seconds and hands a new object each time: the view reloads only when the
@@ -218,17 +293,21 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
   const titleRef = useRef(title);
   titleRef.current = title;
   const appUiKey = JSON.stringify(appMeta?.ui ?? null);
-  const loadInitialView = useCallback(async () => {
-    setLoading(true);
+  const loadInitialView = useCallback(async (opts?: { bypassCache?: boolean }) => {
+    const seq = ++loadSeqRef.current;
+    const bypassCache = Boolean(opts?.bypassCache);
+    if (bypassCache) {
+      invalidateExtPanelCache(appId, cacheOwnerId);
+    }
+
     setError(null);
     setNotice(null);
-    setLeftUi(null);
-    setCenterUi(null);
     setRightUi(null);
     setRightOpen(false);
     setBillingSection('account');
 
     if (isPreviewRuntime()) {
+      setLeftUi(null);
       setCenterUi({
         id: `preview-${appId}`,
         type: 'Card',
@@ -248,8 +327,50 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
       return;
     }
 
+    // Fast SWR pre-check using already-known panel manifest so cached apps render in 0 ms
+    const optimisticPanels = resolveExtensionPanels(appId, appMetaRef.current?.ui);
+    const optimisticPrimary =
+      optimisticPanels.center ||
+      optimisticPanels.overlay ||
+      (!optimisticPanels.left && optimisticPanels.right ? optimisticPanels.right : undefined);
+    const optimisticPrimaryParams =
+      appId === 'billing' && optimisticPrimary?.fnName === '__panel__dashboard'
+        ? { section: 'account' }
+        : {};
+    const optimisticLeftHit =
+      !bypassCache && optimisticPanels.left
+        ? getCachedExtPanel(appId, optimisticPanels.left.fnName, {}, { ownerId: cacheOwnerId })
+        : null;
+    const optimisticPrimaryHit =
+      !bypassCache && optimisticPrimary
+        ? getCachedExtPanel(appId, optimisticPrimary.fnName, optimisticPrimaryParams, { ownerId: cacheOwnerId })
+        : null;
+
+    if (optimisticLeftHit || optimisticPrimaryHit) {
+      if (optimisticLeftHit) {
+        if (optimisticPanels.center || optimisticPanels.overlay) {
+          setLeftUi(optimisticLeftHit.node);
+        } else {
+          setCenterUi(optimisticLeftHit.node);
+        }
+      } else {
+        setLeftUi(null);
+      }
+      if (optimisticPrimaryHit) {
+        setCenterUi(optimisticPrimaryHit.node);
+      } else if (!optimisticLeftHit || optimisticPanels.center || optimisticPanels.overlay) {
+        setCenterUi(null);
+      }
+      setLoading(false);
+    } else {
+      setLeftUi(null);
+      setCenterUi(null);
+      setLoading(true);
+    }
+
     try {
       const meta = await resolveExtensionRuntimeMeta(appId, apps);
+      if (loadSeqRef.current !== seq) return;
       setRuntimeMeta(meta);
       const resolved = resolveExtensionPanels(appId, meta?.ui || appMetaRef.current?.ui);
       setPanels(resolved);
@@ -265,37 +386,30 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
       const hasRightOnly = !hasLeft && !hasCenter && !hasOverlay && Boolean(resolved.right);
 
       if (hasLeft || hasCenter || hasOverlay || hasRightOnly) {
-        const tasks: Array<Promise<void>> = [];
-        let loadedAnyUi = false;
-        let lastErr: string | null = null;
-
+        interface SlotTarget {
+          slot: 'left' | 'primary';
+          fnName: string;
+          params: Record<string, unknown>;
+          cached: ReturnType<typeof getCachedExtPanel>;
+        }
+        const targets: SlotTarget[] = [];
         if (resolved.left) {
           const leftFn = resolved.left.fnName;
           lastLeftCallRef.current = { fn: leftFn, params: {} };
-          tasks.push(
-            callExtensionRaw(leftFn, {})
-              .then((res) => {
-                const ui = extractDeclarativeUiNode(res);
-                if (ui) {
-                  loadedAnyUi = true;
-                  if (hasCenter || hasOverlay) {
-                    setLeftUi(ui);
-                  } else {
-                    setCenterUi(ui);
-                    lastCenterCallRef.current = { fn: leftFn, params: {} };
-                  }
-                } else {
-                  const errMsg = extractResponseError(res);
-                  if (errMsg) lastErr = errMsg;
-                }
-              })
-              .catch((err) => {
-                lastErr = err instanceof Error ? err.message : String(err);
-              })
-          );
+          if (!hasCenter && !hasOverlay) {
+            lastCenterCallRef.current = { fn: leftFn, params: {} };
+          }
+          targets.push({
+            slot: 'left',
+            fnName: leftFn,
+            params: {},
+            cached: bypassCache
+              ? null
+              : getCachedExtPanel(appId, leftFn, {}, { ownerId: cacheOwnerId }),
+          });
         }
-
-        const primarySlot = resolved.center || resolved.overlay || (hasRightOnly ? resolved.right : undefined);
+        const primarySlot =
+          resolved.center || resolved.overlay || (hasRightOnly ? resolved.right : undefined);
         if (primarySlot) {
           const primaryFn = primarySlot.fnName;
           const primaryParams =
@@ -303,26 +417,88 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
               ? { section: 'account' }
               : {};
           lastCenterCallRef.current = { fn: primaryFn, params: primaryParams };
-          tasks.push(
-            callExtensionRaw(primaryFn, primaryParams)
-              .then((res) => {
-                const ui = extractDeclarativeUiNode(res);
-                if (ui) {
-                  loadedAnyUi = true;
-                  setCenterUi(ui);
-                } else {
-                  const errMsg = extractResponseError(res);
-                  if (errMsg) lastErr = errMsg;
-                }
-              })
-              .catch((err) => {
-                lastErr = err instanceof Error ? err.message : String(err);
-              })
+          targets.push({
+            slot: 'primary',
+            fnName: primaryFn,
+            params: primaryParams,
+            cached: bypassCache
+              ? null
+              : getCachedExtPanel(appId, primaryFn, primaryParams, { ownerId: cacheOwnerId }),
+          });
+        }
+
+        let loadedAnyUi = false;
+        let lastErr: string | null = null;
+        const applySlotNode = (target: SlotTarget, ui: UINode) => {
+          loadedAnyUi = true;
+          if (target.slot === 'left') {
+            if (hasCenter || hasOverlay) {
+              setLeftUi(ui);
+            } else {
+              setCenterUi(ui);
+              lastCenterCallRef.current = { fn: target.fnName, params: target.params };
+            }
+          } else {
+            setCenterUi(ui);
+          }
+        };
+
+        for (const t of targets) {
+          if (t.cached) {
+            applySlotNode(t, t.cached.node);
+          }
+        }
+        if (loadedAnyUi) {
+          setLoading(false);
+        }
+
+        const toFetch = targets.filter((t) => !t.cached || !t.cached.fresh);
+        if (toFetch.length === 0) {
+          return;
+        }
+
+        const silentRevalidate = toFetch.every((t) => Boolean(t.cached));
+        const applySlotResponse = (target: SlotTarget, res: Record<string, unknown>) => {
+          if (loadSeqRef.current !== seq) return;
+          const ui = extractDeclarativeUiNode(res);
+          if (ui) {
+            setCachedExtPanel(appId, target.fnName, target.params, ui, { ownerId: cacheOwnerId });
+            applySlotNode(target, ui);
+          } else {
+            const errMsg = extractResponseError(res);
+            if (errMsg) lastErr = errMsg;
+          }
+        };
+
+        // Prefer single-roundtrip Gateway POST /v1/extensions/{app_id}/batch when fetching 2+ slots
+        let batchHandled = false;
+        if (toFetch.length > 1) {
+          const batchRes = await callExtensionBatchRaw(
+            toFetch.map((t) => ({ function: t.fnName, params: t.params })),
+            { silent: silentRevalidate }
+          );
+          if (loadSeqRef.current !== seq) return;
+          if (batchRes && batchRes.length === toFetch.length) {
+            batchHandled = true;
+            for (let i = 0; i < toFetch.length; i += 1) {
+              applySlotResponse(toFetch[i], batchRes[i]);
+            }
+          }
+        }
+
+        if (!batchHandled) {
+          await Promise.all(
+            toFetch.map((target) =>
+              callExtensionRaw(target.fnName, target.params, { silent: Boolean(target.cached) })
+                .then((res) => applySlotResponse(target, res))
+                .catch((err) => {
+                  lastErr = err instanceof Error ? err.message : String(err);
+                })
+            )
           );
         }
 
-        await Promise.all(tasks);
-        if (!loadedAnyUi && lastErr) {
+        if (loadSeqRef.current === seq && !loadedAnyUi && lastErr) {
           setError(lastErr);
         }
         return;
@@ -330,10 +506,21 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
 
       // Extension declares no ui.panels (e.g. thoughts or headless tool extension):
       // probe standard __panel__dashboard once silently; if none, show clean Tools overview card.
+      const cachedDash = bypassCache
+        ? null
+        : getCachedExtPanel(appId, '__panel__dashboard', {}, { ownerId: cacheOwnerId });
+      if (cachedDash) {
+        lastCenterCallRef.current = { fn: '__panel__dashboard', params: {} };
+        setCenterUi(cachedDash.node);
+        setLoading(false);
+        if (cachedDash.fresh) return;
+      }
       try {
-        const res = await callExtensionRaw('__panel__dashboard', {});
+        const res = await callExtensionRaw('__panel__dashboard', {}, { silent: Boolean(cachedDash) });
+        if (loadSeqRef.current !== seq) return;
         const ui = extractDeclarativeUiNode(res);
         if (ui) {
+          setCachedExtPanel(appId, '__panel__dashboard', {}, ui, { ownerId: cacheOwnerId });
           lastCenterCallRef.current = { fn: '__panel__dashboard', params: {} };
           setCenterUi(ui);
         }
@@ -341,13 +528,17 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         // Fallback overview card handles tool-only extensions cleanly
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (loadSeqRef.current === seq && !optimisticLeftHit && !optimisticPrimaryHit) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setLoading(false);
+      if (loadSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- appMeta and title are read through refs; appUiKey says
     // when the app really changed
-  }, [appId, appUiKey, callExtensionRaw, locale, refreshBillingWallet]);
+  }, [appId, appUiKey, cacheOwnerId, callExtensionBatchRaw, callExtensionRaw, locale, refreshBillingWallet]);
 
   useEffect(() => {
     void loadInitialView();
@@ -373,35 +564,78 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
       setNotice(null);
 
       try {
-        // Intercept Billing's native __checkout__ action (first-time subscription checkout)
-        if (fnName === '__checkout__') {
-          const plan =
-            typeof params.plan === 'string' && params.plan.trim()
-              ? params.plan.trim().toLowerCase()
-              : 'vault_1gb';
-          const period =
-            typeof params.period === 'string' && params.period.trim()
-              ? params.period.trim().toLowerCase()
-              : 'monthly';
-          const panelBase = (shell?.settings?.panel_url || DEFAULT_PANEL_URL).replace(/\/+$/, '');
-          const panelCheckoutUrl = `${panelBase}/billing?checkout=1&plan=${encodeURIComponent(plan)}&period=${encodeURIComponent(period)}`;
-          try {
-            const checkoutRes = await api.createBillingCheckoutSession(plan, period);
-            const targetUrl =
-              (typeof checkoutRes.checkout_url === 'string' && checkoutRes.checkout_url.trim()) ||
-              (typeof checkoutRes.url === 'string' && checkoutRes.url.trim()) ||
-              panelCheckoutUrl;
-            await openExternalUrl(targetUrl);
-            setNotice(
-              tx('extAppView.secure_stripe_checkout_opened_in')
-            );
-          } catch {
-            // If direct checkout endpoint requires browser Stripe Elements, route seamlessly to web panel billing checkout
-            await openExternalUrl(panelCheckoutUrl);
-            setNotice(
-              tx('extAppView.opened_imperal_web_panel_subscription')
+        // Intercept Billing's native modular client actions (__topup__, __checkout__)
+        // so they route through Gateway /v1/billing/* endpoints instead of /v1/extensions/billing/call.
+        if (isBillingClientPaymentAction(fnName)) {
+          const panelBaseUrl = shell?.settings?.panel_url || DEFAULT_PANEL_URL;
+          const paymentDeps = {
+            panelBaseUrl,
+            getProviders: () => api.getBillingPaymentProviders(),
+            createTopUp: (req: Parameters<typeof api.createBillingTopUp>[0]) =>
+              api.createBillingTopUp(req),
+            createCheckout: (
+              plan: string,
+              period: string,
+              opts?: { provider?: string; purchaseKey?: string }
+            ) => api.createBillingCheckoutSession(plan, period, opts),
+            openExternalUrl,
+          };
+          const paymentResult =
+            fnName === '__topup__'
+              ? await executeDesktopBillingTopUp(params, paymentDeps)
+              : await executeDesktopBillingCheckout(params, paymentDeps);
+
+          if (paymentResult.kind === 'error') {
+            setError(paymentResult.error || tx('extAppView.action_failed'));
+            return;
+          }
+          if (paymentResult.kind === 'redirected') {
+            setNotice(tx('extAppView.opened_secure_checkout_authorization_page'));
+            return;
+          }
+          if (paymentResult.kind === 'panel_checkout') {
+            setNotice(tx('extAppView.opened_imperal_web_panel_subscription'));
+            return;
+          }
+          setNotice(paymentResult.message || tx('extAppView.action_completed'));
+          invalidateExtPanelCache(appId, cacheOwnerId);
+          const refreshes: Array<Promise<void>> = [];
+          if (lastCenterCallRef.current.fn) {
+            const centerCall = lastCenterCallRef.current;
+            refreshes.push(
+              callExtensionRaw(centerCall.fn, centerCall.params)
+                .then((r) => {
+                  const nextUi = extractDeclarativeUiNode(r);
+                  if (nextUi) {
+                    setCachedExtPanel(appId, centerCall.fn, centerCall.params, nextUi, {
+                      ownerId: cacheOwnerId,
+                    });
+                    setCenterUi(nextUi);
+                  }
+                })
+                .catch(() => {})
             );
           }
+          if (lastLeftCallRef.current && (panelsRef.current.center || panelsRef.current.overlay)) {
+            const leftCall = lastLeftCallRef.current;
+            refreshes.push(
+              callExtensionRaw(leftCall.fn, leftCall.params)
+                .then((r) => {
+                  const nextUi = extractDeclarativeUiNode(r);
+                  if (nextUi) {
+                    setCachedExtPanel(appId, leftCall.fn, leftCall.params, nextUi, {
+                      ownerId: cacheOwnerId,
+                    });
+                    setLeftUi(nextUi);
+                  }
+                })
+                .catch(() => {})
+            );
+          }
+          if (rightOpen && panelsRef.current.right) {
+            refreshes.push(loadRightPanel(undefined, {}, { bypassCache: true }));
+          }
+          await Promise.all(refreshes);
           return;
         }
 
@@ -458,11 +692,15 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         const ui = extractDeclarativeUiNode(res);
         if (slot === 'left') {
           lastLeftCallRef.current = { fn: fnName, params };
-          if (ui) setLeftUi(ui);
+          if (ui) {
+            setCachedExtPanel(appId, fnName, params, ui, { ownerId: cacheOwnerId });
+            setLeftUi(ui);
+          }
           return;
         }
         if (slot === 'right') {
           if (ui) {
+            setCachedExtPanel(appId, fnName, params, ui, { ownerId: cacheOwnerId });
             setRightUi(ui);
             setRightOpen(true);
           }
@@ -470,11 +708,15 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         }
         if (slot === 'center' || slot === 'overlay') {
           lastCenterCallRef.current = { fn: fnName, params };
-          if (ui) setCenterUi(ui);
+          if (ui) {
+            setCachedExtPanel(appId, fnName, params, ui, { ownerId: cacheOwnerId });
+            setCenterUi(ui);
+          }
           return;
         }
 
         // Mutating tool call (e.g. buy_tokens, change_plan, create_note, save_secret)
+        invalidateExtPanelCache(appId, cacheOwnerId);
         const msg = extractResponseMessage(res);
         if (msg) {
           setNotice(msg);
@@ -488,27 +730,39 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
           // Refresh active panels to reflect the mutation
           const refreshes: Array<Promise<void>> = [];
           if (lastCenterCallRef.current.fn) {
+            const centerCall = lastCenterCallRef.current;
             refreshes.push(
-              callExtensionRaw(lastCenterCallRef.current.fn, lastCenterCallRef.current.params)
+              callExtensionRaw(centerCall.fn, centerCall.params)
                 .then((r) => {
                   const nextUi = extractDeclarativeUiNode(r);
-                  if (nextUi) setCenterUi(nextUi);
+                  if (nextUi) {
+                    setCachedExtPanel(appId, centerCall.fn, centerCall.params, nextUi, {
+                      ownerId: cacheOwnerId,
+                    });
+                    setCenterUi(nextUi);
+                  }
                 })
                 .catch(() => {})
             );
           }
           if (lastLeftCallRef.current && (panelsRef.current.center || panelsRef.current.overlay)) {
+            const leftCall = lastLeftCallRef.current;
             refreshes.push(
-              callExtensionRaw(lastLeftCallRef.current.fn, lastLeftCallRef.current.params)
+              callExtensionRaw(leftCall.fn, leftCall.params)
                 .then((r) => {
                   const nextUi = extractDeclarativeUiNode(r);
-                  if (nextUi) setLeftUi(nextUi);
+                  if (nextUi) {
+                    setCachedExtPanel(appId, leftCall.fn, leftCall.params, nextUi, {
+                      ownerId: cacheOwnerId,
+                    });
+                    setLeftUi(nextUi);
+                  }
                 })
                 .catch(() => {})
             );
           }
           if (rightOpen && panelsRef.current.right) {
-            refreshes.push(loadRightPanel());
+            refreshes.push(loadRightPanel(undefined, {}, { bypassCache: true }));
           }
           await Promise.all(refreshes);
         }
@@ -524,6 +778,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
     },
     [
       appId,
+      cacheOwnerId,
       callExtensionRaw,
       locale,
       loadRightPanel,
@@ -531,6 +786,45 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
       rightOpen,
       shell?.settings?.panel_url,
     ]
+  );
+
+  const handleLoadDeferred = useCallback(
+    async (action: UIAction, context: Parameters<OnLoadDeferredFn>[1]): Promise<UINode | null> => {
+      if (isPreviewRuntime() || context.signal.aborted) return null;
+      const fnName = (action.function || action.action || '').trim();
+      if (!fnName) return null;
+      const params = mergeDeclarativeActionParams(action);
+      const cached = getCachedExtPanel(appId, fnName, params, { ownerId: cacheOwnerId });
+      if (cached?.fresh) {
+        return cached.node;
+      }
+      const res = await callExtensionRaw(fnName, params, {
+        signal: context.signal,
+        silent: true,
+      });
+      if (context.signal.aborted) return null;
+      const errMsg = extractResponseError(res);
+      if (errMsg) {
+        throw new Error(errMsg);
+      }
+      const ui = extractDeclarativeUiNode(res);
+      if (ui) {
+        setCachedExtPanel(appId, fnName, params, ui, { ownerId: cacheOwnerId });
+        return ui;
+      }
+      return cached?.node ?? null;
+    },
+    [appId, cacheOwnerId, callExtensionRaw]
+  );
+
+  const handleUploadFiles = useCallback(
+    async (
+      files: Array<{ client_id: string; file: File }>,
+      context: UploadFilesContext
+    ): Promise<UploadedFileRef[]> => {
+      return uploadDeclarativeFiles(files, context, { appId });
+    },
+    [appId]
   );
 
   const handleAction = useCallback(
@@ -556,19 +850,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
 
       const fnName = action.function || action.action || lastCenterCallRef.current.fn;
       if (!fnName) return;
-      // Merge top-level spread kwargs (e.g. ui.Call("__checkout__", plan="pro", period="monthly")) with action.params
-      const mergedParams: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(action as unknown as Record<string, unknown>)) {
-        if (k === 'action' || k === 'function' || k === 'params' || k === 'confirm' || k === 'type') {
-          continue;
-        }
-        if (v !== undefined) {
-          mergedParams[k] = v;
-        }
-      }
-      if (action.params && typeof action.params === 'object') {
-        Object.assign(mergedParams, action.params as Record<string, unknown>);
-      }
+      const mergedParams = mergeDeclarativeActionParams(action);
       if (mergedParams.file_ref && typeof mergedParams.file_ref === 'object') {
         const normalizedFile = normalizeFileRef(mergedParams.file_ref);
         if (normalizedFile) {
@@ -684,7 +966,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
           )}
 
           <Button
-            onClick={() => void loadInitialView()}
+            onClick={() => void loadInitialView({ bypassCache: true })}
             disabled={loading || actionBusy}
             size="xs"
           >
@@ -706,6 +988,8 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
               node={leftUi}
               onAction={handleAction}
               onConfirm={handleDeclarativeConfirm}
+              onLoadDeferred={handleLoadDeferred}
+              onUploadFiles={handleUploadFiles}
             />
           </aside>
         )}
@@ -725,9 +1009,11 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
             )}
 
             {loading ? (
-              <div className="surface border p-10 flex flex-col items-center justify-center gap-3 text-xs text-muted">
-                <Sparkles className="h-6 w-6 text-primary animate-pulse" />
-                <span>{tx('extAppView.loading', { title })}</span>
+              <div className="surface border p-5" data-testid="ext-app-loading-skeleton">
+                <ViewSkeleton
+                  hint={resolveSlotSkeletonHint(appId, 'center', lastCenterCallRef.current.params)}
+                  title={title}
+                />
               </div>
             ) : centerUi ? (
               <div
@@ -739,6 +1025,8 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                   node={centerUi}
                   onAction={handleAction}
                   onConfirm={handleDeclarativeConfirm}
+                  onLoadDeferred={handleLoadDeferred}
+                  onUploadFiles={handleUploadFiles}
                 />
               </div>
             ) : (
@@ -810,15 +1098,16 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
             </div>
             <div className="flex-1 overflow-y-auto p-3">
               {rightLoading ? (
-                <div className="py-8 flex items-center justify-center gap-2 text-xs text-muted">
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
-                  <span>{tx('extAppView.loading_2')}</span>
+                <div className="py-2" data-testid="ext-right-loading-skeleton">
+                  <ViewSkeleton hint={resolveSlotSkeletonHint(appId, 'right')} />
                 </div>
               ) : rightUi ? (
                 <DeclarativeRenderer
                   node={rightUi}
                   onAction={handleAction}
                   onConfirm={handleDeclarativeConfirm}
+                  onLoadDeferred={handleLoadDeferred}
+                  onUploadFiles={handleUploadFiles}
                 />
               ) : (
                 <div className="text-xs text-muted">

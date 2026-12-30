@@ -74,6 +74,11 @@ KNOWN_SSE_DOORS: dict[str, dict[str, Any]] = {
             "error",
             "guide",
             "access_revoked",
+            "session_revoked",
+            "token_expired",
+            "stream_reconnect",
+            "tool_activity",
+            "usage",
         ],
         "frameKeys": [
             "id",
@@ -125,8 +130,13 @@ KNOWN_SSE_DOORS: dict[str, dict[str, Any]] = {
             "conversation.message_delivered",
             "hub.message_delivered",
             "state_changed",
+            "access_revoked",
+            "session_revoked",
+            "stream_revoked",
+            "token_expired",
+            "stream_reconnect",
         ],
-        "frameKeys": ["id", "event_id", "tenant_id", "user_id", "actor", "timestamp", "scope", "action", "type", "data"],
+        "frameKeys": ["id", "event_id", "tenant_id", "user_id", "actor", "timestamp", "scope", "action", "type", "reason", "data"],
     },
     "/v1/events/admin/stream": {
         "serverEvents": ["connected", "state_changed"],
@@ -144,6 +154,11 @@ KNOWN_SSE_DOORS: dict[str, dict[str, Any]] = {
             "marathon_paused",
             "superseded",
             "error",
+            "access_revoked",
+            "session_revoked",
+            "stream_revoked",
+            "token_expired",
+            "stream_reconnect",
         ],
         "frameKeys": ["type", "task_id", "req_id", "tool", "args", "mode", "stopped", "late", "text", "error", "reason"],
     },
@@ -209,6 +224,18 @@ CANONICAL_ENUMS: dict[str, list[str]] = {
     ],
     "conversation_update_reason": ["user_patch", "auto_title"],
     "access_revoked_reason": ["access_revoked", "conversation_deleted"],
+    "sse_control_event": [
+        "access_revoked",
+        "session_revoked",
+        "stream_revoked",
+        "token_expired",
+        "stream_reconnect",
+    ],
+    "stream_reconnect_reason": [
+        "revocation_check_failed",
+        "cursor_expired",
+        "queue_overflow",
+    ],
     "realtime_stream_event": [
         "user_message",
         "status",
@@ -223,6 +250,11 @@ CANONICAL_ENUMS: dict[str, list[str]] = {
         "error",
         "guide",
         "access_revoked",
+        "session_revoked",
+        "token_expired",
+        "stream_reconnect",
+        "tool_activity",
+        "usage",
     ],
 }
 
@@ -497,7 +529,46 @@ def main() -> int:
     ast_responses = json.loads(ast_path.read_text(encoding="utf-8")) if ast_path.exists() else None
     sse_ws_schemas = json.loads(sse_path.read_text(encoding="utf-8")) if sse_path.exists() else None
 
+    existing_snapshot = (
+        json.loads(dst_path.read_text(encoding="utf-8"))
+        if dst_path.exists() and (ast_responses is None or sse_ws_schemas is None)
+        else None
+    )
+
     snapshot = build_snapshot(raw, ast_responses=ast_responses, sse_ws_schemas=sse_ws_schemas)
+
+    if isinstance(existing_snapshot, dict):
+        if sse_ws_schemas is None and not snapshot.get("busEvents"):
+            prev_bus = existing_snapshot.get("busEvents")
+            if isinstance(prev_bus, list) and prev_bus:
+                snapshot["busEvents"] = list(prev_bus)
+        if ast_responses is None:
+            prev_routes = existing_snapshot.get("routes") or {}
+            ops_with_schema = 0
+            for norm, entry in (snapshot.get("routes") or {}).items():
+                prev_ops = (prev_routes.get(norm) or {}).get("operations") or {}
+                for mu, op_info in (entry.get("operations") or {}).items():
+                    prev_op = prev_ops.get(mu)
+                    if isinstance(prev_op, dict):
+                        prev_rs = prev_op.get("responseSchema") or {}
+                        prev_props = prev_rs.get("properties") or []
+                        if prev_props:
+                            cur_rs = op_info.setdefault(
+                                "responseSchema",
+                                {
+                                    "properties": [],
+                                    "contentTypes": list(prev_rs.get("contentTypes") or ["application/json"]),
+                                },
+                            )
+                            cur_rs["properties"] = sorted(
+                                set(cur_rs.get("properties") or []).union(prev_props)
+                            )
+                        if "errorStatuses" not in op_info and prev_op.get("errorStatuses"):
+                            op_info["errorStatuses"] = list(prev_op["errorStatuses"])
+                    if (op_info.get("responseSchema") or {}).get("properties"):
+                        ops_with_schema += 1
+            snapshot["stats"]["operationsWithResponseSchema"] = ops_with_schema
+
     dst_path.parent.mkdir(parents=True, exist_ok=True)
     dst_path.write_text(json.dumps(snapshot, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(
