@@ -141,47 +141,139 @@
 
 /* Status dots (status is always dot + regular text, never low-contrast colored text) */
 
-/* Design-language scrollbar invariant:
-   Vertical scrollbars are NEVER visible anywhere;
-   horizontal scrollbars appear automatically only on horizontal overflow. */
-* {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+/* Imperal thin macOS-style auto scrollbars:
+   - 100% native OS scrolling (no synthetic smoothing, no layout shift, no padding/margin changes).
+   - Auto-revealed on scroll (`data-imp-scrolling="true"`) and on thumb hover/drag across ALL surfaces.
+   - Styled with Imperal dark & light surface tokens; overrides ui-kit's hidden vertical scrollbar rules. */
+:root,
+:root[data-theme="dark"],
+[data-theme="dark"] {
+  --imp-sb-thumb: rgba(255, 255, 255, 0.24);
+  --imp-sb-thumb-hover: rgba(255, 255, 255, 0.42);
+  --imp-sb-thumb-active: rgba(255, 255, 255, 0.56);
 }
 
-::-webkit-scrollbar {
-  width: 0;
-  height: 6px;
+:root[data-theme="light"],
+[data-theme="light"] {
+  --imp-sb-thumb: rgba(15, 23, 42, 0.22);
+  --imp-sb-thumb-hover: rgba(15, 23, 42, 0.38);
+  --imp-sb-thumb-active: rgba(15, 23, 42, 0.52);
 }
 
-::-webkit-scrollbar:vertical {
-  display: none;
-  width: 0;
+/* Reset ui-kit's `scrollbar-width: none` back to `auto` so WebKit & Chromium 121+ (WebView2)
+   render our custom 5px rounded ::-webkit-scrollbar rules instead of ignoring them. */
+*,
+.imp-ws-app,
+.imp-ws-app *,
+.imp-ws-composer-wrap,
+.imp-ws-composer-wrap *,
+.imp-ws-modal-backdrop,
+.imp-ws-modal-backdrop * {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
 }
 
-::-webkit-scrollbar-track {
+/* Standards-only fallback for engines without ::-webkit-scrollbar (e.g. Firefox). */
+@supports not selector(::-webkit-scrollbar) {
+  *,
+  .imp-ws-app,
+  .imp-ws-app *,
+  .imp-ws-composer-wrap,
+  .imp-ws-composer-wrap *,
+  .imp-ws-modal-backdrop,
+  .imp-ws-modal-backdrop * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  *[data-imp-scrolling="true"],
+  .imp-ws-app[data-imp-scrolling="true"],
+  .imp-ws-app *[data-imp-scrolling="true"],
+  .imp-ws-composer-wrap[data-imp-scrolling="true"],
+  .imp-ws-composer-wrap *[data-imp-scrolling="true"],
+  .imp-ws-modal-backdrop[data-imp-scrolling="true"],
+  .imp-ws-modal-backdrop *[data-imp-scrolling="true"] {
+    scrollbar-color: var(--imp-sb-thumb) transparent;
+  }
+}
+
+::-webkit-scrollbar,
+.imp-ws-app::-webkit-scrollbar,
+.imp-ws-app ::-webkit-scrollbar,
+.imp-ws-composer-wrap::-webkit-scrollbar,
+.imp-ws-composer-wrap ::-webkit-scrollbar,
+.imp-ws-modal-backdrop::-webkit-scrollbar,
+.imp-ws-modal-backdrop ::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
   background: transparent;
 }
 
-::-webkit-scrollbar-thumb {
-  background: var(--imp-color-border);
+::-webkit-scrollbar:vertical,
+.imp-ws-app::-webkit-scrollbar:vertical,
+.imp-ws-app ::-webkit-scrollbar:vertical,
+.imp-ws-composer-wrap::-webkit-scrollbar:vertical,
+.imp-ws-composer-wrap ::-webkit-scrollbar:vertical,
+.imp-ws-modal-backdrop::-webkit-scrollbar:vertical,
+.imp-ws-modal-backdrop ::-webkit-scrollbar:vertical {
+  display: block;
+  width: 5px;
+}
+
+::-webkit-scrollbar:horizontal,
+.imp-ws-app::-webkit-scrollbar:horizontal,
+.imp-ws-app ::-webkit-scrollbar:horizontal,
+.imp-ws-composer-wrap::-webkit-scrollbar:horizontal,
+.imp-ws-composer-wrap ::-webkit-scrollbar:horizontal,
+.imp-ws-modal-backdrop::-webkit-scrollbar:horizontal,
+.imp-ws-modal-backdrop ::-webkit-scrollbar:horizontal {
+  display: block;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track,
+.imp-ws-app ::-webkit-scrollbar-track,
+.imp-ws-app ::-webkit-scrollbar-track:horizontal,
+.imp-ws-composer-wrap ::-webkit-scrollbar-track,
+.imp-ws-modal-backdrop ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb,
+.imp-ws-app ::-webkit-scrollbar-thumb,
+.imp-ws-app ::-webkit-scrollbar-thumb:horizontal,
+.imp-ws-composer-wrap ::-webkit-scrollbar-thumb,
+.imp-ws-modal-backdrop ::-webkit-scrollbar-thumb {
+  background-color: transparent;
   border-radius: 9999px;
+  transition: background-color 180ms ease;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: var(--imp-color-border-strong);
+[data-imp-scrolling="true"]::-webkit-scrollbar-thumb,
+.imp-ws-app [data-imp-scrolling="true"]::-webkit-scrollbar-thumb,
+.imp-ws-composer-wrap [data-imp-scrolling="true"]::-webkit-scrollbar-thumb,
+.imp-ws-modal-backdrop [data-imp-scrolling="true"]::-webkit-scrollbar-thumb {
+  background-color: var(--imp-sb-thumb);
 }
 
-::-webkit-scrollbar-corner {
+::-webkit-scrollbar-thumb:hover,
+.imp-ws-app ::-webkit-scrollbar-thumb:hover,
+.imp-ws-app ::-webkit-scrollbar-thumb:horizontal:hover,
+.imp-ws-composer-wrap ::-webkit-scrollbar-thumb:hover,
+.imp-ws-modal-backdrop ::-webkit-scrollbar-thumb:hover {
+  background-color: var(--imp-sb-thumb-hover);
+}
+
+::-webkit-scrollbar-thumb:active,
+.imp-ws-app ::-webkit-scrollbar-thumb:active,
+.imp-ws-composer-wrap ::-webkit-scrollbar-thumb:active,
+.imp-ws-modal-backdrop ::-webkit-scrollbar-thumb:active {
+  background-color: var(--imp-sb-thumb-active);
+}
+
+::-webkit-scrollbar-corner,
+.imp-ws-app ::-webkit-scrollbar-corner {
   background: transparent;
-}
-
-/* Horizontal-only auto scrollbars (e.g. wide tables & code blocks) */
-.overflow-x-auto,
-pre,
-.chatCodePre {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -191,22 +283,6 @@ pre,
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
-}
-
-/* Never show vertical scrollbar inside the workspace left sidebar */
-[data-testid="workspace-shell-sidebar"],
-[data-testid="workspace-shell-sidebar"] .imp-ws-sidebar-inner,
-[data-testid="workspace-shell-sidebar"] .imp-ws-sidebar-scroll {
-  scrollbar-width: none !important;
-  -ms-overflow-style: none !important;
-}
-
-[data-testid="workspace-shell-sidebar"]::-webkit-scrollbar,
-[data-testid="workspace-shell-sidebar"] .imp-ws-sidebar-inner::-webkit-scrollbar,
-[data-testid="workspace-shell-sidebar"] .imp-ws-sidebar-scroll::-webkit-scrollbar {
-  display: none !important;
-  width: 0 !important;
-  height: 0 !important;
 }
 
 /* Port 4173 composer Mode/Model button display logic:

@@ -913,6 +913,16 @@ async fn current_access_token(gateway_url: &str, force_refresh: bool) -> Result<
     Ok(tok)
 }
 
+/// Force a proactive credential refresh via the single token holder (`keychain.rs`)
+/// without exposing the access secret outside `gateway.rs` (preserves `single_token_path.rs`).
+pub async fn force_refresh_session(gateway_url: Option<&str>) -> Result<(), String> {
+    let gw = resolve_gateway_url(gateway_url).await;
+    current_access_token(&gw, true)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// Send an authenticated request to `gateway_url` with automatic 401 refresh + single retry.
 ///
 /// Zero-Trust invariant: on HTTP 401, forces a refresh. If that refresh fails transiently

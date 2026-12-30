@@ -10,7 +10,7 @@
       "sse": 6,
       "websocket": 1
     },
-    "operationsWithResponseSchema": 305
+    "operationsWithResponseSchema": 343
   },
   "enums": {
     "voice_reply_mode": [
@@ -133,20 +133,27 @@
     ]
   },
   "busEvents": [
-    "audit",
+    "agent.m1",
+    "automation.r1.e1",
+    "billing.buy_tokens",
+    "billing.cancel_subscription",
     "billing.card_verified",
+    "billing.change_plan",
     "billing.dispute",
+    "billing.downgrade_plan",
     "billing.payment_failed",
+    "billing.renew_subscription",
+    "billing.resume_subscription",
     "billing.subscription_active",
     "billing.topup",
-    "default",
-    "extension",
-    "hub",
-    "role",
-    "system",
-    "task",
-    "tenant_id",
-    "user"
+    "billing.upgrade_plan",
+    "notification.bell",
+    "notification.fanout",
+    "notification.low_balance",
+    "notification.prefs",
+    "notification.push_devices",
+    "notification.router",
+    "notification.security_bell"
   ],
   "routes": {
     "/api/v1/signals/emit": {
@@ -205,9 +212,7 @@
             "200"
           ],
           "responseSchema": {
-            "properties": [
-              "status"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -229,9 +234,7 @@
             "200"
           ],
           "responseSchema": {
-            "properties": [
-              "status_code"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -390,7 +393,11 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "app_id",
+              "total_actions",
+              "users"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -664,7 +671,12 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "app_id",
+              "developer_id",
+              "git_url",
+              "status"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -1193,7 +1205,15 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "_fallback",
+              "agency_id",
+              "created_at",
+              "display_name",
+              "domain",
+              "settings",
+              "theme"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -1374,7 +1394,13 @@
           ],
           "responseSchema": {
             "properties": [
+              "device_id",
+              "host",
+              "label",
               "last_id",
+              "machine_id",
+              "project_id",
+              "registered",
               "session_id",
               "task_id"
             ],
@@ -1403,7 +1429,9 @@
             "200"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "sessions"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -1447,11 +1475,21 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "label",
+              "last_id",
+              "project_id",
+              "registered",
+              "session_id",
+              "task_id"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            402
+          ],
           "doorType": "rest"
         }
       }
@@ -1542,11 +1580,16 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "released"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            403
+          ],
           "doorType": "rest"
         },
         "POST": {
@@ -1571,6 +1614,10 @@
               "application/json"
             ]
           },
+          "errorStatuses": [
+            403,
+            422
+          ],
           "doorType": "rest"
         }
       }
@@ -1637,6 +1684,12 @@
               "application/json"
             ]
           },
+          "errorStatuses": [
+            403,
+            422,
+            429,
+            503
+          ],
           "doorType": "rest"
         }
       }
@@ -1660,6 +1713,12 @@
               "application/json"
             ]
           },
+          "errorStatuses": [
+            403,
+            422,
+            429,
+            503
+          ],
           "doorType": "rest"
         }
       }
@@ -1698,6 +1757,12 @@
               "application/json"
             ]
           },
+          "errorStatuses": [
+            400,
+            403,
+            422,
+            503
+          ],
           "doorType": "rest"
         }
       }
@@ -1728,6 +1793,10 @@
               "application/json"
             ]
           },
+          "errorStatuses": [
+            400,
+            403
+          ],
           "doorType": "rest"
         },
         "PATCH": {
@@ -1753,6 +1822,11 @@
               "application/json"
             ]
           },
+          "errorStatuses": [
+            400,
+            403,
+            422
+          ],
           "doorType": "rest"
         }
       }
@@ -1781,7 +1855,9 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "ok"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -1804,11 +1880,18 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "attach",
+              "label",
+              "requested_mode"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            403
+          ],
           "doorType": "rest"
         }
       }
@@ -1844,6 +1927,10 @@
               "application/json"
             ]
           },
+          "errorStatuses": [
+            403,
+            409
+          ],
           "doorType": "rest"
         }
       }
@@ -1863,11 +1950,17 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "session_id",
+              "state"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            403
+          ],
           "doorType": "rest"
         },
         "PUT": {
@@ -1886,11 +1979,18 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "session_id",
+              "state"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            403,
+            422
+          ],
           "doorType": "rest"
         }
       }
@@ -1951,10 +2051,7 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "headers",
-              "media_type"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -1962,6 +2059,7 @@
           "errorStatuses": [
             400,
             403,
+            404,
             429
           ],
           "doorType": "sse",
@@ -2008,7 +2106,12 @@
           ],
           "responseSchema": {
             "properties": [
+              "folded_seq",
+              "incremental",
+              "last_seq",
               "messages",
+              "owner_id",
+              "usage",
               "working_model"
             ],
             "contentTypes": [
@@ -2016,7 +2119,8 @@
             ]
           },
           "errorStatuses": [
-            403
+            403,
+            404
           ],
           "doorType": "rest"
         }
@@ -2046,7 +2150,9 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "ok"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -2084,11 +2190,22 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "context_source",
+              "delivery",
+              "iid",
+              "ok",
+              "session_id",
+              "status",
+              "task_id"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            403
+          ],
           "doorType": "rest"
         }
       }
@@ -2106,7 +2223,14 @@
             "200"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "age_s",
+              "building",
+              "built_at",
+              "fresh",
+              "ok",
+              "version"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -2731,7 +2855,17 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "app_version",
+              "client_kind",
+              "created_at",
+              "device_name",
+              "expires_in",
+              "ip",
+              "os_name",
+              "os_version",
+              "status"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -2980,7 +3114,6 @@
               "access_token",
               "expires_in",
               "refresh_token",
-              "status_code",
               "token_type"
             ],
             "contentTypes": [
@@ -3021,9 +3154,7 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "status_code"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -3057,9 +3188,7 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "status_code"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -3096,9 +3225,7 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "status_code"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -3278,15 +3405,16 @@
             "properties": [
               "access_token",
               "expires_in",
-              "headers",
               "refresh_token",
-              "status_code",
               "token_type"
             ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            503
+          ],
           "doorType": "rest"
         }
       }
@@ -3470,7 +3598,13 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "created_at",
+              "device_name",
+              "has_device_key",
+              "key_kind",
+              "public_key"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -3502,11 +3636,15 @@
           ],
           "responseSchema": {
             "properties": [
+              "created_at",
+              "device_name",
               "expires_in",
+              "has_device_key",
+              "key_kind",
               "message",
               "pending_id",
-              "status",
-              "status_code"
+              "public_key",
+              "status"
             ],
             "contentTypes": [
               "application/json"
@@ -3556,7 +3694,15 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "client_kind",
+              "created_at",
+              "device_name",
+              "expires_in",
+              "key_kind",
+              "pending_id",
+              "public_key"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -3590,6 +3736,11 @@
           ],
           "responseSchema": {
             "properties": [
+              "created_at",
+              "device_name",
+              "has_device_key",
+              "key_kind",
+              "public_key",
               "status"
             ],
             "contentTypes": [
@@ -4497,7 +4648,9 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "status"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -5070,11 +5223,18 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "status"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            400,
+            404,
+            409
+          ],
           "doorType": "rest"
         }
       }
@@ -5093,11 +5253,17 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "status"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            400,
+            404
+          ],
           "doorType": "rest"
         }
       }
@@ -5261,7 +5427,9 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "status"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -5288,6 +5456,12 @@
               "application/json"
             ]
           },
+          "errorStatuses": [
+            400,
+            402,
+            409,
+            500
+          ],
           "doorType": "rest"
         }
       }
@@ -5801,10 +5975,7 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "headers",
-              "media_type"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -5987,9 +6158,12 @@
           ],
           "responseSchema": {
             "properties": [
+              "access",
               "members",
               "my_role",
               "owner_id",
+              "owner_label",
+              "participants",
               "project_id"
             ],
             "contentTypes": [
@@ -6018,7 +6192,12 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "can_write",
+              "notes",
+              "owner_id",
+              "project_id"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -6044,7 +6223,11 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "note",
+              "owner_id",
+              "project_id"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -6068,11 +6251,20 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "deleted",
+              "note_id",
+              "ok",
+              "project_id"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            403,
+            404
+          ],
           "doorType": "rest"
         },
         "PATCH": {
@@ -6092,11 +6284,20 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "note",
+              "owner_id",
+              "project_id"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            400,
+            403,
+            404
+          ],
           "doorType": "rest"
         }
       }
@@ -6116,7 +6317,12 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "owner_id",
+              "project_id",
+              "read_only",
+              "repos"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -6140,11 +6346,18 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "owner_id",
+              "project_id",
+              "repo"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            403
+          ],
           "doorType": "rest"
         }
       }
@@ -6163,11 +6376,19 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "ok",
+              "project_id",
+              "repo_key",
+              "unbound"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            403
+          ],
           "doorType": "rest"
         }
       }
@@ -6319,10 +6540,7 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "headers",
-              "media_type"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -6396,6 +6614,7 @@
             "properties": [
               "confirmations",
               "count",
+              "owner_id",
               "user_id"
             ],
             "contentTypes": [
@@ -6421,7 +6640,9 @@
           ],
           "responseSchema": {
             "properties": [
-              "confirmation_id"
+              "access",
+              "confirmation_id",
+              "owner_id"
             ],
             "contentTypes": [
               "application/json"
@@ -6451,8 +6672,11 @@
           "responseSchema": {
             "properties": [
               "confirmation_id",
+              "decided_by",
+              "owner_id",
               "status",
-              "structured_injected"
+              "structured_injected",
+              "warning"
             ],
             "contentTypes": [
               "application/json"
@@ -6564,8 +6788,15 @@
           "responseSchema": {
             "properties": [
               "confirmation_id",
+              "conversation_id",
+              "decided_by",
               "decision",
-              "status"
+              "delivered_to",
+              "owner_id",
+              "refused",
+              "session_id",
+              "status",
+              "steer_iid"
             ],
             "contentTypes": [
               "application/json"
@@ -6598,6 +6829,8 @@
           "responseSchema": {
             "properties": [
               "confirmation_id",
+              "decided_by",
+              "owner_id",
               "status"
             ],
             "contentTypes": [
@@ -6862,8 +7095,7 @@
             "properties": [
               "dropped",
               "error",
-              "ok",
-              "status_code"
+              "ok"
             ],
             "contentTypes": [
               "application/json"
@@ -6889,12 +7121,15 @@
           ],
           "responseSchema": {
             "properties": [
+              "access",
               "active_id",
               "active_terminal_id",
               "conversations",
               "count",
               "my_role",
-              "owner_id"
+              "owner_id",
+              "permissions",
+              "via"
             ],
             "contentTypes": [
               "application/json"
@@ -6924,12 +7159,16 @@
           "responseSchema": {
             "properties": [
               "active_id",
-              "conversation"
+              "conversation",
+              "owner_id"
             ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            422
+          ],
           "doorType": "rest"
         }
       }
@@ -6979,6 +7218,7 @@
               "active_id",
               "deleted",
               "new_active_id",
+              "owner_id",
               "was_active"
             ],
             "contentTypes": [
@@ -6986,6 +7226,7 @@
             ]
           },
           "errorStatuses": [
+            403,
             404
           ],
           "doorType": "rest"
@@ -7083,8 +7324,17 @@
           ],
           "responseSchema": {
             "properties": [
+              "actor_id",
+              "client_msg_id",
               "conversation_id",
-              "status_code"
+              "delivered",
+              "kind",
+              "ok",
+              "owner_id",
+              "seq",
+              "status",
+              "surface",
+              "turn_id"
             ],
             "contentTypes": [
               "application/json"
@@ -7112,16 +7362,12 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "headers",
-              "media_type"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
           },
           "errorStatuses": [
-            403,
             404,
             429,
             503
@@ -7182,11 +7428,19 @@
           ],
           "responseSchema": {
             "properties": [
+              "access",
               "conversation",
               "count",
               "has_more",
+              "last_seq",
               "messages",
-              "next_before_seq"
+              "my_role",
+              "next_before_seq",
+              "owner_id",
+              "participants",
+              "permissions",
+              "session_usage",
+              "via"
             ],
             "contentTypes": [
               "application/json"
@@ -7227,7 +7481,15 @@
           ],
           "responseSchema": {
             "properties": [
-              "status_code"
+              "actor_id",
+              "client_msg_id",
+              "conversation_id",
+              "delivered",
+              "kind",
+              "owner_id",
+              "seq",
+              "status",
+              "surface"
             ],
             "contentTypes": [
               "application/json"
@@ -7842,10 +8104,7 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "headers",
-              "media_type"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -7944,10 +8203,7 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "headers",
-              "media_type"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -8034,14 +8290,6 @@
       "deps": [],
       "operations": {
         "GET": {
-          "responseSchema": {
-            "properties": [
-              "status"
-            ],
-            "contentTypes": [
-              "application/json"
-            ]
-          },
           "doorType": "rest"
         }
       }
@@ -8136,10 +8384,7 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "error",
-              "status"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -8284,10 +8529,7 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "headers",
-              "media_type"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -8311,7 +8553,10 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "my_role",
+              "permissions"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -8325,7 +8570,10 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "owner_id",
+              "status"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -8397,7 +8645,10 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "my_role",
+              "permissions"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -8566,7 +8817,11 @@
               "age_s",
               "building",
               "built_at",
+              "counts",
+              "first",
               "fresh",
+              "links",
+              "nodes",
               "ok",
               "version"
             ],
@@ -8925,7 +9180,12 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "action",
+              "destructive",
+              "read",
+              "write"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -8983,7 +9243,17 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "action",
+              "byollm_frame",
+              "byollm_turn_min",
+              "credits_per_dollar",
+              "grace_cap",
+              "low_warn_threshold",
+              "markup",
+              "mcp_frame",
+              "min_charge"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -9052,11 +9322,16 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "timezone"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            422
+          ],
           "doorType": "rest"
         }
       }
@@ -9080,6 +9355,9 @@
               "application/json"
             ]
           },
+          "errorStatuses": [
+            422
+          ],
           "doorType": "rest"
         }
       }
@@ -9098,11 +9376,16 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "timezone"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            422
+          ],
           "doorType": "rest"
         }
       }
@@ -9126,6 +9409,9 @@
               "application/json"
             ]
           },
+          "errorStatuses": [
+            404
+          ],
           "doorType": "rest"
         }
       }
@@ -9470,7 +9756,8 @@
           ],
           "responseSchema": {
             "properties": [
-              "action"
+              "action",
+              "byollm"
             ],
             "contentTypes": [
               "application/json"
@@ -9522,7 +9809,19 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "account",
+              "balance",
+              "configured",
+              "enabled",
+              "mode",
+              "publishable_key_masked",
+              "recent_payments",
+              "secret_key_masked",
+              "source",
+              "webhook",
+              "webhook_secret_set"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -9546,11 +9845,23 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "mode",
+              "ok",
+              "publishable_key_masked",
+              "secret_key_masked",
+              "source",
+              "updated_by",
+              "webhook_secret_set"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            400,
+            503
+          ],
           "doorType": "rest"
         }
       }
@@ -9806,7 +10117,8 @@
             "properties": [
               "error",
               "function",
-              "models"
+              "models",
+              "voices"
             ],
             "contentTypes": [
               "application/json"
@@ -9830,7 +10142,10 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "speechify",
+              "stt"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -9880,7 +10195,9 @@
           ],
           "responseSchema": {
             "properties": [
-              "action"
+              "action",
+              "speak",
+              "stt"
             ],
             "contentTypes": [
               "application/json"
@@ -10297,7 +10614,9 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "payment_expiry_dry_run"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -10337,7 +10656,12 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "conversation_id",
+              "ext_id",
+              "ok",
+              "user_id"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -10528,7 +10852,10 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "sessions",
+              "user_id"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -10563,9 +10890,7 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "status_code"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -11331,7 +11656,10 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "default_html_preview",
+              "default_text_preview"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -11847,9 +12175,7 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "media_type"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -12472,11 +12798,7 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "headers",
-              "media_type",
-              "status_code"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json",
               "image/svg+xml"
@@ -12620,9 +12942,7 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "all_categories"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -12912,7 +13232,11 @@
             "200"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "places_available",
+              "tabs",
+              "telegram_linked"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -12936,7 +13260,11 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "places_available",
+              "tabs",
+              "telegram_linked"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -12961,7 +13289,11 @@
             "200"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "places_available",
+              "tabs",
+              "telegram_linked"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -13636,10 +13968,15 @@
       "operations": {
         "GET": {
           "responseCodes": [
-            "200"
+            "200",
+            "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "access",
+              "owner_id",
+              "read_only"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -13702,8 +14039,11 @@
           ],
           "responseSchema": {
             "properties": [
+              "access",
               "endpoints",
               "links",
+              "owner_id",
+              "read_only",
               "repos",
               "schemas"
             ],
@@ -13839,7 +14179,10 @@
           ],
           "responseSchema": {
             "properties": [
+              "access",
               "machines",
+              "owner_id",
+              "read_only",
               "repos"
             ],
             "contentTypes": [
@@ -13865,6 +14208,9 @@
           ],
           "responseSchema": {
             "properties": [
+              "access",
+              "owner_id",
+              "read_only",
               "semantic"
             ],
             "contentTypes": [
@@ -13998,11 +14344,15 @@
       "operations": {
         "GET": {
           "responseCodes": [
-            "200"
+            "200",
+            "422"
           ],
           "responseSchema": {
             "properties": [
-              "facts"
+              "access",
+              "facts",
+              "owner_id",
+              "read_only"
             ],
             "contentTypes": [
               "application/json"
@@ -14196,9 +14546,11 @@
           "responseSchema": {
             "properties": [
               "hold",
+              "late_findings",
               "marks",
               "open",
-              "reason"
+              "reason",
+              "recorded"
             ],
             "contentTypes": [
               "application/json"
@@ -14237,8 +14589,11 @@
           ],
           "responseSchema": {
             "properties": [
+              "confirm_code",
+              "confirmed",
               "decision",
               "level",
+              "saw",
               "why"
             ],
             "contentTypes": [
@@ -14358,7 +14713,10 @@
           ],
           "responseSchema": {
             "properties": [
+              "access",
               "map",
+              "owner_id",
+              "read_only",
               "repo_key"
             ],
             "contentTypes": [
@@ -14384,7 +14742,12 @@
             "200"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "default_agent_policy",
+              "default_share_policy",
+              "updated_at",
+              "user_id"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -14406,11 +14769,20 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "default_agent_policy",
+              "default_share_policy",
+              "updated_at",
+              "user_id"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            400,
+            422
+          ],
           "doorType": "rest"
         },
         "PUT": {
@@ -14428,11 +14800,20 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "default_agent_policy",
+              "default_share_policy",
+              "updated_at",
+              "user_id"
+            ],
             "contentTypes": [
               "application/json"
             ]
           },
+          "errorStatuses": [
+            400,
+            422
+          ],
           "doorType": "rest"
         }
       }
@@ -14470,7 +14851,10 @@
           ],
           "responseSchema": {
             "properties": [
+              "access",
               "entries",
+              "owner_id",
+              "read_only",
               "repo_key",
               "version"
             ],
@@ -14525,6 +14909,9 @@
           ],
           "responseSchema": {
             "properties": [
+              "access",
+              "owner_id",
+              "read_only",
               "repos"
             ],
             "contentTypes": [
@@ -14549,7 +14936,14 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "caches_dropped",
+              "deleted",
+              "ok",
+              "repo_key",
+              "stopped_sessions",
+              "unbound_projects"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -14600,6 +14994,9 @@
               "application/json"
             ]
           },
+          "errorStatuses": [
+            400
+          ],
           "doorType": "rest"
         }
       }
@@ -14684,14 +15081,6 @@
       "deps": [],
       "operations": {
         "GET": {
-          "responseSchema": {
-            "properties": [
-              "headers"
-            ],
-            "contentTypes": [
-              "application/json"
-            ]
-          },
           "doorType": "rest"
         }
       }
@@ -14727,7 +15116,14 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "ok",
+              "owner_id",
+              "participants",
+              "resource_id",
+              "resource_type",
+              "ttl_seconds"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -14750,7 +15146,12 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "owner_id",
+              "participants",
+              "resource_id",
+              "resource_type"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -14775,6 +15176,8 @@
           ],
           "responseSchema": {
             "properties": [
+              "access",
+              "owner_id",
               "sources"
             ],
             "contentTypes": [
@@ -14908,10 +15311,7 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "headers",
-              "media_type"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -14954,6 +15354,7 @@
           "responseSchema": {
             "properties": [
               "entries",
+              "owner_id",
               "parent",
               "path"
             ],
@@ -15165,7 +15566,10 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "cascaded_count",
+              "ext_cascaded"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -15225,7 +15629,19 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "action",
+              "created_at",
+              "description",
+              "display_name",
+              "id",
+              "is_system",
+              "name",
+              "resource",
+              "source",
+              "source_id",
+              "tenant_id"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -15251,7 +15667,9 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "denied_recent"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -15307,7 +15725,19 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "action",
+              "created_at",
+              "description",
+              "display_name",
+              "id",
+              "is_system",
+              "name",
+              "resource",
+              "source",
+              "source_id",
+              "tenant_id"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -15407,7 +15837,9 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "ok"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -15463,7 +15895,9 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "ok"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -15561,6 +15995,7 @@
             ]
           },
           "errorStatuses": [
+            403,
             404,
             422
           ],
@@ -15638,7 +16073,9 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "share"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -15661,7 +16098,9 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "share"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -16209,6 +16648,11 @@
               "application/json"
             ]
           },
+          "errorStatuses": [
+            403,
+            404,
+            422
+          ],
           "doorType": "rest"
         }
       }
@@ -16235,6 +16679,12 @@
               "application/json"
             ]
           },
+          "errorStatuses": [
+            403,
+            404,
+            422,
+            429
+          ],
           "doorType": "rest"
         }
       }
@@ -16260,6 +16710,7 @@
               "message",
               "redis_purge",
               "rows_removed",
+              "subscription_cancelled",
               "vault_dropped"
             ],
             "contentTypes": [
@@ -16267,6 +16718,7 @@
             ]
           },
           "errorStatuses": [
+            403,
             404
           ],
           "doorType": "rest"
@@ -16366,7 +16818,14 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [],
+            "properties": [
+              "disabled_count",
+              "extensions",
+              "role",
+              "tenant_id",
+              "total",
+              "user_id"
+            ],
             "contentTypes": [
               "application/json"
             ]
@@ -16635,9 +17094,7 @@
             "422"
           ],
           "responseSchema": {
-            "properties": [
-              "media_type"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]
@@ -16755,9 +17212,7 @@
             "200"
           ],
           "responseSchema": {
-            "properties": [
-              "status_code"
-            ],
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]

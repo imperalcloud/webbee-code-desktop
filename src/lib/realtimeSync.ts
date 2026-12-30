@@ -628,8 +628,11 @@ export class RealtimeSyncController {
       payload.event_id ?? null
     );
 
-    if (action === 'conversation.deleted' && cid && cid === this.activeConversationId) {
-      await this.deactivateRevokedConversation(cid, 'conversation_deleted', false);
+    if (action === 'conversation.deleted' && cid) {
+      await localDb.deleteConversation(cid).catch(() => false);
+      if (cid === this.activeConversationId) {
+        await this.deactivateRevokedConversation(cid, 'conversation_deleted', false);
+      }
     }
 
     await this.refreshConversationsFromDb();

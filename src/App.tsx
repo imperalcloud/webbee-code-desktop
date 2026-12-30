@@ -350,9 +350,9 @@ export function App() {
           imperal_id: 'imp_u_preview',
           email: 'preview@imperal.io',
           nickname: 'Webbee Preview',
-          plan: 'pro',
+          plan: 'vault_1gb',
           plan_status: 'active',
-          balance_tokens: 1250000,
+          balance_tokens: 23000,
         }
       : null
   );
@@ -447,11 +447,11 @@ export function App() {
   const [wallet, setWallet] = useState<DesktopWalletSummary | null>(() =>
     isPreviewAuthenticated
       ? {
-          balance: 1250000,
-          plan: 'pro',
+          balance: 23000,
+          plan: 'vault_1gb',
           status: 'active',
-          cap: 2000000,
-          included_tokens: 1000000,
+          cap: 0,
+          included_tokens: 20000,
         }
       : null
   );

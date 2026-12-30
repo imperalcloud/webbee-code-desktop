@@ -5,14 +5,18 @@ import {
   applyPendingRoutineOverlays,
   clearLocalMutations,
   enqueueLocalMutation,
+  getDeletedConversationTombstones,
   isConversationCreateTracked,
   listLocalMutations,
   makeLocalRoutineId,
+  pruneConfirmedAbsentTombstones,
   recordExternalPromotion,
   setLocalMutationOwner,
   startLocalMutationWorker,
   subscribeIdPromotions,
+  subscribeLocalMutations,
   subscribeMutationRejections,
+  syncLocalMutationsFromStorage,
   triggerLocalMutationDrain,
   waitForConversationPromoted,
   type LocalMutationIdPromotion,
@@ -515,7 +519,7 @@ describe('localFirstSync queue, coalescing, overlays, and background promotion',
         async (entry) => {
           calls += 1;
           if (entry.payload.kind === 'conv_delete') {
-            if (calls === 2) {
+            if (entry.payload.convId === 'c_bulk_2' && entry.attempts === 0) {
               return { status: 'retry', error: 'API Error [429]: Too Many Requests', retryAfterMs: 120 };
             }
             deletedIds.push(entry.payload.convId);
@@ -529,23 +533,134 @@ describe('localFirstSync queue, coalescing, overlays, and background promotion',
       enqueueLocalMutation({ kind: 'conv_delete', convId: 'c_bulk_1' });
       enqueueLocalMutation({ kind: 'conv_delete', convId: 'c_bulk_2' });
       enqueueLocalMutation({ kind: 'conv_delete', convId: 'c_bulk_3' });
+      enqueueLocalMutation({ kind: 'conv_delete', convId: 'c_bulk_4' });
+      enqueueLocalMutation({ kind: 'conv_delete', convId: 'c_bulk_5' });
 
-      // Flush initial microtask drain: c_bulk_1 succeeds, c_bulk_2 hits 429 and schedules 120ms backoff
+      // Flush first bounded batch (max 4): 1,3,4 succeed, 2 hits 429 and schedules 120ms backoff; 5 waits
       await vi.advanceTimersByTimeAsync(10);
-      expect(deletedIds).toEqual(['c_bulk_1']);
-      expect(listLocalMutations()).toHaveLength(2);
+      expect(deletedIds).toEqual(['c_bulk_1', 'c_bulk_3', 'c_bulk_4']);
+      expect(listLocalMutations().map((e) => (e.payload.kind === 'conv_delete' ? e.payload.convId : ''))).toEqual([
+        'c_bulk_2',
+        'c_bulk_5',
+      ]);
 
       // Calling triggerLocalMutationDrain during backoff window does not hammer the gateway
+      const callsBeforeBackoff = calls;
       await triggerLocalMutationDrain();
-      expect(calls).toBe(2);
+      expect(calls).toBe(callsBeforeBackoff);
 
       // Once Retry-After elapses, scheduled timer resumes and drains the remaining deletes
       await vi.advanceTimersByTimeAsync(150);
-      expect(deletedIds).toEqual(['c_bulk_1', 'c_bulk_2', 'c_bulk_3']);
+      expect(deletedIds).toEqual(['c_bulk_1', 'c_bulk_3', 'c_bulk_4', 'c_bulk_2', 'c_bulk_5']);
       expect(listLocalMutations()).toHaveLength(0);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('persists delete tombstones per user across restarts, syncs across windows, and prunes once confirmed absent', () => {
+    const sharedStorage = new MemoryStorage();
+    const storageListeners: Array<(ev: StorageEvent) => void> = [];
+    vi.stubGlobal('window', {
+      localStorage: sharedStorage,
+      dispatchEvent: vi.fn(),
+      addEventListener: (type: string, fn: (ev: StorageEvent) => void) => {
+        if (type === 'storage') storageListeners.push(fn);
+      },
+      removeEventListener: vi.fn(),
+    });
+    setLocalMutationOwner('user_persist');
+    clearLocalMutations();
+
+    enqueueLocalMutation({ kind: 'conv_delete', convId: 'c_gone_1' });
+    expect(sharedStorage.getItem('webbee_desktop_delete_tombstones_v1')).toContain('c_gone_1');
+    expect(getDeletedConversationTombstones().has('c_gone_1')).toBe(true);
+
+    // Simulate another user: strict Zero-Trust isolation
+    setLocalMutationOwner('user_other');
+    expect(getDeletedConversationTombstones().has('c_gone_1')).toBe(false);
+
+    // Switch back and simulate restart / cross-window storage hydration
+    setLocalMutationOwner('user_persist');
+    let changeNotifies = 0;
+    const unsub = subscribeLocalMutations(() => {
+      changeNotifies += 1;
+    });
+    syncLocalMutationsFromStorage('webbee_desktop_delete_tombstones_v1');
+    expect(changeNotifies).toBeGreaterThanOrEqual(1);
+    expect(getDeletedConversationTombstones().has('c_gone_1')).toBe(true);
+
+    // Stale server snapshot still hides c_gone_1
+    const overlaid = applyPendingConversationOverlays([
+      { id: 'c_gone_1', title: 'Ghost', pinned: false, project_id: null },
+      { id: 'c_keep', title: 'Keep', pinned: false, project_id: null },
+    ]);
+    expect(overlaid.map((c) => c.id)).toEqual(['c_keep']);
+
+    // While conv_delete is still queued, pruneConfirmedAbsentTombstones does NOT drop the tombstone
+    expect(
+      pruneConfirmedAbsentTombstones('conversation', new Set(['c_keep']), {
+        minAgeMs: 0,
+        nowMs: Date.now() + 60_000,
+      })
+    ).toEqual([]);
+
+    // Once queue is empty and server confirms absence past minAgeMs, tombstone is cleaned up
+    sharedStorage.removeItem('webbee_desktop_local_mutations_v1');
+    syncLocalMutationsFromStorage('webbee_desktop_local_mutations_v1');
+    const pruned = pruneConfirmedAbsentTombstones('conversation', new Set(['c_keep']), {
+      minAgeMs: 15_000,
+      nowMs: Date.now() + 30_000,
+    });
+    expect(pruned).toEqual(['c_gone_1']);
+    expect(getDeletedConversationTombstones().has('c_gone_1')).toBe(false);
+    unsub();
+  });
+
+  it('drains independent conv_delete mutations with bounded concurrency, treating 404 as done without stalling on one retry', async () => {
+    let active = 0;
+    let maxActive = 0;
+    const doneIds: string[] = [];
+
+    stopWorker = startLocalMutationWorker(
+      async (entry) => {
+        if (entry.payload.kind !== 'conv_delete') return { status: 'done' };
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((r) => setTimeout(r, 15));
+        active -= 1;
+        if (entry.payload.convId === 'c_flaky' && entry.attempts === 0) {
+          return { status: 'retry', error: 'Transient 503' };
+        }
+        if (entry.payload.convId === 'c_missing') {
+          throw Object.assign(new Error('HTTP 404 Not Found'), { status: 404 });
+        }
+        doneIds.push(entry.payload.convId);
+        return { status: 'done' };
+      },
+      () => () => {},
+      () => 'online'
+    );
+
+    for (const id of ['c_p1', 'c_flaky', 'c_missing', 'c_p2', 'c_p3', 'c_p4']) {
+      enqueueLocalMutation({ kind: 'conv_delete', convId: id });
+    }
+
+    await triggerLocalMutationDrain();
+
+    // Concurrency is bounded to <= 4 and > 1
+    expect(maxActive).toBeGreaterThan(1);
+    expect(maxActive).toBeLessThanOrEqual(4);
+    // All non-flaky deletes (including 404 -> done) finished without being blocked by c_flaky
+    expect(doneIds.sort()).toEqual(['c_p1', 'c_p2', 'c_p3', 'c_p4']);
+    expect(listLocalMutations().map((e) => (e.payload.kind === 'conv_delete' ? e.payload.convId : ''))).toEqual([
+      'c_flaky',
+    ]);
+
+    // Next drain finishes c_flaky cleanly
+    await triggerLocalMutationDrain();
+    expect(doneIds).toContain('c_flaky');
+    expect(listLocalMutations()).toHaveLength(0);
   });
 });
 

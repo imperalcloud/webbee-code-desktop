@@ -4,6 +4,7 @@ import { AgentReplyBox } from '../../components/AgentReplyBox';
 import { TwoStepGateControl } from '../../components/TwoStepGateControl';
 import {
   computeSaturatedConversationBuckets,
+  createMonotonicLoadGuard,
   isHttpForbiddenError,
   isHttpNotFoundError,
   pruneDeletedConversationsFromLocalDb,
@@ -54,7 +55,6 @@ import {
   ChatSelectionToolbar,
   type ChatSelectionPayload,
 } from '../../components/ChatSelectionToolbar';
-import { useLenisScroll } from '../../lib/useLenisScroll';
 import type { PairableAgentOption } from '../../components/ComposerPairAgentControl';
 import { DesktopHomeScreen } from '../../components/DesktopHomeScreen';
 import {
@@ -320,8 +320,10 @@ import {
   getLocalMutationOwner,
   getPendingAgentRename,
   getPendingLocalConversationIds,
+  pruneConfirmedAbsentTombstones,
   recordExternalPromotion,
   subscribeIdPromotions,
+  subscribeLocalMutations,
   subscribeMutationRejections,
 } from '../../lib/localFirstSync';
 import {
@@ -2313,7 +2315,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   // the list syncs by itself; "refresh" is offered only when loading it failed (owner 12-14)
   const [listFailed, setListFailed] = useState(false);
+  const loadConversationsGuardRef = useRef(createMonotonicLoadGuard());
   const loadConversations = useCallback(async (selectId?: string) => {
+    const loadEpoch = loadConversationsGuardRef.current.begin();
     if (isPreviewRuntime()) {
       const previewList = buildPreviewConversations();
       setRooms([]);
@@ -2337,6 +2341,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     setError(null);
     try {
       const raw = await invokeCommand<RoomGroup[] | RoomsSnapshot>('list_rooms_and_conversations');
+      if (!loadConversationsGuardRef.current.isCurrent(loadEpoch)) {
+        return;
+      }
       setListFailed(false);
       const roomList = Array.isArray(raw) ? raw : raw?.rooms || [];
       setRooms(roomList);
@@ -2353,6 +2360,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       const sorted = Array.from(dedup.values()).sort((a, b) =>
         (b.updated_at || '').localeCompare(a.updated_at || '')
       );
+      const rawServerIds = new Set(sorted.map((c) => c.id));
       const overlaid = applyPendingConversationOverlays(sorted, {
         preserveFrom: conversationsRef.current,
       });
@@ -2364,10 +2372,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       for (const draftId of pendingDraftIds) serverIdSet.add(draftId);
       const persistable = overlaid.filter((c) => !deletedTombstones.has(c.id));
       const saturatedBuckets = computeSaturatedConversationBuckets(overlaid, 200);
+      if (saturatedBuckets.size === 0) {
+        pruneConfirmedAbsentTombstones('conversation', rawServerIds);
+      }
       void localDb
         .upsertConversations(persistable.map((c) => uiConversationToLocal(c, currentOwner)))
         .then(() =>
-          pruneDeletedConversationsFromLocalDb(serverIdSet, undefined, { saturatedBuckets })
+          pruneDeletedConversationsFromLocalDb(serverIdSet, undefined, {
+            saturatedBuckets,
+            explicitDeletedIds: deletedTombstones,
+          })
         )
         .catch(() => {});
       setConvProjectMap((prev) => {
@@ -2441,10 +2455,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         return pool.find((c) => classifyConversationChannel(c as Partial<ConversationSummary> & Record<string, unknown>).kind === preferredKind) || pool[0] || null;
       });
     } catch (err) {
+      if (!loadConversationsGuardRef.current.isCurrent(loadEpoch)) {
+        return;
+      }
       setListFailed(true);
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoadingList(false);
+      if (loadConversationsGuardRef.current.isCurrent(loadEpoch)) {
+        setLoadingList(false);
+      }
     }
   }, [locale]);
 
@@ -2854,6 +2873,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     );
     keep(
       listenEvent('hub_events_reconnect', () => {
+        void loadConversations();
         const convId = latestConvIdRef.current;
         if (convId) {
           const conv = conversationsRef.current.find((c) => c.id === convId);
@@ -2870,12 +2890,27 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         window.dispatchEvent(new CustomEvent('webbee:shares-changed', { detail: { reason: 'reconnect' } }));
       })
     );
+    const unsubLocalMutations = subscribeLocalMutations(() => {
+      if (disposed) return;
+      loadConversationsGuardRef.current.invalidate();
+      const deletedTombstones = getDeletedConversationTombstones();
+      setConversations((prev) => applyPendingConversationOverlays(prev, { preserveFrom: prev }));
+      if (deletedTombstones.size > 0) {
+        setSelectedConv((prev) => (prev && deletedTombstones.has(prev.id) ? null : prev));
+        for (const deadId of deletedTombstones) {
+          messageCacheRef.current.delete(deadId);
+          loadedFullHistoryIdsRef.current.delete(deadId);
+          void localDb.deleteConversation(deadId).catch(() => {});
+        }
+      }
+    });
+    offs.push(unsubLocalMutations);
     // the stream itself runs for the signed-in account (App); the chat only listens
     return () => {
       disposed = true;
       offs.forEach((off) => off());
     };
-  }, [loadMessages, enableLocalCoding]);
+  }, [loadConversations, loadMessages, enableLocalCoding]);
 
   useEffect(() => {
     loadConversations();
@@ -7297,15 +7332,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     [locale]
   );
 
-  // Port 4173 Chat Outline, Pinned Messages/Excerpts, Selection Toolbar & Lenis Smooth Scroll
+  // Port 4173 Chat Outline, Pinned Messages/Excerpts & Selection Toolbar (100% native OS scroll)
   const [feedScrollEl, setFeedScrollEl] = useState<HTMLDivElement | null>(null);
-  const feedLenisRef = useLenisScroll(feedScrollEl, {
-    enabled: Boolean(wsLayout),
-    lerp: 0.1,
-    wheelMultiplier: 0.95,
-    touchMultiplier: 1.1,
-    overscroll: true,
-  });
   const [outlineExpanded, setOutlineExpanded] = useState(false);
   const [flashedMsgId, setFlashedMsgId] = useState<string | null>(null);
   const [pinnedByConv, setPinnedByConv] = useState<Record<string, string[]>>(() => {
@@ -7511,18 +7539,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       if (target) {
         // Always leave clear breathing room below the 54px translucent topbar + breadcrumbs
         const topClearance = 76;
-        if (feedLenisRef.current) {
-          feedLenisRef.current.resize();
-          feedLenisRef.current.scrollTo(target, { offset: -topClearance, duration: 0.72 });
-        } else {
-          const containerRect = container.getBoundingClientRect();
-          const targetRect = target.getBoundingClientRect();
-          const nextTop = Math.max(
-            0,
-            container.scrollTop + (targetRect.top - containerRect.top) - topClearance
-          );
-          container.scrollTo({ top: nextTop, behavior: 'smooth' });
-        }
+        const containerRect = container.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const nextTop = Math.max(
+          0,
+          container.scrollTop + (targetRect.top - containerRect.top) - topClearance
+        );
+        container.scrollTo({ top: nextTop, behavior: 'auto' });
         setFlashedMsgId(msgId);
         window.setTimeout(() => {
           setFlashedMsgId((cur) => (cur === msgId ? null : cur));
@@ -9051,7 +9074,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           testId="hub-message-feed"
           layout={wsLayout ? 'workspace' : 'standard'}
           insetTop={Boolean(wsLayout)}
-          insetBottom={Boolean(wsLayout && !observedRemoteAgent && !isSharedViewOnlyConv)}
+          insetBottom={false}
           safeArea={isMobileSurface}
           scrollRef={feedScrollRef}
           scrollClassName={wsLayout ? 'ws-chat-feed-scroll' : undefined}

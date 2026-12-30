@@ -9,7 +9,6 @@ import {
 } from '../../components/DesktopChatOutline';
 import { ChatSelectionToolbar, type ChatSelectionPayload } from '../../components/ChatSelectionToolbar';
 import { buildAgentTimelineOutlineSections } from '../../lib/chatOutline';
-import { useLenisScroll } from '../../lib/useLenisScroll';
 import type { PairableAgentOption } from '../../components/ComposerPairAgentControl';
 import { OsFileAccessBanner } from '../../components/OsFileAccessBanner';
 import { PortalPopover } from '../../components/PortalPopover';
@@ -349,13 +348,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [timelineScrollEl, setTimelineScrollEl] = useState<HTMLDivElement | null>(null);
-  const timelineLenisRef = useLenisScroll(timelineScrollEl, {
-    enabled: Boolean(wsLayout),
-    lerp: 0.1,
-    wheelMultiplier: 0.95,
-    touchMultiplier: 1.1,
-    overscroll: true,
-  });
   const [outlineExpanded, setOutlineExpanded] = useState(false);
   const [flashedMsgId, setFlashedMsgId] = useState<string | null>(null);
   const [pinnedByAgent, setPinnedByAgent] = useState<Record<string, string[]>>(() => {
@@ -496,18 +488,13 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     );
     if (target) {
       const topClearance = 76;
-      if (timelineLenisRef.current) {
-        timelineLenisRef.current.resize();
-        timelineLenisRef.current.scrollTo(target, { offset: -topClearance, duration: 0.72 });
-      } else {
-        const containerRect = container.getBoundingClientRect();
-        const targetRect = target.getBoundingClientRect();
-        const nextTop = Math.max(
-          0,
-          container.scrollTop + (targetRect.top - containerRect.top) - topClearance
-        );
-        container.scrollTo({ top: nextTop, behavior: 'smooth' });
-      }
+      const containerRect = container.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const nextTop = Math.max(
+        0,
+        container.scrollTop + (targetRect.top - containerRect.top) - topClearance
+      );
+      container.scrollTo({ top: nextTop, behavior: 'auto' });
       setFlashedMsgId(msgId);
       window.setTimeout(() => {
         setFlashedMsgId((cur) => (cur === msgId ? null : cur));
@@ -1971,7 +1958,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         testId="local-agent-timeline"
         layout={wsLayout ? 'workspace' : 'standard'}
         insetTop={Boolean(wsLayout)}
-        insetBottom={Boolean(wsLayout)}
+        insetBottom={false}
         scrollRef={timelineScrollRef}
         scrollClassName={wsLayout ? 'ws-chat-feed-scroll' : undefined}
         resetKey={session.id}

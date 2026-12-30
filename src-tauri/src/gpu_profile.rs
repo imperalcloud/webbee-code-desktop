@@ -448,14 +448,14 @@ pub fn build_windows_webview2_args(
         GpuProfileOverride::Auto => match vendor {
             // AMD Radeon & NVIDIA on Windows 10/11 frequently suffer from MPO (Multi-Plane Overlay)
             // black-screen flicker and checkerboard artifacts on Chromium/WebView2 with NV12/DComp swapchains.
-            // Pinning ANGLE D3D11 + GPU rasterization while disabling NV12 decode swapchain keeps
-            // full 60/120+ FPS hardware rendering without MPO black flashes.
+            // Pinning ANGLE D3D11 while disabling NV12 decode swapchain (without forcing --enable-gpu-rasterization
+            // past Chromium's driver blocklist) avoids black canvas frames on affected Windows GPUs.
             GpuVendor::Amd | GpuVendor::Nvidia => format!(
-                "--use-angle=d3d11 --enable-gpu-rasterization --disable-features={},DirectCompositionUseNV12DecodeSwapChain",
+                "--use-angle=d3d11 --disable-features={},DirectCompositionUseNV12DecodeSwapChain",
                 WRY_DEFAULT_DISABLED_FEATURES
             ),
             _ => format!(
-                "--use-angle=d3d11 --enable-gpu-rasterization --disable-features={}",
+                "--use-angle=d3d11 --disable-features={}",
                 WRY_DEFAULT_DISABLED_FEATURES
             ),
         },
@@ -760,7 +760,7 @@ where
     }
 }
 
-/// Apply per-window Linux WebKitGTK settings (`hardware_acceleration_policy`, `enable_smooth_scrolling`).
+/// Apply per-window Linux WebKitGTK settings (`hardware_acceleration_policy`).
 #[cfg(target_os = "linux")]
 pub fn configure_linux_webview_settings(window: &tauri::WebviewWindow) {
     let policy = ACTIVE_LINUX_PLAN
@@ -778,7 +778,6 @@ pub fn configure_linux_webview_settings(window: &tauri::WebviewWindow) {
                 WebKitHwAccelPolicy::Never => HardwareAccelerationPolicy::Never,
             };
             settings.set_hardware_acceleration_policy(wk_policy);
-            settings.set_enable_smooth_scrolling(true);
         }
     });
 }
@@ -943,12 +942,17 @@ mod tests {
         let amd_args = build_windows_webview2_args(GpuVendor::Amd, GpuProfileOverride::Auto);
         assert!(amd_args.contains(WRY_DEFAULT_DISABLED_FEATURES));
         assert!(amd_args.contains("--use-angle=d3d11"));
-        assert!(amd_args.contains("--enable-gpu-rasterization"));
+        assert!(!amd_args.contains("--enable-gpu-rasterization"));
         assert!(amd_args.contains("DirectCompositionUseNV12DecodeSwapChain"));
 
         let nv_args = build_windows_webview2_args(GpuVendor::Nvidia, GpuProfileOverride::Auto);
         assert!(nv_args.contains(WRY_DEFAULT_DISABLED_FEATURES));
         assert!(nv_args.contains("--use-angle=d3d11"));
+        assert!(!nv_args.contains("--enable-gpu-rasterization"));
+
+        let hw_args = build_windows_webview2_args(GpuVendor::Amd, GpuProfileOverride::Hardware);
+        assert!(hw_args.contains("--enable-gpu-rasterization"));
+        assert!(hw_args.contains(WRY_DEFAULT_DISABLED_FEATURES));
 
         let safe_args =
             build_windows_webview2_args(GpuVendor::Amd, GpuProfileOverride::SafeCompositing);

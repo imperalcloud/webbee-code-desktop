@@ -8,12 +8,16 @@ import App from './App';
 import './styles/index.css';
 import { Button } from '@imperal/ui-kit/controls';
 import { initDesktopGpuProfile } from './lib/deviceInfo';
+import { initAutoScrollbars } from './lib/autoScrollbars';
 
 // Ensure all Imperal UI Kit declarative components are registered
 registerAllComponents();
 
 // Apply native GPU vendor/compositing attributes once on startup (NVIDIA / AMD Radeon / Intel / Apple)
 void initDesktopGpuProfile();
+
+// Auto-reveal thin Imperal scrollbars on scroll across all surfaces without altering native scrolling
+initAutoScrollbars();
 
 interface RootBoundaryState {
   error: Error | null;

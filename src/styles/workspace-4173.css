@@ -1103,17 +1103,23 @@ body,
   margin: 0;
 }
 
-.ws-4173-frame .imp-ws-stage .ws-chat-feed-scroll {
+.ws-4173-frame .imp-ws-stage .imp-chat-feed {
   --imp-chat-inset-top: calc(var(--ws4173-topbar-h) + 18px);
-  --imp-chat-inset-bottom: 24px;
-  --imp-chat-jump-bottom: 14px;
+  --imp-chat-inset-bottom: 12px;
+  --imp-chat-jump-bottom: 12px;
+  flex: 1 1 0%;
+  min-height: 0;
+  background: var(--ws4173-bg-canvas);
+  overflow: hidden;
+}
+
+.ws-4173-frame .imp-ws-stage .ws-chat-feed-scroll {
   padding-top: calc(var(--ws4173-topbar-h) + 18px);
-  padding-bottom: 24px;
+  padding-bottom: 8px;
   scroll-padding-top: calc(var(--ws4173-topbar-h) + 22px);
-  scroll-padding-bottom: 24px;
+  scroll-padding-bottom: 12px;
   overflow-x: hidden;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+  overflow-y: auto;
   transition: padding-left 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -1124,18 +1130,9 @@ body,
   scroll-padding-top: 16px;
 }
 
-.ws-4173-frame .imp-ws-stage .imp-chat-feed {
-  min-height: 0;
-  overflow: hidden;
+.ws-4173-frame .imp-ws-stage .ws-chat-feed-scroll > .imp-chat-feed-inner {
+  padding-bottom: 12px;
 }
-
-.ws-4173-frame .imp-ws-stage .ws-chat-feed-scroll::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-/* Scrollbar hiding for composer textarea is inherited from @imperal/ui-kit/workspace.css */
 
 .ws-4173-frame .imp-ws-stage .ws-chat-feed-scroll > div {
   max-width: var(--ws4173-chat-max-w);
@@ -1476,7 +1473,6 @@ body,
   flex-direction: column;
   align-items: flex-start;
   pointer-events: none;
-  container-type: inline-size;
 }
 
 .ws-4173-feed-region {
@@ -1486,8 +1482,8 @@ body,
   min-height: 0;
   display: flex;
   flex-direction: column;
+  background: var(--ws4173-bg-canvas);
   overflow: hidden;
-  container-type: inline-size;
 }
 
 .ws-4173-outline-dock {
@@ -2699,27 +2695,6 @@ body,
   -webkit-overflow-scrolling: touch;
   background: var(--ws4173-code-bg);
   border-top: 1px solid var(--ws4173-divider-subtle);
-  scrollbar-width: thin;
-  scrollbar-color: var(--ws4173-scrollbar-thumb) transparent;
-}
-
-.ws-4173-frame [data-testid="codex-activity-body"]::-webkit-scrollbar {
-  display: block;
-  width: 6px;
-  height: 6px;
-}
-
-.ws-4173-frame [data-testid="codex-activity-body"]::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.ws-4173-frame [data-testid="codex-activity-body"]::-webkit-scrollbar-thumb {
-  background: var(--ws4173-scrollbar-thumb);
-  border-radius: 999px;
-}
-
-.ws-4173-frame [data-testid="codex-activity-body"]::-webkit-scrollbar-thumb:hover {
-  background: var(--ws4173-text-faint);
 }
 
 /* ============================================================================

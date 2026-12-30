@@ -288,24 +288,67 @@ export function computeSaturatedConversationBuckets(
 }
 
 /**
+ * Monotonic sequence guard for async list refreshes (e.g. `loadConversations`).
+ * Ensures an older in-flight response started before a newer refresh or local mutation
+ * can NEVER overwrite fresher state or resurrect locally deleted items.
+ */
+export interface MonotonicLoadGuard {
+  /** Start a new load epoch and return its monotonic sequence number. */
+  begin: () => number;
+  /** Invalidate all currently in-flight loads (e.g. when a local delete/mutation occurs). */
+  invalidate: () => number;
+  /** True only if `epoch` is still the latest active epoch. */
+  isCurrent: (epoch: number) => boolean;
+  /** Current monotonic sequence number. */
+  current: () => number;
+}
+
+export function createMonotonicLoadGuard(): MonotonicLoadGuard {
+  let seq = 0;
+  return {
+    begin: () => {
+      seq += 1;
+      return seq;
+    },
+    invalidate: () => {
+      seq += 1;
+      return seq;
+    },
+    isCurrent: (epoch: number) => epoch > 0 && epoch === seq,
+    current: () => seq,
+  };
+}
+
+/**
  * Reconcile authoritative server conversation IDs against local SQLite:
  * prunes non-draft, non-archived conversations that were deleted on another device
  * so local SQLite stays 1:1 with cloud state and never resurrects deleted chats.
  *
  * When `opts.saturatedBuckets` is provided (e.g. a project or unassigned list hit the gateway's
- * 200-item ceiling), rows in those saturated buckets are preserved instead of erroneously pruned
- * (explicit local deletions still remove them immediately via `localDb.deleteConversation`).
+ * 200-item ceiling), rows in those saturated buckets are preserved instead of erroneously pruned,
+ * EXCEPT when a row ID is present in `opts.explicitDeletedIds` (local/cross-window/SSE deletion
+ * tombstones), which ALWAYS deletes it immediately from SQLite even in saturated buckets.
  */
 export async function pruneDeletedConversationsFromLocalDb(
   authoritativeServerIds: ReadonlySet<string>,
   preserveIds?: ReadonlySet<string>,
-  opts?: { saturatedBuckets?: ReadonlySet<string> }
+  opts?: {
+    saturatedBuckets?: ReadonlySet<string>;
+    explicitDeletedIds?: ReadonlySet<string>;
+  }
 ): Promise<string[]> {
   const rows = await localDb.listConversations(false).catch(() => []);
   const saturatedBuckets = opts?.saturatedBuckets;
+  const explicitDeletedIds = opts?.explicitDeletedIds;
   const pruned: string[] = [];
   for (const row of rows) {
-    if (!row.id || row.is_draft || isDraftConversationId(row.id) || row.archived) continue;
+    if (!row.id || row.is_draft || isDraftConversationId(row.id)) continue;
+    if (explicitDeletedIds?.has(row.id)) {
+      const deleted = await localDb.deleteConversation(row.id).catch(() => false);
+      if (deleted) pruned.push(row.id);
+      continue;
+    }
+    if (row.archived) continue;
     if (authoritativeServerIds.has(row.id)) continue;
     if (preserveIds?.has(row.id)) continue;
     const bucketKey = (row.project_id || '').trim();

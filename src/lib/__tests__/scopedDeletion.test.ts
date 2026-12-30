@@ -6,6 +6,7 @@ import {
   canRenameResource,
   canUnassignFromProject,
   computeSaturatedConversationBuckets,
+  createMonotonicLoadGuard,
   isHttpForbiddenError,
   isHttpNotFoundError,
   pruneDeletedConversationsFromLocalDb,
@@ -263,5 +264,82 @@ describe('scopedDeletion — Coworking & Sharing v2 scope enforcement', () => {
       listSpy.mockRestore();
       deleteSpy.mockRestore();
     }
+  });
+
+  it('prunes explicitly deleted/tombstoned rows even inside saturated buckets while keeping older non-deleted rows', async () => {
+    const saturated = new Set(['proj_busy']);
+    const listSpy = vi.spyOn(localDb, 'listConversations').mockResolvedValue([
+      {
+        id: 'conv_busy_old_keep',
+        owner_id: 'u1',
+        project_id: 'proj_busy',
+        title: 'Older non-deleted chat in saturated project',
+        title_generated: true,
+        kind: 'chat',
+        primary_surface: 'desktop',
+        pinned: false,
+        archived: false,
+        message_count: 1,
+        preview: '',
+        last_seq: 1,
+        local_read_seq: 1,
+        unread_count: 0,
+        updated_at: '2026-12-28T00:00:00Z',
+        created_at: '2026-12-28T00:00:00Z',
+        is_draft: false,
+      },
+      {
+        id: 'conv_busy_tombstoned',
+        owner_id: 'u1',
+        project_id: 'proj_busy',
+        title: 'Explicitly deleted chat in saturated project',
+        title_generated: true,
+        kind: 'chat',
+        primary_surface: 'desktop',
+        pinned: false,
+        archived: false,
+        message_count: 1,
+        preview: '',
+        last_seq: 1,
+        local_read_seq: 1,
+        unread_count: 0,
+        updated_at: '2026-12-29T00:00:00Z',
+        created_at: '2026-12-29T00:00:00Z',
+        is_draft: false,
+      },
+    ]);
+    const deleteSpy = vi.spyOn(localDb, 'deleteConversation').mockResolvedValue(true);
+
+    try {
+      const pruned = await pruneDeletedConversationsFromLocalDb(
+        new Set(['conv_busy_live']),
+        undefined,
+        {
+          saturatedBuckets: saturated,
+          explicitDeletedIds: new Set(['conv_busy_tombstoned']),
+        }
+      );
+      expect(pruned).toEqual(['conv_busy_tombstoned']);
+      expect(deleteSpy).toHaveBeenCalledTimes(1);
+      expect(deleteSpy).toHaveBeenCalledWith('conv_busy_tombstoned');
+    } finally {
+      listSpy.mockRestore();
+      deleteSpy.mockRestore();
+    }
+  });
+
+  it('monotonic load guard rejects stale in-flight conversation loads after a newer load or local mutation', () => {
+    const guard = createMonotonicLoadGuard();
+    const first = guard.begin();
+    expect(guard.isCurrent(first)).toBe(true);
+
+    // Local deletion invalidates in-flight list_rooms_and_conversations started earlier
+    guard.invalidate();
+    expect(guard.isCurrent(first)).toBe(false);
+
+    const second = guard.begin();
+    const third = guard.begin();
+    expect(guard.isCurrent(second)).toBe(false);
+    expect(guard.isCurrent(third)).toBe(true);
   });
 });

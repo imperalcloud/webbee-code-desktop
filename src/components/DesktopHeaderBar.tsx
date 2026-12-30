@@ -1217,7 +1217,7 @@ export const DesktopHeaderBar: React.FC = () => {
                         {user.nickname || user.email}
                       </span>
                       <span className="badge badge-primary font-mono uppercase shrink-0">
-                        {user.plan || 'pro'}
+                        {user.plan || 'free'}
                       </span>
                     </div>
                     <div className="text-xs text-muted truncate mt-0.5">{user.email}</div>

@@ -700,7 +700,7 @@ export function SettingsTab({
                         <div className="text-sm font-semibold text-body flex items-center gap-2">
                           <span>{user?.nickname || 'Imperal User'}</span>
                           <span className="badge badge-primary text-2xs py-0.5 font-mono font-semibold uppercase">
-                            {cloudInfo?.wallet?.plan || user?.plan || 'pro'}
+                            {cloudInfo?.wallet?.plan || user?.plan || 'free'}
                           </span>
                         </div>
                         <div className="text-xs text-muted font-mono mt-0.5">

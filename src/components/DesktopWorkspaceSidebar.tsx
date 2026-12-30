@@ -79,7 +79,6 @@ import {
 } from '../lib/scopedDeletion';
 import { roleLabel as projectRoleLabel } from '../features/coworking/projectMembers';
 import { tx } from '../lib/i18n';
-import { useLenisScroll } from '../lib/useLenisScroll';
 
 export interface DesktopWorkspaceSidebarProps {
   model: WorkspaceSidebarModel;
@@ -395,13 +394,6 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
       setStatusTooltip((prev) => (prev ? { ...prev, left: nextLeft, top: nextTop } : prev));
     }
   }, [statusTooltip]);
-
-  useLenisScroll(sidebarScrollEl, {
-    lerp: 0.1,
-    wheelMultiplier: 0.95,
-    touchMultiplier: 1.1,
-    overscroll: true,
-  });
 
   const prevOpenSearchSignalRef = useRef(openSearchSignal);
   const prevLayoutSearchSignalRef = useRef(layoutSearchSignal);

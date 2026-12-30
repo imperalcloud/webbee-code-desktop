@@ -2156,6 +2156,17 @@ impl UserDb {
         Ok(())
     }
 
+    pub fn clear_sync_cursor(&mut self, scope_key: &str) -> Result<(), String> {
+        let key = scope_key.trim();
+        if key.is_empty() {
+            return Ok(());
+        }
+        self.conn
+            .execute("DELETE FROM sync_cursors WHERE scope_key = ?1", params![key])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn list_sync_cursors(&self) -> Result<Vec<LocalSyncCursor>, String> {
         let mut stmt = self
             .conn
@@ -3210,6 +3221,10 @@ pub(crate) async fn set_sync_cursor_for_current_user(
     last_event_id: String,
 ) {
     let _ = run_db(move |db| db.set_sync_cursor(&scope, last_seq, &last_event_id)).await;
+}
+
+pub(crate) async fn clear_sync_cursor_for_current_user(scope: String) {
+    let _ = run_db(move |db| db.clear_sync_cursor(&scope)).await;
 }
 
 pub(crate) async fn apply_conversation_event_for_current_user(

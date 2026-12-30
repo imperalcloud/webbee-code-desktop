@@ -407,6 +407,52 @@ pub(crate) fn revocation_event_of(
     Some((ev.to_string(), data))
 }
 
+/// Canonical server-initiated stream control frames on `GET /v1/events/stream`:
+/// - `stream_reconnect` (`reason: "cursor_expired" | "queue_overflow" | ...`): drop stale cursor on
+///   `cursor_expired` and immediately reconnect + trigger full client reconciliation.
+/// - `token_expired`: proactively force-refresh JWT via `gateway::force_refresh_session` and
+///   immediately reconnect.
+pub(crate) const STREAM_CONTROL_EVENTS: [&str; 2] = ["stream_reconnect", "token_expired"];
+
+pub(crate) fn stream_control_event_of(
+    sse_event: Option<&str>,
+    frame: &Value,
+) -> Option<(String, Value)> {
+    let from_header = sse_event
+        .map(str::trim)
+        .filter(|s| STREAM_CONTROL_EVENTS.contains(s));
+    let from_body = frame
+        .get("type")
+        .or_else(|| frame.get("action"))
+        .or_else(|| frame.get("event"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| STREAM_CONTROL_EVENTS.contains(s));
+    let ev = from_header.or(from_body)?;
+    let data = frame
+        .get("data")
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or_else(|| frame.clone());
+    Some((ev.to_string(), data))
+}
+
+/// True when a `stream_reconnect` control frame indicates the replay cursor expired/cannot be resumed
+/// and must be cleared before reconnecting.
+pub(crate) fn should_reset_cursor_on_reconnect(data: &Value) -> bool {
+    let reason = data
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    matches!(reason.as_str(), "cursor_expired" | "invalid_cursor" | "cursor_invalid")
+        || data
+            .get("reset_cursor")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+}
+
 /// Parse an SSE `id:` line per WHATWG EventSource rules (ignoring NUL bytes).
 pub(crate) fn parse_sse_id_line(line: &str) -> Option<String> {
     let rest = line.strip_prefix("id:")?;
@@ -419,6 +465,7 @@ pub(crate) fn parse_sse_id_line(line: &str) -> Option<String> {
 
 enum HubStreamOutcome {
     Reconnect,
+    ReconnectImmediate,
     Revoked(String),
 }
 
@@ -529,6 +576,48 @@ async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Resul
                                 crate::keychain::clear_credentials_local_only(&reason).await;
                             }
                             return Ok(HubStreamOutcome::Revoked(rev_ev));
+                        }
+                        if let Some((ctrl_ev, ctrl_data)) =
+                            stream_control_event_of(cur_ev.as_deref(), &frame)
+                        {
+                            let reason = ctrl_data
+                                .get("reason")
+                                .and_then(Value::as_str)
+                                .unwrap_or(ctrl_ev.as_str())
+                                .to_string();
+                            if ctrl_ev == "stream_reconnect" {
+                                if should_reset_cursor_on_reconnect(&ctrl_data) {
+                                    *last_event_id = None;
+                                    crate::local_db::clear_sync_cursor_for_current_user(
+                                        "hub:conversations".to_string(),
+                                    )
+                                    .await;
+                                }
+                                let _ = app.emit(
+                                    "hub_events_status",
+                                    serde_json::json!({
+                                        "state": "reconnecting",
+                                        "event": ctrl_ev,
+                                        "reason": reason,
+                                        "last_event_id": last_event_id.as_deref(),
+                                    }),
+                                );
+                                let _ = app.emit("hub_events_reconnect", ());
+                                return Ok(HubStreamOutcome::ReconnectImmediate);
+                            }
+                            if ctrl_ev == "token_expired" {
+                                let _ = crate::gateway::force_refresh_session(None).await;
+                                let _ = app.emit(
+                                    "hub_events_status",
+                                    serde_json::json!({
+                                        "state": "reconnecting",
+                                        "event": ctrl_ev,
+                                        "reason": reason,
+                                        "last_event_id": last_event_id.as_deref(),
+                                    }),
+                                );
+                                return Ok(HubStreamOutcome::ReconnectImmediate);
+                            }
                         }
                         if raw.trim().is_empty() {
                             continue;
@@ -684,6 +773,11 @@ pub async fn hub_events_start(app: AppHandle) -> Result<bool, String> {
         loop {
             match read_once(&app, &mut last_event_id).await {
                 Ok(HubStreamOutcome::Revoked(_)) => break,
+                Ok(HubStreamOutcome::ReconnectImmediate) => {
+                    backoff = 2;
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    continue;
+                }
                 Ok(HubStreamOutcome::Reconnect) => backoff = 2,
                 Err(_) => backoff = (backoff * 2).min(60),
             }
@@ -714,8 +808,8 @@ mod tests {
     use super::{
         agent_label_updated_of, agent_lifecycle_event_of, agent_poke_of, agent_usage_updated_of,
         collab_event_of, confirmation_event_of, conversation_event_of, device_key_pending_of,
-        notifications_of, parse_sse_id_line, revocation_event_of, sign_in_request_of,
-        usage_charged_of,
+        notifications_of, parse_sse_id_line, revocation_event_of, should_reset_cursor_on_reconnect,
+        sign_in_request_of, stream_control_event_of, usage_charged_of,
     };
 
     #[test]
@@ -1076,6 +1170,42 @@ mod tests {
             assert_eq!(got_life.get("acting_as").and_then(|v| v.as_str()), Some("member"));
             assert_eq!(got_life.get("activity").and_then(|v| v.as_str()), Some("Running checks"));
         }
+    }
+
+    #[test]
+    fn stream_control_events_detect_stream_reconnect_and_token_expired() {
+        let (ev1, data1) = stream_control_event_of(
+            Some("stream_reconnect"),
+            &json!({"reason": "cursor_expired", "ts": "2026-12-30T00:00:00Z"}),
+        )
+        .expect("header stream_reconnect");
+        assert_eq!(ev1, "stream_reconnect");
+        assert!(should_reset_cursor_on_reconnect(&data1));
+
+        let (ev2, data2) = stream_control_event_of(
+            Some("message"),
+            &json!({"type": "stream_reconnect", "data": {"reason": "queue_overflow"}}),
+        )
+        .expect("body stream_reconnect");
+        assert_eq!(ev2, "stream_reconnect");
+        assert!(!should_reset_cursor_on_reconnect(&data2));
+
+        let (ev3, data3) = stream_control_event_of(
+            Some("token_expired"),
+            &json!({"reason": "jwt_exp"}),
+        )
+        .expect("header token_expired");
+        assert_eq!(ev3, "token_expired");
+        assert_eq!(data3["reason"], "jwt_exp");
+
+        let (ev4, _) = stream_control_event_of(
+            None,
+            &json!({"action": "token_expired", "reason": "exp"}),
+        )
+        .expect("body token_expired");
+        assert_eq!(ev4, "token_expired");
+
+        assert!(stream_control_event_of(Some("message"), &json!({"scope": "conversation"})).is_none());
     }
 
     #[test]

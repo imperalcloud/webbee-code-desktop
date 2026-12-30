@@ -378,7 +378,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
           const plan =
             typeof params.plan === 'string' && params.plan.trim()
               ? params.plan.trim().toLowerCase()
-              : 'pro';
+              : 'vault_1gb';
           const period =
             typeof params.period === 'string' && params.period.trim()
               ? params.period.trim().toLowerCase()

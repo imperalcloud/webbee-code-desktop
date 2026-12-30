@@ -130,10 +130,14 @@ export type LocalMutationExecutor = (
 ) => Promise<LocalMutationExecResult>;
 
 const STORAGE_KEY = 'webbee_desktop_local_mutations_v1';
+const TOMBSTONES_STORAGE_KEY = 'webbee_desktop_delete_tombstones_v1';
+const CROSS_WINDOW_CHANNEL_NAME = 'webbee_desktop_local_mutations_sync_v1';
 const MAX_ENTRIES = 5000;
+const MAX_TOMBSTONES_PER_BUCKET = 5000;
 const MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 const MAX_NON_IDEMPOTENT_CREATE_ATTEMPTS = 3;
-const POST_DELETE_TOMBSTONE_TTL_MS = 60_000;
+const POST_DELETE_TOMBSTONE_TTL_MS = 10 * 60_000;
+const DELETE_CONCURRENCY = 4;
 
 let activeOwner: string | null = null;
 let workerStarted = false;
@@ -143,43 +147,198 @@ let activeConnectivityGetter: (() => string) | null = null;
 let retryNotBeforeMs = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-// Post-delete tombstone window per account owner so an in-flight GET /v1/conversations or stale SSE frame
-// arriving right after a DELETE finishes can NEVER resurrect a locally deleted chat/project/routine.
+// Persistent per-user post-delete tombstone store (backed by localStorage + cross-window sync)
+// so restarts, concurrent Desktop windows, in-flight GET /v1/conversations, or stale SSE frames
+// can NEVER resurrect a locally deleted chat/project/routine.
 type TombstoneEntity = 'conversation' | 'project' | 'routine';
-const recentlyDeletedTombstones = new Map<string, Map<string, number>>();
+interface TombstoneRecord {
+  expiresAt: number;
+  recordedAt: number;
+}
+const recentlyDeletedTombstones = new Map<string, Map<string, TombstoneRecord>>();
+let tombstonesStorageRef: Storage | null = null;
+let tombstonesHydrated = false;
+let crossWindowChannel: BroadcastChannel | null = null;
 
 function tombstoneKey(owner: string, entity: TombstoneEntity): string {
   return `${owner}::${entity}`;
 }
 
+function getLocalStorageSafe(): Storage | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function ensureCrossWindowChannel(): BroadcastChannel | null {
+  if (crossWindowChannel) return crossWindowChannel;
+  if (typeof BroadcastChannel !== 'function') return null;
+  try {
+    crossWindowChannel = new BroadcastChannel(CROSS_WINDOW_CHANNEL_NAME);
+    return crossWindowChannel;
+  } catch {
+    return null;
+  }
+}
+
+function broadcastCrossWindowSync(reason: 'queue' | 'tombstones' | 'clear'): void {
+  const ch = ensureCrossWindowChannel();
+  if (!ch) return;
+  try {
+    ch.postMessage({
+      owner: activeOwner,
+      reason,
+      ts: Date.now(),
+    });
+  } catch {
+    // ignore closed/unsupported BroadcastChannel
+  }
+}
+
+function hydrateTombstonesFromStorage(force = false): void {
+  const storage = getLocalStorageSafe();
+  if (!force && tombstonesHydrated && tombstonesStorageRef === storage) {
+    return;
+  }
+  tombstonesStorageRef = storage;
+  tombstonesHydrated = true;
+  recentlyDeletedTombstones.clear();
+  if (!storage) return;
+  try {
+    const raw = storage.getItem(TOMBSTONES_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+    const now = Date.now();
+    for (const [key, rawBucket] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!rawBucket || typeof rawBucket !== 'object' || Array.isArray(rawBucket)) continue;
+      const bucket = new Map<string, TombstoneRecord>();
+      for (const [id, val] of Object.entries(rawBucket as Record<string, unknown>)) {
+        const cleanId = id.trim();
+        if (!cleanId) continue;
+        let expiresAt = 0;
+        let recordedAt = now;
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          expiresAt = val;
+          recordedAt = Math.max(0, val - POST_DELETE_TOMBSTONE_TTL_MS);
+        } else if (val && typeof val === 'object' && !Array.isArray(val)) {
+          const rec = val as Record<string, unknown>;
+          if (typeof rec.expiresAt === 'number' && Number.isFinite(rec.expiresAt)) {
+            expiresAt = rec.expiresAt;
+          }
+          if (typeof rec.recordedAt === 'number' && Number.isFinite(rec.recordedAt)) {
+            recordedAt = rec.recordedAt;
+          } else {
+            recordedAt = Math.max(0, expiresAt - POST_DELETE_TOMBSTONE_TTL_MS);
+          }
+        }
+        if (expiresAt > now) {
+          bucket.set(cleanId, { expiresAt, recordedAt });
+        }
+      }
+      if (bucket.size > 0) {
+        recentlyDeletedTombstones.set(key, bucket);
+      }
+    }
+  } catch {
+    // ignore corrupt storage
+  }
+}
+
+function persistTombstonesToStorage(): void {
+  const storage = getLocalStorageSafe();
+  tombstonesStorageRef = storage;
+  tombstonesHydrated = true;
+  if (!storage) return;
+  const now = Date.now();
+  const serialized: Record<string, Record<string, TombstoneRecord>> = {};
+  let totalKeys = 0;
+  for (const [key, bucket] of recentlyDeletedTombstones.entries()) {
+    const out: Record<string, TombstoneRecord> = {};
+    const liveEntries: Array<[string, TombstoneRecord]> = [];
+    for (const [id, rec] of bucket.entries()) {
+      if (rec.expiresAt > now) {
+        liveEntries.push([id, rec]);
+      } else {
+        bucket.delete(id);
+      }
+    }
+    const bounded =
+      liveEntries.length > MAX_TOMBSTONES_PER_BUCKET
+        ? liveEntries.slice(-MAX_TOMBSTONES_PER_BUCKET)
+        : liveEntries;
+    if (bounded.length > 0) {
+      for (const [id, rec] of bounded) {
+        out[id] = rec;
+      }
+      serialized[key] = out;
+      totalKeys += bounded.length;
+    } else {
+      recentlyDeletedTombstones.delete(key);
+    }
+  }
+  try {
+    if (totalKeys === 0) {
+      storage.removeItem(TOMBSTONES_STORAGE_KEY);
+    } else {
+      storage.setItem(TOMBSTONES_STORAGE_KEY, JSON.stringify(serialized));
+    }
+  } catch {
+    // QuotaExceededError fallback: keep authoritative tombstones in memory
+    try {
+      storage.removeItem(TOMBSTONES_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }
+}
+
 function recordPostDeleteTombstone(entity: TombstoneEntity, id: string, ttlMs = POST_DELETE_TOMBSTONE_TTL_MS): void {
   const cleanId = id.trim();
   if (!activeOwner || !cleanId) return;
+  hydrateTombstonesFromStorage();
   const key = tombstoneKey(activeOwner, entity);
   let bucket = recentlyDeletedTombstones.get(key);
   if (!bucket) {
-    bucket = new Map<string, number>();
+    bucket = new Map<string, TombstoneRecord>();
     recentlyDeletedTombstones.set(key, bucket);
   }
-  bucket.set(cleanId, Date.now() + ttlMs);
+  const now = Date.now();
+  const existing = bucket.get(cleanId);
+  bucket.set(cleanId, {
+    expiresAt: now + ttlMs,
+    recordedAt: existing ? Math.min(existing.recordedAt, now) : now,
+  });
+  persistTombstonesToStorage();
+  broadcastCrossWindowSync('tombstones');
 }
 
 function collectActiveTombstones(entity: TombstoneEntity): Set<string> {
   const out = new Set<string>();
   if (!activeOwner) return out;
+  hydrateTombstonesFromStorage();
   const key = tombstoneKey(activeOwner, entity);
   const bucket = recentlyDeletedTombstones.get(key);
   if (!bucket || bucket.size === 0) return out;
   const now = Date.now();
-  for (const [id, expiresAt] of bucket.entries()) {
-    if (expiresAt > now) {
+  let removedExpired = false;
+  for (const [id, rec] of bucket.entries()) {
+    if (rec.expiresAt > now) {
       out.add(id);
     } else {
       bucket.delete(id);
+      removedExpired = true;
     }
   }
   if (bucket.size === 0) {
     recentlyDeletedTombstones.delete(key);
+    removedExpired = true;
+  }
+  if (removedExpired) {
+    persistTombstonesToStorage();
   }
   return out;
 }
@@ -187,12 +346,98 @@ function collectActiveTombstones(entity: TombstoneEntity): Set<string> {
 function clearPostDeleteTombstone(entity: TombstoneEntity, id: string): void {
   const cleanId = id.trim();
   if (!activeOwner || !cleanId) return;
+  hydrateTombstonesFromStorage();
   const key = tombstoneKey(activeOwner, entity);
   const bucket = recentlyDeletedTombstones.get(key);
   if (!bucket) return;
-  bucket.delete(cleanId);
+  if (!bucket.delete(cleanId)) return;
   if (bucket.size === 0) {
     recentlyDeletedTombstones.delete(key);
+  }
+  persistTombstonesToStorage();
+  broadcastCrossWindowSync('tombstones');
+}
+
+/**
+ * Clean up persisted tombstones whose IDs are confirmed absent from a complete, authoritative
+ * server snapshot and have no pending local `*_delete` mutation still queued.
+ */
+export function pruneConfirmedAbsentTombstones(
+  entity: TombstoneEntity,
+  authoritativeServerIds: ReadonlySet<string>,
+  opts?: { minAgeMs?: number; nowMs?: number }
+): string[] {
+  if (!activeOwner) return [];
+  hydrateTombstonesFromStorage();
+  const key = tombstoneKey(activeOwner, entity);
+  const bucket = recentlyDeletedTombstones.get(key);
+  if (!bucket || bucket.size === 0) return [];
+
+  const pendingDeleteIds = new Set<string>();
+  for (const e of readOwn()) {
+    if (entity === 'conversation' && e.payload.kind === 'conv_delete') {
+      pendingDeleteIds.add(e.payload.convId);
+    } else if (entity === 'project' && e.payload.kind === 'project_delete') {
+      pendingDeleteIds.add(e.payload.projectId);
+    } else if (entity === 'routine' && e.payload.kind === 'routine_delete') {
+      pendingDeleteIds.add(e.payload.automationId);
+    }
+  }
+
+  const now = opts?.nowMs ?? Date.now();
+  const minAgeMs = opts?.minAgeMs ?? 15_000;
+  const pruned: string[] = [];
+
+  for (const [id, rec] of bucket.entries()) {
+    if (rec.expiresAt <= now) {
+      bucket.delete(id);
+      pruned.push(id);
+      continue;
+    }
+    if (pendingDeleteIds.has(id) || authoritativeServerIds.has(id)) continue;
+    if (now - rec.recordedAt >= minAgeMs) {
+      bucket.delete(id);
+      pruned.push(id);
+    }
+  }
+
+  if (bucket.size === 0) {
+    recentlyDeletedTombstones.delete(key);
+  }
+  if (pruned.length > 0) {
+    persistTombstonesToStorage();
+    notifyChange();
+  }
+  return pruned;
+}
+
+/**
+ * Reload local mutation queue and persisted deletion tombstones from storage
+ * (invoked automatically on cross-window `storage` / `BroadcastChannel` events).
+ */
+export function syncLocalMutationsFromStorage(changedKey?: string | null): void {
+  const key = changedKey ?? null;
+  let relevant = false;
+  if (key === null || key === STORAGE_KEY) {
+    memoryQueue = null;
+    relevant = true;
+  }
+  if (key === null || key === TOMBSTONES_STORAGE_KEY) {
+    hydrateTombstonesFromStorage(true);
+    relevant = true;
+  }
+  if (!relevant) return;
+  notifyChange();
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    try {
+      window.dispatchEvent(
+        new CustomEvent('webbee:local-mutations-changed', {
+          detail: { owner: activeOwner, key },
+        })
+      );
+    } catch {
+      // ignore outside browser DOM
+    }
   }
 }
 
@@ -218,13 +463,16 @@ function scheduleRetryDrain(delayMs: number): void {
 }
 
 function clearTombstonesForOwner(owner: string | null): void {
+  hydrateTombstonesFromStorage();
   if (!owner) {
     recentlyDeletedTombstones.clear();
-    return;
+  } else {
+    for (const entity of ['conversation', 'project', 'routine'] as const) {
+      recentlyDeletedTombstones.delete(tombstoneKey(owner, entity));
+    }
   }
-  for (const entity of ['conversation', 'project', 'routine'] as const) {
-    recentlyDeletedTombstones.delete(tombstoneKey(owner, entity));
-  }
+  persistTombstonesToStorage();
+  broadcastCrossWindowSync('clear');
 }
 
 // Authoritative in-memory mirror of the mutation queue (synced per window.localStorage instance).
@@ -244,8 +492,8 @@ const inFlightResolvers = new Map<string, (realId: string | null) => void>();
 const resolvedIdMap = new Map<string, string>();
 // TempIds whose non-idempotent create was already settled (promoted or permanently rejected) this session
 const settledCreateTempIds = new Set<string>();
-// IDs currently being executed in drain loop (prevents coalescing from cancelling an already-sent create)
-let inFlightEntryId: string | null = null;
+// IDs currently being executed in drain loop (prevents coalescing from cancelling an already-sent mutation)
+const inFlightEntryIds = new Set<string>();
 
 function randomId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -392,6 +640,7 @@ function writeAll(entries: LocalMutationEntry[]): void {
     }
   }
   notifyChange();
+  broadcastCrossWindowSync('queue');
 }
 
 function writeOwn(own: LocalMutationEntry[]): void {
@@ -677,7 +926,7 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
     // If conv_create for this draft is still queued (not yet in flight), fold title right into it!
     const createIdx = own.findIndex(
       (e) =>
-        e.id !== inFlightEntryId &&
+        !inFlightEntryIds.has(e.id) &&
         e.payload.kind === 'conv_create' &&
         e.payload.tempId === payload.convId
     );
@@ -696,7 +945,7 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
     own = own.filter(
       (e) =>
         !(
-          e.id !== inFlightEntryId &&
+          !inFlightEntryIds.has(e.id) &&
           e.payload.kind === 'conv_rename' &&
           e.payload.convId === payload.convId
         )
@@ -705,7 +954,7 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
     own = own.filter(
       (e) =>
         !(
-          e.id !== inFlightEntryId &&
+          !inFlightEntryIds.has(e.id) &&
           e.payload.kind === 'conv_pin' &&
           e.payload.convId === payload.convId
         )
@@ -713,7 +962,7 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
   } else if (payload.kind === 'conv_assign_project') {
     const createIdx = own.findIndex(
       (e) =>
-        e.id !== inFlightEntryId &&
+        !inFlightEntryIds.has(e.id) &&
         e.payload.kind === 'conv_create' &&
         e.payload.tempId === payload.convId
     );
@@ -731,7 +980,7 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
     }
     const prevAssign = own.find(
       (e) =>
-        e.id !== inFlightEntryId &&
+        !inFlightEntryIds.has(e.id) &&
         e.payload.kind === 'conv_assign_project' &&
         e.payload.convId === payload.convId
     );
@@ -745,7 +994,7 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
     own = own.filter(
       (e) =>
         !(
-          e.id !== inFlightEntryId &&
+          !inFlightEntryIds.has(e.id) &&
           e.payload.kind === 'conv_assign_project' &&
           e.payload.convId === payload.convId
         )
@@ -754,13 +1003,13 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
     recordPostDeleteTombstone('conversation', payload.convId);
     const unsentCreate = own.find(
       (e) =>
-        e.id !== inFlightEntryId &&
+        !inFlightEntryIds.has(e.id) &&
         e.payload.kind === 'conv_create' &&
         e.payload.tempId === payload.convId
     );
     // Drop any unsent edits for this conversation
     own = own.filter((e) => {
-      if (e.id === inFlightEntryId) return true;
+      if (inFlightEntryIds.has(e.id)) return true;
       const p = e.payload;
       if (p.kind === 'conv_create' && p.tempId === payload.convId) return false;
       if (
@@ -788,7 +1037,7 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
   } else if (payload.kind === 'project_rename') {
     const createIdx = own.findIndex(
       (e) =>
-        e.id !== inFlightEntryId &&
+        !inFlightEntryIds.has(e.id) &&
         e.payload.kind === 'project_create' &&
         e.payload.tempId === payload.projectId
     );
@@ -806,7 +1055,7 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
     }
     const prevRename = own.find(
       (e) =>
-        e.id !== inFlightEntryId &&
+        !inFlightEntryIds.has(e.id) &&
         e.payload.kind === 'project_rename' &&
         e.payload.projectId === payload.projectId
     );
@@ -820,7 +1069,7 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
     own = own.filter(
       (e) =>
         !(
-          e.id !== inFlightEntryId &&
+          !inFlightEntryIds.has(e.id) &&
           e.payload.kind === 'project_rename' &&
           e.payload.projectId === payload.projectId
         )
@@ -829,12 +1078,12 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
     recordPostDeleteTombstone('project', payload.projectId);
     const unsentCreate = own.find(
       (e) =>
-        e.id !== inFlightEntryId &&
+        !inFlightEntryIds.has(e.id) &&
         e.payload.kind === 'project_create' &&
         e.payload.tempId === payload.projectId
     );
     own = own.filter((e) => {
-      if (e.id === inFlightEntryId) return true;
+      if (inFlightEntryIds.has(e.id)) return true;
       const p = e.payload;
       if (p.kind === 'project_create' && p.tempId === payload.projectId) return false;
       if (
@@ -859,7 +1108,7 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
     own = own.filter(
       (e) =>
         !(
-          e.id !== inFlightEntryId &&
+          !inFlightEntryIds.has(e.id) &&
           e.payload.kind === 'agent_rename' &&
           e.payload.sessionId === payload.sessionId
         )
@@ -868,7 +1117,7 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
     own = own.filter(
       (e) =>
         !(
-          e.id !== inFlightEntryId &&
+          !inFlightEntryIds.has(e.id) &&
           e.payload.kind === 'agent_mode' &&
           e.payload.sessionId === payload.sessionId
         )
@@ -877,7 +1126,7 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
     own = own.filter(
       (e) =>
         !(
-          e.id !== inFlightEntryId &&
+          !inFlightEntryIds.has(e.id) &&
           e.payload.kind === 'agent_tier' &&
           e.payload.sessionId === payload.sessionId
         )
@@ -886,7 +1135,7 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
     own = own.filter(
       (e) =>
         !(
-          e.id !== inFlightEntryId &&
+          !inFlightEntryIds.has(e.id) &&
           e.payload.kind === 'routine_pause' &&
           e.payload.automationId === payload.automationId
         )
@@ -895,12 +1144,12 @@ export function enqueueLocalMutation(rawPayload: LocalMutationPayload): LocalMut
     recordPostDeleteTombstone('routine', payload.automationId);
     const unsentCreate = own.find(
       (e) =>
-        e.id !== inFlightEntryId &&
+        !inFlightEntryIds.has(e.id) &&
         e.payload.kind === 'routine_create' &&
         e.payload.tempId === payload.automationId
     );
     own = own.filter((e) => {
-      if (e.id === inFlightEntryId) return true;
+      if (inFlightEntryIds.has(e.id)) return true;
       const p = e.payload;
       if (p.kind === 'routine_create' && p.tempId === payload.automationId) return false;
       if (
@@ -944,9 +1193,51 @@ function bumpEntryAttempts(entryId: string): void {
   writeOwn(readOwn().map((e) => (e.id === entryId ? { ...e, attempts: e.attempts + 1 } : e)));
 }
 
+function convIdOfPayload(payload: LocalMutationPayload): string | null {
+  switch (payload.kind) {
+    case 'conv_create':
+      return payload.tempId;
+    case 'conv_rename':
+    case 'conv_pin':
+    case 'conv_assign_project':
+    case 'conv_delete':
+      return payload.convId;
+    default:
+      return null;
+  }
+}
+
+async function executeMutationEntry(
+  executor: LocalMutationExecutor,
+  entry: LocalMutationEntry
+): Promise<{ entry: LocalMutationEntry; nextAttempts: number; res: LocalMutationExecResult }> {
+  inFlightEntryIds.add(entry.id);
+  const nextAttempts = entry.attempts + 1;
+  bumpEntryAttempts(entry.id);
+  let res: LocalMutationExecResult;
+  try {
+    res = await executor(entry);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (isHttpNotFoundError(err) && entry.payload.kind.endsWith('_delete')) {
+      res = { status: 'done' };
+    } else if (isNetworkFailure(msg)) {
+      res = { status: 'retry', error: msg };
+    } else {
+      res = { status: 'reject', error: msg, forbidden: isHttpForbiddenError(err) };
+    }
+  } finally {
+    inFlightEntryIds.delete(entry.id);
+  }
+  return { entry, nextAttempts, res };
+}
+
 /**
  * Trigger background drain immediately if a worker is registered and online.
- * Safe to call repeatedly — concurrent calls coalesce via `drainAgain`.
+ * Safe to call repeatedly — concurrent calls coalesce via `activeDrainPromise`.
+ * Idempotent `conv_delete` mutations run with bounded parallelism (`DELETE_CONCURRENCY`)
+ * so bulk deletions complete rapidly without stalling on a single transient failure,
+ * while strictly honoring HTTP 429 `retryAfterMs` backoff and treating HTTP 404 as `done`.
  */
 export async function triggerLocalMutationDrain(): Promise<void> {
   if (!activeExecutor || !activeOwner) return;
@@ -962,11 +1253,92 @@ export async function triggerLocalMutationDrain(): Promise<void> {
       // Yield one microtask so `activeDrainPromise = run` is always assigned before `finally` can run,
       // and so synchronous bursts of enqueueLocalMutation() coalesce before hitting the network.
       await Promise.resolve();
+      const deferredRetryIds = new Set<string>();
       while (activeOwner && activeExecutor) {
         if (activeConnectivityGetter && activeConnectivityGetter() !== 'online') break;
+        if (retryNotBeforeMs > Date.now()) break;
         const queue = readOwn();
         if (queue.length === 0) break;
-        const entry = queue[0];
+        const eligible = queue.filter(
+          (e) => !inFlightEntryIds.has(e.id) && !deferredRetryIds.has(e.id)
+        );
+        if (eligible.length === 0) break;
+
+        // Bounded parallel execution for independent idempotent `conv_delete` entries
+        if (eligible[0].payload.kind === 'conv_delete') {
+          const executor = activeExecutor;
+          const batch: LocalMutationEntry[] = [];
+          const seenConvIds = new Set<string>();
+          const blockedConvIds = new Set<string>();
+          for (const qItem of queue) {
+            const cid = convIdOfPayload(qItem.payload);
+            if (qItem.payload.kind !== 'conv_delete') {
+              if (cid) blockedConvIds.add(cid);
+              continue;
+            }
+            if (inFlightEntryIds.has(qItem.id) || deferredRetryIds.has(qItem.id)) continue;
+            if (blockedConvIds.has(qItem.payload.convId) || seenConvIds.has(qItem.payload.convId)) {
+              continue;
+            }
+            seenConvIds.add(qItem.payload.convId);
+            batch.push(qItem);
+            if (batch.length >= DELETE_CONCURRENCY) break;
+          }
+          if (batch.length === 0) break;
+
+          const outcomes = await Promise.all(
+            batch.map((item) => executeMutationEntry(executor, item))
+          );
+
+          let maxRetryAfterMs = 0;
+          let retryCount = 0;
+          let settledCount = 0;
+
+          for (const { entry, res } of outcomes) {
+            if (res.status === 'retry') {
+              retryCount += 1;
+              deferredRetryIds.add(entry.id);
+              if (
+                typeof res.retryAfterMs === 'number' &&
+                Number.isFinite(res.retryAfterMs) &&
+                res.retryAfterMs > 0
+              ) {
+                maxRetryAfterMs = Math.max(maxRetryAfterMs, res.retryAfterMs);
+              }
+              continue;
+            }
+
+            settledCount += 1;
+            removeEntryById(entry.id);
+
+            if (res.status === 'done') {
+              if (entry.payload.kind === 'conv_delete') {
+                recordPostDeleteTombstone('conversation', entry.payload.convId);
+              }
+            } else if (res.status === 'reject') {
+              if (entry.payload.kind === 'conv_delete') {
+                clearPostDeleteTombstone('conversation', entry.payload.convId);
+              }
+              notifyRejection({
+                entry,
+                error: res.error,
+                forbidden: Boolean(res.forbidden),
+              });
+            }
+          }
+
+          if (maxRetryAfterMs > 0) {
+            scheduleRetryDrain(maxRetryAfterMs);
+            break;
+          }
+          if (retryCount > 0 && settledCount === 0) {
+            // Every delete in the batch failed transiently (e.g. offline/5xx); stop hammering until next tick.
+            break;
+          }
+          continue;
+        }
+
+        const entry = eligible[0];
         const createTempId =
           entry.payload.kind === 'conv_create' ||
           entry.payload.kind === 'project_create' ||
@@ -977,24 +1349,8 @@ export async function triggerLocalMutationDrain(): Promise<void> {
           removeEntryById(entry.id);
           continue;
         }
-        inFlightEntryId = entry.id;
-        const nextAttempts = entry.attempts + 1;
-        bumpEntryAttempts(entry.id);
-        let res: LocalMutationExecResult;
-        try {
-          res = await activeExecutor(entry);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          if (isHttpNotFoundError(err) && entry.payload.kind.endsWith('_delete')) {
-            res = { status: 'done' };
-          } else if (isNetworkFailure(msg)) {
-            res = { status: 'retry', error: msg };
-          } else {
-            res = { status: 'reject', error: msg, forbidden: isHttpForbiddenError(err) };
-          }
-        } finally {
-          inFlightEntryId = null;
-        }
+
+        const { nextAttempts, res } = await executeMutationEntry(activeExecutor, entry);
 
         if (res.status === 'retry') {
           if (createTempId && nextAttempts >= MAX_NON_IDEMPOTENT_CREATE_ATTEMPTS) {
@@ -1021,9 +1377,7 @@ export async function triggerLocalMutationDrain(): Promise<void> {
         removeEntryById(entry.id);
 
         if (res.status === 'done') {
-          if (entry.payload.kind === 'conv_delete') {
-            recordPostDeleteTombstone('conversation', entry.payload.convId);
-          } else if (entry.payload.kind === 'project_delete') {
+          if (entry.payload.kind === 'project_delete') {
             recordPostDeleteTombstone('project', entry.payload.projectId);
           } else if (entry.payload.kind === 'routine_delete') {
             recordPostDeleteTombstone('routine', entry.payload.automationId);
@@ -1060,9 +1414,7 @@ export async function triggerLocalMutationDrain(): Promise<void> {
             });
           }
         } else if (res.status === 'reject') {
-          if (entry.payload.kind === 'conv_delete') {
-            clearPostDeleteTombstone('conversation', entry.payload.convId);
-          } else if (entry.payload.kind === 'project_delete') {
+          if (entry.payload.kind === 'project_delete') {
             clearPostDeleteTombstone('project', entry.payload.projectId);
           } else if (entry.payload.kind === 'routine_delete') {
             clearPostDeleteTombstone('routine', entry.payload.automationId);
@@ -1101,6 +1453,35 @@ export function startLocalMutationWorker(
   activeExecutor = executor;
   activeConnectivityGetter = getConnectivity;
 
+  const onStorage = (ev: StorageEvent) => {
+    if (ev.key === null || ev.key === STORAGE_KEY || ev.key === TOMBSTONES_STORAGE_KEY) {
+      syncLocalMutationsFromStorage(ev.key);
+    }
+  };
+  const hasWindowListeners =
+    typeof window !== 'undefined' &&
+    typeof window.addEventListener === 'function' &&
+    typeof window.removeEventListener === 'function';
+  if (hasWindowListeners) {
+    window.addEventListener('storage', onStorage);
+  }
+
+  const ch = ensureCrossWindowChannel();
+  const onChannelMessage = (ev: MessageEvent) => {
+    const data = ev?.data as { owner?: string | null; reason?: string } | null;
+    if (data && data.owner && activeOwner && data.owner !== activeOwner) return;
+    const key =
+      data?.reason === 'queue'
+        ? STORAGE_KEY
+        : data?.reason === 'tombstones'
+          ? TOMBSTONES_STORAGE_KEY
+          : null;
+    syncLocalMutationsFromStorage(key);
+  };
+  if (ch) {
+    ch.addEventListener('message', onChannelMessage);
+  }
+
   const unsub = subscribeConnectivity((state) => {
     if (state === 'online') void triggerLocalMutationDrain();
   });
@@ -1111,6 +1492,20 @@ export function startLocalMutationWorker(
     unsub();
     clearInterval(timer);
     clearRetryBackoff();
+    if (hasWindowListeners) {
+      window.removeEventListener('storage', onStorage);
+    }
+    if (ch) {
+      ch.removeEventListener('message', onChannelMessage);
+      try {
+        ch.close();
+      } catch {
+        // ignore
+      }
+      if (crossWindowChannel === ch) {
+        crossWindowChannel = null;
+      }
+    }
     workerStarted = false;
     activeExecutor = null;
     activeConnectivityGetter = null;
