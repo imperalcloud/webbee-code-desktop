@@ -468,14 +468,9 @@
 .imp-portal-card {
   position: relative;
   border-radius: 1.125rem;
-  background: color-mix(in oklab, #141620 86%, transparent);
-  backdrop-filter: blur(22px) saturate(1.25);
-  -webkit-backdrop-filter: blur(22px) saturate(1.25);
+  background: #141620;
   border: 1px solid rgba(130, 155, 235, 0.20);
-  box-shadow:
-    inset 0 1px 0 rgba(147, 197, 253, 0.14),
-    inset 0 0 0 1px rgba(96, 165, 250, 0.05),
-    0 28px 72px -24px rgba(0, 0, 0, 0.86);
+  box-shadow: 0 8px 24px -12px rgba(0, 0, 0, 0.65);
 }
 .imp-portal-card-rim {
   height: 1px;
@@ -498,13 +493,7 @@
   color: #f4f4f6;
 }
 .imp-portal-emblem::before {
-  content: "";
-  position: absolute;
-  inset: 4px;
-  border-radius: 9999px;
-  background: radial-gradient(circle, rgba(79, 134, 247, 0.28), rgba(227, 162, 58, 0.10) 58%, transparent 74%);
-  filter: blur(10px);
-  pointer-events: none;
+  display: none;
 }
 .imp-portal-status {
   color: rgba(244, 244, 246, 0.78);
@@ -1180,7 +1169,6 @@
   height: 6px;
   border-radius: 9999px;
   background-color: var(--imp-color-warning);
-  animation: agent-pulse-ring 1.6s infinite ease-in-out;
 }
 @media (prefers-reduced-motion: reduce) {
   .agent-work-dots > span,
@@ -1466,19 +1454,43 @@
 }
 }
 
-/* Dynamic translucent top bar for chat & agent panes (frost glass + scroll elevation) */
+/* Crisp hardware-friendly top bar for chat & agent panes (zero backdrop-filter readbacks) */
 .chat-dynamic-header {
-  background: color-mix(in srgb, var(--imp-bg-panel) 78%, transparent);
-  backdrop-filter: blur(14px) saturate(140%);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  border-bottom: 1px solid color-mix(in srgb, var(--imp-border-subtle) 55%, transparent);
-  transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+  background: var(--imp-bg-panel);
+  border-bottom: 1px solid color-mix(in srgb, var(--imp-border-subtle) 75%, transparent);
+  transition: border-color 140ms ease;
 }
 
 .chat-dynamic-header-scrolled {
-  background: color-mix(in srgb, var(--imp-bg-panel) 90%, transparent);
+  background: var(--imp-bg-panel);
   border-bottom-color: var(--imp-border-default);
-  box-shadow: 0 4px 16px -8px color-mix(in srgb, var(--imp-text-primary) 16%, transparent);
+}
+
+/* Desktop GPU efficiency layer: eliminate expensive offscreen blur passes, ambient halos,
+   and continuous box-shadow repaint loops from shared UI-kit styles while keeping crisp UI feedback. */
+.imp-ws-composer-glow,
+.ws-4173-composer-glow,
+.imp-hive-atmosphere,
+.portal-loader-glow {
+  display: none !important;
+  filter: none !important;
+  animation: none !important;
+}
+
+.imp-ws-app *,
+.imp-ws-app *::before,
+.imp-ws-app *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.imp-ws-badge--activity,
+.imp-ws-badge--notif,
+.imp-ws-badge--security,
+.imp-ws-rail-btn--notif-ringing,
+.imp-ws-rail-btn--security-alert,
+.imp-ws-byo-spin {
+  animation: none !important;
 }
 
 /* Canonical workspace breadcrumbs for Chat, Agent & Project Dashboard headers */
@@ -2952,4 +2964,38 @@
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   background: var(--imp-ws-bg-canvas, var(--imp-bg-panel));
+}
+
+/* ═══ Desktop GPU Efficiency Layer (zero backdrop-filter readback, zero idle blur/glow repaints) ══════════════════
+   Neutralizes heavy GPU compositing effects inherited from shared @imperal/ui-kit stylesheets (backdrop-filter,
+   large filter: blur() ambient glows, and idle infinite decorative animations) so WebView stays hardware-accelerated,
+   crisp, and near-0% GPU when idle. */
+*,
+*::before,
+*::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.imp-hive-atmosphere,
+.imp-portal-veil,
+.portal-loader-glow,
+.imp-portal-emblem::before,
+.ws-4173-composer-glow,
+.imp-ws-composer-glow,
+.imp-ws-composer-ambient {
+  display: none !important;
+  filter: none !important;
+  animation: none !important;
+}
+
+.imp-ws-rail-btn svg,
+.imp-ws-badge-pulse,
+.imp-ws-unseen::before,
+.imp-ws-byo-spin,
+.imp-portal-glow,
+.imp-portal-beam,
+.portal-loader-beam {
+  animation: none !important;
+  filter: none !important;
 }

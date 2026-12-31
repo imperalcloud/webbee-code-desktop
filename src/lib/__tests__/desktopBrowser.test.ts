@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  clampBrowserSidebarWidth,
+  closeDesktopBrowser,
+  DEFAULT_BROWSER_SIDEBAR_WIDTH,
   DESKTOP_BROWSER_COMMAND_EVENT,
   detectAgentBrowserActivity,
   dispatchAgentBrowserCommand,
@@ -8,16 +11,21 @@ import {
   getDesktopBrowserState,
   goBackDesktopBrowser,
   goForwardDesktopBrowser,
+  MAX_BROWSER_SIDEBAR_WIDTH,
+  MIN_BROWSER_SIDEBAR_WIDTH,
   navigateDesktopBrowser,
   normalizeBrowserUrl,
+  openDesktopBrowser,
   releaseAgentBrowserControl,
   reloadDesktopBrowser,
   resetDesktopBrowserForTests,
   resolveBrowserViewportWidth,
   setDesktopBrowserViewport,
+  setDesktopBrowserWidth,
   subscribeDesktopBrowser,
   syncAgentBrowserFromActivities,
   takeOverDesktopBrowserControl,
+  toggleDesktopBrowser,
 } from '../desktopBrowser';
 
 describe('desktopBrowser - Lightweight Embedded Browser & Agent Control Protocol (#102)', () => {
@@ -194,7 +202,36 @@ describe('desktopBrowser - Lightweight Embedded Browser & Agent Control Protocol
 
     const state = getDesktopBrowserState();
     expect(state.url).toBe('https://imperal.io/status');
+    expect(state.open).toBe(true);
     expect(state.agentControl.active).toBe(true);
     expect(state.agentControl.actionLabel).toBe('Opening Imperal status page');
+  });
+
+  it('starts strictly closed (lazy), opens/closes/toggles cleanly, and clamps resizable sidebar width', () => {
+    expect(getDesktopBrowserState().open).toBe(false);
+    expect(getDesktopBrowserState().width).toBe(DEFAULT_BROWSER_SIDEBAR_WIDTH);
+
+    toggleDesktopBrowser();
+    expect(getDesktopBrowserState().open).toBe(true);
+
+    openDesktopBrowser('https://imperal.io/docs');
+    expect(getDesktopBrowserState().open).toBe(true);
+    expect(getDesktopBrowserState().url).toBe('https://imperal.io/docs');
+
+    setDesktopBrowserWidth(120);
+    expect(getDesktopBrowserState().width).toBe(MIN_BROWSER_SIDEBAR_WIDTH);
+    setDesktopBrowserWidth(2400);
+    expect(getDesktopBrowserState().width).toBe(MAX_BROWSER_SIDEBAR_WIDTH);
+    setDesktopBrowserWidth(640.4);
+    expect(getDesktopBrowserState().width).toBe(640);
+    expect(clampBrowserSidebarWidth(Number.NaN)).toBe(DEFAULT_BROWSER_SIDEBAR_WIDTH);
+
+    closeDesktopBrowser();
+    expect(getDesktopBrowserState().open).toBe(false);
+
+    // Agent close command also closes the sidebar
+    openDesktopBrowser();
+    expect(dispatchAgentBrowserCommand({ action: 'close' })).toBe(true);
+    expect(getDesktopBrowserState().open).toBe(false);
   });
 });

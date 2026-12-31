@@ -43,6 +43,8 @@ pub struct FileRef {
     #[serde(default)]
     pub conversation_id: Option<String>,
     #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
     pub created_at: Option<String>,
 }
 
@@ -193,6 +195,7 @@ pub fn build_multipart_file_body(
     bytes: &[u8],
     scope: &str,
     conversation_id: Option<&str>,
+    project_id: Option<&str>,
     source_app: Option<&str>,
     sha256: &str,
 ) -> Vec<u8> {
@@ -213,6 +216,9 @@ pub fn build_multipart_file_body(
     push_text_field(&mut body, "sha256", sha256);
     if let Some(cid) = conversation_id.map(str::trim).filter(|s| !s.is_empty()) {
         push_text_field(&mut body, "conversation_id", cid);
+    }
+    if let Some(pid) = project_id.map(str::trim).filter(|s| !s.is_empty()) {
+        push_text_field(&mut body, "project_id", pid);
     }
     if let Some(app) = source_app.map(str::trim).filter(|s| !s.is_empty()) {
         push_text_field(&mut body, "source_app", app);
@@ -301,6 +307,7 @@ pub fn parse_file_ref(
     let url = first_str(target, &["url", "signed_url", "download_url"]);
     let source_app = first_str(target, &["source_app", "app_id"]);
     let conversation_id = first_str(target, &["conversation_id"]);
+    let project_id = first_str(target, &["project_id"]);
     let created_at = first_str(target, &["created_at"]);
 
     Some(FileRef {
@@ -314,6 +321,7 @@ pub fn parse_file_ref(
         url,
         source_app,
         conversation_id,
+        project_id,
         created_at,
     })
 }
@@ -324,6 +332,7 @@ async fn upload_raw_bytes_to_bus(
     bytes: Vec<u8>,
     scope: String,
     conversation_id: Option<String>,
+    project_id: Option<String>,
     source_app: Option<String>,
     gateway_url: Option<String>,
 ) -> Result<FileBusUploadResult, String> {
@@ -350,6 +359,7 @@ async fn upload_raw_bytes_to_bus(
         &bytes,
         &scope,
         conversation_id.as_deref(),
+        project_id.as_deref(),
         source_app.as_deref(),
         &digest,
     );
@@ -425,6 +435,7 @@ pub async fn files_upload_bytes(
     data_base64: String,
     scope: Option<String>,
     conversation_id: Option<String>,
+    project_id: Option<String>,
     source_app: Option<String>,
     gateway_url: Option<String>,
 ) -> Result<FileBusUploadResult, String> {
@@ -460,6 +471,7 @@ pub async fn files_upload_bytes(
         bytes,
         resolved_scope,
         conversation_id,
+        project_id,
         source_app,
         gateway_url,
     )
@@ -471,6 +483,7 @@ pub async fn files_upload_local_path(
     path: String,
     scope: Option<String>,
     conversation_id: Option<String>,
+    project_id: Option<String>,
     source_app: Option<String>,
     gateway_url: Option<String>,
 ) -> Result<FileBusUploadResult, String> {
@@ -515,6 +528,7 @@ pub async fn files_upload_local_path(
         bytes,
         resolved_scope,
         conversation_id,
+        project_id,
         source_app,
         gateway_url,
     )
@@ -525,6 +539,7 @@ pub async fn files_upload_local_path(
 pub async fn files_list(
     scope: Option<String>,
     conversation_id: Option<String>,
+    project_id: Option<String>,
     limit: Option<u32>,
     gateway_url: Option<String>,
 ) -> Result<FileBusListResult, String> {
@@ -536,6 +551,9 @@ pub async fn files_list(
     }
     if let Some(c) = conversation_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         params.push(format!("conversation_id={}", urlencoding_simple(c)));
+    }
+    if let Some(p) = project_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(format!("project_id={}", urlencoding_simple(p)));
     }
     if let Some(lim) = limit {
         params.push(format!("limit={}", lim.clamp(1, 200)));
@@ -936,6 +954,7 @@ mod tests {
             b"PNGDATA",
             "extension",
             Some("conv_42"),
+            Some("proj_9"),
             Some("wordpress-hub"),
             "deadbeef",
         );
@@ -944,6 +963,7 @@ mod tests {
         assert!(text.contains("name=\"scope\"\r\n\r\nextension\r\n"));
         assert!(text.contains("name=\"sha256\"\r\n\r\ndeadbeef\r\n"));
         assert!(text.contains("name=\"conversation_id\"\r\n\r\nconv_42\r\n"));
+        assert!(text.contains("name=\"project_id\"\r\n\r\nproj_9\r\n"));
         assert!(text.contains("name=\"source_app\"\r\n\r\nwordpress-hub\r\n"));
         assert!(text.contains("filename=\"hero.png\""));
         assert!(text.contains("Content-Type: image/png"));
@@ -959,6 +979,7 @@ mod tests {
                     "size": 7,
                     "sha256": "deadbeef",
                     "scope": "extension",
+                    "project_id": "proj_9",
                     "url": "https://auth.imperal.io/v1/files/fil_wp_1/content?sig=ok"
                 }
             }),
@@ -974,6 +995,7 @@ mod tests {
         assert_eq!(parsed.mime_type, "image/png");
         assert_eq!(parsed.size, 7);
         assert_eq!(parsed.scope.as_deref(), Some("extension"));
+        assert_eq!(parsed.project_id.as_deref(), Some("proj_9"));
     }
 
     #[test]

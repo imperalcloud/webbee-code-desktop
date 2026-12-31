@@ -483,10 +483,21 @@ export function useVerificationCenter(
     void refresh();
   }, [enabled, refresh]);
 
+  const sseHealthyRef = useRef<boolean>(false);
+  const lastPollAtRef = useRef<number>(0);
+
   useEffect(() => {
     if (!enabled || previewMode || !isSignedIn || pollIntervalMs <= 0) return;
+    // Smart SSE-aware reconciliation: while live hub SSE is healthy, all agent/confirmation/collab/notification
+    // deltas arrive in real time, so avoid redundant high-frequency polling and only reconcile every >=120s.
+    const sseReconcileMs = Math.max(pollIntervalMs * 6, 120_000);
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (sseHealthyRef.current && now - lastPollAtRef.current < sseReconcileMs) {
+        return;
+      }
+      lastPollAtRef.current = now;
       void refresh();
     }, pollIntervalMs);
     return () => window.clearInterval(timer);
@@ -697,6 +708,8 @@ export function useVerificationCenter(
   useEffect(() => {
     if (!enabled || previewMode || !isSignedIn || !isTauriEnvironment()) return;
     let offKey: (() => void) | null = null;
+    let offStatus: (() => void) | null = null;
+    let offReconnect: (() => void) | null = null;
     let offPoke: (() => void) | null = null;
     let offLabel: (() => void) | null = null;
     let offUsage: (() => void) | null = null;
@@ -712,9 +725,25 @@ export function useVerificationCenter(
       if (refreshDebounce) clearTimeout(refreshDebounce);
       refreshDebounce = setTimeout(() => {
         refreshDebounce = null;
-        if (!gone) void refresh();
+        if (!gone) {
+          lastPollAtRef.current = Date.now();
+          void refresh();
+        }
       }, delayMs);
     };
+    void listenEvent<{ state?: string }>('hub_events_status', (ev) => {
+      sseHealthyRef.current = String(ev?.state || '') === 'connected';
+    }).then((u) => {
+      if (gone) u();
+      else offStatus = u;
+    });
+    void listenEvent<void>('hub_events_reconnect', () => {
+      sseHealthyRef.current = true;
+      scheduleRefresh(250);
+    }).then((u) => {
+      if (gone) u();
+      else offReconnect = u;
+    });
     const handleAgentDelta = (action: string, data: Record<string, unknown>) => {
       let applied = false;
       setSnapshot((prev) => {
@@ -809,6 +838,8 @@ export function useVerificationCenter(
     return () => {
       gone = true;
       if (refreshDebounce) clearTimeout(refreshDebounce);
+      offStatus?.();
+      offReconnect?.();
       offKey?.();
       offPoke?.();
       offLabel?.();

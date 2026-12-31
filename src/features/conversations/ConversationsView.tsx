@@ -187,6 +187,8 @@ import {
   type ChatInlineImageItem,
 } from '../../lib/chatImages';
 import { ChatInlineImages } from '../../components/ChatInlineImages';
+import { extractChatInlineAudio, isInlineAudioAttachment } from '../../lib/chatAudio';
+import { ChatInlineAudio } from '../../components/ChatInlineAudio';
 import { DesktopFileViewerModal } from '../../components/DesktopFileViewerModal';
 import {
   consumePendingNotificationTarget,
@@ -5798,6 +5800,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           data_base64: file.data_base64,
           scope: 'chat',
           conversation_id: selectedConv?.id ?? null,
+          project_id: currentChatProjectId ?? null,
           onProgress: (pct) =>
             upsertAttachmentEntry(file.client_id, { status: 'uploading', progress: pct }),
         });
@@ -5860,7 +5863,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         setError(msg);
       }
     },
-    [selectedConv?.id, t, upsertAttachmentEntry]
+    [currentChatProjectId, selectedConv?.id, t, upsertAttachmentEntry]
   );
 
   const handleFileUploadAction = useCallback(
@@ -6012,6 +6015,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         const res = await uploadLocalPathToBus(filePath, {
           scope: 'chat',
           conversation_id: selectedConv?.id ?? null,
+          project_id: currentChatProjectId ?? null,
           onProgress: (pct) =>
             upsertAttachmentEntry(clientId, { status: 'uploading', progress: pct }),
         });
@@ -6072,7 +6076,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         setError(msg);
       }
     },
-    [selectedConv?.id, t, upsertAttachmentEntry]
+    [currentChatProjectId, selectedConv?.id, t, upsertAttachmentEntry]
   );
 
   const handleUploadLocalPaths = useCallback(
@@ -7627,10 +7631,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   );
 
   // Built-in File Viewer & Right Sidebar Files list (#101):
-  // aggregates generated Webbee PDFs/images, message attachments, and Unified File Bus items.
+  // aggregates generated Webbee PDFs/images/audio, message attachments, and Unified File Bus items (chat + project).
   const [chatBusFiles, setChatBusFiles] = useState<FileRef[]>([]);
+  const [chatProjectBusFiles, setChatProjectBusFiles] = useState<FileRef[]>([]);
   const [activeFileViewer, setActiveFileViewer] = useState<DesktopFileItem | null>(null);
   const activeConvIdForFiles = selectedConv?.id?.trim() || '';
+  const activeProjectIdForFiles = (currentChatProjectId || '').trim();
   useEffect(() => {
     let cancelled = false;
     if (!activeConvIdForFiles || isPreviewRuntime() || isDraftConversationId(activeConvIdForFiles)) {
@@ -7651,13 +7657,34 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     };
   }, [activeConvIdForFiles, messages.length]);
 
+  useEffect(() => {
+    let cancelled = false;
+    if (!activeProjectIdForFiles || isPreviewRuntime()) {
+      setChatProjectBusFiles([]);
+      return;
+    }
+    void listBusFiles({ project_id: activeProjectIdForFiles, limit: 100 })
+      .then((res) => {
+        if (!cancelled) {
+          setChatProjectBusFiles(res.ok && Array.isArray(res.files) ? res.files : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setChatProjectBusFiles([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProjectIdForFiles, messages.length]);
+
   const chatSidebarFiles = useMemo(
     () =>
       collectDesktopChatFiles({
         messages,
         busFiles: chatBusFiles,
+        projectFiles: chatProjectBusFiles,
       }),
-    [messages, chatBusFiles]
+    [messages, chatBusFiles, chatProjectBusFiles]
   );
 
   const handleAskWebbeeToEditFile = useCallback((file: DesktopFileItem) => {
@@ -9700,10 +9727,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                             metadata: m.metadata,
                             raw: m.raw,
                           });
+                          const inlineAudio = extractChatInlineAudio({
+                            id: m.id,
+                            role: m.role,
+                            content: m.content,
+                            created_at: m.created_at,
+                            attachments: m.attachments,
+                            metadata: m.metadata,
+                            raw: m.raw,
+                          });
                           const visibleAttachments = Array.isArray(m.attachments)
-                            ? inlineImages.length > 0
-                              ? m.attachments.filter((att) => !isInlineImageAttachment(att))
-                              : m.attachments
+                            ? m.attachments.filter(
+                                (att) =>
+                                  !(inlineImages.length > 0 && isInlineImageAttachment(att)) &&
+                                  !(inlineAudio.length > 0 && isInlineAudioAttachment(att))
+                              )
                             : [];
                           return (
                             <>
@@ -9719,6 +9757,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                                   onEditOrRegenerate={handleEditOrRegenerateImage}
                                 />
                               )}
+                              {inlineAudio.length > 0 && <ChatInlineAudio items={inlineAudio} />}
                               {visibleAttachments.length > 0 && (
                                 <div className="mt-2 flex flex-wrap gap-1.5">
                                   {visibleAttachments.map((att, aIdx) => {

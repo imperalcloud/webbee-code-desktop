@@ -13,8 +13,8 @@
 import { api, ApiRequestError } from './api';
 import { gatewayFetch, invokeCommand, isTauriEnvironment } from './bridge';
 import { localDb, type LocalFileMetaRow } from './localDb';
-import type { FileBusContentResult, FileBusDeleteResult, FileBusGetResult, FileBusListResult, FileBusScope, FileBusSignedUrlResult, FileBusUploadResult, FileRef } from '@imperal/ui-kit/work';
-export type { FileRef };
+import type { FileBusContentResult, FileBusDeleteResult, FileBusGetResult, FileBusListResult, FileBusScope, FileBusSignedUrlResult, FileBusUploadResult, FileRef as BaseFileRef } from '@imperal/ui-kit/work';
+export type FileRef = BaseFileRef & { project_id?: string | null };
 
 import { FILE_TOO_LARGE, MAX_FILE_BUS_BASE64_LEN, MAX_FILE_BUS_UPLOAD_BYTES } from './fileLimits';
 export { MAX_FILE_BUS_BASE64_LEN, MAX_FILE_BUS_UPLOAD_BYTES };
@@ -27,6 +27,7 @@ export interface UploadFileInput {
   data_base64: string;
   scope?: FileBusScope;
   conversation_id?: string | null;
+  project_id?: string | null;
   source_app?: string | null;
   sha256?: string | null;
   onProgress?: (percent: number) => void;
@@ -39,6 +40,7 @@ export interface FileBusTransport {
     opts?: {
       scope?: FileBusScope;
       conversation_id?: string | null;
+      project_id?: string | null;
       source_app?: string | null;
       onProgress?: (percent: number) => void;
     }
@@ -46,6 +48,7 @@ export interface FileBusTransport {
   listFiles: (params?: {
     scope?: FileBusScope;
     conversation_id?: string;
+    project_id?: string;
     limit?: number;
   }) => Promise<FileBusListResult>;
   getFile: (fileId: string) => Promise<FileBusGetResult>;
@@ -107,6 +110,10 @@ export function normalizeFileRef(raw: unknown): FileRef | null {
     typeof item.conversation_id === 'string' && item.conversation_id.trim()
       ? item.conversation_id.trim()
       : null;
+  const projectId =
+    typeof item.project_id === 'string' && item.project_id.trim()
+      ? item.project_id.trim()
+      : null;
   const createdAt =
     typeof item.created_at === 'string' && item.created_at.trim()
       ? item.created_at.trim()
@@ -123,6 +130,7 @@ export function normalizeFileRef(raw: unknown): FileRef | null {
     url,
     source_app: sourceApp,
     conversation_id: conversationId,
+    project_id: projectId,
     created_at: createdAt,
   };
 }
@@ -277,6 +285,7 @@ export function createHttpFileBusTransport(
         form.append('mime', mime);
         if (input.scope) form.append('scope', input.scope);
         if (input.conversation_id) form.append('conversation_id', input.conversation_id);
+        if (input.project_id) form.append('project_id', input.project_id);
         if (input.source_app) form.append('source_app', input.source_app);
         if (input.sha256) form.append('sha256', input.sha256);
 
@@ -387,6 +396,7 @@ export function createHttpFileBusTransport(
       const qs = new URLSearchParams();
       if (params?.scope) qs.set('scope', params.scope);
       if (params?.conversation_id) qs.set('conversation_id', params.conversation_id);
+      if (params?.project_id) qs.set('project_id', params.project_id);
       if (typeof params?.limit === 'number' && params.limit > 0) {
         qs.set('limit', String(Math.floor(params.limit)));
       }
@@ -707,6 +717,7 @@ export function getDefaultFileBusTransport(): FileBusTransport {
           data_base64: input.data_base64,
           scope: input.scope ?? 'chat',
           conversation_id: input.conversation_id ?? undefined,
+          project_id: input.project_id ?? undefined,
           source_app: input.source_app ?? undefined,
         });
         if (res.ok) input.onProgress?.(100);
@@ -718,6 +729,7 @@ export function getDefaultFileBusTransport(): FileBusTransport {
           path,
           scope: opts?.scope ?? 'chat',
           conversation_id: opts?.conversation_id ?? undefined,
+          project_id: opts?.project_id ?? undefined,
           source_app: opts?.source_app ?? undefined,
         });
         if (res.ok) opts?.onProgress?.(100);
@@ -727,6 +739,7 @@ export function getDefaultFileBusTransport(): FileBusTransport {
         invokeCommand<FileBusListResult>('files_list', {
           scope: params?.scope,
           conversation_id: params?.conversation_id,
+          project_id: params?.project_id,
           limit: params?.limit,
         }),
       getFile: (fileId) =>
@@ -768,6 +781,7 @@ export async function uploadLocalPathToBus(
   opts?: {
     scope?: FileBusScope;
     conversation_id?: string | null;
+    project_id?: string | null;
     source_app?: string | null;
     onProgress?: (percent: number) => void;
   },
@@ -790,15 +804,22 @@ export async function uploadLocalPathToBus(
   return res;
 }
 
-function fileBusCacheScopeKey(params?: { scope?: FileBusScope; conversation_id?: string }): string {
+function fileBusCacheScopeKey(params?: {
+  scope?: FileBusScope;
+  conversation_id?: string;
+  project_id?: string;
+}): string {
   const convId = params?.conversation_id?.trim();
   if (convId) return `conv:${convId}`;
+  const projId = params?.project_id?.trim();
+  if (projId) return `proj:${projId}`;
   return `scope:${params?.scope || 'all'}`;
 }
 
 export async function hydrateCachedBusFiles(params?: {
   scope?: FileBusScope;
   conversation_id?: string;
+  project_id?: string;
 }): Promise<FileRef[]> {
   try {
     const rows = await localDb.listFilesMeta(fileBusCacheScopeKey(params));
@@ -819,7 +840,7 @@ export async function hydrateCachedBusFiles(params?: {
 }
 
 export async function listBusFiles(
-  params?: { scope?: FileBusScope; conversation_id?: string; limit?: number },
+  params?: { scope?: FileBusScope; conversation_id?: string; project_id?: string; limit?: number },
   transport: FileBusTransport = getDefaultFileBusTransport()
 ): Promise<FileBusListResult> {
   const res = await transport.listFiles(params);
@@ -832,7 +853,7 @@ export async function listBusFiles(
     const rows: LocalFileMetaRow[] = files.map((f) => ({
       id: f.file_id,
       scope_key: scopeKey,
-      project_id: null,
+      project_id: f.project_id ?? params?.project_id ?? null,
       owner_id: '',
       name: f.name || f.file_id,
       updated_at: f.created_at || now,

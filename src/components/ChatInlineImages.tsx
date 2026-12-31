@@ -31,23 +31,29 @@ const SingleChatImageCard: React.FC<SingleChatImageCardProps> = ({
   const [loading, setLoading] = useState<boolean>(() => !image.url && Boolean(image.fileId));
   const [failed, setFailed] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
+  const [fallbackTried, setFallbackTried] = useState<boolean>(false);
+
+  const imageUrl = image.url;
+  const imageFileId = image.fileId;
+  const imageMime = image.mime;
 
   useEffect(() => {
     let cancelled = false;
-    if (image.url) {
-      setSrc(image.url);
+    setFallbackTried(false);
+    if (imageUrl) {
+      setSrc(imageUrl);
       setLoading(false);
       setFailed(false);
       return;
     }
-    if (!image.fileId) {
+    if (!imageFileId) {
       setLoading(false);
       setFailed(true);
       return;
     }
     setLoading(true);
     setFailed(false);
-    void resolveChatImageSrc(image).then((resolved) => {
+    void resolveChatImageSrc({ fileId: imageFileId, url: imageUrl, mime: imageMime }).then((resolved) => {
       if (cancelled) return;
       if (resolved) {
         setSrc(resolved);
@@ -60,7 +66,28 @@ const SingleChatImageCard: React.FC<SingleChatImageCardProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [image]);
+  }, [imageUrl, imageFileId, imageMime]);
+
+  const handleImgError = useCallback(() => {
+    if (!fallbackTried && imageFileId) {
+      setFallbackTried(true);
+      setLoading(true);
+      void resolveChatImageSrc(
+        { fileId: imageFileId, url: undefined, mime: imageMime },
+        { skipSignedUrl: true }
+      ).then((resolved) => {
+        if (resolved) {
+          setSrc(resolved);
+          setFailed(false);
+        } else {
+          setFailed(true);
+        }
+        setLoading(false);
+      });
+      return;
+    }
+    setFailed(true);
+  }, [fallbackTried, imageFileId, imageMime]);
 
   const handleOpenFull = useCallback(() => {
     onOpenViewer(chatInlineImageToDesktopFile(image, src));
@@ -132,7 +159,7 @@ const SingleChatImageCard: React.FC<SingleChatImageCardProps> = ({
             alt={image.alt || image.name}
             loading="lazy"
             className="ws-4173-chat-img-el"
-            onError={() => setFailed(true)}
+            onError={handleImgError}
           />
         )}
       </button>

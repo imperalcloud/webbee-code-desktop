@@ -175,6 +175,44 @@ describe('chatImages - inline generated & attached chat images (#103)', () => {
     expect(unsafe).toBeNull();
   });
 
+  it('extracts numeric file_ids and treats auth-gated /v1/files/{id}/content URLs as File Bus images', async () => {
+    const images = extractChatInlineImages({
+      id: 'msg_gen_num',
+      role: 'assistant',
+      content: 'Generated ![Preview](/v1/files/4299/content)',
+      attachments: [
+        {
+          file_id: 4299,
+          name: 'render.png',
+          mime_type: 'image/png',
+          url: '/v1/files/4299/content',
+        },
+      ],
+    });
+
+    expect(images).toHaveLength(1);
+    expect(images[0]).toMatchObject({
+      id: 'bus:4299',
+      fileId: '4299',
+      name: 'render.png',
+      mime: 'image/png',
+      url: undefined,
+    });
+
+    const createSignedUrl = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, url: 'https://auth.imperal.io/v1/files/4299/signed?sig=abc' });
+    const getFileContent = vi.fn();
+
+    const resolved = await resolveChatImageSrc(images[0], {
+      createSignedUrl,
+      getFileContent,
+    });
+    expect(resolved).toBe('https://auth.imperal.io/v1/files/4299/signed?sig=abc');
+    expect(createSignedUrl).toHaveBeenCalledWith('4299', 900);
+    expect(getFileContent).not.toHaveBeenCalled();
+  });
+
   it('has complete EN and RU localization keys for inline chat images', () => {
     const requiredKeys = [
       'chatImages.actions_aria',

@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
   Cloud,
+  FileAudio,
   FileCode,
   FileDiff,
   FileImage,
@@ -10,7 +11,6 @@ import {
   FileText,
   FolderCode,
   FolderOpen,
-  Globe,
   Laptop,
   ListChecks,
   MessageSquare,
@@ -32,7 +32,6 @@ import {
   type WorkspaceUsageMetrics,
 } from '@imperal/ui-kit/workspace';
 import { AttachedResourceRow } from './AttachedResourceRow';
-import { DesktopEmbeddedBrowser } from './DesktopEmbeddedBrowser';
 import { DesktopFileViewerModal } from './DesktopFileViewerModal';
 import { OsFileAccessBanner } from './OsFileAccessBanner';
 import type { ActivityGroupEntry, OrchestraRoom, WorkspaceProject } from '@imperal/ui-kit/work';
@@ -41,11 +40,6 @@ import {
   formatDesktopFileSize,
   type DesktopFileItem,
 } from '../lib/chatFilesPanel';
-import {
-  ensureDesktopBrowserEventBridge,
-  getDesktopBrowserState,
-  subscribeDesktopBrowser,
-} from '../lib/desktopBrowser';
 import { planItemNote } from '../lib/proofs';
 import type { ObservedRemoteAgent } from '../lib/remoteAgentSteering';
 import { useOptionalWorkspaceLayout } from '../lib/workspaceLayoutContext';
@@ -107,6 +101,8 @@ function renderSidebarFileIcon(kind: DesktopFileItem['kind']): React.ReactNode {
   switch (kind) {
     case 'image':
       return <FileImage className="h-3.5 w-3.5 shrink-0" />;
+    case 'audio':
+      return <FileAudio className="h-3.5 w-3.5 shrink-0" />;
     case 'code':
       return <FileCode className="h-3.5 w-3.5 shrink-0" />;
     default:
@@ -120,6 +116,8 @@ function fileSourceBadgeLabel(source: DesktopFileItem['source']): string {
       return tx('rightSidebar.files_source_generated');
     case 'attachment':
       return tx('rightSidebar.files_source_attachment');
+    case 'project':
+      return tx('rightSidebar.files_source_project');
     case 'bus':
       return tx('rightSidebar.files_source_bus');
     case 'workspace':
@@ -150,7 +148,6 @@ export const AgentRightSidebar: React.FC<AgentRightSidebarProps> = ({
   onOpenFile,
   onFileSaved,
   onAskWebbeeToEditFile,
-  onAskWebbeeAboutPage,
   onConnectComputer,
   onPickFolder,
   onDetachFolder,
@@ -163,32 +160,28 @@ export const AgentRightSidebar: React.FC<AgentRightSidebarProps> = ({
 }) => {
   const layout = useOptionalWorkspaceLayout();
   const rightHostEl = layout?.rightHostEl ?? null;
-  const [activeTab, setActiveTab] = useState<'overview' | 'browser'>('overview');
-  const [browserAgentActive, setBrowserAgentActive] = useState<boolean>(
-    () => getDesktopBrowserState().agentControl.active
-  );
-  const lastAutoOpenRevRef = useRef<number>(getDesktopBrowserState().autoOpenRevision);
   const [fileQuery, setFileQuery] = useState('');
-  const [fileFilter, setFileFilter] = useState<'all' | 'generated' | 'workspace'>('all');
+  const [fileFilter, setFileFilter] = useState<'all' | 'generated' | 'project' | 'workspace'>('all');
   const [internalViewerFile, setInternalViewerFile] = useState<DesktopFileItem | null>(null);
 
-  useEffect(() => {
-    ensureDesktopBrowserEventBridge();
-    return subscribeDesktopBrowser(() => {
-      const next = getDesktopBrowserState();
-      setBrowserAgentActive(next.agentControl.active);
-      if (next.autoOpenRevision > lastAutoOpenRevRef.current) {
-        lastAutoOpenRevRef.current = next.autoOpenRevision;
-        setActiveTab('browser');
-      }
-    });
-  }, []);
-
   const hasWorkspaceFiles = useMemo(() => files.some((f) => f.source === 'workspace'), [files]);
-  const hasGeneratedFiles = useMemo(() => files.some((f) => f.source !== 'workspace'), [files]);
+  const hasProjectFiles = useMemo(() => files.some((f) => f.source === 'project'), [files]);
+  const hasGeneratedFiles = useMemo(
+    () => files.some((f) => f.source === 'generated' || f.source === 'attachment' || f.source === 'bus'),
+    [files]
+  );
+  const fileFilterTabs = useMemo<Array<'all' | 'generated' | 'project' | 'workspace'>>(() => {
+    const cats: Array<'generated' | 'project' | 'workspace'> = [];
+    if (hasGeneratedFiles) cats.push('generated');
+    if (hasProjectFiles) cats.push('project');
+    if (hasWorkspaceFiles) cats.push('workspace');
+    return cats.length >= 2 ? ['all', ...cats] : [];
+  }, [hasGeneratedFiles, hasProjectFiles, hasWorkspaceFiles]);
+  const effectiveFileFilter =
+    fileFilter !== 'all' && !fileFilterTabs.includes(fileFilter) ? 'all' : fileFilter;
   const visibleFiles = useMemo(
-    () => filterDesktopChatFiles(files, fileQuery, fileFilter),
-    [files, fileQuery, fileFilter]
+    () => filterDesktopChatFiles(files, fileQuery, effectiveFileFilter),
+    [files, fileQuery, effectiveFileFilter]
   );
 
   const handleSelectFile = (item: DesktopFileItem) => {
@@ -267,16 +260,16 @@ export const AgentRightSidebar: React.FC<AgentRightSidebarProps> = ({
               </div>
             )}
 
-            {hasWorkspaceFiles && hasGeneratedFiles && (
+            {fileFilterTabs.length > 0 && (
               <div className="ws-4173-files-filters" role="tablist">
-                {(['all', 'generated', 'workspace'] as const).map((tab) => (
+                {fileFilterTabs.map((tab) => (
                   <button
                     key={tab}
                     type="button"
                     role="tab"
-                    aria-selected={fileFilter === tab}
+                    aria-selected={effectiveFileFilter === tab}
                     data-testid={`right-sidebar-files-filter-${tab}`}
-                    className={`ws-4173-files-filter-btn${fileFilter === tab ? ' is-active' : ''}`}
+                    className={`ws-4173-files-filter-btn${effectiveFileFilter === tab ? ' is-active' : ''}`}
                     onClick={() => setFileFilter(tab)}
                   >
                     {tx(`rightSidebar.files_filter_${tab}`)}
@@ -294,7 +287,7 @@ export const AgentRightSidebar: React.FC<AgentRightSidebarProps> = ({
                 {visibleFiles.slice(0, 60).map((item) => {
                   const metaParts = [
                     fileSourceBadgeLabel(item.source),
-                    item.language || (item.kind === 'pdf' ? 'PDF' : ''),
+                    item.language || (item.kind === 'pdf' ? 'PDF' : item.kind === 'audio' ? 'Audio' : ''),
                     formatDesktopFileSize(item.size),
                   ].filter(Boolean);
                   return (
@@ -702,48 +695,7 @@ export const AgentRightSidebar: React.FC<AgentRightSidebarProps> = ({
     </div>
   );
 
-  const drawerContent = (
-    <div className="flex flex-col h-full min-h-0">
-      <div className="ws-4173-right-tabs" role="tablist" aria-label={tx('rightSidebar.title')}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'overview'}
-          data-testid="right-sidebar-tab-overview"
-          className={`ws-4173-right-tab-btn${activeTab === 'overview' ? ' is-active' : ''}`}
-          onClick={() => setActiveTab('overview')}
-        >
-          <ListChecks className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{tx('rightSidebar.tab_overview')}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'browser'}
-          data-testid="right-sidebar-tab-browser"
-          className={`ws-4173-right-tab-btn${activeTab === 'browser' ? ' is-active' : ''}`}
-          onClick={() => setActiveTab('browser')}
-        >
-          <Globe className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{tx('rightSidebar.tab_browser')}</span>
-          {browserAgentActive && (
-            <span
-              className="ws-4173-right-tab-live-dot"
-              data-testid="right-sidebar-tab-browser-live"
-              aria-hidden="true"
-            />
-          )}
-        </button>
-      </div>
-      {activeTab === 'browser' ? (
-        <div className="ws-4173-right-browser-pane" data-testid="right-sidebar-browser-pane">
-          <DesktopEmbeddedBrowser onAskWebbeeAboutPage={onAskWebbeeAboutPage} />
-        </div>
-      ) : (
-        sections
-      )}
-    </div>
-  );
+  const drawerContent = sections;
 
   // Inside 4-zone WorkspaceShell: portal directly into Zone 4 (312px) for smooth slide transitions.
   if (rightHostEl) {

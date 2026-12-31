@@ -140,6 +140,8 @@ import {
   type ChatInlineImageItem,
 } from '../../lib/chatImages';
 import { ChatInlineImages } from '../../components/ChatInlineImages';
+import { extractChatInlineAudio } from '../../lib/chatAudio';
+import { ChatInlineAudio } from '../../components/ChatInlineAudio';
 import { DesktopFileViewerModal } from '../../components/DesktopFileViewerModal';
 import {
   ORCHESTRA_ROLES,
@@ -1180,6 +1182,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           data_base64: dataBase64,
           scope: 'chat',
           conversation_id: session.remoteSessionId ?? null,
+          project_id: projectBreadcrumb?.id || session.joinProject?.id || null,
           onProgress: (pct) => updateItem({ status: 'uploading', progress: pct }),
         });
 
@@ -1351,13 +1354,15 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   );
 
   // Built-in File Viewer & Right Sidebar Files list (#101):
-  // aggregates generated Webbee files, Unified File Bus items, and local project folder files.
+  // aggregates generated Webbee files, Unified File Bus items (chat + project), and local project folder files.
   const [agentBusFiles, setAgentBusFiles] = useState<FileRef[]>([]);
+  const [agentProjectBusFiles, setAgentProjectBusFiles] = useState<FileRef[]>([]);
   const [workspaceDirEntries, setWorkspaceDirEntries] = useState<LocalWorkspaceDirEntry[]>([]);
   const [workspaceFilesRev, setWorkspaceFilesRev] = useState(0);
   const [activeFileViewer, setActiveFileViewer] = useState<DesktopFileItem | null>(null);
 
   const agentConvIdForFiles = (session.conversationId || '').trim();
+  const agentProjectIdForFiles = (projectBreadcrumb?.id || session.joinProject?.id || '').trim();
   useEffect(() => {
     let cancelled = false;
     if (!agentConvIdForFiles || isPreviewRuntime()) {
@@ -1377,6 +1382,26 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       cancelled = true;
     };
   }, [agentConvIdForFiles, session.timeline.length]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!agentProjectIdForFiles || isPreviewRuntime()) {
+      setAgentProjectBusFiles([]);
+      return;
+    }
+    void listBusFiles({ project_id: agentProjectIdForFiles, limit: 100 })
+      .then((res) => {
+        if (!cancelled) {
+          setAgentProjectBusFiles(res.ok && Array.isArray(res.files) ? res.files : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAgentProjectBusFiles([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [agentProjectIdForFiles, session.timeline.length]);
 
   const workspacePathForFiles = session.project?.path?.trim() || '';
   useEffect(() => {
@@ -1428,10 +1453,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     return collectDesktopChatFiles({
       messages: timelineMessages as Parameters<typeof collectDesktopChatFiles>[0]['messages'],
       busFiles: agentBusFiles,
+      projectFiles: agentProjectBusFiles,
       workspaceRoot: workspacePathForFiles || null,
       workspaceEntries: workspaceDirEntries,
     });
-  }, [session.timeline, agentBusFiles, workspacePathForFiles, workspaceDirEntries]);
+  }, [session.timeline, agentBusFiles, agentProjectBusFiles, workspacePathForFiles, workspaceDirEntries]);
 
   const handleAskWebbeeToEditFile = useCallback((file: DesktopFileItem) => {
     setActiveFileViewer(null);
@@ -2387,7 +2413,18 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                             attachments: itemRec.attachments,
                             metadata: itemRec.metadata,
                           });
-                          if (!(open && work.length > 0) && inlineImages.length === 0) return undefined;
+                          const inlineAudio = extractChatInlineAudio({
+                            id: item.id,
+                            role: 'assistant',
+                            content: item.text || '',
+                            created_at:
+                              typeof item.timestamp === 'number'
+                                ? new Date(item.timestamp).toISOString()
+                                : undefined,
+                            attachments: itemRec.attachments,
+                            metadata: itemRec.metadata,
+                          });
+                          if (!(open && work.length > 0) && inlineImages.length === 0 && inlineAudio.length === 0) return undefined;
                           return (
                             <>
                               {open && work.length > 0 && (
@@ -2402,6 +2439,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                                   onEditOrRegenerate={handleEditOrRegenerateImage}
                                 />
                               )}
+                              {inlineAudio.length > 0 && <ChatInlineAudio items={inlineAudio} />}
                             </>
                           );
                         })()
@@ -2499,13 +2537,29 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                             attachments: itemRec.attachments,
                             metadata: itemRec.metadata,
                           });
-                          if (inlineImages.length === 0) return undefined;
+                          const inlineAudio = extractChatInlineAudio({
+                            id: item.id,
+                            role: 'user',
+                            content: item.text || '',
+                            created_at:
+                              typeof item.timestamp === 'number'
+                                ? new Date(item.timestamp).toISOString()
+                                : undefined,
+                            attachments: itemRec.attachments,
+                            metadata: itemRec.metadata,
+                          });
+                          if (inlineImages.length === 0 && inlineAudio.length === 0) return undefined;
                           return (
-                            <ChatInlineImages
-                              images={inlineImages}
-                              onOpenViewer={setActiveFileViewer}
-                              onEditOrRegenerate={handleEditOrRegenerateImage}
-                            />
+                            <>
+                              {inlineImages.length > 0 && (
+                                <ChatInlineImages
+                                  images={inlineImages}
+                                  onOpenViewer={setActiveFileViewer}
+                                  onEditOrRegenerate={handleEditOrRegenerateImage}
+                                />
+                              )}
+                              {inlineAudio.length > 0 && <ChatInlineAudio items={inlineAudio} />}
+                            </>
                           );
                         })()
                       }

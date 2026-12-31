@@ -37,18 +37,22 @@ export interface AgentBrowserControlState {
 }
 
 export interface DesktopBrowserState {
+  /** Strictly closed by default so zero iframe / WebView resources run until explicitly invoked. */
+  open: boolean;
+  /** Resizable sidebar width in pixels (clamped between MIN_BROWSER_SIDEBAR_WIDTH and MAX_BROWSER_SIDEBAR_WIDTH). */
+  width: number;
   url: string;
   history: string[];
   historyIndex: number;
   reloadNonce: number;
   viewport: DesktopBrowserViewport;
   agentControl: AgentBrowserControlState;
-  /** Incremented whenever an agent requests opening the browser tab. */
+  /** Incremented whenever an agent requests opening the browser sidebar. */
   autoOpenRevision: number;
 }
 
 export interface AgentBrowserCommand {
-  action: 'open' | 'navigate' | 'back' | 'forward' | 'reload' | 'set_viewport' | 'release';
+  action: 'open' | 'close' | 'navigate' | 'back' | 'forward' | 'reload' | 'set_viewport' | 'release';
   url?: string;
   viewport?: DesktopBrowserViewport;
   agentName?: string;
@@ -76,6 +80,15 @@ export interface DetectedAgentBrowserActivity {
 
 export const DESKTOP_BROWSER_COMMAND_EVENT = 'webbee-desktop-browser-command';
 export const DESKTOP_BROWSER_STORAGE_KEY = 'webbee_desktop_browser_url_v1';
+export const DESKTOP_BROWSER_WIDTH_STORAGE_KEY = 'webbee_desktop_browser_width_v1';
+export const MIN_BROWSER_SIDEBAR_WIDTH = 340;
+export const MAX_BROWSER_SIDEBAR_WIDTH = 960;
+export const DEFAULT_BROWSER_SIDEBAR_WIDTH = 520;
+
+export function clampBrowserSidebarWidth(width: number): number {
+  if (typeof width !== 'number' || !Number.isFinite(width)) return DEFAULT_BROWSER_SIDEBAR_WIDTH;
+  return Math.max(MIN_BROWSER_SIDEBAR_WIDTH, Math.min(MAX_BROWSER_SIDEBAR_WIDTH, Math.round(width)));
+}
 
 export const DEFAULT_BROWSER_BOOKMARKS: ReadonlyArray<{ label: string; url: string }> = [
   { label: 'Imperal Panel', url: DEFAULT_PANEL_URL },
@@ -234,9 +247,33 @@ function persistUrl(url: string): void {
   }
 }
 
+function readStoredSidebarWidth(): number {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = Number(window.localStorage.getItem(DESKTOP_BROWSER_WIDTH_STORAGE_KEY));
+      if (Number.isFinite(raw) && raw > 0) return clampBrowserSidebarWidth(raw);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_BROWSER_SIDEBAR_WIDTH;
+}
+
+function persistSidebarWidth(width: number): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(DESKTOP_BROWSER_WIDTH_STORAGE_KEY, String(clampBrowserSidebarWidth(width)));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function createInitialState(): DesktopBrowserState {
   const initialUrl = readStoredInitialUrl();
   return {
+    open: false,
+    width: readStoredSidebarWidth(),
     url: initialUrl,
     history: initialUrl ? [initialUrl] : [],
     historyIndex: initialUrl ? 0 : -1,
@@ -282,6 +319,8 @@ export function subscribeDesktopBrowser(listener: () => void): () => void {
 
 export function resetDesktopBrowserForTests(): void {
   state = {
+    open: false,
+    width: DEFAULT_BROWSER_SIDEBAR_WIDTH,
     url: '',
     history: [],
     historyIndex: -1,
@@ -298,6 +337,58 @@ export function resetDesktopBrowserForTests(): void {
       userTookControl: false,
     },
     autoOpenRevision: 0,
+  };
+  emitChange();
+}
+
+/** Opens the standalone browser sidebar on demand (optionally navigating to a safe URL). */
+export function openDesktopBrowser(rawUrl?: string): void {
+  const normalized = rawUrl ? normalizeBrowserUrl(rawUrl) : null;
+  if (normalized) {
+    navigateDesktopBrowser(normalized);
+  }
+  if (state.open) return;
+  state = {
+    ...state,
+    open: true,
+  };
+  emitChange();
+}
+
+/** Closes the standalone browser sidebar and immediately tears down its iframe/WebView resources. */
+export function closeDesktopBrowser(): void {
+  if (!state.open && !state.agentControl.active) return;
+  state = {
+    ...state,
+    open: false,
+    agentControl: {
+      ...state.agentControl,
+      active: false,
+      updatedAt: Date.now(),
+    },
+  };
+  emitChange();
+}
+
+/** Toggles the standalone browser sidebar open/closed. */
+export function toggleDesktopBrowser(): void {
+  if (state.open) {
+    closeDesktopBrowser();
+  } else {
+    openDesktopBrowser();
+  }
+}
+
+/** Resizes the standalone browser sidebar width (clamped 340..960px, persisted when requested). */
+export function setDesktopBrowserWidth(width: number, opts?: { persist?: boolean }): void {
+  const nextWidth = clampBrowserSidebarWidth(width);
+  if (opts?.persist !== false) {
+    persistSidebarWidth(nextWidth);
+  }
+  if (state.width === nextWidth) return;
+  state = {
+    ...state,
+    width: nextWidth,
   };
   emitChange();
 }
@@ -427,6 +518,10 @@ export function dispatchAgentBrowserCommand(cmd: AgentBrowserCommand): boolean {
     releaseAgentBrowserControl(sessionId);
     return true;
   }
+  if (cmd.action === 'close') {
+    closeDesktopBrowser();
+    return true;
+  }
 
   if (cmd.action === 'back') {
     return goBackDesktopBrowser();
@@ -461,13 +556,15 @@ export function dispatchAgentBrowserCommand(cmd: AgentBrowserCommand): boolean {
     navigateDesktopBrowser(normalizedUrl, { fromAgent: true });
   }
 
-  const nextAutoOpen =
-    cmd.autoOpen !== false && (cmd.action === 'open' || cmd.action === 'navigate')
-      ? state.autoOpenRevision + 1
-      : state.autoOpenRevision;
+  const shouldOpen =
+    cmd.autoOpen !== false && (cmd.action === 'open' || cmd.action === 'navigate');
+  const nextAutoOpen = shouldOpen
+    ? state.autoOpenRevision + 1
+    : state.autoOpenRevision;
 
   state = {
     ...state,
+    open: shouldOpen ? true : state.open,
     autoOpenRevision: nextAutoOpen,
     agentControl: {
       active: true,

@@ -41,6 +41,8 @@ describe('chatFilesPanel - Right Sidebar Files & Lightweight File Viewer/Editor 
     expect(classifyDesktopFileKind('config.json')).toBe('code');
     expect(classifyDesktopFileKind('server.log')).toBe('text');
     expect(classifyDesktopFileKind('notes', 'text/plain')).toBe('text');
+    expect(classifyDesktopFileKind('voice-note.mp3')).toBe('audio');
+    expect(classifyDesktopFileKind('reply', 'audio/ogg')).toBe('audio');
     expect(classifyDesktopFileKind('archive.zip', 'application/zip')).toBe('binary');
     expect(classifyDesktopFileKind('installer.dmg')).toBe('binary');
 
@@ -48,7 +50,7 @@ describe('chatFilesPanel - Right Sidebar Files & Lightweight File Viewer/Editor 
     expect(detectCodeLanguage('src/main.js')).toBe('JavaScript');
   });
 
-  it('aggregates and deduplicates generated files, File Bus refs, and workspace entries cleanly', () => {
+  it('aggregates and deduplicates generated files, project files, File Bus refs, and workspace entries cleanly', () => {
     const messages: ConversationMessage[] = [
       makeMsg({
         id: 'm1',
@@ -62,6 +64,24 @@ describe('chatFilesPanel - Right Sidebar Files & Lightweight File Viewer/Editor 
             size: 128000,
           },
         ] as unknown as ConversationMessage['attachments'],
+        metadata: {
+          generated_images: [
+            {
+              file_id: 'file_gen_img_9',
+              name: 'banner.png',
+              mime_type: 'image/png',
+              size: 64000,
+            },
+          ],
+          generated_audio: [
+            {
+              file_id: 'file_gen_aud_10',
+              name: 'summary.mp3',
+              mime_type: 'audio/mpeg',
+              size: 32000,
+            },
+          ],
+        } as unknown as ConversationMessage['metadata'],
       }),
       makeMsg({
         id: 'm2',
@@ -95,9 +115,29 @@ describe('chatFilesPanel - Right Sidebar Files & Lightweight File Viewer/Editor 
       },
     ];
 
+    const projectFiles: FileRef[] = [
+      {
+        file_id: 'file_proj_4',
+        name: 'brand-guidelines.pdf',
+        mime: 'application/pdf',
+        size: 98000,
+        scope: 'chat',
+        project_id: 'proj_1',
+      },
+      {
+        file_id: 'file_proj_aud_5',
+        name: 'podcast-intro.wav',
+        mime: 'audio/wav',
+        size: 210000,
+        scope: 'chat',
+        project_id: 'proj_1',
+      },
+    ];
+
     const collected = collectDesktopChatFiles({
       messages,
       busFiles,
+      projectFiles,
       workspaceRoot: '/tmp/ws',
       workspaceEntries: [
         { name: 'src', is_dir: true, rel_path: 'src' },
@@ -113,14 +153,21 @@ describe('chatFilesPanel - Right Sidebar Files & Lightweight File Viewer/Editor 
     expect(pdfHits[0].kind).toBe('pdf');
     expect(pdfHits[0].source).toBe('generated');
 
+    expect(collected.some((f) => f.fileId === 'file_gen_img_9' && f.kind === 'image' && f.source === 'generated')).toBe(true);
+    expect(collected.some((f) => f.fileId === 'file_gen_aud_10' && f.kind === 'audio' && f.source === 'generated')).toBe(true);
     expect(collected.some((f) => f.fileId === 'file_img_3' && f.kind === 'image')).toBe(true);
+    expect(collected.some((f) => f.fileId === 'file_proj_4' && f.source === 'project' && f.kind === 'pdf')).toBe(true);
+    expect(collected.some((f) => f.fileId === 'file_proj_aud_5' && f.source === 'project' && f.kind === 'audio')).toBe(true);
     expect(collected.some((f) => f.name === 'README.md' && f.source === 'workspace')).toBe(true);
     expect(collected.some((f) => f.name === 'src')).toBe(false);
     expect(collected.some((f) => f.name === '.DS_Store')).toBe(false);
 
     expect(filterDesktopChatFiles(collected, '', 'workspace').every((f) => f.source === 'workspace')).toBe(true);
-    expect(filterDesktopChatFiles(collected, '', 'generated').every((f) => f.source !== 'workspace')).toBe(true);
-    expect(filterDesktopChatFiles(collected, 'summary', 'all').map((f) => f.name)).toEqual(['Q4-Summary.pdf']);
+    expect(filterDesktopChatFiles(collected, '', 'project').every((f) => f.source === 'project')).toBe(true);
+    expect(filterDesktopChatFiles(collected, '', 'project').map((f) => f.fileId)).toEqual(['file_proj_4', 'file_proj_aud_5']);
+    expect(filterDesktopChatFiles(collected, '', 'generated').every((f) => f.source !== 'workspace' && f.source !== 'project')).toBe(true);
+    expect(filterDesktopChatFiles(collected, 'summary', 'all').map((f) => f.name)).toContain('Q4-Summary.pdf');
+    expect(filterDesktopChatFiles(collected, 'audio', 'all').length).toBeGreaterThanOrEqual(2);
   });
 
   it('allows inline editing strictly for text/code/markdown files confined to a local workspace', () => {

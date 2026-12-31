@@ -14,7 +14,6 @@ import { ImperalLogo } from '@imperal/ui-kit/shell';
 import { UserAccount } from '@imperal/ui-kit/work';
 import { DevicePairingCard } from '../../components/DevicePairingCard';
 import { PortalDots } from '../../components/PortalLoader';
-import { HiveAtmosphere } from '@imperal/ui-kit';
 import { tx } from '../../lib/i18n';
 import { lastAccount } from '../../lib/lastAccount';
 import { Button, IconButton, Input } from '@imperal/ui-kit/controls';
@@ -352,9 +351,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, notice }) =
       data-theme="dark"
       className="imp-portal-stage relative flex min-h-[100dvh] w-screen flex-col items-center justify-center overflow-y-auto px-4 py-8"
     >
-      {/* Canonical Lit Hive atmosphere (same living comb & neural packets as imperal.io) with a soft radial focus veil */}
-      <HiveAtmosphere density="calm" />
-      <div className="imp-portal-veil pointer-events-none fixed inset-0 z-[15]" aria-hidden="true" />
       {/* Drag region for the frameless window */}
       <div data-tauri-drag-region className="fixed inset-x-0 top-0 h-10 z-10" aria-hidden="true" />
 

@@ -10,9 +10,9 @@
 import type { ConversationMessage } from '@imperal/ui-kit/work';
 import type { FileRef } from './files';
 
-export type DesktopFileKind = 'pdf' | 'image' | 'markdown' | 'code' | 'text' | 'binary';
+export type DesktopFileKind = 'pdf' | 'image' | 'audio' | 'markdown' | 'code' | 'text' | 'binary';
 
-export type DesktopFileSource = 'generated' | 'attachment' | 'bus' | 'workspace';
+export type DesktopFileSource = 'generated' | 'attachment' | 'project' | 'bus' | 'workspace';
 
 export interface DesktopFileItem {
   /** Stable deduplicated key (e.g. `bus:<file_id>`, `local:<abs_path>`, `url:<url>`, `msg:<id>:<name>`). */
@@ -48,6 +48,10 @@ export interface LocalWorkspaceDirEntry {
 
 const IMAGE_EXTENSIONS = new Set([
   'png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp', 'ico', 'avif', 'heic',
+]);
+
+const AUDIO_EXTENSIONS = new Set([
+  'mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac', 'webm',
 ]);
 
 const MARKDOWN_EXTENSIONS = new Set(['md', 'markdown', 'mdx']);
@@ -124,6 +128,7 @@ export function classifyDesktopFileKind(name: string, mime?: string | null): Des
 
   if (m === 'application/pdf' || ext === 'pdf') return 'pdf';
   if (m.startsWith('image/') || IMAGE_EXTENSIONS.has(ext)) return 'image';
+  if (m.startsWith('audio/') || (!m.startsWith('video/') && AUDIO_EXTENSIONS.has(ext))) return 'audio';
   if (m === 'text/markdown' || m === 'text/x-markdown' || MARKDOWN_EXTENSIONS.has(ext)) return 'markdown';
   if (
     CODE_EXTENSIONS[ext] ||
@@ -160,6 +165,9 @@ export function isSafePreviewUrl(rawUrl: string | null | undefined): boolean {
     return true;
   }
   if (lower.startsWith('data:image/') && !lower.startsWith('data:image/svg+xml')) {
+    return true;
+  }
+  if (lower.startsWith('data:audio/')) {
     return true;
   }
   if (lower.startsWith('data:application/pdf')) {
@@ -247,10 +255,12 @@ function sourceSortRank(item: DesktopFileItem): number {
       return 0;
     case 'attachment':
       return 1;
-    case 'bus':
+    case 'project':
       return 2;
-    case 'workspace':
+    case 'bus':
       return 3;
+    case 'workspace':
+      return 4;
   }
 }
 
@@ -267,7 +277,17 @@ function extractRawFileRecords(msg: ConversationMessage): Array<Record<string, u
   const rawMeta = asObj(raw?.metadata);
   for (const container of [meta, raw, rawMeta]) {
     if (!container) continue;
-    for (const key of ['attachments', 'files', 'generated_files', 'artifacts']) {
+    for (const key of [
+      'attachments',
+      'files',
+      'generated_files',
+      'artifacts',
+      'images',
+      'generated_images',
+      'audio',
+      'generated_audio',
+      'voice_clips',
+    ]) {
       const list = container[key];
       if (!Array.isArray(list)) continue;
       for (const item of list) {
@@ -282,6 +302,7 @@ function extractRawFileRecords(msg: ConversationMessage): Array<Record<string, u
 export function collectDesktopChatFiles(input: {
   messages?: readonly ConversationMessage[];
   busFiles?: readonly FileRef[];
+  projectFiles?: readonly FileRef[];
   workspaceEntries?: readonly LocalWorkspaceDirEntry[];
   workspaceRoot?: string | null;
 }): DesktopFileItem[] {
@@ -375,6 +396,27 @@ export function collectDesktopChatFiles(input: {
     });
   }
 
+  for (const ref of input.projectFiles || []) {
+    const fileId = (ref.file_id || '').trim();
+    const name = (ref.name || '').trim() || fileId;
+    if (!fileId || !name) continue;
+    const mime = (ref.mime || '').trim() || undefined;
+    const url = isSafePreviewUrl(ref.url) ? ref.url || undefined : undefined;
+    const kind = classifyDesktopFileKind(name, mime);
+    register({
+      id: `bus:${fileId}`,
+      name,
+      kind,
+      source: 'project',
+      mime,
+      size: typeof ref.size === 'number' && Number.isFinite(ref.size) ? ref.size : undefined,
+      fileId,
+      url,
+      language: detectCodeLanguage(name),
+      createdAt: ref.created_at || undefined,
+    });
+  }
+
   const root = (input.workspaceRoot || '').trim();
   for (const entry of input.workspaceEntries || []) {
     if (!entry || entry.is_dir || entry.isDir) continue;
@@ -416,7 +458,7 @@ export function collectDesktopChatFiles(input: {
 export function filterDesktopChatFiles(
   items: readonly DesktopFileItem[],
   query: string,
-  filter: 'all' | 'generated' | 'workspace'
+  filter: 'all' | 'generated' | 'project' | 'workspace'
 ): DesktopFileItem[] {
   const q = query.trim().toLowerCase();
   return items.filter((item) => {
@@ -426,6 +468,9 @@ export function filterDesktopChatFiles(
       item.source !== 'attachment' &&
       item.source !== 'bus'
     ) {
+      return false;
+    }
+    if (filter === 'project' && item.source !== 'project') {
       return false;
     }
     if (filter === 'workspace' && item.source !== 'workspace') {

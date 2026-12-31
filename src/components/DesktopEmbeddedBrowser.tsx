@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -12,21 +12,27 @@ import {
   Smartphone,
   Sparkles,
   Tablet,
+  X,
 } from 'lucide-react';
 import { Button, IconButton } from '@imperal/ui-kit/controls';
 import { openExternalUrl } from '../lib/bridge';
 import {
+  clampBrowserSidebarWidth,
+  closeDesktopBrowser,
   DEFAULT_BROWSER_BOOKMARKS,
   ensureDesktopBrowserEventBridge,
   formatBrowserHost,
   getDesktopBrowserState,
   goBackDesktopBrowser,
   goForwardDesktopBrowser,
+  MAX_BROWSER_SIDEBAR_WIDTH,
+  MIN_BROWSER_SIDEBAR_WIDTH,
   navigateDesktopBrowser,
   normalizeBrowserUrl,
   reloadDesktopBrowser,
   resolveBrowserViewportWidth,
   setDesktopBrowserViewport,
+  setDesktopBrowserWidth,
   subscribeDesktopBrowser,
   takeOverDesktopBrowserControl,
   type DesktopBrowserState,
@@ -37,17 +43,24 @@ import { tx } from '../lib/i18n';
 export interface DesktopEmbeddedBrowserProps {
   /** Optional quick callback to ask Webbee about the currently opened URL. */
   onAskWebbeeAboutPage?: (url: string) => void;
+  /** Optional close handler rendered in the browser top bar when hosted as a standalone sidebar. */
+  onClose?: () => void;
+  /** True while the user is dragging the sidebar resize handle (prevents iframe from eating mouse events). */
+  resizing?: boolean;
 }
 
 /**
- * Lightweight embedded browser inside Desktop's Right Panel (#102).
+ * Lightweight standalone Embedded Browser surface (#102).
  * Features:
- * - Clean address bar, history navigation (back/forward/reload), and responsive viewport switcher.
+ * - Strictly lazy: only mounts when explicitly opened by user or agent, and fully unmounts on close.
+ * - Clean full-height address bar, history navigation (back/forward/reload), viewport switcher, and close control.
  * - Live Agent Control indicator when Webbee is actively browsing/inspecting a page, with one-click Take Control.
  * - Safe sandboxed iframe + graceful one-click external open fallback for X-Frame-Options protected sites.
  */
 export const DesktopEmbeddedBrowser: React.FC<DesktopEmbeddedBrowserProps> = ({
   onAskWebbeeAboutPage,
+  onClose,
+  resizing = false,
 }) => {
   const [browserState, setBrowserState] = useState<DesktopBrowserState>(() =>
     getDesktopBrowserState()
@@ -101,17 +114,18 @@ export const DesktopEmbeddedBrowser: React.FC<DesktopEmbeddedBrowserProps> = ({
   const viewportOptions: Array<{
     id: DesktopBrowserViewport;
     label: string;
+    shortLabel: string;
     icon: React.ReactNode;
   }> = [
-    { id: 'fit', label: tx('desktopBrowser.viewport_fit'), icon: <Monitor className="h-3 w-3" /> },
-    { id: 'mobile', label: '375px', icon: <Smartphone className="h-3 w-3" /> },
-    { id: 'tablet', label: '768px', icon: <Tablet className="h-3 w-3" /> },
-    { id: 'desktop', label: '1280px', icon: <Laptop className="h-3 w-3" /> },
+    { id: 'fit', label: tx('desktopBrowser.viewport_fit'), shortLabel: tx('desktopBrowser.viewport_fit'), icon: <Monitor className="h-3.5 w-3.5" /> },
+    { id: 'mobile', label: tx('desktopBrowser.viewport_mobile'), shortLabel: '375', icon: <Smartphone className="h-3.5 w-3.5" /> },
+    { id: 'tablet', label: tx('desktopBrowser.viewport_tablet'), shortLabel: '768', icon: <Tablet className="h-3.5 w-3.5" /> },
+    { id: 'desktop', label: tx('desktopBrowser.viewport_desktop'), shortLabel: '1440', icon: <Laptop className="h-3.5 w-3.5" /> },
   ];
 
   return (
     <div
-      className={`ws-4173-browser-shell${agentActive ? ' is-agent-active' : ''}`}
+      className={`ws-4173-browser${agentActive ? ' is-agent-active' : ''}${resizing ? ' is-resizing' : ''}`}
       data-testid="desktop-embedded-browser"
       data-agent-active={agentActive ? 'true' : 'false'}
     >
@@ -123,7 +137,7 @@ export const DesktopEmbeddedBrowser: React.FC<DesktopEmbeddedBrowserProps> = ({
           aria-live="polite"
           data-testid="desktop-browser-agent-banner"
         >
-          <div className="ws-4173-browser-agent-banner-main">
+          <div className="ws-4173-browser-agent-banner-left">
             <span className="ws-4173-browser-agent-pulse" aria-hidden="true" />
             <div className="ws-4173-browser-agent-copy">
               <span className="ws-4173-browser-agent-title">
@@ -131,7 +145,7 @@ export const DesktopEmbeddedBrowser: React.FC<DesktopEmbeddedBrowserProps> = ({
                   agent: browserState.agentControl.agentName || 'Webbee',
                 })}
               </span>
-              <span className="ws-4173-browser-agent-sub">
+              <span className="ws-4173-browser-agent-action">
                 {browserState.agentControl.actionLabel}
                 {activeHost ? ` · ${activeHost}` : ''}
               </span>
@@ -149,9 +163,9 @@ export const DesktopEmbeddedBrowser: React.FC<DesktopEmbeddedBrowserProps> = ({
         </div>
       )}
 
-      {/* Compact Address Bar + Navigation Controls */}
+      {/* Primary Browser Header / Address Bar */}
       <div className="ws-4173-browser-toolbar">
-        <div className="ws-4173-browser-nav-btns">
+        <div className="ws-4173-browser-nav-group">
           <IconButton
             size="xs"
             label={tx('desktopBrowser.back')}
@@ -178,8 +192,8 @@ export const DesktopEmbeddedBrowser: React.FC<DesktopEmbeddedBrowserProps> = ({
           />
         </div>
 
-        <form className="ws-4173-browser-url-form" onSubmit={handleSubmit}>
-          <Globe className="h-3.5 w-3.5 shrink-0 text-subtle" aria-hidden="true" />
+        <form className="ws-4173-browser-address-form" onSubmit={handleSubmit}>
+          <Globe className="ws-4173-browser-address-icon" aria-hidden="true" />
           <input
             type="text"
             value={addressDraft}
@@ -189,25 +203,40 @@ export const DesktopEmbeddedBrowser: React.FC<DesktopEmbeddedBrowserProps> = ({
             }}
             placeholder={tx('desktopBrowser.address_placeholder')}
             aria-label={tx('desktopBrowser.address_placeholder')}
-            className="ws-4173-browser-url-input"
+            className="ws-4173-browser-address-input"
             data-testid="desktop-browser-url-input"
             spellCheck={false}
           />
         </form>
 
-        <IconButton
-          size="xs"
-          label={tx('desktopBrowser.open_external')}
-          icon={<ExternalLink className="h-3.5 w-3.5" />}
-          disabled={!browserState.url}
-          onClick={handleOpenExternal}
-          data-testid="desktop-browser-open-external"
-        />
+        <div className="ws-4173-browser-toolbar-actions">
+          <IconButton
+            size="xs"
+            label={tx('desktopBrowser.open_external')}
+            icon={<ExternalLink className="h-3.5 w-3.5" />}
+            disabled={!browserState.url}
+            onClick={handleOpenExternal}
+            data-testid="desktop-browser-open-external"
+          />
+          {onClose && (
+            <IconButton
+              size="xs"
+              label={tx('desktopBrowser.close')}
+              icon={<X className="h-3.5 w-3.5" />}
+              onClick={onClose}
+              data-testid="desktop-browser-close"
+            />
+          )}
+        </div>
       </div>
 
       {/* Viewport mode bar + Quick Ask Webbee action */}
       <div className="ws-4173-browser-subbar">
-        <div className="ws-4173-browser-viewports" role="group" aria-label={tx('desktopBrowser.viewport_label')}>
+        <div
+          className="ws-4173-browser-viewports"
+          role="group"
+          aria-label={tx('desktopBrowser.viewport_label')}
+        >
           {viewportOptions.map((opt) => (
             <button
               key={opt.id}
@@ -216,9 +245,11 @@ export const DesktopEmbeddedBrowser: React.FC<DesktopEmbeddedBrowserProps> = ({
               className={`ws-4173-browser-vp-btn${browserState.viewport === opt.id ? ' is-active' : ''}`}
               onClick={() => setDesktopBrowserViewport(opt.id)}
               title={opt.label}
+              aria-label={opt.label}
+              aria-pressed={browserState.viewport === opt.id}
             >
               {opt.icon}
-              <span>{opt.label}</span>
+              <span>{opt.shortLabel}</span>
             </button>
           ))}
         </div>
@@ -251,7 +282,7 @@ export const DesktopEmbeddedBrowser: React.FC<DesktopEmbeddedBrowserProps> = ({
         {!browserState.url ? (
           <div className="ws-4173-browser-empty" data-testid="desktop-browser-empty">
             <div className="ws-4173-browser-empty-icon">
-              <Globe className="h-5 w-5" />
+              <Globe className="h-6 w-6" />
             </div>
             <div className="ws-4173-browser-empty-title">
               {tx('desktopBrowser.empty_title')}
@@ -311,5 +342,115 @@ export const DesktopEmbeddedBrowser: React.FC<DesktopEmbeddedBrowserProps> = ({
         </div>
       )}
     </div>
+  );
+};
+
+export interface DesktopBrowserSidebarProps {
+  onAskWebbeeAboutPage?: (url: string) => void;
+}
+
+/**
+ * Full-height, resizable standalone Right Browser Sidebar (#102).
+ * Completely unmounted (returns null) when closed so zero iframe, DOM, or GPU resources are held.
+ */
+export const DesktopBrowserSidebar: React.FC<DesktopBrowserSidebarProps> = ({
+  onAskWebbeeAboutPage,
+}) => {
+  const [browserState, setBrowserState] = useState<DesktopBrowserState>(() =>
+    getDesktopBrowserState()
+  );
+  const [resizing, setResizing] = useState(false);
+  const dragStartRef = useRef<{ startX: number; startWidth: number } | null>(null);
+
+  useEffect(() => {
+    ensureDesktopBrowserEventBridge();
+    return subscribeDesktopBrowser(() => {
+      setBrowserState(getDesktopBrowserState());
+    });
+  }, []);
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const target = e.currentTarget;
+      target.setPointerCapture?.(e.pointerId);
+      dragStartRef.current = { startX: e.clientX, startWidth: browserState.width };
+      setResizing(true);
+    },
+    [browserState.width]
+  );
+
+  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStartRef.current;
+    if (!drag) return;
+    const delta = drag.startX - e.clientX;
+    const maxViewportWidth =
+      typeof window !== 'undefined'
+        ? Math.max(MIN_BROWSER_SIDEBAR_WIDTH, Math.floor(window.innerWidth * 0.65))
+        : MAX_BROWSER_SIDEBAR_WIDTH;
+    const nextWidth = Math.min(maxViewportWidth, clampBrowserSidebarWidth(drag.startWidth + delta));
+    setDesktopBrowserWidth(nextWidth, { persist: false });
+  }, []);
+
+  const handlePointerEnd = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStartRef.current) return;
+    const drag = dragStartRef.current;
+    dragStartRef.current = null;
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+    const delta = drag.startX - e.clientX;
+    const maxViewportWidth =
+      typeof window !== 'undefined'
+        ? Math.max(MIN_BROWSER_SIDEBAR_WIDTH, Math.floor(window.innerWidth * 0.65))
+        : MAX_BROWSER_SIDEBAR_WIDTH;
+    const nextWidth = Math.min(maxViewportWidth, clampBrowserSidebarWidth(drag.startWidth + delta));
+    setDesktopBrowserWidth(nextWidth, { persist: true });
+    setResizing(false);
+  }, []);
+
+  const handleResizeKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setDesktopBrowserWidth(browserState.width + 32, { persist: true });
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setDesktopBrowserWidth(browserState.width - 32, { persist: true });
+      }
+    },
+    [browserState.width]
+  );
+
+  // Strictly lazy: zero DOM / zero iframe when closed.
+  if (!browserState.open) return null;
+
+  return (
+    <aside
+      className={`ws-4173-browser-sidebar${resizing ? ' is-resizing' : ''}`}
+      style={{ width: `${browserState.width}px` }}
+      aria-label={tx('desktopBrowser.title')}
+      data-testid="desktop-browser-sidebar"
+    >
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={tx('desktopBrowser.resize')}
+        aria-valuemin={MIN_BROWSER_SIDEBAR_WIDTH}
+        aria-valuemax={MAX_BROWSER_SIDEBAR_WIDTH}
+        aria-valuenow={browserState.width}
+        tabIndex={0}
+        className="ws-4173-browser-resizer"
+        data-testid="desktop-browser-resizer"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerEnd}
+        onPointerCancel={handlePointerEnd}
+        onKeyDown={handleResizeKeyDown}
+      />
+      <DesktopEmbeddedBrowser
+        onAskWebbeeAboutPage={onAskWebbeeAboutPage}
+        onClose={() => closeDesktopBrowser()}
+        resizing={resizing}
+      />
+    </aside>
   );
 };

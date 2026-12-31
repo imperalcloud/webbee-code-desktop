@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FileAudio,
   FileCode,
   FileImage,
   FileText,
@@ -21,6 +22,7 @@ import {
 import { Button, IconButton } from '@imperal/ui-kit/controls';
 import { invokeCommand, isTauriEnvironment, openExternalUrl } from '../lib/bridge';
 import { createBusSignedUrl, getBusFileContent } from '../lib/files';
+import { resolveChatAudioSrc } from '../lib/chatAudio';
 import {
   decodeBase64Utf8,
   formatDesktopFileSize,
@@ -57,6 +59,8 @@ function kindIcon(kind: DesktopFileItem['kind']): React.ReactNode {
       return <FileText className="h-4 w-4 shrink-0" />;
     case 'image':
       return <FileImage className="h-4 w-4 shrink-0" />;
+    case 'audio':
+      return <FileAudio className="h-4 w-4 shrink-0" />;
     case 'markdown':
       return <FileText className="h-4 w-4 shrink-0" />;
     case 'code':
@@ -139,8 +143,25 @@ export const DesktopFileViewerModal: React.FC<DesktopFileViewerModalProps> = ({
           return;
         }
 
-        // 3. Unified File Bus file (generated Webbee PDF, image, report, attachment)
+        // 3. Unified File Bus file (generated Webbee PDF, image, audio, report, attachment)
         if (file.fileId) {
+          if (file.kind === 'audio') {
+            const audioUrl = await resolveChatAudioSrc({
+              fileId: file.fileId,
+              url: file.url,
+              mime: file.mime,
+            });
+            if (cancelled) return;
+            if (audioUrl) {
+              setEmbedUrl(audioUrl);
+              setLoading(false);
+              return;
+            }
+            setError(tx('chatAudio.error'));
+            setLoading(false);
+            return;
+          }
+
           if (file.kind === 'pdf' || file.kind === 'image') {
             const signed = await createBusSignedUrl(file.fileId, 600);
             if (cancelled) return;
@@ -482,6 +503,18 @@ export const DesktopFileViewerModal: React.FC<DesktopFileViewerModalProps> = ({
                     : 'ws-4173-file-viewer-image'
                 }
                 onClick={() => setImageZoomed((z) => !z)}
+              />
+            </div>
+          ) : file.kind === 'audio' && embedUrl ? (
+            <div className="ws-4173-file-viewer-state" data-testid="file-viewer-audio-stage">
+              <FileAudio className="h-8 w-8 opacity-75" />
+              <p className="text-sm font-medium text-body">{file.name}</p>
+              <audio
+                data-testid="file-viewer-audio"
+                controls
+                preload="metadata"
+                src={embedUrl}
+                className="ws-4173-file-viewer-audio"
               />
             </div>
           ) : file.kind === 'markdown' && mode === 'preview' ? (

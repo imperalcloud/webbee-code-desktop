@@ -10,10 +10,10 @@
  * and caches resolved File Bus signed/data URLs per file_id so messages never flicker on re-render.
  */
 
+import { api } from './api';
 import {
   buildBase64DataUrl,
   classifyDesktopFileKind,
-  isSafePreviewUrl,
   sanitizeEmbedFileUrl,
   type DesktopFileItem,
 } from './chatFilesPanel';
@@ -75,8 +75,30 @@ function readString(obj: Record<string, unknown> | null, ...keys: string[]): str
     if (typeof val === 'string' && val.trim()) {
       return val.trim();
     }
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      return String(val);
+    }
   }
   return '';
+}
+
+function resolveMaybeRelativeUrl(rawUrl: string | null | undefined): string | null {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/')) {
+    const base = api.getBaseUrl().replace(/\/+$/, '');
+    if (base) {
+      return sanitizeEmbedFileUrl(`${base}${trimmed}`);
+    }
+    return null;
+  }
+  return sanitizeEmbedFileUrl(trimmed);
+}
+
+function isAuthGatedFileBusUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  if (!/\/v1\/files\/[^/?#]+\/content(?:[?#]|$)/i.test(url)) return false;
+  return !/[?&](sig|signature|token|expires)=/i.test(url);
 }
 
 function readNumber(obj: Record<string, unknown> | null, ...keys: string[]): number | undefined {
@@ -185,24 +207,41 @@ export function extractChatInlineImages(message: ChatImageSourceMessage): ChatIn
     const obj = asRecord(raw);
     if (!obj) return;
     const fileId = readString(obj, 'file_id', 'fileId', 'id');
-    const isRealFileId = Boolean(fileId) && (obj.file_id !== undefined || obj.fileId !== undefined || fileId.startsWith('file_'));
+    const isRealFileId =
+      Boolean(fileId) &&
+      (obj.file_id !== undefined ||
+        obj.fileId !== undefined ||
+        fileId.startsWith('file_') ||
+        /^\d+$/.test(fileId));
     const mime = readString(obj, 'mime_type', 'mimeType', 'mime', 'content_type') || undefined;
-    const rawUrl = readString(obj, 'signed_url', 'signedUrl', 'url', 'image_url', 'imageUrl', 'src', 'data_url', 'dataUrl');
+    const rawUrl = readString(
+      obj,
+      'signed_url',
+      'signedUrl',
+      'url',
+      'download_url',
+      'image_url',
+      'imageUrl',
+      'src',
+      'data_url',
+      'dataUrl'
+    );
     const base64 = readString(obj, 'data_base64', 'dataBase64', 'b64_json', 'base64');
     const constructedUrl = rawUrl || (base64 ? buildBase64DataUrl(base64, mime || 'image/png') : '');
-    const safeUrl = sanitizeEmbedFileUrl(constructedUrl) ?? undefined;
+    const resolvedUrl = resolveMaybeRelativeUrl(constructedUrl) ?? undefined;
+    const safeUrl = isAuthGatedFileBusUrl(resolvedUrl) ? undefined : resolvedUrl;
     const rawName = readString(obj, 'name', 'filename', 'file_name', 'title');
     const alt = readString(obj, 'alt', 'caption', 'prompt') || rawName;
     const prompt = readString(obj, 'prompt', 'revised_prompt') || undefined;
 
-    if (!isImageCandidate(rawName, mime, safeUrl)) {
+    if (!isImageCandidate(rawName, mime, resolvedUrl || rawUrl)) {
       return;
     }
     if (!isRealFileId && !safeUrl) {
       return;
     }
 
-    const name = rawName || inferImageNameFromUrl(safeUrl || '', alt, mime);
+    const name = rawName || inferImageNameFromUrl(resolvedUrl || '', alt, mime);
     const id = isRealFileId ? `bus:${fileId}` : `url:${safeUrl}`;
     register({
       id,
@@ -273,15 +312,18 @@ export function extractChatInlineImages(message: ChatImageSourceMessage): ChatIn
       if (rawUrl.startsWith('<') && rawUrl.endsWith('>')) {
         rawUrl = rawUrl.slice(1, -1).trim();
       }
-      if (!isSafePreviewUrl(rawUrl)) continue;
-      const safeUrl = sanitizeEmbedFileUrl(rawUrl);
-      if (!safeUrl) continue;
-      const name = inferImageNameFromUrl(safeUrl, alt);
+      const busMatch = rawUrl.match(/\/v1\/files\/([^/?#]+)\/content(?:[?#]|$)/i);
+      const busFileId = busMatch ? decodeURIComponent(busMatch[1]) : undefined;
+      const resolvedUrl = resolveMaybeRelativeUrl(rawUrl);
+      const directUrl = resolvedUrl && !isAuthGatedFileBusUrl(resolvedUrl) ? resolvedUrl : undefined;
+      if (!directUrl && !busFileId) continue;
+      const name = inferImageNameFromUrl(resolvedUrl || rawUrl, alt);
       register({
-        id: `url:${safeUrl}`,
+        id: busFileId ? `bus:${busFileId}` : `url:${directUrl}`,
         name,
         alt: alt || name,
-        url: safeUrl,
+        fileId: busFileId,
+        url: directUrl,
         source: 'markdown',
         messageId: message.id,
         role,
@@ -354,33 +396,37 @@ export async function resolveChatImageSrc(
   deps?: {
     createSignedUrl?: typeof createBusSignedUrl;
     getFileContent?: typeof getBusFileContent;
+    skipSignedUrl?: boolean;
   }
 ): Promise<string | null> {
-  const direct = sanitizeEmbedFileUrl(image.url);
-  if (direct) return direct;
+  const direct = !deps?.skipSignedUrl ? resolveMaybeRelativeUrl(image.url) : null;
+  if (direct && !isAuthGatedFileBusUrl(direct)) return direct;
 
   const fileId = image.fileId?.trim();
   if (!fileId) return null;
 
-  const cached = resolvedBusUrlCache.get(fileId);
+  const cacheKey = deps?.skipSignedUrl ? `content:${fileId}` : fileId;
+  const cached = resolvedBusUrlCache.get(cacheKey);
   if (cached) return cached;
 
-  const inflight = inflightBusResolutions.get(fileId);
+  const inflight = inflightBusResolutions.get(cacheKey);
   if (inflight) return inflight;
 
   const signFn = deps?.createSignedUrl ?? createBusSignedUrl;
   const contentFn = deps?.getFileContent ?? getBusFileContent;
 
   const promise = (async () => {
-    try {
-      const signed = await signFn(fileId, 900);
-      const safeSigned = sanitizeEmbedFileUrl(signed.ok ? signed.url : null);
-      if (safeSigned) {
-        resolvedBusUrlCache.set(fileId, safeSigned);
-        return safeSigned;
+    if (!deps?.skipSignedUrl) {
+      try {
+        const signed = await signFn(fileId, 900);
+        const safeSigned = resolveMaybeRelativeUrl(signed.ok ? signed.url : null);
+        if (safeSigned && !isAuthGatedFileBusUrl(safeSigned)) {
+          resolvedBusUrlCache.set(cacheKey, safeSigned);
+          return safeSigned;
+        }
+      } catch {
+        // fall through to content endpoint
       }
-    } catch {
-      // fall through to content endpoint
     }
 
     try {
@@ -390,6 +436,7 @@ export async function resolveChatImageSrc(
         const dataUrl = sanitizeEmbedFileUrl(buildBase64DataUrl(raw.data_base64, mime));
         if (dataUrl) {
           resolvedBusUrlCache.set(fileId, dataUrl);
+          resolvedBusUrlCache.set(`content:${fileId}`, dataUrl);
           return dataUrl;
         }
       }
@@ -398,10 +445,10 @@ export async function resolveChatImageSrc(
     }
     return null;
   })().finally(() => {
-    inflightBusResolutions.delete(fileId);
+    inflightBusResolutions.delete(cacheKey);
   });
 
-  inflightBusResolutions.set(fileId, promise);
+  inflightBusResolutions.set(cacheKey, promise);
   return promise;
 }
 

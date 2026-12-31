@@ -326,12 +326,47 @@ export const DesktopHeaderBar: React.FC = () => {
 
   useEffect(() => {
     if (isPreviewRuntime()) return;
-    void probePlatformConnection();
-    const timer = window.setInterval(() => {
+    let sseConnected = false;
+    let lastProbeAt = 0;
+    const probeIfStale = (minGapMs: number) => {
+      const now = Date.now();
+      if (now - lastProbeAt < minGapMs) return;
+      lastProbeAt = now;
       void probePlatformConnection();
-    }, 30_000);
-    const onOnline = () => void probePlatformConnection();
+    };
+    probeIfStale(0);
+    // Smart SSE-driven connection status: when live SSE is healthy, no blind 30s health polling.
+    // Fallback probe runs every 120s only when SSE is disconnected and the window is visible.
+    const timer = window.setInterval(() => {
+      if (sseConnected) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      probeIfStale(30_000);
+    }, 120_000);
+    let unlistenStatus: (() => void) | undefined;
+    void listenEvent<{ state?: string }>('hub_events_status', (payload) => {
+      const st = String(payload?.state || '');
+      if (st === 'connected') {
+        sseConnected = true;
+        setPlatformConn((prev) =>
+          prev.state === 'connected'
+            ? prev
+            : {
+                state: 'connected',
+                latencyMs: prev.latencyMs,
+                lastCheckedAt: Date.now(),
+                detail: null,
+              }
+        );
+      } else if (st === 'reconnecting' || st === 'revoked') {
+        sseConnected = false;
+        probeIfStale(5_000);
+      }
+    }).then((fn) => {
+      unlistenStatus = fn;
+    });
+    const onOnline = () => probeIfStale(2_000);
     const onOffline = () => {
+      sseConnected = false;
       setPlatformConn({
         state: 'offline',
         latencyMs: null,
@@ -339,12 +374,15 @@ export const DesktopHeaderBar: React.FC = () => {
         detail: tx('desktopHeaderBar.network_offline'),
       });
     };
-    const onFocus = () => void probePlatformConnection();
+    const onFocus = () => {
+      if (!sseConnected) probeIfStale(15_000);
+    };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     window.addEventListener('focus', onFocus);
     return () => {
       window.clearInterval(timer);
+      unlistenStatus?.();
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('focus', onFocus);
@@ -381,11 +419,56 @@ export const DesktopHeaderBar: React.FC = () => {
 
   useEffect(() => {
     if (isPreviewRuntime()) return;
+    let sseConnected = false;
+    let debounceTimer: number | null = null;
+    const scheduleRefresh = (delayMs = 500) => {
+      if (debounceTimer !== null) return;
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        void loadBackgroundActivity();
+      }, delayMs);
+    };
     void loadBackgroundActivity();
+    let unlistenStatus: (() => void) | undefined;
+    let unlistenReconnect: (() => void) | undefined;
+    let unlistenAgent: (() => void) | undefined;
+    void listenEvent<{ state?: string }>('hub_events_status', (payload) => {
+      sseConnected = String(payload?.state || '') === 'connected';
+    }).then((fn) => {
+      unlistenStatus = fn;
+    });
+    void listenEvent<void>('hub_events_reconnect', () => {
+      sseConnected = true;
+      scheduleRefresh(300);
+    }).then((fn) => {
+      unlistenReconnect = fn;
+    });
+    void listenEvent<Record<string, unknown>>('hub_agent_event', (payload) => {
+      const action = String(payload?.action || '');
+      if (
+        action === 'session_started' ||
+        action === 'session_ended' ||
+        action === 'session_removed' ||
+        action === 'turn_started' ||
+        action === 'turn_completed'
+      ) {
+        scheduleRefresh(600);
+      }
+    }).then((fn) => {
+      unlistenAgent = fn;
+    });
     const timer = window.setInterval(() => {
+      if (sseConnected) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void loadBackgroundActivity();
-    }, 30_000);
-    return () => window.clearInterval(timer);
+    }, 120_000);
+    return () => {
+      window.clearInterval(timer);
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      unlistenStatus?.();
+      unlistenReconnect?.();
+      unlistenAgent?.();
+    };
   }, [loadBackgroundActivity]);
 
   useEffect(() => {

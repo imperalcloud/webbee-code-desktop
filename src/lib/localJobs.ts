@@ -245,10 +245,33 @@ export function startJobReporter(): () => void {
       busy = false;
     }
   };
-  const timer = setInterval(() => void tick(), 5000);
-  void tick();
+  // Adaptive reporting loop: 5s when jobs exist on this machine, 30s when idle; wakes immediately on JOBS_CHANGED_EVENT.
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
+  const schedule = async () => {
+    if (stopped) return;
+    await tick();
+    if (stopped) return;
+    const jobs = await scanJobs().catch(() => []);
+    const hasPending = jobs.some((j) => j.session_id && (!j.reported || j.state === 'running'));
+    const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    const nextDelay = hasPending ? (hidden ? 15_000 : 5_000) : 30_000;
+    timerId = setTimeout(() => void schedule(), nextDelay);
+  };
+  const wake = () => {
+    if (stopped) return;
+    if (timerId !== null) {
+      clearTimeout(timerId);
+      timerId = null;
+    }
+    void schedule();
+  };
+  window.addEventListener(JOBS_CHANGED_EVENT, wake);
+  void schedule();
   return () => {
-    clearInterval(timer);
+    stopped = true;
+    if (timerId !== null) clearTimeout(timerId);
+    window.removeEventListener(JOBS_CHANGED_EVENT, wake);
     reporterStarted = false;
   };
 }
@@ -278,23 +301,45 @@ function previewWork(): LocalWork {
   };
 }
 
-/** Everything that runs on this computer now, refreshed every 2 s and at once when it changed. */
+/** Everything that runs on this computer now, adaptive (2 s while active, 15 s idle) and immediate when changed. */
 export function useLocalWork(enabled = true): LocalWork {
   const [work, setWork] = useState<LocalWork>(() => (isPreviewRuntime() ? previewWork() : { held: [], jobs: [], tools: [] }));
   useEffect(() => {
     if (!enabled || !isTauriEnvironment()) return;
     let stop = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
     const load = async () => {
+      if (stop) return;
+      const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      if (hidden) {
+        timerId = setTimeout(() => void load(), 15_000);
+        return;
+      }
       const [held, jobs, tools] = await Promise.all([heldCommands(), scanJobs(), runningTools()]);
-      if (!stop) setWork({ held, jobs, tools });
+      if (stop) return;
+      setWork({ held, jobs, tools });
+      const active =
+        held.length > 0 ||
+        tools.length > 0 ||
+        jobs.some((j) => j.state === 'running');
+      timerId = setTimeout(() => void load(), active ? 2_000 : 15_000);
+    };
+    const wake = () => {
+      if (stop) return;
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      void load();
     };
     void load();
-    const timer = setInterval(() => void load(), 2000);
-    window.addEventListener(JOBS_CHANGED_EVENT, load);
+    window.addEventListener(JOBS_CHANGED_EVENT, wake);
+    document.addEventListener('visibilitychange', wake);
     return () => {
       stop = true;
-      clearInterval(timer);
-      window.removeEventListener(JOBS_CHANGED_EVENT, load);
+      if (timerId !== null) clearTimeout(timerId);
+      window.removeEventListener(JOBS_CHANGED_EVENT, wake);
+      document.removeEventListener('visibilitychange', wake);
     };
   }, [enabled]);
   return work;

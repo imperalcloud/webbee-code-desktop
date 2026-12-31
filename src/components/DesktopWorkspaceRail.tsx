@@ -95,6 +95,11 @@ import { lookupDeviceCode } from '../features/verification/deviceLookup';
 import { canReleaseOnThisDevice } from '../lib/deviceRelease';
 import { currentLocale, tx } from '../lib/i18n';
 import { resolvePinned } from '../lib/pinnedApps';
+import {
+  getDesktopBrowserState,
+  subscribeDesktopBrowser,
+  toggleDesktopBrowser,
+} from '../lib/desktopBrowser';
 
 type TopRailPopoverKind = 'activity' | 'notifications' | 'security' | null;
 type BottomRailPopoverKind = 'credits' | 'byollm' | 'account';
@@ -475,6 +480,21 @@ export const DesktopWorkspaceRail: React.FC = () => {
 
   const rootRef = useRef<HTMLDivElement>(null);
 
+  const [browserSnap, setBrowserSnap] = useState<{ open: boolean; agentActive: boolean }>(() => {
+    const s = getDesktopBrowserState();
+    return { open: s.open, agentActive: s.agentControl.active };
+  });
+  useEffect(() => {
+    return subscribeDesktopBrowser(() => {
+      const s = getDesktopBrowserState();
+      setBrowserSnap((prev) =>
+        prev.open === s.open && prev.agentActive === s.agentControl.active
+          ? prev
+          : { open: s.open, agentActive: s.agentControl.active }
+      );
+    });
+  }, []);
+
   const effectiveCloudByollm = useMemo(() => {
     if (isPreviewRuntime()) {
       const hasReal = Object.values(cloudByollm?.providers || {}).some((p) => p?.has_key);
@@ -675,13 +695,83 @@ export const DesktopWorkspaceRail: React.FC = () => {
 
   useEffect(() => {
     if (isPreviewRuntime()) return;
-    void probePlatformConnection();
+    let sseConnected = false;
+    let lastProbeAt = 0;
+    let bgDebounce: number | null = null;
+    const probeIfStale = (minGapMs: number) => {
+      const now = Date.now();
+      if (now - lastProbeAt < minGapMs) return;
+      lastProbeAt = now;
+      void probePlatformConnection();
+    };
+    const scheduleBgRefresh = (delayMs = 500) => {
+      if (bgDebounce !== null) return;
+      bgDebounce = window.setTimeout(() => {
+        bgDebounce = null;
+        void loadBackgroundActivity();
+      }, delayMs);
+    };
+
+    probeIfStale(0);
     void loadBackgroundActivity();
     void refreshBell();
+
+    // Smart SSE-driven updates: live SSE pushes notifications, agent lifecycle, and connection state.
+    // Fallback interval runs only every 120s when SSE is not connected and the window is visible.
     const timer = window.setInterval(() => {
-      void probePlatformConnection();
+      if (sseConnected) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      probeIfStale(30_000);
       void loadBackgroundActivity();
-    }, 30_000);
+    }, 120_000);
+
+    let unlistenStatus: (() => void) | undefined;
+    let unlistenReconnect: (() => void) | undefined;
+    let unlistenAgent: (() => void) | undefined;
+    void listenEvent<{ state?: string }>('hub_events_status', (payload) => {
+      const st = String(payload?.state || '');
+      if (st === 'connected') {
+        sseConnected = true;
+        setPlatformConn((prev) =>
+          prev.state === 'connected'
+            ? prev
+            : {
+                state: 'connected',
+                latencyMs: prev.latencyMs,
+                lastCheckedAt: Date.now(),
+                detail: null,
+              }
+        );
+      } else if (st === 'reconnecting' || st === 'revoked') {
+        sseConnected = false;
+        probeIfStale(5_000);
+      }
+    }).then((fn) => {
+      unlistenStatus = fn;
+    });
+
+    void listenEvent<void>('hub_events_reconnect', () => {
+      sseConnected = true;
+      scheduleBgRefresh(300);
+    }).then((fn) => {
+      unlistenReconnect = fn;
+    });
+
+    void listenEvent<Record<string, unknown>>('hub_agent_event', (payload) => {
+      const action = String(payload?.action || '');
+      if (
+        action === 'session_started' ||
+        action === 'session_ended' ||
+        action === 'session_removed' ||
+        action === 'turn_started' ||
+        action === 'turn_completed'
+      ) {
+        scheduleBgRefresh(600);
+      }
+    }).then((fn) => {
+      unlistenAgent = fn;
+    });
+
     const unsubBell = subscribeBellSync({
       onEvent: (ev) => {
         const next = applyBellSyncEvent(
@@ -730,12 +820,18 @@ export const DesktopWorkspaceRail: React.FC = () => {
         void refreshBell();
       },
     });
-    const onOnline = () => void probePlatformConnection();
-    const onFocus = () => void probePlatformConnection();
+    const onOnline = () => probeIfStale(2_000);
+    const onFocus = () => {
+      if (!sseConnected) probeIfStale(15_000);
+    };
     window.addEventListener('online', onOnline);
     window.addEventListener('focus', onFocus);
     return () => {
       window.clearInterval(timer);
+      if (bgDebounce !== null) window.clearTimeout(bgDebounce);
+      unlistenStatus?.();
+      unlistenReconnect?.();
+      unlistenAgent?.();
       unsubBell?.();
       window.removeEventListener('online', onOnline);
       window.removeEventListener('focus', onFocus);
@@ -1321,6 +1417,22 @@ export const DesktopWorkspaceRail: React.FC = () => {
               />
               {(securityPendingCount > 0 || isPreviewRuntime()) && (
                 <span className="ws-4173-rail-dot is-red" aria-hidden="true" />
+              )}
+            </span>
+            <span className="ws-4173-rail-btn-wrap">
+              <WorkspaceRailButton
+                data-testid="rail-browser-btn"
+                icon={<Globe className="h-4 w-4" />}
+                label={tx('desktopBrowser.title')}
+                tooltip={tx('desktopBrowser.title')}
+                active={browserSnap.open}
+                onClick={() => {
+                  closeAnyPopover();
+                  toggleDesktopBrowser();
+                }}
+              />
+              {browserSnap.agentActive && (
+                <span className="ws-4173-rail-dot is-yellow" aria-hidden="true" />
               )}
             </span>
           </>

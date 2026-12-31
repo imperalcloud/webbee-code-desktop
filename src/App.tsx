@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { PortalDots, PortalLoader } from './components/PortalLoader';
-import { HiveAtmosphere } from '@imperal/ui-kit';
 import {
   Cpu,
   Database,
@@ -15,6 +14,7 @@ import {
 import { DesktopWorkspaceRail } from './components/DesktopWorkspaceRail';
 import { DesktopLeftTopBar } from './components/DesktopLeftTopBar';
 import { DesktopMainSurfaceSlot } from './components/DesktopShellSlots';
+import { DesktopBrowserSidebar } from './components/DesktopEmbeddedBrowser';
 import {
   WorkspaceLayoutProvider,
   useWorkspaceLayout,
@@ -298,44 +298,47 @@ function DesktopWorkspaceFrame() {
         aria-hidden="true"
       />
       <DesktopLeftTopBar />
-      <WorkspaceShell
-        data-testid="workspace-shell"
-        className={`ws-4173-shell${effectiveSidebarCollapsed ? ' is-sidebar-collapsed' : ''}${isAtHome ? ' is-home-mode' : ''}`}
-        rail={<DesktopWorkspaceRail />}
-        sidebar={
-          <div
-            ref={setSidebarHostEl}
-            className="ws-portal-host"
-            data-testid="ws-sidebar-portal-host"
+      <div className="ws-4173-frame-body" data-testid="ws-frame-body">
+        <WorkspaceShell
+          data-testid="workspace-shell"
+          className={`ws-4173-shell${effectiveSidebarCollapsed ? ' is-sidebar-collapsed' : ''}${isAtHome ? ' is-home-mode' : ''}`}
+          rail={<DesktopWorkspaceRail />}
+          sidebar={
+            <div
+              ref={setSidebarHostEl}
+              className="ws-portal-host"
+              data-testid="ws-sidebar-portal-host"
+            />
+          }
+          rightDrawer={
+            <div
+              ref={setRightHostEl}
+              className="ws-portal-host"
+              data-testid="ws-right-portal-host"
+            />
+          }
+          sidebarCollapsed={effectiveSidebarCollapsed}
+          onSidebarCollapsedChange={(next) => {
+            if (isWorkspaceNav) setSidebarCollapsed(next);
+          }}
+          sidebarWidth={sidebarWidth}
+          defaultSidebarWidth={346}
+          minSidebarWidth={240}
+          maxSidebarWidth={480}
+          onSidebarWidthChange={setSidebarWidth}
+          rightCollapsed={effectiveRightCollapsed}
+          onRightCollapsedChange={(next) => {
+            if (isWorkspaceNav) setRightCollapsed(next);
+          }}
+          resizeLabel={translate('en', 'workspace.sidebar.resize')}
+        >
+          <DesktopMainSurfaceSlot
+            node={{ id: 'desktop-main-surface', type: 'desktop.main_surface', props: {} }}
+            onAction={() => {}}
           />
-        }
-        rightDrawer={
-          <div
-            ref={setRightHostEl}
-            className="ws-portal-host"
-            data-testid="ws-right-portal-host"
-          />
-        }
-        sidebarCollapsed={effectiveSidebarCollapsed}
-        onSidebarCollapsedChange={(next) => {
-          if (isWorkspaceNav) setSidebarCollapsed(next);
-        }}
-        sidebarWidth={sidebarWidth}
-        defaultSidebarWidth={346}
-        minSidebarWidth={240}
-        maxSidebarWidth={480}
-        onSidebarWidthChange={setSidebarWidth}
-        rightCollapsed={effectiveRightCollapsed}
-        onRightCollapsedChange={(next) => {
-          if (isWorkspaceNav) setRightCollapsed(next);
-        }}
-        resizeLabel={translate('en', 'workspace.sidebar.resize')}
-      >
-        <DesktopMainSurfaceSlot
-          node={{ id: 'desktop-main-surface', type: 'desktop.main_surface', props: {} }}
-          onAction={() => {}}
-        />
-      </WorkspaceShell>
+        </WorkspaceShell>
+        <DesktopBrowserSidebar />
+      </div>
     </div>
   );
 }
@@ -796,7 +799,7 @@ export function App() {
     }
   }, [hasSignedInUser, isPreviewAuthenticated]);
 
-  // Keep credits balance live like the Web Panel (poll + focus + visibility + post-turn refresh)
+  // Keep credits balance live via SSE (hub_usage_charged + hub_events_reconnect + throttled focus/visibility + fallback poll only while SSE is offline)
   const prevAgentRunningRef = useCallback(
     (() => {
       let wasRunning = false;
@@ -811,22 +814,68 @@ export function App() {
 
   useEffect(() => {
     if (!user || isPreviewAuthenticated) return;
-    void refreshWallet();
+    let sseConnected = false;
+    let lastWalletFetchAt = 0;
+    let chargeDebounceTimer: number | null = null;
+
+    const triggerWalletRefresh = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastWalletFetchAt < 15_000) return;
+      lastWalletFetchAt = now;
+      void refreshWallet();
+    };
+
+    triggerWalletRefresh(true);
+
+    let unlistenCharge: (() => void) | undefined;
+    let unlistenReconnect: (() => void) | undefined;
+    let unlistenStatus: (() => void) | undefined;
+
+    if (isTauriEnvironment()) {
+      void listenEvent<Record<string, unknown>>('hub_usage_charged', () => {
+        if (chargeDebounceTimer !== null) window.clearTimeout(chargeDebounceTimer);
+        chargeDebounceTimer = window.setTimeout(() => {
+          chargeDebounceTimer = null;
+          triggerWalletRefresh(true);
+        }, 400);
+      }).then((fn) => {
+        unlistenCharge = fn;
+      });
+      void listenEvent<unknown>('hub_events_reconnect', () => {
+        sseConnected = true;
+        triggerWalletRefresh(true);
+      }).then((fn) => {
+        unlistenReconnect = fn;
+      });
+      void listenEvent<{ state?: string }>('hub_events_status', (payload) => {
+        sseConnected = payload?.state === 'connected';
+      }).then((fn) => {
+        unlistenStatus = fn;
+      });
+    }
+
+    // Smart fallback timer: when live SSE is connected, do not hammer /v1/wallet every 20s;
+    // only poll as a fallback when SSE is disconnected (60s) or very slow sanity sync (5m) while visible.
     const timer = window.setInterval(() => {
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        void refreshWallet();
-      }
-    }, 20_000);
-    const onFocus = () => void refreshWallet();
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (sseConnected && Date.now() - lastWalletFetchAt < 5 * 60_000) return;
+      triggerWalletRefresh(false);
+    }, 60_000);
+
+    const onFocus = () => triggerWalletRefresh(false);
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        void refreshWallet();
+        triggerWalletRefresh(false);
       }
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.clearInterval(timer);
+      if (chargeDebounceTimer !== null) window.clearTimeout(chargeDebounceTimer);
+      unlistenCharge?.();
+      unlistenReconnect?.();
+      unlistenStatus?.();
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
     };
@@ -1526,7 +1575,6 @@ export function App() {
             data-theme="dark"
             className="imp-portal-stage relative h-screen w-screen flex flex-col overflow-hidden"
           >
-            <HiveAtmosphere density="rich" />
             <div data-macos-titlebar data-tauri-drag-region className="relative z-10 h-11 w-full shrink-0" />
             <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-5 pb-11 px-4 text-center">
               <PortalLoader />
