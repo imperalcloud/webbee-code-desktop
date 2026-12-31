@@ -11,6 +11,14 @@
  *   indicator whenever a chat/agent has unsent text or attachments.
  */
 
+import { isTauriEnvironment } from './bridge';
+import {
+  deleteKvKey,
+  loadOrMigrateKvJson,
+  scrubLegacyLocalStorageKeys,
+  writeKvJson,
+} from './kvState';
+
 export interface PersistedDraftAttachment {
   id: string;
   client_id?: string;
@@ -40,6 +48,7 @@ export interface ChatDraftSummary {
 }
 
 const STORAGE_PREFIX = 'webbee_chat_drafts_v1:';
+const KV_DRAFTS_KEY = 'chat_drafts_v1';
 const MAX_STORED_DRAFTS = 80;
 const MAX_TEXT_CHARS = 32_000;
 const MAX_TEXT_CONTENT_CHARS = 16_000;
@@ -154,6 +163,44 @@ function isNonEmptyDraft(text: string, attachments: readonly unknown[]): boolean
   return text.trim().length > 0 || attachments.length > 0;
 }
 
+function mergeDraftRecordsFromObject(
+  parsed: unknown,
+  opts?: { keepNewerInMemory?: boolean }
+): number {
+  if (!parsed || typeof parsed !== 'object') return 0;
+  let mergedCount = 0;
+  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    const key = normalizeDraftKey(k);
+    if (!key || !v || typeof v !== 'object') continue;
+    const rec = v as Record<string, unknown>;
+    const text = typeof rec.text === 'string' ? rec.text.slice(0, MAX_TEXT_CHARS) : '';
+    const rawAtt = Array.isArray(rec.attachments) ? rec.attachments : [];
+    const attachments = rawAtt
+      .map(sanitizeAttachmentForStorage)
+      .filter((a): a is PersistedDraftAttachment => Boolean(a));
+    // After a full restart, attachments that were never uploaded and have no localPath/textContent cannot be sent.
+    const recoverable = attachments.filter(
+      (a) => Boolean(a.file_id || a.localPath || a.textContent)
+    );
+    if (!isNonEmptyDraft(text, recoverable)) continue;
+    const updatedAt =
+      typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt)
+        ? rec.updatedAt
+        : Date.now();
+    if (opts?.keepNewerInMemory) {
+      const existing = memoryDrafts.get(key);
+      if (existing && existing.updatedAt >= updatedAt) continue;
+    }
+    memoryDrafts.set(key, {
+      text,
+      attachments: recoverable,
+      updatedAt,
+    });
+    mergedCount += 1;
+  }
+  return mergedCount;
+}
+
 function ensureHydrated(): void {
   if (loadedOwner === activeOwner) return;
   loadedOwner = activeOwner;
@@ -164,71 +211,90 @@ function ensureHydrated(): void {
   try {
     const raw = ls.getItem(storageKey(activeOwner));
     if (!raw) return;
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object') return;
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      const key = normalizeDraftKey(k);
-      if (!key || !v || typeof v !== 'object') continue;
-      const rec = v as Record<string, unknown>;
-      const text = typeof rec.text === 'string' ? rec.text.slice(0, MAX_TEXT_CHARS) : '';
-      const rawAtt = Array.isArray(rec.attachments) ? rec.attachments : [];
-      const attachments = rawAtt
-        .map(sanitizeAttachmentForStorage)
-        .filter((a): a is PersistedDraftAttachment => Boolean(a));
-      // After a full restart, attachments that were never uploaded and have no localPath/textContent cannot be sent.
-      const recoverable = attachments.filter(
-        (a) => Boolean(a.file_id || a.localPath || a.textContent)
-      );
-      if (!isNonEmptyDraft(text, recoverable)) continue;
-      const updatedAt =
-        typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt)
-          ? rec.updatedAt
-          : Date.now();
-      memoryDrafts.set(key, {
-        text,
-        attachments: recoverable,
-        updatedAt,
-      });
-    }
+    mergeDraftRecordsFromObject(JSON.parse(raw) as unknown);
   } catch {
     // ignore corrupted storage
   }
 }
 
+function buildSerializableDraftPayload(): Record<
+  string,
+  { text: string; attachments: PersistedDraftAttachment[]; updatedAt: number }
+> {
+  const entries = Array.from(memoryDrafts.entries())
+    .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+    .slice(0, MAX_STORED_DRAFTS);
+
+  const payload: Record<
+    string,
+    { text: string; attachments: PersistedDraftAttachment[]; updatedAt: number }
+  > = {};
+  for (const [key, entry] of entries) {
+    const persistedAttachments = entry.attachments
+      .filter((a) => Boolean(a.file_id || a.localPath || a.textContent || a.status === 'ready'))
+      .map((a) => ({
+        ...a,
+        status: a.file_id ? ('ready' as const) : a.status,
+      }));
+    if (!isNonEmptyDraft(entry.text, persistedAttachments)) continue;
+    payload[key] = {
+      text: entry.text.slice(0, MAX_TEXT_CHARS),
+      attachments: persistedAttachments,
+      updatedAt: entry.updatedAt,
+    };
+  }
+  return payload;
+}
+
 function flushToStorage(): void {
+  const payload = buildSerializableDraftPayload();
+  const isEmpty = Object.keys(payload).length === 0;
+
+  if (activeOwner !== 'anon') {
+    if (isEmpty) {
+      void deleteKvKey(KV_DRAFTS_KEY).catch(() => {});
+    } else {
+      void writeKvJson(KV_DRAFTS_KEY, payload).catch(() => {});
+    }
+  }
+
+  // Zero-Trust: in Tauri Desktop runtime, business data lives strictly in per-user SQLite kv_state, never localStorage.
+  if (isTauriEnvironment()) {
+    scrubLegacyLocalStorageKeys([storageKey(activeOwner)]);
+    return;
+  }
+
   const ls = getStorage();
   if (!ls) return;
   try {
-    const entries = Array.from(memoryDrafts.entries())
-      .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
-      .slice(0, MAX_STORED_DRAFTS);
-
-    const payload: Record<
-      string,
-      { text: string; attachments: PersistedDraftAttachment[]; updatedAt: number }
-    > = {};
-    for (const [key, entry] of entries) {
-      const persistedAttachments = entry.attachments
-        .filter((a) => Boolean(a.file_id || a.localPath || a.textContent || a.status === 'ready'))
-        .map((a) => ({
-          ...a,
-          status: a.file_id ? ('ready' as const) : a.status,
-        }));
-      if (!isNonEmptyDraft(entry.text, persistedAttachments)) continue;
-      payload[key] = {
-        text: entry.text.slice(0, MAX_TEXT_CHARS),
-        attachments: persistedAttachments,
-        updatedAt: entry.updatedAt,
-      };
-    }
-
-    if (Object.keys(payload).length === 0) {
+    if (isEmpty) {
       ls.removeItem(storageKey(activeOwner));
     } else {
       ls.setItem(storageKey(activeOwner), JSON.stringify(payload));
     }
   } catch {
     // ignore quota errors
+  }
+}
+
+/**
+ * Hydrates per-user drafts from SQLite `kv_state` (migrating once and scrubbing any legacy `localStorage` entry).
+ */
+export async function hydrateChatDraftsFromKvState(): Promise<number> {
+  if (activeOwner === 'anon') return 0;
+  const ownerAtStart = activeOwner;
+  try {
+    const data = await loadOrMigrateKvJson<Record<string, unknown>>(KV_DRAFTS_KEY, [
+      storageKey(ownerAtStart),
+    ]);
+    if (activeOwner !== ownerAtStart || !data) return 0;
+    const merged = mergeDraftRecordsFromObject(data, { keepNewerInMemory: true });
+    if (merged > 0) {
+      notify();
+    }
+    return merged;
+  } catch {
+    return 0;
   }
 }
 
@@ -240,6 +306,9 @@ export function setChatDraftOwner(ownerId: string | null | undefined): void {
   memoryDrafts.clear();
   ensureHydrated();
   notify();
+  if (isTauriEnvironment() && next !== 'anon') {
+    void hydrateChatDraftsFromKvState();
+  }
 }
 
 export function getChatDraft<TRuntimeAttachment = unknown>(

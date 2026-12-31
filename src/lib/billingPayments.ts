@@ -21,16 +21,25 @@ export type PaymentCapabilityKey =
   | 'saved_methods'
   | 'auto_topup'
   | 'off_session'
-  | 'portal';
+  | 'portal'
+  | 'hosted_checkout'
+  | 'crypto_invoice'
+  | 'refunds';
 
 export type PaymentFlowKind =
   | 'embedded_elements'
+  | 'embedded_intent'
   | 'redirect'
+  | 'redirect_url'
   | 'hosted_checkout'
+  | 'crypto_address'
   | (string & {});
+
+export type BillingCheckoutMode = 'embedded_intent' | 'redirect_url' | 'crypto_address';
 
 export interface PaymentProviderDescriptor {
   id: string;
+  provider_id?: string;
   display_name: string;
   kind: string;
   flow: PaymentFlowKind;
@@ -42,6 +51,18 @@ export interface PaymentProviderDescriptor {
 export interface PaymentProviderCatalog {
   default_provider: string;
   providers: PaymentProviderDescriptor[];
+}
+
+export interface PaymentMethodDescriptor {
+  id: string;
+  provider: string;
+  type: string;
+  brand?: string;
+  last4?: string;
+  exp_month?: number;
+  exp_year?: number;
+  is_default: boolean;
+  status: string;
 }
 
 export interface BillingTopUpRequest {
@@ -56,12 +77,19 @@ export interface BillingTopUpRequest {
 export interface BillingPaymentResponse {
   provider?: string;
   flow?: PaymentFlowKind;
+  mode?: BillingCheckoutMode | (string & {});
   succeeded?: boolean;
   checkout_url?: string;
+  payment_url?: string;
   url?: string;
   client_secret?: string;
   payment_intent_id?: string;
   session_id?: string;
+  crypto_address?: string;
+  crypto_network?: string;
+  crypto_amount?: string;
+  crypto_currency?: string;
+  expires_at?: string;
   status?: string;
   message?: string;
   detail?: unknown;
@@ -76,9 +104,15 @@ export interface PaymentMethodAdapter {
 }
 
 export interface BillingPaymentOutcome {
-  kind: 'succeeded' | 'redirected' | 'panel_checkout' | 'error';
+  kind: 'succeeded' | 'redirected' | 'panel_checkout' | 'crypto_invoice' | 'error';
   provider: string;
+  mode?: BillingCheckoutMode;
   url?: string;
+  crypto_address?: string;
+  crypto_network?: string;
+  crypto_amount?: string;
+  crypto_currency?: string;
+  expires_at?: string;
   message?: string;
   error?: string;
 }
@@ -117,6 +151,129 @@ export const FALLBACK_PAYMENT_CATALOG: PaymentProviderCatalog = {
   default_provider: 'stripe',
   providers: [DEFAULT_STRIPE_DESCRIPTOR],
 };
+
+function normalizeCapabilities(raw: unknown): Partial<Record<PaymentCapabilityKey, boolean>> {
+  const out: Partial<Record<PaymentCapabilityKey, boolean>> = {};
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item !== 'string') continue;
+      const key = item.trim().toLowerCase() as PaymentCapabilityKey;
+      if (!key) continue;
+      out[key] = true;
+      // Canonical capability aliases from Gateway modular billing contract
+      if (key === 'hosted_checkout' || key === 'crypto_invoice') {
+        out.topup = true;
+      }
+      if (key === 'saved_methods') {
+        out.topup = true;
+        out.subscriptions = true;
+      }
+    }
+    return out;
+  }
+  if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      const key = k.trim().toLowerCase() as PaymentCapabilityKey;
+      if (key) out[key] = Boolean(v);
+    }
+  }
+  return out;
+}
+
+/**
+ * Normalizes any Gateway `GET /v1/billing/payment-providers` payload (both legacy `{ id, capabilities: {} }`
+ * and Master Spec v1.1 `{ provider_id, capabilities: string[] }`) into a canonical `PaymentProviderCatalog`.
+ */
+export function normalizePaymentProviderCatalog(raw: unknown): PaymentProviderCatalog {
+  if (!raw || typeof raw !== 'object') return FALLBACK_PAYMENT_CATALOG;
+  const obj = raw as Record<string, unknown>;
+  const rawList = Array.isArray(obj.providers) ? obj.providers : [];
+  const providers: PaymentProviderDescriptor[] = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id = String(rec.id ?? rec.provider_id ?? '').trim().toLowerCase();
+    if (!id) continue;
+    const capabilities = normalizeCapabilities(rec.capabilities);
+    const kind =
+      typeof rec.kind === 'string' && rec.kind.trim()
+        ? rec.kind.trim().toLowerCase()
+        : id === 'cryptomus'
+          ? 'crypto'
+          : id === 'paypal'
+            ? 'wallet'
+            : 'card';
+    const flow =
+      typeof rec.flow === 'string' && rec.flow.trim()
+        ? rec.flow.trim().toLowerCase()
+        : capabilities.crypto_invoice
+          ? 'crypto_address'
+          : capabilities.hosted_checkout && !capabilities.saved_methods
+            ? 'redirect_url'
+            : 'embedded_intent';
+    providers.push({
+      id,
+      provider_id: id,
+      display_name:
+        typeof rec.display_name === 'string' && rec.display_name.trim()
+          ? rec.display_name.trim()
+          : id.charAt(0).toUpperCase() + id.slice(1),
+      kind,
+      flow,
+      enabled: rec.enabled !== false,
+      configured: rec.configured !== false,
+      capabilities,
+    });
+  }
+  if (providers.length === 0) return FALLBACK_PAYMENT_CATALOG;
+  const defaultProvider =
+    typeof obj.default_provider === 'string' && obj.default_provider.trim()
+      ? obj.default_provider.trim().toLowerCase()
+      : providers.find((p) => p.enabled && p.configured)?.id || providers[0].id;
+  return {
+    default_provider: defaultProvider,
+    providers,
+  };
+}
+
+/**
+ * Normalizes `GET /v1/billing/payment-methods` rows so every entry includes explicit `provider`
+ * (`stripe` | `paypal` | `cryptomus` | ...), `type`, `is_default`, and `status`.
+ */
+export function normalizePaymentMethodsResponse(raw: unknown): PaymentMethodDescriptor[] {
+  const arr = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object'
+      ? (Array.isArray((raw as Record<string, unknown>).payment_methods)
+          ? (raw as Record<string, unknown>).payment_methods
+          : Array.isArray((raw as Record<string, unknown>).methods)
+            ? (raw as Record<string, unknown>).methods
+            : Array.isArray((raw as Record<string, unknown>).items)
+              ? (raw as Record<string, unknown>).items
+              : [])
+      : [];
+  const out: PaymentMethodDescriptor[] = [];
+  for (const item of arr as unknown[]) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id = String(rec.id ?? rec.payment_method_id ?? '').trim();
+    if (!id) continue;
+    const provider = String(rec.provider ?? rec.provider_id ?? 'stripe').trim().toLowerCase() || 'stripe';
+    const type = String(rec.type ?? rec.kind ?? 'card').trim().toLowerCase() || 'card';
+    out.push({
+      id,
+      provider,
+      type,
+      ...(typeof rec.brand === 'string' && rec.brand.trim() ? { brand: rec.brand.trim() } : {}),
+      ...(typeof rec.last4 === 'string' && rec.last4.trim() ? { last4: rec.last4.trim() } : {}),
+      ...(typeof rec.exp_month === 'number' && Number.isFinite(rec.exp_month) ? { exp_month: rec.exp_month } : {}),
+      ...(typeof rec.exp_year === 'number' && Number.isFinite(rec.exp_year) ? { exp_year: rec.exp_year } : {}),
+      is_default: Boolean(rec.is_default),
+      status: String(rec.status ?? 'active').trim().toLowerCase() || 'active',
+    });
+  }
+  return out;
+}
 
 function extractStructuredErrorText(input: unknown): string {
   if (!input) return 'Payment request failed';
@@ -407,21 +564,63 @@ export async function executeDesktopBillingTopUp(
       };
     }
 
-    const redirectUrl = normalizeHttpUrl(res.checkout_url) || normalizeHttpUrl(res.url);
+    const redirectUrl =
+      normalizeHttpUrl(res.checkout_url) ||
+      normalizeHttpUrl(res.payment_url) ||
+      normalizeHttpUrl(res.url);
+
+    const cryptoAddress =
+      typeof res.crypto_address === 'string' && res.crypto_address.trim()
+        ? res.crypto_address.trim()
+        : undefined;
+    if (res.mode === 'crypto_address' || cryptoAddress) {
+      return {
+        kind: 'crypto_invoice',
+        provider: resolvedProvider,
+        mode: 'crypto_address',
+        crypto_address: cryptoAddress,
+        crypto_network:
+          typeof res.crypto_network === 'string' && res.crypto_network.trim()
+            ? res.crypto_network.trim()
+            : undefined,
+        crypto_amount:
+          typeof res.crypto_amount === 'string' && res.crypto_amount.trim()
+            ? res.crypto_amount.trim()
+            : undefined,
+        crypto_currency:
+          typeof res.crypto_currency === 'string' && res.crypto_currency.trim()
+            ? res.crypto_currency.trim()
+            : undefined,
+        expires_at:
+          typeof res.expires_at === 'string' && res.expires_at.trim()
+            ? res.expires_at.trim()
+            : undefined,
+        ...(redirectUrl ? { url: redirectUrl } : {}),
+        ...(typeof res.message === 'string' && res.message.trim()
+          ? { message: res.message.trim() }
+          : {}),
+      };
+    }
+
     if (redirectUrl) {
       await deps.openExternalUrl(redirectUrl);
       return {
         kind: 'redirected',
         provider: resolvedProvider,
+        mode: 'redirect_url',
         url: redirectUrl,
       };
     }
 
-    if (typeof res.client_secret === 'string' && res.client_secret.trim()) {
+    if (
+      res.mode === 'embedded_intent' ||
+      (typeof res.client_secret === 'string' && res.client_secret.trim())
+    ) {
       await deps.openExternalUrl(panelFallbackUrl);
       return {
         kind: 'panel_checkout',
         provider: resolvedProvider,
+        mode: 'embedded_intent',
         url: panelFallbackUrl,
       };
     }
@@ -496,21 +695,63 @@ export async function executeDesktopBillingCheckout(
       };
     }
 
-    const redirectUrl = normalizeHttpUrl(res.checkout_url) || normalizeHttpUrl(res.url);
+    const redirectUrl =
+      normalizeHttpUrl(res.checkout_url) ||
+      normalizeHttpUrl(res.payment_url) ||
+      normalizeHttpUrl(res.url);
+
+    const cryptoAddress =
+      typeof res.crypto_address === 'string' && res.crypto_address.trim()
+        ? res.crypto_address.trim()
+        : undefined;
+    if (res.mode === 'crypto_address' || cryptoAddress) {
+      return {
+        kind: 'crypto_invoice',
+        provider: resolvedProvider,
+        mode: 'crypto_address',
+        crypto_address: cryptoAddress,
+        crypto_network:
+          typeof res.crypto_network === 'string' && res.crypto_network.trim()
+            ? res.crypto_network.trim()
+            : undefined,
+        crypto_amount:
+          typeof res.crypto_amount === 'string' && res.crypto_amount.trim()
+            ? res.crypto_amount.trim()
+            : undefined,
+        crypto_currency:
+          typeof res.crypto_currency === 'string' && res.crypto_currency.trim()
+            ? res.crypto_currency.trim()
+            : undefined,
+        expires_at:
+          typeof res.expires_at === 'string' && res.expires_at.trim()
+            ? res.expires_at.trim()
+            : undefined,
+        ...(redirectUrl ? { url: redirectUrl } : {}),
+        ...(typeof res.message === 'string' && res.message.trim()
+          ? { message: res.message.trim() }
+          : {}),
+      };
+    }
+
     if (redirectUrl) {
       await deps.openExternalUrl(redirectUrl);
       return {
         kind: 'redirected',
         provider: resolvedProvider,
+        mode: 'redirect_url',
         url: redirectUrl,
       };
     }
 
-    if (typeof res.client_secret === 'string' && res.client_secret.trim()) {
+    if (
+      res.mode === 'embedded_intent' ||
+      (typeof res.client_secret === 'string' && res.client_secret.trim())
+    ) {
       await deps.openExternalUrl(panelFallbackUrl);
       return {
         kind: 'panel_checkout',
         provider: resolvedProvider,
+        mode: 'embedded_intent',
         url: panelFallbackUrl,
       };
     }

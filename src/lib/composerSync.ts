@@ -18,6 +18,12 @@
 
 import type { AgentMode, ModelTier, OrchestraRoom } from '@imperal/ui-kit/work';
 import { hasAccessCapability, isAccessSharedIn, type ResourceAccessLike } from './accessContract';
+import { isTauriEnvironment } from './bridge';
+import {
+  readKvJson,
+  scrubLegacyLocalStorageKeys,
+  writeKvJson,
+} from './kvState';
 import { localDb } from './localDb';
 import {
   enqueueLocalMutation,
@@ -89,6 +95,7 @@ export interface ResolvedComposerSettings {
 const PREFS_STORAGE_PREFIX = 'webbee_desktop_composer_prefs_v2:';
 const LEGACY_TANDEM_STORAGE_KEY = 'webbee_desktop_chat_tandems_v1';
 const SQLITE_CURSOR_PREFIX = 'composer_prefs:';
+const KV_COMPOSER_PREFS_PREFIX = 'composer_prefs_v2:';
 
 type PrefsListener = (scopeKey: string) => void;
 const listeners = new Set<PrefsListener>();
@@ -160,6 +167,11 @@ function loadOwnerMap(owner: string): Record<string, PersistedComposerPrefs> {
 
 function persistOwnerMap(owner: string, map: Record<string, PersistedComposerPrefs>): void {
   memoryCache.set(owner, map);
+  // Zero-Trust: in Tauri Desktop runtime, business prefs live strictly in per-user SQLite kv_state, never localStorage.
+  if (isTauriEnvironment()) {
+    scrubLegacyLocalStorageKeys([storageKeyForOwner(owner), LEGACY_TANDEM_STORAGE_KEY]);
+    return;
+  }
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(storageKeyForOwner(owner), JSON.stringify(map));
@@ -199,6 +211,7 @@ export function saveLocalComposerPrefs(
     notifyListeners(cleanKey);
 
     const cursorKey = `${SQLITE_CURSOR_PREFIX}${cleanKey}`;
+    void writeKvJson(`${KV_COMPOSER_PREFS_PREFIX}${cleanKey}`, nextEntry).catch(() => {});
     void localDb
       .setSyncCursor(cursorKey, nextEntry.updatedAt, JSON.stringify(nextEntry))
       .catch(() => {});
@@ -223,16 +236,24 @@ export async function hydrateComposerPrefsFromLocalDb(
   hydratedKeys.add(cacheToken);
 
   try {
-    const cursor = await localDb.getSyncCursor(`${SQLITE_CURSOR_PREFIX}${cleanKey}`);
-    if (!cursor?.last_event_id) {
-      return getLocalComposerPrefs(cleanKey);
+    let parsed = await readKvJson<PersistedComposerPrefs>(`${KV_COMPOSER_PREFS_PREFIX}${cleanKey}`);
+    let fallbackSeq = 0;
+    if (!parsed || typeof parsed !== 'object') {
+      const cursor = await localDb.getSyncCursor(`${SQLITE_CURSOR_PREFIX}${cleanKey}`);
+      if (!cursor?.last_event_id) {
+        return getLocalComposerPrefs(cleanKey);
+      }
+      fallbackSeq = Number(cursor.last_seq || 0);
+      parsed = JSON.parse(cursor.last_event_id) as PersistedComposerPrefs;
+      if (parsed && typeof parsed === 'object') {
+        void writeKvJson(`${KV_COMPOSER_PREFS_PREFIX}${cleanKey}`, parsed).catch(() => {});
+      }
     }
-    const parsed = JSON.parse(cursor.last_event_id) as PersistedComposerPrefs;
     if (!parsed || typeof parsed !== 'object') {
       return getLocalComposerPrefs(cleanKey);
     }
     const current = getLocalComposerPrefs(cleanKey);
-    const dbUpdatedAt = Number(parsed.updatedAt || cursor.last_seq || 0);
+    const dbUpdatedAt = Number(parsed.updatedAt || fallbackSeq || 0);
     if (!current || dbUpdatedAt > (current.updatedAt || 0)) {
       const nextMap = {
         ...loadOwnerMap(owner),

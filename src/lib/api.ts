@@ -17,7 +17,47 @@ import {
   type ServerConversationPin,
 } from './chatPins';
 import { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL, isValidGatewayUrl } from './imperalConfig';
+import {
+  type BillingPaymentResponse,
+  type PaymentMethodDescriptor,
+  type PaymentProviderCatalog,
+} from './billingPayments';
+import type { ApiRequestOptions, ApiRequester } from './api/types';
+import {
+  fetchBillingPaymentMethods,
+  fetchBillingPaymentProviders,
+  fetchBillingSpend,
+  fetchBillingWallet,
+  requestBillingCheckoutSession,
+  requestBillingTopUp,
+  type SpendSummary,
+} from './api/billingApi';
+import {
+  fetchAuthSessions,
+  postRevokeAuthSession,
+  postRevokeOtherAuthSessions,
+  type AuthSessionItem,
+} from './api/authSessionsApi';
+import {
+  fetchMyLlmConfig,
+  fetchMyLlmModels,
+  postExchangeOpenRouterOAuth,
+  postStartOpenRouterOAuth,
+  postTestMyLlm,
+  putMyLlmConfig,
+  removeMyLlmConfig,
+  removeMyLlmProviderKey,
+} from './api/byollmApi';
+import {
+  fetchAgencies,
+  fetchRoles,
+  fetchShares,
+  patchUpdateShare,
+  postCreateShare,
+  removeShare,
+} from './api/sharesApi';
 export { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL };
+export type { AuthSessionItem, SpendSummary };
 
 const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
 const VOICE_HTTP_TIMEOUT_MS = 60_000;
@@ -171,11 +211,7 @@ export function normalizeBellNotification(raw: unknown): BellNotification | null
   };
 }
 
-/** GET /v1/billing/spend, in the shape the kit's home feed takes (all = null hides "all time"). */
-export interface SpendSummary {
-  totals: { today: number; yesterday: number; month: number; all: number | null };
-  series: Array<{ day: string; credits: number }>;
-}
+/** SpendSummary is canonically defined in `./api/billingApi` and re-exported above. */
 
 export interface DeviceAuthResponse {
   device_code: string;
@@ -221,19 +257,7 @@ export function isLoginApprovalRequired(
   return Boolean(res && 'approval_required' in res && res.approval_required === true);
 }
 
-export interface AuthSessionItem {
-  session_id: string;
-  device_name?: string;
-  surface?: string;
-  platform?: string;
-  user_agent?: string;
-  ip_address?: string;
-  created_at?: number | string;
-  last_seen_at?: number | string;
-  expires_at?: number | string;
-  is_current?: boolean;
-  scopes?: string[];
-}
+// AuthSessionItem is canonically defined in `./api/authSessionsApi` and re-exported above.
 
 const SHA256_K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -930,54 +954,34 @@ class ApiClient {
     };
   }
 
-  async getWallet(opts?: { silent?: boolean }): Promise<{ balance: number; plan: string; status: string; cap: number; included_tokens: number; balance_tokens?: number }> {
-    const res = await this.request<Record<string, unknown>>('/v1/billing/wallet', {
-      silent: opts?.silent,
+  private readonly domainRequest: ApiRequester = <T = unknown>(
+    path: string,
+    options?: ApiRequestOptions
+  ) => this.request<T>(path, options);
+
+  async getWallet(opts?: { silent?: boolean }): Promise<{ balance: number; plan: string; status: string; cap: number; included_tokens: number; balance_tokens?: number; ledger_seq?: number }> {
+    return fetchBillingWallet(this.domainRequest, opts);
+  }
+
+  async getExtensionSecrets(extId: string, opts?: { silent?: boolean }): Promise<Record<string, unknown>> {
+    const clean = extId.trim();
+    if (!clean) return { secrets: [] };
+    return this.request<Record<string, unknown>>(`/v1/secrets/${encodeURIComponent(clean)}`, {
+      silent: opts?.silent ?? true,
     });
-    const balance = typeof res.balance === 'number' ? res.balance : (typeof res.balance_tokens === 'number' ? res.balance_tokens : 0);
-    return {
-      balance,
-      plan: (res.plan as string) || 'developer',
-      status: (res.status as string) || 'active',
-      cap: (res.cap as number) || 1000000,
-      included_tokens: (res.included_tokens as number) || 500000,
-      balance_tokens: balance,
-    };
   }
 
-  /** What the person spent (gateway 4c78c4d, owner 12-18): the home feed's numbers and 30-day chart. Days are the
-   * person's own; `all` counts from the move of money into the database. */
+  /** What the person spent (gateway 4c78c4d, owner 12-18): the home feed's numbers and 30-day chart. */
   async getSpend(opts?: { from?: string; to?: string; silent?: boolean }): Promise<SpendSummary> {
-    const q = new URLSearchParams({ bucket: 'day' });
-    if (opts?.from) q.set('from', opts.from);
-    if (opts?.to) q.set('to', opts.to);
-    const res = await this.request<Record<string, unknown>>(`/v1/billing/spend?${q.toString()}`, { silent: opts?.silent });
-    const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-    const t = (res.totals as Record<string, unknown> | undefined) ?? {};
-    const series = Array.isArray(res.series)
-      ? (res.series as Array<Record<string, unknown>>)
-          .filter((r) => typeof r.day === 'string')
-          .map((r) => ({ day: r.day as string, credits: num(r.credits) }))
-      : [];
-    return {
-      totals: { today: num(t.today), yesterday: num(t.yesterday), month: num(t.month), all: typeof t.all === 'number' ? t.all : null },
-      series,
-    };
+    return fetchBillingSpend(this.domainRequest, opts);
   }
 
-  async getBillingPaymentProviders(): Promise<{
-    default_provider: string;
-    providers: Array<{
-      id: string;
-      display_name: string;
-      kind: string;
-      flow: string;
-      enabled: boolean;
-      configured: boolean;
-      capabilities: Record<string, boolean>;
-    }>;
-  }> {
-    return this.request('/v1/billing/payment-providers', { silent: true });
+  async getBillingPaymentProviders(): Promise<PaymentProviderCatalog> {
+    return fetchBillingPaymentProviders(this.domainRequest);
+  }
+
+  async getBillingPaymentMethods(opts?: { silent?: boolean }): Promise<PaymentMethodDescriptor[]> {
+    return fetchBillingPaymentMethods(this.domainRequest, opts);
   }
 
   async createBillingTopUp(params: {
@@ -987,74 +991,16 @@ class ApiClient {
     save_payment_method?: boolean;
     off_session?: boolean;
     purchase_key?: string;
-  }): Promise<{
-    provider?: string;
-    flow?: string;
-    succeeded?: boolean;
-    checkout_url?: string;
-    url?: string;
-    client_secret?: string;
-    payment_intent_id?: string;
-    status?: string;
-    message?: string;
-  }> {
-    const payload: Record<string, unknown> = {
-      tokens: params.tokens,
-      price_cents: params.price_cents,
-      save_payment_method: params.save_payment_method !== false,
-      off_session: Boolean(params.off_session),
-    };
-    if (params.provider && params.provider.trim()) {
-      payload.provider = params.provider.trim().toLowerCase();
-    }
-    if (params.purchase_key && params.purchase_key.trim()) {
-      payload.purchase_key = params.purchase_key.trim();
-    }
-    return this.request('/v1/billing/topup', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+  }): Promise<BillingPaymentResponse> {
+    return requestBillingTopUp(this.domainRequest, params);
   }
 
   async createBillingCheckoutSession(
     plan: string,
     period: string = 'monthly',
     opts?: { provider?: string; purchaseKey?: string }
-  ): Promise<{
-    provider?: string;
-    flow?: string;
-    succeeded?: boolean;
-    checkout_url?: string;
-    url?: string;
-    client_secret?: string;
-    payment_intent_id?: string;
-    session_id?: string;
-    message?: string;
-  }> {
-    const payload: Record<string, unknown> = {
-      plan: plan.trim().toLowerCase(),
-      period: period.trim().toLowerCase() || 'monthly',
-    };
-    if (opts?.provider && opts.provider.trim()) {
-      payload.provider = opts.provider.trim().toLowerCase();
-    }
-    if (opts?.purchaseKey && opts.purchaseKey.trim()) {
-      payload.purchase_key = opts.purchaseKey.trim();
-    }
-    try {
-      return await this.request('/v1/billing/checkout', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-    } catch (err) {
-      if (err instanceof ApiRequestError && (err.status === 404 || err.status === 405)) {
-        return await this.request('/v1/billing/subscribe', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
-      }
-      throw err;
-    }
+  ): Promise<BillingPaymentResponse> {
+    return requestBillingCheckoutSession(this.domainRequest, plan, period, opts);
   }
 
   async getActiveSessions(opts?: { silent?: boolean }): Promise<Array<{ id: string; slot_id: string; repo_key: string; title: string; kind?: string; status?: 'active' | 'idle' | 'stopped' | 'running' | 'completed' | 'paused'; started?: string; terminal_online?: boolean }>> {
@@ -3425,97 +3371,35 @@ class ApiClient {
   // ─── Active Auth Sessions (/v1/auth/sessions*) ───────────────────────────
 
   async listAuthSessions(): Promise<AuthSessionItem[]> {
-    const raw = await this.request<
-      | Array<Record<string, unknown>>
-      | { sessions?: Array<Record<string, unknown>>; items?: Array<Record<string, unknown>> }
-    >('/v1/auth/sessions', { method: 'GET' });
-    const list = Array.isArray(raw)
-      ? raw
-      : Array.isArray(raw?.sessions)
-        ? raw.sessions
-        : Array.isArray(raw?.items)
-          ? raw.items
-          : [];
-    const normalized: AuthSessionItem[] = [];
-    for (const item of list) {
-      if (!item || typeof item !== 'object') continue;
-      const sessionId =
-        typeof item.session_id === 'string' && item.session_id.trim()
-          ? item.session_id.trim()
-          : typeof item.id === 'string' && item.id.trim()
-            ? item.id.trim()
-            : '';
-      if (!sessionId) continue;
-      const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
-      const ts = (v: unknown): number | string | undefined =>
-        typeof v === 'number' || (typeof v === 'string' && v.trim()) ? v : undefined;
-      normalized.push({
-        session_id: sessionId,
-        device_name:
-          str(item.device_name) ?? str(item.label) ?? str(item.name) ?? str(item.client_name),
-        surface: str(item.surface) ?? str(item.client_type),
-        platform: str(item.platform) ?? str(item.os),
-        ip_address: str(item.ip_address) ?? str(item.ip),
-        user_agent: str(item.user_agent),
-        created_at: ts(item.created_at) ?? ts(item.started_at),
-        last_seen_at: ts(item.last_seen_at) ?? ts(item.updated_at),
-        expires_at: ts(item.expires_at),
-        is_current: Boolean(item.is_current ?? item.current),
-        scopes: Array.isArray(item.scopes)
-          ? item.scopes.filter((s): s is string => typeof s === 'string')
-          : undefined,
-      });
-    }
-    return normalized.sort((a, b) => Number(Boolean(b.is_current)) - Number(Boolean(a.is_current)));
+    return fetchAuthSessions(this.domainRequest);
   }
 
   async revokeAuthSession(sessionId: string): Promise<{ ok: boolean; session_id: string; status?: string }> {
-    const id = sessionId.trim();
-    const res = await this.request<{ ok?: boolean; status?: string; session_id?: string }>(
-      `/v1/auth/sessions/${encodeURIComponent(id)}/revoke`,
-      { method: 'POST' }
-    );
-    const ok = typeof res?.ok === 'boolean' ? res.ok : res?.status ? res.status === 'revoked' : true;
-    return { ok, session_id: res?.session_id || id, ...(res?.status ? { status: res.status } : {}) };
+    return postRevokeAuthSession(this.domainRequest, sessionId);
   }
 
   async revokeOtherAuthSessions(): Promise<{ ok: boolean; revoked_count?: number }> {
-    const res = await this.request<{ ok?: boolean; revoked_count?: number; revoked?: number }>(
-      '/v1/auth/sessions/revoke-others',
-      { method: 'POST' }
-    );
-    return {
-      ok: res?.ok !== false,
-      revoked_count: typeof res?.revoked_count === 'number' ? res.revoked_count : res?.revoked,
-    };
+    return postRevokeOtherAuthSessions(this.domainRequest);
   }
 
   // ─── Cloud Account-Synced BYOLLM (/v1/me/llm*) ───────────────────────────
 
   async getMyLlmConfig(): Promise<CloudByollmConfig> {
-    return this.request<CloudByollmConfig>('/v1/me/llm', { method: 'GET' });
+    return fetchMyLlmConfig(this.domainRequest);
   }
 
   async updateMyLlmConfig(payload: CloudByollmUpdatePayload): Promise<CloudByollmConfig> {
-    return this.request<CloudByollmConfig>('/v1/me/llm', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
+    return putMyLlmConfig(this.domainRequest, payload);
   }
 
   async deleteMyLlmProviderKey(
     provider: string
   ): Promise<{ ok: boolean; provider: string; config: CloudByollmConfig }> {
-    return this.request<{ ok: boolean; provider: string; config: CloudByollmConfig }>(
-      `/v1/me/llm/keys/${encodeURIComponent(provider)}`,
-      { method: 'DELETE' }
-    );
+    return removeMyLlmProviderKey(this.domainRequest, provider);
   }
 
   async deleteMyLlmConfig(): Promise<{ ok: boolean; config: CloudByollmConfig }> {
-    return this.request<{ ok: boolean; config: CloudByollmConfig }>('/v1/me/llm', {
-      method: 'DELETE',
-    });
+    return removeMyLlmConfig(this.domainRequest);
   }
 
   async listMyLlmModels(params?: {
@@ -3523,58 +3407,22 @@ class ApiClient {
     slot?: string;
     refresh?: boolean;
   }): Promise<CloudByollmModelsResponse> {
-    const qs = new URLSearchParams();
-    if (params?.provider) qs.set('provider', params.provider);
-    if (params?.slot) qs.set('slot', params.slot);
-    if (params?.refresh) qs.set('refresh', '1');
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return this.request<CloudByollmModelsResponse>(`/v1/me/llm/models${suffix}`, {
-      method: 'GET',
-    });
+    return fetchMyLlmModels(this.domainRequest, params);
   }
 
   async testMyLlm(payload: CloudByollmTestRequest): Promise<CloudByollmTestResponse> {
-    return this.request<CloudByollmTestResponse>('/v1/me/llm/test', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return postTestMyLlm(this.domainRequest, payload);
   }
 
   async startOpenRouterOAuth(callbackUrl: string): Promise<OpenRouterOAuthStartResponse> {
-    const res = await this.request<OpenRouterOAuthStartResponse>(
-      '/v1/me/llm/oauth/openrouter/start',
-      {
-        method: 'POST',
-        body: JSON.stringify({ callback_url: callbackUrl }),
-      }
-    );
-    const resolvedUrl = (res.authorize_url || res.auth_url || '').trim();
-    if (resolvedUrl) {
-      let parsed: URL;
-      try {
-        parsed = new URL(resolvedUrl);
-      } catch {
-        throw new Error('Invalid OpenRouter authorization URL returned by gateway');
-      }
-      if (parsed.protocol !== 'https:') {
-        throw new Error('OpenRouter authorization URL must use HTTPS');
-      }
-    }
-    return {
-      ...res,
-      authorize_url: resolvedUrl,
-      auth_url: res.auth_url || resolvedUrl,
-    };
+    return postStartOpenRouterOAuth(this.domainRequest, callbackUrl);
   }
 
   async exchangeOpenRouterOAuth(
     code: string,
     state: string
   ): Promise<OpenRouterOAuthExchangeResponse> {
-    return this.request<OpenRouterOAuthExchangeResponse>('/v1/me/llm/oauth/openrouter/exchange', {
-      method: 'POST',
-      body: JSON.stringify({ code, state }),
-    });
+    return postExchangeOpenRouterOAuth(this.domainRequest, code, state);
   }
 
   async getTelegramStatus(): Promise<{ linked: boolean; username?: string | null; chat_id?: string | number | null }> {
@@ -3591,64 +3439,21 @@ class ApiClient {
 
   // ─── Centralized Global Granular Share & Coworking (/v1/shares, /v1/agencies, /v1/roles) ───
 
+  private get adminRouteGuard() {
+    return {
+      isAdminRouteLatched: (route: 'agencies' | 'roles') => this.isAdminRouteLatched(route),
+      canCallAdminRoutes: () => this.canCallAdminRoutes(),
+      latchAdminRouteForbidden: (route: 'agencies' | 'roles') => this.latchAdminRouteForbidden(route),
+    };
+  }
+
   async listShares(params?: {
     resource_type?: string;
     resource_id?: string;
     direction?: string;
     silent?: boolean;
-  }): Promise<{
-    ok: boolean;
-    status: number;
-    unsupported: boolean;
-    version: number;
-    shares: Array<Record<string, unknown>>;
-    error?: string | null;
-  }> {
-    const qs = new URLSearchParams();
-    if (params?.resource_type) qs.set('resource_type', params.resource_type);
-    if (params?.resource_id) qs.set('resource_id', params.resource_id);
-    if (params?.direction) qs.set('direction', params.direction);
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    try {
-      const body = await this.request<Record<string, unknown>>(`/v1/shares${suffix}`, {
-        method: 'GET',
-        silent: params?.silent,
-      });
-      const shares = Array.isArray(body?.shares)
-        ? (body.shares as Array<Record<string, unknown>>)
-        : Array.isArray(body?.items)
-          ? (body.items as Array<Record<string, unknown>>)
-          : Array.isArray(body)
-            ? (body as Array<Record<string, unknown>>)
-            : [];
-      return {
-        ok: true,
-        status: 200,
-        unsupported: false,
-        version: typeof body?.version === 'number' ? body.version : 1,
-        shares,
-        error: null,
-      };
-    } catch (err) {
-      if (err instanceof ApiRequestError) {
-        return {
-          ok: false,
-          status: err.status,
-          unsupported: isDoorMissing(err),
-          version: 0,
-          shares: [],
-          error: err.detail,
-        };
-      }
-      return {
-        ok: false,
-        status: 0,
-        unsupported: false,
-        version: 0,
-        shares: [],
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
+  }) {
+    return fetchShares(this.domainRequest, (e) => isDoorMissing(e as ApiRequestError), params);
   }
 
   async createShare(input: {
@@ -3662,41 +3467,8 @@ class ApiClient {
     constraints?: Record<string, unknown> | null;
     expires_at?: string | null;
     owner_id?: string | null;
-  }): Promise<{
-    ok: boolean;
-    status: number;
-    unsupported: boolean;
-    share: Record<string, unknown> | null;
-    error?: string | null;
-  }> {
-    try {
-      const body = await this.request<Record<string, unknown>>('/v1/shares', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      });
-      const share =
-        body && typeof body.share === 'object' && body.share !== null
-          ? (body.share as Record<string, unknown>)
-          : body;
-      return { ok: true, status: 201, unsupported: false, share, error: null };
-    } catch (err) {
-      if (err instanceof ApiRequestError) {
-        return {
-          ok: false,
-          status: err.status,
-          unsupported: isDoorMissing(err),
-          share: null,
-          error: err.detail,
-        };
-      }
-      return {
-        ok: false,
-        status: 0,
-        unsupported: false,
-        share: null,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
+  }) {
+    return postCreateShare(this.domainRequest, (e) => isDoorMissing(e as ApiRequestError), input);
   }
 
   async updateShare(
@@ -3706,135 +3478,20 @@ class ApiClient {
       constraints?: Record<string, unknown> | null;
       expires_at?: string | null;
     }
-  ): Promise<{
-    ok: boolean;
-    status: number;
-    unsupported: boolean;
-    share: Record<string, unknown> | null;
-    error?: string | null;
-  }> {
-    try {
-      const body = await this.request<Record<string, unknown>>(
-        `/v1/shares/${encodeURIComponent(shareId)}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify(patch),
-        }
-      );
-      const share =
-        body && typeof body.share === 'object' && body.share !== null
-          ? (body.share as Record<string, unknown>)
-          : body;
-      return { ok: true, status: 200, unsupported: false, share, error: null };
-    } catch (err) {
-      if (err instanceof ApiRequestError) {
-        return {
-          ok: false,
-          status: err.status,
-          unsupported: isDoorMissing(err),
-          share: null,
-          error: err.detail,
-        };
-      }
-      return {
-        ok: false,
-        status: 0,
-        unsupported: false,
-        share: null,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
+  ) {
+    return patchUpdateShare(this.domainRequest, (e) => isDoorMissing(e as ApiRequestError), shareId, patch);
   }
 
-  async deleteShare(shareId: string): Promise<{
-    ok: boolean;
-    status: number;
-    unsupported: boolean;
-    deleted_id: string | null;
-    error?: string | null;
-  }> {
-    try {
-      const body = await this.request<Record<string, unknown>>(
-        `/v1/shares/${encodeURIComponent(shareId)}`,
-        {
-          method: 'DELETE',
-        }
-      );
-      return {
-        ok: body?.ok !== false,
-        status: 200,
-        unsupported: false,
-        deleted_id: typeof body?.deleted_id === 'string' ? body.deleted_id : shareId,
-        error: null,
-      };
-    } catch (err) {
-      if (err instanceof ApiRequestError) {
-        return {
-          ok: false,
-          status: err.status,
-          unsupported: isDoorMissing(err),
-          deleted_id: null,
-          error: err.detail,
-        };
-      }
-      return {
-        ok: false,
-        status: 0,
-        unsupported: false,
-        deleted_id: null,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
+  async deleteShare(shareId: string) {
+    return removeShare(this.domainRequest, (e) => isDoorMissing(e as ApiRequestError), shareId);
   }
 
   async listAgencies(opts?: { silent?: boolean }): Promise<Array<Record<string, unknown>>> {
-    if (this.isAdminRouteLatched('agencies') || !this.canCallAdminRoutes()) {
-      return [];
-    }
-    try {
-      const body = await this.request<unknown>('/v1/agencies', {
-        method: 'GET',
-        silent: opts?.silent,
-      });
-      if (Array.isArray(body)) return body as Array<Record<string, unknown>>;
-      if (body && typeof body === 'object') {
-        const obj = body as Record<string, unknown>;
-        if (Array.isArray(obj.agencies)) return obj.agencies as Array<Record<string, unknown>>;
-        if (Array.isArray(obj.items)) return obj.items as Array<Record<string, unknown>>;
-      }
-      return [];
-    } catch (err) {
-      if (err instanceof ApiRequestError && err.status === 403) {
-        this.latchAdminRouteForbidden('agencies');
-        return [];
-      }
-      throw err;
-    }
+    return fetchAgencies(this.domainRequest, this.adminRouteGuard, opts);
   }
 
   async listRoles(opts?: { silent?: boolean }): Promise<Array<Record<string, unknown>>> {
-    if (this.isAdminRouteLatched('roles') || !this.canCallAdminRoutes()) {
-      return [];
-    }
-    try {
-      const body = await this.request<unknown>('/v1/roles', {
-        method: 'GET',
-        silent: opts?.silent,
-      });
-      if (Array.isArray(body)) return body as Array<Record<string, unknown>>;
-      if (body && typeof body === 'object') {
-        const obj = body as Record<string, unknown>;
-        if (Array.isArray(obj.roles)) return obj.roles as Array<Record<string, unknown>>;
-        if (Array.isArray(obj.items)) return obj.items as Array<Record<string, unknown>>;
-      }
-      return [];
-    } catch (err) {
-      if (err instanceof ApiRequestError && err.status === 403) {
-        this.latchAdminRouteForbidden('roles');
-        return [];
-      }
-      throw err;
-    }
+    return fetchRoles(this.domainRequest, this.adminRouteGuard, opts);
   }
 }
 

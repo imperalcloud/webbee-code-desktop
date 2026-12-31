@@ -379,6 +379,122 @@ pub(crate) fn conversation_event_of(frame: &Value) -> Option<(String, Value)> {
     Some((canonical, data))
 }
 
+/// Normalizes canonical Gateway `StreamFrameV1` envelopes:
+/// `{ "v": 1, "event_id": str, "lane": 0|1|2|3, "scope": str, "type": str, "seq": int,
+///    "client_msg_id": str?, "entity_id": str?, "ts": str, "payload": object }`
+/// into the unified frame shape consumed by all existing hub extractors (zero drift
+/// across legacy and v1 frames).
+pub(crate) fn normalize_stream_frame_v1(raw: &Value) -> Value {
+    let is_v1 = raw.get("v").and_then(Value::as_i64) == Some(1);
+    let has_payload = raw.get("payload").is_some_and(Value::is_object);
+    if !is_v1 || !has_payload {
+        return raw.clone();
+    }
+    let mut out = raw.clone();
+    if let Some(obj) = out.as_object_mut() {
+        let mut data_obj = obj
+            .get("payload")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(seq) = obj.get("seq").cloned() {
+            data_obj.entry("seq".to_string()).or_insert(seq);
+        }
+        if let Some(cmid) = obj.get("client_msg_id").filter(|v| !v.is_null()).cloned() {
+            data_obj.entry("client_msg_id".to_string()).or_insert(cmid);
+        }
+        if let Some(eid) = obj.get("entity_id").filter(|v| !v.is_null()).cloned() {
+            data_obj.entry("entity_id".to_string()).or_insert(eid);
+        }
+        if let Some(ts) = obj.get("ts").filter(|v| !v.is_null()).cloned() {
+            data_obj.entry("ts".to_string()).or_insert(ts);
+        }
+        if !obj.contains_key("action") {
+            if let Some(ty) = obj.get("type").cloned() {
+                obj.insert("action".to_string(), ty);
+            }
+        }
+        obj.insert("data".to_string(), Value::Object(data_obj));
+    }
+    out
+}
+
+/// Authoritative server-truth token balance push from `GET /v1/events/stream`
+/// (`scope="billing"`, `action`/`type` in `balance_updated | billing.balance_updated | wallet_updated`).
+/// Persisted into per-user SQLite `balance_snapshot` with monotonic `ledger_seq` guard.
+pub(crate) fn balance_updated_of(
+    frame: &Value,
+) -> Option<(crate::local_db_v2::LocalBalanceSnapshot, Value)> {
+    let scope = frame.get("scope").and_then(Value::as_str).unwrap_or("");
+    let action_raw = frame
+        .get("action")
+        .or_else(|| frame.get("type"))
+        .and_then(Value::as_str)?
+        .trim();
+    let is_balance = matches!(
+        action_raw,
+        "billing.balance_updated" | "billing.wallet_updated"
+    ) || (scope == "billing"
+        && matches!(action_raw, "balance_updated" | "wallet_updated"));
+    if !is_balance {
+        return None;
+    }
+    let data = frame
+        .get("data")
+        .filter(|v| v.is_object())
+        .or_else(|| frame.get("payload").filter(|v| v.is_object()))
+        .unwrap_or(frame);
+    let balance_tokens = data
+        .get("balance_tokens")
+        .or_else(|| data.get("balance"))
+        .or_else(|| data.get("tokens"))
+        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f.round() as i64)))?;
+    let ledger_seq = data
+        .get("ledger_seq")
+        .or_else(|| data.get("seq"))
+        .or_else(|| frame.get("seq"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let plan = data
+        .get("plan")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let plan_status = data
+        .get("plan_status")
+        .or_else(|| data.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let currency = data
+        .get("currency")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("tokens")
+        .to_string();
+    let updated_at = data
+        .get("updated_at")
+        .or_else(|| data.get("ts"))
+        .or_else(|| frame.get("ts"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let snap = crate::local_db_v2::LocalBalanceSnapshot {
+        balance_tokens,
+        ledger_seq,
+        plan,
+        plan_status,
+        currency,
+        raw_json: Some(data.to_string()),
+        updated_at,
+    };
+    Some((snap, data.clone()))
+}
+
 /// Zero-Trust Stream Security canonical revocation SSE event names
 /// (`GET /v1/events/stream`, `/v1/conversations/{id}/events`, `/v1/agent/sessions/{id}/stream`).
 pub(crate) const ZERO_TRUST_REVOCATION_EVENTS: [&str; 3] = [
@@ -546,7 +662,8 @@ async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Resul
                     } else {
                         serde_json::from_str::<Value>(&raw)
                     };
-                    if let Ok(frame) = parsed {
+                    if let Ok(raw_frame) = parsed {
+                        let frame = normalize_stream_frame_v1(&raw_frame);
                         if let Some((rev_ev, rev_data)) =
                             revocation_event_of(cur_ev.as_deref(), &frame)
                         {
@@ -637,6 +754,14 @@ async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Resul
                         }
                         if let Some(data) = usage_charged_of(&frame) {
                             let _ = app.emit("hub_usage_charged", data.clone());
+                        } else if let Some((snap, bal_data)) = balance_updated_of(&frame) {
+                            let _ = app.emit("hub_balance_updated", bal_data);
+                            tokio::spawn(async move {
+                                let _ = crate::local_db::upsert_balance_snapshot_for_current_user(
+                                    snap, false,
+                                )
+                                .await;
+                            });
                         } else if let Some((action, data)) = sign_in_request_of(&frame) {
                             let _ = app.emit("hub_sign_in_request", serde_json::json!({ "action": action, "data": data }));
                         } else if let Some((action, data)) = device_key_pending_of(&frame) {
@@ -807,9 +932,10 @@ pub async fn hub_events_stop() -> Result<bool, String> {
 mod tests {
     use super::{
         agent_label_updated_of, agent_lifecycle_event_of, agent_poke_of, agent_usage_updated_of,
-        collab_event_of, confirmation_event_of, conversation_event_of, device_key_pending_of,
-        notifications_of, parse_sse_id_line, revocation_event_of, should_reset_cursor_on_reconnect,
-        sign_in_request_of, stream_control_event_of, usage_charged_of,
+        balance_updated_of, collab_event_of, confirmation_event_of, conversation_event_of,
+        device_key_pending_of, normalize_stream_frame_v1, notifications_of, parse_sse_id_line,
+        revocation_event_of, should_reset_cursor_on_reconnect, sign_in_request_of,
+        stream_control_event_of, usage_charged_of,
     };
 
     #[test]
@@ -1215,5 +1341,65 @@ mod tests {
         assert!(usage_charged_of(&json!({"type": "connected", "tenant_id": "t"})).is_none());
         assert!(usage_charged_of(&json!({"action": "usage_charged", "data": {"credits": 1}})).is_none());
         assert!(usage_charged_of(&json!({"action": "bell", "data": {"msg_id": "m1"}})).is_none());
+    }
+
+    #[test]
+    fn stream_frame_v1_normalizes_for_existing_extractors() {
+        let raw = json!({
+            "v": 1,
+            "event_id": "1766726000999-0",
+            "lane": 0,
+            "scope": "conversation",
+            "type": "conversation.message_delivered",
+            "seq": 42,
+            "client_msg_id": "cm-abc-1",
+            "entity_id": "conv_99",
+            "ts": "2027-01-01T00:00:00Z",
+            "payload": {
+                "conversation_id": "conv_99",
+                "msg_id": "msg_42",
+                "preview": "Hello from v1"
+            }
+        });
+        let norm = normalize_stream_frame_v1(&raw);
+        let (canonical, data) = conversation_event_of(&norm).expect("v1 conversation event");
+        assert_eq!(canonical, "conversation.message_delivered");
+        assert_eq!(data.get("conversation_id").and_then(|v| v.as_str()), Some("conv_99"));
+        assert_eq!(data.get("seq").and_then(|v| v.as_i64()), Some(42));
+        assert_eq!(data.get("client_msg_id").and_then(|v| v.as_str()), Some("cm-abc-1"));
+    }
+
+    #[test]
+    fn balance_updated_extracts_server_truth_from_v1_and_legacy_frames() {
+        let v1_raw = json!({
+            "v": 1,
+            "event_id": "1766726001000-0",
+            "lane": 1,
+            "scope": "billing",
+            "type": "billing.balance_updated",
+            "seq": 88,
+            "ts": "2027-01-01T00:01:00Z",
+            "payload": {
+                "balance_tokens": 333369,
+                "ledger_seq": 1005,
+                "plan": "pro",
+                "plan_status": "active"
+            }
+        });
+        let norm = normalize_stream_frame_v1(&v1_raw);
+        let (snap, _) = balance_updated_of(&norm).expect("v1 balance snapshot");
+        assert_eq!(snap.balance_tokens, 333369);
+        assert_eq!(snap.ledger_seq, 1005);
+        assert_eq!(snap.plan, "pro");
+        assert_eq!(snap.plan_status, "active");
+
+        let legacy = json!({
+            "scope": "billing",
+            "action": "balance_updated",
+            "data": { "balance": 12500, "seq": 77 }
+        });
+        let (snap2, _) = balance_updated_of(&legacy).expect("legacy balance snapshot");
+        assert_eq!(snap2.balance_tokens, 12500);
+        assert_eq!(snap2.ledger_seq, 77);
     }
 }

@@ -11,6 +11,8 @@ vi.mock('../bridge', () => ({
   gatewayFetch: gatewayFetchMock,
   invokeCommand: invokeCommandMock,
   isTauri: () => false,
+  isTauriEnvironment: () => false,
+  isTauriRuntime: () => false,
 }));
 
 import { api } from '../api';

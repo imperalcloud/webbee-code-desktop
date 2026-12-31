@@ -20,7 +20,12 @@ use std::sync::{Mutex, OnceLock};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
-pub const SCHEMA_VERSION: i32 = 1;
+pub use crate::local_db_v2::{
+    build_fts5_match_query, validate_kv_key, LocalBalanceSnapshot, LocalKvEntry,
+    LocalMediaCacheRow, LocalMediaCacheStats, LocalMessageSearchHit,
+};
+
+pub const SCHEMA_VERSION: i32 = 2;
 const DB_SUBDIR: &str = "local_db";
 
 static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -72,12 +77,15 @@ pub fn db_path_in(base_dir: &Path, user_id: &str) -> Result<PathBuf, String> {
     Ok(base_dir.join(db_filename_for_user(user_id)?))
 }
 
-fn now_iso_millis() -> String {
-    let ms = std::time::SystemTime::now()
+fn now_epoch_ms() -> i64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
-    crate::rooms::epoch_ms_to_iso(ms)
+        .unwrap_or(0)
+}
+
+fn now_iso_millis() -> String {
+    crate::rooms::epoch_ms_to_iso(now_epoch_ms())
 }
 
 /// Validates canonical `client_msg_id`: 1..=128 chars, `[A-Za-z0-9_.:-]`.
@@ -311,6 +319,8 @@ pub struct LocalBootstrapSnapshot {
     pub marketplace_apps: Vec<LocalAppCacheRow>,
     pub outbox: Vec<LocalOutboxEntry>,
     pub sync_cursors: Vec<LocalSyncCursor>,
+    #[serde(default)]
+    pub balance_snapshot: Option<LocalBalanceSnapshot>,
 }
 
 // ---------------------------------------------------------------------------
@@ -354,6 +364,7 @@ fn configure_pragmas(conn: &Connection) -> Result<(), String> {
          PRAGMA synchronous = NORMAL;
          PRAGMA foreign_keys = ON;
          PRAGMA temp_store = MEMORY;
+         PRAGMA mmap_size = 268435456;
          PRAGMA busy_timeout = 5000;",
     )
     .map_err(|e| format!("Failed to configure SQLite PRAGMAs: {}", e))
@@ -505,6 +516,9 @@ fn run_migrations(conn: &Connection) -> Result<(), String> {
         )
         .map_err(|e| format!("Failed to run SQLite migration v1: {}", e))?;
     }
+    if current < 2 {
+        crate::local_db_v2::migrate_to_v2(conn)?;
+    }
     sanitize_poisoned_sync_cursors(conn)?;
     Ok(())
 }
@@ -630,7 +644,9 @@ pub fn wipe_user_in(base_dir: &Path, user_id: &str) -> Result<bool, String> {
 
 pub fn wipe_user_sync(user_id: &str) -> Result<bool, String> {
     let base = default_base_dir()?;
-    wipe_user_in(&base, user_id)
+    let db_existed = wipe_user_in(&base, user_id)?;
+    let media_existed = crate::media_cache::wipe_user_sync(user_id).unwrap_or(false);
+    Ok(db_existed || media_existed)
 }
 
 pub fn wipe_all_sync() -> Result<usize, String> {
@@ -638,20 +654,20 @@ pub fn wipe_all_sync() -> Result<usize, String> {
         *guard = None;
     }
     let base = default_base_dir()?;
-    if !base.exists() {
-        return Ok(0);
-    }
     let mut removed = 0usize;
-    for entry in fs::read_dir(&base).map_err(|e| e.to_string())?.flatten() {
-        let p = entry.path();
-        if p.is_file() {
-            if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-                if name.starts_with("u_") && name.contains(".sqlite") && fs::remove_file(&p).is_ok() {
-                    removed += 1;
+    if base.exists() {
+        for entry in fs::read_dir(&base).map_err(|e| e.to_string())?.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                    if name.starts_with("u_") && name.contains(".sqlite") && fs::remove_file(&p).is_ok() {
+                        removed += 1;
+                    }
                 }
             }
         }
     }
+    removed += crate::media_cache::wipe_all_sync().unwrap_or(0);
     Ok(removed)
 }
 
@@ -2201,7 +2217,93 @@ impl UserDb {
             marketplace_apps: self.get_apps_cache("marketplace")?,
             outbox: self.list_outbox(None)?,
             sync_cursors: self.list_sync_cursors()?,
+            balance_snapshot: self.get_balance_snapshot()?,
         })
+    }
+
+    pub fn search_messages_fts(
+        &self,
+        query: &str,
+        conversation_id: Option<&str>,
+        limit: Option<i64>,
+    ) -> Result<Vec<LocalMessageSearchHit>, String> {
+        crate::local_db_v2::search_messages_fts(&self.conn, query, conversation_id, limit)
+    }
+
+    pub fn rebuild_messages_fts(&self) -> Result<(), String> {
+        crate::local_db_v2::rebuild_messages_fts(&self.conn)
+    }
+
+    pub fn kv_get(&self, key: &str) -> Result<Option<LocalKvEntry>, String> {
+        crate::local_db_v2::kv_get(&self.conn, key)
+    }
+
+    pub fn kv_get_many(&self, keys: &[String]) -> Result<HashMap<String, String>, String> {
+        crate::local_db_v2::kv_get_many(&self.conn, keys)
+    }
+
+    pub fn kv_set(&self, key: &str, value_json: &str) -> Result<(), String> {
+        let now = now_iso_millis();
+        crate::local_db_v2::kv_set(&self.conn, key, value_json, &now)
+    }
+
+    pub fn kv_delete(&self, key: &str) -> Result<bool, String> {
+        crate::local_db_v2::kv_delete(&self.conn, key)
+    }
+
+    pub fn kv_list_prefix(&self, prefix: &str) -> Result<Vec<LocalKvEntry>, String> {
+        crate::local_db_v2::kv_list_prefix(&self.conn, prefix)
+    }
+
+    pub fn get_balance_snapshot(&self) -> Result<Option<LocalBalanceSnapshot>, String> {
+        crate::local_db_v2::get_balance_snapshot(&self.conn)
+    }
+
+    pub fn upsert_balance_snapshot(
+        &self,
+        snap: &LocalBalanceSnapshot,
+        force: bool,
+    ) -> Result<LocalBalanceSnapshot, String> {
+        let now = now_iso_millis();
+        crate::local_db_v2::upsert_balance_snapshot(&self.conn, snap, force, &now)
+    }
+
+    pub fn media_cache_get(&self, file_id: &str) -> Result<Option<LocalMediaCacheRow>, String> {
+        let hit = crate::local_db_v2::get_media_cache_entry(&self.conn, file_id)?;
+        if hit.is_some() {
+            let _ = crate::local_db_v2::touch_media_cache_entry(&self.conn, file_id, now_epoch_ms());
+        }
+        Ok(hit)
+    }
+
+    pub fn media_cache_put(&self, row: &LocalMediaCacheRow) -> Result<(), String> {
+        let mut stamped = row.clone();
+        if stamped.last_accessed_at <= 0 {
+            stamped.last_accessed_at = now_epoch_ms();
+        }
+        if stamped.created_at.trim().is_empty() {
+            stamped.created_at = now_iso_millis();
+        }
+        crate::local_db_v2::upsert_media_cache_entry(&self.conn, &stamped)
+    }
+
+    pub fn media_cache_delete(&self, file_id: &str) -> Result<Option<LocalMediaCacheRow>, String> {
+        crate::local_db_v2::delete_media_cache_entry(&self.conn, file_id)
+    }
+
+    pub fn media_cache_stats(&self) -> Result<LocalMediaCacheStats, String> {
+        crate::local_db_v2::media_cache_stats(&self.conn)
+    }
+
+    pub fn media_cache_evict_lru(
+        &mut self,
+        target_bytes: i64,
+    ) -> Result<Vec<LocalMediaCacheRow>, String> {
+        crate::local_db_v2::evict_media_cache_lru(&mut self.conn, target_bytes)
+    }
+
+    pub fn media_cache_clear(&self) -> Result<usize, String> {
+        crate::local_db_v2::clear_media_cache_table(&self.conn)
     }
 
     /// Strict Realtime Chat Sync v1 (`sha256=24d93225b7ab`) delta reducer for Channel A
@@ -3207,6 +3309,53 @@ pub async fn local_db_purge_revoked_conversation(conversation_id: String) -> Res
     run_db(move |db| db.purge_revoked_conversation(&conversation_id)).await
 }
 
+#[tauri::command(rename_all = "snake_case")]
+pub async fn local_db_search_messages_fts(
+    query: String,
+    conversation_id: Option<String>,
+    limit: Option<i64>,
+) -> Result<Vec<LocalMessageSearchHit>, String> {
+    run_db(move |db| db.search_messages_fts(&query, conversation_id.as_deref(), limit)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn local_db_kv_get(key: String) -> Result<Option<LocalKvEntry>, String> {
+    run_db(move |db| db.kv_get(&key)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn local_db_kv_get_many(keys: Vec<String>) -> Result<HashMap<String, String>, String> {
+    run_db(move |db| db.kv_get_many(&keys)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn local_db_kv_set(key: String, value_json: String) -> Result<(), String> {
+    run_db(move |db| db.kv_set(&key, &value_json)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn local_db_kv_delete(key: String) -> Result<bool, String> {
+    run_db(move |db| db.kv_delete(&key)).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn local_db_kv_list_prefix(prefix: Option<String>) -> Result<Vec<LocalKvEntry>, String> {
+    run_db(move |db| db.kv_list_prefix(prefix.as_deref().unwrap_or(""))).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn local_db_get_balance_snapshot() -> Result<Option<LocalBalanceSnapshot>, String> {
+    run_db(|db| db.get_balance_snapshot()).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn local_db_upsert_balance_snapshot(
+    snapshot: LocalBalanceSnapshot,
+    force: Option<bool>,
+) -> Result<LocalBalanceSnapshot, String> {
+    run_db(move |db| db.upsert_balance_snapshot(&snapshot, force.unwrap_or(false))).await
+}
+
 // ---------------------------------------------------------------------------
 // Internal Rust helpers for Realtime Chat Sync v1 (hub_events.rs & rooms.rs)
 // ---------------------------------------------------------------------------
@@ -3295,6 +3444,53 @@ pub(crate) async fn purge_revoked_conversation_for_current_user(conversation_id:
         return;
     }
     let _ = run_db(move |db| db.purge_revoked_conversation(&cid)).await;
+}
+
+pub(crate) async fn upsert_balance_snapshot_for_current_user(
+    snapshot: LocalBalanceSnapshot,
+    force: bool,
+) -> Option<LocalBalanceSnapshot> {
+    run_db(move |db| db.upsert_balance_snapshot(&snapshot, force))
+        .await
+        .ok()
+}
+
+pub(crate) async fn media_cache_get_for_current_user(file_id: String) -> Option<LocalMediaCacheRow> {
+    run_db(move |db| db.media_cache_get(&file_id))
+        .await
+        .ok()
+        .flatten()
+}
+
+pub(crate) async fn media_cache_put_and_enforce_for_current_user(
+    row: LocalMediaCacheRow,
+    quota_bytes: i64,
+) -> Vec<LocalMediaCacheRow> {
+    run_db(move |db| {
+        db.media_cache_put(&row)?;
+        let stats = db.media_cache_stats()?;
+        if quota_bytes > 0 && stats.total_bytes > quota_bytes {
+            let target = (quota_bytes / 10) * 9;
+            db.media_cache_evict_lru(target)
+        } else {
+            Ok(Vec::new())
+        }
+    })
+    .await
+    .unwrap_or_default()
+}
+
+pub(crate) async fn media_cache_stats_for_current_user() -> LocalMediaCacheStats {
+    run_db(|db| db.media_cache_stats())
+        .await
+        .unwrap_or(LocalMediaCacheStats {
+            entry_count: 0,
+            total_bytes: 0,
+        })
+}
+
+pub(crate) async fn media_cache_clear_for_current_user() -> usize {
+    run_db(|db| db.media_cache_clear()).await.unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -3705,6 +3901,151 @@ mod tests {
         assert_eq!(delta.len(), 2);
         assert_eq!(delta[0].seq, 249);
         assert_eq!(delta[1].seq, 250);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn schema_v2_fts5_search_en_ru_and_delete_sync() {
+        let root = temp_dir("fts5_v2");
+        let mut db = UserDb::open_in(&root, "imp_u_fts").expect("open db");
+
+        db.upsert_messages(&[
+            LocalMessage {
+                id: "m_en".to_string(),
+                client_msg_id: None,
+                conversation_id: "conv_a".to_string(),
+                owner_id: "imp_u_fts".to_string(),
+                seq: 1,
+                role: "user".to_string(),
+                content: "Deploy PostgreSQL migration with zero-downtime".to_string(),
+                status: "delivered".to_string(),
+                msg_type: "message".to_string(),
+                surface: "desktop".to_string(),
+                actor_id: "imp_u_fts".to_string(),
+                attachments_json: None,
+                meta_json: None,
+                ts: "2026-12-31T21:00:00Z".to_string(),
+                optimistic_state: None,
+                raw_json: None,
+            },
+            LocalMessage {
+                id: "m_ru".to_string(),
+                client_msg_id: None,
+                conversation_id: "conv_b".to_string(),
+                owner_id: "imp_u_fts".to_string(),
+                seq: 1,
+                role: "assistant".to_string(),
+                content: "Каноническая архитектура десктопа с офлайн поиском и биллингом".to_string(),
+                status: "delivered".to_string(),
+                msg_type: "message".to_string(),
+                surface: "desktop".to_string(),
+                actor_id: "webbee".to_string(),
+                attachments_json: None,
+                meta_json: None,
+                ts: "2026-12-31T21:01:00Z".to_string(),
+                optimistic_state: None,
+                raw_json: None,
+            },
+        ])
+        .unwrap();
+
+        // Prefix match + punctuation safety (no fts5 syntax error on hyphens/quotes)
+        let hits_en = db.search_messages_fts("zero-down \"migrat", None, Some(10)).unwrap();
+        assert_eq!(hits_en.len(), 1);
+        assert_eq!(hits_en[0].message_id, "m_en");
+
+        // Russian unicode61 prefix match
+        let hits_ru = db.search_messages_fts("архитектур биллинг", None, Some(10)).unwrap();
+        assert_eq!(hits_ru.len(), 1);
+        assert_eq!(hits_ru[0].conversation_id, "conv_b");
+
+        // Conversation-scoped filter
+        assert!(db.search_messages_fts("биллинг", Some("conv_a"), Some(10)).unwrap().is_empty());
+
+        // Delete conversation removes messages and triggers FTS5 cleanup
+        db.delete_conversation("conv_b").unwrap();
+        assert!(db.search_messages_fts("биллинг", None, Some(10)).unwrap().is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn schema_v2_kv_state_blocks_secrets_and_balance_snapshot_is_monotonic() {
+        let root = temp_dir("kv_balance_v2");
+        let db = UserDb::open_in(&root, "imp_u_kv").expect("open db");
+
+        // Zero-Trust guard: never allow auth secrets into SQLite kv_state
+        assert!(db.kv_set("access_token", "\"eyJ...\"").is_err());
+        assert!(db.kv_set("user_refresh_token", "\"rt\"").is_err());
+        assert!(db.kv_set("openai_api_key", "\"sk-\"").is_err());
+
+        db.kv_set("ui.sidebar_width", "280").unwrap();
+        db.kv_set("ui.browser_width", "420").unwrap();
+        db.kv_set("draft.conv_1", "{\"text\":\"hi\"}").unwrap();
+        assert_eq!(db.kv_get("ui.sidebar_width").unwrap().unwrap().value_json, "280");
+        let ui_entries = db.kv_list_prefix("ui.").unwrap();
+        assert_eq!(ui_entries.len(), 2);
+        let many = db
+            .kv_get_many(&["ui.sidebar_width".to_string(), "draft.conv_1".to_string()])
+            .unwrap();
+        assert_eq!(many.len(), 2);
+        assert!(db.kv_delete("ui.browser_width").unwrap());
+
+        // Server-truth balance snapshot: stale ledger_seq is ignored unless force=true
+        let s1 = db
+            .upsert_balance_snapshot(
+                &LocalBalanceSnapshot {
+                    balance_tokens: 355_000,
+                    ledger_seq: 100,
+                    plan: "pro".to_string(),
+                    plan_status: "active".to_string(),
+                    currency: "tokens".to_string(),
+                    raw_json: None,
+                    updated_at: "2026-12-31T21:00:00Z".to_string(),
+                },
+                false,
+            )
+            .unwrap();
+        assert_eq!(s1.balance_tokens, 355_000);
+        assert_eq!(s1.ledger_seq, 100);
+
+        let stale = db
+            .upsert_balance_snapshot(
+                &LocalBalanceSnapshot {
+                    balance_tokens: 999_999,
+                    ledger_seq: 95,
+                    plan: String::new(),
+                    plan_status: String::new(),
+                    currency: "tokens".to_string(),
+                    raw_json: None,
+                    updated_at: "2026-12-31T20:59:00Z".to_string(),
+                },
+                false,
+            )
+            .unwrap();
+        assert_eq!(stale.balance_tokens, 355_000, "stale SSE balance event must not regress");
+
+        let forced = db
+            .upsert_balance_snapshot(
+                &LocalBalanceSnapshot {
+                    balance_tokens: 354_975,
+                    ledger_seq: 101,
+                    plan: String::new(),
+                    plan_status: String::new(),
+                    currency: "tokens".to_string(),
+                    raw_json: None,
+                    updated_at: "2026-12-31T21:02:00Z".to_string(),
+                },
+                true,
+            )
+            .unwrap();
+        assert_eq!(forced.balance_tokens, 354_975);
+        assert_eq!(forced.plan, "pro", "existing plan preserved when omitted");
+
+        let boot = db.bootstrap_snapshot(false).unwrap();
+        assert_eq!(boot.schema_version, 2);
+        assert_eq!(boot.balance_snapshot.unwrap().balance_tokens, 354_975);
 
         let _ = std::fs::remove_dir_all(&root);
     }

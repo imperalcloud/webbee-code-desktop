@@ -423,6 +423,9 @@ import {
   toChatMessageSurface,
   withDayLine,
 } from './chatFeed';
+import { VirtualizedChatFeedWindow } from '../../components/VirtualizedChatFeedWindow';
+import { estimateChatMessageHeight } from '../../lib/chatVirtualWindow';
+import { createDataPlaneScrollGuard, type DataPlaneScrollGuard } from '../../lib/mediaCache';
 import { Button, Chip, IconButton, Input, Menu as KitMenu } from '@imperal/ui-kit/controls';
 
 export interface ConversationsViewProps {
@@ -7885,14 +7888,48 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     }
     return items;
   }, [messages, pinnedExcerpts, pinnedMsgIds, selectedConv]);
+  const virtualJumpOffsetRef = useRef<((targetId: string) => number | null) | null>(null);
+  const [pinnedJumpMsgId, setPinnedJumpMsgId] = useState<string | null>(null);
+  const dataPlaneScrollGuardRef = useRef<DataPlaneScrollGuard | null>(null);
+
+  useEffect(() => {
+    const guard = createDataPlaneScrollGuard({ idleMs: 180 });
+    dataPlaneScrollGuardRef.current = guard;
+    return () => {
+      guard.dispose();
+      dataPlaneScrollGuardRef.current = null;
+    };
+  }, []);
+
   const handleJumpToMessage = useCallback(
     (msgId: string) => {
-      if (scrollToChatMessage(feedScrollRef.current, msgId, 76)) {
+      const flash = () => {
         setFlashedMsgId(msgId);
         window.setTimeout(() => {
           setFlashedMsgId((cur) => (cur === msgId ? null : cur));
         }, 1450);
+      };
+      if (scrollToChatMessage(feedScrollRef.current, msgId, 76)) {
+        flash();
+        return;
       }
+      // Virtualized off-screen message: force-mount it and scroll to its estimated offset, then refine.
+      setPinnedJumpMsgId(msgId);
+      const scrollEl = feedScrollRef.current;
+      const offsetY = virtualJumpOffsetRef.current?.(msgId);
+      if (scrollEl && typeof offsetY === 'number') {
+        scrollEl.scrollTop = Math.max(0, offsetY - 76);
+      }
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (scrollToChatMessage(feedScrollRef.current, msgId, 76)) {
+            flash();
+          }
+          window.setTimeout(() => {
+            setPinnedJumpMsgId((cur) => (cur === msgId ? null : cur));
+          }, 1600);
+        });
+      });
     },
     []
   );
@@ -9419,6 +9456,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           stickToBottom={Boolean(selectedConv || activeAgentId || messages.length > 0)}
           showJumpToBottom={messages.length > 0}
           onScroll={(e) => {
+            dataPlaneScrollGuardRef.current?.notifyActivity();
             const top = e.currentTarget.scrollTop;
             setChatHeaderScrolled(top > 8);
             if (
@@ -9582,7 +9620,24 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     </Button>
                   </div>
                 )}
-                {feedItems.map((item, idx) => {
+                <VirtualizedChatFeedWindow
+                  items={feedItems}
+                  getItemId={(it, i) => it.message.id || it.id || `msg_${i}`}
+                  estimateItemHeight={(it) =>
+                    estimateChatMessageHeight({
+                      textLength: (it.cleanText || it.message.content || '').length,
+                      hasAttachments: Array.isArray(it.message.attachments) && it.message.attachments.length > 0,
+                      hasSteps: it.precedingSteps.length > 0 || it.inlineSteps.length > 0,
+                      technicalOnly: it.technicalOnly,
+                    })
+                  }
+                  scrollEl={feedScrollEl}
+                  pinnedVisibleId={pinnedJumpMsgId}
+                  resetKey={selectedConv?.id ?? activeAgentId ?? null}
+                  onRegisterJumpOffset={(fn) => {
+                    virtualJumpOffsetRef.current = fn;
+                  }}
+                  renderItem={(item, idx) => {
                   const m = item.message;
                   // a day line where the day changes: the date once, the time under each message (owner 12-14)
                   const day = dayLabel(m.created_at);
@@ -9904,7 +9959,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   );
                   })();
                   return withDayLine(m.id || String(idx), day, prevDay, node);
-                })}
+                  }}
+                />
 
                 {/* Live Streaming Assistant Turn: conversational Guide messages + collapsible live steps + streaming reply */}
                 {/* the turn while Webbee works: one calm line - her latest words or what she does now - where the

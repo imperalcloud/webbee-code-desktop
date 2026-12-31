@@ -9,6 +9,13 @@
  * - Zero-Trust owner isolation: switching accounts or logging out isolates per-user state cleanly.
  */
 
+import { isTauriEnvironment } from './bridge';
+import {
+  loadOrMigrateKvJson,
+  scrubLegacyLocalStorageKeys,
+  writeKvJson,
+} from './kvState';
+
 export interface ChatPinExcerpt {
   id: string;
   messageId: string;
@@ -191,6 +198,20 @@ function ensureHydrated(): void {
 }
 
 function writeLocalStorage(): void {
+  if (activeOwner !== 'anon') {
+    void writeKvJson(CHAT_PINS_ATTR_KEY, pinsByConv).catch(() => {});
+    void writeKvJson(CHAT_PIN_EXCERPTS_ATTR_KEY, excerptsByConv).catch(() => {});
+  }
+  // Zero-Trust: in Tauri Desktop runtime, business data lives strictly in per-user SQLite kv_state, never localStorage.
+  if (isTauriEnvironment()) {
+    scrubLegacyLocalStorageKeys([
+      pinsKey(activeOwner),
+      excerptsKey(activeOwner),
+      CHAT_PINS_ATTR_KEY,
+      CHAT_PIN_EXCERPTS_ATTR_KEY,
+    ]);
+    return;
+  }
   const ls = getStorage();
   if (!ls) return;
   try {
@@ -198,6 +219,37 @@ function writeLocalStorage(): void {
     ls.setItem(excerptsKey(activeOwner), JSON.stringify(excerptsByConv));
   } catch {
     // ignore quota errors
+  }
+}
+
+/**
+ * Hydrates pinned messages & excerpts from per-user SQLite `kv_state`
+ * (migrating once and scrubbing legacy `localStorage` keys for Zero-Trust isolation).
+ */
+export async function hydrateChatPinsFromKvState(): Promise<boolean> {
+  if (activeOwner === 'anon') return false;
+  const ownerAtStart = activeOwner;
+  try {
+    const [kvPins, kvExcerpts] = await Promise.all([
+      loadOrMigrateKvJson<ChatPinsMap>(
+        CHAT_PINS_ATTR_KEY,
+        [pinsKey(ownerAtStart), CHAT_PINS_ATTR_KEY],
+        (raw) => parseChatPinsMap(raw)
+      ),
+      loadOrMigrateKvJson<ChatPinExcerptsMap>(
+        CHAT_PIN_EXCERPTS_ATTR_KEY,
+        [excerptsKey(ownerAtStart), CHAT_PIN_EXCERPTS_ATTR_KEY],
+        (raw) => parseChatPinExcerptsMap(raw)
+      ),
+    ]);
+    if (activeOwner !== ownerAtStart) return false;
+    const attrs: Record<string, unknown> = {};
+    if (kvPins && Object.keys(kvPins).length > 0) attrs[CHAT_PINS_ATTR_KEY] = kvPins;
+    if (kvExcerpts && Object.keys(kvExcerpts).length > 0) attrs[CHAT_PIN_EXCERPTS_ATTR_KEY] = kvExcerpts;
+    if (Object.keys(attrs).length === 0) return false;
+    return hydrateChatPinsFromCloudAttributes(attrs);
+  } catch {
+    return false;
   }
 }
 
@@ -261,6 +313,9 @@ export function setChatPinsOwner(ownerId: string | null | undefined): void {
   excerptsByConv = {};
   ensureHydrated();
   notify();
+  if (isTauriEnvironment() && next !== 'anon') {
+    void hydrateChatPinsFromKvState();
+  }
 }
 
 export function subscribeChatPins(listener: () => void): () => void {

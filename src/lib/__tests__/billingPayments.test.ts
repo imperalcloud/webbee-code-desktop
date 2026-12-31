@@ -12,6 +12,8 @@ import {
   executeDesktopBillingTopUp,
   isBillingClientPaymentAction,
   normalizeBillingSection,
+  normalizePaymentMethodsResponse,
+  normalizePaymentProviderCatalog,
   setPendingBillingSection,
   type DesktopBillingPaymentDeps,
 } from '../billingPayments';
@@ -90,6 +92,7 @@ describe('billingPayments (modular Desktop Billing payment coordinator)', () => 
     expect(result).toEqual({
       kind: 'redirected',
       provider: 'cryptomus',
+      mode: 'redirect_url',
       url: 'https://pay.cryptomus.com/pay/inv_123',
     });
     expect(deps.createTopUp).toHaveBeenCalledWith({
@@ -164,6 +167,7 @@ describe('billingPayments (modular Desktop Billing payment coordinator)', () => 
     expect(result).toEqual({
       kind: 'redirected',
       provider: 'paypal',
+      mode: 'redirect_url',
       url: 'https://www.paypal.com/checkoutnow?token=abc',
     });
     expect(deps.createCheckout).toHaveBeenCalledWith('pro', 'yearly', {
@@ -268,5 +272,141 @@ describe('billingPayments (modular Desktop Billing payment coordinator)', () => 
         (globalThis as { window?: unknown }).window = prevWindow;
       }
     }
+  });
+
+  it('normalizes Master Spec v1.1 GET /v1/billing/payment-providers catalog (provider_id + capabilities)', () => {
+    const catalog = normalizePaymentProviderCatalog({
+      providers: [
+        {
+          provider_id: 'stripe',
+          enabled: true,
+          display_name: 'Card (Stripe)',
+          capabilities: ['saved_methods', 'auto_topup', 'hosted_checkout', 'refunds'],
+        },
+        {
+          provider_id: 'paypal',
+          enabled: true,
+          display_name: 'PayPal',
+          capabilities: ['hosted_checkout'],
+        },
+        {
+          provider_id: 'cryptomus',
+          enabled: true,
+          display_name: 'Cryptomus (USDT/BTC/TON)',
+          capabilities: ['crypto_invoice', 'hosted_checkout'],
+        },
+      ],
+    });
+
+    expect(catalog.default_provider).toBe('stripe');
+    expect(catalog.providers).toHaveLength(3);
+    expect(catalog.providers[0]).toMatchObject({
+      id: 'stripe',
+      provider_id: 'stripe',
+      enabled: true,
+      capabilities: {
+        saved_methods: true,
+        auto_topup: true,
+        hosted_checkout: true,
+        refunds: true,
+        topup: true,
+        subscriptions: true,
+      },
+    });
+    expect(catalog.providers[2]).toMatchObject({
+      id: 'cryptomus',
+      provider_id: 'cryptomus',
+      kind: 'crypto',
+      enabled: true,
+      capabilities: {
+        crypto_invoice: true,
+        hosted_checkout: true,
+        topup: true,
+      },
+    });
+  });
+
+  it('normalizes GET /v1/billing/payment-methods across Stripe, PayPal, and Cryptomus', () => {
+    const methods = normalizePaymentMethodsResponse({
+      payment_methods: [
+        {
+          id: 'pm_1',
+          provider: 'stripe',
+          type: 'card',
+          brand: 'visa',
+          last4: '4242',
+          is_default: true,
+          status: 'active',
+        },
+        {
+          id: 'pm_2',
+          provider: 'paypal',
+          type: 'wallet',
+          brand: 'paypal',
+          last4: '0000',
+          is_default: false,
+          status: 'active',
+        },
+      ],
+    });
+
+    expect(methods).toHaveLength(2);
+    expect(methods[0]).toMatchObject({
+      id: 'pm_1',
+      provider: 'stripe',
+      type: 'card',
+      brand: 'visa',
+      last4: '4242',
+      is_default: true,
+      status: 'active',
+    });
+    expect(methods[1]).toMatchObject({
+      id: 'pm_2',
+      provider: 'paypal',
+      type: 'wallet',
+      is_default: false,
+    });
+  });
+
+  it('handles CheckoutSession mode=crypto_address cleanly without forcing Stripe flow', async () => {
+    const deps = makeDeps({
+      getProviders: vi.fn().mockResolvedValue({
+        default_provider: 'cryptomus',
+        providers: [
+          {
+            id: 'cryptomus',
+            provider_id: 'cryptomus',
+            display_name: 'Cryptomus',
+            kind: 'crypto',
+            flow: 'crypto_address',
+            enabled: true,
+            configured: true,
+            capabilities: { crypto_invoice: true, topup: true },
+          },
+        ],
+      }),
+      createTopUp: vi.fn().mockResolvedValue({
+        mode: 'crypto_address',
+        provider: 'cryptomus',
+        crypto_address: 'UQDemoTonWalletAddress123',
+        crypto_amount: '10.00',
+        crypto_currency: 'USDT',
+      }),
+    });
+
+    const result = await executeDesktopBillingTopUp(
+      { tokens: 10000, price_cents: 1000, provider: 'cryptomus' },
+      deps
+    );
+
+    expect(result).toMatchObject({
+      kind: 'crypto_invoice',
+      provider: 'cryptomus',
+      mode: 'crypto_address',
+      crypto_address: 'UQDemoTonWalletAddress123',
+      crypto_amount: '10.00',
+      crypto_currency: 'USDT',
+    });
+    expect(deps.openExternalUrl).not.toHaveBeenCalled();
   });
 });

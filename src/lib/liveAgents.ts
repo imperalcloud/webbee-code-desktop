@@ -465,8 +465,9 @@ export function isSessionLocalToThisMachine(
     return false;
   }
 
-  const sid = (session.id || session.session_id || '').trim();
-  if (sid && ctx.localSessionIds.has(sid)) {
+  const idStr = (session.id || '').trim();
+  const sessIdStr = (session.session_id || '').trim();
+  if ((idStr && ctx.localSessionIds.has(idStr)) || (sessIdStr && ctx.localSessionIds.has(sessIdStr))) {
     return true;
   }
 

@@ -64,6 +64,13 @@ import {
 import { resetComposerPrefsCache } from './lib/composerSync';
 import { executeLocalMutation, promoteDraftConversationOnce } from './lib/localFirstExecutor';
 import { localDb, makeClientMsgId, type LocalAppCacheRow } from './lib/localDb';
+import {
+  applyBalanceUpdatedSseEvent,
+  hydrateWalletFromLocalDb,
+  mergeWalletBalanceSnapshot,
+  persistAuthoritativeWallet,
+  type BalanceUpdatedEventPayload,
+} from './lib/balanceSync';
 import { realtimeSync } from './lib/realtimeSync';
 import { getConnectivity, subscribeConnectivity, startConnectivity } from './lib/connectivity';
 import { getNextAgentModelTier } from './features/code/codeCommands';
@@ -766,6 +773,7 @@ export function App() {
     if (!hasSignedInUser || isPreviewAuthenticated) return;
     try {
       const liveWallet = await api.getWallet({ silent: true });
+      void persistAuthoritativeWallet(liveWallet);
       setWallet((prev) =>
         prev &&
         prev.balance === liveWallet.balance &&
@@ -816,9 +824,27 @@ export function App() {
 
   useEffect(() => {
     if (!user || isPreviewAuthenticated) return;
+    let cancelled = false;
     let sseConnected = false;
     let lastWalletFetchAt = 0;
     let chargeDebounceTimer: number | null = null;
+
+    // 0 ms Local-First hydration of last authoritative server balance from SQLite balance_snapshot
+    void hydrateWalletFromLocalDb().then((cachedWallet) => {
+      if (cancelled || !cachedWallet) return;
+      setWallet((prev) => prev ?? cachedWallet);
+      setUser((prev) => {
+        if (!prev) return prev;
+        if (typeof prev.balance === 'number' && prev.balance > 0) return prev;
+        return {
+          ...prev,
+          balance: cachedWallet.balance,
+          balance_tokens: cachedWallet.balance,
+          plan: cachedWallet.plan || prev.plan,
+          plan_status: cachedWallet.status || prev.plan_status,
+        };
+      });
+    });
 
     const triggerWalletRefresh = (force = false) => {
       const now = Date.now();
@@ -829,11 +855,40 @@ export function App() {
 
     triggerWalletRefresh(true);
 
+    let unlistenBalance: (() => void) | undefined;
     let unlistenCharge: (() => void) | undefined;
     let unlistenReconnect: (() => void) | undefined;
     let unlistenStatus: (() => void) | undefined;
 
     if (isTauriEnvironment()) {
+      void listenEvent<BalanceUpdatedEventPayload>('hub_balance_updated', (payload) => {
+        void applyBalanceUpdatedSseEvent(payload).then((snap) => {
+          if (cancelled || !snap) return;
+          setWallet((prev) => mergeWalletBalanceSnapshot(prev, snap, false));
+          setUser((prev) => {
+            if (!prev) return prev;
+            const nextPlan = snap.plan || prev.plan;
+            const nextStatus = snap.plan_status || prev.plan_status;
+            if (
+              prev.balance === snap.balance_tokens &&
+              prev.balance_tokens === snap.balance_tokens &&
+              prev.plan === nextPlan &&
+              prev.plan_status === nextStatus
+            ) {
+              return prev;
+            }
+            return {
+              ...prev,
+              balance: snap.balance_tokens,
+              balance_tokens: snap.balance_tokens,
+              plan: nextPlan,
+              plan_status: nextStatus,
+            };
+          });
+        });
+      }).then((fn) => {
+        unlistenBalance = fn;
+      });
       void listenEvent<Record<string, unknown>>('hub_usage_charged', () => {
         if (chargeDebounceTimer !== null) window.clearTimeout(chargeDebounceTimer);
         chargeDebounceTimer = window.setTimeout(() => {
@@ -873,8 +928,10 @@ export function App() {
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
       if (chargeDebounceTimer !== null) window.clearTimeout(chargeDebounceTimer);
+      unlistenBalance?.();
       unlistenCharge?.();
       unlistenReconnect?.();
       unlistenStatus?.();

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Coins,
@@ -18,6 +18,12 @@ import {
   type UploadFilesContext,
   type UploadedFileRef,
 } from '@imperal/ui-kit';
+import {
+  ViewSpecRenderer,
+  type CommandResult,
+  type ViewAction,
+  type ViewSpec,
+} from '@imperal/ui-kit/view-spec';
 import { api } from '../../lib/api';
 import { DEFAULT_PANEL_URL } from '../../lib/imperalConfig';
 import { invokeCommand, isTauriRuntime, listenEvent, openExternalUrl } from '../../lib/bridge';
@@ -28,6 +34,12 @@ import {
   type ExtensionRuntimeMeta,
   type ResolvedExtensionPanels,
 } from '../../lib/extensionPanels';
+import {
+  createDesktopViewSpecHost,
+  extractViewSpec,
+  hasAnyViewSpec,
+  resolveManifestViewSpecs,
+} from '../../lib/viewSpecHost';
 import {
   extractBatchCallResponses,
   getCachedExtPanel,
@@ -103,6 +115,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
   apps,
   userId,
   onBack,
+  onSelectApp,
 }) => {
   const { locale } = useI18n();
   const shell = useOptionalDesktopShell();
@@ -126,6 +139,11 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
   const [leftUi, setLeftUi] = useState<UINode | null>(null);
   const [centerUi, setCenterUi] = useState<UINode | null>(null);
   const [rightUi, setRightUi] = useState<UINode | null>(null);
+  const [leftViewSpec, setLeftViewSpec] = useState<ViewSpec | null>(null);
+  const [centerViewSpec, setCenterViewSpec] = useState<ViewSpec | null>(null);
+  const [rightViewSpec, setRightViewSpec] = useState<ViewSpec | null>(null);
+  const [viewSignals, setViewSignals] = useState<Record<string, unknown>>({});
+  const [viewRefreshEpoch, setViewRefreshEpoch] = useState(0);
   const [rightOpen, setRightOpen] = useState(false);
   const [leftOpen, setLeftOpen] = useState(true);
 
@@ -324,13 +342,20 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
       }
       try {
         const res = await callExtensionRaw(fnName, params, { silent: Boolean(cached) });
-        const ui = extractDeclarativeUiNode(res);
-        if (ui) {
-          setCachedExtPanel(appId, fnName, params, ui, { ownerId: cacheOwnerId });
-          setRightUi(ui);
-        } else if (!cached) {
-          const errMsg = extractResponseError(res);
-          if (errMsg) setError(errMsg);
+        const spec = extractViewSpec(res);
+        if (spec) {
+          setRightViewSpec(spec);
+          setRightUi(null);
+        } else {
+          const ui = extractDeclarativeUiNode(res);
+          if (ui) {
+            setCachedExtPanel(appId, fnName, params, ui, { ownerId: cacheOwnerId });
+            setRightViewSpec(null);
+            setRightUi(ui);
+          } else if (!cached) {
+            const errMsg = extractResponseError(res);
+            if (errMsg) setError(errMsg);
+          }
         }
       } catch (err) {
         if (!cached) {
@@ -362,6 +387,9 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
     setError(null);
     setNotice(null);
     setRightUi(null);
+    setLeftViewSpec(null);
+    setCenterViewSpec(null);
+    setRightViewSpec(null);
     setRightOpen(false);
     setStreamingCenter(false);
     setBillingSection(initialBillingSection);
@@ -438,6 +466,41 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
 
       if (appId === 'billing') {
         void refreshBillingWallet();
+      }
+
+      // Zero-Worker ViewSpec path (Master Spec v1.1 §5.3 / @imperal/ui-kit/view-spec):
+      // when an extension declares canonical ViewSpec slots in its manifest, render them
+      // natively with ViewSpecRenderer (0 ms skeletons, priority hydration, fail-closed URLs).
+      const manifestViewSpecs = resolveManifestViewSpecs(meta?.ui || appMetaRef.current?.ui);
+      if (hasAnyViewSpec(manifestViewSpecs)) {
+        const primarySpec =
+          manifestViewSpecs.center ||
+          manifestViewSpecs.overlay ||
+          (!manifestViewSpecs.left && manifestViewSpecs.right ? manifestViewSpecs.right : undefined) ||
+          null;
+        if (manifestViewSpecs.left) {
+          if (primarySpec) {
+            setLeftViewSpec(manifestViewSpecs.left);
+            setCenterViewSpec(primarySpec);
+          } else {
+            setLeftViewSpec(null);
+            setCenterViewSpec(manifestViewSpecs.left);
+          }
+        } else {
+          setLeftViewSpec(null);
+          setCenterViewSpec(primarySpec);
+        }
+        setRightViewSpec(
+          manifestViewSpecs.right && (manifestViewSpecs.left || manifestViewSpecs.center || manifestViewSpecs.overlay)
+            ? manifestViewSpecs.right
+            : null
+        );
+        setLeftUi(null);
+        setCenterUi(null);
+        setRightUi(null);
+        setLoading(false);
+        setStreamingCenter(false);
+        return;
       }
 
       const hasLeft = Boolean(resolved.left);
@@ -520,6 +583,24 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         const silentRevalidate = toFetch.every((t) => Boolean(t.cached));
         const applySlotResponse = (target: SlotTarget, res: Record<string, unknown>) => {
           if (loadSeqRef.current !== seq) return;
+          const spec = extractViewSpec(res);
+          if (spec) {
+            loadedAnyUi = true;
+            if (target.slot === 'left') {
+              if (hasCenter || hasOverlay) {
+                setLeftViewSpec(spec);
+                setLeftUi(null);
+              } else {
+                setCenterViewSpec(spec);
+                setCenterUi(null);
+                lastCenterCallRef.current = { fn: target.fnName, params: target.params };
+              }
+            } else {
+              setCenterViewSpec(spec);
+              setCenterUi(null);
+            }
+            return;
+          }
           const ui = extractDeclarativeUiNode(res);
           if (ui) {
             setCachedExtPanel(appId, target.fnName, target.params, ui, { ownerId: cacheOwnerId });
@@ -692,6 +773,22 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
 
           if (paymentResult.kind === 'error') {
             setError(paymentResult.error || tx('extAppView.action_failed'));
+            return;
+          }
+          if (paymentResult.kind === 'crypto_invoice') {
+            const detail = [
+              paymentResult.crypto_amount && paymentResult.crypto_currency
+                ? `${paymentResult.crypto_amount} ${paymentResult.crypto_currency}`
+                : paymentResult.crypto_amount || paymentResult.crypto_currency || '',
+              paymentResult.crypto_address ? `-> ${paymentResult.crypto_address}` : '',
+            ]
+              .filter(Boolean)
+              .join(' ');
+            setNotice(
+              detail
+                ? `${paymentResult.provider || 'Crypto'}: ${detail}`
+                : paymentResult.message || tx('extAppView.action_completed')
+            );
             return;
           }
           if (paymentResult.kind === 'redirected') {
@@ -980,10 +1077,110 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
     return () => window.removeEventListener(WEBBEE_OPEN_BILLING_EVENT, onOpenBilling);
   }, [appId, invokeAction]);
 
+  const viewSignalsRef = useRef(viewSignals);
+  viewSignalsRef.current = viewSignals;
+
+  const viewSpecHost = useMemo(
+    () =>
+      createDesktopViewSpecHost({
+        appId,
+        callExtension: callExtensionRaw,
+        getExtensionSecrets: (id) => api.getExtensionSecrets(id, { silent: true }),
+        openExternalUrl,
+        onInternalNavigate: (path) => {
+          const appMatch = /^\/apps\/([^/?#]+)/i.exec(path);
+          if (appMatch?.[1]) {
+            onSelectApp?.(decodeURIComponent(appMatch[1]));
+            return;
+          }
+          if (path.startsWith('/chat') || path.startsWith('/conversation')) {
+            shell?.setActiveNav('conversation');
+          }
+        },
+        onSpecialAction: async (fnName, params): Promise<CommandResult | null> => {
+          if (!isBillingClientPaymentAction(fnName)) return null;
+          const panelBaseUrl = shell?.settings?.panel_url || DEFAULT_PANEL_URL;
+          const paymentDeps = {
+            panelBaseUrl,
+            getProviders: () => api.getBillingPaymentProviders(),
+            createTopUp: (req: Parameters<typeof api.createBillingTopUp>[0]) =>
+              api.createBillingTopUp(req),
+            createCheckout: (
+              plan: string,
+              period: string,
+              opts?: { provider?: string; purchaseKey?: string }
+            ) => api.createBillingCheckoutSession(plan, period, opts),
+            openExternalUrl,
+          };
+          const paymentResult =
+            fnName === '__topup__'
+              ? await executeDesktopBillingTopUp(params, paymentDeps)
+              : await executeDesktopBillingCheckout(params, paymentDeps);
+          if (paymentResult.kind === 'error') {
+            setError(paymentResult.error || tx('extAppView.action_failed'));
+            return { ok: false, error: paymentResult.error || tx('extAppView.action_failed') };
+          }
+          const cryptoDetail =
+            paymentResult.kind === 'crypto_invoice'
+              ? [
+                  paymentResult.crypto_amount && paymentResult.crypto_currency
+                    ? `${paymentResult.crypto_amount} ${paymentResult.crypto_currency}`
+                    : paymentResult.crypto_amount || paymentResult.crypto_currency || '',
+                  paymentResult.crypto_address ? `-> ${paymentResult.crypto_address}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+              : '';
+          const msg =
+            paymentResult.kind === 'crypto_invoice'
+              ? cryptoDetail
+                ? `${paymentResult.provider || 'Crypto'}: ${cryptoDetail}`
+                : paymentResult.message || tx('extAppView.action_completed')
+              : paymentResult.kind === 'redirected'
+                ? tx('extAppView.opened_secure_checkout_authorization_page')
+                : paymentResult.kind === 'panel_checkout'
+                  ? tx('extAppView.opened_imperal_web_panel_subscription')
+                  : paymentResult.message || tx('extAppView.action_completed');
+          setNotice(msg);
+          if (appId === 'billing') {
+            void refreshBillingWallet();
+          }
+          return { ok: true, message: msg };
+        },
+        getSignalValue: (key) => viewSignalsRef.current[key],
+      }),
+    [appId, callExtensionRaw, onSelectApp, refreshBillingWallet, shell]
+  );
+
+  const handleViewSpecConfirm = useCallback(
+    (message: string, _action: ViewAction) => handleDeclarativeConfirm(message),
+    [handleDeclarativeConfirm]
+  );
+
+  const handleViewSpecRefreshViews = useCallback(
+    (_viewIds: string[]) => {
+      invalidateExtPanelCache(appId, cacheOwnerId);
+      setViewRefreshEpoch((n) => n + 1);
+      if (appId === 'billing') {
+        void refreshBillingWallet();
+      }
+    },
+    [appId, cacheOwnerId, refreshBillingWallet]
+  );
+
+  const handleViewSpecEmitSignals = useCallback((signals: Record<string, unknown>) => {
+    setViewSignals((prev) => ({ ...prev, ...signals }));
+  }, []);
+
   const walletBalance = liveWallet?.balance ?? shell?.wallet?.balance ?? shell?.user.balance_tokens ?? shell?.user.balance;
   const walletPlan = liveWallet?.plan ?? shell?.wallet?.plan ?? shell?.user.plan;
-  const hasSplitSidebar = Boolean(leftUi && (panels.center || panels.overlay));
-  const hasRightDrawer = Boolean(panels.right && (panels.left || panels.center || panels.overlay));
+  const hasSplitSidebar = Boolean(
+    (leftUi || leftViewSpec) && (panels.center || panels.overlay || centerViewSpec)
+  );
+  const hasRightDrawer = Boolean(
+    (panels.right || rightViewSpec) &&
+      (panels.left || panels.center || panels.overlay || leftViewSpec || centerViewSpec)
+  );
   const tools = runtimeMeta?.tools || appMeta?.tools || [];
   useGlobalLoadingWhile(Boolean(loading || actionBusy || rightLoading));
 
@@ -1069,14 +1266,14 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
               onClick={() => {
                 const next = !rightOpen;
                 setRightOpen(next);
-                if (next && !rightUi) {
+                if (next && !rightUi && !rightViewSpec) {
                   void loadRightPanel();
                 }
               }}
               leading={<KeyRound className="h-3.5 w-3.5" />}
             >
               <span className="hidden sm:inline">
-                {panels.right?.title || (tx('extAppView.secrets'))}
+                {rightViewSpec?.title || panels.right?.title || (tx('extAppView.secrets'))}
               </span>
             </Chip>
           )}
@@ -1093,20 +1290,36 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
       </header>
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {hasSplitSidebar && leftOpen && leftUi && (
+        {hasSplitSidebar && leftOpen && (leftViewSpec || leftUi) && (
           <aside className="w-[260px] lg:w-[290px] shrink-0 border-r divide-hairline bg-panel/70 overflow-y-auto p-3">
-            {panels.left?.title && (
+            {(leftViewSpec?.title || panels.left?.title) && (
               <div className="text-2xs font-semibold uppercase tracking-wider text-subtle px-1 pb-2 mb-2 border-b divide-hairline">
-                {panels.left.title}
+                {leftViewSpec?.title || panels.left?.title}
               </div>
             )}
-            <DeclarativeRenderer
-              node={leftUi}
-              onAction={handleAction}
-              onConfirm={handleDeclarativeConfirm}
-              onLoadDeferred={handleLoadDeferred}
-              onUploadFiles={handleUploadFiles}
-            />
+            {leftViewSpec ? (
+              <ViewSpecRenderer
+                key={`left-${leftViewSpec.view_id}-${viewRefreshEpoch}`}
+                spec={leftViewSpec}
+                responsiveTables="auto"
+                onFetchSource={viewSpecHost.onFetchSource}
+                onExecuteCommand={viewSpecHost.onExecuteCommand}
+                onNavigate={viewSpecHost.onNavigate}
+                onRefreshViews={handleViewSpecRefreshViews}
+                onEmitSignals={handleViewSpecEmitSignals}
+                onUploadFiles={viewSpecHost.onUploadFiles}
+                onConfirm={handleViewSpecConfirm}
+                signalValues={viewSignals}
+              />
+            ) : leftUi ? (
+              <DeclarativeRenderer
+                node={leftUi}
+                onAction={handleAction}
+                onConfirm={handleDeclarativeConfirm}
+                onLoadDeferred={handleLoadDeferred}
+                onUploadFiles={handleUploadFiles}
+              />
+            ) : null}
           </aside>
         )}
 
@@ -1124,11 +1337,32 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
               />
             )}
 
-            {loading || (streamingCenter && !centerUi) ? (
+            {loading || (streamingCenter && !centerUi && !centerViewSpec) ? (
               <div className="surface border p-5" data-testid="ext-app-loading-skeleton">
                 <ViewSkeleton
                   hint={resolveSlotSkeletonHint(appId, 'center', lastCenterCallRef.current.params)}
                   title={title}
+                />
+              </div>
+            ) : centerViewSpec ? (
+              <div
+                data-testid="ext-app-view-spec"
+                className={`surface p-4 sm:p-5 transition-opacity ${
+                  actionBusy ? 'opacity-75' : 'opacity-100'
+                }`}
+              >
+                <ViewSpecRenderer
+                  key={`center-${centerViewSpec.view_id}-${viewRefreshEpoch}`}
+                  spec={centerViewSpec}
+                  responsiveTables="auto"
+                  onFetchSource={viewSpecHost.onFetchSource}
+                  onExecuteCommand={viewSpecHost.onExecuteCommand}
+                  onNavigate={viewSpecHost.onNavigate}
+                  onRefreshViews={handleViewSpecRefreshViews}
+                  onEmitSignals={handleViewSpecEmitSignals}
+                  onUploadFiles={viewSpecHost.onUploadFiles}
+                  onConfirm={handleViewSpecConfirm}
+                  signalValues={viewSignals}
                 />
               </div>
             ) : centerUi ? (
@@ -1217,6 +1451,20 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                 <div className="py-2" data-testid="ext-right-loading-skeleton">
                   <ViewSkeleton hint={resolveSlotSkeletonHint(appId, 'right')} />
                 </div>
+              ) : rightViewSpec ? (
+                <ViewSpecRenderer
+                  key={`right-${rightViewSpec.view_id}-${viewRefreshEpoch}`}
+                  spec={rightViewSpec}
+                  responsiveTables="auto"
+                  onFetchSource={viewSpecHost.onFetchSource}
+                  onExecuteCommand={viewSpecHost.onExecuteCommand}
+                  onNavigate={viewSpecHost.onNavigate}
+                  onRefreshViews={handleViewSpecRefreshViews}
+                  onEmitSignals={handleViewSpecEmitSignals}
+                  onUploadFiles={viewSpecHost.onUploadFiles}
+                  onConfirm={handleViewSpecConfirm}
+                  signalValues={viewSignals}
+                />
               ) : rightUi ? (
                 <DeclarativeRenderer
                   node={rightUi}

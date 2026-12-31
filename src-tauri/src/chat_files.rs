@@ -9,7 +9,7 @@
 // - DELETE /v1/files/{id}            (delete file)
 
 use crate::gateway::{
-    b64_decode, b64_encode, http_client as build_http_client,
+    b64_decode, http_client as build_http_client,
     upload_http_client as build_upload_http_client,
 };
 pub use crate::gateway::sha256_hex;
@@ -249,7 +249,7 @@ pub fn build_multipart_file_body(
     body
 }
 
-fn first_str(v: &Value, keys: &[&str]) -> Option<String> {
+pub(crate) fn first_str(v: &Value, keys: &[&str]) -> Option<String> {
     for k in keys {
         if let Some(s) = v.get(*k).and_then(|x| x.as_str()) {
             let trimmed = s.trim();
@@ -261,7 +261,7 @@ fn first_str(v: &Value, keys: &[&str]) -> Option<String> {
     None
 }
 
-fn extract_error_detail(payload: &Value, fallback: String) -> String {
+pub(crate) fn extract_error_detail(payload: &Value, fallback: String) -> String {
     payload
         .get("detail")
         .and_then(|v| {
@@ -682,102 +682,7 @@ pub async fn files_get_content(
     file_id: String,
     gateway_url: Option<String>,
 ) -> Result<FileBusContentResult, String> {
-    let fid = validate_file_id(&file_id)?;
-    let client = build_upload_http_client()?;
-
-    let resp = crate::gateway::send_authed_opt(gateway_url.as_deref(), |gw| {
-        Ok(client.get(format!("{}/v1/files/{}/content", gw, fid)))
-    })
-    .await
-    .map_err(|e| format!("Failed to download file content: {}", e))?;
-
-    let status = resp.status().as_u16();
-    let resp_mime = resp
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.split(';').next().unwrap_or(s).trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "application/octet-stream".to_string());
-
-    if is_file_bus_unsupported(status) {
-        let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
-        return Ok(FileBusContentResult {
-            ok: false,
-            status,
-            unsupported: true,
-            file_id: fid,
-            name: None,
-            mime: resp_mime,
-            size: 0,
-            data_base64: String::new(),
-            error: Some(extract_error_detail(
-                &payload,
-                format!("Unified File Bus unavailable (HTTP {})", status),
-            )),
-        });
-    }
-
-    if !(200..300).contains(&status) {
-        let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
-        return Ok(FileBusContentResult {
-            ok: false,
-            status,
-            unsupported: false,
-            file_id: fid,
-            name: None,
-            mime: resp_mime,
-            size: 0,
-            data_base64: String::new(),
-            error: Some(extract_error_detail(
-                &payload,
-                format!("Gateway HTTP {} downloading file", status),
-            )),
-        });
-    }
-
-    let raw_bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("Failed to read file content body: {}", e))?;
-
-    if resp_mime.eq_ignore_ascii_case("application/json") {
-        if let Ok(payload) = serde_json::from_slice::<Value>(&raw_bytes) {
-            if let Some(b64) = first_str(&payload, &["data_base64", "content_base64"]) {
-                let mime = first_str(&payload, &["mime", "mime_type"]).unwrap_or(resp_mime);
-                let name = first_str(&payload, &["name", "filename"]);
-                let size = payload
-                    .get("size")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or((b64.len() * 3 / 4) as u64);
-                return Ok(FileBusContentResult {
-                    ok: true,
-                    status,
-                    unsupported: false,
-                    file_id: fid,
-                    name,
-                    mime,
-                    size,
-                    data_base64: b64,
-                    error: None,
-                });
-            }
-        }
-    }
-
-    let size = raw_bytes.len() as u64;
-    let data_base64 = b64_encode(&raw_bytes);
-    Ok(FileBusContentResult {
-        ok: true,
-        status,
-        unsupported: false,
-        file_id: fid,
-        name: None,
-        mime: resp_mime,
-        size,
-        data_base64,
-        error: None,
-    })
+    crate::media_cache::fetch_file_content_cached(file_id, gateway_url, 0, false).await
 }
 
 #[tauri::command(rename_all = "snake_case")]

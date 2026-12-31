@@ -6,6 +6,8 @@ pub mod http_proxy;
 pub mod hub_events;
 pub mod keychain;
 pub mod local_db;
+pub mod local_db_v2;
+pub mod media_cache;
 pub mod mobile_bridge;
 pub mod rooms;
 pub mod settings_store;
@@ -127,6 +129,18 @@ pub fn run() {
             local_db::local_db_apply_share_revoked,
             local_db::local_db_purge_revoked_conversation,
             local_db::local_db_message_bounds,
+            local_db::local_db_search_messages_fts,
+            local_db::local_db_kv_get,
+            local_db::local_db_kv_get_many,
+            local_db::local_db_kv_set,
+            local_db::local_db_kv_delete,
+            local_db::local_db_kv_list_prefix,
+            local_db::local_db_get_balance_snapshot,
+            local_db::local_db_upsert_balance_snapshot,
+            media_cache::media_cache_stats,
+            media_cache::media_cache_clear,
+            media_cache::media_cache_set_paused,
+            media_cache::media_cache_prefetch,
             byollm::start_openrouter_oauth_loopback,
             byollm::wait_openrouter_oauth_loopback,
             byollm::cancel_openrouter_oauth_loopback,
@@ -353,6 +367,18 @@ pub fn run() {
             local_db::local_db_apply_share_revoked,
             local_db::local_db_purge_revoked_conversation,
             local_db::local_db_message_bounds,
+            local_db::local_db_search_messages_fts,
+            local_db::local_db_kv_get,
+            local_db::local_db_kv_get_many,
+            local_db::local_db_kv_set,
+            local_db::local_db_kv_delete,
+            local_db::local_db_kv_list_prefix,
+            local_db::local_db_get_balance_snapshot,
+            local_db::local_db_upsert_balance_snapshot,
+            media_cache::media_cache_stats,
+            media_cache::media_cache_clear,
+            media_cache::media_cache_set_paused,
+            media_cache::media_cache_prefetch,
             settings_store::get_desktop_settings,
             settings_store::save_desktop_settings,
             settings_store::reset_desktop_settings,
@@ -428,6 +454,7 @@ pub fn run() {
                 let _ = std::fs::create_dir_all(&data_dir);
                 keychain::set_app_data_dir(data_dir.clone());
                 local_db::set_app_data_dir(data_dir.clone());
+                media_cache::set_app_data_dir(data_dir.clone());
                 settings_store::set_app_data_dir(data_dir);
             }
             if app.get_webview_window("main").is_none() {

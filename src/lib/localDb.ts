@@ -129,6 +129,47 @@ export interface LocalMessageBounds {
   max_seq: number;
 }
 
+export interface LocalMessageSearchHit {
+  message_id: string;
+  conversation_id: string;
+  role: string;
+  content: string;
+  snippet: string;
+  ts: string;
+  rank: number;
+}
+
+export interface LocalKvEntry {
+  key: string;
+  value_json: string;
+  updated_at: string;
+}
+
+export interface LocalBalanceSnapshot {
+  balance_tokens: number;
+  ledger_seq: number;
+  plan?: string;
+  plan_status?: string;
+  currency?: string;
+  raw_json?: string | null;
+  updated_at?: string;
+}
+
+export interface MediaCacheStatus {
+  entry_count: number;
+  total_bytes: number;
+  quota_bytes: number;
+  paused: boolean;
+}
+
+export interface MediaPrefetchSummary {
+  requested: number;
+  cached_hits: number;
+  fetched: number;
+  skipped_paused: number;
+  failed: number;
+}
+
 export interface LocalBootstrapSnapshot {
   user_id: string;
   schema_version: number;
@@ -141,6 +182,7 @@ export interface LocalBootstrapSnapshot {
   marketplace_apps: LocalAppCacheRow[];
   outbox: LocalOutboxEntry[];
   sync_cursors: LocalSyncCursor[];
+  balance_snapshot?: LocalBalanceSnapshot | null;
 }
 
 export interface HydratedConversationMessage extends ConversationMessage {
@@ -460,6 +502,9 @@ interface MemoryUserStore {
   filesMeta: Map<string, LocalFileMetaRow[]>;
   appsCache: Map<string, LocalAppCacheRow[]>;
   syncCursors: Map<string, LocalSyncCursor>;
+  kvState: Map<string, LocalKvEntry>;
+  balanceSnapshot: LocalBalanceSnapshot | null;
+  mediaCachePaused: boolean;
 }
 
 const memoryStoresByUser = new Map<string, MemoryUserStore>();
@@ -488,6 +533,9 @@ function getMemoryStore(userId?: string | null): MemoryUserStore {
       filesMeta: new Map(),
       appsCache: new Map(),
       syncCursors: new Map(),
+      kvState: new Map(),
+      balanceSnapshot: null,
+      mediaCachePaused: false,
     };
     memoryStoresByUser.set(uid, store);
   }
@@ -828,7 +876,7 @@ export const localDb = {
     for (const rows of store.filesMeta.values()) filesMeta.push(...rows);
     return {
       user_id: activeFallbackUserId || 'anonymous',
-      schema_version: 1,
+      schema_version: 2,
       conversations: memSortConversations(convs),
       projects: [...store.projects],
       shared_with_me: [...store.sharedWithMe],
@@ -840,6 +888,7 @@ export const localDb = {
         a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0
       ),
       sync_cursors: Array.from(store.syncCursors.values()),
+      balance_snapshot: store.balanceSnapshot ? { ...store.balanceSnapshot } : null,
     };
   },
 
@@ -1422,6 +1471,213 @@ export const localDb = {
     return memApplyConversationEvent(getMemoryStore(), 'access_revoked', {
       conversation_id: conversationId,
     });
+  },
+
+  // -------------------------------------------------------------------------
+  // SQLite Schema v2: FTS5 Message Search, Per-User kv_state, Balance Snapshot & Data Plane Media Cache
+  // -------------------------------------------------------------------------
+
+  async searchMessagesFts(
+    query: string,
+    conversationId?: string | null,
+    limit?: number
+  ): Promise<LocalMessageSearchHit[]> {
+    const clean = query.trim();
+    if (!clean) return [];
+    if (isTauriEnvironment()) {
+      return invokeCommand<LocalMessageSearchHit[]>('local_db_search_messages_fts', {
+        query: clean,
+        conversation_id: conversationId ?? null,
+        limit: typeof limit === 'number' ? limit : null,
+      });
+    }
+    const store = getMemoryStore();
+    const tokens = clean
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}_]+/u)
+      .filter(Boolean);
+    if (!tokens.length) return [];
+    const maxHits = Math.max(1, Math.min(200, limit ?? 50));
+    const hits: LocalMessageSearchHit[] = [];
+    const convIds = conversationId ? [conversationId] : Array.from(store.messages.keys());
+    for (const cid of convIds) {
+      for (const msg of store.messages.get(cid) ?? []) {
+        const lower = (msg.content || '').toLowerCase();
+        if (tokens.every((t) => lower.includes(t))) {
+          hits.push({
+            message_id: msg.id,
+            conversation_id: msg.conversation_id,
+            role: msg.role,
+            content: msg.content,
+            snippet: msg.content.slice(0, 160),
+            ts: msg.ts,
+            rank: -1,
+          });
+        }
+      }
+    }
+    hits.sort((a, b) => (a.ts > b.ts ? -1 : a.ts < b.ts ? 1 : 0));
+    return hits.slice(0, maxHits);
+  },
+
+  async kvGet(key: string): Promise<LocalKvEntry | null> {
+    if (isTauriEnvironment()) {
+      return invokeCommand<LocalKvEntry | null>('local_db_kv_get', { key });
+    }
+    return getMemoryStore().kvState.get(key.trim()) ?? null;
+  },
+
+  async kvGetMany(keys: string[]): Promise<Record<string, string>> {
+    if (!keys.length) return {};
+    if (isTauriEnvironment()) {
+      return invokeCommand<Record<string, string>>('local_db_kv_get_many', { keys });
+    }
+    const store = getMemoryStore();
+    const out: Record<string, string> = {};
+    for (const k of keys) {
+      const entry = store.kvState.get(k.trim());
+      if (entry) out[entry.key] = entry.value_json;
+    }
+    return out;
+  },
+
+  async kvSet(key: string, valueJson: string): Promise<void> {
+    const cleanKey = key.trim();
+    const lower = cleanKey.toLowerCase();
+    for (const forbidden of [
+      'access_token',
+      'refresh_token',
+      'id_token',
+      'password',
+      'private_key',
+      'secret_key',
+      'api_key',
+    ]) {
+      if (lower.includes(forbidden)) {
+        throw new Error(`Refusing to persist secret-like key '${cleanKey}' in kv_state`);
+      }
+    }
+    if (isTauriEnvironment()) {
+      await invokeCommand<void>('local_db_kv_set', {
+        key: cleanKey,
+        value_json: valueJson,
+      });
+      return;
+    }
+    getMemoryStore().kvState.set(cleanKey, {
+      key: cleanKey,
+      value_json: valueJson,
+      updated_at: nowIso(),
+    });
+  },
+
+  async kvDelete(key: string): Promise<boolean> {
+    if (isTauriEnvironment()) {
+      return invokeCommand<boolean>('local_db_kv_delete', { key });
+    }
+    return getMemoryStore().kvState.delete(key.trim());
+  },
+
+  async kvListPrefix(prefix = ''): Promise<LocalKvEntry[]> {
+    if (isTauriEnvironment()) {
+      return invokeCommand<LocalKvEntry[]>('local_db_kv_list_prefix', { prefix });
+    }
+    const p = prefix.trim();
+    const rows = Array.from(getMemoryStore().kvState.values()).filter(
+      (r) => !p || r.key.startsWith(p)
+    );
+    rows.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    return rows;
+  },
+
+  async getBalanceSnapshot(): Promise<LocalBalanceSnapshot | null> {
+    if (isTauriEnvironment()) {
+      return invokeCommand<LocalBalanceSnapshot | null>('local_db_get_balance_snapshot', {});
+    }
+    const cur = getMemoryStore().balanceSnapshot;
+    return cur ? { ...cur } : null;
+  },
+
+  async upsertBalanceSnapshot(
+    snapshot: LocalBalanceSnapshot,
+    force = false
+  ): Promise<LocalBalanceSnapshot> {
+    if (isTauriEnvironment()) {
+      return invokeCommand<LocalBalanceSnapshot>('local_db_upsert_balance_snapshot', {
+        snapshot,
+        force,
+      });
+    }
+    const store = getMemoryStore();
+    const existing = store.balanceSnapshot;
+    if (
+      !force &&
+      existing &&
+      snapshot.ledger_seq > 0 &&
+      existing.ledger_seq > snapshot.ledger_seq
+    ) {
+      return { ...existing };
+    }
+    const next: LocalBalanceSnapshot = {
+      balance_tokens: snapshot.balance_tokens,
+      ledger_seq: Math.max(existing?.ledger_seq ?? 0, snapshot.ledger_seq ?? 0),
+      plan: snapshot.plan || existing?.plan || '',
+      plan_status: snapshot.plan_status || existing?.plan_status || '',
+      currency: snapshot.currency || 'tokens',
+      raw_json: snapshot.raw_json ?? existing?.raw_json ?? null,
+      updated_at: snapshot.updated_at || nowIso(),
+    };
+    store.balanceSnapshot = next;
+    return { ...next };
+  },
+
+  async mediaCacheStats(): Promise<MediaCacheStatus> {
+    if (isTauriEnvironment()) {
+      return invokeCommand<MediaCacheStatus>('media_cache_stats', {});
+    }
+    return {
+      entry_count: 0,
+      total_bytes: 0,
+      quota_bytes: 2 * 1024 * 1024 * 1024,
+      paused: getMemoryStore().mediaCachePaused,
+    };
+  },
+
+  async mediaCacheClear(): Promise<MediaCacheStatus> {
+    if (isTauriEnvironment()) {
+      return invokeCommand<MediaCacheStatus>('media_cache_clear', {});
+    }
+    return this.mediaCacheStats();
+  },
+
+  async mediaCacheSetPaused(paused: boolean): Promise<boolean> {
+    if (isTauriEnvironment()) {
+      return invokeCommand<boolean>('media_cache_set_paused', { paused });
+    }
+    getMemoryStore().mediaCachePaused = paused;
+    return paused;
+  },
+
+  async mediaCachePrefetch(
+    fileIds: string[],
+    gatewayUrl?: string | null
+  ): Promise<MediaPrefetchSummary> {
+    if (!fileIds.length) {
+      return { requested: 0, cached_hits: 0, fetched: 0, skipped_paused: 0, failed: 0 };
+    }
+    if (isTauriEnvironment()) {
+      return invokeCommand<MediaPrefetchSummary>('media_cache_prefetch', {
+        file_ids: fileIds,
+        gateway_url: gatewayUrl ?? null,
+      });
+    }
+    return {
+      requested: fileIds.length,
+      cached_hits: 0,
+      fetched: 0,
+      skipped_paused: getMemoryStore().mediaCachePaused ? fileIds.length : 0,
+      failed: 0,
+    };
   },
 };
 

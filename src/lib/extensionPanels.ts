@@ -10,6 +10,13 @@ import {
   setCachedExtPanel,
 } from './extPanelCache';
 
+export type ExtensionUiManifestWithViews = ExtensionUiManifest & {
+  views?: Record<string, unknown>;
+  view_specs?: Record<string, unknown>;
+  view?: unknown;
+  view_spec?: unknown;
+};
+
 export interface ExtensionRuntimeMeta {
   app_id: string;
   name: string;
@@ -17,7 +24,7 @@ export interface ExtensionRuntimeMeta {
   category?: string;
   version?: string;
   enabled: boolean;
-  ui?: ExtensionUiManifest;
+  ui?: ExtensionUiManifestWithViews;
   tools: MarketplaceToolInfo[];
 }
 
@@ -48,24 +55,44 @@ function normalizePanelSlot(raw: unknown): ExtensionPanelSlotConfig | undefined 
   };
 }
 
-export function normalizeExtensionUiManifest(raw: unknown): ExtensionUiManifest | undefined {
+export function normalizeExtensionUiManifest(raw: unknown): ExtensionUiManifestWithViews | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;
   const rawPanels = obj.panels;
-  if (!rawPanels || typeof rawPanels !== 'object') return undefined;
-  const panelsObj = rawPanels as Record<string, unknown>;
   const panels: NonNullable<ExtensionUiManifest['panels']> = {};
-  let hasAny = false;
-  for (const [slot, cfg] of Object.entries(panelsObj)) {
-    const parsed = normalizePanelSlot(cfg);
-    if (parsed) {
-      panels[slot] = parsed;
-      hasAny = true;
+  let hasPanels = false;
+  if (rawPanels && typeof rawPanels === 'object' && !Array.isArray(rawPanels)) {
+    const panelsObj = rawPanels as Record<string, unknown>;
+    for (const [slot, cfg] of Object.entries(panelsObj)) {
+      const parsed = normalizePanelSlot(cfg);
+      if (parsed) {
+        panels[slot] = parsed;
+        hasPanels = true;
+      }
     }
   }
-  if (!hasAny) return undefined;
+  const views =
+    obj.views && typeof obj.views === 'object' && !Array.isArray(obj.views)
+      ? (obj.views as Record<string, unknown>)
+      : undefined;
+  const viewSpecs =
+    obj.view_specs && typeof obj.view_specs === 'object' && !Array.isArray(obj.view_specs)
+      ? (obj.view_specs as Record<string, unknown>)
+      : undefined;
+  const view =
+    obj.view && typeof obj.view === 'object' && !Array.isArray(obj.view) ? obj.view : undefined;
+  const viewSpec =
+    obj.view_spec && typeof obj.view_spec === 'object' && !Array.isArray(obj.view_spec)
+      ? obj.view_spec
+      : undefined;
+  const hasViews = Boolean(views || viewSpecs || view || viewSpec);
+  if (!hasPanels && !hasViews) return undefined;
   return {
-    panels,
+    ...(hasPanels ? { panels } : {}),
+    ...(views ? { views } : {}),
+    ...(viewSpecs ? { view_specs: viewSpecs } : {}),
+    ...(view ? { view } : {}),
+    ...(viewSpec ? { view_spec: viewSpec } : {}),
     refresh: typeof obj.refresh === 'string' ? obj.refresh : undefined,
   };
 }

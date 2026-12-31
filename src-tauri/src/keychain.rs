@@ -1483,7 +1483,11 @@ pub(crate) async fn clear_credentials_local_only(reason: &str) {
         uid
     };
     if let Some(uid) = prev_uid {
-        let _ = tokio::task::spawn_blocking(move || crate::local_db::wipe_user_sync(&uid)).await;
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = crate::local_db::wipe_user_sync(&uid);
+            let _ = crate::media_cache::wipe_user_sync(&uid);
+        })
+        .await;
     }
     let _ = tokio::task::spawn_blocking(persist).await;
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -1542,11 +1546,14 @@ pub async fn save_credentials(creds: StoredCredentials) -> Result<(), String> {
         s.unsealed_change = true;
         old
     };
-    // Zero-Trust account switch: wipe previous user's local SQLite DB immediately.
+    // Zero-Trust account switch: wipe previous user's local SQLite DB & media cache immediately.
     if let Some(old_uid) = prev_uid {
         if new_uid.as_deref() != Some(old_uid.as_str()) {
-            let _ = tokio::task::spawn_blocking(move || crate::local_db::wipe_user_sync(&old_uid))
-                .await;
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = crate::local_db::wipe_user_sync(&old_uid);
+                let _ = crate::media_cache::wipe_user_sync(&old_uid);
+            })
+            .await;
         }
     }
     tokio::task::spawn_blocking(persist_fresh_sign_in)
@@ -1601,12 +1608,14 @@ pub async fn clear_credentials() -> Result<(), String> {
         s.loaded = true;
         s.unsealed_change = true;
     }
-    // Zero-Trust logout: immediately wipe this user's local SQLite database (or all if uid unknown).
+    // Zero-Trust logout: immediately wipe this user's local SQLite database & media cache (or all if uid unknown).
     let _ = tokio::task::spawn_blocking(move || {
         if let Some(uid) = prev_uid {
             let _ = crate::local_db::wipe_user_sync(&uid);
+            let _ = crate::media_cache::wipe_user_sync(&uid);
         } else {
             let _ = crate::local_db::wipe_all_sync();
+            let _ = crate::media_cache::wipe_all_sync();
         }
     })
     .await;
