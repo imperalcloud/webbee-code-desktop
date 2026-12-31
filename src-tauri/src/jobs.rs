@@ -209,6 +209,49 @@ pub fn tool_finished(req_id: &str) {
     }
 }
 
+fn normalize_cmd_whitespace(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Match a held command returned by `tools-serve` (which only reports `{command, started}`)
+/// back to the Desktop's active `(req_id, session_id)` tracked via `tool_started`.
+pub fn match_held_session(command: &str) -> Option<(String, String)> {
+    let needle = command.trim();
+    if needle.is_empty() {
+        return None;
+    }
+    let norm_needle = normalize_cmd_whitespace(needle);
+    let g = running_tools().lock().ok()?;
+    let mut bash_calls: Vec<(&String, &String, &String, f64)> = g
+        .iter()
+        .filter(|(_, (_, tool, _, _))| tool == "bash")
+        .map(|(rid, (sid, _, what, started))| (rid, sid, what, *started))
+        .collect();
+    if bash_calls.is_empty() {
+        return None;
+    }
+    bash_calls.sort_by(|a, b| b.3.partial_cmp(&a.3).unwrap_or(std::cmp::Ordering::Equal));
+    let needle_prefix: String = needle.chars().take(200).collect();
+    if let Some((rid, sid, _, _)) = bash_calls.iter().find(|(_, _, what, _)| {
+        let w = what.trim();
+        if w.is_empty() {
+            return false;
+        }
+        if w == needle || w == needle_prefix {
+            return true;
+        }
+        let norm_w = normalize_cmd_whitespace(w);
+        if norm_w == norm_needle {
+            return true;
+        }
+        // Only allow prefix matching when `what` hit the 200-char truncation cap in `tool_started`.
+        what.chars().count() >= 200 && (needle.starts_with(w) || norm_needle.starts_with(&norm_w))
+    }) {
+        return Some(((*rid).clone(), (*sid).clone()));
+    }
+    None
+}
+
 // ---- the jobs on this machine ----------------------------------------------------------------------------------
 
 #[derive(Serialize, Clone)]
@@ -414,6 +457,35 @@ mod tests {
         assert_eq!(job_of_dir("a-12345"), None);
         assert_eq!(sh_quote("it's"), "'it'\"'\"'s'");
         assert_eq!(sh_quote("abc"), "abc");
+    }
+
+    #[test]
+    fn match_held_session_finds_running_bash_and_clears_on_finish() {
+        let req_id = "req_match_held_test_1";
+        let sid = "coding-imp_u_test-r1-s1";
+        let cmd = "pnpm   test --run   unit_marker_held_107";
+        let args = serde_json::json!({ "command": cmd });
+        tool_started(req_id, sid, "bash", &args);
+
+        // Exact and whitespace-normalized commands resolve back to (req_id, session_id)
+        let matched_exact = match_held_session(cmd);
+        assert_eq!(matched_exact, Some((req_id.to_string(), sid.to_string())));
+
+        let matched_norm = match_held_session("pnpm test --run unit_marker_held_107");
+        assert_eq!(matched_norm, Some((req_id.to_string(), sid.to_string())));
+
+        // Unrelated command returns None
+        assert_eq!(match_held_session("echo totally_other_cmd_107"), None);
+
+        // Non-bash tools are never matched as held shell commands
+        let read_req = "req_match_held_read_2";
+        tool_started(read_req, sid, "read_file", &serde_json::json!({ "path": "foo.ts" }));
+        assert_eq!(match_held_session("foo.ts"), None);
+        tool_finished(read_req);
+
+        // Once the bash tool finishes, it is no longer matched
+        tool_finished(req_id);
+        assert_eq!(match_held_session(cmd), None);
     }
 
 }

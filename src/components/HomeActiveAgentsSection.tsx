@@ -62,6 +62,11 @@ import { isPreviewRuntime } from '../lib/ui-helpers';
 import { tx } from '../lib/i18n';
 import { sendToAgent } from './AgentReplyBox';
 import { categoryIcon, categoryLabel } from './LiveAgentCard';
+import { matchPendingGateForAgent } from '../lib/remoteAgentSteering';
+import {
+  extractLiveAgentThought,
+  isPlanOrChecklistLine,
+} from '../features/verification/verificationApi';
 
 export interface HomeActiveAgentQuestion {
   kind: 'consent' | 'question';
@@ -179,30 +184,14 @@ function extractLocalGitSignal(session: AgentSessionRuntimeState): string | unde
   return undefined;
 }
 
-function findMatchingGate(
-  sessionId: string,
-  gates: ConfirmationGate[]
-): ConfirmationGate | undefined {
-  if (!sessionId || gates.length === 0) return undefined;
-  const tail = sessionId.split('-').pop() || sessionId;
-  return gates.find((g) => {
-    const params =
-      g.params && typeof g.params === 'object' ? (g.params as Record<string, unknown>) : {};
-    const candidates = [
-      typeof params.session_id === 'string' ? params.session_id : '',
-      typeof params.conversation_id === 'string' ? params.conversation_id : '',
-      typeof params.run_id === 'string' ? params.run_id : '',
-      typeof (g as unknown as Record<string, unknown>).session_id === 'string'
-        ? String((g as unknown as Record<string, unknown>).session_id)
-        : '',
-    ].filter(Boolean);
-    return candidates.some(
-      (cid) => cid === sessionId || (tail.length >= 8 && cid.endsWith(tail))
-    );
-  });
+function normalizeQuestionText(v: unknown, maxLen = 2400): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const trimmed = v.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > maxLen ? `${trimmed.slice(0, maxLen - 1)}…` : trimmed;
 }
 
-function extractOptionsFromGate(gate?: ConfirmationGate): string[] {
+function extractOptionsFromGate(gate?: ConfirmationGate | null): string[] {
   if (!gate?.params || typeof gate.params !== 'object') return [];
   const raw = (gate.params as Record<string, unknown>).options;
   if (!Array.isArray(raw)) return [];
@@ -279,7 +268,9 @@ export function buildHomeActiveAgentCards(
     const isWorking = Boolean(sess.running);
     if (!isWaiting && !isWorking) continue;
 
-    const latestReasoning = [...sess.timeline].reverse().find((i) => i.kind === 'thinking');
+    const latestReasoning = [...sess.timeline]
+      .reverse()
+      .find((i) => i.kind === 'thinking' && !isPlanOrChecklistLine(i.text));
     const latestTool = [...sess.timeline].reverse().find((i) => i.kind === 'tool');
     const latestAnswer = [...sess.timeline]
       .reverse()
@@ -316,7 +307,7 @@ export function buildHomeActiveAgentCards(
           kind: 'consent',
           reqId: sess.pendingConfirm.req_id,
           text:
-            normalizeText(sess.pendingConfirm.summary, 280) ||
+            normalizeQuestionText(sess.pendingConfirm.summary) ||
             tx('homeActiveAgents.waiting_approval_tool', { tool: sess.pendingConfirm.tool }),
           options: [],
           localConfirmTool: sess.pendingConfirm.tool,
@@ -370,7 +361,12 @@ export function buildHomeActiveAgentCards(
     if (isPersonalWebbeeChat(agent)) continue;
     if (projectAgentIds && !projectAgentIds.has(agent.id)) continue;
 
-    const gate = findMatchingGate(agent.id, pendingConfirmations);
+    const rawConsent = (agent.pending_consent ??
+      (agent as unknown as Record<string, unknown>).pending_consent) as
+      | Record<string, unknown>
+      | null
+      | undefined;
+    const gate = matchPendingGateForAgent(agent.id, pendingConfirmations, rawConsent) ?? undefined;
     const la = agent.live_activity;
     const rawState =
       gate ||
@@ -427,15 +423,41 @@ export function buildHomeActiveAgentCards(
 
     const pq = la?.pending_question;
     const gateOptions = extractOptionsFromGate(gate);
+    const consentOptions = Array.isArray(rawConsent?.options)
+      ? rawConsent.options
+          .map((entry) => {
+            if (typeof entry === 'string') return entry.trim();
+            if (entry && typeof entry === 'object') {
+              const o = entry as Record<string, unknown>;
+              return String(o.label || o.title || o.value || '').trim();
+            }
+            return '';
+          })
+          .filter(Boolean)
+      : [];
     const questionOptions =
       pq?.options && pq.options.length > 0
         ? pq.options
         : agent.options && agent.options.length > 0
           ? agent.options
-          : gateOptions;
-    const questionText = normalizeText(
-      pq?.question || pq?.summary || gate?.summary || agent.question || agent.need,
-      280
+          : gateOptions.length > 0
+            ? gateOptions
+            : consentOptions;
+    const gateParams =
+      gate?.params && typeof gate.params === 'object'
+        ? (gate.params as Record<string, unknown>)
+        : undefined;
+    const questionText = normalizeQuestionText(
+      pq?.question ||
+        pq?.summary ||
+        (typeof gateParams?.question === 'string' ? gateParams.question : undefined) ||
+        gate?.summary ||
+        (typeof gateParams?.summary === 'string' ? gateParams.summary : undefined) ||
+        agent.question ||
+        (typeof rawConsent?.question === 'string' ? rawConsent.question : undefined) ||
+        (typeof rawConsent?.prompt === 'string' ? rawConsent.prompt : undefined) ||
+        (typeof rawConsent?.summary === 'string' ? rawConsent.summary : undefined) ||
+        agent.need
     );
     const pendingQuestion: HomeActiveAgentQuestion | undefined =
       questionText || gate
@@ -469,14 +491,18 @@ export function buildHomeActiveAgentCards(
       fallbackId: agent.id,
     });
 
-    const currentThought = normalizeText(
-      la?.current_thought || (!la?.current_tool ? agent.current_activity || agent.step : undefined),
-      220
-    );
+    const extractedThought = extractLiveAgentThought(agent);
+    const currentThought = normalizeText(extractedThought, 260);
     const currentTool = normalizeText(la?.current_tool, 80);
     const currentToolSummary = normalizeText(la?.current_tool_summary, 180);
     const lastGit = normalizeText(la?.last_git, 160);
-    const lastReply = normalizeText(la?.last_reply || agent.summary, 220);
+    const rawLastReply = normalizeText(la?.last_reply || agent.summary, 220);
+    const lastReply =
+      rawLastReply &&
+      rawLastReply !== currentThought &&
+      (!questionText || !questionText.includes(rawLastReply))
+        ? rawLastReply
+        : undefined;
 
     const remoteConvId = ((agent as { conversation_id?: string }).conversation_id || '').trim();
     const remoteMetricKeys = [agent.id, remoteConvId].filter(Boolean);
@@ -979,7 +1005,7 @@ const HomeActiveAgentCard: React.FC<{
             )}
           </div>
 
-          <div className="text-xs text-body leading-snug break-words">{pq.text}</div>
+          <div className="text-xs text-body leading-snug break-words whitespace-pre-wrap">{pq.text}</div>
 
           {showConsentButtons && (
             <div className="flex flex-col gap-1.5">

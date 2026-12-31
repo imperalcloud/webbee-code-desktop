@@ -368,7 +368,7 @@ export function MarketplaceTab({
         app.app_id === 'billing'
           ? ['__panel__dashboard', 'render', 'dashboard']
           : ['render', '__panel__dashboard', '__panel__main', 'dashboard'];
-      const params = app.app_id === 'billing' ? { section: 'account' } : {};
+      const params = app.app_id === 'billing' ? { section: 'topup' } : {};
       let foundUi: UINode | null = null;
       let lastErr: unknown = null;
 

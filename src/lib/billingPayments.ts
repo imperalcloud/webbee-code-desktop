@@ -224,6 +224,67 @@ desktopPaymentRegistry.register({
   formatError: extractStructuredErrorText,
 });
 
+export type BillingDashboardSection = 'topup' | 'plan' | 'invoices' | 'analytics';
+
+/** Canonical default section for `billing` `__panel__dashboard` (opens Buy Credits, never Plan). */
+export const DEFAULT_BILLING_SECTION: BillingDashboardSection = 'topup';
+
+export const WEBBEE_OPEN_BILLING_EVENT = 'webbee-open-billing';
+
+let pendingBillingSection: BillingDashboardSection | null = null;
+
+/**
+ * Normalizes any billing dashboard section alias to the canonical section accepted
+ * by `imperal-ext-billing`'s `__panel__dashboard`:
+ *   - `""`, `"home"`, `"credits"`, `"topup"`, `"buy_credits"` -> `"topup"` (Buy Credits)
+ *   - `"plan"`, `"account"`, `"overview"`, `"subscription"` -> `"plan"` (Plan & Access)
+ *   - `"invoices"`, `"receipts"` -> `"invoices"`
+ *   - `"analytics"`, `"usage"` -> `"analytics"`
+ */
+export function normalizeBillingSection(raw?: string | null): BillingDashboardSection {
+  const clean = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (!clean || clean === 'topup' || clean === 'credits' || clean === 'home' || clean === 'buy_credits') {
+    return 'topup';
+  }
+  if (clean === 'plan' || clean === 'account' || clean === 'overview' || clean === 'subscription') {
+    return 'plan';
+  }
+  if (clean === 'invoices' || clean === 'receipts') {
+    return 'invoices';
+  }
+  if (clean === 'analytics' || clean === 'usage') {
+    return 'analytics';
+  }
+  return DEFAULT_BILLING_SECTION;
+}
+
+export function buildBillingDashboardParams(section?: string | null): { section: BillingDashboardSection } {
+  return { section: normalizeBillingSection(section) };
+}
+
+export function setPendingBillingSection(section?: string | null): BillingDashboardSection {
+  const normalized = normalizeBillingSection(section);
+  pendingBillingSection = normalized;
+  return normalized;
+}
+
+export function consumePendingBillingSection(): BillingDashboardSection {
+  const next = pendingBillingSection ?? DEFAULT_BILLING_SECTION;
+  pendingBillingSection = null;
+  return next;
+}
+
+export function dispatchOpenBilling(section: BillingDashboardSection = DEFAULT_BILLING_SECTION): void {
+  const normalized = setPendingBillingSection(section);
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(
+      new CustomEvent<{ section: BillingDashboardSection }>(WEBBEE_OPEN_BILLING_EVENT, {
+        detail: { section: normalized },
+      })
+    );
+  }
+}
+
 export function isBillingClientPaymentAction(fnName: string): fnName is '__topup__' | '__checkout__' {
   return fnName === '__topup__' || fnName === '__checkout__';
 }

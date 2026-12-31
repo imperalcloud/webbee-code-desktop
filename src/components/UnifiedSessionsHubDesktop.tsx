@@ -27,6 +27,7 @@ import { LiveAgentCard, categoryIcon, categoryLabel } from './LiveAgentCard';
 import { routeForSession, useRemoteStatus } from '../lib/remoteControl';
 import { useLocalWork } from '../lib/localJobs';
 import { canReleaseOnThisDevice } from '../lib/deviceRelease';
+import { filterUnhandledConfirmations } from '../lib/remoteAgentSteering';
 import {
   LIVE_AGENT_CATEGORIES,
   classifyAgentLocation,
@@ -171,6 +172,16 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
   const sharedGroup = useMemo(
     () => filteredClassified.filter((item) => item.location.group === 'shared'),
     [filteredClassified]
+  );
+
+  // Deduplicate: confirmations already rendered inside a visible agent card never repeat as standalone DecisionCards
+  const remainingConfirmations = useMemo(
+    () =>
+      filterUnhandledConfirmations(
+        filteredClassified.map((item) => item.agent),
+        pendingConfirmations
+      ),
+    [filteredClassified, pendingConfirmations]
   );
 
   const visibleConnectedSessions = useMemo(() => {
@@ -436,17 +447,17 @@ export const UnifiedSessionsHubDesktop: React.FC<UnifiedSessionsHubDesktopProps>
             </div>
           )}
 
-          {/* Pending Decision Cards */}
-          {pendingConfirmations.length > 0 && onDecideConfirmation && (
+          {/* Pending Decision Cards (only orphan gates not already shown inside an agent card) */}
+          {remainingConfirmations.length > 0 && onDecideConfirmation && (
             <div data-testid="sessions-hub-pending-decisions" className="flex flex-col gap-1.5">
               <div className="px-0.5 text-2xs font-semibold uppercase tracking-wider text-warning flex items-center justify-between gap-1">
                 <span className="inline-flex items-center gap-1">
                   <AlertTriangle className="h-3 w-3 shrink-0" />
                   <span>{tx('unifiedSessionsHub.pending_decisions')}</span>
                 </span>
-                <span className="font-mono">{pendingConfirmations.length}</span>
+                <span className="font-mono">{remainingConfirmations.length}</span>
               </div>
-              {pendingConfirmations.slice(0, 4).map((gate) => (
+              {remainingConfirmations.slice(0, 4).map((gate) => (
                 <DecisionCard
                   canReleaseHere={canReleaseHere}
                   key={gate.confirmation_id}

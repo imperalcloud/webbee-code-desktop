@@ -7,6 +7,8 @@
  *   and expanded panel always follow the currently visible / latest message automatically.
  */
 
+import { cleanRemoteAgentMessage } from './remoteAgentMessages';
+
 export interface OutlineSectionItem {
   id: string;
   title: string;
@@ -23,6 +25,7 @@ export interface OutlineMessageLike {
   role?: string | null;
   content?: string | null;
   created_at?: string | null;
+  raw?: Record<string, unknown> | null;
 }
 
 export interface OutlineTimelineItemLike {
@@ -33,26 +36,91 @@ export interface OutlineTimelineItemLike {
   stopReason?: string | null;
 }
 
+const TECHNICAL_OUTLINE_LABEL_RE =
+  /^(?:tool\s*call(?:ing|s)?|tool\s*use|tool\s*result|tool\s*output|function\s*call(?:ing|s)?|calling\s+tools?|running\s+tools?|executing\s+tools?|thinking|thought|reasoning|step\s*\d+|вызов\s+инструмент(?:а|ов)|результат\s+инструмента)$/i;
+
+const INLINE_TOOL_MARKER_RE = /^\[(?:tool_use|tool_result)[^\]]*\].*$/i;
+const SKIP_MESSAGE_ROLES = new Set([
+  'tool',
+  'function',
+  'tool_result',
+  'tool_call',
+  'system',
+  'developer',
+]);
+
 function truncateTitle(text: string, maxLen: number): string {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (!clean) return '';
   return clean.length > maxLen ? `${clean.slice(0, maxLen - 1)}…` : clean;
 }
 
+/**
+ * Returns true when a candidate outline title is a generic tool-execution label
+ * (e.g. "tool calling", "[tool_use ...]", raw JSON) rather than a meaningful human topic.
+ */
+export function isNoiseOutlineTitle(raw: string): boolean {
+  const preClean = raw
+    .replace(/^#+\s*/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!preClean) return true;
+  if (INLINE_TOOL_MARKER_RE.test(preClean)) return true;
+  if (/^<\/?tool_(?:use|call|result)\b/i.test(preClean)) return true;
+
+  const clean = preClean
+    .replace(/[*`~]/g, '')
+    .replace(/(^|\s)_+|_+(\s|$)/g, '$1$2')
+    .replace(/[:.\-–—!?\s]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return true;
+  if (TECHNICAL_OUTLINE_LABEL_RE.test(clean)) return true;
+  if (INLINE_TOOL_MARKER_RE.test(clean)) return true;
+  if (/^<\/?tool_(?:use|call|result)\b/i.test(clean)) return true;
+  if (
+    (clean.startsWith('{') && clean.endsWith('}')) ||
+    (clean.startsWith('[') && clean.endsWith(']'))
+  ) {
+    try {
+      const parsed = JSON.parse(clean);
+      if (parsed && typeof parsed === 'object') return true;
+    } catch {
+      // keep non-JSON bracketed prose
+    }
+  }
+  return false;
+}
+
 function extractFirstHeading(raw: string): string | null {
-  const headingMatch = raw.match(/^#{1,4}\s+(.+)$/m);
-  if (!headingMatch) return null;
-  const clean = headingMatch[1].replace(/[*_`~]/g, '').trim();
-  return clean || null;
+  const matches = raw.matchAll(/^#{1,4}\s+(.+)$/gm);
+  for (const m of matches) {
+    const clean = m[1].replace(/[*_`~]/g, '').trim();
+    if (!clean || isNoiseOutlineTitle(clean)) continue;
+    return clean;
+  }
+  return null;
 }
 
 function firstMeaningfulLine(raw: string): string {
-  const line =
-    raw
-      .split('\n')
-      .map((l) => l.replace(/^#+\s*/, '').replace(/^[-*•]\s+/, '').trim())
-      .find(Boolean) || raw.trim();
-  return line;
+  let inFence = false;
+  for (const rawLine of raw.split('\n')) {
+    const trimmed = rawLine.trim();
+    if (/^(```|~~~)/.test(trimmed)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence || !trimmed) continue;
+    const cleaned = trimmed
+      .replace(/^#+\s*/, '')
+      .replace(/^[-*•]\s+/, '')
+      .replace(/^>\s*/, '')
+      .replace(/[*_`~]/g, '')
+      .trim();
+    if (!cleaned || isNoiseOutlineTitle(cleaned)) continue;
+    return cleaned;
+  }
+  return '';
 }
 
 function computeBarLen(title: string, level: 1 | 2): number {
@@ -65,8 +133,10 @@ function computeBarLen(title: string, level: 1 | 2): number {
 /**
  * Builds outline sections for cloud/regular/shared conversations in ConversationsView.
  * Primary sections (level 1) are user prompts; assistant markdown headings are sub-sections (level 2).
- * If a conversation has no user messages (e.g., system/remote/agent-only feed), falls back to
- * assistant messages as level 1 so the outline is never missing on a populated thread.
+ * Technical tool-call transcripts (`role: "tool"`, `[tool_use]`, raw JSON, "tool calling" noise)
+ * are strictly excluded so outline labels are always meaningful human titles.
+ * If a conversation has no user messages (e.g., remote/agent-only feed), falls back to
+ * clean assistant prose messages as level 1 so the outline is never missing on a populated thread.
  */
 export function buildChatOutlineSections(
   messages: readonly OutlineMessageLike[],
@@ -75,20 +145,30 @@ export function buildChatOutlineSections(
   if (!messages.length) return [];
 
   const list: OutlineSectionItem[] = [];
+  const fallbackAnswers: Array<{
+    msgId: string;
+    messageNumber: number;
+    time?: string;
+    cleanText: string;
+  }> = [];
   let hasUserMessage = false;
 
   for (let i = 0; i < messages.length; i += 1) {
     const m = messages[i];
+    const role = String(m.role || 'assistant').trim().toLowerCase();
+    if (SKIP_MESSAGE_ROLES.has(role)) continue;
+
     const msgId = (m.id && String(m.id).trim()) || `msg_${i}`;
     const raw = String(m.content || '').trim();
     if (!raw) continue;
     const messageNumber = i + 1;
     const time = m.created_at && formatTime ? formatTime(m.created_at) : undefined;
 
-    if (m.role === 'user') {
-      hasUserMessage = true;
-      const title = truncateTitle(firstMeaningfulLine(raw), 54);
+    if (role === 'user') {
+      const line = firstMeaningfulLine(raw);
+      const title = truncateTitle(line, 54);
       if (!title) continue;
+      hasUserMessage = true;
       list.push({
         id: `sec_${msgId}`,
         title,
@@ -99,7 +179,19 @@ export function buildChatOutlineSections(
         baseLen: computeBarLen(title, 1),
       });
     } else {
-      const heading = extractFirstHeading(raw);
+      const cleaned = cleanRemoteAgentMessage(
+        {
+          id: msgId,
+          role: m.role || 'assistant',
+          content: raw,
+          created_at: m.created_at || '',
+          ...(m.raw ? { raw: m.raw } : {}),
+        },
+        true
+      );
+      if (cleaned.technicalOnly || !cleaned.cleanText) continue;
+      fallbackAnswers.push({ msgId, messageNumber, time, cleanText: cleaned.cleanText });
+      const heading = extractFirstHeading(cleaned.cleanText);
       if (heading) {
         const title = truncateTitle(heading, 48);
         if (!title) continue;
@@ -116,22 +208,18 @@ export function buildChatOutlineSections(
     }
   }
 
-  if (!hasUserMessage && list.length === 0) {
-    for (let i = 0; i < messages.length; i += 1) {
-      const m = messages[i];
-      const msgId = (m.id && String(m.id).trim()) || `msg_${i}`;
-      const raw = String(m.content || '').trim();
-      if (!raw) continue;
-      const title = truncateTitle(firstMeaningfulLine(raw), 54);
+  if (!hasUserMessage && list.length === 0 && fallbackAnswers.length > 0) {
+    for (const entry of fallbackAnswers) {
+      const line = firstMeaningfulLine(entry.cleanText);
+      const title = truncateTitle(line, 54);
       if (!title) continue;
-      const time = m.created_at && formatTime ? formatTime(m.created_at) : undefined;
       list.push({
-        id: `sec_${msgId}`,
+        id: `sec_${entry.msgId}`,
         title,
         level: 1,
-        time,
-        messageId: msgId,
-        messageNumber: i + 1,
+        time: entry.time,
+        messageId: entry.msgId,
+        messageNumber: entry.messageNumber,
         baseLen: computeBarLen(title, 1),
       });
     }

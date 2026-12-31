@@ -63,6 +63,8 @@ export interface WorkspaceSidebarAdapterInput {
   streamingConversationIds?: ReadonlySet<string>;
   errorItemKeys?: ReadonlySet<string>;
   unseenItemKeys?: ReadonlySet<string>;
+  /** Set of chat/agent identifiers currently holding an unsent draft (text or attachments). */
+  draftItemIds?: ReadonlySet<string>;
   selection?: WorkspaceSelection | null;
   prefs: WorkspaceSidebarPrefs;
   /** Local machine identity SSoT so live agents classify deterministically into local / cloud / shared. */
@@ -368,7 +370,8 @@ export function buildWorkspaceSidebarModel(
    */
   const ensurePartialProject = (
     rawProjectId: string | null | undefined,
-    hintName?: string | null
+    hintName?: string | null,
+    ownerMeta?: { ownerId?: string | null; ownerLabel?: string | null; shareId?: string | null }
   ): string | null => {
     const pid = String(rawProjectId || '').trim();
     if (!pid) return null;
@@ -380,8 +383,11 @@ export function buildWorkspaceSidebarModel(
         name: fallbackName,
         role: 'viewer',
         shared: true,
+        ...(ownerMeta?.ownerId ? { owner_id: ownerMeta.ownerId } : {}),
+        ...(ownerMeta?.ownerLabel ? { owner_label: ownerMeta.ownerLabel } : {}),
+        ...(ownerMeta?.shareId ? { share_id: ownerMeta.shareId } : {}),
         createdAt: new Date(0).toISOString(),
-      });
+      } as ChatProject);
       itemsByProject.set(pid, { agent: [], automation: [], chat: [], orchestra: [] });
     }
     return pid;
@@ -575,6 +581,11 @@ export function buildWorkspaceSidebarModel(
       isShared: false,
       waitingQuestion: hasWaiting,
       updatedAtMs,
+      hasDraft: Boolean(
+        input.draftItemIds &&
+          (input.draftItemIds.has(agent.id) ||
+            localMatchIds.some((mid) => input.draftItemIds!.has(mid)))
+      ),
     });
   }
 
@@ -607,7 +618,17 @@ export function buildWorkspaceSidebarModel(
         validProjectIds
       ) ||
       normalizeProjectId(rawLivePid, validProjectIds) ||
-      (rawLivePid ? ensurePartialProject(rawLivePid, readStr(live.projectInfo, 'name') || undefined) : null);
+      (rawLivePid
+        ? ensurePartialProject(rawLivePid, readStr(live.projectInfo, 'name') || undefined, {
+            ownerId: live.owner_id || live.access?.owner_id || incomingShare?.granted_by || null,
+            ownerLabel:
+              live.owner_label ||
+              live.access?.owner_label ||
+              incomingShare?.granted_by_label ||
+              null,
+            shareId: live.share_id || incomingShare?.id || null,
+          })
+        : null);
     const rawStatus = readStr(live, 'status').toLowerCase();
     const hasError =
       live.state === 'fail' ||
@@ -689,13 +710,31 @@ export function buildWorkspaceSidebarModel(
     });
     const isSharedIn = loc.isShared || isAccessSharedIn(normAccess);
     const roleBadge = isSharedIn ? normAccess.role : undefined;
+    const rawLiveSurfaceGroup = classifySurfaceGroup(
+      readStr(live, 'surface', 'category', 'deviceKind'),
+      {
+        conversationId: id,
+        kind: readStr(live, 'category'),
+      }
+    );
+    const liveSurfaceGroup =
+      rawLiveSurfaceGroup === 'terminal' ||
+      rawLiveSurfaceGroup === 'agents' ||
+      rawLiveSurfaceGroup === 'telegram' ||
+      rawLiveSurfaceGroup === 'ios' ||
+      rawLiveSurfaceGroup === 'watch' ||
+      rawLiveSurfaceGroup === 'android'
+        ? rawLiveSurfaceGroup
+        : loc.isLocal
+          ? 'desktop'
+          : 'panel';
 
     pushItem({
       id,
       kind: 'chat',
       backingKind: 'agent',
       chatCategory: loc.isLocal ? 'folder_agent' : 'cloud_chat',
-      surfaceGroup: loc.isLocal ? 'desktop' : 'panel',
+      surfaceGroup: liveSurfaceGroup,
       title: resolvedTitle,
       projectId,
       working: status.working,
@@ -713,6 +752,11 @@ export function buildWorkspaceSidebarModel(
       access: normAccess,
       waitingQuestion: hasWaiting,
       updatedAtMs,
+      hasDraft: Boolean(
+        input.draftItemIds &&
+          (input.draftItemIds.has(id) ||
+            liveMatchIds.some((mid) => input.draftItemIds!.has(mid)))
+      ),
     });
   }
 
@@ -743,7 +787,12 @@ export function buildWorkspaceSidebarModel(
     const projectId =
       normalizeProjectId(rawConvProjectId, validProjectIds) ||
       (isIncomingSharedConv && rawConvProjectId
-        ? ensurePartialProject(rawConvProjectId, readStr(conv, 'project_name') || undefined)
+        ? ensurePartialProject(rawConvProjectId, readStr(conv, 'project_name') || undefined, {
+            ownerId: rawOwnerId || null,
+            ownerLabel:
+              readStr(conv, 'owner_label') || readStr(convRawAccess, 'owner_label') || null,
+            shareId: readStr(conv, 'share_id') || null,
+          })
         : null);
     const activeRunObj =
       convRec.active_run && typeof convRec.active_run === 'object' && !Array.isArray(convRec.active_run)
@@ -843,6 +892,7 @@ export function buildWorkspaceSidebarModel(
       roleBadge: convIsSharedIn ? convAccess.role : undefined,
       access: convAccess,
       updatedAtMs,
+      hasDraft: Boolean(input.draftItemIds?.has(conv.id)),
     });
   }
 

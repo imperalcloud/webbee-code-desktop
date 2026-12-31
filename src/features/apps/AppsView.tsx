@@ -13,6 +13,7 @@ import {
 import { api } from '../../lib/api';
 import { invokeCommand, isTauriRuntime } from '../../lib/bridge';
 import { extractDeclarativeUiNode, reconcileInstalledExtensions } from '@imperal/ui-kit/shell';
+import { buildBillingDashboardParams } from '../../lib/billingPayments';
 import { normalizeExtensionUiManifest } from '../../lib/extensionPanels';
 import { UiAlert, UiBadge, UiEmpty, isPreviewRuntime, useI18n } from '../../lib/ui-helpers';
 import { MarketplaceTab } from '../marketplace/MarketplaceTab';
@@ -242,12 +243,12 @@ export const AppsView: React.FC<AppsViewProps> = ({
             ? await invokeCommand<Record<string, unknown>>('call_extension_action', {
                 app_id: ext.app_id,
                 function: fnName,
-                params: ext.app_id === 'billing' ? { section: 'account' } : {},
+                params: ext.app_id === 'billing' ? buildBillingDashboardParams('topup') : {},
               })
             : await api.callExtension(
                 ext.app_id,
                 fnName,
-                ext.app_id === 'billing' ? { section: 'account' } : {},
+                ext.app_id === 'billing' ? buildBillingDashboardParams('topup') : {},
                 userId
               )) as Record<string, unknown>;
           const uiNode = extractDeclarativeUiNode(res);

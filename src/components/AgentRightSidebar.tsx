@@ -1,17 +1,23 @@
-import React from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
   Cloud,
+  FileCode,
   FileDiff,
+  FileImage,
+  Files,
+  FileText,
   FolderCode,
   FolderOpen,
+  Globe,
   Laptop,
   ListChecks,
   MessageSquare,
   Network,
   PauseCircle,
   Radio,
+  Search,
   Share2,
   Terminal as TerminalIcon,
   Users,
@@ -26,8 +32,20 @@ import {
   type WorkspaceUsageMetrics,
 } from '@imperal/ui-kit/workspace';
 import { AttachedResourceRow } from './AttachedResourceRow';
+import { DesktopEmbeddedBrowser } from './DesktopEmbeddedBrowser';
+import { DesktopFileViewerModal } from './DesktopFileViewerModal';
 import { OsFileAccessBanner } from './OsFileAccessBanner';
 import type { ActivityGroupEntry, OrchestraRoom, WorkspaceProject } from '@imperal/ui-kit/work';
+import {
+  filterDesktopChatFiles,
+  formatDesktopFileSize,
+  type DesktopFileItem,
+} from '../lib/chatFilesPanel';
+import {
+  ensureDesktopBrowserEventBridge,
+  getDesktopBrowserState,
+  subscribeDesktopBrowser,
+} from '../lib/desktopBrowser';
 import { planItemNote } from '../lib/proofs';
 import type { ObservedRemoteAgent } from '../lib/remoteAgentSteering';
 import { useOptionalWorkspaceLayout } from '../lib/workspaceLayoutContext';
@@ -63,6 +81,16 @@ export interface AgentRightSidebarProps {
   sharedWith?: Array<{ id: string; label: string; kind: string; right?: string | null }>;
   /** Observed remote / cloud / CLI agent metadata when steering an external agent */
   observedRemoteAgent?: ObservedRemoteAgent | null;
+  /** Files associated with this chat/agent (generated PDFs/images, attachments, File Bus, local workspace) */
+  files?: DesktopFileItem[];
+  /** Optional custom handler when a file row is clicked (defaults to built-in DesktopFileViewerModal) */
+  onOpenFile?: (file: DesktopFileItem) => void;
+  /** Optional callback after saving edits to a local workspace file inside the built-in viewer */
+  onFileSaved?: (file: DesktopFileItem, nextContent: string) => void;
+  /** Optional quick action to ask Webbee to edit/regenerate a file from the viewer */
+  onAskWebbeeToEditFile?: (file: DesktopFileItem) => void;
+  /** Optional quick action to ask Webbee about the currently opened URL in the built-in browser */
+  onAskWebbeeAboutPage?: (url: string) => void;
   /** Actions */
   onConnectComputer?: () => void;
   onPickFolder?: () => void;
@@ -75,9 +103,33 @@ export interface AgentRightSidebarProps {
   onOpenAgentsRoom?: () => void;
 }
 
+function renderSidebarFileIcon(kind: DesktopFileItem['kind']): React.ReactNode {
+  switch (kind) {
+    case 'image':
+      return <FileImage className="h-3.5 w-3.5 shrink-0" />;
+    case 'code':
+      return <FileCode className="h-3.5 w-3.5 shrink-0" />;
+    default:
+      return <FileText className="h-3.5 w-3.5 shrink-0" />;
+  }
+}
+
+function fileSourceBadgeLabel(source: DesktopFileItem['source']): string {
+  switch (source) {
+    case 'generated':
+      return tx('rightSidebar.files_source_generated');
+    case 'attachment':
+      return tx('rightSidebar.files_source_attachment');
+    case 'bus':
+      return tx('rightSidebar.files_source_bus');
+    case 'workspace':
+      return tx('rightSidebar.files_source_workspace');
+  }
+}
+
 /**
  * Zone 4: Collapsible Right Summary / Inspector Drawer for Chats & Agents.
- * Closed by default — never hijacks vertical space above the messages.
+ * Closed by default - never hijacks vertical space above the messages.
  * When mounted inside WorkspaceLayoutProvider, portals cleanly into WorkspaceShell's
  * canonical 312px Zone 4 slot using WorkspaceRightDrawer + WorkspaceSummarySection.
  */
@@ -94,6 +146,11 @@ export const AgentRightSidebar: React.FC<AgentRightSidebarProps> = ({
   inRooms = [],
   sharedWith = [],
   observedRemoteAgent,
+  files = [],
+  onOpenFile,
+  onFileSaved,
+  onAskWebbeeToEditFile,
+  onAskWebbeeAboutPage,
   onConnectComputer,
   onPickFolder,
   onDetachFolder,
@@ -106,9 +163,53 @@ export const AgentRightSidebar: React.FC<AgentRightSidebarProps> = ({
 }) => {
   const layout = useOptionalWorkspaceLayout();
   const rightHostEl = layout?.rightHostEl ?? null;
+  const [activeTab, setActiveTab] = useState<'overview' | 'browser'>('overview');
+  const [browserAgentActive, setBrowserAgentActive] = useState<boolean>(
+    () => getDesktopBrowserState().agentControl.active
+  );
+  const lastAutoOpenRevRef = useRef<number>(getDesktopBrowserState().autoOpenRevision);
+  const [fileQuery, setFileQuery] = useState('');
+  const [fileFilter, setFileFilter] = useState<'all' | 'generated' | 'workspace'>('all');
+  const [internalViewerFile, setInternalViewerFile] = useState<DesktopFileItem | null>(null);
+
+  useEffect(() => {
+    ensureDesktopBrowserEventBridge();
+    return subscribeDesktopBrowser(() => {
+      const next = getDesktopBrowserState();
+      setBrowserAgentActive(next.agentControl.active);
+      if (next.autoOpenRevision > lastAutoOpenRevRef.current) {
+        lastAutoOpenRevRef.current = next.autoOpenRevision;
+        setActiveTab('browser');
+      }
+    });
+  }, []);
+
+  const hasWorkspaceFiles = useMemo(() => files.some((f) => f.source === 'workspace'), [files]);
+  const hasGeneratedFiles = useMemo(() => files.some((f) => f.source !== 'workspace'), [files]);
+  const visibleFiles = useMemo(
+    () => filterDesktopChatFiles(files, fileQuery, fileFilter),
+    [files, fileQuery, fileFilter]
+  );
+
+  const handleSelectFile = (item: DesktopFileItem) => {
+    if (onOpenFile) {
+      onOpenFile(item);
+    } else {
+      setInternalViewerFile(item);
+    }
+  };
 
   // Never mount drawer DOM or portal content while collapsed (avoids offscreen elements past right edge).
-  if (!open) return null;
+  if (!open) {
+    return internalViewerFile ? (
+      <DesktopFileViewerModal
+        file={internalViewerFile}
+        onClose={() => setInternalViewerFile(null)}
+        onSaved={onFileSaved}
+        onAskWebbeeToEdit={onAskWebbeeToEditFile}
+      />
+    ) : null;
+  }
 
   const effectiveWorkspaceMode: 'computer' | 'folder' | 'cloud' =
     workspaceMode ?? (project ? 'folder' : 'cloud');
@@ -133,6 +234,95 @@ export const AgentRightSidebar: React.FC<AgentRightSidebarProps> = ({
           }}
         />
       )}
+
+      {/* 0.5. Chat, Generated & Local Project Files (#101) */}
+      <WorkspaceSummarySection
+        data-testid="right-sidebar-files-section"
+        heading={
+          <span className="flex items-center justify-between gap-2 w-full">
+            <span className="inline-flex items-center gap-1.5 min-w-0">
+              <Files className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{tx('rightSidebar.files_heading')}</span>
+            </span>
+            {files.length > 0 && (
+              <span className="plan-step-badge">{files.length}</span>
+            )}
+          </span>
+        }
+      >
+        <WorkspaceSummaryCard>
+          <div className="flex flex-col gap-2">
+            {files.length > 3 && (
+              <div className="ws-4173-files-search">
+                <Search className="h-3 w-3 shrink-0 text-subtle" aria-hidden="true" />
+                <input
+                  type="text"
+                  value={fileQuery}
+                  onChange={(e) => setFileQuery(e.target.value)}
+                  placeholder={tx('rightSidebar.files_search')}
+                  aria-label={tx('rightSidebar.files_search')}
+                  className="ws-4173-files-search-input"
+                  data-testid="right-sidebar-files-search"
+                />
+              </div>
+            )}
+
+            {hasWorkspaceFiles && hasGeneratedFiles && (
+              <div className="ws-4173-files-filters" role="tablist">
+                {(['all', 'generated', 'workspace'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    aria-selected={fileFilter === tab}
+                    data-testid={`right-sidebar-files-filter-${tab}`}
+                    className={`ws-4173-files-filter-btn${fileFilter === tab ? ' is-active' : ''}`}
+                    onClick={() => setFileFilter(tab)}
+                  >
+                    {tx(`rightSidebar.files_filter_${tab}`)}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {visibleFiles.length === 0 ? (
+              <p className="text-2xs text-muted leading-relaxed">
+                {tx('rightSidebar.files_empty')}
+              </p>
+            ) : (
+              <div className="ws-4173-files-list" data-testid="right-sidebar-files-list">
+                {visibleFiles.slice(0, 60).map((item) => {
+                  const metaParts = [
+                    fileSourceBadgeLabel(item.source),
+                    item.language || (item.kind === 'pdf' ? 'PDF' : ''),
+                    formatDesktopFileSize(item.size),
+                  ].filter(Boolean);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`right-sidebar-file-row-${item.id}`}
+                      className="ws-4173-files-row"
+                      title={item.relPath || item.name}
+                      onClick={() => handleSelectFile(item)}
+                    >
+                      <span className={`ws-4173-files-row-icon is-${item.kind}`} aria-hidden="true">
+                        {renderSidebarFileIcon(item.kind)}
+                      </span>
+                      <span className="ws-4173-files-row-body">
+                        <span className="ws-4173-files-row-name">{item.name}</span>
+                        {metaParts.length > 0 && (
+                          <span className="ws-4173-files-row-meta">{metaParts.join(' · ')}</span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </WorkspaceSummaryCard>
+      </WorkspaceSummarySection>
 
       {/* 1. Execution Plan (never jumps above the chat; lives cleanly in Zone 4) */}
       <WorkspaceSummarySection
@@ -512,18 +702,73 @@ export const AgentRightSidebar: React.FC<AgentRightSidebarProps> = ({
     </div>
   );
 
+  const drawerContent = (
+    <div className="flex flex-col h-full min-h-0">
+      <div className="ws-4173-right-tabs" role="tablist" aria-label={tx('rightSidebar.title')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'overview'}
+          data-testid="right-sidebar-tab-overview"
+          className={`ws-4173-right-tab-btn${activeTab === 'overview' ? ' is-active' : ''}`}
+          onClick={() => setActiveTab('overview')}
+        >
+          <ListChecks className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{tx('rightSidebar.tab_overview')}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'browser'}
+          data-testid="right-sidebar-tab-browser"
+          className={`ws-4173-right-tab-btn${activeTab === 'browser' ? ' is-active' : ''}`}
+          onClick={() => setActiveTab('browser')}
+        >
+          <Globe className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{tx('rightSidebar.tab_browser')}</span>
+          {browserAgentActive && (
+            <span
+              className="ws-4173-right-tab-live-dot"
+              data-testid="right-sidebar-tab-browser-live"
+              aria-hidden="true"
+            />
+          )}
+        </button>
+      </div>
+      {activeTab === 'browser' ? (
+        <div className="ws-4173-right-browser-pane" data-testid="right-sidebar-browser-pane">
+          <DesktopEmbeddedBrowser onAskWebbeeAboutPage={onAskWebbeeAboutPage} />
+        </div>
+      ) : (
+        sections
+      )}
+    </div>
+  );
+
   // Inside 4-zone WorkspaceShell: portal directly into Zone 4 (312px) for smooth slide transitions.
   if (rightHostEl) {
-    return createPortal(
-      <WorkspaceRightDrawer
-        title={title || tx('workspace.drawer.summary_title')}
-        onClose={onClose}
-        closeLabel={tx('localAgentPane.close')}
-        data-testid="agent-right-sidebar"
-      >
-        {sections}
-      </WorkspaceRightDrawer>,
-      rightHostEl
+    return (
+      <>
+        {createPortal(
+          <WorkspaceRightDrawer
+            title={title || tx('workspace.drawer.summary_title')}
+            onClose={onClose}
+            closeLabel={tx('localAgentPane.close')}
+            data-testid="agent-right-sidebar"
+          >
+            {drawerContent}
+          </WorkspaceRightDrawer>,
+          rightHostEl
+        )}
+        {internalViewerFile && (
+          <DesktopFileViewerModal
+            file={internalViewerFile}
+            onClose={() => setInternalViewerFile(null)}
+            onSaved={onFileSaved}
+            onAskWebbeeToEdit={onAskWebbeeToEditFile}
+          />
+        )}
+      </>
     );
   }
 
@@ -545,7 +790,7 @@ export const AgentRightSidebar: React.FC<AgentRightSidebarProps> = ({
           onClick={onClose}
         />
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto p-3">{sections}</div>
+      <div className="flex-1 min-h-0 overflow-y-auto p-3">{drawerContent}</div>
     </div>
   );
 
@@ -572,6 +817,14 @@ export const AgentRightSidebar: React.FC<AgentRightSidebarProps> = ({
           {fallbackBody}
         </aside>
       </div>
+      {internalViewerFile && (
+        <DesktopFileViewerModal
+          file={internalViewerFile}
+          onClose={() => setInternalViewerFile(null)}
+          onSaved={onFileSaved}
+          onAskWebbeeToEdit={onAskWebbeeToEditFile}
+        />
+      )}
     </>
   );
 };

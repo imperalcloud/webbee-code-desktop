@@ -233,4 +233,63 @@ describe('HomeActiveAgentsSection model builder (Home Screen under billing spend
     expect(previewCards[0].lastGit).toBeTruthy();
     expect(previewCards[0].currentTool).toBeTruthy();
   });
+
+  it('filters out checklist/plan bullets from live thoughts and keeps full multiline explicit questions (#97)', () => {
+    const longQuestion = [
+      'Before rolling out the gateway migration to production, please confirm:',
+      '1. Should we run the online backfill first or pause background workers for 15 seconds?',
+      '2. Should we keep the read replica attached during the schema swap? '.repeat(4).trim(),
+    ].join('\n');
+
+    const planningAgent: RichLiveAgent = {
+      id: 'cli-u1-plan97',
+      name: 'Gateway Migrator',
+      surface: 'terminal',
+      category: 'terminal',
+      state: 'wait',
+      needs_user: true,
+      step: '1. Verify schema drift before deploy',
+      current_activity: '[ ] Step 2/5: Check migration lock',
+      live_activity: {
+        current_thought: 'Analyzing lock contention on users_sessions table before running DDL',
+        pending_question: {
+          req_id: 'q_long_97',
+          kind: 'question',
+          question: longQuestion,
+          options: ['Online backfill', 'Pause workers'],
+        },
+      },
+    };
+
+    const checklistOnlyAgent: RichLiveAgent = {
+      id: 'cli-u1-checklist97',
+      name: 'Checklist Agent',
+      surface: 'terminal',
+      category: 'terminal',
+      state: 'work',
+      busy: true,
+      step: '[x] Update snapshot',
+      current_activity: 'Plan: run cargo test',
+      live_activity: {
+        current_thought: 'Step 3/6: Run tests',
+      },
+    };
+
+    const cards = buildHomeActiveAgentCards({
+      localSessions: [],
+      liveAgents: [planningAgent, checklistOnlyAgent],
+      localMachineCtx: makeLocalCtx(),
+    });
+
+    expect(cards).toHaveLength(2);
+    expect(cards[0].currentThought).toBe(
+      'Analyzing lock contention on users_sessions table before running DDL'
+    );
+    expect(cards[0].pendingQuestion?.text).toBe(longQuestion);
+    expect(cards[0].pendingQuestion?.text.length).toBeGreaterThan(280);
+    expect(cards[0].pendingQuestion?.options).toEqual(['Online backfill', 'Pause workers']);
+
+    // Plan/checklist lines must NEVER be displayed as live thoughts
+    expect(cards[1].currentThought).toBeUndefined();
+  });
 });

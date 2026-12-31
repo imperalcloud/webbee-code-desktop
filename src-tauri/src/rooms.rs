@@ -114,6 +114,8 @@ pub struct ConversationMessagesPage {
     pub next_before_seq: Option<i64>,
     #[serde(default)]
     pub last_seq: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pins: Option<Vec<Value>>,
 }
 
 /// Epoch milliseconds -> "YYYY-MM-DDTHH:MM:SS.mmmZ" (UTC), without a date library (civil-from-days).
@@ -960,6 +962,7 @@ pub fn parse_conversation_messages_page(raw: &Value) -> ConversationMessagesPage
         has_more: raw.get("has_more").and_then(|v| v.as_bool()).unwrap_or(false),
         next_before_seq: raw.get("next_before_seq").and_then(|v| v.as_i64()),
         last_seq: raw.get("last_seq").and_then(|v| v.as_i64()),
+        pins: raw.get("pins").and_then(|v| v.as_array()).cloned(),
     }
 }
 
@@ -1027,6 +1030,7 @@ pub async fn get_conversation_messages_page(
                 has_more: false,
                 next_before_seq: None,
                 last_seq,
+                pins: raw.get("pins").and_then(|v| v.as_array()).cloned(),
             });
         }
         return Err(format!(
@@ -4893,6 +4897,111 @@ pub async fn call_extension_batch(
         });
     }
     resp.json::<Value>().await.map_err(|e| e.to_string())
+}
+
+/// Streams multi-slot extension panel responses via Gateway `POST /v1/extensions/{app_id}/batch/stream`
+/// (`application/x-ndjson`), emitting each decoded JSON frame immediately on `ext_batch_stream_frame`
+/// so fast slots (e.g. sidebar) render before slower slots finish.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn call_extension_batch_stream(
+    app: tauri::AppHandle,
+    stream_id: String,
+    app_id: String,
+    calls: Vec<Value>,
+    gateway_url: Option<String>,
+) -> Result<Value, String> {
+    let clean_app_id = app_id.trim();
+    if clean_app_id.is_empty()
+        || clean_app_id.contains('/')
+        || clean_app_id.contains('\\')
+        || clean_app_id.contains("..")
+    {
+        return Err("Invalid app_id".to_string());
+    }
+    let gw = crate::gateway::resolve_gateway_url(gateway_url.as_deref()).await;
+    let user_id = resolve_user_id_for_gateway(&gw).await?;
+    let client = build_http_client()?;
+    let url = format!("{}/v1/extensions/{}/batch/stream", gw, clean_app_id);
+    let body = json!({
+        "user_id": user_id,
+        "calls": calls,
+    });
+    let mut resp = crate::gateway::send_authed_raw(&gw, || {
+        Ok(client
+            .post(&url)
+            .header("Accept", "application/x-ndjson, application/json")
+            .json(&body))
+    })
+    .await
+    .map_err(|e| format!("Failed to stream batch extension {}: {}", clean_app_id, e))?;
+
+    let status = resp.status();
+    if !status.is_success() {
+        let raw_text = resp.text().await.unwrap_or_default();
+        let detail = serde_json::from_str::<Value>(&raw_text)
+            .ok()
+            .and_then(|v| {
+                v.get("detail")
+                    .or_else(|| v.get("message"))
+                    .or_else(|| v.get("error"))
+                    .map(|x| {
+                        x.as_str()
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| x.to_string())
+                    })
+            })
+            .filter(|s| !s.trim().is_empty());
+        return Err(match detail {
+            Some(msg) => format!(
+                "Gateway HTTP {} streaming batch {}: {}",
+                status, clean_app_id, msg
+            ),
+            None => format!("Gateway HTTP {} streaming batch {}", status, clean_app_id),
+        });
+    }
+
+    let mut buffer = String::new();
+    let mut frames_emitted: usize = 0;
+
+    let emit_line = |line: &str, count: &mut usize| {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
+            if parsed.is_object() {
+                *count += 1;
+                let _ = app.emit(
+                    "ext_batch_stream_frame",
+                    json!({
+                        "stream_id": stream_id,
+                        "frame": parsed,
+                    }),
+                );
+            }
+        }
+    };
+
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Stream read error for {}: {}", clean_app_id, e))?
+    {
+        buffer.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(pos) = buffer.find('\n') {
+            let line = buffer[..pos].trim_end_matches('\r').to_string();
+            buffer.drain(..=pos);
+            emit_line(&line, &mut frames_emitted);
+        }
+    }
+    if !buffer.trim().is_empty() {
+        emit_line(&buffer, &mut frames_emitted);
+    }
+
+    Ok(json!({
+        "ok": true,
+        "frames": frames_emitted,
+    }))
 }
 
 async fn resolve_user_id_for_gateway(gw: &str) -> Result<String, String> {

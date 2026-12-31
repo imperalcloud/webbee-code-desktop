@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import enLocale from '../../locales/en.json';
+import ruLocale from '../../locales/ru.json';
 import {
   TIER_NAMES, answeredBy, finalEndsRun, finalNotes, guideLine, kernelNotes, parseMode, parseProof, proofLines, strictRaised,
   planItemNote,
@@ -39,14 +41,14 @@ describe('proof labels (spec v1 §D, K2)', () => {
 });
 
 describe('final metadata (table D gap 4, terminal render.py)', () => {
-  const labels = { guide: 'Guide', waiting: 'waiting for your reply', kernel: 'kernel' };
+  const labels = { guide: 'Webbee', waiting: 'waiting for your reply', kernel: 'kernel' };
 
   it('cleans the kernel notes and drops empty ones', () => {
     expect(kernelNotes(['  a   b ', '', null, 'c'])).toEqual(['a b', 'c']);
     expect(kernelNotes('not a list')).toEqual([]);
   });
 
-  it('names the Guide or a known tier, never a guess', () => {
+  it('names the speaker or a known tier, never a guess', () => {
     expect(answeredBy({ answered_by: 'Guide' })).toBe('guide');
     expect(answeredBy({ answered_by: 'bogus', tier: 'supersmart' })).toBe('supersmart');
     expect(answeredBy({ answered_by: 'bogus' })).toBe('');
@@ -64,8 +66,29 @@ describe('final metadata (table D gap 4, terminal render.py)', () => {
     expect(finalNotes(evt, true, labels)).toEqual([
       `${TIER_NAMES.ultrasmart} · waiting for your reply`, 'proof: L1 read 1', 'kernel', '  n1']);
     expect(finalNotes(evt, false, labels)).toEqual([`${TIER_NAMES.ultrasmart} · waiting for your reply`, 'proof: L1 read 1']);
-    expect(finalNotes({ answered_by: 'guide' }, true, labels)).toEqual(['Guide']);
+    expect(finalNotes({ answered_by: 'guide' }, true, labels)).toEqual(['Webbee']);
+    // Even if a legacy caller passes Guide / Гид, user-facing persona is always unified as Webbee
+    expect(finalNotes({ answered_by: 'guide' }, true, { ...labels, guide: 'Guide' })).toEqual(['Webbee']);
+    expect(finalNotes({ answered_by: 'guide' }, true, { ...labels, guide: 'Гид' })).toEqual(['Webbee']);
     expect(finalNotes({}, true, labels)).toEqual([]);
+  });
+
+  it('never exposes user-facing Guide / Гид persona labels in Desktop EN/RU locales', () => {
+    const en = enLocale as unknown as Record<string, unknown>;
+    const ru = ruLocale as unknown as Record<string, unknown>;
+    for (const key of ['functionCallBlock.guide', 'functionCallBlock.guide_2', 'machine.guide']) {
+      expect(en[key]).toBe('Webbee');
+      expect(ru[key]).toBe('Webbee');
+    }
+    const forbidden = /\bguide\b|гид/i;
+    for (const [k, v] of Object.entries(en)) {
+      if (typeof v !== 'string') continue;
+      expect(forbidden.test(v), `en.json "${k}" must not mention Guide: ${v}`).toBe(false);
+    }
+    for (const [k, v] of Object.entries(ru)) {
+      if (typeof v !== 'string') continue;
+      expect(forbidden.test(v), `ru.json "${k}" must not mention Гид/Guide: ${v}`).toBe(false);
+    }
   });
 });
 

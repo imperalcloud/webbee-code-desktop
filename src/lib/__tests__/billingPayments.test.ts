@@ -1,11 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_BILLING_SECTION,
   DesktopPaymentProviderRegistry,
   FALLBACK_PAYMENT_CATALOG,
+  WEBBEE_OPEN_BILLING_EVENT,
+  buildBillingDashboardParams,
   buildPanelBillingUrl,
+  consumePendingBillingSection,
+  dispatchOpenBilling,
   executeDesktopBillingCheckout,
   executeDesktopBillingTopUp,
   isBillingClientPaymentAction,
+  normalizeBillingSection,
+  setPendingBillingSection,
   type DesktopBillingPaymentDeps,
 } from '../billingPayments';
 
@@ -213,5 +220,53 @@ describe('billingPayments (modular Desktop Billing payment coordinator)', () => 
     expect(reg.formatError('ton_pay', new Error('boom'))).toBe('Custom TON Pay wallet error');
     expect(reg.resolveProviderId('stripe', FALLBACK_PAYMENT_CATALOG, 'topup')).toBe('stripe');
     expect(reg.resolveProviderId('paypal', FALLBACK_PAYMENT_CATALOG, 'topup')).toBe('paypal');
+  });
+
+  it('defaults Billing dashboard entrypoints to topup (Buy Credits) instead of plan/account', () => {
+    expect(DEFAULT_BILLING_SECTION).toBe('topup');
+    expect(buildBillingDashboardParams()).toEqual({ section: 'topup' });
+    expect(buildBillingDashboardParams('')).toEqual({ section: 'topup' });
+    expect(buildBillingDashboardParams('credits')).toEqual({ section: 'topup' });
+    expect(buildBillingDashboardParams('buy_credits')).toEqual({ section: 'topup' });
+    expect(buildBillingDashboardParams('topup')).toEqual({ section: 'topup' });
+
+    // Legacy account/overview aliases explicitly map to Plan & Access
+    expect(normalizeBillingSection('account')).toBe('plan');
+    expect(normalizeBillingSection('overview')).toBe('plan');
+    expect(normalizeBillingSection('plan')).toBe('plan');
+    expect(normalizeBillingSection('invoices')).toBe('invoices');
+    expect(normalizeBillingSection('analytics')).toBe('analytics');
+    expect(normalizeBillingSection('unknown_tab')).toBe('topup');
+  });
+
+  it('queues and dispatches targeted Billing sections cleanly (defaulting back to topup after consume)', () => {
+    expect(consumePendingBillingSection()).toBe('topup');
+    expect(setPendingBillingSection('analytics')).toBe('analytics');
+    expect(consumePendingBillingSection()).toBe('analytics');
+    // Second consume resets to canonical default Buy Credits
+    expect(consumePendingBillingSection()).toBe('topup');
+
+    const received: string[] = [];
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as unknown as { window: { dispatchEvent: (ev: Event) => boolean } }).window = {
+      dispatchEvent: (ev: Event) => {
+        if (ev.type === WEBBEE_OPEN_BILLING_EVENT) {
+          const detail = (ev as CustomEvent<{ section: string }>).detail;
+          received.push(detail?.section ?? '');
+        }
+        return true;
+      },
+    };
+    try {
+      dispatchOpenBilling('topup');
+      expect(received).toEqual(['topup']);
+      expect(consumePendingBillingSection()).toBe('topup');
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
   });
 });

@@ -125,11 +125,20 @@ function applyLiveAgentDelta(
   }
 
   const inferredActionState =
-    act === 'poke' || act === 'turn_started' || act === 'live_activity' || act === 'tool_activity'
+    act === 'poke' ||
+    act === 'turn_started' ||
+    act === 'live_activity' ||
+    act === 'tool_activity' ||
+    act === 'thought' ||
+    act === 'thinking' ||
+    act === 'reasoning' ||
+    act === 'thought_delta'
       ? 'work'
-      : act === 'turn_completed'
-        ? 'idle'
-        : undefined;
+      : act === 'pending_question'
+        ? 'wait'
+        : act === 'turn_completed'
+          ? 'idle'
+          : undefined;
   const nextState = normalizeLiveAgentStateDelta(
     data.state ?? data.status ?? data.activity_state ?? inferredActionState
   );
@@ -202,7 +211,26 @@ function applyLiveAgentDelta(
   const mergedUsage = incomingUsage ? mergeLiveAgentUsage(prev.usage, incomingUsage) : prev.usage;
   const mergedLiveActivity = incomingLiveActivity
     ? { ...(prev.live_activity ?? {}), ...incomingLiveActivity }
-    : prev.live_activity;
+    : nextState === 'work' && prev.live_activity?.pending_question
+      ? { ...prev.live_activity, pending_question: null }
+      : prev.live_activity;
+  const nextQuestion =
+    typeof data.question === 'string' && data.question.trim()
+      ? data.question.trim()
+      : incomingLiveActivity?.pending_question?.question ??
+        incomingLiveActivity?.pending_question?.summary ??
+        undefined;
+  const nextNeed =
+    typeof data.need === 'string'
+      ? data.need.trim()
+      : nextState === 'work' && !nextQuestion
+        ? ''
+        : undefined;
+  const nextOptions = Array.isArray(data.options)
+    ? data.options
+        .map((o) => (typeof o === 'string' ? o.trim() : ''))
+        .filter(Boolean)
+    : incomingLiveActivity?.pending_question?.options;
   const updated: RichLiveAgent = {
     ...prev,
     ...(nextState ? { state: nextState } : {}),
@@ -216,6 +244,9 @@ function applyLiveAgentDelta(
     ...(nextStep !== undefined ? { step: nextStep } : {}),
     ...(nextSummary !== undefined ? { summary: nextSummary } : {}),
     ...(nextActivity !== undefined ? { current_activity: nextActivity } : {}),
+    ...(nextQuestion !== undefined ? { question: nextQuestion } : {}),
+    ...(nextNeed !== undefined ? { need: nextNeed } : {}),
+    ...(nextOptions && nextOptions.length > 0 ? { options: nextOptions } : {}),
     ...(nextOwnerId && !prev.owner_id ? { owner_id: nextOwnerId } : {}),
     ...(nextProjectId && !prev.project_id ? { project_id: nextProjectId } : {}),
     ...(nextCategory && prev.category !== 'shared' ? { category: nextCategory } : {}),

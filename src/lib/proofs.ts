@@ -105,7 +105,8 @@ export function finalNotes(
   labels: FinalLabels,
 ): string[] {
   const who = answeredBy(evt);
-  const head = [who === 'guide' ? labels.guide : who ? TIER_NAMES[who] : '', evt.awaits_reply === true ? labels.waiting : '']
+  const guideLabel = labels.guide && !/^(?:guide|гид)$/i.test(labels.guide.trim()) ? labels.guide.trim() : 'Webbee';
+  const head = [who === 'guide' ? guideLabel : who ? TIER_NAMES[who] : '', evt.awaits_reply === true ? labels.waiting : '']
     .filter(Boolean)
     .join(' · ');
   const notes = showKernelNotes ? kernelNotes(evt.kernel_notes) : [];

@@ -4,6 +4,7 @@ import {
   buildChatOutlineSections,
   computeActiveOutlinePosition,
   computeOutlineAutoScrollTop,
+  isNoiseOutlineTitle,
 } from '../chatOutline';
 
 describe('buildChatOutlineSections', () => {
@@ -64,6 +65,39 @@ describe('buildChatOutlineSections', () => {
       level: 1,
       messageId: 'a2',
       messageNumber: 2,
+    });
+  });
+
+  it('never emits tool calling, [tool_use], raw JSON, or role=tool noise as outline titles (#92)', () => {
+    expect(isNoiseOutlineTitle('tool calling')).toBe(true);
+    expect(isNoiseOutlineTitle('Tool Call')).toBe(true);
+    expect(isNoiseOutlineTitle('Calling tools...')).toBe(true);
+    expect(isNoiseOutlineTitle('[tool_use bash] {"command":"ls"}')).toBe(true);
+    expect(isNoiseOutlineTitle('{"tool":"bash","ok":true}')).toBe(true);
+    expect(isNoiseOutlineTitle('Deploy gateway safely')).toBe(false);
+
+    const sections = buildChatOutlineSections([
+      { id: 't1', role: 'tool', content: '{"tool":"bash","stdout":"ok"}' },
+      { id: 't2', role: 'assistant', content: '[tool_use read_file] {"path":"src/App.tsx"}\n[tool_result] {"ok":true}' },
+      { id: 'a_noise', role: 'assistant', content: '## Tool Calling\nRunning tools...' },
+      { id: 'u1', role: 'user', content: 'Fix outline overlap and cloud pins' },
+      {
+        id: 'a_real',
+        role: 'assistant',
+        content: '[tool_use edit_file] {"path":"src/lib/chatOutline.ts"}\n## Clean Outline Titles\nFiltered all tool noise.',
+      },
+    ]);
+
+    expect(sections).toHaveLength(2);
+    expect(sections[0]).toMatchObject({
+      messageId: 'u1',
+      level: 1,
+      title: 'Fix outline overlap and cloud pins',
+    });
+    expect(sections[1]).toMatchObject({
+      messageId: 'a_real',
+      level: 2,
+      title: 'Clean Outline Titles',
     });
   });
 });

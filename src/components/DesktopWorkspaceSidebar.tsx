@@ -1,13 +1,18 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Cloud,
+  ChevronDown,
+  ChevronRight,
   Folder,
   FolderMinus,
+  Globe,
   LayoutDashboard,
-  MessageSquare,
+  Monitor,
   Pencil,
+  Send,
   Share2,
+  Smartphone,
+  Terminal,
   Trash2,
   Users,
   X,
@@ -38,18 +43,20 @@ import {
   applySidebarMultiSelect,
   canAddAnyOrchestra,
   ensureProjectAndGroupOpen,
-  groupChatsByCategory,
+  groupChatsBySurfaceSubgroup,
   insertIdRelative,
   makeItemKey,
   makeOrderScopeKey,
   makeProjectGroupKey,
+  makeSurfaceSubgroupKey,
   matchesWorkspaceSelection,
   pruneSidebarMultiSelect,
   reorderIds,
-  shouldShowChatCategoryHeaders,
+  shouldShowSurfaceSubgroups,
   toggleProjectClosed,
   toggleProjectGroupClosed,
   toggleSectionClosed,
+  toggleSurfaceSubgroupClosed,
   updateManualOrder,
   type WorkspaceChatCategory,
   type WorkspaceDropPlan,
@@ -60,6 +67,7 @@ import {
   type WorkspaceSidebarPrefs,
   type WorkspaceSidebarProject,
   type WorkspaceSidebarSectionKey,
+  type WorkspaceSurfaceSubgroupKey,
 } from '../lib/workspaceSidebarState';
 import {
   listAssignableExistingItems,
@@ -160,14 +168,25 @@ function chatCategoryLabel(category: WorkspaceChatCategory): string {
   return tx(`workspace.sidebar.chatCategory.${category}`);
 }
 
-function renderChatCategoryIcon(category: WorkspaceChatCategory): React.ReactNode {
-  if (category === 'folder_agent') {
-    return <Folder className="h-3 w-3" aria-hidden="true" />;
+function surfaceSubgroupLabel(surface: WorkspaceSurfaceSubgroupKey): string {
+  return tx(`workspace.sidebar.surfaceGroup.${surface}`);
+}
+
+function renderSurfaceSubgroupIcon(surface: WorkspaceSurfaceSubgroupKey): React.ReactNode {
+  switch (surface) {
+    case 'desktop':
+      return <Monitor className="h-3 w-3" aria-hidden="true" />;
+    case 'panel':
+      return <Globe className="h-3 w-3" aria-hidden="true" />;
+    case 'mobile':
+      return <Smartphone className="h-3 w-3" aria-hidden="true" />;
+    case 'telegram':
+      return <Send className="h-3 w-3" aria-hidden="true" />;
+    case 'terminal':
+      return <Terminal className="h-3 w-3" aria-hidden="true" />;
+    case 'shared':
+      return <Users className="h-3 w-3" aria-hidden="true" />;
   }
-  if (category === 'cloud_chat') {
-    return <Cloud className="h-3 w-3" aria-hidden="true" />;
-  }
-  return <MessageSquare className="h-3 w-3" aria-hidden="true" />;
 }
 
 /**
@@ -567,7 +586,15 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
             if (!grpOpen) continue;
             const grpItems =
               grp.kind === 'chat'
-                ? groupChatsByCategory(grp.items).flatMap((g) => g.items)
+                ? (() => {
+                    const surfaceGroups = groupChatsBySurfaceSubgroup(grp.items);
+                    if (!shouldShowSurfaceSubgroups(surfaceGroups)) return grp.items;
+                    return surfaceGroups.flatMap((sg) =>
+                      prefs.closedSurfaceSubgroups[makeSurfaceSubgroupKey(`proj-${proj.id}`, sg.surface)]
+                        ? []
+                        : sg.items
+                    );
+                  })()
                 : grp.items;
             for (const item of grpItems) ordered.push(makeItemKey(item.kind, item.id));
           }
@@ -576,14 +603,29 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
       }
       const list =
         sec === 'chats'
-          ? groupChatsByCategory(model.chats).flatMap((g) => g.items)
+          ? (() => {
+              const surfaceGroups = groupChatsBySurfaceSubgroup(model.chats);
+              if (!shouldShowSurfaceSubgroups(surfaceGroups)) return model.chats;
+              return surfaceGroups.flatMap((sg) =>
+                prefs.closedSurfaceSubgroups[makeSurfaceSubgroupKey('global', sg.surface)]
+                  ? []
+                  : sg.items
+              );
+            })()
           : sec === 'automations'
             ? model.automations
             : model.orchestra;
       for (const item of list) ordered.push(makeItemKey(item.kind, item.id));
     }
     return ordered;
-  }, [activeAppMode, model, prefs.closedGroups, prefs.closedProjects, prefs.closedSections]);
+  }, [
+    activeAppMode,
+    model,
+    prefs.closedGroups,
+    prefs.closedProjects,
+    prefs.closedSections,
+    prefs.closedSurfaceSubgroups,
+  ]);
 
   const activeVisibleKey = useMemo(() => {
     for (const key of visibleItemKeys) {
@@ -964,10 +1006,14 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
     const isMultiSelected = multiSelectedSet.has(itemKey);
     const rowClassNames = [
       item.signal === 'attention' ? 'ws-4173-signal-attention' : '',
+      item.hasDraft ? 'ws-4173-item-has-draft' : '',
       isMultiSelected ? 'ws-4173-item-multi-selected' : '',
     ]
       .filter(Boolean)
       .join(' ') || undefined;
+    const rowTooltipWithDraft = item.hasDraft
+      ? `${rowTypeTooltip} · ${tx('workspace.sidebar.draft')}`
+      : rowTypeTooltip;
 
     return (
       <WorkspaceItemRow
@@ -1034,7 +1080,7 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
           }
         }}
         onCancelRename={() => setEditingKey(null)}
-        typeTooltip={rowTypeTooltip}
+        typeTooltip={rowTooltipWithDraft}
         settingsLabel={tx('workspace.sidebar.settings')}
         workingLabel={tx('workspace.sidebar.working')}
         unseenTooltip={rowUnseenTooltip}
@@ -1114,36 +1160,57 @@ export const DesktopWorkspaceSidebar: React.FC<DesktopWorkspaceSidebarProps> = (
     scopeIds: string[],
     testIdPrefix: string
   ): React.ReactNode => {
-    const grouped = groupChatsByCategory(items);
-    if (!shouldShowChatCategoryHeaders(grouped)) {
+    const grouped = groupChatsBySurfaceSubgroup(items);
+    if (!shouldShowSurfaceSubgroups(grouped)) {
       return items.map((item) => renderItemRow(item, scopeKey, scopeIds));
     }
     const orderedIds = grouped.flatMap((g) => g.items.map((entry) => entry.id));
-    return grouped.map((group) => (
-      <React.Fragment key={`${testIdPrefix}:${group.category}`}>
-        <div
-          className="ws-4173-chat-cat-divider"
-          role="separator"
-          aria-label={chatCategoryLabel(group.category)}
-          data-testid={`ws-chat-cat-${testIdPrefix}-${group.category}`}
-        >
-          <span className="ws-4173-chat-cat-divider-icon">
-            {renderChatCategoryIcon(group.category)}
-          </span>
-          <span className="ws-4173-chat-cat-divider-label">
-            {chatCategoryLabel(group.category)}
-          </span>
-          <span className="ws-4173-chat-cat-divider-line" aria-hidden="true" />
-        </div>
-        {group.items.map((item) => renderItemRow(item, scopeKey, orderedIds))}
-      </React.Fragment>
-    ));
+    return grouped.map((group) => {
+      const subKey = makeSurfaceSubgroupKey(testIdPrefix, group.surface);
+      const isOpen = !prefs.closedSurfaceSubgroups[subKey];
+      const label = surfaceSubgroupLabel(group.surface);
+      return (
+        <React.Fragment key={`${testIdPrefix}:${group.surface}`}>
+          <button
+            type="button"
+            className="ws-4173-surface-group-btn"
+            aria-expanded={isOpen}
+            aria-label={`${label} (${group.items.length})`}
+            data-testid={`ws-surface-group-${testIdPrefix}-${group.surface}`}
+            data-open={isOpen ? 'true' : 'false'}
+            onClick={() =>
+              onUpdatePrefs((prev) => toggleSurfaceSubgroupClosed(prev, testIdPrefix, group.surface))
+            }
+          >
+            <span className="ws-4173-surface-group-chevron" aria-hidden="true">
+              {isOpen ? (
+                <ChevronDown className="h-3 w-3" />
+              ) : (
+                <ChevronRight className="h-3 w-3" />
+              )}
+            </span>
+            <span className="ws-4173-chat-cat-divider-icon">
+              {renderSurfaceSubgroupIcon(group.surface)}
+            </span>
+            <span className="ws-4173-chat-cat-divider-label">{label}</span>
+            <span className="ws-4173-surface-group-count">{group.items.length}</span>
+            <span className="ws-4173-chat-cat-divider-line" aria-hidden="true" />
+          </button>
+          {isOpen && group.items.map((item) => renderItemRow(item, scopeKey, orderedIds))}
+        </React.Fragment>
+      );
+    });
   };
 
   return (
     <div
       ref={sidebarHostRef}
       className="flex flex-col h-full min-h-0 w-full ws-4173-sidebar-root"
+      style={
+        {
+          '--ws4173-draft-label': JSON.stringify(tx('workspace.sidebar.draft')),
+        } as React.CSSProperties
+      }
       data-app-mode={activeAppMode}
       data-testid="desktop-workspace-sidebar"
     >

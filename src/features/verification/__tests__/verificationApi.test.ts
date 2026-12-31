@@ -3,8 +3,11 @@ import {
   VerificationApiClient,
   VerificationApiError,
   buildPreviewVerificationSnapshot,
+  extractLiveAgentThought,
+  isPlanOrChecklistLine,
   normalizeActiveSession,
   normalizeDeviceUserCode,
+  parseLiveAgentActivity,
   pendingDeviceKeyExpiresIn,
 } from '../verificationApi';
 
@@ -864,5 +867,45 @@ describe('Variant B shared confirmations wire contract (OpenAPI sha256=e0d40510d
 
     await client.fetchSnapshot();
     expect(urls).toContain('https://auth.imperal.io/v1/confirmations/active?include_shared=true');
+  });
+
+  it('extracts live thoughts from flat/nested payloads and rejects plan/checklist lines (#97)', () => {
+    expect(isPlanOrChecklistLine('[ ] Step 2/5: Check lock')).toBe(true);
+    expect(isPlanOrChecklistLine('[x] Update snapshot')).toBe(true);
+    expect(isPlanOrChecklistLine('Step 3/6: Run tests')).toBe(true);
+    expect(isPlanOrChecklistLine('Plan: deploy to prod')).toBe(true);
+    expect(isPlanOrChecklistLine('1. Verify schema drift before deploy')).toBe(true);
+    expect(isPlanOrChecklistLine('Checking SQLite cursor convergence across reconnects')).toBe(false);
+
+    const flatActivity = parseLiveAgentActivity({
+      thinking: 'Inspecting websocket backoff jitter before reconnecting',
+      pending_question: {
+        question: 'Should we keep the standby replica attached?',
+        options: ['Keep attached', 'Detach'],
+      },
+    });
+    expect(flatActivity?.current_thought).toBe('Inspecting websocket backoff jitter before reconnecting');
+    expect(flatActivity?.pending_question?.question).toBe('Should we keep the standby replica attached?');
+    expect(flatActivity?.pending_question?.options).toEqual(['Keep attached', 'Detach']);
+
+    expect(
+      extractLiveAgentThought({
+        step: '1. Verify schema drift',
+        current_activity: '[ ] Step 2/5: Run migration',
+        live_activity: {
+          current_thought: 'Measuring lock wait latency on active sessions',
+        },
+      })
+    ).toBe('Measuring lock wait latency on active sessions');
+
+    expect(
+      extractLiveAgentThought({
+        step: '[x] Done',
+        current_activity: 'Plan: run cargo test',
+        live_activity: {
+          current_thought: 'Step 1/4: Check files',
+        },
+      })
+    ).toBeUndefined();
   });
 });

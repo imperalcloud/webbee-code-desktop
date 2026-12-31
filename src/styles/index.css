@@ -519,6 +519,47 @@
   .portal-loader-beam, .portal-loader-glow, .portal-dots > span { animation: none; }
 }
 
+/* ═══ Disable All Visual Effects (manual 'off' or auto-detected weak hardware / missing GPU acceleration) ═════════
+   Honours canonical @imperal/ui-kit v0.23.0 attributes (`data-effects="off"` and alias `data-reduce-effects="true"`).
+   Strips blur/backdrop-filter, glow, shadows, animations, transitions and atmospheric overlays across Desktop. */
+:is([data-effects="off"], [data-reduce-effects="true"]),
+:is([data-effects="off"], [data-reduce-effects="true"]) *,
+:is([data-effects="off"], [data-reduce-effects="true"]) *::before,
+:is([data-effects="off"], [data-reduce-effects="true"]) *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  animation-delay: 0ms !important;
+  transition-duration: 0.001ms !important;
+  transition-delay: 0ms !important;
+  scroll-behavior: auto !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+:is([data-effects="off"], [data-reduce-effects="true"]) .portal-loader-glow,
+:is([data-effects="off"], [data-reduce-effects="true"]) .imp-portal-emblem::before,
+:is([data-effects="off"], [data-reduce-effects="true"]) .imp-hive-atmosphere,
+:is([data-effects="off"], [data-reduce-effects="true"]) .ws-4173-composer-glow {
+  display: none !important;
+  opacity: 0 !important;
+  filter: none !important;
+}
+
+:is([data-effects="off"], [data-reduce-effects="true"]) .portal-loader-beam,
+:is([data-effects="off"], [data-reduce-effects="true"]) .portal-loader-mark,
+:is([data-effects="off"], [data-reduce-effects="true"]) .imp-tier-glow {
+  animation: none !important;
+  filter: none !important;
+}
+
+:is([data-effects="off"], [data-reduce-effects="true"]) .imp-portal-card {
+  background: #141620 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 /* the trust chips of the entrance come in one by one */
 
 /* ═══ Looks: the ONE place where the desktop's elements get their fill, border, radius and shadow ═══════════════════
@@ -2638,134 +2679,17 @@
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.72);
 }
 
-/* Unified remote-agent compact status strip above DesktopComposerIsland (borderless) */
-.ws-remote-compact-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-  padding: 6px 10px;
-  border-radius: 10px;
-  border: 0;
-  outline: 0;
-  background: rgba(255, 255, 255, 0.045);
-  color: var(--imp-ws-text-item, #bcbec7);
-  font-size: 12px;
-  line-height: 1.35;
-}
-
-.ws-remote-compact-left {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-}
-
-.ws-remote-compact-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  color: var(--imp-ws-text-secondary, #d4d5dd);
-}
-
-.ws-remote-compact-meta {
-  flex: none;
-  max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--imp-ws-text-secondary, #d4d5dd);
-  font-weight: 500;
-}
-
-.ws-remote-compact-sep {
-  flex: none;
-  color: var(--imp-ws-text-muted, #999aa4);
-}
-
-.ws-remote-compact-line {
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--imp-ws-text-muted, #999aa4);
-}
-
-.ws-remote-compact-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-}
-
-.ws-remote-state-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  padding: 2px 7px;
-  border-radius: 999px;
-  border: 0;
-  background: rgba(255, 255, 255, 0.07);
-  color: var(--imp-ws-text-secondary, #d4d5dd);
-  font-size: 11px;
-  font-weight: 500;
-}
-
-.ws-remote-state-pill.is-work {
-  background: rgba(37, 99, 235, 0.2);
-  color: #bfdbfe;
-}
-
-.ws-remote-state-pill.is-wait {
-  background: rgba(245, 158, 11, 0.2);
-  color: #fde68a;
-}
-
-.ws-remote-question-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 0;
-  outline: 0;
-  background: rgba(255, 255, 255, 0.055);
-}
-
-.ws-remote-readonly-note {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  border: 0;
-  background: rgba(255, 255, 255, 0.045);
-  color: var(--imp-ws-text-muted, #999aa4);
-  font-size: 12px;
-}
-
-@media (max-width: 640px) {
-  .ws-remote-compact-meta,
-  .ws-remote-compact-sep {
-    display: none;
-  }
-}
-
 /* Unified remote/live agent compact status & decision strip inside DesktopComposerIsland (borderless) */
 .ws-remote-compact-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   padding: 6px 10px;
   border-radius: 12px;
   border: 0;
+  outline: 0;
   background: rgba(255, 255, 255, 0.045);
   color: var(--imp-ws-text-item, #bcbec7);
   font-size: 12px;
@@ -2778,6 +2702,7 @@
   gap: 7px;
   min-width: 0;
   flex: 1 1 auto;
+  overflow: hidden;
 }
 
 .ws-remote-compact-icon {
@@ -2812,7 +2737,31 @@
   color: #fcd34d;
 }
 
+[data-theme="light"] .ws-remote-compact-bar,
+[data-theme="light"] .ws-remote-question-card,
+[data-theme="light"] .ws-remote-readonly-note {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+[data-theme="light"] .ws-remote-state-pill {
+  background: rgba(24, 24, 27, 0.07);
+  color: #3f3f46;
+}
+
+[data-theme="light"] .ws-remote-state-pill.is-work {
+  color: #1e40af;
+  background: rgba(37, 99, 235, 0.12);
+}
+
+[data-theme="light"] .ws-remote-state-pill.is-wait {
+  color: #92400e;
+  background: rgba(217, 119, 6, 0.15);
+}
+
 .ws-remote-compact-meta {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--imp-ws-text-muted, #999aa4);
   font-size: 11.5px;
   white-space: nowrap;
@@ -2860,6 +2809,13 @@
   background: rgba(255, 255, 255, 0.045);
   color: var(--imp-ws-text-muted, #999aa4);
   font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .ws-remote-compact-meta,
+  .ws-remote-compact-sep {
+    display: none;
+  }
 }
 
 .ws-home-avatar-ring {

@@ -9,9 +9,13 @@ import './styles/index.css';
 import { Button } from '@imperal/ui-kit/controls';
 import { initDesktopGpuProfile } from './lib/deviceInfo';
 import { initAutoScrollbars } from './lib/autoScrollbars';
+import { applyDesktopVisualEffects, readCachedEffectsMode } from './lib/visualEffects';
 
 // Ensure all Imperal UI Kit declarative components are registered
 registerAllComponents();
+
+// Synchronize visual effects mode before first paint so weak PCs / effects-off never flash animations
+applyDesktopVisualEffects(readCachedEffectsMode(), { persistCache: false });
 
 // Apply native GPU vendor/compositing attributes once on startup (NVIDIA / AMD Radeon / Intel / Apple)
 void initDesktopGpuProfile();

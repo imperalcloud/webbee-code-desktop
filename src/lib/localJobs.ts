@@ -58,17 +58,88 @@ function changed() {
   }
 }
 
+export interface RawHeldCommand {
+  req_id?: string;
+  session_id?: string;
+  command: string;
+  started: number;
+}
+
+/** PURE. Normalizes held commands from Rust `agent_held`, preserving server/runner `session_id` and `req_id`. */
+export function normalizeHeldCommands(
+  rows: readonly RawHeldCommand[],
+  fallbackSessionId?: string
+): HeldCommand[] {
+  const fallback = typeof fallbackSessionId === 'string' ? fallbackSessionId.trim() : '';
+  return rows.map((r, i) => {
+    const sid =
+      typeof r.session_id === 'string' && r.session_id.trim()
+        ? r.session_id.trim()
+        : fallback;
+    const reqId =
+      typeof r.req_id === 'string' && r.req_id.trim()
+        ? r.req_id.trim()
+        : `held-${sid || 'local'}-${i}`;
+    return {
+      req_id: reqId,
+      session_id: sid,
+      command: r.command,
+      title: r.command.replace(/\s+/g, ' ').slice(0, 80),
+      started: r.started,
+    };
+  });
+}
+
+/** PURE. Matches held commands belonging to a specific agent session (by any of its known IDs). */
+export function filterHeldForSession(
+  held: readonly HeldCommand[],
+  sessionIds: ReadonlySet<string>
+): HeldCommand[] {
+  if (sessionIds.size === 0) return [];
+  const parts = new Set<string>();
+  for (const id of sessionIds) {
+    if (!id) continue;
+    parts.add(id);
+    parts.add(jobSessionPart(id));
+  }
+  return held.filter((h) => {
+    const sid = (h.session_id || '').trim();
+    if (!sid) return false;
+    return parts.has(sid) || parts.has(jobSessionPart(sid));
+  });
+}
+
+/** PURE. Matches local background jobs (`~/.imperal-jobs`) belonging to a specific agent session. */
+export function filterJobsForSession(
+  jobs: readonly LocalJob[],
+  sessionIds: ReadonlySet<string>
+): LocalJob[] {
+  if (sessionIds.size === 0) return [];
+  const parts = new Set<string>();
+  for (const id of sessionIds) {
+    if (!id) continue;
+    parts.add(id);
+    parts.add(jobSessionPart(id));
+  }
+  return jobs.filter((j) => {
+    const sid = (j.session_id || '').trim();
+    const spart = (j.session_part || '').trim();
+    return (Boolean(sid) && (parts.has(sid) || parts.has(jobSessionPart(sid)))) || (Boolean(spart) && parts.has(spart));
+  });
+}
+
+/** imperal_sdk.session_jobs.session_part: canonical folder-safe session prefix. */
+export function jobSessionPart(sessionId: string): string {
+  let part = String(sessionId).replace(/[^A-Za-z0-9_.-]/g, '_');
+  if (!part || part.endsWith('.') || part.endsWith('-')) part += '_';
+  return part;
+}
+
 export async function heldCommands(sessionId?: string): Promise<HeldCommand[]> {
   if (!isTauriEnvironment()) return [];
   // the terminal's executor runs the agents' commands (owner 12-14: one executor): it says what is waited for
-  const rows = await invokeCommand<Array<{ command: string; started: number }>>('agent_held', { session_id: sessionId ?? null }).catch(() => []);
-  return rows.map((r, i) => ({
-    req_id: `held-${i}`,
-    session_id: sessionId ?? '',
-    command: r.command,
-    title: r.command.replace(/\s+/g, ' ').slice(0, 80),
-    started: r.started,
-  }));
+  const rows = await invokeCommand<RawHeldCommand[]>('agent_held', { session_id: sessionId ?? null }).catch(() => []);
+  return normalizeHeldCommands(Array.isArray(rows) ? rows : [], sessionId);
 }
 
 /**

@@ -73,6 +73,7 @@ import { LiveCenterProvider } from './features/verification/LiveCenter';
 import { resolveBootAuthSession, verifyStoredSession } from './lib/authBootstrap';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from './lib/bridge';
 import { linkThisMacAfterSignIn } from './lib/deviceRelease';
+import { setPendingBillingSection } from './lib/billingPayments';
 import { rememberLastAccount } from './lib/lastAccount';
 import {
   dispatchWebbeeNotificationClick,
@@ -89,7 +90,12 @@ import {
   useMacosIntegration,
   type MacosNavView,
 } from './lib/macosIntegration';
-import type { CloudByollmConfig, DesktopEnabledModules, DesktopSettings, ExtensionApp, McpServerConfig, ModelTier, NavSection, UserAccount, WorkspaceProject } from '@imperal/ui-kit/work';
+import {
+  applyDesktopVisualEffects,
+  getSettingsEffectsMode,
+  type VisualEffectsProbeInput,
+} from './lib/visualEffects';
+import type { CloudByollmConfig, DesktopEnabledModules, DesktopSettings, ExtensionApp, McpServerConfig, ModelTier, NavSection, SystemResourcesInfo, UserAccount, WorkspaceProject } from '@imperal/ui-kit/work';
 
 registerDesktopShellComponents();
 
@@ -496,6 +502,50 @@ export function App() {
   useEffect(() => {
     applyDocumentTheme(resolvedTheme);
   }, [resolvedTheme]);
+
+  const [hostEffectsEnv, setHostEffectsEnv] = useState<VisualEffectsProbeInput | undefined>(undefined);
+  const configuredEffectsMode = getSettingsEffectsMode(settings);
+  const [effectiveEffectsMode, setEffectiveEffectsMode] = useState<'on' | 'off'>(() =>
+    applyDesktopVisualEffects(configuredEffectsMode, { persistCache: false }).effectiveMode
+  );
+
+  useEffect(() => {
+    if (!isTauriEnvironment()) return;
+    let alive = true;
+    void invokeCommand<SystemResourcesInfo>('get_system_resources')
+      .then((info) => {
+        if (!alive || !info) return;
+        setHostEffectsEnv({
+          totalRamMb: info.total_memory_mb > 0 ? info.total_memory_mb : null,
+          cpuCores: info.cpu_cores > 0 ? info.cpu_cores : null,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const sync = () => {
+      const resolved = applyDesktopVisualEffects(configuredEffectsMode, {
+        env: hostEffectsEnv,
+        persistCache: settingsLoaded,
+      });
+      setEffectiveEffectsMode(resolved.effectiveMode);
+    };
+    sync();
+
+    if (configuredEffectsMode !== 'auto' || typeof window === 'undefined' || !window.matchMedia) {
+      return;
+    }
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = () => sync();
+    mq.addEventListener?.('change', onChange);
+    return () => {
+      mq.removeEventListener?.('change', onChange);
+    };
+  }, [configuredEffectsMode, hostEffectsEnv, settingsLoaded]);
 
   // Listen for desktop-tools tab switches and native system tray events
   useEffect(() => {
@@ -1181,7 +1231,13 @@ export function App() {
 
   // any screen can ask for Billing (an agent stopped for credits): one event, the app's one way to open it
   useEffect(() => {
-    const onOpen = () => openBilling();
+    const onOpen = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ section?: string }>).detail;
+      if (detail?.section) {
+        setPendingBillingSection(detail.section);
+      }
+      openBilling();
+    };
     window.addEventListener('webbee-open-billing', onOpen);
     return () => window.removeEventListener('webbee-open-billing', onOpen);
   }, [openBilling]);
@@ -1463,7 +1519,7 @@ export function App() {
   if (authChecking || updateGate.phase !== 'open') {
     return (
       <I18nProvider language={settings.language}>
-        <ImperalUIProvider theme="dark" locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
+        <ImperalUIProvider theme="dark" effects={effectiveEffectsMode} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
           {/* the same living Lit Hive portal as imperal.io and sign-in: zero extra bars or patches */}
           <div
             data-testid="app-loading-splash"
@@ -1519,7 +1575,7 @@ export function App() {
   if (isToolsWindow) {
     return (
       <I18nProvider language={settings.language}>
-        <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
+        <ImperalUIProvider theme={resolvedTheme} effects={effectiveEffectsMode} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
           <div className="h-screen w-screen flex flex-col pane-app text-body overflow-hidden">
             <header
               data-macos-titlebar
@@ -1579,7 +1635,7 @@ export function App() {
   if (!user) {
     return (
       <I18nProvider language={settings.language}>
-        <ImperalUIProvider theme="dark" locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
+        <ImperalUIProvider theme="dark" effects={effectiveEffectsMode} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
           <LoginScreen
             notice={loginNotice}
             onSuccess={(account) => {
@@ -1624,7 +1680,7 @@ export function App() {
 
   return (
     <I18nProvider language={settings.language}>
-      <ImperalUIProvider theme={resolvedTheme} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
+      <ImperalUIProvider theme={resolvedTheme} effects={effectiveEffectsMode} locale={resolvedLocale} appIconRenderer={(props) => <MarketplaceAppIcon {...props} />}>
         <TierChangeNotice tier={tierNotice.tier} stamp={tierNotice.stamp} />
         {/* closing hides, quitting asks what runs first (owner 12-13) */}
         <QuitGuard />

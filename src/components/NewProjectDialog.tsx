@@ -6,12 +6,35 @@ import { AttachedResourceRow } from './AttachedResourceRow';
 import { tx } from '../lib/i18n';
 
 /**
- * "New project" (owner 12-18): a project starts with its folder. Everything made in it - chats and agents - works in
- * that folder, so the window asks for a name and a folder and says why in one line. Without the agent tools on this
- * computer (web, phone) the folder is not asked.
+ * Returns true whenever the project name is non-empty.
+ * Local folder binding is strictly optional - a project can always be created without a folder.
+ */
+export function canSubmitNewProject(name: string): boolean {
+  return name.trim().length > 0;
+}
+
+/**
+ * Keeps a user-entered project name intact when picking an optional folder,
+ * or fills the folder's basename when the name field is still empty / untouched.
+ */
+export function resolveProjectNameAfterFolderPick(
+  currentName: string,
+  nameTouched: boolean,
+  folderName: string
+): string {
+  if (!nameTouched || !currentName.trim()) {
+    return folderName;
+  }
+  return currentName;
+}
+
+/**
+ * "New project": asks for a project name, while linking a local folder on this computer
+ * is completely optional (only needed when local coding agents should work inside a local directory).
  */
 export const NewProjectDialog: React.FC<{
   open: boolean;
+  /** Whether this device supports attaching an optional local folder. */
   needsFolder: boolean;
   onPickFolder: () => Promise<WorkspaceProject | null>;
   /** why the folder window could not open, in the system's words */
@@ -35,7 +58,9 @@ export const NewProjectDialog: React.FC<{
     setFolder(null);
     setNameTouched(false);
     window.setTimeout(() => nameRef.current?.focus(), 0);
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCloseRef.current();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseRef.current();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
@@ -46,11 +71,10 @@ export const NewProjectDialog: React.FC<{
     const f = await onPickFolder();
     if (!f) return;
     setFolder(f);
-    // the folder's name is the project's name unless the person typed one
-    if (!nameTouched || !name.trim()) setName(f.name);
+    setName((prev) => resolveProjectNameAfterFolderPick(prev, nameTouched, f.name));
   };
 
-  const ready = Boolean(name.trim()) && (!needsFolder || Boolean(folder));
+  const ready = canSubmitNewProject(name);
   const submit = (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!ready) return;
@@ -80,40 +104,6 @@ export const NewProjectDialog: React.FC<{
           <IconButton label={tx('newProjectDialog.close')} icon={<X className="h-4 w-4" />} onClick={onClose} size="xs" />
         </div>
 
-        {needsFolder && (
-          folder ? (
-            <AttachedResourceRow
-              size="md"
-              testId="new-project-folder"
-              detachTestId="new-project-detach-folder-btn"
-              icon={<FolderOpen className="h-4 w-4 shrink-0" />}
-              label={folder.name}
-              sublabel={folder.path.replace(/^\/(Users|home)\/[^/]+/, '~')}
-              title={folder.path}
-              onSelect={() => void pick()}
-              onDetach={() => setFolder(null)}
-              detachLabel={tx('rightSidebar.detach_folder')}
-            />
-          ) : (
-            <Button
-              type="button"
-              data-testid="new-project-folder"
-              variant="primary"
-              fullWidth
-              onClick={() => void pick()}
-              leading={<FolderOpen className="h-4 w-4 shrink-0" />}
-              className="justify-start"
-            >
-              <span className="truncate">{tx('newProjectDialog.pick_folder')}</span>
-            </Button>
-          )
-        )}
-        {needsFolder && folderError && !folder && (
-          <div className="text-xs text-danger leading-relaxed break-words" role="alert" data-testid="new-project-folder-error">
-            {folderError}
-          </div>
-        )}
-
         <Input
           ref={nameRef}
           data-testid="chat-project-name-input"
@@ -125,6 +115,52 @@ export const NewProjectDialog: React.FC<{
           placeholder={tx('newProjectDialog.name')}
           aria-label={tx('newProjectDialog.name')}
         />
+
+        {needsFolder && (
+          <div
+            data-testid="new-project-folder-section"
+            className="surface p-3 flex flex-col gap-2"
+          >
+            <div className="text-xs font-medium text-body">
+              {tx('newProjectDialog.folder_label')}
+            </div>
+            <div className="text-2xs text-muted leading-relaxed" data-testid="new-project-folder-hint">
+              {tx('newProjectDialog.folder_hint')}
+            </div>
+            {folder ? (
+              <AttachedResourceRow
+                size="md"
+                testId="new-project-folder"
+                detachTestId="new-project-detach-folder-btn"
+                icon={<FolderOpen className="h-4 w-4 shrink-0" />}
+                label={folder.name}
+                sublabel={folder.path.replace(/^\/(Users|home)\/[^/]+/, '~')}
+                title={folder.path}
+                onSelect={() => void pick()}
+                onDetach={() => setFolder(null)}
+                detachLabel={tx('rightSidebar.detach_folder')}
+              />
+            ) : (
+              <Button
+                type="button"
+                data-testid="new-project-folder"
+                variant="secondary"
+                size="sm"
+                fullWidth
+                onClick={() => void pick()}
+                leading={<FolderOpen className="h-4 w-4 shrink-0" />}
+                className="justify-start"
+              >
+                <span className="truncate">{tx('newProjectDialog.pick_folder')}</span>
+              </Button>
+            )}
+            {folderError && !folder && (
+              <div className="text-xs text-danger leading-relaxed break-words" role="alert" data-testid="new-project-folder-error">
+                {folderError}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="flex items-center justify-end gap-2">
           <Button type="button" variant="ghost" size="sm" onClick={onClose}>

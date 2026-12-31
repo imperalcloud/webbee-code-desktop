@@ -71,6 +71,27 @@ import {
   type WorkspaceSidebarItem,
 } from '../../lib/workspaceSidebarState';
 import { buildWorkspaceSidebarModel } from '../../lib/workspaceSidebarAdapter';
+import {
+  clearChatDraft,
+  getChatDraft,
+  listChatDraftIds,
+  moveChatDraft,
+  saveChatDraft,
+  setChatDraftOwner,
+  subscribeChatDrafts,
+  type ChatDraftEntry,
+} from '../../lib/chatDrafts';
+import {
+  addPinnedExcerpt,
+  getChatPinsRevision,
+  getPinnedExcerpts,
+  getPinnedMessageIds,
+  mergeServerConversationPins,
+  removePinnedExcerptByMatch,
+  subscribeChatPins,
+  togglePinnedMessage,
+  type ServerConversationPin,
+} from '../../lib/chatPins';
 import { fetchOrchestraRooms, loadCachedOrchestraRooms } from '../../lib/orchestraRooms';
 import {
   DFileUpload,
@@ -141,7 +162,32 @@ import { applyUsageCharged } from '../../lib/usageCharged';
 import { api, isAdminUser, type SpendSummary } from '../../lib/api';
 import { desktopFeedSource } from '../../lib/bellSource';
 import type { BellTarget } from '@imperal/ui-kit/shell';
-import { createBusSignedUrl, deleteBusFile, uploadFileToBus, uploadLocalPathToBus } from '../../lib/files';
+import {
+  deleteBusFile,
+  listBusFiles,
+  uploadFileToBus,
+  uploadLocalPathToBus,
+  type FileRef,
+} from '../../lib/files';
+import {
+  classifyDesktopFileKind,
+  collectDesktopChatFiles,
+  type DesktopFileItem,
+} from '../../lib/chatFilesPanel';
+import {
+  ensureDesktopBrowserEventBridge,
+  getDesktopBrowserState,
+  subscribeDesktopBrowser,
+  syncAgentBrowserFromActivities,
+} from '../../lib/desktopBrowser';
+import {
+  buildImageRevisePrompt,
+  extractChatInlineImages,
+  isInlineImageAttachment,
+  type ChatInlineImageItem,
+} from '../../lib/chatImages';
+import { ChatInlineImages } from '../../components/ChatInlineImages';
+import { DesktopFileViewerModal } from '../../components/DesktopFileViewerModal';
 import {
   consumePendingNotificationTarget,
   notifyWebbeeAttention,
@@ -198,6 +244,11 @@ import {
   shouldPreserveSelectedConversationOnListSync,
 } from '../../lib/remoteAgentSteering';
 import { coalesceConversationFeedMessages } from '../../lib/remoteAgentMessages';
+import {
+  backfillFullConversationHistoryToLocalDb,
+  mergeCloudMessagesIntoAgentTimeline,
+  mergeHydratedAgentSessions,
+} from '../../lib/agentHistorySync';
 import {
   classifyAgentLocation,
   isPersonalWebbeeChat,
@@ -416,6 +467,28 @@ interface UploadedAttachmentEntry extends ChatAttachmentRef {
   fileObj?: File;
   localPath?: string;
   dataBase64?: string;
+}
+
+function restoreUploadedAttachmentsFromDraft(
+  entry: ChatDraftEntry<UploadedAttachmentEntry> | null
+): UploadedAttachmentEntry[] {
+  if (!entry) return [];
+  if (Array.isArray(entry.runtimeAttachments) && entry.runtimeAttachments.length > 0) {
+    return entry.runtimeAttachments;
+  }
+  return entry.attachments
+    .filter((a) => Boolean(a.file_id || a.localPath || a.status === 'ready'))
+    .map((a) => ({
+      client_id: a.client_id || a.id,
+      file_id: a.file_id || '',
+      name: a.name,
+      mime_type: a.mime_type,
+      size: a.size,
+      status: a.file_id ? 'ready' : a.status === 'ready' ? 'ready' : 'error',
+      progress: a.file_id ? 100 : 0,
+      localPath: a.localPath,
+      error: a.error,
+    }));
 }
 
 type UploadStatusMap = Record<string, { status: 'uploading' | 'ready' | 'error'; error?: string }>;
@@ -758,6 +831,21 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     if (wsLayout) wsLayout.setRightCollapsed(true);
     else setChatRightSidebarOpen(false);
   }, [wsLayout]);
+  const openRightSidebar = useCallback(() => {
+    if (wsLayout) wsLayout.setRightCollapsed(false);
+    else setChatRightSidebarOpen(true);
+  }, [wsLayout]);
+  const lastBrowserAutoOpenRevRef = useRef<number>(getDesktopBrowserState().autoOpenRevision);
+  useEffect(() => {
+    ensureDesktopBrowserEventBridge();
+    return subscribeDesktopBrowser(() => {
+      const rev = getDesktopBrowserState().autoOpenRevision;
+      if (rev > lastBrowserAutoOpenRevRef.current) {
+        lastBrowserAutoOpenRevRef.current = rev;
+        openRightSidebar();
+      }
+    });
+  }, [openRightSidebar]);
   const [sidebarAutomations, setSidebarAutomations] = useState<AutomationItem[]>(() =>
     isPreviewRuntime()
       ? [
@@ -863,11 +951,80 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     [enableLocalCoding, activeAgentId, agentSessions]
   );
 
+  // Never overwrite per-user SQLite with the compacted localStorage mirror before SQLite hydration completes.
+  const hydratedAgentSessionsRef = useRef(false);
+  const backfilledHistoryIdsRef = useRef<Set<string>>(new Set());
+
   // Persist local/remote coding agent sessions across desktop restarts
   useEffect(() => {
     if (!enableLocalCoding || isPreviewRuntime()) return;
-    savePersistedAgentSessions(agentSessions);
+    savePersistedAgentSessions(agentSessions, {
+      skipLocalDb: !hydratedAgentSessionsRef.current,
+    });
   }, [enableLocalCoding, agentSessions]);
+
+  // Backfill full cloud history for the active local Desktop agent into device SQLite once,
+  // then only extend incrementally (`after_seq`) and merge into the agent timeline without losing local steps.
+  const activeAgentCloudId = useMemo(
+    () => (activeAgent ? agentCloudId(activeAgent) : null),
+    [activeAgent]
+  );
+  useEffect(() => {
+    if (!enableLocalCoding || isPreviewRuntime()) return;
+    if (!activeAgent?.id || !activeAgentCloudId) return;
+    const targetSessionId = activeAgent.id;
+    const cloudConvId = activeAgentCloudId;
+    if (backfilledHistoryIdsRef.current.has(`agent:${cloudConvId}`)) return;
+    backfilledHistoryIdsRef.current.add(`agent:${cloudConvId}`);
+
+    const controller = new AbortController();
+    const defaultOwner = shell?.user?.user_id || shell?.user?.imperal_id || '';
+    void backfillFullConversationHistoryToLocalDb({
+      conversationId: cloudConvId,
+      defaultOwnerId: defaultOwner,
+      db: localDb,
+      signal: controller.signal,
+      fetchPage: ({ limit, after_seq, before_seq }) =>
+        invokeCommand<ConversationMessagesPagePayload>('get_conversation_messages_page', {
+          conversation_id: cloudConvId,
+          limit,
+          ...(typeof after_seq === 'number' && after_seq > 0 ? { after_seq } : {}),
+          ...(typeof before_seq === 'number' && before_seq > 0 ? { before_seq } : {}),
+        }),
+      filterVisible: (items) =>
+        items.filter(
+          (m) =>
+            m.role === 'user' ||
+            Boolean((m.content || '').trim()) ||
+            (Array.isArray(m.attachments) && m.attachments.length > 0) ||
+            isFailedKind(messageKind(m.raw ?? (m as unknown as Record<string, unknown>)))
+        ),
+    })
+      .then((res) => {
+        if (controller.signal.aborted || res.messages.length === 0) return;
+        setAgentSessions((prev) =>
+          prev.map((sess) => {
+            if (sess.id !== targetSessionId) return sess;
+            const mergedTimeline = mergeCloudMessagesIntoAgentTimeline(
+              sess.timeline,
+              res.messages as ConversationMessage[]
+            );
+            if (mergedTimeline.length === sess.timeline.length && res.addedFromServer === 0) {
+              return sess;
+            }
+            return { ...sess, timeline: mergedTimeline };
+          })
+        );
+      })
+      .catch(() => {
+        // Allow retry on next open if network failed
+        backfilledHistoryIdsRef.current.delete(`agent:${cloudConvId}`);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [enableLocalCoding, activeAgent?.id, activeAgentCloudId, shell?.user?.user_id, shell?.user?.imperal_id]);
 
   const [loadingList, setLoadingList] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -1040,6 +1197,63 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   // Panel Hub Composer state & Connected Sessions
   const [draftText, setDraftText] = useState('');
+  const [chatDraftRev, setChatDraftRev] = useState(0);
+  const activeChatDraftKey = selectedConv?.id ?? (activeAgentId ? null : '__new_chat__');
+  const hydratedChatDraftKeyRef = useRef<string | null>(null);
+  const latestDraftTextRef = useRef(draftText);
+  const latestUploadedAttachmentsRef = useRef(uploadedAttachments);
+  latestDraftTextRef.current = draftText;
+  latestUploadedAttachmentsRef.current = uploadedAttachments;
+  const chatDraftOwner = shell?.user?.user_id || shell?.user?.imperal_id || 'anon';
+
+  useEffect(() => {
+    setChatDraftOwner(chatDraftOwner);
+    hydratedChatDraftKeyRef.current = null;
+  }, [chatDraftOwner]);
+
+  useEffect(() => {
+    return subscribeChatDrafts(() => setChatDraftRev((v) => v + 1));
+  }, []);
+
+  const draftItemIds = useMemo(() => {
+    void chatDraftRev;
+    void chatDraftOwner;
+    return listChatDraftIds();
+  }, [chatDraftRev, chatDraftOwner]);
+
+  useEffect(() => {
+    const prevKey = hydratedChatDraftKeyRef.current;
+    if (prevKey === activeChatDraftKey) return;
+    if (prevKey) {
+      saveChatDraft(prevKey, {
+        text: latestDraftTextRef.current,
+        attachments: latestUploadedAttachmentsRef.current,
+      });
+    }
+    hydratedChatDraftKeyRef.current = activeChatDraftKey;
+    if (!activeChatDraftKey) {
+      setDraftText('');
+      setUploadedAttachments([]);
+      return;
+    }
+    const nextDraft = getChatDraft<UploadedAttachmentEntry>(activeChatDraftKey);
+    const nextText = nextDraft?.text ?? '';
+    const nextAtts = restoreUploadedAttachmentsFromDraft(nextDraft);
+    setDraftText(nextText);
+    setUploadedAttachments(nextAtts);
+    if (composerTextareaRef.current) {
+      composerTextareaRef.current.value = nextText;
+      composerTextareaRef.current.style.height = 'auto';
+    }
+  }, [activeChatDraftKey, chatDraftOwner]);
+
+  useEffect(() => {
+    if (!activeChatDraftKey || hydratedChatDraftKeyRef.current !== activeChatDraftKey) return;
+    saveChatDraft(activeChatDraftKey, {
+      text: draftText,
+      attachments: uploadedAttachments,
+    });
+  }, [activeChatDraftKey, draftText, uploadedAttachments]);
   const [dragOver, setDragOver] = useState(false);
   const clientSurface = useMemo(() => getClientSurface(), []);
   const isMobileSurface = clientSurface === 'ios' || clientSurface === 'android-phone';
@@ -2605,6 +2819,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           ...(cleanOwnerId ? { owner_id: cleanOwnerId } : {}),
         });
         const list = Array.isArray(page?.messages) ? page.messages : [];
+        if (Array.isArray(page?.pins) && page.pins.length > 0) {
+          mergeServerConversationPins(convId, page.pins as ServerConversationPin[]);
+        }
         if (localAfterSeq === 0) {
           loadedFullHistoryIdsRef.current.add(convId);
         }
@@ -3117,11 +3334,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     if (enableLocalCoding) {
       void hydrateCachedAgentSessions()
         .then((rows) => {
+          hydratedAgentSessionsRef.current = true;
           if (!cancelled && rows.length > 0) {
-            setAgentSessions((prev) => (prev.length > 0 ? prev : rows));
+            setAgentSessions((prev) => mergeHydratedAgentSessions(rows, prev));
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          hydratedAgentSessionsRef.current = true;
+        });
     }
 
     const unsubscribe = realtimeSync.subscribe({
@@ -3388,7 +3608,73 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       if (!isPreviewRuntime()) {
         void realtimeSync.activateConversation(targetId, selectedConvOwnerId ?? null).catch(() => {});
       }
-      void loadMessages(targetId, { ownerId: selectedConvOwnerId });
+      void loadMessages(targetId, { ownerId: selectedConvOwnerId }).then(() => {
+        if (
+          isPreviewRuntime() ||
+          isDraftConversationId(targetId) ||
+          backfilledHistoryIdsRef.current.has(`conv:${targetId}`)
+        ) {
+          return;
+        }
+        backfilledHistoryIdsRef.current.add(`conv:${targetId}`);
+        const cleanOwner =
+          typeof selectedConvOwnerId === 'string' && selectedConvOwnerId.trim()
+            ? selectedConvOwnerId.trim()
+            : undefined;
+        const defaultOwner = cleanOwner || shell?.user?.user_id || shell?.user?.imperal_id || '';
+        void backfillFullConversationHistoryToLocalDb({
+          conversationId: targetId,
+          defaultOwnerId: defaultOwner,
+          db: localDb,
+          fetchPage: ({ limit, after_seq, before_seq }) =>
+            invokeCommand<ConversationMessagesPagePayload>('get_conversation_messages_page', {
+              conversation_id: targetId,
+              limit,
+              ...(typeof after_seq === 'number' && after_seq > 0 ? { after_seq } : {}),
+              ...(typeof before_seq === 'number' && before_seq > 0 ? { before_seq } : {}),
+              ...(cleanOwner ? { owner_id: cleanOwner } : {}),
+            }),
+          filterVisible: (items) =>
+            items.filter(
+              (m) =>
+                m.role === 'user' ||
+                Boolean((m.content || '').trim()) ||
+                (Array.isArray(m.attachments) && m.attachments.length > 0) ||
+                isFailedKind(messageKind(m.raw ?? (m as unknown as Record<string, unknown>)))
+            ),
+        })
+          .then((res) => {
+            if (res.reachedStart) {
+              reachedHistoryStartIdsRef.current.add(targetId);
+            }
+            if (res.messages.length === 0) return;
+            const fullList = res.messages as ConversationMessage[];
+            messageCacheRef.current.set(targetId, fullList);
+            if (latestConvIdRef.current === targetId) {
+              renderedMessagesConvIdRef.current = targetId;
+              setMessages((prev) => {
+                const merged = mergeMessagesDeduplicated(
+                  fullList as HydratedConversationMessage[],
+                  prev as HydratedConversationMessage[]
+                ) as ConversationMessage[];
+                return merged;
+              });
+              if (res.reachedStart) {
+                const donePage: HistoryPaginationState = {
+                  hasMore: false,
+                  nextBeforeSeq: null,
+                  loadingOlder: false,
+                  lastSeq: res.lastSeq,
+                };
+                historyPaginationByConvRef.current.set(targetId, donePage);
+                setHistoryPagination(donePage);
+              }
+            }
+          })
+          .catch(() => {
+            backfilledHistoryIdsRef.current.delete(`conv:${targetId}`);
+          });
+      });
     } else {
       latestConvIdRef.current = null;
       renderedMessagesConvIdRef.current = null;
@@ -4488,6 +4774,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         if (existingLocalForConv) {
           setActiveAgentId(existingLocalForConv.id);
           setUploadedAttachments([]);
+          if (activeChatDraftKey) clearChatDraft(activeChatDraftKey);
           setAttachOpen(false);
           setError(null);
           await handleAgentSendTask(
@@ -4524,6 +4811,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         setAgentSessions((prev) => [freshSession, ...prev]);
         setActiveAgentId(freshSession.id);
         setUploadedAttachments([]);
+        if (activeChatDraftKey) clearChatDraft(activeChatDraftKey);
         setAttachOpen(false);
         setError(null);
         if (selectedConv?.id) {
@@ -4639,6 +4927,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             throw new Error('Could not promote draft conversation');
           }
           conv = { ...conv, id: promotedId };
+          moveChatDraft(draftId, promotedId);
           latestConvIdRef.current = promotedId;
           if (renderedMessagesConvIdRef.current === draftId) {
             renderedMessagesConvIdRef.current = promotedId;
@@ -4700,6 +4989,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           setUploadStatuses({});
           setAttachOpen(false);
           setUploadRevision((r) => r + 1);
+        }
+        clearChatDraft(conv.id);
+        if (activeChatDraftKey && activeChatDraftKey !== conv.id) {
+          clearChatDraft(activeChatDraftKey);
         }
 
         const asstId = sendRes.assistant_message_id;
@@ -7063,6 +7356,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
       agentProjectMap: workspaceAgentProjectMap,
       projectMemberCounts: workspaceProjectMemberCounts,
       streamingConversationIds: streamingIds,
+      draftItemIds,
       selection: workspaceSelection,
       prefs: wsLayout.prefs,
       localMachineContext: localMachineCtx,
@@ -7084,6 +7378,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     workspaceProjectMemberCounts,
     sending,
     selectedConv?.id,
+    draftItemIds,
     workspaceSelection,
     localMachineCtx,
     shell?.user?.user_id,
@@ -7331,94 +7626,117 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     [locale]
   );
 
-  // Port 4173 Chat Outline, Pinned Messages/Excerpts & Selection Toolbar (100% native OS scroll)
+  // Built-in File Viewer & Right Sidebar Files list (#101):
+  // aggregates generated Webbee PDFs/images, message attachments, and Unified File Bus items.
+  const [chatBusFiles, setChatBusFiles] = useState<FileRef[]>([]);
+  const [activeFileViewer, setActiveFileViewer] = useState<DesktopFileItem | null>(null);
+  const activeConvIdForFiles = selectedConv?.id?.trim() || '';
+  useEffect(() => {
+    let cancelled = false;
+    if (!activeConvIdForFiles || isPreviewRuntime() || isDraftConversationId(activeConvIdForFiles)) {
+      setChatBusFiles([]);
+      return;
+    }
+    void listBusFiles({ conversation_id: activeConvIdForFiles, limit: 100 })
+      .then((res) => {
+        if (!cancelled) {
+          setChatBusFiles(res.ok && Array.isArray(res.files) ? res.files : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setChatBusFiles([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeConvIdForFiles, messages.length]);
+
+  const chatSidebarFiles = useMemo(
+    () =>
+      collectDesktopChatFiles({
+        messages,
+        busFiles: chatBusFiles,
+      }),
+    [messages, chatBusFiles]
+  );
+
+  const handleAskWebbeeToEditFile = useCallback((file: DesktopFileItem) => {
+    setActiveFileViewer(null);
+    const promptPrefix =
+      file.kind === 'image'
+        ? `Edit or regenerate the image "${file.name}"`
+        : `Update the file "${file.relPath || file.name}"`;
+    setDraftText((prev) => (prev.trim() ? `${prev.trim()}\n${promptPrefix}: ` : `${promptPrefix}: `));
+  }, []);
+
+  const handleEditOrRegenerateImage = useCallback((img: ChatInlineImageItem) => {
+    const promptPrefix = buildImageRevisePrompt(img);
+    setDraftText((prev) => (prev.trim() ? `${prev.trim()}\n${promptPrefix}` : promptPrefix));
+  }, []);
+
+  const handleAskWebbeeAboutPage = useCallback((url: string) => {
+    const clean = url.trim();
+    if (!clean) return;
+    const promptPrefix = `Inspect and help with this page: ${clean}`;
+    setDraftText((prev) => (prev.trim() ? `${prev.trim()}\n${promptPrefix}\n` : `${promptPrefix}\n`));
+  }, []);
+
+  useEffect(() => {
+    const recent = liveActivities.slice(-16).map((item) => {
+      const rec = item as unknown as Record<string, unknown>;
+      return {
+        kind: typeof rec.kind === 'string' ? rec.kind : undefined,
+        tool:
+          typeof rec.tool === 'string'
+            ? rec.tool
+            : typeof rec.name === 'string'
+              ? rec.name
+              : undefined,
+        summary: typeof rec.summary === 'string' ? rec.summary : undefined,
+        text: typeof rec.text === 'string' ? rec.text : undefined,
+        details: typeof rec.details === 'string' ? rec.details : undefined,
+        status: typeof rec.status === 'string' ? rec.status : undefined,
+      };
+    });
+    syncAgentBrowserFromActivities({
+      sessionId: selectedConv?.id ?? null,
+      running: sending,
+      activities: recent,
+      agentName: 'Webbee',
+    });
+  }, [selectedConv?.id, sending, liveActivities]);
+
+  // Port 4173 Chat Outline, Cloud-Synced Pinned Messages/Excerpts & Selection Toolbar (100% native OS scroll)
   const [feedScrollEl, setFeedScrollEl] = useState<HTMLDivElement | null>(null);
   const [outlineExpanded, setOutlineExpanded] = useState(false);
   const [flashedMsgId, setFlashedMsgId] = useState<string | null>(null);
-  const [pinnedByConv, setPinnedByConv] = useState<Record<string, string[]>>(() => {
-    try {
-      const raw = window.localStorage.getItem('webbee_chat_pins_v1');
-      return raw ? (JSON.parse(raw) as Record<string, string[]>) : {};
-    } catch {
-      return {};
-    }
-  });
-  const [pinnedExcerptsByConv, setPinnedExcerptsByConv] = useState<
-    Record<string, Array<{ id: string; messageId: string; author: string; text: string }>>
-  >(() => {
-    try {
-      const raw = window.localStorage.getItem('webbee_chat_pin_excerpts_v1');
-      return raw ? JSON.parse(raw) : {};
-    } catch {
-      return {};
-    }
-  });
+  const [pinsRevision, setPinsRevision] = useState<number>(() => getChatPinsRevision());
+  useEffect(() => subscribeChatPins(() => setPinsRevision(getChatPinsRevision())), []);
   const activeConvIdForPins = selectedConv?.id || '';
   const pinnedMsgIds = useMemo(
-    () => (activeConvIdForPins ? pinnedByConv[activeConvIdForPins] || [] : []),
-    [activeConvIdForPins, pinnedByConv]
+    () => (activeConvIdForPins ? getPinnedMessageIds(activeConvIdForPins) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeConvIdForPins, pinsRevision]
   );
   const pinnedExcerpts = useMemo(
-    () => (activeConvIdForPins ? pinnedExcerptsByConv[activeConvIdForPins] || [] : []),
-    [activeConvIdForPins, pinnedExcerptsByConv]
+    () => (activeConvIdForPins ? getPinnedExcerpts(activeConvIdForPins) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeConvIdForPins, pinsRevision]
   );
   const togglePinMessage = useCallback(
     (pinId: string) => {
       if (!activeConvIdForPins || !pinId) return;
-      if (pinId.startsWith('excerpt:')) {
-        setPinnedExcerptsByConv((prev) => {
-          const cur = prev[activeConvIdForPins] || [];
-          const nextList = cur.filter((item) => item.id !== pinId);
-          const next = { ...prev, [activeConvIdForPins]: nextList };
-          try {
-            window.localStorage.setItem('webbee_chat_pin_excerpts_v1', JSON.stringify(next));
-          } catch {
-            /* ignore storage quota */
-          }
-          return next;
-        });
-        return;
-      }
-      setPinnedByConv((prev) => {
-        const cur = prev[activeConvIdForPins] || [];
-        const nextList = cur.includes(pinId) ? cur.filter((id) => id !== pinId) : [...cur, pinId];
-        const next = { ...prev, [activeConvIdForPins]: nextList };
-        try {
-          window.localStorage.setItem('webbee_chat_pins_v1', JSON.stringify(next));
-        } catch {
-          /* ignore storage quota */
-        }
-        return next;
-      });
+      togglePinnedMessage(activeConvIdForPins, pinId);
     },
     [activeConvIdForPins]
   );
   const handlePinSelectionExcerpt = useCallback(
     (payload: ChatSelectionPayload) => {
       if (!activeConvIdForPins || !payload.text.trim()) return;
-      const excerptId = `excerpt:${payload.messageId || 'msg'}:${Date.now()}`;
-      setPinnedExcerptsByConv((prev) => {
-        const cur = prev[activeConvIdForPins] || [];
-        const exists = cur.some(
-          (item) => item.messageId === payload.messageId && item.text === payload.text
-        );
-        if (exists) return prev;
-        const nextList = [
-          ...cur,
-          {
-            id: excerptId,
-            messageId: payload.messageId,
-            author: payload.author,
-            text: payload.text.slice(0, 240),
-          },
-        ];
-        const next = { ...prev, [activeConvIdForPins]: nextList };
-        try {
-          window.localStorage.setItem('webbee_chat_pin_excerpts_v1', JSON.stringify(next));
-        } catch {
-          /* ignore storage quota */
-        }
-        return next;
+      addPinnedExcerpt(activeConvIdForPins, {
+        messageId: payload.messageId,
+        author: payload.author,
+        text: payload.text,
       });
     },
     [activeConvIdForPins]
@@ -7443,36 +7761,16 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           ? `${detail.lang}: `
           : '';
       const preview = `${langPrefix}${detail.code.replace(/\s+/g, ' ').trim()}`.slice(0, 240);
-      setPinnedExcerptsByConv((prev) => {
-        const cur = prev[activeConvIdForPins] || [];
-        const existing = cur.find(
-          (item) => item.messageId === messageId && item.text === preview
-        );
-        let nextList = cur;
-        if (detail.pinned) {
-          if (existing) return prev;
-          nextList = [
-            ...cur,
-            {
-              id: `excerpt:code:${messageId || 'msg'}:${Date.now()}`,
-              messageId,
-              author: detail.lang || 'Code',
-              text: preview,
-            },
-          ];
-        } else if (existing) {
-          nextList = cur.filter((item) => item.id !== existing.id);
-        } else {
-          return prev;
-        }
-        const next = { ...prev, [activeConvIdForPins]: nextList };
-        try {
-          window.localStorage.setItem('webbee_chat_pin_excerpts_v1', JSON.stringify(next));
-        } catch {
-          /* ignore storage quota */
-        }
-        return next;
-      });
+      if (detail.pinned) {
+        addPinnedExcerpt(activeConvIdForPins, {
+          id: `excerpt:code:${messageId || 'msg'}:${Date.now()}`,
+          messageId,
+          author: detail.lang || 'Code',
+          text: preview,
+        });
+      } else {
+        removePinnedExcerptByMatch(activeConvIdForPins, messageId, preview);
+      }
     };
     feedScrollEl.addEventListener('webbee:pin-code-block', onPinCodeBlock);
     return () => feedScrollEl.removeEventListener('webbee:pin-code-block', onPinCodeBlock);
@@ -9017,7 +9315,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         ))}
 
         <div className="flex-1 min-h-0 flex overflow-hidden">
-        <div className={`flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden ws-4173-chat-stage-wrap${outlineExpanded ? ' is-outline-open' : ''}`}>
+        <div className={`flex-1 min-w-0 min-h-0 flex flex-col ws-4173-chat-stage-wrap${outlineExpanded ? ' is-outline-open' : ''}`}>
 
         <div className={`ws-4173-feed-region${wsLayout && messages.length > 0 ? ' has-outline' : ''}`}>
         {wsLayout && messages.length > 0 && (
@@ -9392,15 +9690,38 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                               );
                             })() : undefined}
                       extra={
-                        <>
-                          {stepsOpen && workSteps.length > 0 && (
-                            <div className="mt-3" data-testid={`msg-activity-segments-${m.id}`}>
-                              <AgentActivityGroup entries={workSteps} running={false} defaultOpen variant="terminal" compact />
-                            </div>
-                          )}
-                          {Array.isArray(m.attachments) && m.attachments.length > 0 && (
-                            <div className="mt-2 flex flex-wrap gap-1.5">
-                              {m.attachments.map((att, aIdx) => {
+                        (() => {
+                          const inlineImages = extractChatInlineImages({
+                            id: m.id,
+                            role: m.role,
+                            content: m.content,
+                            created_at: m.created_at,
+                            attachments: m.attachments,
+                            metadata: m.metadata,
+                            raw: m.raw,
+                          });
+                          const visibleAttachments = Array.isArray(m.attachments)
+                            ? inlineImages.length > 0
+                              ? m.attachments.filter((att) => !isInlineImageAttachment(att))
+                              : m.attachments
+                            : [];
+                          return (
+                            <>
+                              {stepsOpen && workSteps.length > 0 && (
+                                <div className="mt-3" data-testid={`msg-activity-segments-${m.id}`}>
+                                  <AgentActivityGroup entries={workSteps} running={false} defaultOpen variant="terminal" compact />
+                                </div>
+                              )}
+                              {inlineImages.length > 0 && (
+                                <ChatInlineImages
+                                  images={inlineImages}
+                                  onOpenViewer={setActiveFileViewer}
+                                  onEditOrRegenerate={handleEditOrRegenerateImage}
+                                />
+                              )}
+                              {visibleAttachments.length > 0 && (
+                                <div className="mt-2 flex flex-wrap gap-1.5">
+                                  {visibleAttachments.map((att, aIdx) => {
                                 const fileName = 'truncate max-w-[160px]';
                                 const chip = `inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs ${
  isUser ? 'bg-white/15 text-white' : 'pane-app border border-hair text-muted'
@@ -9413,11 +9734,20 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                                       type="button"
                                       key={`${att.file_id}_${aIdx}`}
                                       data-testid="message-file-download"
-                                      title={tx('conversationsView.download_file')}
+                                      title={tx('rightSidebar.files_open')}
                                       onClick={() =>
-                                        void createBusSignedUrl(att.file_id as string)
-                                          .then((r) => (r.ok && r.url ? openExternalUrl(r.url) : setError(r.error || tx('conversationsView.download_failed'))))
-                                          .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+                                        setActiveFileViewer({
+                                          id: `bus:${att.file_id}`,
+                                          name: att.name || 'file',
+                                          kind: classifyDesktopFileKind(att.name || 'file', att.mime_type),
+                                          source: 'generated',
+                                          mime: att.mime_type,
+                                          size: att.size,
+                                          fileId: att.file_id as string,
+                                          messageId: m.id,
+                                          role: 'assistant',
+                                          createdAt: m.created_at,
+                                        })
                                       }
                                       className={`${chip} hover:text-body transition-colors`}
                                     >
@@ -9432,10 +9762,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                                     <span className={fileName}>{att.name}</span>
                                   </span>
                                 );
-                              })}
-                            </div>
-                          )}
-                        </>
+                                })}
+                              </div>
+                            )}
+                          </>
+                          );
+                        })()
                       }
                       footer={
                         <>
@@ -10079,6 +10411,10 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           usageMetrics={chatMetrics.hasData ? chatUsageMetrics : undefined}
           activities={sending ? liveActivities : lastTurnActivities}
           observedRemoteAgent={observedRemoteAgent}
+          files={chatSidebarFiles}
+          onOpenFile={setActiveFileViewer}
+          onAskWebbeeToEditFile={handleAskWebbeeToEditFile}
+          onAskWebbeeAboutPage={handleAskWebbeeAboutPage}
           sharedWith={
             selectedConv
               ? (computeShareSummaryForResource(
@@ -10112,6 +10448,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               : undefined
           }
         />
+        {activeFileViewer && (
+          <DesktopFileViewerModal
+            file={activeFileViewer}
+            onClose={() => setActiveFileViewer(null)}
+            onAskWebbeeToEdit={handleAskWebbeeToEditFile}
+          />
+        )}
         </div>
       </div>
       )}

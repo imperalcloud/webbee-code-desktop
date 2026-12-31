@@ -234,7 +234,7 @@ export function resolveSlotSkeletonHint(
   }
   const app = appId.trim().toLowerCase();
   if (app === 'billing') {
-    const section = typeof params?.section === 'string' ? params.section : 'account';
+    const section = typeof params?.section === 'string' ? params.section : 'topup';
     if (section === 'invoices') return { variant: 'table', rows: 6, columns: 4 };
     if (section === 'analytics') return { variant: 'metrics', rows: 4, columns: 3 };
     return { variant: 'metrics', rows: 4, columns: 3 };
@@ -349,6 +349,115 @@ export async function uploadDeclarativeFiles(
   return uploaded;
 }
 
+export interface ExtensionBatchStreamFrame {
+  index: number;
+  function?: string;
+  ok: boolean;
+  result: Record<string, unknown>;
+  error?: string;
+}
+
+/**
+ * Unwraps a single extension batch item (either from `/batch` or `/batch/stream` NDJSON)
+ * into the plain extension response object expected by `extractDeclarativeUiNode`.
+ */
+export function unwrapExtensionBatchEntry(entry: unknown): Record<string, unknown> {
+  if (!entry || typeof entry !== 'object') return {};
+  const rec = entry as Record<string, unknown>;
+  if (rec.result && typeof rec.result === 'object' && !rec.ui && !rec.type) {
+    return rec.result as Record<string, unknown>;
+  }
+  if (rec.body && typeof rec.body === 'object' && !rec.ui && !rec.type) {
+    return rec.body as Record<string, unknown>;
+  }
+  return rec;
+}
+
+/**
+ * Normalizes a single NDJSON object emitted by Gateway `POST /v1/extensions/{app_id}/batch/stream`.
+ * Expected wire shape: `{ index: number, function?: string, result?: object, ok?: boolean, error?: string }`.
+ */
+export function normalizeExtensionBatchStreamFrame(
+  raw: unknown,
+  fallbackIndex = 0
+): ExtensionBatchStreamFrame | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const idx =
+    typeof rec.index === 'number' && Number.isInteger(rec.index) && rec.index >= 0
+      ? rec.index
+      : fallbackIndex;
+  const fnName = typeof rec.function === 'string' && rec.function.trim() ? rec.function.trim() : undefined;
+  const error =
+    typeof rec.error === 'string' && rec.error.trim()
+      ? rec.error.trim()
+      : typeof rec.detail === 'string' && rec.detail.trim()
+        ? rec.detail.trim()
+        : undefined;
+  const ok = rec.ok !== false && !error;
+  const result = unwrapExtensionBatchEntry(rec);
+  if (error && !result.error && !result.detail) {
+    return { index: idx, function: fnName, ok: false, result: { ...result, ok: false, error }, error };
+  }
+  return { index: idx, function: fnName, ok, result, error };
+}
+
+/**
+ * Incrementally parses NDJSON text chunks from `/v1/extensions/{app_id}/batch/stream`.
+ * Returns parsed frames plus any incomplete trailing line to carry over to the next chunk.
+ */
+export function consumeExtensionBatchNdjsonChunk(
+  carry: string,
+  chunk: string,
+  opts?: { flush?: boolean; nextFallbackIndex?: number }
+): { frames: ExtensionBatchStreamFrame[]; carry: string } {
+  const combined = carry + chunk;
+  const lines = combined.split(/\r?\n/);
+  const remainder = opts?.flush ? '' : (lines.pop() ?? '');
+  const frames: ExtensionBatchStreamFrame[] = [];
+  let fallbackIdx = opts?.nextFallbackIndex ?? 0;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      const frame = normalizeExtensionBatchStreamFrame(parsed, fallbackIdx);
+      if (frame) {
+        frames.push(frame);
+        fallbackIdx += 1;
+      }
+    } catch {
+      // ignore malformed keepalive/comment lines
+    }
+  }
+  return { frames, carry: remainder };
+}
+
+const inFlightPrefetches = new Map<string, Promise<void>>();
+
+/**
+ * Deduplicated SWR prewarm helper: avoids firing duplicate network requests when
+ * hovering over an extension rail icon or opening the app while a prewarm is in flight.
+ */
+export function runDeduplicatedExtPrefetch(
+  key: string,
+  loader: () => Promise<void>
+): Promise<void> {
+  const existing = inFlightPrefetches.get(key);
+  if (existing) return existing;
+  const p = Promise.resolve()
+    .then(loader)
+    .catch(() => {})
+    .finally(() => {
+      if (inFlightPrefetches.get(key) === p) {
+        inFlightPrefetches.delete(key);
+      }
+    });
+  inFlightPrefetches.set(key, p);
+  return p;
+}
+
 /**
  * Normalizes a Gateway `POST /v1/extensions/{app_id}/batch` response into an ordered
  * array of per-call payloads aligned with the requested `calls` list.
@@ -381,15 +490,5 @@ export function extractBatchCallResponses(
     }
   }
   if (!items || items.length < expectedCount) return null;
-  return items.slice(0, expectedCount).map((entry) => {
-    if (!entry || typeof entry !== 'object') return {};
-    const rec = entry as Record<string, unknown>;
-    if (rec.result && typeof rec.result === 'object' && !rec.ui && !rec.type) {
-      return rec.result as Record<string, unknown>;
-    }
-    if (rec.body && typeof rec.body === 'object' && !rec.ui && !rec.type) {
-      return rec.body as Record<string, unknown>;
-    }
-    return rec;
-  });
+  return items.slice(0, expectedCount).map((entry) => unwrapExtensionBatchEntry(entry));
 }

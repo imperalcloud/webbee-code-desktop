@@ -35,6 +35,23 @@ export const WORKSPACE_CHAT_CATEGORY_ORDER: readonly WorkspaceChatCategory[] = [
   'chat',
 ] as const;
 
+export type WorkspaceSurfaceSubgroupKey =
+  | 'desktop'
+  | 'panel'
+  | 'mobile'
+  | 'telegram'
+  | 'terminal'
+  | 'shared';
+
+export const WORKSPACE_SURFACE_SUBGROUP_ORDER: readonly WorkspaceSurfaceSubgroupKey[] = [
+  'desktop',
+  'panel',
+  'mobile',
+  'telegram',
+  'terminal',
+  'shared',
+] as const;
+
 export const WORKSPACE_SIDEBAR_SECTIONS: readonly WorkspaceSidebarSectionKey[] = [
   'projects',
   'chats',
@@ -99,6 +116,8 @@ export interface WorkspaceSidebarItem {
   matchIds?: string[];
   /** Human-readable author/creator label (e.g. who created a chat inside a shared project). */
   authorLabel?: string;
+  /** True when this chat or agent currently holds an unsent draft (text or attached files). */
+  hasDraft?: boolean;
 }
 
 export interface WorkspaceProjectGroup {
@@ -206,6 +225,8 @@ export interface WorkspaceSidebarPrefs {
   closedProjects: Record<string, boolean>;
   /** Closed state for project sub-groups (keyed by `${projectId}:${kind}`). */
   closedGroups: Record<string, boolean>;
+  /** Closed state for collapsible surface subgroups (keyed by `${scopePrefix}:${surface}`). */
+  closedSurfaceSubgroups: Record<string, boolean>;
   /** Manual DnD order per scope key (e.g. 'projects', 'global:chat', 'project:<id>:agent'). */
   manualOrders: Record<string, string[]>;
   /** Last seen result signature per item key (`${kind}:${id}`) to dismiss 'unseen' dot on open. */
@@ -232,6 +253,7 @@ export function createDefaultWorkspaceSidebarPrefs(): WorkspaceSidebarPrefs {
     },
     closedProjects: {},
     closedGroups: {},
+    closedSurfaceSubgroups: {},
     manualOrders: {},
     seenSignatures: {},
     automationProjectMap: {},
@@ -255,6 +277,13 @@ export function makeItemKey(kind: WorkspaceItemKind, id: string): string {
 
 export function makeProjectGroupKey(projectId: string, kind: WorkspaceItemKind): string {
   return `${projectId}:${kind}`;
+}
+
+export function makeSurfaceSubgroupKey(
+  scopePrefix: string,
+  surface: WorkspaceSurfaceSubgroupKey
+): string {
+  return `${scopePrefix}:${surface}`;
 }
 
 export function makeOrderScopeKey(
@@ -504,6 +533,7 @@ export function loadWorkspaceSidebarPrefs(): WorkspaceSidebarPrefs {
       closedSections,
       closedProjects: sanitizeBoolMap(parsed.closedProjects),
       closedGroups: sanitizeBoolMap(parsed.closedGroups),
+      closedSurfaceSubgroups: sanitizeBoolMap(parsed.closedSurfaceSubgroups),
       manualOrders: sanitizeOrderMap(parsed.manualOrders),
       seenSignatures: sanitizeStringMap(parsed.seenSignatures),
       automationProjectMap: sanitizeStringMap(parsed.automationProjectMap),
@@ -884,6 +914,111 @@ export function shouldShowChatCategoryHeaders(
 ): boolean {
   if (groups.length > 1) return true;
   if (groups.length === 1 && groups[0].category !== 'chat') return true;
+  return false;
+}
+
+export interface WorkspaceSurfaceSubgroup {
+  surface: WorkspaceSurfaceSubgroupKey;
+  items: WorkspaceSidebarItem[];
+}
+
+/** Pure immutable updater: toggle collapsible surface subgroup expansion (memorized per scope + surface). */
+export function toggleSurfaceSubgroupClosed(
+  prefs: WorkspaceSidebarPrefs,
+  scopePrefix: string,
+  surface: WorkspaceSurfaceSubgroupKey
+): WorkspaceSidebarPrefs {
+  const key = makeSurfaceSubgroupKey(scopePrefix, surface);
+  const next = { ...prefs.closedSurfaceSubgroups };
+  if (next[key]) {
+    delete next[key];
+  } else {
+    next[key] = true;
+  }
+  return {
+    ...prefs,
+    closedSurfaceSubgroups: next,
+  };
+}
+
+/**
+ * Classifies a unified sidebar chat/agent row into one of the 6 canonical collapsible surface subgroups:
+ * - `shared`   : incoming shared chats/agents from another account
+ * - `terminal` : Webbee CLI / Terminal / MCP agents
+ * - `telegram` : Telegram chats
+ * - `mobile`   : iOS / iPhone / iPad / Apple Watch / Android chats
+ * - `panel`    : Web Panel & Cloud chats/agents
+ * - `desktop`  : Desktop chats & local folder agents on this machine
+ */
+export function classifyWorkspaceSurfaceSubgroup(
+  item: Pick<
+    WorkspaceSidebarItem,
+    'kind' | 'backingKind' | 'isLocal' | 'isShared' | 'agentGroup' | 'surfaceGroup' | 'chatCategory'
+  >
+): WorkspaceSurfaceSubgroupKey {
+  if (item.isShared || item.agentGroup === 'shared') {
+    return 'shared';
+  }
+  const sg = (item.surfaceGroup || '').trim().toLowerCase();
+  if (sg === 'terminal' || sg === 'agents') {
+    return 'terminal';
+  }
+  if (sg === 'telegram') {
+    return 'telegram';
+  }
+  if (sg === 'ios' || sg === 'watch' || sg === 'android' || sg === 'mobile') {
+    return 'mobile';
+  }
+  if (sg === 'panel') {
+    return 'panel';
+  }
+  const effectiveKind = item.backingKind ?? item.kind;
+  if (effectiveKind === 'agent' && !item.isLocal && item.agentGroup !== 'local') {
+    return 'panel';
+  }
+  if (item.chatCategory === 'cloud_chat' && sg !== 'desktop') {
+    return 'panel';
+  }
+  return 'desktop';
+}
+
+/**
+ * Groups unified chat/agent rows by surface in strict canonical order
+ * (`desktop` -> `panel` -> `mobile` -> `telegram` -> `terminal` -> `shared`),
+ * preserving relative order inside each subgroup.
+ */
+export function groupChatsBySurfaceSubgroup(
+  items: readonly WorkspaceSidebarItem[]
+): WorkspaceSurfaceSubgroup[] {
+  const buckets: Record<WorkspaceSurfaceSubgroupKey, WorkspaceSidebarItem[]> = {
+    desktop: [],
+    panel: [],
+    mobile: [],
+    telegram: [],
+    terminal: [],
+    shared: [],
+  };
+  for (const item of items) {
+    buckets[classifyWorkspaceSurfaceSubgroup(item)].push(item);
+  }
+  const result: WorkspaceSurfaceSubgroup[] = [];
+  for (const surface of WORKSPACE_SURFACE_SUBGROUP_ORDER) {
+    if (buckets[surface].length > 0) {
+      result.push({ surface, items: buckets[surface] });
+    }
+  }
+  return result;
+}
+
+/**
+ * Shows collapsible surface subgroup headers whenever a list mixes multiple surfaces
+ * or consists of a non-desktop surface (Panel, Mobile, Telegram, Terminal, Shared).
+ */
+export function shouldShowSurfaceSubgroups(
+  groups: readonly WorkspaceSurfaceSubgroup[]
+): boolean {
+  if (groups.length > 1) return true;
+  if (groups.length === 1 && groups[0].surface !== 'desktop') return true;
   return false;
 }
 

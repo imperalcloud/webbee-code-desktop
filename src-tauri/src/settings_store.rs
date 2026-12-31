@@ -51,6 +51,7 @@ pub struct DesktopSettings {
     pub gateway_url: String,
     pub panel_url: String,
     pub theme: String,              // "dark" | "light" | "system"
+    pub effects_mode: String,       // "auto" | "on" | "off"
     pub language: String,           // "ru" | "en" | "auto"
     pub default_agent_mode: String, // "default" | "plan" | "autopilot"
     pub default_model_tier: String, // "" | "webbeesmart" | "supersmart" | "ultrasmart"
@@ -87,6 +88,7 @@ impl Default for DesktopSettings {
             gateway_url: crate::gateway::DEFAULT_GATEWAY_URL.to_string(),
             panel_url: crate::gateway::DEFAULT_PANEL_URL.to_string(),
             theme: "system".to_string(),
+            effects_mode: "auto".to_string(),
             language: "en".to_string(),
             default_agent_mode: "default".to_string(),
             default_model_tier: "".to_string(),
@@ -146,6 +148,9 @@ pub fn sanitize_settings(mut s: DesktopSettings) -> Result<DesktopSettings, Stri
 
     if !matches!(s.theme.as_str(), "dark" | "light" | "system") {
         s.theme = "system".to_string();
+    }
+    if !matches!(s.effects_mode.as_str(), "auto" | "on" | "off") {
+        s.effects_mode = "auto".to_string();
     }
     // "auto" or a language code (a file in src/locales: adding the file adds the language, owner 12-16), never a
     // fixed list here; an unknown but well-formed code is shown in English by the interface
@@ -307,14 +312,23 @@ mod tests {
         let mut s = DesktopSettings::default();
         s.gateway_url = "https://auth.imperal.io/".to_string();
         s.theme = "neon".to_string();
+        s.effects_mode = "turbo".to_string();
         s.default_agent_mode = "invalid".to_string();
         s.terminal_font_size = 99;
         s.editor_font_size = 4;
         let clean = sanitize_settings(s).unwrap();
         assert_eq!(clean.gateway_url, "https://auth.imperal.io");
         assert_eq!(clean.theme, "system");
+        assert_eq!(clean.effects_mode, "auto");
         assert_eq!(clean.language, "en");
         assert_eq!(clean.default_agent_mode, "default");
+
+        for (mode, expected) in [("auto", "auto"), ("on", "on"), ("off", "off"), ("bad", "auto")] {
+            let mut s = DesktopSettings::default();
+            s.effects_mode = mode.to_string();
+            let clean = sanitize_settings(s).unwrap();
+            assert_eq!(clean.effects_mode, expected, "{mode}");
+        }
 
         for (code, kept) in [("de", true), ("pt-BR", true), ("zh-Hant", true), ("auto", true), ("x", false), ("de;rm", false), ("", false)] {
             let mut s = DesktopSettings::default();

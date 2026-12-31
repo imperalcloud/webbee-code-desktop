@@ -8,19 +8,23 @@ import {
   WORKSPACE_PROJECT_GROUP_ORDER,
   WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
   WORKSPACE_SIDEBAR_SECTIONS,
+  WORKSPACE_SURFACE_SUBGROUP_ORDER,
   applyManualOrder,
   applySidebarMultiSelect,
   canAddAnyOrchestra,
   canAddOrchestraToProject,
   clampSidebarWidth,
   classifyWorkspaceChatCategory,
+  classifyWorkspaceSurfaceSubgroup,
   createDefaultWorkspaceSidebarPrefs,
   ensureProjectAndGroupOpen,
   fromWorkspaceComposerMode,
   fromWorkspaceComposerModel,
   groupChatsByCategory,
+  groupChatsBySurfaceSubgroup,
   insertIdRelative,
   makeOrderScopeKey,
+  makeSurfaceSubgroupKey,
   markItemSignatureSeen,
   matchesWorkspaceSelection,
   pruneSidebarMultiSelect,
@@ -28,11 +32,13 @@ import {
   resolveItemStatus,
   resolveWorkspaceDropPlan,
   shouldShowChatCategoryHeaders,
+  shouldShowSurfaceSubgroups,
   toWorkspaceComposerMode,
   toWorkspaceComposerModel,
   toggleProjectClosed,
   toggleProjectGroupClosed,
   toggleSectionClosed,
+  toggleSurfaceSubgroupClosed,
   updateManualOrder,
 } from '../workspaceSidebarState';
 import {
@@ -843,5 +849,125 @@ describe('workspaceSidebarState & workspaceSidebarAdapter (Projects -> unified C
       'chat:c5',
     ]);
     expect(pruneSidebarMultiSelect([], visible)).toEqual([]);
+  });
+
+  it('groups unified chats & agents into collapsible surface subgroups (Desktop, Panel, Mobile, Telegram, Terminal, Shared) and preserves shared partial project owner metadata (#99)', () => {
+    expect(WORKSPACE_SURFACE_SUBGROUP_ORDER).toEqual([
+      'desktop',
+      'panel',
+      'mobile',
+      'telegram',
+      'terminal',
+      'shared',
+    ]);
+
+    const model = buildWorkspaceSidebarModel({
+      currentUserId: 'imp_u_me',
+      projects: [],
+      conversations: [
+        makeConv({ id: 'c_desk', title: 'Desktop Chat', surface: 'desktop' }),
+        makeConv({ id: 'c_web', title: 'Panel Chat', surface: 'web-panel' }),
+        makeConv({ id: 'c_ios', title: 'iPhone Chat', surface: 'ios-phone' }),
+        makeConv({ id: 'c_tg', title: 'Telegram Chat', surface: 'telegram' }),
+        makeConv({
+          id: 'c_shared',
+          title: 'Shared Team Chat',
+          surface: 'web-panel',
+          project_id: 'proj_foreign_1',
+          project_name: 'Valentin Ops',
+          owner_id: 'imp_u_owner',
+          owner_label: 'valentin@imperal.io',
+          share_id: 'sh_conv_1',
+          access: {
+            kind: 'shared_in',
+            owner_id: 'imp_u_owner',
+            owner_label: 'valentin@imperal.io',
+            role: 'editor',
+            right: 'write',
+            share_id: 'sh_conv_1',
+            capabilities: ['read', 'write'],
+          },
+        } as unknown as ConversationInfo),
+      ],
+      localAgents: [
+        makeLocalAgent({
+          id: 'ag_local_desk',
+          title: 'Local Folder Agent',
+          project: { path: '/tmp/app', name: 'app', type: 'local' } as never,
+        }),
+      ],
+      liveAgents: [
+        {
+          id: 'cli-u1-term99',
+          session_id: 'cli-u1-term99',
+          label: 'Terminal Runner',
+          surface: 'terminal',
+          category: 'terminal',
+          state: 'idle',
+          busy: false,
+        } as RichLiveAgent,
+        {
+          id: 'ag_shared_direct',
+          session_id: 'ag_shared_direct',
+          label: 'Shared Agent',
+          surface: 'desktop',
+          category: 'shared',
+          owner_id: 'imp_u_owner',
+          owner_label: 'valentin@imperal.io',
+          state: 'idle',
+          busy: false,
+        } as RichLiveAgent,
+      ],
+      automations: [],
+      orchestraRooms: [],
+      prefs: createDefaultWorkspaceSidebarPrefs(),
+    });
+
+    const grouped = groupChatsBySurfaceSubgroup(model.chats);
+    expect(grouped.map((g) => g.surface)).toEqual([
+      'desktop',
+      'panel',
+      'mobile',
+      'telegram',
+      'terminal',
+      'shared',
+    ]);
+    expect(grouped.find((g) => g.surface === 'desktop')?.items.map((i) => i.id).sort()).toEqual([
+      'ag_local_desk',
+      'c_desk',
+    ]);
+    expect(grouped.find((g) => g.surface === 'panel')?.items.map((i) => i.id)).toEqual(['c_web']);
+    expect(grouped.find((g) => g.surface === 'mobile')?.items.map((i) => i.id)).toEqual(['c_ios']);
+    expect(grouped.find((g) => g.surface === 'telegram')?.items.map((i) => i.id)).toEqual(['c_tg']);
+    expect(grouped.find((g) => g.surface === 'terminal')?.items.map((i) => i.id)).toEqual(['cli-u1-term99']);
+    expect(grouped.find((g) => g.surface === 'shared')?.items.map((i) => i.id)).toEqual(['ag_shared_direct']);
+    expect(shouldShowSurfaceSubgroups(grouped)).toBe(true);
+
+    // Pure desktop list hides redundant subgroup header; non-desktop single group shows it
+    const onlyDesktop = groupChatsBySurfaceSubgroup(
+      grouped.find((g) => g.surface === 'desktop')!.items
+    );
+    expect(shouldShowSurfaceSubgroups(onlyDesktop)).toBe(false);
+    const onlyTelegram = groupChatsBySurfaceSubgroup(
+      grouped.find((g) => g.surface === 'telegram')!.items
+    );
+    expect(shouldShowSurfaceSubgroups(onlyTelegram)).toBe(true);
+
+    // Collapsible subgroup preference toggles cleanly per scope
+    const basePrefs = createDefaultWorkspaceSidebarPrefs();
+    const closedTelegram = toggleSurfaceSubgroupClosed(basePrefs, 'global', 'telegram');
+    const tgKey = makeSurfaceSubgroupKey('global', 'telegram');
+    expect(closedTelegram.closedSurfaceSubgroups[tgKey]).toBe(true);
+    const reopenedTelegram = toggleSurfaceSubgroupClosed(closedTelegram, 'global', 'telegram');
+    expect(reopenedTelegram.closedSurfaceSubgroups[tgKey]).toBeUndefined();
+
+    // Shared partial project carries owner metadata so shared users see owner & resolve owner_id cleanly
+    const partialProj = model.projects.find((p) => p.id === 'proj_foreign_1');
+    expect(partialProj).toBeDefined();
+    expect(partialProj?.isSharedIn).toBe(true);
+    expect(partialProj?.ownerId).toBe('imp_u_owner');
+    expect(partialProj?.ownerLabel).toBe('valentin@imperal.io');
+    expect(partialProj?.shareId).toBe('sh_conv_1');
+    expect(classifyWorkspaceSurfaceSubgroup(partialProj!.groups[0].items[0])).toBe('shared');
   });
 });

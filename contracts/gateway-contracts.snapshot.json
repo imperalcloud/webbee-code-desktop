@@ -2,12 +2,12 @@
   "schemaVersion": 2,
   "source": "imperal-auth-gateway OpenAPI + FastAPI route_registry + AST response/SSE/WS contracts",
   "stats": {
-    "normalizedRoutes": 454,
-    "openapiPaths": 450,
-    "registryEntries": 540,
+    "normalizedRoutes": 458,
+    "openapiPaths": 454,
+    "registryEntries": 546,
     "doorTypes": {
-      "rest": 447,
-      "sse": 6,
+      "rest": 450,
+      "sse": 7,
       "websocket": 1
     },
     "operationsWithResponseSchema": 343
@@ -8436,6 +8436,42 @@
         }
       }
     },
+    "/v1/extensions/{param}/batch/stream": {
+      "path": "/v1/extensions/{app_id}/batch/stream",
+      "doorType": "sse",
+      "methods": [
+        "POST"
+      ],
+      "deps": [],
+      "operations": {
+        "POST": {
+          "requestBody": {
+            "required": [
+              "calls",
+              "user_id"
+            ],
+            "properties": [
+              "calls",
+              "tenant_id",
+              "user_id"
+            ],
+            "additionalProperties": false,
+            "strict": false
+          },
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "sse"
+        }
+      }
+    },
     "/v1/extensions/{param}/call": {
       "path": "/v1/extensions/{app_id}/call",
       "doorType": "rest",
@@ -9752,6 +9788,117 @@
         }
       }
     },
+    "/v1/internal/billing/plans": {
+      "path": "/v1/internal/billing/plans",
+      "doorType": "rest",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "deps": [],
+      "operations": {
+        "GET": {
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        },
+        "POST": {
+          "requestBody": {
+            "required": [
+              "name"
+            ],
+            "properties": [
+              "balance_cap",
+              "credits_rollover",
+              "discount_3yr",
+              "discount_annual",
+              "display_name",
+              "features",
+              "included_tokens",
+              "interval",
+              "is_active",
+              "is_public",
+              "limits",
+              "name",
+              "price",
+              "sort_order",
+              "storage_bytes",
+              "storage_label",
+              "topup_rate",
+              "trial_days"
+            ],
+            "additionalProperties": false,
+            "strict": false
+          },
+          "responseCodes": [
+            "201",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
+    "/v1/internal/billing/plans/{param}": {
+      "path": "/v1/internal/billing/plans/{plan_id}",
+      "doorType": "rest",
+      "methods": [
+        "PUT"
+      ],
+      "deps": [],
+      "operations": {
+        "PUT": {
+          "requestBody": {
+            "required": [],
+            "properties": [
+              "balance_cap",
+              "credits_rollover",
+              "discount_3yr",
+              "discount_annual",
+              "display_name",
+              "features",
+              "included_tokens",
+              "interval",
+              "is_active",
+              "is_public",
+              "limits",
+              "price",
+              "sort_order",
+              "storage_bytes",
+              "storage_label",
+              "topup_rate",
+              "trial_days"
+            ],
+            "additionalProperties": false,
+            "strict": false
+          },
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
     "/v1/internal/billing/platform-fees": {
       "path": "/v1/internal/billing/platform-fees",
       "doorType": "rest",
@@ -9799,6 +9946,54 @@
               "action",
               "byollm"
             ],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        }
+      }
+    },
+    "/v1/internal/billing/policy": {
+      "path": "/v1/internal/billing/policy",
+      "doorType": "rest",
+      "methods": [
+        "GET",
+        "PUT"
+      ],
+      "deps": [],
+      "operations": {
+        "GET": {
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
+            "contentTypes": [
+              "application/json"
+            ]
+          },
+          "doorType": "rest"
+        },
+        "PUT": {
+          "requestBody": {
+            "required": [],
+            "properties": [
+              "requires_plan",
+              "starter_grant_tokens",
+              "starter_unlock_requires_card",
+              "topup_credits_rollover"
+            ],
+            "additionalProperties": false,
+            "strict": false
+          },
+          "responseCodes": [
+            "200",
+            "422"
+          ],
+          "responseSchema": {
+            "properties": [],
             "contentTypes": [
               "application/json"
             ]

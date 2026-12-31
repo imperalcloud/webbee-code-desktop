@@ -1,6 +1,14 @@
 import type { ExtensionApp, ExtensionPanelSlotConfig, ExtensionUiManifest, MarketplaceToolInfo } from '@imperal/ui-kit/work';
+import { extractDeclarativeUiNode } from '@imperal/ui-kit/shell';
 import { api } from './api';
+import { buildBillingDashboardParams } from './billingPayments';
 import { invokeCommand, isTauriRuntime } from './bridge';
+import {
+  extractBatchCallResponses,
+  getCachedExtPanel,
+  runDeduplicatedExtPrefetch,
+  setCachedExtPanel,
+} from './extPanelCache';
 
 export interface ExtensionRuntimeMeta {
   app_id: string;
@@ -235,4 +243,80 @@ export function extractActionRedirectUrl(res: Record<string, unknown> | null | u
     }
   }
   return null;
+}
+
+/**
+ * Warms the SWR extension panel cache in the background (e.g. on rail icon hover/focus)
+ * using a single batched Gateway call so clicking the extension renders in 0 ms.
+ */
+export function prefetchExtensionApp(
+  appId: string,
+  apps: ExtensionApp[] = [],
+  opts?: { userId?: string | null; ownerId?: string | null }
+): Promise<void> {
+  const cleanId = appId.trim();
+  if (!cleanId) return Promise.resolve();
+  const ownerId = opts?.ownerId ?? opts?.userId ?? null;
+  const dedupKey = `${ownerId || 'anon'}::${cleanId.toLowerCase()}`;
+  return runDeduplicatedExtPrefetch(dedupKey, async () => {
+    const meta = await resolveExtensionRuntimeMeta(cleanId, apps);
+    const resolved = resolveExtensionPanels(cleanId, meta?.ui);
+    const calls: Array<{ function: string; params: Record<string, unknown> }> = [];
+    if (resolved.left) {
+      const hit = getCachedExtPanel(cleanId, resolved.left.fnName, {}, { ownerId });
+      if (!hit?.fresh) {
+        calls.push({ function: resolved.left.fnName, params: {} });
+      }
+    }
+    const primary =
+      resolved.center || resolved.overlay || (!resolved.left && resolved.right ? resolved.right : undefined);
+    if (primary) {
+      const primaryParams =
+        cleanId.toLowerCase() === 'billing' && primary.fnName === '__panel__dashboard'
+          ? buildBillingDashboardParams()
+          : {};
+      const hit = getCachedExtPanel(cleanId, primary.fnName, primaryParams, { ownerId });
+      if (!hit?.fresh) {
+        calls.push({ function: primary.fnName, params: primaryParams });
+      }
+    }
+    if (calls.length === 0) return;
+
+    if (calls.length > 1) {
+      const raw = isTauriRuntime()
+        ? await invokeCommand<unknown>('call_extension_batch', {
+            app_id: cleanId,
+            calls,
+          })
+        : await api.callExtensionBatch(cleanId, calls, opts?.userId || undefined, { silent: true });
+      const responses = extractBatchCallResponses(raw, calls.length);
+      if (responses) {
+        for (let i = 0; i < calls.length; i += 1) {
+          const ui = extractDeclarativeUiNode(responses[i]);
+          if (ui) {
+            setCachedExtPanel(cleanId, calls[i].function, calls[i].params, ui, { ownerId });
+          }
+        }
+        return;
+      }
+    }
+
+    await Promise.all(
+      calls.map(async (c) => {
+        const res = (isTauriRuntime()
+          ? await invokeCommand<Record<string, unknown>>('call_extension_action', {
+              app_id: cleanId,
+              function: c.function,
+              params: c.params,
+            })
+          : await api.callExtension(cleanId, c.function, c.params, opts?.userId || undefined, {
+              silent: true,
+            })) as Record<string, unknown>;
+        const ui = extractDeclarativeUiNode(res);
+        if (ui) {
+          setCachedExtPanel(cleanId, c.function, c.params, ui, { ownerId });
+        }
+      })
+    );
+  });
 }

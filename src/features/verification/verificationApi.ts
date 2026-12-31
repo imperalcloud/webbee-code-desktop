@@ -781,12 +781,60 @@ export function mergeLiveAgentUsage(
   };
 }
 
+/**
+ * Detects plan / todo checklist lines (e.g. `1. ...`, `[ ] ...`, `[x] ...`, `Step 2/5: ...`,
+ * `Plan: ...`, `#97 ...`) so Home/Hub cards stream real live agent thoughts instead of plan items.
+ */
+export function isPlanOrChecklistLine(text: string | null | undefined): boolean {
+  if (typeof text !== 'string') return false;
+  const trimmed = text.replace(/\s+/g, ' ').trim();
+  if (!trimmed) return false;
+  return (
+    /^(?:[-*•]\s*)?\[[ xX✓✔~]\]\s+/.test(trimmed) ||
+    /^(?:step|шаг|этап|пункт)\s*\d+(?:\s*[/изof]+\s*\d+)?\s*[:.\-–]/i.test(trimmed) ||
+    /^(?:plan|todo|checklist|план|задача|список задач)\s*[:\-–]/i.test(trimmed) ||
+    /^(?:#\d+\s*[:.\-–]|\d+[.)]\s+(?:verify|check|fix|add|update|implement|refactor|run|test|проверить|исправить|добавить|обновить|сделать|запустить))/i.test(
+      trimmed
+    )
+  );
+}
+
+/**
+ * Canonical SSoT extractor for an agent's live thought stream across Home, Hub, and Steering Bar.
+ * Strictly prioritizes real live thoughts (`live_activity.current_thought` / `thought` / `thinking` /
+ * `reasoning`) and rejects checklist/plan items so cards never show plan bullets instead of thoughts.
+ */
+export function extractLiveAgentThought(
+  agent: Pick<RichLiveAgent, 'live_activity' | 'current_activity' | 'step' | 'summary'> | null | undefined
+): string | undefined {
+  if (!agent) return undefined;
+  const la = agent.live_activity as Record<string, unknown> | undefined;
+  const explicitCandidates = [
+    asString(la?.current_thought),
+    asString(la?.thought),
+    asString(la?.thinking),
+    asString(la?.reasoning),
+    asString(la?.reasoning_summary),
+  ];
+  for (const cand of explicitCandidates) {
+    if (cand && !isPlanOrChecklistLine(cand)) {
+      return cand;
+    }
+  }
+  const activity = asString(agent.current_activity);
+  if (activity && !isPlanOrChecklistLine(activity)) {
+    return activity;
+  }
+  return undefined;
+}
+
 export function parseLiveAgentActivity(obj: Record<string, unknown>): RichLiveAgent['live_activity'] | undefined {
-  const raw =
+  const nested =
     obj.live_activity && typeof obj.live_activity === 'object' && !Array.isArray(obj.live_activity)
       ? (obj.live_activity as Record<string, unknown>)
       : null;
-  if (!raw) return undefined;
+  const raw: Record<string, unknown> = nested ? { ...obj, ...nested } : obj;
+
   const pqRaw =
     raw.pending_question && typeof raw.pending_question === 'object' && !Array.isArray(raw.pending_question)
       ? (raw.pending_question as Record<string, unknown>)
@@ -809,8 +857,8 @@ export function parseLiveAgentActivity(obj: Record<string, unknown>): RichLiveAg
           ? { req_id: asString(pqRaw.req_id) ?? asString(pqRaw.confirmation_id) }
           : {}),
         ...(asString(pqRaw.kind) ? { kind: asString(pqRaw.kind) } : {}),
-        ...(asString(pqRaw.question) ?? asString(pqRaw.text)
-          ? { question: asString(pqRaw.question) ?? asString(pqRaw.text) }
+        ...(asString(pqRaw.question) ?? asString(pqRaw.text) ?? asString(pqRaw.prompt)
+          ? { question: asString(pqRaw.question) ?? asString(pqRaw.text) ?? asString(pqRaw.prompt) }
           : {}),
         ...(asString(pqRaw.summary) ? { summary: asString(pqRaw.summary) } : {}),
         ...(pqOptions.length > 0 ? { options: pqOptions } : {}),
@@ -818,16 +866,39 @@ export function parseLiveAgentActivity(obj: Record<string, unknown>): RichLiveAg
     : raw.pending_question === null
       ? null
       : undefined;
+
+  const rawThought =
+    asString(raw.current_thought) ??
+    asString(raw.thought) ??
+    asString(raw.thinking) ??
+    asString(raw.reasoning) ??
+    asString(raw.reasoning_summary) ??
+    asString(raw.last_thought);
+  const current_thought = rawThought && !isPlanOrChecklistLine(rawThought) ? rawThought : undefined;
+  const current_tool =
+    asString(raw.current_tool) ??
+    (nested ? asString(raw.tool) ?? asString(raw.tool_name) : undefined);
+  const current_tool_summary =
+    asString(raw.current_tool_summary) ?? (nested ? asString(raw.tool_summary) : undefined);
+  const last_git = asString(raw.last_git);
+  const last_reply = asString(raw.last_reply);
+  const updated_at =
+    nested && (typeof nested.updated_at === 'string' || typeof nested.updated_at === 'number')
+      ? nested.updated_at
+      : !nested &&
+          (current_thought || current_tool || pending_question !== undefined) &&
+          (typeof obj.updated_at === 'string' || typeof obj.updated_at === 'number')
+        ? obj.updated_at
+        : undefined;
+
   const out: NonNullable<RichLiveAgent['live_activity']> = {
-    ...(asString(raw.current_thought) ? { current_thought: asString(raw.current_thought) } : {}),
-    ...(asString(raw.current_tool) ? { current_tool: asString(raw.current_tool) } : {}),
-    ...(asString(raw.current_tool_summary) ? { current_tool_summary: asString(raw.current_tool_summary) } : {}),
-    ...(asString(raw.last_git) ? { last_git: asString(raw.last_git) } : {}),
+    ...(current_thought ? { current_thought } : {}),
+    ...(current_tool ? { current_tool } : {}),
+    ...(current_tool_summary ? { current_tool_summary } : {}),
+    ...(last_git ? { last_git } : {}),
     ...(pending_question !== undefined ? { pending_question } : {}),
-    ...(asString(raw.last_reply) ? { last_reply: asString(raw.last_reply) } : {}),
-    ...(typeof raw.updated_at === 'string' || typeof raw.updated_at === 'number'
-      ? { updated_at: raw.updated_at }
-      : {}),
+    ...(last_reply ? { last_reply } : {}),
+    ...(updated_at !== undefined ? { updated_at } : {}),
   };
   return Object.keys(out).length > 0 ? out : undefined;
 }

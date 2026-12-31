@@ -17,10 +17,14 @@ import {
   Users,
   Zap,
 } from 'lucide-react';
-import { IdChip, formatUnixRelative, type ConfirmationGate, type DecisionRequestOptions, type GateDecision } from '@imperal/ui-kit/work';
+import { IdChip, formatUnixRelative, gateOptions, type ConfirmationGate, type DecisionRequestOptions, type GateDecision } from '@imperal/ui-kit/work';
 import { Button } from '@imperal/ui-kit/controls';
 import { AgentReplyBox, pokeAgent } from './AgentReplyBox';
 import { matchPendingGateForAgent } from '../lib/remoteAgentSteering';
+import {
+  extractLiveAgentThought,
+  isPlanOrChecklistLine,
+} from '../features/verification/verificationApi';
 import {
   formatAgentAccessSummary,
   type LiveAgentCategory,
@@ -151,7 +155,47 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
 
   const meta = getAgentStateMeta(agent.state);
   const title = agent.name || agent.title || agent.id;
-  const subtitle = agent.current_activity || agent.step || agent.summary || agent.task || '';
+  const rawConsent = (agent.pending_consent ??
+    (agent as unknown as Record<string, unknown>).pending_consent) as
+    | Record<string, unknown>
+    | null
+    | undefined;
+  const matchedGate = matchPendingGateForAgent(agent.id, pendingConfirmations, rawConsent);
+  const pq = agent.live_activity?.pending_question;
+  const gateParams =
+    matchedGate?.params && typeof matchedGate.params === 'object'
+      ? (matchedGate.params as Record<string, unknown>)
+      : undefined;
+  const explicitQuestion = (
+    pq?.question ||
+    pq?.summary ||
+    (typeof gateParams?.question === 'string' ? gateParams.question : '') ||
+    matchedGate?.summary ||
+    (typeof gateParams?.summary === 'string' ? gateParams.summary : '') ||
+    agent.question ||
+    (typeof rawConsent?.question === 'string' ? rawConsent.question : '') ||
+    (typeof rawConsent?.prompt === 'string' ? rawConsent.prompt : '') ||
+    (typeof rawConsent?.summary === 'string' ? rawConsent.summary : '') ||
+    agent.need ||
+    ''
+  ).trim();
+  const questionOptions =
+    Array.isArray(pq?.options) && pq.options.length > 0
+      ? pq.options
+      : Array.isArray(agent.options) && agent.options.length > 0
+        ? agent.options
+        : matchedGate
+          ? gateOptions(matchedGate)
+          : [];
+  const liveThought = extractLiveAgentThought(agent);
+  const fallbackSummary =
+    (agent.summary && !isPlanOrChecklistLine(agent.summary) ? agent.summary : '') ||
+    (agent.task && !isPlanOrChecklistLine(agent.task) ? agent.task : '');
+  const subtitleRaw = (liveThought || fallbackSummary).trim();
+  const subtitle =
+    subtitleRaw && (!explicitQuestion || !explicitQuestion.includes(subtitleRaw))
+      ? subtitleRaw
+      : '';
   const projectLabel = agent.projectInfo?.name || agent.project || agent.device?.repo_key || '';
   const roomName = agent.tandem?.room_name || agent.roomName || '';
   const roomGoal = agent.tandem?.goal || '';
@@ -362,10 +406,15 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
           </div>
         )}
 
-        {agent.need && (
-          <div className="live-need-box px-2 py-1 text-2xs text-warning flex items-start gap-1.5">
+        {(explicitQuestion || matchedGate) && (
+          <div
+            data-testid={`live-agent-question-${agent.id}`}
+            className="live-need-box px-2 py-1.5 text-2xs text-warning flex items-start gap-1.5"
+          >
             <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
-            <span className="leading-snug">{agent.need}</span>
+            <span className="leading-snug break-words whitespace-pre-wrap">
+              {explicitQuestion || matchedGate?.action || tx('unifiedSessionsHub.needs_you')}
+            </span>
           </div>
         )}
 
@@ -442,14 +491,9 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
           )}
 
           {canReply && (() => {
-            const rawConsent = (agent as unknown as Record<string, unknown>).pending_consent as
-              | Record<string, unknown>
-              | null
-              | undefined;
-            const matchedGate = matchPendingGateForAgent(agent.id, pendingConfirmations, rawConsent);
             const waitingFor = matchedGate
               ? ('you' as const)
-              : agent.state === 'wait'
+              : agent.state === 'wait' || Boolean(explicitQuestion)
                 ? ('other_or_reply' as const)
                 : null;
             return (
@@ -459,7 +503,8 @@ export const LiveAgentCard: React.FC<LiveAgentCardProps> = ({
                 projectId={agentProjectId}
                 canPoke={canReply || canPoke}
                 canApprove={canApprove}
-                question={agent.need || undefined}
+                question={explicitQuestion || undefined}
+                options={questionOptions.length > 0 ? questionOptions : undefined}
                 pendingGate={matchedGate}
                 waitingFor={waitingFor}
                 onDecide={onDecideConfirmation}

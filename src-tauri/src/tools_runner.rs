@@ -125,6 +125,7 @@ pub(crate) fn is_pure_local_tool(tool: &str) -> bool {
             | "job_start"
             | "job_status"
             | "job_cancel"
+            | "held"
             | "intel_sync_local"
     )
 }
@@ -1343,6 +1344,38 @@ async fn all_runners() -> Vec<Arc<Runner>> {
     state().lock().await.runners.values().filter(|r| r.alive.load(Ordering::SeqCst)).cloned().collect()
 }
 
+/// Enrich a raw `{command, started}` held item from `tools-serve` with `req_id` and `session_id`
+/// so Desktop panes (`LocalAgentPane`, `LocalTasksPanel`) can route `⌘⇧B` / `sendToBackground` to the exact session.
+pub(crate) fn enrich_held_item(item: &Value, requested_sid: &str, matched: Option<(String, String)>) -> Option<Value> {
+    let mut obj = item.as_object()?.clone();
+    let existing_sid = obj
+        .get("session_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let (matched_req, matched_sid) = matched.unwrap_or_default();
+    let resolved_sid = if !existing_sid.is_empty() {
+        existing_sid
+    } else if !matched_sid.is_empty() {
+        matched_sid
+    } else if !requested_sid.trim().is_empty() {
+        requested_sid.trim().to_string()
+    } else {
+        String::new()
+    };
+    if !requested_sid.trim().is_empty() && !resolved_sid.is_empty() && resolved_sid != requested_sid.trim() {
+        return None;
+    }
+    if !resolved_sid.is_empty() {
+        obj.insert("session_id".to_string(), Value::String(resolved_sid));
+    }
+    if !matched_req.is_empty() && obj.get("req_id").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+        obj.insert("req_id".to_string(), Value::String(matched_req));
+    }
+    Some(Value::Object(obj))
+}
+
 /// The commands the agents wait for now (Ctrl+Shift+B sends them to the background)
 #[tauri::command(rename_all = "snake_case")]
 pub async fn agent_held(session_id: Option<String>) -> Vec<Value> {
@@ -1351,7 +1384,13 @@ pub async fn agent_held(session_id: Option<String>) -> Vec<Value> {
     for r in all_runners().await {
         let Ok(access) = local_access(&r.gateway, "held").await else { continue };
         if let Some(list) = ask(&r, json!({ "held": sid, "token": access })).await.as_array() {
-            out.extend(list.iter().cloned());
+            for item in list {
+                let cmd = item.get("command").and_then(|v| v.as_str()).unwrap_or("");
+                let matched = crate::jobs::match_held_session(cmd);
+                if let Some(enriched) = enrich_held_item(item, &sid, matched) {
+                    out.push(enriched);
+                }
+            }
         }
     }
     out

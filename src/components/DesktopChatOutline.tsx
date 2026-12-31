@@ -176,6 +176,7 @@ export const DesktopChatOutline: React.FC<DesktopChatOutlineProps> = ({
       openLabel={tx('workspace.outline.expand')}
       closeLabel={tx('workspace.outline.collapse')}
       ariaLabel={tx('workspace.outline.aria_nav')}
+      topOffset="calc(var(--ws4173-topbar-h, 54px) + 8px)"
       data-testid="ws-4173-chat-outline"
     />
   );

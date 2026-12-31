@@ -20,7 +20,7 @@ import {
 } from '@imperal/ui-kit';
 import { api } from '../../lib/api';
 import { DEFAULT_PANEL_URL } from '../../lib/imperalConfig';
-import { invokeCommand, isTauriRuntime, openExternalUrl } from '../../lib/bridge';
+import { invokeCommand, isTauriRuntime, listenEvent, openExternalUrl } from '../../lib/bridge';
 import {
   extractActionRedirectUrl,
   resolveExtensionPanels,
@@ -33,15 +33,22 @@ import {
   getCachedExtPanel,
   invalidateExtPanelCache,
   mergeDeclarativeActionParams,
+  normalizeExtensionBatchStreamFrame,
   resolveSlotSkeletonHint,
   setCachedExtPanel,
   setExtPanelCacheOwner,
   uploadDeclarativeFiles,
 } from '../../lib/extPanelCache';
 import {
+  DEFAULT_BILLING_SECTION,
+  WEBBEE_OPEN_BILLING_EVENT,
+  buildBillingDashboardParams,
+  consumePendingBillingSection,
   executeDesktopBillingCheckout,
   executeDesktopBillingTopUp,
   isBillingClientPaymentAction,
+  normalizeBillingSection,
+  type BillingDashboardSection,
 } from '../../lib/billingPayments';
 import { beginGlobalLoading } from '../../lib/globalLoading';
 import { buildExtensionFileTransferParams, normalizeFileRef } from '../../lib/files';
@@ -123,11 +130,12 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
   const [leftOpen, setLeftOpen] = useState(true);
 
   const [loading, setLoading] = useState(true);
+  const [streamingCenter, setStreamingCenter] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [rightLoading, setRightLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [billingSection, setBillingSection] = useState<'account' | 'invoices' | 'analytics'>('account');
+  const [billingSection, setBillingSection] = useState<BillingDashboardSection>(DEFAULT_BILLING_SECTION);
   const [liveWallet, setLiveWallet] = useState<{
     balance?: number;
     plan?: string;
@@ -143,7 +151,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
 
   const lastCenterCallRef = useRef<LastPanelCall>({
     fn: appId === 'billing' ? '__panel__dashboard' : '__panel__center',
-    params: appId === 'billing' ? { section: 'account' } : {},
+    params: appId === 'billing' ? buildBillingDashboardParams(DEFAULT_BILLING_SECTION) : {},
   });
   const lastLeftCallRef = useRef<LastPanelCall | null>(null);
   const loadSeqRef = useRef(0);
@@ -234,6 +242,55 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
     [appId, userId]
   );
 
+  const callExtensionBatchStreamRaw = useCallback(
+    async (
+      calls: Array<{ function: string; params: Record<string, unknown> }>,
+      onFrame: (frame: NonNullable<ReturnType<typeof normalizeExtensionBatchStreamFrame>>) => void,
+      opts?: { silent?: boolean }
+    ): Promise<boolean> => {
+      if (calls.length === 0) return true;
+      const endLoading = opts?.silent ? () => {} : beginGlobalLoading();
+      let receivedAny = false;
+      let fallbackIdx = 0;
+      const dispatchRaw = (rawFrame: Record<string, unknown>) => {
+        const frame = normalizeExtensionBatchStreamFrame(rawFrame, fallbackIdx);
+        if (!frame) return;
+        fallbackIdx += 1;
+        receivedAny = true;
+        onFrame(frame);
+      };
+      try {
+        if (isTauriRuntime()) {
+          const streamId = `ext_stream_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+          const unlisten = await listenEvent<{ stream_id?: string; frame?: Record<string, unknown> }>(
+            'ext_batch_stream_frame',
+            (payload) => {
+              if (payload?.stream_id !== streamId || !payload.frame) return;
+              dispatchRaw(payload.frame);
+            }
+          );
+          try {
+            await invokeCommand<unknown>('call_extension_batch_stream', {
+              stream_id: streamId,
+              app_id: appId,
+              calls,
+            });
+            return receivedAny;
+          } finally {
+            unlisten();
+          }
+        }
+        await api.callExtensionBatchStream(appId, calls, dispatchRaw, userId, { silent: true });
+        return receivedAny;
+      } catch {
+        return receivedAny;
+      } finally {
+        endLoading();
+      }
+    },
+    [appId, userId]
+  );
+
   const refreshBillingWallet = useCallback(async () => {
     if (appId !== 'billing' || isPreviewRuntime()) return;
     try {
@@ -300,11 +357,14 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
       invalidateExtPanelCache(appId, cacheOwnerId);
     }
 
+    const initialBillingSection: BillingDashboardSection =
+      appId === 'billing' ? consumePendingBillingSection() : DEFAULT_BILLING_SECTION;
     setError(null);
     setNotice(null);
     setRightUi(null);
     setRightOpen(false);
-    setBillingSection('account');
+    setStreamingCenter(false);
+    setBillingSection(initialBillingSection);
 
     if (isPreviewRuntime()) {
       setLeftUi(null);
@@ -335,7 +395,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
       (!optimisticPanels.left && optimisticPanels.right ? optimisticPanels.right : undefined);
     const optimisticPrimaryParams =
       appId === 'billing' && optimisticPrimary?.fnName === '__panel__dashboard'
-        ? { section: 'account' }
+        ? buildBillingDashboardParams(initialBillingSection)
         : {};
     const optimisticLeftHit =
       !bypassCache && optimisticPanels.left
@@ -414,7 +474,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
           const primaryFn = primarySlot.fnName;
           const primaryParams =
             appId === 'billing' && primaryFn === '__panel__dashboard'
-              ? { section: 'account' }
+              ? buildBillingDashboardParams(initialBillingSection)
               : {};
           lastCenterCallRef.current = { fn: primaryFn, params: primaryParams };
           targets.push({
@@ -470,25 +530,57 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
           }
         };
 
-        // Prefer single-roundtrip Gateway POST /v1/extensions/{app_id}/batch when fetching 2+ slots
-        let batchHandled = false;
+        // Prefer progressive NDJSON Gateway POST /v1/extensions/{app_id}/batch/stream for 2+ slots
+        // so fast slots (e.g. sidebar) render immediately while slower slots stream in.
+        const handledIndices = new Set<number>();
         if (toFetch.length > 1) {
-          const batchRes = await callExtensionBatchRaw(
+          const primaryUnloaded = toFetch.some((t) => t.slot === 'primary' && !t.cached);
+          if (primaryUnloaded) {
+            setStreamingCenter(true);
+          }
+          await callExtensionBatchStreamRaw(
             toFetch.map((t) => ({ function: t.fnName, params: t.params })),
+            (frame) => {
+              if (loadSeqRef.current !== seq) return;
+              const idx =
+                frame.index >= 0 && frame.index < toFetch.length
+                  ? frame.index
+                  : frame.function
+                    ? toFetch.findIndex((t, i) => !handledIndices.has(i) && t.fnName === frame.function)
+                    : -1;
+              if (idx < 0 || handledIndices.has(idx)) return;
+              handledIndices.add(idx);
+              const target = toFetch[idx];
+              applySlotResponse(target, frame.result);
+              if (target.slot === 'primary') {
+                setStreamingCenter(false);
+              }
+              setLoading(false);
+            },
             { silent: silentRevalidate }
           );
           if (loadSeqRef.current !== seq) return;
-          if (batchRes && batchRes.length === toFetch.length) {
+        }
+
+        const remaining = toFetch.filter((_, i) => !handledIndices.has(i));
+        let batchHandled = remaining.length === 0;
+        if (remaining.length > 1) {
+          const batchRes = await callExtensionBatchRaw(
+            remaining.map((t) => ({ function: t.fnName, params: t.params })),
+            { silent: silentRevalidate }
+          );
+          if (loadSeqRef.current !== seq) return;
+          if (batchRes && batchRes.length === remaining.length) {
             batchHandled = true;
-            for (let i = 0; i < toFetch.length; i += 1) {
-              applySlotResponse(toFetch[i], batchRes[i]);
+            for (let i = 0; i < remaining.length; i += 1) {
+              applySlotResponse(remaining[i], batchRes[i]);
             }
           }
         }
 
-        if (!batchHandled) {
+        if (!batchHandled && remaining.length > 0) {
           await Promise.all(
-            toFetch.map((target) =>
+            remaining.map((target) =>
               callExtensionRaw(target.fnName, target.params, { silent: Boolean(target.cached) })
                 .then((res) => applySlotResponse(target, res))
                 .catch((err) => {
@@ -498,6 +590,9 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
           );
         }
 
+        if (loadSeqRef.current === seq) {
+          setStreamingCenter(false);
+        }
         if (loadSeqRef.current === seq && !loadedAnyUi && lastErr) {
           setError(lastErr);
         }
@@ -534,11 +629,21 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
     } finally {
       if (loadSeqRef.current === seq) {
         setLoading(false);
+        setStreamingCenter(false);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- appMeta and title are read through refs; appUiKey says
     // when the app really changed
-  }, [appId, appUiKey, cacheOwnerId, callExtensionBatchRaw, callExtensionRaw, locale, refreshBillingWallet]);
+  }, [
+    appId,
+    appUiKey,
+    cacheOwnerId,
+    callExtensionBatchRaw,
+    callExtensionBatchStreamRaw,
+    callExtensionRaw,
+    locale,
+    refreshBillingWallet,
+  ]);
 
   useEffect(() => {
     void loadInitialView();
@@ -642,12 +747,9 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         if (
           appId === 'billing' &&
           fnName === '__panel__dashboard' &&
-          typeof params.section === 'string' &&
-          (params.section === 'account' ||
-            params.section === 'invoices' ||
-            params.section === 'analytics')
+          typeof params.section === 'string'
         ) {
-          setBillingSection(params.section);
+          setBillingSection(normalizeBillingSection(params.section));
         }
 
         const slot = classifyTargetSlot(fnName);
@@ -865,6 +967,19 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
     [invokeAction]
   );
 
+  useEffect(() => {
+    if (appId !== 'billing' || typeof window === 'undefined') return;
+    const onOpenBilling = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ section?: string }>).detail;
+      const targetSection = normalizeBillingSection(detail?.section);
+      consumePendingBillingSection();
+      setBillingSection(targetSection);
+      void invokeAction('__panel__dashboard', buildBillingDashboardParams(targetSection));
+    };
+    window.addEventListener(WEBBEE_OPEN_BILLING_EVENT, onOpenBilling);
+    return () => window.removeEventListener(WEBBEE_OPEN_BILLING_EVENT, onOpenBilling);
+  }, [appId, invokeAction]);
+
   const walletBalance = liveWallet?.balance ?? shell?.wallet?.balance ?? shell?.user.balance_tokens ?? shell?.user.balance;
   const walletPlan = liveWallet?.plan ?? shell?.wallet?.plan ?? shell?.user.plan;
   const hasSplitSidebar = Boolean(leftUi && (panels.center || panels.overlay));
@@ -931,17 +1046,18 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         <div className="flex items-center gap-2 shrink-0">
           {appId === 'billing' && (
             <div className="hidden md:flex">
-              <SegmentedControl<'account' | 'invoices' | 'analytics'>
+              <SegmentedControl<BillingDashboardSection>
                 size="xs"
                 options={[
-                  { value: 'account', label: tx('extAppView.overview_plan') },
+                  { value: 'topup', label: tx('extAppView.buy_credits') },
+                  { value: 'plan', label: tx('extAppView.overview_plan') },
                   { value: 'invoices', label: tx('extAppView.invoices') },
                   { value: 'analytics', label: tx('extAppView.analytics') },
                 ]}
                 value={billingSection}
                 onValueChange={(sec) => {
                   setBillingSection(sec);
-                  void invokeAction('__panel__dashboard', { section: sec });
+                  void invokeAction('__panel__dashboard', buildBillingDashboardParams(sec));
                 }}
               />
             </div>
@@ -1008,7 +1124,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
               />
             )}
 
-            {loading ? (
+            {loading || (streamingCenter && !centerUi) ? (
               <div className="surface border p-5" data-testid="ext-app-loading-skeleton">
                 <ViewSkeleton
                   hint={resolveSlotSkeletonHint(appId, 'center', lastCenterCallRef.current.params)}

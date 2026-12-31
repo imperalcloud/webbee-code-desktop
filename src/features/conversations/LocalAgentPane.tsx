@@ -31,6 +31,20 @@ import {
   type SessionUsageFallback,
 } from '../../lib/sessionMetrics';
 import { agentCloudId } from './agentSessionsStore';
+import {
+  clearChatDraft,
+  getChatDraft,
+  saveChatDraft,
+  type ChatDraftEntry,
+} from '../../lib/chatDrafts';
+import {
+  addPinnedExcerpt,
+  getChatPinsRevision,
+  getPinnedExcerpts,
+  getPinnedMessageIds,
+  subscribeChatPins,
+  togglePinnedMessage,
+} from '../../lib/chatPins';
 import { enqueueLocalMutation, getLocalMutationOwner } from '../../lib/localFirstSync';
 import {
   applyComposerModeChange,
@@ -43,7 +57,14 @@ import {
 } from '../../lib/composerSync';
 import { useExclusivePopover } from '@imperal/ui-kit/work';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { sendToBackground, sinceText, useLocalWork } from '../../lib/localJobs';
+import {
+  cancelJob,
+  filterHeldForSession,
+  filterJobsForSession,
+  sendToBackground,
+  sinceText,
+  useLocalWork,
+} from '../../lib/localJobs';
 import { KeyCaps } from '@imperal/ui-kit/shell';
 import { requestOpenAgent } from '../../lib/openAgentRequest';
 import { RemoteControlModal } from '../../components/RemoteControlModal';
@@ -100,8 +121,26 @@ import {
   withDayLine,
 } from './chatFeed';
 import { isAgentMessage } from '@imperal/ui-kit/work';
-import { invokeCommand } from '../../lib/bridge';
-import { uploadFileToBus } from '../../lib/files';
+import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
+import { listBusFiles, uploadFileToBus, type FileRef } from '../../lib/files';
+import {
+  collectDesktopChatFiles,
+  type DesktopFileItem,
+  type LocalWorkspaceDirEntry,
+} from '../../lib/chatFilesPanel';
+import {
+  ensureDesktopBrowserEventBridge,
+  getDesktopBrowserState,
+  subscribeDesktopBrowser,
+  syncAgentBrowserFromActivities,
+} from '../../lib/desktopBrowser';
+import {
+  buildImageRevisePrompt,
+  extractChatInlineImages,
+  type ChatInlineImageItem,
+} from '../../lib/chatImages';
+import { ChatInlineImages } from '../../components/ChatInlineImages';
+import { DesktopFileViewerModal } from '../../components/DesktopFileViewerModal';
 import {
   ORCHESTRA_ROLES,
   OrchestraRoomError,
@@ -182,8 +221,29 @@ export interface LocalAgentPaneProps {
 
 const MODE_ORDER: AgentMode[] = ['default', 'plan', 'autopilot'];
 
-/** Each agent keeps its own unsent text (owner 12-13: a line typed for one agent appeared in every other one). */
-const agentDrafts = new Map<string, string>();
+type LocalAgentAttachmentDraft = UnifiedComposerAttachment & { textContent?: string; rawFile?: File };
+
+function restoreAgentAttachmentsFromDraft(
+  entry: ChatDraftEntry<LocalAgentAttachmentDraft> | null
+): LocalAgentAttachmentDraft[] {
+  if (!entry) return [];
+  if (Array.isArray(entry.runtimeAttachments) && entry.runtimeAttachments.length > 0) {
+    return entry.runtimeAttachments;
+  }
+  return entry.attachments
+    .filter((a) => Boolean(a.file_id || a.textContent || a.status === 'ready'))
+    .map((a) => ({
+      id: a.id,
+      name: a.name,
+      size: a.size ?? 0,
+      mimeType: a.mime_type,
+      status: a.file_id || a.textContent ? 'ready' : a.status === 'ready' ? 'ready' : 'error',
+      progress: a.file_id || a.textContent ? 100 : 0,
+      fileId: a.file_id,
+      error: a.error,
+      textContent: a.textContent,
+    }));
+}
 
 export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   session,
@@ -225,21 +285,41 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const { t, locale } = useI18n();
   const wsLayout = useOptionalWorkspaceLayout();
 
-  const [prompt, setPromptState] = useState(() => agentDrafts.get(session.id) ?? '');
-  const setPrompt = useCallback(
-    (next: React.SetStateAction<string>) => {
-      setPromptState((prev) => {
-        const value = typeof next === 'function' ? (next as (p: string) => string)(prev) : next;
-        if (value) agentDrafts.set(session.id, value);
-        else agentDrafts.delete(session.id);
-        return value;
-      });
-    },
-    [session.id]
+  const [prompt, setPrompt] = useState(
+    () => getChatDraft<LocalAgentAttachmentDraft>(session.id)?.text ?? ''
   );
-  const [agentAttachments, setAgentAttachments] = useState<
-    Array<UnifiedComposerAttachment & { textContent?: string; rawFile?: File }>
-  >([]);
+  const [agentAttachments, setAgentAttachments] = useState<LocalAgentAttachmentDraft[]>(() =>
+    restoreAgentAttachmentsFromDraft(getChatDraft<LocalAgentAttachmentDraft>(session.id))
+  );
+  const hydratedDraftSessionIdRef = useRef<string>(session.id);
+  const latestPromptRef = useRef(prompt);
+  const latestAgentAttachmentsRef = useRef(agentAttachments);
+  latestPromptRef.current = prompt;
+  latestAgentAttachmentsRef.current = agentAttachments;
+
+  useEffect(() => {
+    const prevId = hydratedDraftSessionIdRef.current;
+    if (prevId !== session.id) {
+      if (prevId) {
+        saveChatDraft(prevId, {
+          text: latestPromptRef.current,
+          attachments: latestAgentAttachmentsRef.current,
+        });
+      }
+      const nextDraft = getChatDraft<LocalAgentAttachmentDraft>(session.id);
+      hydratedDraftSessionIdRef.current = session.id;
+      setPrompt(nextDraft?.text ?? '');
+      setAgentAttachments(restoreAgentAttachmentsFromDraft(nextDraft));
+    }
+  }, [session.id]);
+
+  useEffect(() => {
+    if (hydratedDraftSessionIdRef.current !== session.id) return;
+    saveChatDraft(session.id, {
+      text: prompt,
+      attachments: agentAttachments,
+    });
+  }, [session.id, prompt, agentAttachments]);
   const [agentAttachmentsPreparing, setAgentAttachmentsPreparing] = useState(false);
   const agentAttachPrepCountRef = useRef(0);
   const [rightSidebarOpen, setRightSidebarOpen] = useState(false);
@@ -254,6 +334,21 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     if (wsLayout) wsLayout.setRightCollapsed(true);
     else setRightSidebarOpen(false);
   }, [wsLayout]);
+  const openRightSidebar = useCallback(() => {
+    if (wsLayout) wsLayout.setRightCollapsed(false);
+    else setRightSidebarOpen(true);
+  }, [wsLayout]);
+  const lastBrowserAutoOpenRevRef = useRef<number>(getDesktopBrowserState().autoOpenRevision);
+  useEffect(() => {
+    ensureDesktopBrowserEventBridge();
+    return subscribeDesktopBrowser(() => {
+      const rev = getDesktopBrowserState().autoOpenRevision;
+      if (rev > lastBrowserAutoOpenRevRef.current) {
+        lastBrowserAutoOpenRevRef.current = rev;
+        openRightSidebar();
+      }
+    });
+  }, [openRightSidebar]);
   const [renamingTitle, setRenamingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(session.title);
   const [folderPopoverOpen, setFolderPopoverOpen] = useState(false);
@@ -350,90 +445,33 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const [timelineScrollEl, setTimelineScrollEl] = useState<HTMLDivElement | null>(null);
   const [outlineExpanded, setOutlineExpanded] = useState(false);
   const [flashedMsgId, setFlashedMsgId] = useState<string | null>(null);
-  const [pinnedByAgent, setPinnedByAgent] = useState<Record<string, string[]>>(() => {
-    try {
-      const raw = window.localStorage.getItem('webbee_chat_pins_v1');
-      return raw ? (JSON.parse(raw) as Record<string, string[]>) : {};
-    } catch {
-      return {};
-    }
-  });
-  const [pinnedExcerptsByAgent, setPinnedExcerptsByAgent] = useState<
-    Record<string, Array<{ id: string; messageId: string; author: string; text: string }>>
-  >(() => {
-    try {
-      const raw = window.localStorage.getItem('webbee_chat_pin_excerpts_v1');
-      return raw ? JSON.parse(raw) : {};
-    } catch {
-      return {};
-    }
-  });
+  const [pinsRevision, setPinsRevision] = useState<number>(() => getChatPinsRevision());
+  useEffect(() => subscribeChatPins(() => setPinsRevision(getChatPinsRevision())), []);
   const activeAgentPinKey = orchestraSessionId || session.id;
   const pinnedMsgIds = useMemo(
-    () => (activeAgentPinKey ? pinnedByAgent[activeAgentPinKey] || [] : []),
-    [activeAgentPinKey, pinnedByAgent]
+    () => (activeAgentPinKey ? getPinnedMessageIds(activeAgentPinKey) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeAgentPinKey, pinsRevision]
   );
   const pinnedExcerpts = useMemo(
-    () => (activeAgentPinKey ? pinnedExcerptsByAgent[activeAgentPinKey] || [] : []),
-    [activeAgentPinKey, pinnedExcerptsByAgent]
+    () => (activeAgentPinKey ? getPinnedExcerpts(activeAgentPinKey) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeAgentPinKey, pinsRevision]
   );
   const togglePinMessage = useCallback(
     (pinId: string) => {
       if (!activeAgentPinKey || !pinId) return;
-      if (pinId.startsWith('excerpt:')) {
-        setPinnedExcerptsByAgent((prev) => {
-          const cur = prev[activeAgentPinKey] || [];
-          const next = { ...prev, [activeAgentPinKey]: cur.filter((item) => item.id !== pinId) };
-          try {
-            window.localStorage.setItem('webbee_chat_pin_excerpts_v1', JSON.stringify(next));
-          } catch {
-            /* ignore storage quota */
-          }
-          return next;
-        });
-        return;
-      }
-      setPinnedByAgent((prev) => {
-        const cur = prev[activeAgentPinKey] || [];
-        const nextList = cur.includes(pinId) ? cur.filter((id) => id !== pinId) : [...cur, pinId];
-        const next = { ...prev, [activeAgentPinKey]: nextList };
-        try {
-          window.localStorage.setItem('webbee_chat_pins_v1', JSON.stringify(next));
-        } catch {
-          /* ignore storage quota */
-        }
-        return next;
-      });
+      togglePinnedMessage(activeAgentPinKey, pinId);
     },
     [activeAgentPinKey]
   );
   const handlePinSelectionExcerpt = useCallback(
     (payload: ChatSelectionPayload) => {
       if (!activeAgentPinKey || !payload.text.trim()) return;
-      const excerptId = `excerpt:${payload.messageId || 'msg'}:${Date.now()}`;
-      setPinnedExcerptsByAgent((prev) => {
-        const cur = prev[activeAgentPinKey] || [];
-        if (cur.some((item) => item.messageId === payload.messageId && item.text === payload.text)) {
-          return prev;
-        }
-        const next = {
-          ...prev,
-          [activeAgentPinKey]: [
-            ...cur,
-            {
-              id: excerptId,
-              messageId: payload.messageId,
-              author: payload.author,
-              text: payload.text.slice(0, 240),
-            },
-          ],
-        };
-        try {
-          window.localStorage.setItem('webbee_chat_pin_excerpts_v1', JSON.stringify(next));
-        } catch {
-          /* ignore storage quota */
-        }
-        return next;
+      addPinnedExcerpt(activeAgentPinKey, {
+        messageId: payload.messageId,
+        author: payload.author,
+        text: payload.text,
       });
     },
     [activeAgentPinKey]
@@ -798,12 +836,19 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
 
   // Ctrl+Shift+B / ⌘⇧B: the commands this agent waits for go to the background as jobs of its session (owner 12-13:
   // Ctrl+Z is the field's undo as in every app, Ctrl+B / ⌘B stays the model key)
-  const localWork = useLocalWork(session.running);
+  const localWork = useLocalWork(true);
   const sessionIds = useMemo(
     () => new Set([session.remoteSessionId, session.activeRunId, session.id].filter(Boolean) as string[]),
     [session.remoteSessionId, session.activeRunId, session.id]
   );
-  const heldHere = useMemo(() => localWork.held.filter((h) => sessionIds.has(h.session_id)), [localWork.held, sessionIds]);
+  const heldHere = useMemo(
+    () => filterHeldForSession(localWork.held, sessionIds),
+    [localWork.held, sessionIds]
+  );
+  const runningJobsHere = useMemo(
+    () => filterJobsForSession(localWork.jobs, sessionIds).filter((j) => j.state === 'running'),
+    [localWork.jobs, sessionIds]
+  );
   const [backgroundNotes, setBackgroundNotes] = useState<string[]>([]);
   const isMacPlatform = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
   const backgroundHeld = useCallback(async () => {
@@ -1079,6 +1124,9 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       outboundTask = [text, ...blocks].filter(Boolean).join('\n\n').trim();
       setAgentAttachments([]);
     }
+    if (!customText) {
+      clearChatDraft(session.id);
+    }
     if (!outboundTask && files.length === 0) return;
     await onSendTask(outboundTask, files);
   };
@@ -1302,6 +1350,125 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     [locale]
   );
 
+  // Built-in File Viewer & Right Sidebar Files list (#101):
+  // aggregates generated Webbee files, Unified File Bus items, and local project folder files.
+  const [agentBusFiles, setAgentBusFiles] = useState<FileRef[]>([]);
+  const [workspaceDirEntries, setWorkspaceDirEntries] = useState<LocalWorkspaceDirEntry[]>([]);
+  const [workspaceFilesRev, setWorkspaceFilesRev] = useState(0);
+  const [activeFileViewer, setActiveFileViewer] = useState<DesktopFileItem | null>(null);
+
+  const agentConvIdForFiles = (session.conversationId || '').trim();
+  useEffect(() => {
+    let cancelled = false;
+    if (!agentConvIdForFiles || isPreviewRuntime()) {
+      setAgentBusFiles([]);
+      return;
+    }
+    void listBusFiles({ conversation_id: agentConvIdForFiles, limit: 100 })
+      .then((res) => {
+        if (!cancelled) {
+          setAgentBusFiles(res.ok && Array.isArray(res.files) ? res.files : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAgentBusFiles([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [agentConvIdForFiles, session.timeline.length]);
+
+  const workspacePathForFiles = session.project?.path?.trim() || '';
+  useEffect(() => {
+    let cancelled = false;
+    if (!workspacePathForFiles || !isTauriEnvironment() || isPreviewRuntime()) {
+      setWorkspaceDirEntries([]);
+      return;
+    }
+    void invokeCommand<LocalWorkspaceDirEntry[]>('fs_list_dir', {
+      workspace_root: workspacePathForFiles,
+      show_hidden: false,
+    })
+      .then((entries) => {
+        if (!cancelled) {
+          setWorkspaceDirEntries(Array.isArray(entries) ? entries : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setWorkspaceDirEntries([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspacePathForFiles, workspaceFilesRev, session.timeline.length]);
+
+  const agentSidebarFiles = useMemo(() => {
+    const timelineMessages = session.timeline.map((item) => {
+      const rec = item as unknown as Record<string, unknown>;
+      const kind = typeof rec.kind === 'string' ? rec.kind : '';
+      const role: 'user' | 'assistant' | 'system' =
+        kind === 'user' ? 'user' : kind === 'assistant' || kind === 'result' ? 'assistant' : 'system';
+      const content =
+        (typeof rec.text === 'string' && rec.text) ||
+        (typeof rec.content === 'string' && rec.content) ||
+        (typeof rec.summary === 'string' && rec.summary) ||
+        '';
+      return {
+        id: item.id,
+        role,
+        content,
+        created_at:
+          (typeof rec.createdAt === 'string' && rec.createdAt) ||
+          (typeof rec.ts === 'string' && rec.ts) ||
+          undefined,
+        attachments: Array.isArray(rec.attachments) ? rec.attachments : undefined,
+        raw: rec,
+      };
+    });
+    return collectDesktopChatFiles({
+      messages: timelineMessages as Parameters<typeof collectDesktopChatFiles>[0]['messages'],
+      busFiles: agentBusFiles,
+      workspaceRoot: workspacePathForFiles || null,
+      workspaceEntries: workspaceDirEntries,
+    });
+  }, [session.timeline, agentBusFiles, workspacePathForFiles, workspaceDirEntries]);
+
+  const handleAskWebbeeToEditFile = useCallback((file: DesktopFileItem) => {
+    setActiveFileViewer(null);
+    const promptPrefix =
+      file.kind === 'image'
+        ? `Edit or regenerate the image "${file.name}"`
+        : `Update the file "${file.relPath || file.name}"`;
+    setPrompt((prev) => (prev.trim() ? `${prev.trim()}\n${promptPrefix}: ` : `${promptPrefix}: `));
+  }, []);
+
+  const handleEditOrRegenerateImage = useCallback((img: ChatInlineImageItem) => {
+    const promptPrefix = buildImageRevisePrompt(img);
+    setPrompt((prev) => (prev.trim() ? `${prev.trim()}\n${promptPrefix}` : promptPrefix));
+  }, []);
+
+  const handleAskWebbeeAboutPage = useCallback((url: string) => {
+    const clean = url.trim();
+    if (!clean) return;
+    const promptPrefix = `Inspect and help with this page: ${clean}`;
+    setPrompt((prev) => (prev.trim() ? `${prev.trim()}\n${promptPrefix}\n` : `${promptPrefix}\n`));
+  }, []);
+
+  useEffect(() => {
+    const recent = session.timeline.slice(-16).map((item) => ({
+      kind: item.kind,
+      tool: item.kind === 'tool' ? item.text : undefined,
+      text: item.text,
+      details: item.details,
+    }));
+    syncAgentBrowserFromActivities({
+      sessionId: session.id,
+      running: session.running,
+      activities: recent,
+      agentName: session.title || 'Webbee',
+    });
+  }, [session.id, session.running, session.timeline, session.title]);
+
   return (
     <div
       ref={paneRootRef}
@@ -1309,7 +1476,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       data-testid="local-agent-pane"
       data-session-slot={session.slotId}
     >
-      <div className={`relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden ws-4173-chat-stage-wrap${outlineExpanded ? ' is-outline-open' : ''}`}>
+      <div className={`relative flex-1 min-w-0 min-h-0 flex flex-col ws-4173-chat-stage-wrap${outlineExpanded ? ' is-outline-open' : ''}`}>
       {/* Dynamic Translucent Session Header Bar (4-zone WorkspaceTopbar or legacy fallback) */}
       {(() => {
         const renameInputSlot = renamingTitle ? (
@@ -2207,11 +2374,37 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       }
                       onHoverChange={(h) => setHoveredItemId((cur) => (h ? item.id : cur === item.id ? null : cur))}
                       extra={
-                        open && work.length > 0 ? (
-                          <div className="mt-3" data-testid={`msg-activity-segments-${item.id}`}>
-                            <AgentActivityGroup entries={work} running={false} defaultOpen variant="terminal" compact />
-                          </div>
-                        ) : undefined
+                        (() => {
+                          const itemRec = item as unknown as Record<string, unknown>;
+                          const inlineImages = extractChatInlineImages({
+                            id: item.id,
+                            role: 'assistant',
+                            content: item.text || '',
+                            created_at:
+                              typeof item.timestamp === 'number'
+                                ? new Date(item.timestamp).toISOString()
+                                : undefined,
+                            attachments: itemRec.attachments,
+                            metadata: itemRec.metadata,
+                          });
+                          if (!(open && work.length > 0) && inlineImages.length === 0) return undefined;
+                          return (
+                            <>
+                              {open && work.length > 0 && (
+                                <div className="mt-3" data-testid={`msg-activity-segments-${item.id}`}>
+                                  <AgentActivityGroup entries={work} running={false} defaultOpen variant="terminal" compact />
+                                </div>
+                              )}
+                              {inlineImages.length > 0 && (
+                                <ChatInlineImages
+                                  images={inlineImages}
+                                  onOpenViewer={setActiveFileViewer}
+                                  onEditOrRegenerate={handleEditOrRegenerateImage}
+                                />
+                              )}
+                            </>
+                          );
+                        })()
                       }
                       footer={
                         <AgentMsgFooter
@@ -2292,6 +2485,30 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                         ) : undefined
                       }
                       onHoverChange={(h) => setHoveredItemId((cur) => (h ? item.id : cur === item.id ? null : cur))}
+                      extra={
+                        (() => {
+                          const itemRec = item as unknown as Record<string, unknown>;
+                          const inlineImages = extractChatInlineImages({
+                            id: item.id,
+                            role: 'user',
+                            content: item.text || '',
+                            created_at:
+                              typeof item.timestamp === 'number'
+                                ? new Date(item.timestamp).toISOString()
+                                : undefined,
+                            attachments: itemRec.attachments,
+                            metadata: itemRec.metadata,
+                          });
+                          if (inlineImages.length === 0) return undefined;
+                          return (
+                            <ChatInlineImages
+                              images={inlineImages}
+                              onOpenViewer={setActiveFileViewer}
+                              onEditOrRegenerate={handleEditOrRegenerateImage}
+                            />
+                          );
+                        })()
+                      }
                       footer={
                         <div className="flex flex-col items-end">
                           {item.midTurn && (
@@ -2342,8 +2559,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       </ChatFeed>
       </div>
 
-      {/* A command the agent waits for can go to the background (Ctrl+Shift+B / ⌘⇧B, shown when possible) */}
-      {(heldHere.length > 0 || backgroundNotes.length > 0) && (
+      {/* A command the agent waits for can go to the background (Ctrl+Shift+B / ⌘⇧B, shown when possible) + active background jobs */}
+      {(heldHere.length > 0 || runningJobsHere.length > 0 || backgroundNotes.length > 0) && (
         <div className="px-3 sm:px-4 pb-1.5 flex flex-col gap-1" data-testid="agent-held-bar">
           {heldHere.map((h) => (
             <div
@@ -2363,6 +2580,31 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               >
                 {tx('localAgentPane.to_background')}
                 <KeyCaps shortcut={isMacPlatform ? '⌘⇧B' : 'Ctrl+Shift+B'} />
+              </Button>
+            </div>
+          ))}
+          {runningJobsHere.map((j) => (
+            <div
+              key={j.name}
+              data-testid={`agent-bg-job-${j.id}`}
+              className="notice flex items-center gap-2 px-3 py-1.5 text-xs min-w-0"
+            >
+              <span className="status-dot status-dot-work animate-pulse" />
+              <span className="text-muted shrink-0">
+                {j.id} · {tx('localTasksPanel.in_the_background')}
+              </span>
+              <code className="font-mono text-body truncate" title={j.command}>
+                {j.title || j.command}
+              </code>
+              <span className="text-muted shrink-0">· {sinceText(j.started)}</span>
+              <Button
+                variant="ghost"
+                size="xs"
+                className="ml-auto shrink-0"
+                onClick={() => void cancelJob(j.name)}
+                title={tx('localTasksPanel.stopped')}
+              >
+                {t('chat.stop')}
               </Button>
             </div>
           ))}
@@ -2905,6 +3147,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
         running={session.running}
         inRooms={rightSidebarRooms}
         sharedWith={sharedWith}
+        files={agentSidebarFiles}
+        onOpenFile={setActiveFileViewer}
+        onFileSaved={() => setWorkspaceFilesRev((v) => v + 1)}
+        onAskWebbeeToEditFile={handleAskWebbeeToEditFile}
+        onAskWebbeeAboutPage={handleAskWebbeeAboutPage}
         onPickFolder={() => void onPickFolder()}
         onDetachFolder={
           hasLocalFolder && onDetachFolder
@@ -2931,6 +3178,14 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             : undefined
         }
       />
+      {activeFileViewer && (
+        <DesktopFileViewerModal
+          file={activeFileViewer}
+          onClose={() => setActiveFileViewer(null)}
+          onSaved={() => setWorkspaceFilesRev((v) => v + 1)}
+          onAskWebbeeToEdit={handleAskWebbeeToEditFile}
+        />
+      )}
       <SocialShareCardModal
         open={socialShareOpen}
         onClose={() => setSocialShareOpen(false)}

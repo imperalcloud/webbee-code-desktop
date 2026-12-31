@@ -5,11 +5,14 @@ import {
   EXT_PANEL_STALE_MAX_AGE_MS,
   buildExtPanelCacheKey,
   clearExtPanelCache,
+  consumeExtensionBatchNdjsonChunk,
   extractBatchCallResponses,
   getCachedExtPanel,
   invalidateExtPanelCache,
   mergeDeclarativeActionParams,
+  normalizeExtensionBatchStreamFrame,
   resolveSlotSkeletonHint,
+  runDeduplicatedExtPrefetch,
   setCachedExtPanel,
   setExtPanelCacheOwner,
   uploadDeclarativeFiles,
@@ -163,5 +166,64 @@ describe('extPanelCache (Wave 2b SWR + Zero-Trust + ViewSkeleton + DFileUpload)'
 
     expect(extractBatchCallResponses([{ ui: sampleNode('only-one') }], 2)).toBeNull();
     expect(extractBatchCallResponses({ ok: true }, 1)).toBeNull();
+  });
+
+  it('parses progressive NDJSON chunks from POST /v1/extensions/{app_id}/batch/stream across split lines', () => {
+    const line1 = JSON.stringify({ index: 0, function: '__panel__sidebar', result: { ui: sampleNode('nav') } });
+    const line2 = JSON.stringify({ index: 1, function: '__panel__dashboard', result: { ui: sampleNode('main') } });
+
+    const chunk1 = `${line1}\n${line2.slice(0, 24)}`;
+    const first = consumeExtensionBatchNdjsonChunk('', chunk1);
+    expect(first.frames).toHaveLength(1);
+    expect(first.frames[0]).toMatchObject({
+      index: 0,
+      function: '__panel__sidebar',
+      ok: true,
+    });
+    expect((first.frames[0].result.ui as UINode).props.text).toBe('nav');
+    expect(first.carry).toBe(line2.slice(0, 24));
+
+    const second = consumeExtensionBatchNdjsonChunk(first.carry, `${line2.slice(24)}\n`, {
+      nextFallbackIndex: 1,
+    });
+    expect(second.frames).toHaveLength(1);
+    expect(second.frames[0]).toMatchObject({
+      index: 1,
+      function: '__panel__dashboard',
+      ok: true,
+    });
+    expect((second.frames[0].result.ui as UINode).props.text).toBe('main');
+    expect(second.carry).toBe('');
+
+    const errFrame = normalizeExtensionBatchStreamFrame({ index: 2, error: 'slot timeout' }, 2);
+    expect(errFrame?.ok).toBe(false);
+    expect(errFrame?.error).toBe('slot timeout');
+  });
+
+  it('deduplicates concurrent hover prewarm requests per extension key', async () => {
+    let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const p1 = runDeduplicatedExtPrefetch('imp_u_alice::billing', async () => {
+      calls += 1;
+      await gate;
+    });
+    const p2 = runDeduplicatedExtPrefetch('imp_u_alice::billing', async () => {
+      calls += 1;
+    });
+
+    expect(p1).toBe(p2);
+    release();
+    await Promise.all([p1, p2]);
+    expect(calls).toBe(1);
+
+    // After completion, a subsequent prewarm is allowed again
+    await runDeduplicatedExtPrefetch('imp_u_alice::billing', async () => {
+      calls += 1;
+    });
+    expect(calls).toBe(2);
   });
 });

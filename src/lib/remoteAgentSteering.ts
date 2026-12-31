@@ -21,6 +21,7 @@ import {
 import { getPendingAgentRename } from './localFirstSync';
 import { hasAccessCapability, isAccessSharedIn, parseResourceAccess } from './accessContract';
 import { agentCloudId, type AgentSessionRuntimeState } from '../features/conversations/agentSessionsStore';
+import { extractLiveAgentThought } from '../features/verification/verificationApi';
 
 export interface ObservedRemoteAgent {
   sessionId: string;
@@ -50,6 +51,8 @@ export interface ObservedRemoteAgent {
   workingModel?: string;
   /** Canonical server-side access object for composer permissions. */
   access?: RichLiveAgent['access'];
+  /** Canonical live thought stream (never a checklist/plan bullet). */
+  currentThought?: string;
   task: string;
   step: string;
   need: string;
@@ -152,6 +155,34 @@ export function matchPendingGateForAgent(
     }
   }
   return null;
+}
+
+/**
+ * Returns only those pending ConfirmationGates that are NOT already represented inside
+ * any visible agent card (Home or Activity Hub), preventing duplicate question/approval cards.
+ */
+export function filterUnhandledConfirmations(
+  agents: ReadonlyArray<Pick<RichLiveAgent, 'id' | 'pending_consent'>>,
+  pendingConfirmations: readonly ConfirmationGate[]
+): ConfirmationGate[] {
+  if (!pendingConfirmations.length || !agents.length) {
+    return [...pendingConfirmations];
+  }
+  const handledGateIds = new Set<string>();
+  for (const agent of agents) {
+    if (!agent?.id) continue;
+    const rawConsent = (agent.pending_consent ??
+      (agent as unknown as Record<string, unknown>).pending_consent) as
+      | Record<string, unknown>
+      | null
+      | undefined;
+    const matched = matchPendingGateForAgent(agent.id, pendingConfirmations, rawConsent);
+    if (matched?.confirmation_id) {
+      handledGateIds.add(matched.confirmation_id);
+    }
+  }
+  if (handledGateIds.size === 0) return [...pendingConfirmations];
+  return pendingConfirmations.filter((gate) => !handledGateIds.has(gate.confirmation_id));
 }
 
 function extractConsentStrings(raw: unknown): { question: string; options: string[] } {
@@ -288,10 +319,19 @@ export function resolveObservedRemoteAgent(
     const pendingGate = matchPendingGateForAgent(matchedLive.id, pendingConfirmations, rawConsent);
     const consentInfo = extractConsentStrings(rawConsent);
     const gateOpts = pendingGate ? gateOptions(pendingGate) : [];
+    const pq = matchedLive.live_activity?.pending_question;
+    const pqOpts = Array.isArray(pq?.options) ? pq.options.filter(Boolean) : [];
     const liveOpts = Array.isArray(matchedLive.options) ? matchedLive.options.filter(Boolean) : [];
     const options =
-      gateOpts.length > 0 ? gateOpts : liveOpts.length > 0 ? liveOpts : consentInfo.options;
+      pqOpts.length > 0
+        ? pqOpts
+        : gateOpts.length > 0
+          ? gateOpts
+          : liveOpts.length > 0
+            ? liveOpts
+            : consentInfo.options;
     const needText = (matchedLive.need || '').trim();
+    const pqQuestion = (pq?.question || pq?.summary || '').trim();
     const liveQuestion = (matchedLive.question || '').trim();
     const gateQuestion = pendingGate
       ? String(
@@ -302,7 +342,8 @@ export function resolveObservedRemoteAgent(
             ''
         ).trim()
       : '';
-    const question = gateQuestion || liveQuestion || needText || consentInfo.question;
+    const question = pqQuestion || gateQuestion || liveQuestion || needText || consentInfo.question;
+    const currentThought = extractLiveAgentThought(matchedLive);
     const waitingFor: ObservedRemoteAgent['waitingFor'] = pendingGate
       ? 'you'
       : state === 'wait' || Boolean(question)
@@ -393,8 +434,9 @@ export function resolveObservedRemoteAgent(
       ...(liveModelTier ? { modelTier: liveModelTier } : {}),
       ...(liveWorkingModel ? { workingModel: liveWorkingModel } : {}),
       ...(matchedLive.access ? { access: matchedLive.access } : {}),
+      ...(currentThought ? { currentThought } : {}),
       task: (matchedLive.task || '').trim(),
-      step: (matchedLive.current_activity || matchedLive.step || matchedLive.summary || '').trim(),
+      step: (currentThought || matchedLive.current_activity || matchedLive.summary || '').trim(),
       need: needText,
       question,
       options,

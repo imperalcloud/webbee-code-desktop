@@ -165,6 +165,7 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
       : agent.machineName || agent.whereLabel || tx('remoteSteering.remote_machine');
 
   const liveActivityLine = (
+    agent.currentThought ||
     agent.step ||
     agent.task ||
     tx('remoteSteering.watching_hint')
@@ -352,7 +353,7 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
             </div>
 
             {questionText && (
-              <div className="text-xs text-body leading-snug break-words">{questionText}</div>
+              <div className="text-xs text-body leading-snug break-words whitespace-pre-wrap">{questionText}</div>
             )}
 
             {gate && onDecideConfirmation && realOptions.length === 0 && (
@@ -658,7 +659,7 @@ export const RemoteAgentSteeringBar: React.FC<RemoteAgentSteeringBarProps> = ({
             </div>
 
             {questionText && (
-              <div className="text-xs text-body leading-snug break-words">{questionText}</div>
+              <div className="text-xs text-body leading-snug break-words whitespace-pre-wrap">{questionText}</div>
             )}
 
             {gate && onDecideConfirmation && agent.canApprove && realOptions.length === 0 && (

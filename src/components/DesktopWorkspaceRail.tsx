@@ -9,6 +9,7 @@ import {
   GitBranch,
   Globe,
   Laptop,
+  Layers,
   LogOut,
   Mail,
   Moon,
@@ -62,8 +63,10 @@ import {
 } from '@imperal/ui-kit/work';
 import { Button, IconButton } from '@imperal/ui-kit/controls';
 import { api, ApiRequestError, isAdminUser } from '../lib/api';
+import { dispatchOpenBilling } from '../lib/billingPayments';
 import { invokeCommand, isTauriEnvironment, listenEvent, openExternalUrl } from '../lib/bridge';
 import { useConnectivity } from '../lib/connectivity';
+import { prefetchExtensionApp } from '../lib/extensionPanels';
 import { fetchInstalledExtensions } from '../lib/installedApps';
 import { useLocalWork } from '../lib/localJobs';
 import { localRunningCount } from './LocalTasksPanel';
@@ -815,17 +818,22 @@ export const DesktopWorkspaceRail: React.FC = () => {
   const localWork = useLocalWork(!isPreviewRuntime());
   const localSessionIds = useLocalAgentSessionIds();
   const localMachineCtx = useLocalMachineContext(localSessionIds);
+  const cloudRunningTasksCount = useMemo(
+    () =>
+      activeTasks.filter((task) =>
+        ['running', 'active', 'working', 'pending', 'queued'].includes(task.status.toLowerCase())
+      ).length,
+    [activeTasks]
+  );
+  const backgroundTasksBadgeCount = localRunningCount(localWork) + cloudRunningTasksCount;
 
   useEffect(() => {
     if (isPreviewRuntime()) return;
-    const cloudRunning = activeTasks.filter((task) =>
-      ['running', 'active', 'working', 'pending', 'queued'].includes(task.status.toLowerCase())
-    ).length;
     invokeCommand('tray_set_tasks_state', {
-      running: localRunningCount(localWork) + cloudRunning,
+      running: backgroundTasksBadgeCount,
       held: localWork.held.length,
     }).catch(() => {});
-  }, [localWork, activeTasks]);
+  }, [localWork, backgroundTasksBadgeCount]);
 
   useEffect(() => {
     if (isPreviewRuntime() || !isTauriEnvironment()) return;
@@ -1202,11 +1210,12 @@ export const DesktopWorkspaceRail: React.FC = () => {
                 icon={<WorkspaceActivityPulseIcon active={activeSessionsCount > 0} />}
                 label={tx('workspace.rail.activity')}
                 tooltip={activityTooltip}
-                active={openPopover === 'activity'}
+                active={openPopover === 'activity' && hubTab !== 'tasks'}
                 badgeCount={activeSessionsCount > 0 ? activeSessionsCount : undefined}
                 badgeVariant="activity"
                 onClick={() => {
-                  const next = openPopover === 'activity' ? null : 'activity';
+                  const next = openPopover === 'activity' && hubTab !== 'tasks' ? null : 'activity';
+                  if (next === 'activity') setHubTab('agents');
                   openTopPopover(next);
                   if (next === 'activity') {
                     void probePlatformConnection();
@@ -1217,6 +1226,37 @@ export const DesktopWorkspaceRail: React.FC = () => {
               />
               {activeSessionsCount > 0 && (
                 <span className="ws-4173-rail-dot is-green" aria-hidden="true" />
+              )}
+            </span>
+            <span className="ws-4173-rail-btn-wrap">
+              <WorkspaceRailButton
+                data-testid="rail-background-tasks-btn"
+                icon={<Layers className="h-4 w-4" />}
+                label={tx('workspace.rail.tasks')}
+                tooltip={
+                  backgroundTasksBadgeCount > 0
+                    ? `${tx('workspace.rail.tasks')} (${backgroundTasksBadgeCount})`
+                    : tx('workspace.rail.tasks')
+                }
+                active={openPopover === 'activity' && hubTab === 'tasks'}
+                badgeCount={backgroundTasksBadgeCount > 0 ? backgroundTasksBadgeCount : undefined}
+                badgeVariant="activity"
+                onClick={() => {
+                  const next = openPopover === 'activity' && hubTab === 'tasks' ? null : 'activity';
+                  if (next === 'activity') setHubTab('tasks');
+                  openTopPopover(next);
+                  if (next === 'activity') {
+                    void probePlatformConnection();
+                    void loadBackgroundActivity();
+                    void verification.refresh();
+                  }
+                }}
+              />
+              {(localWork.held.length > 0 || backgroundTasksBadgeCount > 0) && (
+                <span
+                  className={`ws-4173-rail-dot ${localWork.held.length > 0 ? 'is-yellow' : 'is-green'}`}
+                  aria-hidden="true"
+                />
               )}
             </span>
             <span className={`ws-4173-rail-btn-wrap${bellUnseen > 0 ? ' is-bell-animated' : ''}`}>
@@ -1318,6 +1358,16 @@ export const DesktopWorkspaceRail: React.FC = () => {
                   draggable
                   data-locked-core={isLockedCore ? 'true' : undefined}
                   className={`ws-4173-rail-app-wrap${isDragging ? ' is-dragging' : ''}${dropClass}`}
+                  onMouseEnter={() => {
+                    if (isPreviewRuntime()) return;
+                    const uid = user.imperal_id || user.id;
+                    void prefetchExtensionApp(app.app_id, apps, { userId: uid, ownerId: uid });
+                  }}
+                  onFocus={() => {
+                    if (isPreviewRuntime()) return;
+                    const uid = user.imperal_id || user.id;
+                    void prefetchExtensionApp(app.app_id, apps, { userId: uid, ownerId: uid });
+                  }}
                   onDragStart={(e) => {
                     e.dataTransfer.effectAllowed = 'move';
                     e.dataTransfer.setData('text/plain', `railapp:${app.app_id}`);
@@ -1734,6 +1784,7 @@ export const DesktopWorkspaceRail: React.FC = () => {
               selected
               onClick={() => {
                 closeAnyPopover();
+                dispatchOpenBilling('topup');
                 openBilling?.();
               }}
             >
@@ -1742,6 +1793,7 @@ export const DesktopWorkspaceRail: React.FC = () => {
             <WorkspacePopoverAction
               onClick={() => {
                 closeAnyPopover();
+                dispatchOpenBilling('analytics');
                 openBilling?.();
               }}
             >
@@ -1750,6 +1802,7 @@ export const DesktopWorkspaceRail: React.FC = () => {
             <WorkspacePopoverAction
               onClick={() => {
                 closeAnyPopover();
+                dispatchOpenBilling('topup');
                 openBilling?.();
               }}
             >

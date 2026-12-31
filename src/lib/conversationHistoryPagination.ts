@@ -14,6 +14,7 @@ export interface ConversationMessagesPagePayload {
   has_more: boolean;
   next_before_seq: number | null;
   last_seq?: number | null;
+  pins?: Array<Record<string, unknown>>;
 }
 
 export interface HistoryPaginationState {

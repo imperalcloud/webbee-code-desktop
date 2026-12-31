@@ -9,6 +9,13 @@ import { filterMarketplaceCatalogApps, filterMarketplaceCategories } from '@impe
 
 import type { MemoryAccessPolicy } from './memoryAccessPolicy';
 import { normalizeMemoryAccessPolicy } from './memoryAccessPolicy';
+import {
+  hydrateChatPinsFromCloudAttributes,
+  mergeServerConversationPins,
+  setChatPinsCloudWriter,
+  setChatPinsOwner,
+  type ServerConversationPin,
+} from './chatPins';
 import { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL, isValidGatewayUrl } from './imperalConfig';
 export { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL };
 
@@ -375,6 +382,10 @@ class ApiClient {
       this.forbiddenAdminRoutes.clear();
       this.lastAuthUserId = normalizedUid;
       this.lastAuthRole = normalizedRole;
+      setChatPinsOwner(normalizedUid);
+      if (normalizedUid === null) {
+        setChatPinsCloudWriter(null);
+      }
       return;
     }
     if (normalizedRole !== null) {
@@ -830,8 +841,13 @@ class ApiClient {
   }
 
   /** the account's own attributes (the gateway's self door, the same keys the Panel writes): e.g. the rail's pins,
-   * {pinned_apps: "a,b,c"}; merged on the server, the next /v1/auth/me returns them */
-  async updateMyAttributes(patch: { pinned_apps?: string }): Promise<unknown> {
+   * {pinned_apps: "a,b,c"} and cloud chat pins ({webbee_chat_pins_v1, webbee_chat_pin_excerpts_v1}); merged on the server,
+   * the next /v1/auth/me returns them */
+  async updateMyAttributes(patch: {
+    pinned_apps?: string;
+    webbee_chat_pins_v1?: string;
+    webbee_chat_pin_excerpts_v1?: string;
+  }): Promise<unknown> {
     return this.request('/v1/me/attributes', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -880,6 +896,13 @@ class ApiClient {
       this.resetSessionAccessState(uid);
     }
     this.lastAuthRole = normalizedRole ?? 'user';
+    if (uid) {
+      setChatPinsOwner(uid);
+      setChatPinsCloudWriter(async (patch) => {
+        await this.updateMyAttributes(patch);
+      });
+      hydrateChatPinsFromCloudAttributes(me.attributes);
+    }
 
     return {
       signed_in: true,
@@ -1385,6 +1408,9 @@ class ApiClient {
               return { ...m, metadata: existingMeta };
             })
         : [];
+      if (Array.isArray(obj.pins)) {
+        mergeServerConversationPins(cid, obj.pins as ServerConversationPin[]);
+      }
       return {
         messages,
         has_more: Boolean(obj.has_more),
@@ -2522,6 +2548,110 @@ class ApiClient {
       signal: opts?.signal,
       silent: opts?.silent,
     });
+  }
+
+  /**
+   * Streams multi-slot extension panel responses via Gateway `POST /v1/extensions/{app_id}/batch/stream`
+   * (application/x-ndjson) and invokes `onFrame` as soon as each slot resolves.
+   */
+  async callExtensionBatchStream(
+    appId: string,
+    calls: Array<{ function: string; params?: Record<string, unknown> }>,
+    onFrame: (rawFrame: Record<string, unknown>) => void,
+    userId?: string,
+    opts?: { signal?: AbortSignal; silent?: boolean }
+  ): Promise<{ frames: number }> {
+    const endLoading = opts?.silent ? () => {} : beginGlobalLoading();
+    try {
+      let resolvedUserId = userId?.trim() || '';
+      if (!resolvedUserId) {
+        try {
+          const me = await this.getMe({ silent: true });
+          resolvedUserId = String(me.user_id || me.imperal_id || me.id || '').trim();
+        } catch {
+          // leave empty if unauthenticated
+        }
+      }
+      const payload: Record<string, unknown> = {
+        calls: calls.map((c) => ({
+          function: c.function,
+          params: c.params ?? {},
+        })),
+      };
+      if (resolvedUserId) {
+        payload.user_id = resolvedUserId;
+      }
+      const url = `${this.baseUrl}/v1/extensions/${encodeURIComponent(appId)}/batch/stream`;
+      const response = await gatewayFetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/x-ndjson, application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: composeTimeoutSignal(opts?.signal, DEFAULT_HTTP_TIMEOUT_MS),
+      });
+
+      if (!response.ok) {
+        let errDetail = `${response.status} ${response.statusText}`;
+        try {
+          const errJson = (await response.json()) as { detail?: unknown; message?: string; error?: string };
+          const d = errJson.detail ?? errJson.message ?? errJson.error;
+          if (typeof d === 'string' && d.trim()) errDetail = d.trim();
+        } catch {
+          // ignore non-json error body
+        }
+        throw new ApiRequestError(response.status, errDetail, `/v1/extensions/${encodeURIComponent(appId)}/batch/stream`);
+      }
+
+      let frames = 0;
+      const emitLines = (lines: string[]) => {
+        for (const rawLine of lines) {
+          const trimmed = rawLine.trim();
+          if (!trimmed) continue;
+          try {
+            const parsed = JSON.parse(trimmed) as unknown;
+            if (parsed && typeof parsed === 'object') {
+              frames += 1;
+              onFrame(parsed as Record<string, unknown>);
+            }
+          } catch {
+            // ignore non-JSON keepalive lines
+          }
+        }
+      };
+
+      const reader = response.body?.getReader?.();
+      if (reader) {
+        const decoder = new TextDecoder();
+        let carry = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (opts?.signal?.aborted) {
+            void reader.cancel().catch(() => {});
+            break;
+          }
+          carry += decoder.decode(value, { stream: true });
+          const parts = carry.split(/\r?\n/);
+          carry = parts.pop() ?? '';
+          emitLines(parts);
+        }
+        carry += decoder.decode();
+        if (carry.trim()) {
+          emitLines([carry]);
+        }
+        return { frames };
+      }
+
+      const text = await response.text();
+      if (text.trim()) {
+        emitLines(text.split(/\r?\n/));
+      }
+      return { frames };
+    } finally {
+      endLoading();
+    }
   }
 
   async toggleExtensionEnabled(appId: string, enabled: boolean): Promise<{ ok: boolean }> {

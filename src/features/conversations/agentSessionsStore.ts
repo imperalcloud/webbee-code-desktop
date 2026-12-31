@@ -374,7 +374,10 @@ export function compactAgentSessionsForLocalStorage(
   return shrink(sessions.slice(0, 12), 0, 0);
 }
 
-export function savePersistedAgentSessions(sessions: AgentSessionRuntimeState[]): void {
+export function savePersistedAgentSessions(
+  sessions: AgentSessionRuntimeState[],
+  opts?: { skipLocalDb?: boolean }
+): void {
   if (typeof window === 'undefined') return;
   try {
     const payload: PersistedAgentSession[] = sessions
@@ -420,17 +423,19 @@ export function savePersistedAgentSessions(sessions: AgentSessionRuntimeState[])
       }
     }
     window.dispatchEvent(new CustomEvent(AGENT_SESSIONS_CHANGED_EVENT));
-    const now = new Date().toISOString();
-    const agentRows: LocalAgentRow[] = payload.map((s) => ({
-      id: s.id,
-      session_id: s.activeRunId || s.remoteSessionId || s.id,
-      owner_id: '',
-      project_id: s.joinProject?.id ?? null,
-      category: 'local',
-      updated_at: s.updatedAt || s.createdAt || now,
-      data_json: JSON.stringify(s),
-    }));
-    void localDb.replaceAgentsForCategory('local', agentRows).catch(() => {});
+    if (!opts?.skipLocalDb) {
+      const now = new Date().toISOString();
+      const agentRows: LocalAgentRow[] = payload.map((s) => ({
+        id: s.id,
+        session_id: s.activeRunId || s.remoteSessionId || s.id,
+        owner_id: '',
+        project_id: s.joinProject?.id ?? null,
+        category: 'local',
+        updated_at: s.updatedAt || s.createdAt || now,
+        data_json: JSON.stringify(s),
+      }));
+      void localDb.replaceAgentsForCategory('local', agentRows).catch(() => {});
+    }
   } catch {
     // ignore quota / storage errors
   }

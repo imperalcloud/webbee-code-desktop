@@ -66,6 +66,13 @@ import {
   normalizeVoiceSpeed,
   type VoicePlaybackSpeed,
 } from '../mobile/mobileVoice';
+import {
+  getSettingsEffectsMode,
+  resolveVisualEffects,
+  withSettingsEffectsMode,
+  type VisualEffectsDisableReason,
+  type VisualEffectsMode,
+} from '../../lib/visualEffects';
 import type { AgentMode, CloudAgency, CloudRole, CloudShareRecord, DesktopSettings, ModelTier, SystemResourcesInfo, ThemeMode, UserAccount, VoiceOption, VoiceReplyPref } from '@imperal/ui-kit/work';
 import { Button, Checkbox, Input, ListRow, SegmentedControl, Select, Slider } from '@imperal/ui-kit/controls';
 
@@ -1439,6 +1446,88 @@ export function SettingsTab({
                     ))}
                   </div>
                 </div>
+
+                {/* Visual Effects & Automatic Low-Power / No-GPU Hardware Detection (#96) */}
+                {(() => {
+                  const effectsMode = getSettingsEffectsMode(draft);
+                  const resolvedEffects = resolveVisualEffects(effectsMode, {
+                    totalRamMb: sysResources?.total_memory_mb ?? null,
+                    cpuCores: sysResources?.cpu_cores ?? null,
+                  });
+                  const reasonLabel = (reason: VisualEffectsDisableReason): string | null => {
+                    switch (reason) {
+                      case 'low-cpu':
+                        return t('settings.effects_reason_low_cpu');
+                      case 'low-memory':
+                        return t('settings.effects_reason_low_memory');
+                      case 'no-webgl':
+                        return t('settings.effects_reason_no_webgl');
+                      case 'software-renderer':
+                        return t('settings.effects_reason_software_renderer');
+                      case 'reduced-motion':
+                        return t('settings.effects_reason_reduced_motion');
+                      case 'save-data':
+                        return t('settings.effects_reason_save_data');
+                      default:
+                        return null;
+                    }
+                  };
+                  const autoReasons = resolvedEffects.reasons
+                    .map(reasonLabel)
+                    .filter((label): label is string => Boolean(label));
+                  const statusText = !resolvedEffects.disabled
+                    ? t('settings.effects_active')
+                    : effectsMode === 'auto'
+                      ? `${t('settings.effects_auto_disabled')}${autoReasons.length > 0 ? ` (${autoReasons.join(', ')})` : ''}`
+                      : t('settings.effects_disabled');
+
+                  return (
+                    <div
+                      data-testid="settings-visual-effects-card"
+                      className="surface border p-5 flex flex-col gap-4"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm font-semibold text-body">
+                            {t('settings.effects_label')}
+                          </h3>
+                          <p className="text-xs text-muted mt-0.5">
+                            {t('settings.effects_desc')}
+                          </p>
+                        </div>
+                        <span
+                          data-testid="settings-visual-effects-status"
+                          className={`badge py-0.5 text-2xs font-medium ${
+                            resolvedEffects.disabled ? 'badge-warning' : 'badge-primary'
+                          }`}
+                        >
+                          {statusText}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        {(
+                          [
+                            ['auto', t('settings.effects_auto'), t('settings.effects_auto_desc')],
+                            ['on', t('settings.effects_on'), t('settings.effects_on_desc')],
+                            ['off', t('settings.effects_off'), t('settings.effects_off_desc')],
+                          ] as Array<[VisualEffectsMode, string, string]>
+                        ).map(([id, label, desc]) => (
+                          <ListRow
+                            key={id}
+                            data-testid={`settings-effects-mode-${id}`}
+                            selected={effectsMode === id}
+                            onClick={() =>
+                              setDraft((prev) => withSettingsEffectsMode(prev, id))
+                            }
+                            title={label}
+                            description={desc}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div className="surface border p-5 flex flex-col gap-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
