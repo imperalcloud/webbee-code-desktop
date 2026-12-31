@@ -24,6 +24,10 @@ import {
   type ViewAction,
   type ViewSpec,
 } from '@imperal/ui-kit/view-spec';
+import {
+  PaymentMethodPicker,
+  type PaymentProviderDescriptor as UiKitPaymentProviderDescriptor,
+} from '@imperal/ui-kit/workspace';
 import { api } from '../../lib/api';
 import { DEFAULT_PANEL_URL } from '../../lib/imperalConfig';
 import { invokeCommand, isTauriRuntime, listenEvent, openExternalUrl } from '../../lib/bridge';
@@ -61,6 +65,8 @@ import {
   isBillingClientPaymentAction,
   normalizeBillingSection,
   type BillingDashboardSection,
+  type PaymentMethodDescriptor,
+  type PaymentProviderCatalog,
 } from '../../lib/billingPayments';
 import { beginGlobalLoading } from '../../lib/globalLoading';
 import { buildExtensionFileTransferParams, normalizeFileRef } from '../../lib/files';
@@ -158,6 +164,19 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
     balance?: number;
     plan?: string;
     status?: string;
+  } | null>(null);
+  const [paymentCatalog, setPaymentCatalog] = useState<PaymentProviderCatalog | null>(null);
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodDescriptor[]>([]);
+  const [selectedPaymentProvider, setSelectedPaymentProvider] = useState<string | null>(null);
+  const [activeCryptoInvoice, setActiveCryptoInvoice] = useState<{
+    provider: string;
+    address?: string;
+    network?: string;
+    amount?: string;
+    currency?: string;
+    expiresAt?: string;
+    url?: string;
+    message?: string;
   } | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<{
     message: string;
@@ -312,12 +331,28 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
   const refreshBillingWallet = useCallback(async () => {
     if (appId !== 'billing' || isPreviewRuntime()) return;
     try {
-      const w = await api.getWallet({ silent: true });
+      const [w, catalog, methods] = await Promise.all([
+        api.getWallet({ silent: true }),
+        api.getBillingPaymentProviders().catch(() => null),
+        api.getBillingPaymentMethods({ silent: true }).catch(() => [] as PaymentMethodDescriptor[]),
+      ]);
       setLiveWallet({
         balance: w.balance,
         plan: w.plan,
         status: w.status,
       });
+      if (catalog && Array.isArray(catalog.providers) && catalog.providers.length > 0) {
+        setPaymentCatalog(catalog);
+        setSelectedPaymentProvider((prev) => {
+          if (prev && catalog.providers.some((p) => p.id === prev && p.enabled && p.configured)) {
+            return prev;
+          }
+          return catalog.default_provider || catalog.providers[0]?.id || null;
+        });
+      }
+      if (Array.isArray(methods)) {
+        setPaymentMethods(methods);
+      }
     } catch {
       // keep shell wallet summary if available
     }
@@ -754,6 +789,10 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         // so they route through Gateway /v1/billing/* endpoints instead of /v1/extensions/billing/call.
         if (isBillingClientPaymentAction(fnName)) {
           const panelBaseUrl = shell?.settings?.panel_url || DEFAULT_PANEL_URL;
+          const effectiveParams =
+            !params.provider && selectedPaymentProvider
+              ? { ...params, provider: selectedPaymentProvider }
+              : params;
           const paymentDeps = {
             panelBaseUrl,
             getProviders: () => api.getBillingPaymentProviders(),
@@ -768,14 +807,24 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
           };
           const paymentResult =
             fnName === '__topup__'
-              ? await executeDesktopBillingTopUp(params, paymentDeps)
-              : await executeDesktopBillingCheckout(params, paymentDeps);
+              ? await executeDesktopBillingTopUp(effectiveParams, paymentDeps)
+              : await executeDesktopBillingCheckout(effectiveParams, paymentDeps);
 
           if (paymentResult.kind === 'error') {
             setError(paymentResult.error || tx('extAppView.action_failed'));
             return;
           }
           if (paymentResult.kind === 'crypto_invoice') {
+            setActiveCryptoInvoice({
+              provider: paymentResult.provider || 'cryptomus',
+              address: paymentResult.crypto_address,
+              network: paymentResult.crypto_network,
+              amount: paymentResult.crypto_amount,
+              currency: paymentResult.crypto_currency,
+              expiresAt: paymentResult.expires_at,
+              url: paymentResult.url,
+              message: paymentResult.message,
+            });
             const detail = [
               paymentResult.crypto_amount && paymentResult.crypto_currency
                 ? `${paymentResult.crypto_amount} ${paymentResult.crypto_currency}`
@@ -791,6 +840,7 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
             );
             return;
           }
+          setActiveCryptoInvoice(null);
           if (paymentResult.kind === 'redirected') {
             setNotice(tx('extAppView.opened_secure_checkout_authorization_page'));
             return;
@@ -1100,6 +1150,10 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         onSpecialAction: async (fnName, params): Promise<CommandResult | null> => {
           if (!isBillingClientPaymentAction(fnName)) return null;
           const panelBaseUrl = shell?.settings?.panel_url || DEFAULT_PANEL_URL;
+          const effectiveParams =
+            !params.provider && selectedPaymentProvider
+              ? { ...params, provider: selectedPaymentProvider }
+              : params;
           const paymentDeps = {
             panelBaseUrl,
             getProviders: () => api.getBillingPaymentProviders(),
@@ -1114,11 +1168,25 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
           };
           const paymentResult =
             fnName === '__topup__'
-              ? await executeDesktopBillingTopUp(params, paymentDeps)
-              : await executeDesktopBillingCheckout(params, paymentDeps);
+              ? await executeDesktopBillingTopUp(effectiveParams, paymentDeps)
+              : await executeDesktopBillingCheckout(effectiveParams, paymentDeps);
           if (paymentResult.kind === 'error') {
             setError(paymentResult.error || tx('extAppView.action_failed'));
             return { ok: false, error: paymentResult.error || tx('extAppView.action_failed') };
+          }
+          if (paymentResult.kind === 'crypto_invoice') {
+            setActiveCryptoInvoice({
+              provider: paymentResult.provider || 'cryptomus',
+              address: paymentResult.crypto_address,
+              network: paymentResult.crypto_network,
+              amount: paymentResult.crypto_amount,
+              currency: paymentResult.crypto_currency,
+              expiresAt: paymentResult.expires_at,
+              url: paymentResult.url,
+              message: paymentResult.message,
+            });
+          } else {
+            setActiveCryptoInvoice(null);
           }
           const cryptoDetail =
             paymentResult.kind === 'crypto_invoice'
@@ -1149,8 +1217,25 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
         },
         getSignalValue: (key) => viewSignalsRef.current[key],
       }),
-    [appId, callExtensionRaw, onSelectApp, refreshBillingWallet, shell]
+    [appId, callExtensionRaw, onSelectApp, refreshBillingWallet, selectedPaymentProvider, shell]
   );
+
+  const uiKitPaymentProviders = useMemo<UiKitPaymentProviderDescriptor[]>(() => {
+    if (!paymentCatalog?.providers?.length) return [];
+    return paymentCatalog.providers.map((p) => ({
+      provider_id: p.provider_id || p.id,
+      id: p.id,
+      display_name: p.display_name,
+      kind: p.kind,
+      flow_type: p.flow,
+      flow: p.flow,
+      enabled: p.enabled,
+      configured: p.configured,
+      capabilities: Object.entries(p.capabilities || {})
+        .filter(([, enabled]) => Boolean(enabled))
+        .map(([cap]) => cap),
+    }));
+  }, [paymentCatalog]);
 
   const handleViewSpecConfirm = useCallback(
     (message: string, _action: ViewAction) => handleDeclarativeConfirm(message),
@@ -1335,6 +1420,79 @@ export const ExtAppView: React.FC<ExtAppViewProps> = ({
                 title={tx('extAppView.extension_notice')}
                 message={error}
               />
+            )}
+
+            {appId === 'billing' &&
+              (billingSection === 'topup' || billingSection === 'plan') &&
+              uiKitPaymentProviders.length > 0 && (
+                <div className="surface border p-3.5" data-testid="billing-payment-method-picker">
+                  <PaymentMethodPicker
+                    providers={uiKitPaymentProviders}
+                    defaultProviderId={paymentCatalog?.default_provider}
+                    selectedProviderId={selectedPaymentProvider}
+                    onSelectProvider={(providerId) => setSelectedPaymentProvider(providerId)}
+                    methods={paymentMethods}
+                    disabled={actionBusy}
+                  />
+                </div>
+              )}
+
+            {appId === 'billing' && activeCryptoInvoice && (
+              <div
+                data-testid="billing-crypto-invoice-card"
+                className="surface border p-4 flex flex-col gap-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-body">
+                    {activeCryptoInvoice.provider}
+                    {activeCryptoInvoice.network ? ` · ${activeCryptoInvoice.network}` : ''}
+                  </span>
+                  <IconButton
+                    label={tx('extAppView.close')}
+                    icon={<X className="h-3.5 w-3.5" />}
+                    onClick={() => setActiveCryptoInvoice(null)}
+                    size="xs"
+                  />
+                </div>
+                {(activeCryptoInvoice.amount || activeCryptoInvoice.currency) && (
+                  <div className="text-sm font-mono font-semibold text-body">
+                    {[activeCryptoInvoice.amount, activeCryptoInvoice.currency]
+                      .filter(Boolean)
+                      .join(' ')}
+                  </div>
+                )}
+                {activeCryptoInvoice.address && (
+                  <div className="text-xs font-mono text-muted break-all select-all">
+                    {activeCryptoInvoice.address}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {activeCryptoInvoice.address && (
+                    <Button
+                      size="xs"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(activeCryptoInvoice.address || '');
+                      }}
+                    >
+                      Copy address
+                    </Button>
+                  )}
+                  {activeCryptoInvoice.url && (
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      onClick={() => void openExternalUrl(activeCryptoInvoice.url!)}
+                    >
+                      Open invoice
+                    </Button>
+                  )}
+                  {activeCryptoInvoice.expiresAt && (
+                    <span className="text-2xs text-subtle">
+                      Expires: {activeCryptoInvoice.expiresAt}
+                    </span>
+                  )}
+                </div>
+              </div>
             )}
 
             {loading || (streamingCenter && !centerUi && !centerViewSpec) ? (

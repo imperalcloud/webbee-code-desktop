@@ -546,6 +546,77 @@ pub(crate) fn machine_id_header() -> Option<String> {
     }
 }
 
+/// Canonical 4-lane transport priority header (`X-Imperal-Lane`, Master Spec v1.1 §3.3 / §8.1).
+/// Isolates Control Plane (auth, SSE, Stop, Consent) from Interactive (chat/billing),
+/// Data Plane (File Bus uploads/downloads), and Background (prefetch/telemetry/polls).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestLane {
+    Control = 0,
+    Interactive = 1,
+    Data = 2,
+    Background = 3,
+}
+
+impl RequestLane {
+    pub const fn as_header_value(self) -> &'static str {
+        match self {
+            RequestLane::Control => "0",
+            RequestLane::Interactive => "1",
+            RequestLane::Data => "2",
+            RequestLane::Background => "3",
+        }
+    }
+}
+
+/// Deterministic 4-lane request classifier for Imperal Gateway paths.
+/// Callers with explicit priority (e.g. `media_cache` background prefetch -> Lane 3)
+/// may attach `X-Imperal-Lane` directly; otherwise `send_with_bearer` attaches this value.
+pub fn classify_request_lane(method: &str, path: &str) -> RequestLane {
+    let p = path.trim().to_ascii_lowercase();
+    let m = method.trim().to_ascii_uppercase();
+
+    // Lane 0 - Control Plane (never starved by media or polls)
+    if p == "/healthz" || p == "/readyz" {
+        return RequestLane::Control;
+    }
+
+    let Some(sub) = p.strip_prefix("/v1/") else {
+        return RequestLane::Interactive;
+    };
+
+    if sub.starts_with("auth/")
+        || sub == "events/stream"
+        || sub.starts_with("hub/events")
+        || sub.contains("/confirmations")
+        || sub.ends_with("/stop")
+        || sub.ends_with("/cancel")
+        || sub.ends_with("/steer")
+        || sub.ends_with("/pending-steer")
+        || sub.ends_with("/poke")
+        || sub.ends_with("/decide")
+    {
+        return RequestLane::Control;
+    }
+
+    // Lane 2 - Data Plane (File Bus & heavy binary transfers)
+    if sub == "files" || sub.starts_with("files/") || sub.starts_with("media/") {
+        return RequestLane::Data;
+    }
+
+    // Lane 3 - Background Plane (telemetry, analytics, audit, passive polling)
+    if sub.starts_with("analytics")
+        || sub.starts_with("telemetry")
+        || sub.starts_with("audit")
+        || sub.starts_with("notifications")
+        || (m == "GET" && sub.starts_with("agents/live-sessions"))
+    {
+        return RequestLane::Background;
+    }
+
+    // Lane 1 - Interactive Plane (chat, conversations, rooms, billing, extensions, voice, shares)
+    RequestLane::Interactive
+}
+
 /// Attach canonical Zero-Trust client identity and live-agents `viewer_device` headers
 /// (`X-Imperal-Device-Id`, `X-Imperal-Machine-Id`, `X-Imperal-Host`, `X-Imperal-Device-Name`,
 /// `X-Imperal-Surface`, `X-Imperal-Client`, `X-Imperal-Platform`, legacy aliases `X-Device-Id`,
@@ -887,6 +958,12 @@ async fn send_with_bearer(req: RequestBuilder, token: &str) -> Result<Response, 
             let method = built.method().as_str();
             let path = built.url().path();
             let body_bytes = built.body().and_then(|b| b.as_bytes()).unwrap_or(&[]);
+            if !built.headers().contains_key("x-imperal-lane") {
+                req = req.header(
+                    "X-Imperal-Lane",
+                    classify_request_lane(method, path).as_header_value(),
+                );
+            }
             if let Some(pop) = build_pop_header_for_request(user_id.as_deref(), method, path, body_bytes) {
                 req = req.header("X-Imperal-Proof", pop);
             }
@@ -1258,5 +1335,35 @@ mod tests {
             !formatted.trim().is_empty(),
             "formatted reqwest error must not be empty"
         );
+    }
+
+    #[test]
+    fn classify_request_lane_assigns_canonical_four_lanes() {
+        // Lane 0: Control Plane
+        assert_eq!(classify_request_lane("POST", "/v1/auth/refresh"), RequestLane::Control);
+        assert_eq!(classify_request_lane("GET", "/v1/events/stream"), RequestLane::Control);
+        assert_eq!(classify_request_lane("POST", "/v1/agents/s1/stop"), RequestLane::Control);
+        assert_eq!(classify_request_lane("POST", "/v1/agents/s1/steer"), RequestLane::Control);
+        assert_eq!(classify_request_lane("POST", "/v1/agents/confirmations/c1/decide"), RequestLane::Control);
+        assert_eq!(classify_request_lane("GET", "/healthz"), RequestLane::Control);
+        assert_eq!(RequestLane::Control.as_header_value(), "0");
+
+        // Lane 1: Interactive Plane
+        assert_eq!(classify_request_lane("POST", "/v1/chat/send"), RequestLane::Interactive);
+        assert_eq!(classify_request_lane("GET", "/v1/billing/payment-providers"), RequestLane::Interactive);
+        assert_eq!(classify_request_lane("POST", "/v1/billing/topup"), RequestLane::Interactive);
+        assert_eq!(classify_request_lane("POST", "/v1/extensions/notes/call"), RequestLane::Interactive);
+        assert_eq!(RequestLane::Interactive.as_header_value(), "1");
+
+        // Lane 2: Data Plane
+        assert_eq!(classify_request_lane("GET", "/v1/files/file_123/content"), RequestLane::Data);
+        assert_eq!(classify_request_lane("POST", "/v1/files/upload"), RequestLane::Data);
+        assert_eq!(RequestLane::Data.as_header_value(), "2");
+
+        // Lane 3: Background Plane
+        assert_eq!(classify_request_lane("GET", "/v1/agents/live-sessions"), RequestLane::Background);
+        assert_eq!(classify_request_lane("GET", "/v1/notifications/inbox"), RequestLane::Background);
+        assert_eq!(classify_request_lane("POST", "/v1/telemetry/events"), RequestLane::Background);
+        assert_eq!(RequestLane::Background.as_header_value(), "3");
     }
 }

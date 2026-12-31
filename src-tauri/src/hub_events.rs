@@ -587,7 +587,7 @@ pub(crate) fn parse_sse_id_line(line: &str) -> Option<String> {
 enum HubStreamOutcome {
     Reconnect,
     ReconnectImmediate,
-    Revoked(String),
+    Revoked,
 }
 
 async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Result<HubStreamOutcome, String> {
@@ -692,7 +692,7 @@ async fn read_once(app: &AppHandle, last_event_id: &mut Option<String>) -> Resul
                             if rev_ev == "session_revoked" {
                                 crate::keychain::clear_credentials_local_only(&reason).await;
                             }
-                            return Ok(HubStreamOutcome::Revoked(rev_ev));
+                            return Ok(HubStreamOutcome::Revoked);
                         }
                         if let Some((ctrl_ev, ctrl_data)) =
                             stream_control_event_of(cur_ev.as_deref(), &frame)
@@ -897,7 +897,7 @@ pub async fn hub_events_start(app: AppHandle) -> Result<bool, String> {
         let mut last_event_id: Option<String> = None;
         loop {
             match read_once(&app, &mut last_event_id).await {
-                Ok(HubStreamOutcome::Revoked(_)) => break,
+                Ok(HubStreamOutcome::Revoked) => break,
                 Ok(HubStreamOutcome::ReconnectImmediate) => {
                     backoff = 2;
                     tokio::time::sleep(Duration::from_millis(150)).await;

@@ -136,6 +136,7 @@ pub async fn gateway_http_request(req: GatewayHttpRequest) -> Result<GatewayHttp
     };
 
     let resp = if is_auth_refresh_exempt(&url) {
+        let lane = crate::gateway::classify_request_lane(method.as_str(), url.path());
         crate::gateway::attach_standard_headers(build_proxy_request(
             &client,
             &method,
@@ -143,6 +144,7 @@ pub async fn gateway_http_request(req: GatewayHttpRequest) -> Result<GatewayHttp
             &req.headers,
             decoded_body.as_deref(),
         ))
+        .header("X-Imperal-Lane", lane.as_header_value())
         .send()
         .await
         .map_err(|e| {

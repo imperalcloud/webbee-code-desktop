@@ -30,8 +30,6 @@ use std::os::unix::fs::PermissionsExt;
 const MEDIA_SUBDIR: &str = "media_cache";
 const DATA_PLANE_MAX_CONCURRENT: usize = 4;
 
-#[cfg(desktop)]
-const DEFAULT_MEDIA_QUOTA_MB: u64 = 2_048;
 #[cfg(mobile)]
 const DEFAULT_MEDIA_QUOTA_MB: u64 = 512;
 
@@ -310,8 +308,15 @@ pub async fn fetch_file_content_cached(
 
     let client = build_data_plane_client()?;
     let etag_hdr = cached_etag.clone();
+    let lane = if priority == 0 {
+        crate::gateway::RequestLane::Data
+    } else {
+        crate::gateway::RequestLane::Background
+    };
     let resp = match crate::gateway::send_authed_opt(gateway_url.as_deref(), |gw| {
-        let mut req = client.get(format!("{}/v1/files/{}/content", gw, fid));
+        let mut req = client
+            .get(format!("{}/v1/files/{}/content", gw, fid))
+            .header("X-Imperal-Lane", lane.as_header_value());
         if let Some(ref etag) = etag_hdr {
             req = req.header(reqwest::header::IF_NONE_MATCH, etag.as_str());
         }

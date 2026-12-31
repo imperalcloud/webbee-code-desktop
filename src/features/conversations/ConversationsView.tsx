@@ -425,7 +425,7 @@ import {
 } from './chatFeed';
 import { VirtualizedChatFeedWindow } from '../../components/VirtualizedChatFeedWindow';
 import { estimateChatMessageHeight } from '../../lib/chatVirtualWindow';
-import { createDataPlaneScrollGuard, type DataPlaneScrollGuard } from '../../lib/mediaCache';
+import { prefetchMediaFiles, setMediaDataPlanePaused } from '../../lib/mediaCache';
 import { Button, Chip, IconButton, Input, Menu as KitMenu } from '@imperal/ui-kit/controls';
 
 export interface ConversationsViewProps {
@@ -7890,15 +7890,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   }, [messages, pinnedExcerpts, pinnedMsgIds, selectedConv]);
   const virtualJumpOffsetRef = useRef<((targetId: string) => number | null) | null>(null);
   const [pinnedJumpMsgId, setPinnedJumpMsgId] = useState<string | null>(null);
-  const dataPlaneScrollGuardRef = useRef<DataPlaneScrollGuard | null>(null);
-
-  useEffect(() => {
-    const guard = createDataPlaneScrollGuard({ idleMs: 180 });
-    dataPlaneScrollGuardRef.current = guard;
-    return () => {
-      guard.dispose();
-      dataPlaneScrollGuardRef.current = null;
-    };
+  const prefetchedMediaIdsRef = useRef<Set<string>>(new Set());
+  const handlePauseMediaDataPlane = useCallback((paused: boolean) => {
+    void setMediaDataPlanePaused(paused);
   }, []);
 
   const handleJumpToMessage = useCallback(
@@ -9456,7 +9450,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           stickToBottom={Boolean(selectedConv || activeAgentId || messages.length > 0)}
           showJumpToBottom={messages.length > 0}
           onScroll={(e) => {
-            dataPlaneScrollGuardRef.current?.notifyActivity();
             const top = e.currentTarget.scrollTop;
             setChatHeaderScrolled(top > 8);
             if (
@@ -9634,6 +9627,27 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                   scrollEl={feedScrollEl}
                   pinnedVisibleId={pinnedJumpMsgId}
                   resetKey={selectedConv?.id ?? activeAgentId ?? null}
+                  onPauseDataPlane={handlePauseMediaDataPlane}
+                  onVisibleRangeChange={({ startIndex, endIndex }) => {
+                    if (isPreviewRuntime()) return;
+                    const toPrefetch: string[] = [];
+                    const end = Math.min(feedItems.length - 1, endIndex + 2);
+                    const start = Math.max(0, startIndex - 1);
+                    for (let i = start; i <= end; i += 1) {
+                      const atts = feedItems[i]?.message?.attachments;
+                      if (!Array.isArray(atts)) continue;
+                      for (const att of atts) {
+                        const fid = typeof att?.file_id === 'string' ? att.file_id.trim() : '';
+                        if (fid && !prefetchedMediaIdsRef.current.has(fid)) {
+                          prefetchedMediaIdsRef.current.add(fid);
+                          toPrefetch.push(fid);
+                        }
+                      }
+                    }
+                    if (toPrefetch.length > 0) {
+                      void prefetchMediaFiles(toPrefetch).catch(() => {});
+                    }
+                  }}
                   onRegisterJumpOffset={(fn) => {
                     virtualJumpOffsetRef.current = fn;
                   }}

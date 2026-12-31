@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createDataPlanePauseController } from '@imperal/ui-kit/workspace';
 import {
   computeItemScrollOffset,
   computeVirtualWindow,
@@ -23,6 +24,10 @@ export interface VirtualizedChatFeedWindowProps<T> {
   resetKey?: string | null;
   /** Optional imperative jump helper registered with parent view. */
   onRegisterJumpOffset?: (fn: ((targetId: string) => number | null) | null) => void;
+  /** Fires true during active scroll and false once scroll settles (tdesktop Data Plane pause). */
+  onPauseDataPlane?: (paused: boolean) => void;
+  /** Fires with the currently visible item index range for prioritized File Bus media prefetching. */
+  onVisibleRangeChange?: (range: { startIndex: number; endIndex: number }) => void;
 }
 
 /**
@@ -45,11 +50,18 @@ export function VirtualizedChatFeedWindow<T>({
   itemGapPx = 12,
   resetKey = null,
   onRegisterJumpOffset,
+  onPauseDataPlane,
+  onVisibleRangeChange,
 }: VirtualizedChatFeedWindowProps<T>): React.ReactElement {
   const measuredHeightsRef = useRef<Map<string, number>>(new Map());
   const rowNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const rafRef = useRef<number | null>(null);
+  const onPauseDataPlaneRef = useRef(onPauseDataPlane);
+  onPauseDataPlaneRef.current = onPauseDataPlane;
+  const onVisibleRangeChangeRef = useRef(onVisibleRangeChange);
+  onVisibleRangeChangeRef.current = onVisibleRangeChange;
+  const lastRangeRef = useRef<{ startIndex: number; endIndex: number } | null>(null);
   const [measureRev, setMeasureRev] = useState(0);
   const [viewport, setViewport] = useState<{ scrollTop: number; height: number }>({
     scrollTop: 0,
@@ -60,12 +72,18 @@ export function VirtualizedChatFeedWindow<T>({
   useEffect(() => {
     measuredHeightsRef.current.clear();
     rowNodesRef.current.clear();
+    lastRangeRef.current = null;
     setMeasureRev((v) => v + 1);
   }, [resetKey]);
 
-  // Track scroll container scrollTop & clientHeight via passive scroll listener + ResizeObserver.
+  // Track scroll container scrollTop & clientHeight via passive scroll listener + ResizeObserver,
+  // and pause background Data Plane media fetches during active scroll via @imperal/ui-kit v0.24.0.
   useEffect(() => {
     if (!scrollEl) return;
+
+    const pauseCtrl = createDataPlanePauseController((paused) => {
+      onPauseDataPlaneRef.current?.(paused);
+    }, 180);
 
     const syncViewport = () => {
       const nextTop = scrollEl.scrollTop;
@@ -85,8 +103,13 @@ export function VirtualizedChatFeedWindow<T>({
       });
     };
 
+    const handleScroll = () => {
+      pauseCtrl.notifyActivity();
+      scheduleSync();
+    };
+
     syncViewport();
-    scrollEl.addEventListener('scroll', scheduleSync, { passive: true });
+    scrollEl.addEventListener('scroll', handleScroll, { passive: true });
 
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
@@ -95,8 +118,9 @@ export function VirtualizedChatFeedWindow<T>({
     }
 
     return () => {
-      scrollEl.removeEventListener('scroll', scheduleSync);
+      scrollEl.removeEventListener('scroll', handleScroll);
       ro?.disconnect();
+      pauseCtrl.dispose();
       if (rafRef.current !== null) {
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
@@ -191,6 +215,22 @@ export function VirtualizedChatFeedWindow<T>({
       measureRev,
     ]
   );
+
+  // Notify parent when visible index range changes so Data Plane can prefetch visible media.
+  useEffect(() => {
+    if (items.length === 0) return;
+    const prev = lastRangeRef.current;
+    if (
+      prev &&
+      prev.startIndex === windowRange.startIndex &&
+      prev.endIndex === windowRange.endIndex
+    ) {
+      return;
+    }
+    const next = { startIndex: windowRange.startIndex, endIndex: windowRange.endIndex };
+    lastRangeRef.current = next;
+    onVisibleRangeChangeRef.current?.(next);
+  }, [items.length, windowRange.startIndex, windowRange.endIndex]);
 
   const bindRowRef = useCallback((id: string) => {
     return (node: HTMLDivElement | null) => {
